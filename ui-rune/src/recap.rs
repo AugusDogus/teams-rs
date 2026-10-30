@@ -13,27 +13,22 @@
 
 use std::collections::HashMap;
 
-use rune::{Color, Cursor, El, Key, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Key, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, TextInput};
 use teams_core::util::{FileCard, RecordingCard, VttCue, parse_vtt};
 use teams_model::MessageVm;
 
 use crate::icons;
-use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::media::{Media, Pic};
 use crate::state::{Pane, Teams};
 
-const TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
-const WHEN: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const LABEL: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
-const BUTTON: TextStyle = TextStyle::new(13.0, 400.0).lh(17.0);
-const BUTTON_STRONG: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
-const CHIP: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
-const BADGE: TextStyle = TextStyle::new(10.0, 400.0).lh(13.0);
-pub const SPEAKER: TextStyle = TextStyle::new(12.5, 600.0).lh(17.0);
-pub const CUE_TIME: TextStyle = TextStyle::new(11.0, 400.0).lh(15.0);
-pub const CUE_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
+/// A recording's title on its card.
+const TITLE: TextStyle = look::TITLE;
+/// A transcript line's speaker, time and words.
+pub const SPEAKER: TextStyle = look::LABEL_STRONG;
+pub const CUE_TIME: TextStyle = look::META;
+pub const CUE_TEXT: TextStyle = look::NOTE;
 
 /// A recording's recap, open over the window (the GPUI app's `RecapView`).
 #[derive(Clone, Debug, PartialEq)]
@@ -173,43 +168,29 @@ pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
 /// A meeting recording's card in its message (the GPUI app's
 /// `render_recording_card`). Its title is the line a copy of the message
 /// reads (`r`), the `known` names in it drawn as names in streamer mode.
+/// View recap and Transcript are kit Buttons; the thumbnail is lit under
+/// the pointer as the kit's rows are; each opens the recap.
 pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String], t: &Look) -> El {
+    let k = &t.kit;
     let when = match &card.duration {
         Some(d) => format!("{} · {d}", m.time),
         None => m.time.clone(),
     };
-    let opens = |key: String, el: El| {
-        let (c, w) = (card.clone(), m.time.clone());
-        el.key(key).cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.open_recap(&c, &w))
-    };
-    let recap = opens(
-        format!("rec-recap-{}", m.id),
-        row().h(30.0).px(12.0).radius(7.0).items_center().fill(t.accent).press(look::faded(t.raised, 0.8)).child(text("View recap").font(BUTTON_STRONG).color(Color::WHITE)),
-    );
-    let chip = opens(
-        format!("rec-chip-{}", m.id),
-        row()
-            .h(30.0)
-            .px(10.0)
-            .gap(6.0)
-            .radius(7.0)
-            .items_center()
-            .border(1.0, t.border_strong)
-            .hover(t.overlay)
-            .press(look::faded(t.raised, 0.7))
-            .child(icon(&icons::REPLY, 13.0).color(t.secondary))
-            .child(text("Transcript").font(CHIP).color(t.text)),
-    );
-    let mut thumb = col().size(108.0, 60.0).radius(6.0).clip_rounded(6.0).fill(t.overlay).center();
+    let (c, w) = (card.clone(), m.time.clone());
+    let recap = Button::new("View recap").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(k).key(format!("rec-recap-{}", m.id));
+    let (c, w) = (card.clone(), m.time.clone());
+    let chip = Button::new("Transcript").icon(&icons::REPLY).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.open_recap(&c, &w)).build(k).key(format!("rec-chip-{}", m.id));
+    let mut thumb = col().size(108.0, 60.0).radius(k.radius.md).clip_rounded(k.radius.md).fill(k.c.bg_deep).center();
     match card.thumbnail_id.as_ref().and_then(|id| media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => thumb = thumb.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => thumb = thumb.child(icon(&icons::VIDEO, 18.0).color(t.ghost)),
     }
     if let Some(d) = &card.duration {
-        let badge = col().px(4.0).radius(3.0).fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.65 }).child(text(d).font(BADGE).color(Color::WHITE));
+        let badge = col().px(4.0).radius(k.radius.xs).fill(k.c.black.alpha(0.65)).child(text(d).font(look::META).color(k.c.white));
         thumb = thumb.child(col().pin(None, None, Some(4.0), Some(4.0)).child(badge));
     }
-    let thumb = opens(format!("rec-tile-{}", m.id), thumb);
+    let (c, w) = (card.clone(), m.time.clone());
+    let thumb = k.interactive(thumb.key(format!("rec-tile-{}", m.id)).role("button").label("Open the recap")).on_press(move |s: &mut Teams| s.open_recap(&c, &w));
     let head = row()
         .w_full()
         .gap(12.0)
@@ -221,7 +202,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
                 .min_w(0.0)
                 .gap(2.0)
                 .child(t.with_names(known, &card.title, TITLE, t.text, Some("r")))
-                .child(text(when).font(WHEN).color(t.tertiary)),
+                .child(text(when).font(look::META).color(t.tertiary)),
         )
         .child(recap);
     col()
@@ -229,28 +210,26 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
         .w(440.0)
         .padding(14.0)
         .gap(12.0)
-        .radius(10.0)
+        .radius(k.radius.lg)
         .fill(t.raised)
-        .border(1.0, t.border)
+        .border(1.0, k.c.border_muted)
         .child(head)
-        .child(el().w_full().h(1.0).fill(t.border))
-        .child(text("Content").font(LABEL).color(t.secondary))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(text("Content").font(look::SECTION).color(t.secondary))
         .child(row().w_full().items_center().justify_between().gap(12.0).child(chip).child(thumb))
 }
 
 /// The recap over the window (the GPUI app's `render_recap`), `size` the
-/// window's.
+/// window's: a dialog as `chrome::Dialog` draws one (Escape, its Close and
+/// a press beside it close it, the topmost layer first) whose title is
+/// the recording's over when it was recorded, its body the thumbnail with
+/// Play here, Watch in browser and Download video under it, beside the
+/// transcript with its search.
 pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let r = s.ui.layers.recap.as_ref()?;
     let t = Look::current();
+    let k = &t.kit;
     let card = &r.card;
-    let button = |key: &str, label: &str, glyph: &'static rune::Icon, filled: bool| {
-        let b = row().key(key).h(30.0).px(12.0).gap(7.0).radius(7.0).items_center().cursor(Cursor::Pointer).press(look::faded(t.raised, 0.75));
-        match filled {
-            true => b.fill(t.accent).child(icon(glyph, 13.0).color(Color::WHITE)).child(text(label).font(BUTTON_STRONG).color(Color::WHITE)),
-            false => b.fill(t.sidebar_item).hover(t.overlay).child(icon(glyph, 13.0).color(t.secondary)).child(text(label).font(BUTTON).color(t.text)),
-        }
-    };
     let href = card.href.clone();
     let open_in_browser = move |_: &mut Teams, tx: &mut Tx| {
         if let Err(e) = tx.open_url(&href) {
@@ -258,24 +237,19 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         }
     };
     // The thumbnail under a play badge: a press plays it in the browser.
-    let mut player = col().key("recap-player").w_full().h(420.0).radius(10.0).clip_rounded(10.0).fill(Color::BLACK).center().cursor(Cursor::Pointer);
+    let mut player = col().key("recap-player").role("button").label("Watch in browser").w_full().h(420.0).radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
     match card.thumbnail_id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => player = player.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fit)),
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
     }
-    let badge = col()
-        .size(72.0, 72.0)
-        .radius(36.0)
-        .center()
-        .fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.6 })
-        .border(2.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.9 })
-        .child(icon(&icons::PLAY, 28.0).color(Color::WHITE));
+    let badge = col().size(72.0, 72.0).radius(36.0).center().fill(k.c.black.alpha(0.6)).border(2.0, k.c.white.alpha(0.9)).child(icon(&icons::PLAY, 28.0).color(k.c.white));
     let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge)).on_press_tx(open_in_browser.clone());
     let (c_here, c_video, c_vtt) = (card.clone(), card.clone(), card.clone());
     let note = match &card.duration {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),
         None => format!("Recorded {} · Playback runs in your browser.", r.when),
     };
+    let button = |label: &str, glyph: &'static rune::Icon, variant: ButtonVariant| Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Large);
     let video_side = col()
         .grow(1.0)
         .shrink()
@@ -285,14 +259,14 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .child(
             row()
                 .gap(8.0)
-                .child(button("recap-play", "Play here", &icons::PLAY, true).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)))
-                .child(button("recap-watch", "Watch in browser", &icons::VIDEO, false).on_press_tx(open_in_browser))
-                .child(button("recap-dl-video", "Download video", &icons::IMAGE, false).on_press(move |s: &mut Teams| s.download_recording(&c_video))),
+                .child(button("Play here", &icons::PLAY, ButtonVariant::Submit).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(k).key("recap-play"))
+                .child(button("Watch in browser", &icons::VIDEO, ButtonVariant::Neutral).on_press_tx(open_in_browser).build(k).key("recap-watch"))
+                .child(button("Download video", &icons::DOWNLOAD, ButtonVariant::Neutral).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(k).key("recap-dl-video")),
         )
-        .child(text(note).font(WHEN).color(t.tertiary).wrap().w_full());
+        .child(text(note).font(look::META).color(t.tertiary).wrap().w_full());
     let query = s.ui.recaps.search.text.trim().to_lowercase();
     let mut list = col().key("recap-transcript").w_full().px(14.0).py(10.0).gap(12.0);
-    let line = |what: &str, color: Color| text(what).font(NOTE).color(color).wrap().w_full();
+    let line = |what: &str, color: Color| text(what).font(look::NOTE).color(color).wrap().w_full();
     match (&r.transcript, s.ui.recaps.transcripts.get(&card.href)) {
         (Load::Loading, _) => list = list.child(line("Loading the transcript…", t.tertiary)),
         (Load::Failed(why), _) => list = list.child(line(why, t.danger)),
@@ -307,25 +281,13 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             }
         }
     }
-    let search = text_input(&s.ui.recaps.search, CHIP)
-        .key("recap-search")
-        .single_line()
-        .placeholder("Search transcript", t.ghost)
-        .w_full()
-        .color(t.text)
-        .caret(t.text, t.selection)
+    let search = TextInput::new(&s.ui.recaps.search)
+        .leading_icon(k.glyph.search)
+        .placeholder("Search transcript")
         .on_edit(|s: &mut Teams| &mut s.ui.recaps.search)
-        .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx));
-    let search = row()
-        .h(30.0)
-        .px(9.0)
-        .gap(7.0)
-        .radius(7.0)
-        .items_center()
-        .border(1.0, t.border_strong)
-        .fill(t.raised)
-        .child(icon(&icons::SEARCH, 13.0).color(t.tertiary))
-        .child(col().grow(1.0).min_w(0.0).child(search));
+        .on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
+        .build(k)
+        .key("recap-search");
     let transcript_head = col()
         .w_full()
         .px(14.0)
@@ -337,60 +299,53 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Transcript").font(TextStyle::new(14.0, 600.0).lh(19.0)).color(t.text))
-                .child(button("recap-dl-vtt", "Download", &icons::PAPERCLIP, false).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt))),
+                .child(text("Transcript").font(look::TITLE).color(t.text))
+                .child(Button::new("Download").icon(&icons::DOWNLOAD).variant(ButtonVariant::GhostMuted).on_press(move |s: &mut Teams| s.download_transcript(&c_vtt)).build(k).key("recap-dl-vtt")),
         )
         .child(search);
     let transcript_side = col()
         .w(400.0)
         .h_full()
-        .radius(10.0)
-        .clip_rounded(10.0)
-        .border(1.0, t.border)
-        .fill(t.inset)
+        .radius(k.radius.lg)
+        .clip_rounded(k.radius.lg)
+        .border(1.0, k.c.border_muted)
+        .fill(k.c.bg_deep)
         .child(transcript_head)
-        .child(el().w_full().h(1.0).fill(t.border))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
         .child(col().key("recap-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list));
-    let close = col()
-        .key("recap-close")
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 14.0).color(t.secondary))
-        .on_press(|s: &mut Teams| s.close_layer(Layer::Recap));
-    let head = row()
+    // As tall as the GPUI app's 700 point panel, less the dialog's header,
+    // within the window.
+    let height = 700.0_f32.min(size[1] - 48.0).max(200.0) - 72.0;
+    let body = row().key("recap-body").w_full().h(height).px(16.0).pb(16.0).gap(18.0).items_start().child(video_side).child(transcript_side);
+    // The panel as `chrome::Dialog` draws one, but for its title: the
+    // recording's, the names in it drawn as names (blurred in streamer
+    // mode, as the card's), where `chrome::Dialog` takes only words.
+    let title_font = TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").on_press(Teams::dismiss_top_layer).build(k);
+    let header = row()
+        .key("header")
         .w_full()
-        .h(50.0)
-        .px(18.0)
-        .items_center()
-        .justify_between()
-        .child(
-            row()
-                .gap(10.0)
-                .items_center()
-                .min_w(0.0)
-                .shrink()
-                .child(icon(&icons::VIDEO, 16.0).color(t.accent))
-                .child(header_title(s, &card.title, &t))
-                .child(text(&r.when).font(WHEN).color(t.tertiary)),
-        )
-        .child(close);
-    let height = 700.0_f32.min(size[1] - 48.0).max(200.0);
-    let panel = col()
-        .key("recap-panel")
-        .w(1140.0_f32.min(size[0] - 48.0).max(320.0))
-        .h(height)
-        .radius(12.0)
-        .clip_rounded(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .child(head)
-        .child(el().w_full().h(1.0).fill(t.border))
-        .child(row().w_full().grow(1.0).min_h(0.0).padding(18.0).gap(18.0).items_start().child(video_side).child(transcript_side))
-        .on_press(|_: &mut Teams| {});
-    Some(crate::menu::modal("recap", panel, false))
+        .padding(16.0)
+        .items_start()
+        .child(col().grow(1.0).min_w(0.0).gap(4.0).child(header_title(s, &card.title, title_font, &t)).child(text(&r.when).font(k.ty.ui.lh(20.0)).color(k.c.text_muted)))
+        .child(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0));
+    let width = 1140.0_f32.min(size[0] - 48.0).max(320.0);
+    let panel = crate::chrome::overlay(&t, col().key("recap").role("dialog").label(t.shown(&card.title).into_owned()).w_full().max_w(width).radius(6.0))
+        .child(header)
+        .child(body)
+        .modal(true, Teams::dismiss_top_layer);
+    let scrim = el().key("recap-scrim").absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
+    let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
+    Some(
+        el().key("recap-layer")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .transition(rune::Transition::opacity())
+            .motion(k.motion.overlay)
+            .child(scrim)
+            .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel)),
+    )
 }
 
 /// Whether a cue shows for `query` (lower case): its words or speaker
@@ -448,9 +403,9 @@ mod tests {
 /// The recap's title in its header: on one line; in streamer mode with
 /// the known names cut out and drawn as names, blurred, as the card's
 /// title (the GPUI app's `text_with_names`).
-fn header_title(s: &Teams, title: &str, t: &Look) -> El {
+fn header_title(s: &Teams, title: &str, font: TextStyle, t: &Look) -> El {
     if t.streamer {
-        return t.with_names(&s.known_names(Pane::Main), title, TITLE, t.text, None).shrink();
+        return t.with_names(&s.known_names(Pane::Main), title, font, t.text, None).shrink();
     }
-    text(title).font(TITLE).color(t.text).truncate().shrink()
+    text(title).font(font).color(t.text).truncate().shrink()
 }

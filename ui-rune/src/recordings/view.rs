@@ -2,28 +2,27 @@
 //! `recording_card`, `render_recording`): the grid of cards, or the open
 //! recording's stage, controls and transcript.
 
-use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
+use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Progress as Bar};
 use teams_call::call::record::Entry;
 use teams_call::transcribe::Progress;
 
 use super::{Tile, progress_label, running};
 use crate::icons;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::media::Pic;
 use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER, speaker};
 use crate::state::Teams;
 
-const EMPTY: TextStyle = TextStyle::new(14.0, 400.0).lh(19.0);
-const EMPTY_NOTE: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
-const CARD_TITLE: TextStyle = TextStyle::new(13.5, 600.0).lh(18.0);
-const CARD_LINE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const HEAD_TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(19.0);
-const PATH: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const BUTTON: TextStyle = TextStyle::new(13.0, 400.0).lh(17.0);
-const BUTTON_STRONG: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
-const TILE_NAME: TextStyle = TextStyle::new(13.0, 400.0).lh(17.0);
-const TILE_NAME_SMALL: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const EMPTY: TextStyle = crate::look::BODY;
+const EMPTY_NOTE: TextStyle = crate::look::NOTE;
+const CARD_TITLE: TextStyle = crate::look::TITLE;
+const CARD_LINE: TextStyle = crate::look::SMALL;
+const HEAD_TITLE: TextStyle = crate::look::TITLE;
+const PATH: TextStyle = crate::look::SMALL;
+const NOTE: TextStyle = crate::look::NOTE;
+const TILE_NAME: TextStyle = crate::look::LABEL;
+const TILE_NAME_SMALL: TextStyle = crate::look::META;
 
 /// The view, `width` points wide.
 pub fn view(s: &Teams, width: f32) -> El {
@@ -79,7 +78,7 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
         (None, false) => "No transcript yet".to_owned(),
     };
     let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
-    let mut picture = col().w_full().h(140.0).center().fill(t.canvas);
+    let mut picture = col().w_full().h(140.0).center().fill(t.kit.c.bg_deep);
     picture = match s.m.read().media.picture(&share) {
         Some(p) => picture.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => picture.child(icon(&icons::MIC, 28.0).color(t.ghost)),
@@ -88,15 +87,9 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
     let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
     let failed = matches!(progress, Some(Progress::Failed(_)));
     let id = e.id.clone();
-    col()
-        .key(card_key(&e.id))
-        .w(260.0)
-        .radius(10.0)
-        .clip_rounded(10.0)
-        .fill(t.overlay)
-        .border(1.0, t.border)
-        .hover(t.overlay_strong)
-        .cursor(Cursor::Pointer)
+    let k = &t.kit;
+    // Lit under the pointer and pressed as the kit's rows are.
+    k.interactive(col().key(card_key(&e.id)).w(260.0).radius(k.radius.xl).clip_rounded(k.radius.xl).fill(k.c.layer_01).border(1.0, k.c.border_muted))
         .child(picture)
         .child(
             col()
@@ -119,15 +112,6 @@ fn shown_dir(e: &Entry, t: &Look) -> String {
     }
 }
 
-/// A header button: filled with the accent, or on the overlay.
-fn button(key: &str, label: String, filled: bool, t: &Look) -> El {
-    let b = row().key(key).h(30.0).px(12.0).radius(7.0).items_center().cursor(Cursor::Pointer).press(look::faded(t.canvas, 0.75));
-    match filled {
-        true => b.fill(t.accent).child(text(label).font(BUTTON_STRONG).color(Color::WHITE)),
-        false => b.fill(t.overlay).hover(t.overlay_strong).child(text(label).font(BUTTON).color(t.text)),
-    }
-}
-
 /// The open recording: Back, its title and where it is, the Transcribe
 /// action or where the transcript is; under them the stage with the
 /// controls, and the transcript beside it.
@@ -141,6 +125,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         _ if cues.is_some() => "Transcribe again".to_owned(),
         _ => "Transcribe".to_owned(),
     };
+    let k = &t.kit;
+    let back = Button::new("Back").variant(ButtonVariant::Neutral).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.close_recording()).build(k).key("rec-back");
     let mut header = row()
         .key("rec-header")
         .w_full()
@@ -148,13 +134,25 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         .py(12.0)
         .gap(10.0)
         .items_center()
-        .child(button("rec-back", "Back".to_owned(), false, t).on_press(|s: &mut Teams| s.close_recording()))
+        .child(back)
         .child(t.name(&e.title).font(HEAD_TITLE).color(t.text))
         .child(text(shown_dir(e, t)).font(PATH).color(t.tertiary).truncate().grow(1.0).shrink().min_w(0.0));
     let id = e.id.clone();
-    header = match running(progress) {
-        true => header.child(text(action).key("rec-progress").font(TextStyle::new(12.5, 400.0).lh(17.0)).color(t.secondary)),
-        false => header.child(button("rec-transcribe", action, cues.is_none(), t).on_press(move |s: &mut Teams| s.transcribe_recording(&id))),
+    header = match progress.filter(|p| running(Some(p))) {
+        // A kit Progress under what it is doing: the model's bytes, the
+        // audio's percent, or waiting (indeterminate).
+        Some(p) => {
+            let share = match p {
+                Progress::Downloading(got, all) if *all > 0 => Some(*got as f32 / *all as f32),
+                Progress::Transcribing(pct) => Some(f32::from(*pct) / 100.0),
+                _ => None,
+            };
+            header.child(col().w(260.0).child(Bar::new(share).label(action).build(k).key("rec-progress")))
+        }
+        None => {
+            let variant = if cues.is_none() { ButtonVariant::Submit } else { ButtonVariant::Neutral };
+            header.child(Button::new(action).variant(variant).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.transcribe_recording(&id)).build(k).key("rec-transcribe"))
+        }
     };
     let transcript_w = (width * 0.4).clamp(320.0, 620.0);
     let player = s.recording_player(&e.id);
@@ -164,7 +162,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let share = player.filter(|v| v.shown.pictured);
     let tiles = s.recording_tiles(e, at);
     let layout = Layout::new(tiles.len(), share.is_some(), Some(width - transcript_w - 48.0));
-    let mut stage = col().key("rec-stage").w_full().grow(1.0).min_h(0.0).clip_rounded(0.0).fill(t.canvas).center().gap(16.0).padding(24.0);
+    let mut stage = col().key("rec-stage").w_full().grow(1.0).min_h(0.0).clip_rounded(0.0).center().gap(16.0).padding(24.0);
     if let Some(v) = share {
         stage = stage.child(col().w_full().grow(1.0).min_h(0.0).child(el().key("rec-share").role("image").w_full().h_full().native_surface(&v.surface, SurfaceFit::Fit)));
     }
@@ -186,8 +184,8 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             col().w_full().grow(1.0).min_h(0.0),
             col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)),
         ));
-    let body = row().w_full().grow(1.0).min_h(0.0).child(left).child(el().w(1.0).h_full().fill(t.border)).child(right);
-    col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(el().w_full().h(1.0).fill(t.border)).child(body)
+    let body = row().w_full().grow(1.0).min_h(0.0).child(left).child(el().w(1.0).h_full().fill(k.c.border_muted)).child(right);
+    col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(body)
 }
 
 /// The transcript beside the stage: each line's speaker, a time that
@@ -222,9 +220,8 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
         .gap(8.0)
         .items_end()
         .hover_group()
-        .cursor(Cursor::Pointer)
         .child(t.name(&name).font(SPEAKER).color(t.text))
-        .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent } else { t.ghost }).group_color(t.accent));
+        .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent_text } else { t.ghost }).group_color(t.accent_text));
     if let Some(ms) = ms {
         seek = seek.on_press(move |s: &mut Teams| s.play_video_from(ms));
     }
@@ -235,7 +232,7 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
         .items_start()
         .px(8.0)
         .py(6.0)
-        .radius(8.0)
+        .radius(t.kit.radius.lg)
         .child(col().pt(1.0).child(speaker(s, &name, 26.0)))
         .child(
             col()
@@ -309,8 +306,8 @@ fn tile_view(s: &Teams, n: usize, tile: &Tile, layout: &Layout, t: &Look) -> El 
     col()
         .key(format!("rec-tile-{n}"))
         .size(layout.w, layout.w * 0.62)
-        .radius(12.0)
-        .fill(t.canvas)
+        .radius(t.kit.radius.xl)
+        .fill(t.kit.c.bg_deep)
         .border(2.0, if tile.ring { t.accent } else { t.border })
         .center()
         .gap(if layout.small { 4.0 } else { 10.0 })

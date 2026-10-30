@@ -172,7 +172,8 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     // Open, the header says where it is in place of Transcribe.
     tap(&mut rt, &card_key(STANDUP));
     ticks(&mut rt, 2);
-    assert_eq!(element(&rt, "rec-progress").text.as_deref(), Some("Transcribing, 40%"));
+    // A kit Progress, which says what it is doing as its label.
+    assert_eq!(element(&rt, "rec-progress").label.as_deref(), Some("Transcribing, 40%"));
     assert!(rt.find("rec-transcribe").is_none());
     assert!(texts_in(&rt, "rec-transcript").contains(&"The transcript shows here when it is made.".to_owned()));
     set(&mut rt, Some(Progress::Failed("the speech model didn't come".into())));
