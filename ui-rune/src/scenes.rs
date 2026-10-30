@@ -429,6 +429,11 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         crate::cal_scenes::event_modal(s);
         s.m.prefs.streamer_mode = true;
     }),
+    // A call with its people panel open, in streamer mode.
+    ("streamer-call", |s| {
+        crate::call::scenes::call_people(s);
+        s.m.prefs.streamer_mode = true;
+    }),
     // Calls, joined through a stand-in that connects to nothing
     // (`call::scenes`): the pre-join screen, calls of 1 to 9, a shared
     // screen, the side panels, the bar's menus, a ring, and six tiles fed
