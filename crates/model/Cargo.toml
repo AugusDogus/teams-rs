@@ -7,6 +7,9 @@ description = "The Teams client's UI model: the sidebar, chats, messages and eve
 
 [dependencies]
 teams-core = { path = "../core" }
+# A message going out (`send`) is a chain of the client's calls.
+anyhow.workspace = true
+log.workspace = true
 serde.workspace = true
 # The built-in palettes, read from assets/themes/built-in.json.
 serde_json.workspace = true

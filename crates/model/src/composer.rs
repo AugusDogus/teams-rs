@@ -1,0 +1,316 @@
+//! The composer's rules, apart from any text box: the `@query` being
+//! typed and who it matches, what Backspace does right after a chip, the
+//! markers a selection is wrapped in, a URL pasted over a selection, the
+//! slots a staged picture's token leaves in a message going out, which of
+//! our messages Up edits, and what a reply quotes. Both apps' composers
+//! keep their text as the markdown they send, with each picked person's
+//! `@name` and each staged picture's `[image N]` in it; these work on that
+//! text.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use crate::types::MessageVm;
+use crate::util::{html_to_text, image_tokens, mention_spans, Mention};
+
+/// How many people the mention picker lists at most.
+pub const MENTION_PICKS: usize = 8;
+
+/// The `@query` the caret at byte `cursor` is at the end of, as `(offset
+/// of the '@', query)`: an `@` at the start of a line or after whitespace,
+/// with no line break since.
+pub fn mention_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
+    let before = text.get(..cursor)?;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let at = before[line_start..].rfind('@').map(|i| i + line_start)?;
+    if at > line_start && !before[..at].ends_with(char::is_whitespace) {
+        return None;
+    }
+    Some((at, &before[at + 1..]))
+}
+
+/// Who of `candidates` (`(object id, name)`) the picker offers for
+/// `query`, the text after the `@`: those whose name, or a word of it,
+/// starts with it (everyone for an empty one), at most
+/// [`MENTION_PICKS`]. None when nobody matches, or when the query is a
+/// name just picked (it sits complete after its `@`).
+pub fn mention_matches(candidates: Vec<(String, String)>, query: &str, picked: &[Mention]) -> Option<Vec<(String, String)>> {
+    let query = query.trim_end();
+    if picked.iter().any(|m| m.name == query) {
+        return None;
+    }
+    let query = query.to_lowercase();
+    let items: Vec<(String, String)> = candidates
+        .into_iter()
+        .filter(|(_, name)| {
+            let name = name.to_lowercase();
+            query.is_empty() || name.starts_with(&query) || name.split_whitespace().any(|w| w.starts_with(&query))
+        })
+        .take(MENTION_PICKS)
+        .collect();
+    (!items.is_empty()).then_some(items)
+}
+
+/// Who can be @mentioned among `ids`: those `names` knows (me by
+/// `me.1` when my id is among them), by name, each once.
+pub fn named_people(ids: impl IntoIterator<Item = String>, names: &HashMap<String, String>, me: (&str, &str)) -> Vec<(String, String)> {
+    let mut people: Vec<(String, String)> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let name = names.get(&id).cloned().or_else(|| (id == me.0).then(|| me.1.to_string()))?;
+            Some((id, name))
+        })
+        .collect();
+    people.sort_by_key(|a| a.1.to_lowercase());
+    people.dedup_by(|a, b| a.0 == b.0);
+    people
+}
+
+/// What Backspace does with the caret right after a chip.
+#[derive(Debug, PartialEq)]
+pub enum ChipBackspace {
+    /// Put this text over the chip's: a mention of several words trimmed
+    /// to its first (the chip stays, for that name), a single word taken
+    /// out, as the official client's box has it.
+    Replace(Range<usize>, String),
+    /// Take the picture token out, and the Nth picture (from 1) with it.
+    RemoveImage(Range<usize>, usize),
+}
+
+/// The edit Backspace makes with the caret at `cursor`, when that is right
+/// after a chip; elsewhere Backspace is the box's own.
+pub fn backspace_into_chip(text: &str, cursor: usize, mentions: &[Mention]) -> Option<ChipBackspace> {
+    if let Some((range, ix)) = mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor) {
+        let name = &mentions[ix].name;
+        let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
+        return Some(ChipBackspace::Replace(range, first.map(|first| format!("@{first}")).unwrap_or_default()));
+    }
+    let (range, n) = image_tokens(text).into_iter().find(|(range, _)| range.end == cursor)?;
+    Some(ChipBackspace::RemoveImage(range, n))
+}
+
+/// The people picked once `replacement` goes over `range` of `text` (a
+/// [`ChipBackspace::Replace`]): a mention trimmed to its first name is
+/// picked under that name too, for the same person.
+pub fn trimmed_mention(text: &str, range: &Range<usize>, replacement: &str, mentions: &mut Vec<Mention>) {
+    let Some(first) = replacement.strip_prefix('@') else { return };
+    if mentions.iter().any(|m| m.name == first) {
+        return;
+    }
+    let whole = text.get(range.clone()).and_then(|t| t.strip_prefix('@'));
+    if let Some(mri) = mentions.iter().find(|m| whole == Some(m.name.as_str())).map(|m| m.mri.clone()) {
+        mentions.push(Mention { name: first.to_string(), mri });
+    }
+}
+
+/// The slot a staged picture's token leaves in the text being sent, for
+/// the upload to fill with the picture's tag: a character no one types,
+/// around the picture's index.
+pub fn image_slot(n: usize) -> String {
+    format!("\u{FFFC}{n}\u{FFFC}")
+}
+
+/// `text` with the token of each of the `count` pictures replaced by its
+/// slot; a token with no picture behind it stays as typed.
+pub fn image_tokens_to_slots(text: &str, count: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (range, n) in image_tokens(text) {
+        out.push_str(&text[from..range.start]);
+        if (1..=count).contains(&n) {
+            out.push_str(&image_slot(n - 1));
+        } else {
+            out.push_str(&text[range.clone()]);
+        }
+        from = range.end;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// The markers Ctrl+B and the like wrap a selection in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wrap {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+}
+
+impl Wrap {
+    pub fn delimiter(self) -> &'static str {
+        match self {
+            Wrap::Bold => "**",
+            Wrap::Italic => "*",
+            Wrap::Underline => "__",
+            Wrap::Strike => "~~",
+        }
+    }
+
+    /// `text` with `selection` (either way round) wrapped in the markers,
+    /// and the selection that keeps the same text selected inside them, as
+    /// Discord's box has it; an empty selection gets a pair with the caret
+    /// between.
+    pub fn apply(self, text: &str, selection: Range<usize>) -> (String, Range<usize>) {
+        let delim = self.delimiter();
+        let (start, end) = (selection.start.min(selection.end), selection.start.max(selection.end));
+        let inner = text.get(start..end).unwrap_or("");
+        let (Some(head), Some(tail)) = (text.get(..start), text.get(end..)) else {
+            return (text.to_string(), selection);
+        };
+        let wrapped = format!("{head}{delim}{inner}{delim}{tail}");
+        (wrapped, start + delim.len()..start + delim.len() + inner.len())
+    }
+}
+
+/// The markdown link `pasted` makes of `selection`, when `pasted` is one
+/// URL and `selection` is text that can be a label: on one line, with no
+/// brackets of its own (the link's parser takes none in a label).
+pub fn link_over_selection(selection: &str, pasted: &str) -> Option<String> {
+    let url = pasted.trim();
+    let is_url = (url.starts_with("http://") || url.starts_with("https://"))
+        && url.len() > "https://".len()
+        && !url.contains(char::is_whitespace)
+        && !url.contains(')');
+    let label = selection.trim();
+    let is_label = !label.is_empty() && !label.contains(['\n', '[', ']']);
+    (is_url && is_label).then(|| format!("[{label}]({url})"))
+}
+
+/// Copied HTML worth taking as markdown rather than as its plain text: it
+/// carries links or formatting.
+pub fn html_has_markup(html: &str) -> bool {
+    ["<a ", "<strong", "<b>", "<em", "<i>", "<code", "<li", "<blockquote", "<s>", "<del"].iter().any(|t| html.contains(t))
+}
+
+/// Which of `messages` Up in an empty composer edits: our newest that is
+/// neither a recording nor still on its way.
+pub fn last_editable(messages: &[MessageVm]) -> Option<usize> {
+    messages.iter().rposition(|m| m.from_me && m.recording.is_none() && !m.pending)
+}
+
+/// What a composed reply quotes, for the card over the composer and the
+/// blockquote the message is sent with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub id: String,
+    pub author: String,
+    pub mri: String,
+    pub preview: String,
+}
+
+impl ReplyTo {
+    /// A reply to `msg`, ours named `me` (`(object id, name)`): its
+    /// first 150 characters of text quoted.
+    pub fn to(msg: &MessageVm, me: (&str, &str)) -> ReplyTo {
+        let author = if msg.from_me { me.1.to_string() } else { msg.sender.clone() };
+        let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| me.0.to_string()));
+        let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
+        ReplyTo { id: msg.id.clone(), author, mri, preview }
+    }
+
+    /// The quote block official clients render as a reply card (the exact
+    /// shape they send; see `split_reply`'s test fixture), before `body`.
+    pub fn quote(&self, body: &str) -> String {
+        format!(
+            "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{id}\">\r\n<strong itemprop=\"mri\" itemid=\"{mri}\">{author}</strong><span itemprop=\"time\" itemid=\"{id}\"></span>\r\n<p itemprop=\"preview\">{preview}</p>\r\n</blockquote>\r\n{body}",
+            id = self.id,
+            mri = self.mri,
+            author = crate::html::escape_text(&self.author),
+            preview = crate::html::escape_text(&self.preview),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn people() -> Vec<Mention> {
+        vec![Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() }, Mention { name: "Julian".into(), mri: "8:orgid:ko".into() }]
+    }
+
+    #[test]
+    fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
+        use ChipBackspace::*;
+        let people = people();
+        let text = "hey @Julian Ashford and @Julian [image 2]";
+        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Julian".to_string())));
+        assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));
+        assert_eq!(backspace_into_chip(text, 38, &people), Some(RemoveImage(29..38, 2)));
+        // Elsewhere, Backspace is the box's own.
+        assert_eq!(backspace_into_chip(text, 17, &people), None);
+        assert_eq!(backspace_into_chip(text, 22, &people), None);
+        assert_eq!(backspace_into_chip(text, 37, &people), None);
+    }
+
+    #[test]
+    fn a_mention_trimmed_to_its_first_name_stays_picked_for_the_same_person() {
+        let mut picked = vec![Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() }];
+        trimmed_mention("hey @Julian Ashford", &(4..18), "@Julian", &mut picked);
+        assert_eq!(picked[1], Mention { name: "Julian".into(), mri: "8:orgid:ko".into() });
+        // Taken out whole, nobody new is picked.
+        trimmed_mention("hey @Julian", &(4..9), "", &mut picked);
+        assert_eq!(picked.len(), 2);
+    }
+
+    #[test]
+    fn tokens_with_a_picture_become_slots_and_survive_the_html() {
+        let text = image_tokens_to_slots("see\n[image 1]\nand [image 2] here, not [image 3]", 2);
+        assert_eq!(text, format!("see\n{}\nand {} here, not [image 3]", image_slot(0), image_slot(1)));
+        let html = crate::util::compose_html(&text);
+        assert_eq!(html, format!("<p>see<br>{}<br>and {} here, not [image 3]</p>", image_slot(0), image_slot(1)));
+    }
+
+    #[test]
+    fn a_url_pasted_over_text_links_it() {
+        assert_eq!(link_over_selection("the docs", "https://x.dev/a?b=1\n"), Some("[the docs](https://x.dev/a?b=1)".to_string()));
+        assert_eq!(link_over_selection(" docs ", "http://x.dev"), Some("[docs](http://x.dev)".to_string()));
+    }
+
+    #[test]
+    fn anything_else_pastes_as_usual() {
+        assert_eq!(link_over_selection("", "https://x.dev"), None);
+        assert_eq!(link_over_selection("   ", "https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "see https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "https://"), None);
+        assert_eq!(link_over_selection("docs", "x.dev"), None);
+        assert_eq!(link_over_selection("two\nlines", "https://x.dev"), None);
+        assert_eq!(link_over_selection("a [b]", "https://x.dev"), None);
+        assert_eq!(link_over_selection("docs", "https://x.dev/a)b"), None);
+    }
+
+    #[test]
+    fn the_query_is_an_at_at_a_word_start_on_the_caret_line() {
+        assert_eq!(mention_query("hi @ka", 6), Some((3, "ka")));
+        assert_eq!(mention_query("@", 1), Some((0, "")));
+        assert_eq!(mention_query("mail me@ka", 10), None);
+        assert_eq!(mention_query("@ka\nnext", 8), None);
+        assert_eq!(mention_query("hi @Julian Os", 11), Some((3, "Julian Os")));
+    }
+
+    #[test]
+    fn matches_are_by_name_or_a_word_of_it_and_a_name_just_picked_closes_the_picker() {
+        let all = vec![("a".to_string(), "Ana Fixture".to_string()), ("b".to_string(), "Ben Anders".to_string()), ("c".to_string(), "Cy".to_string())];
+        let ids = |m: Option<Vec<(String, String)>>| m.map(|m| m.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
+        assert_eq!(ids(mention_matches(all.clone(), "an", &[])), Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(ids(mention_matches(all.clone(), "", &[])), Some(vec!["a".to_string(), "b".to_string(), "c".to_string()]));
+        assert_eq!(mention_matches(all.clone(), "zz", &[]), None);
+        let picked = [Mention { name: "Cy".into(), mri: "8:orgid:c".into() }];
+        assert_eq!(mention_matches(all, "Cy ", &picked), None);
+    }
+
+    #[test]
+    fn a_wrap_keeps_the_text_selected_inside_its_markers() {
+        assert_eq!(Wrap::Bold.apply("say hi now", 4..6), ("say **hi** now".to_string(), 6..8));
+        assert_eq!(Wrap::Strike.apply("say hi now", 6..4), ("say ~~hi~~ now".to_string(), 6..8));
+        assert_eq!(Wrap::Italic.apply("ab", 1..1), ("a**b".to_string(), 2..2));
+    }
+
+    #[test]
+    fn people_are_named_by_name_each_once() {
+        let names: HashMap<String, String> = [("b".to_string(), "Ben".to_string()), ("a".to_string(), "ana".to_string())].into();
+        let people = named_people(["b".to_string(), "a".to_string(), "me".to_string(), "x".to_string(), "a".to_string()], &names, ("me", "Me Myself"));
+        assert_eq!(people, vec![("a".into(), "ana".into()), ("b".into(), "Ben".into()), ("me".into(), "Me Myself".into())]);
+    }
+}

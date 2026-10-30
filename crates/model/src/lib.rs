@@ -4,23 +4,4 @@
 //! palettes they are drawn in. The GPUI app names these at their old paths
 //! through re-exports.
 
-pub mod failure;
-pub mod copy;
-pub mod html;
-pub mod link;
-pub mod motion;
-pub mod overlay;
-pub mod reactions;
-pub mod resize;
-pub mod sidebar;
-pub mod stash;
-pub mod suggested;
-pub mod theme;
-mod types;
-pub mod vm;
-
-pub use types::*;
-
-// The backend's modules under the names the moved code has always used
-// (`crate::api`, `crate::util`), as the app's crate root does.
-use teams_core::{api, store, util};
+pub mod composer;

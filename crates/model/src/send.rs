@@ -1,0 +1,296 @@
+//! A message going out, apart from any UI: what is sent (the HTML with
+//! its picture slots, the pictures, files and mentions), how it goes (a
+//! draft group made first, files shared through OneDrive, the first link's
+//! preview, the pictures uploaded into their slots, the official client's
+//! properties), the row shown for it until the service's copy lands, and
+//! when that row goes. An edit goes the same way to `edit_message`.
+
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+
+use crate::api::TeamsClient;
+use crate::composer::image_slot;
+use crate::html::{ams_image_tag, ams_object_id, attr, process_message_html, PICTURE_MARK};
+use crate::types::{pending_created_ms, MessageVm, MsgImage, PENDING_ID};
+use crate::util::{composed_hrefs, file_property_entry, link_property_entry, short_time, split_reply, FileCard};
+
+/// A conversation id that is a group not made yet: `draft:` and the
+/// others' object ids, the thread made with its first message.
+pub const DRAFT_PREFIX: &str = "draft:";
+
+/// The others in a draft group, when `conv_id` is one.
+pub fn draft_members(conv_id: &str) -> Option<Vec<String>> {
+    conv_id.strip_prefix(DRAFT_PREFIX).map(|rest| rest.split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+}
+
+/// An image as it goes out: `(bytes, file name, dimensions)`.
+pub type OutgoingImage = (Vec<u8>, String, Option<(f32, f32)>);
+
+/// A file as it goes out to OneDrive: `(bytes, file name)`, and where its
+/// upload counts the bytes landed so far, for a card that shows it.
+pub type OutgoingFile = (Vec<u8>, String, Option<Arc<AtomicU64>>);
+
+/// A message going out, whole: what is sent, and what a Retry sends again
+/// when it failed.
+#[derive(Clone)]
+pub struct Outgoing {
+    pub conv_id: String,
+    /// The body, each picture's token a slot ([`image_slot`]) for its tag.
+    pub html: String,
+    pub images: Vec<OutgoingImage>,
+    /// `(bytes, file name)` of files for OneDrive.
+    pub files: Vec<(Vec<u8>, String)>,
+    /// The message shown as pending for this send.
+    pub pending_id: String,
+    /// The `mentions` property, when people were mentioned.
+    pub mentions: Option<String>,
+}
+
+/// The properties the official client sends with every message (the
+/// 2026-10-27 capture), with the mentions filled in.
+pub fn message_properties(mentions: Option<String>) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::Value::{Null, String as Str};
+    let mut properties: serde_json::Map<String, serde_json::Value> = [
+        ("importance", Str(String::new())),
+        ("subject", Str(String::new())),
+        ("title", Str(String::new())),
+        ("cards", Str("[]".into())),
+        ("links", Str("[]".into())),
+        ("mentions", Str("[]".into())),
+        ("onbehalfof", Null),
+        ("files", Str("[]".into())),
+        ("policyViolation", Null),
+        ("formatVariant", Str("TEAMS".into())),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    if let Some(m) = mentions {
+        properties.insert("mentions".into(), Str(m));
+    }
+    properties
+}
+
+/// Send a composed message as the official client does, `my_id` signed
+/// in: a draft group is made first; files go to my OneDrive's chat folder,
+/// each shared to the organisation, and ride along as file cards; the
+/// first link gets its preview; each picture is uploaded into the slot its
+/// token left, or after the text when its token was taken out. The
+/// conversation it went to (a draft group's new thread).
+pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: String, images: Vec<OutgoingImage>, files: Vec<OutgoingFile>, mentions: Option<String>) -> Result<String> {
+    let conv_id = match draft_members(&conv_id) {
+        Some(others) => {
+            let mut all = vec![my_id.to_string()];
+            all.extend(others);
+            client.create_group_chat(&all).await.context("making the group")?
+        }
+        None => conv_id,
+    };
+    let mut properties = message_properties(mentions);
+    if !files.is_empty() {
+        let (_, site) = client.my_drive().await?;
+        let mut entries = Vec::new();
+        for (bytes, name, done) in files {
+            let uploaded = client.upload_chat_file(&name, bytes, done).await?;
+            let (share_url, share_id) = client.create_org_link(&uploaded.id).await?;
+            entries.push(file_property_entry(&uploaded, &site, &share_url, &share_id));
+        }
+        properties.insert("files".into(), serde_json::Value::String(serde_json::Value::Array(entries).to_string()));
+    }
+    // The first link's preview, as the official client attaches it when a
+    // URL is composed; a page that won't describe itself just goes without.
+    if let Some(url) = composed_hrefs(&html).into_iter().next() {
+        match client.url_info(&url).await {
+            Ok((title, description, thumbnail)) if !title.is_empty() => {
+                let entry = link_property_entry(0, &url, &title, &description, &thumbnail);
+                properties.insert("links".into(), serde_json::Value::String(serde_json::Value::Array(vec![entry]).to_string()));
+            }
+            Ok(_) => {}
+            Err(e) => log::debug!("no link preview for {url}: {e:#}"),
+        }
+    }
+    let properties = serde_json::Value::Object(properties);
+    // A message that is only files still needs a body.
+    let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
+    if images.is_empty() {
+        client.send_message_with(&conv_id, &html, properties, &[]).await?;
+        return Ok(conv_id);
+    }
+    let mut html = html;
+    let mut ids = Vec::new();
+    for (n, (bytes, name, dims)) in images.into_iter().enumerate() {
+        let id = upload_into_slot(client, &conv_id, &mut html, n, bytes, &name, dims).await?;
+        ids.push(id);
+    }
+    client.send_message_with(&conv_id, &html, properties, &ids).await?;
+    Ok(conv_id)
+}
+
+/// Edit our message `edit_id` of `conv_id` to `html`: the pictures it kept
+/// (`kept`, their tags) go back in their slots as they were, the staged
+/// ones are uploaded into theirs, after them in number, or follow the text
+/// when their token was taken out.
+pub async fn deliver_edit(client: &TeamsClient, conv_id: &str, edit_id: &str, html: String, mentions: Option<String>, kept: Vec<String>, staged: Vec<OutgoingImage>) -> Result<()> {
+    let mut html = html;
+    let mut ids: Vec<String> = Vec::new();
+    for (k, tag) in kept.iter().enumerate() {
+        let slot = image_slot(k);
+        if html.contains(&slot) {
+            html = html.replacen(&slot, tag, 1);
+            ids.extend(attr(tag, "src").as_deref().and_then(ams_object_id));
+        }
+    }
+    for (n, (bytes, name, dims)) in staged.into_iter().enumerate() {
+        let id = upload_into_slot(client, conv_id, &mut html, kept.len() + n, bytes, &name, dims).await?;
+        ids.push(id);
+    }
+    client.edit_message(conv_id, edit_id, &html, mentions.as_deref(), &ids).await
+}
+
+/// Upload picture `bytes` (`name`) for `conv_id` and put its tag in slot
+/// `n` of `html`, or after the text when the slot isn't there; its id.
+async fn upload_into_slot(client: &TeamsClient, conv_id: &str, html: &mut String, n: usize, bytes: Vec<u8>, name: &str, dims: Option<(f32, f32)>) -> Result<String> {
+    let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
+    let id = client.upload_image(conv_id, name, bytes).await?;
+    let tag = ams_image_tag(&id, &ext, dims);
+    let slot = image_slot(n);
+    if html.contains(&slot) {
+        *html = html.replacen(&slot, &tag, 1);
+    } else {
+        html.push_str(&format!("<p>{tag}</p>"));
+    }
+    Ok(id)
+}
+
+/// The id of the row shown for a message sent at `ms` (unix ms).
+pub fn pending_id(ms: i64) -> String {
+    format!("{PENDING_ID}{ms}")
+}
+
+/// The id a pending message's `n`th picture is kept under.
+pub fn pending_image_id(pending_id: &str, n: usize) -> String {
+    format!("{pending_id}-img{n}")
+}
+
+/// The row for a message just sent, shown until the service's copy lands:
+/// ours (`me`, `(object id, name)`), sent `now`, with `html` (its pictures'
+/// slots) made what the transcript draws, a picture at each slot in the
+/// order they come, then those with no slot; `images` are the pictures'
+/// dimensions, by number. Each picture's id is [`pending_image_id`].
+pub fn pending_message(pending_id: &str, me: (&str, &str), now: chrono::DateTime<chrono::Utc>, html: &str, images: &[Option<(f32, f32)>], files: &[String]) -> MessageVm {
+    let mut html = html.to_string();
+    let mut order: Vec<(usize, usize)> = (0..images.len()).filter_map(|n| html.find(&image_slot(n)).map(|at| (at, n))).collect();
+    order.sort();
+    let mut order: Vec<usize> = order.into_iter().map(|(_, n)| n).collect();
+    for n in &order {
+        html = html.replacen(&image_slot(*n), PICTURE_MARK, 1);
+    }
+    let unplaced: Vec<usize> = (0..images.len()).filter(|n| !order.contains(n)).collect();
+    order.extend(unplaced);
+    let (body, mut vm_images) = process_message_html(&html);
+    let (body, reply) = split_reply(&body);
+    for n in order {
+        let dims = images[n];
+        vm_images.push(MsgImage { id: pending_image_id(pending_id, n), w: dims.map(|d| d.0), h: dims.map(|d| d.1), url: None });
+    }
+    let iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    MessageVm {
+        id: pending_id.to_string(),
+        sender: me.1.to_string(),
+        sender_id: Some(me.0.to_string()),
+        html: body,
+        time: short_time(&iso),
+        iso,
+        from_me: true,
+        reactions: Vec::new(),
+        reaction_users: Default::default(),
+        images: vm_images,
+        links: Vec::new(),
+        links_raw: None,
+        files: files
+            .iter()
+            .map(|name| FileCard { name: name.clone(), ext: name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default(), url: String::new() })
+            .collect(),
+        forwarded: None,
+        recording: None,
+        thread_root: None,
+        standalone_emoji: None,
+        reply,
+        call_event: None,
+        member_event: None,
+        subject: None,
+        pending: true,
+    }
+}
+
+/// Drop the pending rows the service has since answered for: any from
+/// before its newest message of ours (a minute of clock slack).
+pub fn settle_pending(messages: &mut Vec<MessageVm>) {
+    let newest_mine = messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).max();
+    let Some(newest) = newest_mine else { return };
+    messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-10-30T12:00:00Z").map(|t| t.with_timezone(&chrono::Utc)).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_pending_row_is_ours_with_its_pictures_in_slot_order_then_the_rest() {
+        let html = format!("<p>two {} one {}</p>", image_slot(1), image_slot(0));
+        let m = pending_message("pending-5", ("fx-me", "Alex"), now(), &html, &[Some((10., 20.)), None, Some((1., 1.))], &["notes.txt".to_string()]);
+        assert!(m.pending && m.from_me);
+        assert_eq!((m.sender.as_str(), m.sender_id.as_deref()), ("Alex", Some("fx-me")));
+        let ids: Vec<&str> = m.images.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["pending-5-img1", "pending-5-img0", "pending-5-img2"]);
+        assert_eq!((m.images[1].w, m.images[1].h), (Some(10.), Some(20.)));
+        assert_eq!(m.files[0].ext, "txt");
+        assert!(!m.html.contains('\u{FFFC}'));
+    }
+
+    #[test]
+    fn a_reply_shows_its_card_on_the_pending_row() {
+        let reply = crate::composer::ReplyTo { id: "1".into(), author: "Ana".into(), mri: "8:orgid:a".into(), preview: "the plan".into() };
+        let m = pending_message("pending-1", ("me", "Me"), now(), &reply.quote("<p>yes</p>"), &[], &[]);
+        assert_eq!(m.reply.as_ref().map(|r| (r.author.as_str(), r.preview.as_str())), Some(("Ana", "the plan")));
+        assert!(!m.html.contains("blockquote"));
+    }
+
+    #[test]
+    fn pending_rows_go_once_the_service_has_a_newer_message_of_ours() {
+        let row = |id: &str, mine: bool, pending: bool| {
+            let mut m = pending_message(id, ("me", "Me"), now(), "<p>x</p>", &[], &[]);
+            m.from_me = mine;
+            m.pending = pending;
+            m
+        };
+        let mut messages = vec![row("1000", true, false), row("pending-900", true, true), row("pending-70000", true, true)];
+        settle_pending(&mut messages);
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["1000", "pending-70000"]);
+        // Nothing of ours from the service yet: every pending row stays.
+        let mut theirs = vec![row("1000", false, false), row("pending-900", true, true)];
+        settle_pending(&mut theirs);
+        assert_eq!(theirs.len(), 2);
+    }
+
+    #[test]
+    fn every_message_carries_the_official_properties() {
+        let p = message_properties(Some("[{\"itemid\":0}]".into()));
+        assert_eq!(p.get("formatVariant").and_then(|v| v.as_str()), Some("TEAMS"));
+        assert_eq!(p.get("mentions").and_then(|v| v.as_str()), Some("[{\"itemid\":0}]"));
+        assert_eq!(p.len(), 10);
+    }
+
+    #[test]
+    fn a_draft_group_names_the_others() {
+        assert_eq!(draft_members("draft:a,b,"), Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(draft_members("19:x@thread.v2"), None);
+    }
+}

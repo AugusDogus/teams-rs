@@ -9429,7 +9429,9 @@ dependencies = [
 name = "teams-model"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
+ "log",
  "serde",
  "serde_json",
  "teams-core",
