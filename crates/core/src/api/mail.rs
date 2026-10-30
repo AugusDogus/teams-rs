@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
+use super::gate::Change;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -392,6 +393,7 @@ impl TeamsClient {
     /// file fails to attach the draft is already saved, and the error
     /// names it.
     pub async fn mail_create_draft(&self, req: &DraftRequest) -> Result<SavedDraft> {
+        self.write_guard("saving a mail draft", Change::Other)?;
         let html = req.body.html();
         let draft: SavedDraft = match &req.kind {
             DraftKind::New => {
@@ -444,6 +446,7 @@ impl TeamsClient {
     /// each file attached. When a step fails the ones before it are made,
     /// and the error says which.
     pub async fn mail_update_draft(&self, update: &DraftUpdate) -> Result<SavedDraft> {
+        self.write_guard("changing a mail draft", Change::Other)?;
         let id = &update.draft_id;
         let path = format!("me/messages/{}", urlencode(id));
         let mut draft = SavedDraft { id: id.clone(), web_link: update.web_link.clone() };
@@ -471,6 +474,7 @@ impl TeamsClient {
     /// One file onto a draft: in one request when small, else through an
     /// upload session.
     async fn attach_to_draft(&self, draft_id: &str, file: &DraftFile) -> Result<()> {
+        self.write_guard("attaching a file to a mail draft", Change::Other)?;
         let path = format!("me/messages/{}/attachments", urlencode(draft_id));
         let (is_inline, content_id) = match &file.placement {
             Placement::Attached => (false, None),

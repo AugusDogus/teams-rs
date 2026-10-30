@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
+use super::gate::Change;
 use super::mail::urlencode;
 
 /// Requests in flight at once: Outlook's limit per mailbox.
@@ -72,6 +73,9 @@ impl TeamsClient {
         struct Id {
             id: String,
         }
+        if let Err(refused) = self.write_guard("moving mail", Change::Other) {
+            return (id.to_string(), Err(refused));
+        }
         let path = format!("me/messages/{}/move", urlencode(id));
         let moved = match self.graph_send(reqwest::Method::POST, &path, GraphBody::Json(json!({ "destinationId": folder_id }))).await {
             Ok(text) => serde_json::from_str::<Id>(&text).context("parsing the moved message").map(|m| Moved { id: id.to_string(), new_id: m.id }),
@@ -81,6 +85,9 @@ impl TeamsClient {
     }
 
     async fn mark_one(&self, id: &str, read: bool) -> (String, Result<String>) {
+        if let Err(refused) = self.write_guard("marking mail read", Change::Other) {
+            return (id.to_string(), Err(refused));
+        }
         let path = format!("me/messages/{}", urlencode(id));
         let marked = self.graph_send(reqwest::Method::PATCH, &path, GraphBody::Json(json!({ "isRead": read }))).await.map(|_| id.to_string());
         (id.to_string(), marked)

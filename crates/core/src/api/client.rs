@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 
+use crate::api::gate::{Change, Mode, Refused};
 use crate::api::models::{EmojiCatalog, MessagesPage, FetchUsersResponse, Message, MessagesResponse, UpdatesResponse};
 use crate::auth::TokenManager;
 use crate::consts;
@@ -104,6 +105,9 @@ pub struct TeamsClient {
     /// This run's OWA session id, sent with every OWA call as the web
     /// client sends its own.
     owa_session: uuid::Uuid,
+    /// Whether this client may change what the service holds (see
+    /// [`crate::api::gate`]).
+    mode: Mode,
 }
 
 /// The SharePoint host a file link is on (`x.sharepoint.com`, or a
@@ -191,7 +195,19 @@ impl LoopFile {
 }
 
 impl TeamsClient {
+    /// The client of the app the user works in: every write goes.
     pub fn new(tokens: Arc<TokenManager>) -> Self {
+        Self::with_mode(tokens, Mode::Live)
+    }
+
+    /// A client for a copy beside the live app (an observer): it reads
+    /// everything, and refuses every write, before any request, but those
+    /// to messages in the notes chat ([`crate::api::gate::NOTES_CONV`]).
+    pub fn new_observer(tokens: Arc<TokenManager>) -> Self {
+        Self::with_mode(tokens, Mode::Observer)
+    }
+
+    fn with_mode(tokens: Arc<TokenManager>, mode: Mode) -> Self {
         Self {
             http: reqwest::Client::new(),
             tokens,
@@ -199,7 +215,30 @@ impl TeamsClient {
             // threads query every time, so ask it once ever.
             classic_channels: Arc::new(std::sync::Mutex::new(crate::store::load(CLASSIC_CHANNELS_FILE).unwrap_or_default())),
             owa_session: uuid::Uuid::new_v4(),
+            mode,
         }
+    }
+
+    /// Whether this client may change what the service holds.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The write gate, called by every method that changes the service
+    /// before it makes any request: `what` (a phrase, "sending a message")
+    /// goes when the mode permits `change`, and is otherwise logged and
+    /// refused with a [`Refused`].
+    pub(crate) fn write_guard(&self, what: &'static str, change: Change<'_>) -> Result<()> {
+        if self.mode.permits(change) {
+            return Ok(());
+        }
+        let conv = match change {
+            Change::Message(conv) => Some(conv.to_string()),
+            Change::Other => None,
+        };
+        let refused = Refused { what, conv };
+        log::warn!("write gate: {refused}");
+        Err(refused.into())
     }
 
     fn note_classic_channel(&self, channel_id: &str) {
@@ -487,6 +526,7 @@ impl TeamsClient {
     /// `"<id>;<now ms>;<id>"` as the `consumptionhorizon` property when a chat
     /// is open (this is what "read receipts" means to other clients).
     pub async fn set_consumption_horizon(&self, conv_id: &str, last_message_id: i64) -> Result<()> {
+        self.write_guard("marking a chat read", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name=consumptionhorizon",
@@ -516,6 +556,7 @@ impl TeamsClient {
 
     /// Edit one of our messages in place: PUT the new HTML over the old id.
     pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, mentions: Option<&str>, ams_ids: &[String]) -> Result<()> {
+        self.write_guard("editing a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -561,6 +602,7 @@ impl TeamsClient {
     /// Remove our reaction `key` from a message. DELETE is what official
     /// clients do; a PUT of value 0 leaves a phantom entry they keep showing.
     pub async fn delete_reaction(&self, conv_id: &str, message_id: &str, key: &str) -> Result<()> {
+        self.write_guard("removing a reaction", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
@@ -595,6 +637,7 @@ impl TeamsClient {
     /// with `{ "<name>": value }`, the shape the official client uses for
     /// reactions and for the activity feed's read marks.
     pub async fn set_message_property(&self, conv_id: &str, message_id: &str, name: &str, value: serde_json::Value) -> Result<()> {
+        self.write_guard("setting a message's property", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name={name}",
@@ -647,6 +690,7 @@ impl TeamsClient {
     }
 
     pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
+        self.write_guard("reacting to a message", Change::Message(conv_id))?;
         if !on {
             return self.delete_reaction(conv_id, message_id, key).await;
         }
@@ -680,6 +724,7 @@ impl TeamsClient {
     // ---- Presence (`/ups`) ----
 
     async fn ups_put(&self, path: &str, body: Option<serde_json::Value>) -> Result<()> {
+        self.write_guard("changing your presence", Change::Other)?;
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
         let url = format!("{}/ups/noam/v1/{}", consts::API_BASE, path);
         trace_request("PUT", &url);
@@ -705,6 +750,7 @@ impl TeamsClient {
     /// was forced. The web client PUTs this right after registering with
     /// trouter, and again when its activity changes (a call).
     pub async fn register_presence_endpoint(&self, endpoint_id: &str, availability: &str, activity: &str) -> Result<()> {
+        self.write_guard("registering this copy as a presence endpoint", Change::Other)?;
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
         let url = format!("{}/ups/noam/v1/me/endpoints/", consts::API_BASE);
         let body = serde_json::json!({
@@ -878,6 +924,7 @@ impl TeamsClient {
     }
 
     async fn folder_request(&self, body: serde_json::Value) -> Result<crate::api::models::FoldersResponse> {
+        self.write_guard("changing the chat folders", Change::Other)?;
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
@@ -898,6 +945,7 @@ impl TeamsClient {
 
     /// PUT one property of a conversation (`…/properties?name=<name>`).
     pub async fn set_conversation_property(&self, conv_id: &str, name: &str, value: serde_json::Value) -> Result<()> {
+        self.write_guard("setting a chat's property", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name={}",
@@ -952,6 +1000,7 @@ impl TeamsClient {
     /// Forward messages to other chats through the service's own forward
     /// call (which is what carries the "Forwarded" attribution).
     pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String]) -> Result<()> {
+        self.write_guard("forwarding messages", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -1009,6 +1058,7 @@ impl TeamsClient {
 
     /// Delete one of our messages (a soft delete, like the official client).
     pub async fn delete_message(&self, conv_id: &str, message_id: &str) -> Result<()> {
+        self.write_guard("deleting a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}?behavior=softDelete",
@@ -1059,6 +1109,7 @@ impl TeamsClient {
     }
 
     pub async fn set_recent_reactions(&self, keys: &[String]) -> Result<()> {
+        self.write_guard("saving the recent reactions", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties?name=recentReactions", consts::API_BASE, consts::REGION);
         let body = serde_json::json!({ "recentReactions": serde_json::to_string(keys)? });
@@ -1323,6 +1374,7 @@ impl TeamsClient {
     /// `RespondToCalendarEvent` with the response sent to the organizer and
     /// no note. `response` is `Accept`, `Tentative` or `Decline`.
     pub async fn respond_to_event(&self, graph_event_id: &str, response: &str) -> Result<()> {
+        self.write_guard("answering a meeting invitation", Change::Other)?;
         let item_id = self.owa_item_id(graph_event_id).await?;
         let tz = self.owa_time_zone().await.unwrap_or_else(|e| {
             log::warn!("owa time zone: {e:#}; responding in UTC");
@@ -1397,6 +1449,7 @@ impl TeamsClient {
         bytes: Vec<u8>,
         progress: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     ) -> Result<crate::api::models::UploadedFile> {
+        self.write_guard("uploading a file to OneDrive", Change::Other)?;
         use std::sync::atomic::Ordering;
         let path = format!("me/drive/root:/Microsoft Teams Chat Files/{}", encode_path_segment(name));
         let select = "$select=id,name,size,webUrl,eTag,sharepointIds,file,parentReference";
@@ -1440,6 +1493,7 @@ impl TeamsClient {
     /// A view link to one of my OneDrive items for everyone in the
     /// organisation: `(share url, share id)`.
     pub async fn create_org_link(&self, item_id: &str) -> Result<(String, String)> {
+        self.write_guard("sharing a OneDrive file", Change::Other)?;
         let text = self
             .graph_send(
                 reqwest::Method::POST,
@@ -1455,6 +1509,7 @@ impl TeamsClient {
 
     /// Delete one of my OneDrive items (the probe's cleanup).
     pub async fn delete_drive_item(&self, item_id: &str) -> Result<()> {
+        self.write_guard("deleting a OneDrive file", Change::Other)?;
         self.graph_send(reqwest::Method::DELETE, &format!("me/drive/items/{item_id}"), GraphBody::None).await?;
         Ok(())
     }
@@ -1495,6 +1550,7 @@ impl TeamsClient {
     /// Exchange makes the meeting and its join link, and it sends the
     /// invitations.
     pub async fn create_event(&self, ev: &NewEvent) -> Result<String> {
+        self.write_guard("putting an event on the calendar", Change::Other)?;
         let stamp = |t: &chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
         let attendee = |(email, name): &(String, String), kind: &str| {
             serde_json::json!({ "emailAddress": { "address": email, "name": name }, "type": kind })
@@ -1646,6 +1702,7 @@ impl TeamsClient {
     /// as UTC under a UTC context, and the event's own zone is set to the
     /// mailbox's, as the official client sets it.
     pub async fn move_event_quietly(&self, graph_event_id: &str, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime) -> Result<()> {
+        self.write_guard("moving a calendar event", Change::Other)?;
         let item_id = self.owa_item_id(graph_event_id).await?;
         // Exchange reads the times in the zone the item is given, so they
         // go as the wall time in the mailbox's zone, as the official
@@ -1719,6 +1776,7 @@ impl TeamsClient {
     /// Take an event off the calendar: one of ours, or one on a shared
     /// calendar we may edit.
     pub async fn delete_event(&self, calendar_id: Option<&str>, event_id: &str) -> Result<()> {
+        self.write_guard("taking an event off the calendar", Change::Other)?;
         self.graph_send(reqwest::Method::DELETE, &Self::event_path(calendar_id, event_id), GraphBody::None).await?;
         Ok(())
     }
@@ -2364,6 +2422,7 @@ impl TeamsClient {
     /// emoji's id (`<name>;<document id>`), which messages and reactions
     /// use. The name is letters, digits and underscores.
     pub async fn create_custom_emoji(&self, name: &str, bytes: Vec<u8>) -> Result<String> {
+        self.write_guard("making a custom emoji", Change::Other)?;
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             bail!("a custom emoji's name is letters, digits and underscores");
         }
@@ -2565,6 +2624,7 @@ impl TeamsClient {
     /// A raw POST to the middle tier (probes): `path` is relative to
     /// `/api/mt/<region>/`, version included.
     pub async fn mt_post_raw(&self, path: &str, body: &serde_json::Value) -> Result<(u16, String)> {
+        self.write_guard("a raw middle-tier POST", Change::Other)?;
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!("{}/api/mt/{}/{}", consts::API_BASE, consts::REGION, path);
         trace_request("POST", &url);
@@ -2621,6 +2681,7 @@ impl TeamsClient {
     /// client makes: the thread's rcmetadata flag (`f` 1 to follow, 3 to
     /// stop) and a `follow` emotion on its root (1 on, 0 off).
     pub async fn set_thread_follow(&self, channel_id: &str, root_id: &str, follow: bool) -> Result<()> {
+        self.write_guard("following a thread", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let me = self.tokens.user_id().await;
         let url = format!(
@@ -2648,6 +2709,7 @@ impl TeamsClient {
 
     /// We have read a thread up to `latest_reply_id`.
     pub async fn mark_thread_read(&self, channel_id: &str, root_id: &str, latest_reply_id: i64) -> Result<()> {
+        self.write_guard("marking a thread read", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/rcmetadata/{root_id}",
@@ -2687,6 +2749,7 @@ impl TeamsClient {
     /// client's dialog sends: 0 for none, -1 for all of it, or a time in
     /// epoch ms to share from.
     pub async fn add_members(&self, conv_id: &str, object_ids: &[String], share_history_time: i64) -> Result<()> {
+        self.write_guard("adding people to a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!("{}/api/chatsvc/{}/v1/threads/{}/members", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
         let members: Vec<serde_json::Value> = object_ids
@@ -2904,6 +2967,7 @@ impl TeamsClient {
     /// 2026-09-17): every member an Admin, `threadType: chat`. Returns the
     /// thread id.
     pub async fn create_group_chat(&self, object_ids: &[String]) -> Result<String> {
+        self.write_guard("making a group chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!("{}/api/chatsvc/{}/v1/threads", consts::API_BASE, consts::REGION);
         let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
@@ -2933,6 +2997,7 @@ impl TeamsClient {
     /// Remove someone from a group chat (ourselves included: that is
     /// leaving it).
     pub async fn remove_member(&self, conv_id: &str, object_id: &str) -> Result<()> {
+        self.write_guard("removing someone from a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/threads/{}/members/8:orgid:{object_id}",
@@ -2953,6 +3018,7 @@ impl TeamsClient {
     /// Name a group chat (an empty name takes the name away, so it reads
     /// as its members again).
     pub async fn set_topic(&self, conv_id: &str, topic: &str) -> Result<()> {
+        self.write_guard("naming a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!("{}/api/chatsvc/{}/v1/threads/{}/properties?name=topic", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
         trace_request("PUT", &url);
@@ -3059,6 +3125,7 @@ impl TeamsClient {
     /// control message the official client posts (at most every 20 s while
     /// typing).
     pub async fn send_typing(&self, conv_id: &str) -> Result<()> {
+        self.write_guard("sending a typing notice", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let body = json!({ "content": "", "contenttype": "Application/Message", "messagetype": "Control/Typing" });
         let url = format!(
@@ -3102,6 +3169,7 @@ impl TeamsClient {
     /// Create an AMS object shared into `conv_id` and upload the image's
     /// bytes; the id slots into an AMSImage tag and `amsreferences`.
     pub async fn upload_image(&self, conv_id: &str, filename: &str, bytes: Vec<u8>) -> Result<String> {
+        self.write_guard("uploading a picture", Change::Message(conv_id))?;
         // AMS (asm.skype.com) authenticates with the Skype token, classic
         // style: `Authorization: skype_token <token>`.
         let token = self.authorize_calling().await?.skype_token;
@@ -3157,6 +3225,7 @@ impl TeamsClient {
     }
 
     async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
+        self.write_guard("sending a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();

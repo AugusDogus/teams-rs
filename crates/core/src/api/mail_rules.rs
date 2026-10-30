@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::client::{GraphBody, TeamsClient};
+use super::gate::Change;
 use super::mail::{parse_address, MailAddress, MailFolder};
 
 const RULES: &str = "me/mailFolders/inbox/messageRules";
@@ -291,6 +292,7 @@ impl TeamsClient {
     /// Make a rule; it runs on mail arriving from now on. One that
     /// [`NewRule::check`] refuses is never sent.
     pub async fn mail_create_rule(&self, rule: &NewRule) -> Result<MessageRule> {
+        self.write_guard("making an inbox rule", Change::Other)?;
         rule.check().map_err(|p| anyhow::anyhow!("{p}; no rule was made"))?;
         let sequence = match rule.sequence {
             Some(s) => s,
@@ -314,6 +316,7 @@ impl TeamsClient {
     /// Change a rule as Graph's PATCH does: the parts given, each whole.
     /// A change that [`RuleEdit::check`] refuses is never sent.
     pub async fn mail_update_rule(&self, id: &str, edit: &RuleEdit) -> Result<MessageRule> {
+        self.write_guard("changing an inbox rule", Change::Other)?;
         edit.check().map_err(|p| anyhow::anyhow!("{p}; rule {id} was not changed"))?;
         let mut body = serde_json::Map::new();
         if let Some(name) = &edit.name {
@@ -342,6 +345,7 @@ impl TeamsClient {
 
     /// Delete a rule. Mail it already moved stays where it went.
     pub async fn mail_delete_rule(&self, id: &str) -> Result<()> {
+        self.write_guard("deleting an inbox rule", Change::Other)?;
         let path = format!("{RULES}/{}", super::mail::urlencode(id));
         self.graph_send(reqwest::Method::DELETE, &path, GraphBody::None).await.with_context(|| format!("deleting rule {id}"))?;
         Ok(())
@@ -350,6 +354,7 @@ impl TeamsClient {
     /// Make a mail folder, at the top level or under `parent` (a folder
     /// as [`Self::mail_folder_id`] finds one).
     pub async fn mail_create_folder(&self, name: &str, parent: Option<&str>) -> Result<MailFolder> {
+        self.write_guard("making a mail folder", Change::Other)?;
         let path = match parent {
             Some(parent) => format!("me/mailFolders/{}/childFolders", super::mail::urlencode(&self.mail_folder_id(parent).await?)),
             None => "me/mailFolders".to_string(),
