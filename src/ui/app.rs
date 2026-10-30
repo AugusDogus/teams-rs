@@ -1295,9 +1295,11 @@ pub struct AppRoot {
     /// The default calendar's events (the Teams feed), kept apart so a
     /// shared calendar's reload doesn't drop them.
     own_events: Vec<EventVm>,
-    /// The calendar load under way, both halves taken together (see
-    /// `load_calendar`).
-    cal_load: Option<calendar::CalLoad>,
+    /// Each range's events as last fetched, drawn at once when the grid
+    /// comes back to it (see `load_calendar`).
+    cal_cache: HashMap<(chrono::NaiveDate, chrono::NaiveDate), calendar::CalRange>,
+    /// The range whose events the grid holds.
+    cal_shown: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
     cal_load_gen: u32,
     /// Whether our window is the active one (no notification for the open
     /// chat while it is).
@@ -2428,7 +2430,8 @@ impl AppRoot {
             calendars_menu: None,
             shared_events: Vec::new(),
             own_events: Vec::new(),
-            cal_load: None,
+            cal_cache: HashMap::new(),
+            cal_shown: None,
             cal_load_gen: 0,
             window_active: true,
             call_window_active: false,

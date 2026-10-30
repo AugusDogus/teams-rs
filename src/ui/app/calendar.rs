@@ -3,9 +3,14 @@ use super::*;
 impl AppRoot {
     /// The inclusive-start / exclusive-end dates of the currently visible period.
     pub(super) fn cal_range(&self) -> (chrono::NaiveDate, chrono::NaiveDate) {
+        Self::range_for(self.cal_view, self.cal_anchor)
+    }
+
+    /// The dates `view` shows around `anchor`.
+    fn range_for(view: CalView, anchor: chrono::NaiveDate) -> (chrono::NaiveDate, chrono::NaiveDate) {
         use chrono::{Datelike, Duration};
-        let a = self.cal_anchor;
-        match self.cal_view {
+        let a = anchor;
+        match view {
             CalView::Day => (a, a + Duration::days(1)),
             CalView::WorkWeek => {
                 let monday = a - Duration::days(a.weekday().num_days_from_monday() as i64);
@@ -16,7 +21,7 @@ impl AppRoot {
                 (sunday, sunday + Duration::days(7))
             }
             CalView::Month => {
-                let first = a.with_day(1).unwrap();
+                let first = a.with_day(1).unwrap_or(a);
                 // Grid starts on the Sunday on/before the 1st and spans 6 weeks.
                 let grid_start =
                     first - Duration::days(first.weekday().num_days_from_sunday() as i64);
@@ -25,6 +30,26 @@ impl AppRoot {
         }
     }
 
+    /// Where the arrows take `anchor` in `view`: a day, a week, or about a
+    /// month (the 15th to the 15th).
+    fn shifted_anchor(view: CalView, anchor: chrono::NaiveDate, forward: bool) -> chrono::NaiveDate {
+        use chrono::{Datelike, Duration};
+        let step = match view {
+            CalView::Day => Duration::days(1),
+            CalView::WorkWeek | CalView::Week => Duration::days(7),
+            CalView::Month => {
+                let mid = anchor.with_day(15).unwrap_or(anchor);
+                let moved = if forward { mid + Duration::days(31) } else { mid - Duration::days(31) };
+                return moved.with_day(15).unwrap_or(moved);
+            }
+        };
+        if forward { anchor + step } else { anchor - step }
+    }
+
+    /// Draw the range on screen and fetch it fresh. A range seen before is
+    /// drawn at once from what it held then, and the fetch replaces it
+    /// when in; the range already on screen keeps what it shows (an edit
+    /// just made there is newer than any copy).
     pub(super) fn load_calendar(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.cal_work_asked, true) {
             let client = self.client.clone();
@@ -36,75 +61,159 @@ impl AppRoot {
                 Err(e) => log::warn!("calendar: the working hours: {e:#}"),
             });
         }
-        let (start_d, end_d) = self.cal_range();
+        let range = self.cal_range();
+        if self.cal_shown != Some(range) {
+            self.cal_shown = Some(range);
+            if let Some((own, shared)) = self.held_events(range) {
+                self.own_events = own;
+                self.shared_events = shared;
+                self.merge_events(cx);
+            }
+        }
+        self.fetch_calendar(range, Ahead::Both, cx);
+    }
+
+    /// What the cache holds for `range`: its own fetch, or failing that
+    /// whatever held ranges overlap it (a work week's days within a week,
+    /// a week within a month), each event once.
+    fn held_events(&self, range: (chrono::NaiveDate, chrono::NaiveDate)) -> Option<(Vec<EventVm>, Vec<EventVm>)> {
+        if let Some(held) = self.cal_cache.get(&range) {
+            return Some((held.own.clone(), held.shared.clone()));
+        }
+        let overlapping: Vec<&CalRange> = self.cal_cache.iter().filter(|(k, _)| k.0 < range.1 && range.0 < k.1).map(|(_, held)| held).collect();
+        if overlapping.is_empty() {
+            return None;
+        }
+        let once = |events: Vec<&EventVm>| {
+            let mut seen = HashSet::new();
+            events.into_iter().filter(|e| seen.insert(e.id.clone())).cloned().collect::<Vec<_>>()
+        };
+        Some((once(overlapping.iter().flat_map(|h| &h.own).collect()), once(overlapping.iter().flat_map(|h| &h.shared).collect())))
+    }
+
+    /// The calendar was changed here (an event made, moved or deleted, the
+    /// calendars shown) or a new invite came: every range held may be
+    /// stale, so they are dropped and the one on screen fetched.
+    pub(super) fn calendar_changed(&mut self, cx: &mut Context<Self>) {
+        self.cal_cache.clear();
+        self.load_calendar(cx);
+    }
+
+    /// Fetch a range's events, the user's own calendar and the shared ones
+    /// together (so the grid takes both at once rather than the shared ones
+    /// landing seconds after), into the cache, and onto the grid if it is
+    /// the range on screen; then the ranges `ahead` names (see
+    /// `fetch_ahead`). Only a whole fetch is held: one whose calendars did
+    /// not all answer is drawn when the range has nothing better.
+    fn fetch_calendar(&mut self, range: (chrono::NaiveDate, chrono::NaiveDate), ahead: Ahead, cx: &mut Context<Self>) {
         // The range's days are local: ask from local midnight (as the
         // official client does), not UTC midnight, which is the evening
         // before here and would miss the last evening of the range.
         let local_midnight = |d: chrono::NaiveDate| {
-            d.and_hms_opt(0, 0, 0)
-                .unwrap()
+            let midnight = d.and_time(chrono::NaiveTime::MIN);
+            midnight
                 .and_local_timezone(chrono::Local)
                 .single()
                 .map(|t| t.with_timezone(&chrono::Utc))
-                .unwrap_or_else(|| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
+                .unwrap_or_else(|| midnight.and_utc())
                 .to_rfc3339()
         };
-        let start = local_midnight(start_d);
-        let end = local_midnight(end_d);
-        // One load: the user's own calendar and the shared ones asked for
-        // together, and the grid takes both at once when the last is in,
-        // rather than the shared ones landing seconds after the user's.
+        let (start, end) = (local_midnight(range.0), local_midnight(range.1));
         self.cal_load_gen = self.cal_load_gen.wrapping_add(1);
         let gen = self.cal_load_gen;
-        self.cal_load = Some(CalLoad { gen, own: None, shared: None });
         let client = self.client.clone();
-        let (s2, e2) = (start.clone(), end.clone());
+        let known = (!self.graph_calendars.is_empty()).then(|| self.graph_calendars.clone());
+        // Every calendar other than the default one is drawn only once
+        // ticked (see `calendar_shown`).
+        let shown = self.prefs.shown_calendars.clone();
         self.spawn_api(
             cx,
-            async move { client.list_calendar(&start, &end).await },
+            async move {
+                let shared = async {
+                    let (cals, listed) = match known {
+                        Some(cals) => (cals, None),
+                        None => match client.graph_calendars().await {
+                            Ok(cals) => (cals.clone(), Some(cals)),
+                            Err(e) => {
+                                log::warn!("graph calendars: {e:#}");
+                                (Vec::new(), None)
+                            }
+                        },
+                    };
+                    let fetches = cals.into_iter().filter(|c| !c.is_default_calendar && shown.contains(&c.id)).map(|cal| {
+                        let client = client.clone();
+                        let (start, end) = (start.clone(), end.clone());
+                        async move {
+                            match client.graph_calendar_view(&cal.id, &start, &end).await {
+                                Ok(events) => Some(events.into_iter().map(|e| build_event_from_graph(e, Some(&cal))).collect::<Vec<_>>()),
+                                Err(e) => {
+                                    log::warn!("calendar {}: {e:#}", cal.name);
+                                    None
+                                }
+                            }
+                        }
+                    });
+                    let answers = futures::future::join_all(fetches).await;
+                    let whole = answers.iter().all(Option::is_some);
+                    (answers.into_iter().flatten().flatten().collect::<Vec<_>>(), whole, listed)
+                };
+                let (own, (shared, whole, listed)) = futures::join!(client.list_calendar(&start, &end), shared);
+                Ok::<_, anyhow::Error>((own, shared, whole, listed))
+            },
             move |this, result, cx| {
-                let events = match result {
+                let Ok((own, shared, whole, listed)) = result else { return };
+                if let Some(cals) = listed.filter(|_| this.graph_calendars.is_empty()) {
+                    this.graph_calendars = cals;
+                }
+                // The user's own calendar unread, the range keeps what it
+                // had: nothing is cached or drawn from half a fetch.
+                let own: Vec<EventVm> = match own {
                     Ok(events) => events.into_iter().map(build_event).collect(),
                     Err(e) => {
                         log::warn!("calendar: {e:#}");
-                        this.own_events.clone()
+                        return;
                     }
                 };
-                this.cal_loaded(gen, Some(events), None, cx);
+                let held = this.cal_cache.get(&range);
+                // A fetch of this range begun later is already in.
+                if held.is_some_and(|held| held.gen > gen) {
+                    return;
+                }
+                let draw = this.cal_shown == Some(range) && (whole || held.is_none());
+                if whole {
+                    this.cal_cache.insert(range, CalRange { gen, own: own.clone(), shared: shared.clone() });
+                }
+                if draw {
+                    this.own_events = own;
+                    this.shared_events = shared;
+                    this.merge_events(cx);
+                }
+                // Exchange answers only a few requests at once for a
+                // mailbox (429 MailboxConcurrency past that), so nothing
+                // more is asked after one that wasn't answered whole.
+                if whole {
+                    this.fetch_ahead(ahead, cx);
+                }
             },
         );
-        if self.graph_calendars.is_empty() {
-            let client = self.client.clone();
-            self.spawn_api(cx, async move { client.graph_calendars().await }, move |this, result, cx| match result {
-                Ok(cals) => {
-                    this.graph_calendars = cals;
-                    this.load_shared_calendars(gen, &s2, &e2, cx);
-                }
-                Err(e) => {
-                    log::warn!("graph calendars: {e:#}");
-                    this.cal_loaded(gen, None, Some(Vec::new()), cx);
-                }
-            });
-        } else {
-            self.load_shared_calendars(gen, &s2, &e2, cx);
-        }
     }
 
-    /// One half of a calendar load is in: the grid takes the load once
-    /// both halves are, the newest load only.
-    fn cal_loaded(&mut self, gen: u32, own: Option<Vec<EventVm>>, shared: Option<Vec<EventVm>>, cx: &mut Context<Self>) {
-        let Some(load) = self.cal_load.as_mut().filter(|l| l.gen == gen) else { return };
-        if own.is_some() {
-            load.own = own;
-        }
-        if shared.is_some() {
-            load.shared = shared;
-        }
-        if load.own.is_some() && load.shared.is_some() {
-            let load = self.cal_load.take().expect("checked");
-            self.own_events = load.own.unwrap_or_default();
-            self.shared_events = load.shared.unwrap_or_default();
-            self.merge_events(cx);
+    /// Fetch, one after the other so the mailbox is never asked too much
+    /// at once, the ranges the arrows lead to that aren't held: the next
+    /// one, then the one before. A step either way is then drawn at once.
+    fn fetch_ahead(&mut self, ahead: Ahead, cx: &mut Context<Self>) {
+        let steps: &[bool] = match ahead {
+            Ahead::Both => &[true, false],
+            Ahead::Back => &[false],
+            Ahead::Done => &[],
+        };
+        for (i, &forward) in steps.iter().enumerate() {
+            let range = Self::range_for(self.cal_view, Self::shifted_anchor(self.cal_view, self.cal_anchor, forward));
+            if !self.cal_cache.contains_key(&range) {
+                let rest = if i + 1 < steps.len() { Ahead::Back } else { Ahead::Done };
+                self.fetch_calendar(range, rest, cx);
+                return;
+            }
         }
     }
 
@@ -115,41 +224,6 @@ impl AppRoot {
     /// calendar drawn by default buries your own.
     pub(super) fn calendar_shown(&self, c: &crate::api::models::GraphCalendar) -> bool {
         c.is_default_calendar || self.prefs.shown_calendars.contains(&c.id)
-    }
-
-    /// The shared calendars' events for load `gen`, asked for all at once.
-    pub(super) fn load_shared_calendars(&mut self, gen: u32, start: &str, end: &str, cx: &mut Context<Self>) {
-        let wanted: Vec<crate::api::models::GraphCalendar> =
-            self.graph_calendars.iter().filter(|c| !c.is_default_calendar && self.calendar_shown(c)).cloned().collect();
-        if wanted.is_empty() {
-            self.cal_loaded(gen, None, Some(Vec::new()), cx);
-            return;
-        }
-        let client = self.client.clone();
-        let (start, end) = (start.to_string(), end.to_string());
-        self.spawn_api(
-            cx,
-            async move {
-                let fetches = wanted.into_iter().map(|cal| {
-                    let client = client.clone();
-                    let (start, end) = (start.clone(), end.clone());
-                    async move {
-                        match client.graph_calendar_view(&cal.id, &start, &end).await {
-                            Ok(events) => events.into_iter().map(|e| build_event_from_graph(e, Some(&cal))).collect::<Vec<_>>(),
-                            Err(e) => {
-                                log::warn!("calendar {}: {e:#}", cal.name);
-                                Vec::new()
-                            }
-                        }
-                    }
-                });
-                Ok::<_, anyhow::Error>(futures::future::join_all(fetches).await.into_iter().flatten().collect::<Vec<_>>())
-            },
-            move |this, result, cx| {
-                let events = result.unwrap_or_else(|_| this.shared_events.clone());
-                this.cal_loaded(gen, None, Some(events), cx);
-            },
-        );
     }
 
     pub(super) fn merge_events(&mut self, cx: &mut Context<Self>) {
@@ -176,7 +250,7 @@ impl AppRoot {
             self.prefs.shown_calendars.push(id);
         }
         self.prefs.save();
-        self.load_calendar(cx);
+        self.calendar_changed(cx);
     }
 
     /// Fetch an event's attendees and full body from Graph, once.
@@ -210,29 +284,10 @@ impl AppRoot {
     }
 
     pub(super) fn cal_shift(&mut self, forward: bool, cx: &mut Context<Self>) {
-        use chrono::{Datelike, Duration};
-        let delta = match self.cal_view {
-            CalView::Day => Duration::days(1),
-            CalView::WorkWeek | CalView::Week => Duration::days(7),
-            CalView::Month => {
-                // Jump roughly a month by moving to the 15th ± ~30 days.
-                let mid = self.cal_anchor.with_day(15).unwrap_or(self.cal_anchor);
-                self.cal_anchor = if forward {
-                    (mid + Duration::days(31)).with_day(15).unwrap()
-                } else {
-                    (mid - Duration::days(31)).with_day(15).unwrap()
-                };
-                self.load_calendar(cx);
-                cx.notify();
-                return;
-            }
-        };
-        self.cal_anchor = if forward {
-            self.cal_anchor + delta
-        } else {
-            self.cal_anchor - delta
-        };
-        self.cal_mini_month = None;
+        self.cal_anchor = Self::shifted_anchor(self.cal_view, self.cal_anchor, forward);
+        if self.cal_view != CalView::Month {
+            self.cal_mini_month = None;
+        }
         self.load_calendar(cx);
         cx.notify();
     }
@@ -349,7 +404,7 @@ impl AppRoot {
             if let Err(e) = result {
                 this.status = Some(format!("Couldn't delete the event: {e:#}"));
             }
-            this.load_calendar(cx);
+            this.calendar_changed(cx);
             cx.notify();
         });
         cx.notify();
@@ -464,7 +519,7 @@ impl AppRoot {
                     if let Err(e) = result {
                         this.status = Some(format!("Couldn't move the event: {e:#}"));
                     }
-                    this.load_calendar(cx);
+                    this.calendar_changed(cx);
                     cx.notify();
                 });
                 cx.notify();
@@ -2140,12 +2195,23 @@ fn format_minute(m: i64) -> String {
     format!("{h12}:{mi:02} {half}")
 }
 
-/// A calendar load under way: its generation (a newer load supersedes
-/// it), and each half as it arrives.
-pub(super) struct CalLoad {
-    pub(super) gen: u32,
-    pub(super) own: Option<Vec<EventVm>>,
-    pub(super) shared: Option<Vec<EventVm>>,
+/// A range's events as last fetched: the fetch's generation (a later
+/// one of the same range replaces it, an earlier one landing late does
+/// not), and each feed's events.
+pub(super) struct CalRange {
+    gen: u32,
+    own: Vec<EventVm>,
+    shared: Vec<EventVm>,
+}
+
+/// The ranges a calendar fetch leads on to (see `AppRoot::fetch_ahead`).
+#[derive(Clone, Copy)]
+enum Ahead {
+    /// The next range and then the one before.
+    Both,
+    /// The one before.
+    Back,
+    Done,
 }
 
 /// A gesture on the time grid.
@@ -2187,6 +2253,21 @@ mod lane_tests {
         assert_eq!(super::span_title(d(2026, 10, 26), d(2026, 10, 30)), "Oct 26 – 30, 2026");
         assert_eq!(super::span_title(d(2026, 10, 26), d(2026, 11, 1)), "Oct 26 – Nov 1, 2026");
         assert_eq!(super::span_title(d(2026, 12, 28), d(2027, 1, 1)), "Dec 28, 2026 – Jan 1, 2027");
+    }
+
+    #[test]
+    fn the_arrows_step_a_range_and_the_month_from_its_middle() {
+        use super::{AppRoot, CalView};
+        let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).expect("date");
+        let friday = d(2026, 10, 30);
+        assert_eq!(AppRoot::range_for(CalView::WorkWeek, friday), (d(2026, 10, 26), d(2026, 10, 31)));
+        assert_eq!(AppRoot::range_for(CalView::Week, friday), (d(2026, 10, 25), d(2026, 11, 1)));
+        let next = AppRoot::shifted_anchor(CalView::WorkWeek, friday, true);
+        assert_eq!(AppRoot::range_for(CalView::WorkWeek, next), (d(2026, 11, 2), d(2026, 11, 7)));
+        // From the 31st, a month on is November, not December.
+        assert_eq!(AppRoot::shifted_anchor(CalView::Month, d(2026, 10, 31), true), d(2026, 11, 15));
+        assert_eq!(AppRoot::shifted_anchor(CalView::Month, d(2026, 3, 1), false), d(2026, 2, 15));
+        assert_eq!(AppRoot::range_for(CalView::Month, d(2026, 11, 15)), (d(2026, 11, 1), d(2026, 12, 13)));
     }
 
     #[test]

@@ -280,7 +280,7 @@ impl AppRoot {
                     // is fetched again, so the invite it is about is drawn
                     // without a week's walk away and back.
                     if !before.is_empty() && notices(&this.activity).iter().any(|id| !before.contains(id)) {
-                        this.load_calendar(cx);
+                        this.calendar_changed(cx);
                     }
                     if this.view == AppView::Activity {
                         this.touch_activity_horizon();

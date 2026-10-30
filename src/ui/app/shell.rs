@@ -746,13 +746,48 @@ impl AppRoot {
                         })),
                 )
             })
+            // The calendar's date controls lead, ahead of the title, so a
+            // title of another width never moves them under the pointer.
+            .when(self.view == AppView::Calendar, |bar| {
+                let arrow = |id: &'static str, icon: IconName| {
+                    div()
+                        .id(id)
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
+                        .child(Icon::new(icon).size(px(16.)).text_color(t.text_secondary))
+                };
+                bar.child(
+                    div()
+                        .id("cal-today")
+                        .px(px(10.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.5))
+                        .text_color(t.text_secondary)
+                        .border_1()
+                        .border_color(t.border)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .child("Today")
+                        .on_click(cx.listener(|this, _, _, cx| this.cal_go_to(chrono::Local::now().date_naive(), cx))),
+                )
+                .child(arrow("cal-prev", IconName::ChevronLeft).on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))))
+                .child(arrow("cal-next", IconName::ChevronRight).on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))))
+            })
             .child(
                 div()
                     .id("topbar-drag")
                     .flex_1()
                     .min_w_0()
-                    // The calendar's title keeps its width beside the
-                    // date controls; the space after them moves the window.
+                    // The calendar's title keeps its width; the space
+                    // after it moves the window.
                     .when(self.view == AppView::Calendar, |d| d.flex_none())
                     .h_full()
                     .flex()
@@ -840,54 +875,10 @@ impl AppRoot {
                 )
             })
             .when(self.view == AppView::Calendar, |bar| {
-                let pill = |id: &'static str, label: &'static str, selected: bool| {
-                    div()
-                        .id(id)
-                        .px(px(10.))
-                        .h(px(26.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.5))
-                        .cursor_pointer()
-                        .when(selected, |d| d.bg(t.sidebar_item_background).text_color(t.text))
-                        .when(!selected, |d| d.text_color(t.text_secondary))
-                        .hover(|d| d.bg(t.sidebar_item_background))
-                        .child(label)
-                };
-                bar.child(
-                    div()
-                        .id("cal-prev")
-                        .size(px(26.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay))
-                        .child(Icon::new(IconName::ChevronLeft).size(px(16.)).text_color(t.text_secondary))
-                        .on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))),
-                )
-                .child(pill("cal-today", "Today", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.cal_go_to(chrono::Local::now().date_naive(), cx);
-                })))
-                .child(
-                    div()
-                        .id("cal-next")
-                        .size(px(26.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay))
-                        .child(Icon::new(IconName::ChevronRight).size(px(16.)).text_color(t.text_secondary))
-                        .on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))),
-                )
                 // The space between the dates and the views moves the
                 // window; the views and New sit at the right, as the
                 // official client and Google's have them.
-                .child(
+                bar.child(
                     div()
                         .id("topbar-drag-rest")
                         .flex_1()
