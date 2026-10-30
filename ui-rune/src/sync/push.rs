@@ -29,6 +29,8 @@ struct Burst {
     updates: bool,
     /// Each pane's conversation changed on the service.
     reload: [bool; Pane::COUNT],
+    /// An open chat's typing line changed.
+    typing: bool,
 }
 
 impl Teams {
@@ -51,7 +53,7 @@ impl Teams {
         for pane in Pane::ALL.into_iter().filter(|p| burst.reload[p.ix()]) {
             self.load_messages(pane, true);
         }
-        burst.rows || burst.reload.iter().any(|r| *r)
+        burst.rows || burst.typing || burst.reload.iter().any(|r| *r)
     }
 
     fn on_push(&mut self, ev: TrouterEvent, burst: &mut Burst) {
@@ -72,6 +74,7 @@ impl Teams {
         match ev.kind {
             PushKind::Message(msg) => {
                 burst.messages += 1;
+                burst.typing |= self.typist_sent(&conv, &msg.sender_mri);
                 if let Ok(id) = msg.id.parse::<i64>() {
                     let seen = self.m.sync.newest_seen.entry(conv.clone()).or_default();
                     *seen = (*seen).max(id);
@@ -102,8 +105,11 @@ impl Teams {
                 burst.rows = true;
                 burst.updates = true;
             }
-            // Typing lines and presence dots are drawn later.
-            PushKind::Typing { .. } | PushKind::Presence(_) => {}
+            PushKind::Typing { sender_mri, sender_name, active } => {
+                burst.typing |= self.note_typing(&conv, &sender_mri, &sender_name, active);
+            }
+            // Presence dots are drawn later.
+            PushKind::Presence(_) => {}
         }
     }
 

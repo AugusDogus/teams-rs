@@ -1,0 +1,221 @@
+//! A message row as the GPUI app draws one (`render_message_item_inner`,
+//! `render_message`): a day's divider over its first message, the "New
+//! messages" line over the first unread one from someone else, then the
+//! message in a column at most 900 pt wide. Someone else's: their avatar,
+//! name and time, then the bubble. Ours: the bubble on the right, its time
+//! under it. Every message has its own header, as in the GPUI app. Calls
+//! and membership changes are a quiet line each.
+
+use std::hash::{Hash, Hasher};
+
+use rune::{Color, El, TextStyle, col, memo, row, text};
+use teams_model::MessageVm;
+use teams_model::vm::day_label;
+
+use super::body::{self, image_only};
+use super::parts::{self, NAME, TIME};
+use crate::look::Look;
+use crate::state::{Pane, Teams};
+
+/// The widest a message's column is drawn.
+const MAX_W: f32 = 900.0;
+/// The widest a bubble is drawn, and the width of one holding a list, a
+/// table or a code block.
+const BUBBLE_W: f32 = 560.0;
+/// The time beside a name: its line as much taller than its text as
+/// lines up its baseline with the name's.
+const TIME_BY_NAME: TextStyle = TIME.lh(15.5);
+/// A message that is one emoji, drawn large without a bubble.
+const BIG_EMOJI: TextStyle = TextStyle::new(32.0, 400.0).lh(40.0);
+
+pub fn messages(s: &Teams, pane: Pane) -> &[MessageVm] {
+    s.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[])
+}
+
+/// A message row's key: `m-` and its id.
+pub fn message_key(s: &Teams, pane: Pane, i: usize) -> String {
+    match messages(s, pane).get(i) {
+        Some(m) => format!("m-{}", m.id),
+        // Past the end: the count and the rows come from the same state, so
+        // only a bug gets here.
+        None => format!("gone-{i}"),
+    }
+}
+
+/// What a row shows above its message: a new day, and where the unread
+/// messages begin.
+struct Above {
+    day: Option<String>,
+    unread: bool,
+}
+
+fn above(s: &Teams, pane: Pane, i: usize) -> Above {
+    let list = messages(s, pane);
+    let (Some(m), prev) = (list.get(i), i.checked_sub(1).and_then(|p| list.get(p))) else {
+        return Above { day: None, unread: false };
+    };
+    let day = day_label(&m.iso);
+    let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
+    let id = |m: &MessageVm| m.id.parse::<i64>().unwrap_or(0);
+    let after = s.m.panes[pane.ix()].conv.as_ref().and_then(|c| c.unread_after);
+    let unread = after.is_some_and(|after| !m.from_me && id(m) > after && prev.is_none_or(|p| id(p) <= after || p.from_me));
+    Above { day: if new_day { day } else { None }, unread }
+}
+
+pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
+    let key = message_key(s, pane, i);
+    let Some(m) = messages(s, pane).get(i) else {
+        return col().key(key);
+    };
+    let conv = s.m.panes[pane.ix()].conv.as_ref();
+    let replies: &[MessageVm] = conv.and_then(|c| c.threads.get(&m.id)).map_or(&[], Vec::as_slice);
+    let above = above(s, pane, i);
+    let names = &s.m.sidebar.names;
+    // Everything the row draws comes from these, so they are its version.
+    let version = (
+        content_hash(m),
+        &above.day,
+        above.unread,
+        replies.len(),
+        replies.last().map(|r| &r.time),
+        names.len(),
+        &s.m.me.id,
+    );
+    memo(key, version, || {
+        let t = Look::current();
+        let mut c = col().w_full().items_center().arrives_whole();
+        if let Some(day) = &above.day {
+            c = c.child(col().w_full().max_w(MAX_W).child(parts::divider(day, t.ghost, "day")));
+        }
+        if above.unread {
+            c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent, "new-messages")));
+        }
+        c.child(col().w_full().max_w(MAX_W).child(message(s, m, replies, &t)))
+    })
+}
+
+/// The message itself.
+fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
+    let names = &s.m.sidebar.names;
+    if let Some(call) = &m.call_event {
+        return parts::call_line(m, call, t);
+    }
+    if let Some(event) = &m.member_event {
+        return parts::member_line(m, event, names, &s.m.me.id, t);
+    }
+    let own = m.from_me;
+    let mut content = col().gap(6.0);
+    content = if own { content.items_end() } else { content.items_start() };
+    if image_only(m) {
+        content = content.child(body::bare_pictures(m, t));
+    } else if m.standalone_emoji.is_some() {
+        let face = teams_core::util::html_to_text(&m.html);
+        content = content.child(
+            col().size(40.0, 40.0).center().child(text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.msg.selection)),
+        );
+    } else {
+        content = content.child(bubble(m, t));
+    }
+    let root = m.thread_root.as_deref() == Some(m.id.as_str());
+    let reactions = (!m.reactions.is_empty()).then(|| parts::reactions(m, t));
+    let pill = root.then(|| parts::thread_pill(replies, t));
+    let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
+    if own {
+        let mut c = col().pt(12.0).max_w(BUBBLE_W).items_end().gap(2.0);
+        if let Some(f) = forwarded {
+            c = c.child(f);
+        }
+        c = c.child(content);
+        if let Some(r) = reactions {
+            c = c.child(col().mt(-11.0).pr(8.0).child(r));
+        }
+        if let Some(p) = pill {
+            c = c.child(p);
+        }
+        c = c.child(text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.msg.selection));
+        return row().w_full().justify_end().child(c);
+    }
+    let avatar = parts::avatar(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), 32.0);
+    let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
+    if let Some(f) = forwarded {
+        c = c.child(f);
+    }
+    c = c.child(content);
+    if let Some(r) = reactions {
+        c = c.child(col().mt(-11.0).ml(8.0).child(r));
+    }
+    if let Some(p) = pill {
+        c = c.child(p);
+    }
+    row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c)
+}
+
+/// Someone else's name and the time, side by side on one baseline (their
+/// line heights put the two baselines the same height over the row's
+/// foot).
+fn header(name: &str, time: &str, t: &Look) -> El {
+    row()
+        .gap(6.0)
+        .items_end()
+        .child(text(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.msg.selection))
+        .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.msg.selection))
+}
+
+/// The bubble: the quoted reply, the subject, the body, files.
+fn bubble(m: &MessageVm, t: &Look) -> El {
+    let (fill, color): (Color, Color) = if m.from_me { (t.msg.own, t.text) } else { (t.msg.raised, t.text) };
+    let mut b = col().radius(12.0);
+    b = if crate::html_view::wide(&m.html) { b.w(BUBBLE_W) } else { b.max_w(BUBBLE_W) };
+    if m.recording.is_none() {
+        b = b.fill(fill).px(12.0).py(8.0);
+    }
+    if let Some(reply) = &m.reply {
+        b = b.child(parts::reply_card(reply, t));
+    }
+    if let Some(subject) = &m.subject {
+        b = b.child(parts::subject(subject, t));
+    }
+    b = match &m.recording {
+        Some(card) => b.child(recording(card, t)),
+        None => b.child(body::body(m, t, color)),
+    };
+    for file in &m.files {
+        b = b.child(parts::file_chip(file, t));
+    }
+    b
+}
+
+/// A recording's card, until it plays: its title and length.
+fn recording(card: &teams_core::util::RecordingCard, t: &Look) -> El {
+    let line = match &card.duration {
+        Some(d) => format!("{} · {d}", card.title),
+        None => card.title.clone(),
+    };
+    col()
+        .px(12.0)
+        .py(10.0)
+        .radius(8.0)
+        .fill(t.msg.raised)
+        .border(1.0, t.border)
+        .child(text("Meeting recording").font(TIME).color(t.tertiary))
+        .child(text(line).key("r").font(NAME).color(t.text).wrap().selectable(true).selection_color(t.msg.selection))
+}
+
+/// A hash of everything about a message a row draws.
+fn content_hash(m: &MessageVm) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&m.id, &m.sender, &m.sender_id, &m.html, &m.time, &m.iso, m.from_me, &m.reactions).hash(&mut h);
+    (&m.subject, &m.standalone_emoji, &m.thread_root, m.pending).hash(&mut h);
+    for im in &m.images {
+        (&im.id, im.w.map(f32::to_bits), im.h.map(f32::to_bits)).hash(&mut h);
+    }
+    for f in &m.files {
+        (&f.name, &f.ext, &f.url).hash(&mut h);
+    }
+    m.reply.as_ref().map(|r| (&r.author, &r.preview)).hash(&mut h);
+    m.forwarded.as_ref().map(|f| (&f.sender_id, &f.time, &f.thread_id, &f.message_id)).hash(&mut h);
+    m.call_event.as_ref().map(|c| (c.ended, c.duration_secs)).hash(&mut h);
+    m.member_event.as_ref().map(|e| (e.added, &e.initiator, &e.targets, e.history)).hash(&mut h);
+    m.recording.as_ref().map(|r| (&r.title, &r.href, &r.duration)).hash(&mut h);
+    h.finish()
+}

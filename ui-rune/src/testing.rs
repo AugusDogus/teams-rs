@@ -9,7 +9,7 @@ use teams_model::{ChatVm, FolderVm, SidebarSnapshot};
 use crate::services::Cache;
 use crate::state::{Me, Teams};
 
-pub use crate::scenes::{DESIGN_REVIEW, fixtures, no_cache};
+pub use crate::scenes::{DESIGN_REVIEW, SHOWCASE, fixtures, no_cache, showcase};
 
 /// `state` in a runtime of the window's size, at scale 1, after its first
 /// frame, on a system whose appearance is dark.

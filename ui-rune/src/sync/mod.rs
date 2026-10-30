@@ -135,6 +135,7 @@ impl Teams {
         if n.is_multiple_of(10) {
             self.load_updates(true);
         }
-        false
+        // A typist whose pushes stopped drops out of the typing line.
+        self.expire_typists()
     }
 }

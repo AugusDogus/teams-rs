@@ -1,0 +1,136 @@
+//! A pane's transcript: the open chat's messages as the GPUI app draws
+//! them (`row`), in a virtual list anchored to the bottom, one memo per
+//! message, under the top bar. Nearing the top of what is loaded
+//! asks for the page before it. Far from the bottom, a round button goes
+//! back to the newest message; the typing line floats over the list's
+//! foot. The transcript is one selection.
+
+mod body;
+mod icons;
+mod jump;
+mod links;
+mod parts;
+mod row;
+mod typing;
+
+use std::borrow::Cow;
+
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row as hrow, text};
+
+pub use jump::{CONTEXT as JUMP_CONTEXT, Jump};
+pub use typing::Typing;
+
+use crate::look::{self, Look};
+use crate::state::{History, Pane, Teams};
+use crate::sync::OLDER_WITHIN;
+
+/// The list's estimate for a message not yet built.
+const ROW_H: f32 = 64.0;
+/// How far above its end the list stands before the jump button shows.
+const FAR: f32 = 200.0;
+const TYPING: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+
+/// The transcripts' state that only the window holds.
+#[derive(Default)]
+pub struct TranscriptUi {
+    /// By [`Pane`]: whether its list stands far above its newest message.
+    pub far: [bool; Pane::COUNT],
+    /// By [`Pane`]: a jump to a message under way.
+    pub jumps: [Option<Jump>; Pane::COUNT],
+}
+
+pub fn view(s: &Teams, pane: Pane) -> El {
+    let t = Look::current();
+    let p = &s.m.panes[pane.ix()];
+    let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
+    let Some(conv) = &p.conv else {
+        return column.center().child(text("Pick a chat to read it").font(look::NOTE).color(t.tertiary));
+    };
+    let body = match &conv.history {
+        History::NotCached => {
+            let note = match (&conv.net.failed, s.svc.online()) {
+                (Some(failed), _) => format!("This chat's messages didn't load: {failed}"),
+                (None, true) => "Loading messages…".to_owned(),
+                (None, false) => "No messages cached for this chat: teams-client hasn't opened it on this computer.".to_owned(),
+            };
+            col().key("transcript-note").w_full().grow(1.0).center().child(text(note).font(look::NOTE).color(t.tertiary))
+        }
+        History::Known(messages) => {
+            // Room below the newest message, none above the oldest: with
+            // padding on top, a page prepended while the reader is at the
+            // very top moves what they read (rune re-anchors on the new row
+            // whose bottom shows in that padding, by its estimated height).
+            // Each row keeps its own room above.
+            let rows = col()
+                .key("messages")
+                .w_full()
+                .px(20.0)
+                .pb(24.0)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    messages.len(),
+                    ROW_H,
+                    move |s: &Teams, i| Cow::Owned(row::message_key(s, pane, i)),
+                    move |s: &Teams, i| row::build(s, pane, i),
+                )
+                .virtual_rows_version(p.rev)
+                .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
+            let list = col()
+                .key("transcript")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec { stick_bottom: true })
+                .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
+                .on_far_from_bottom(FAR, move |s: &mut Teams, far| s.ui.transcript.far[pane.ix()] = far)
+                .selection_group(true)
+                .child(rows);
+            // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
+            let mut area = col().w_full().grow(1.0).min_h(0.0).child(list);
+            if s.ui.transcript.far[pane.ix()] && !messages.is_empty() {
+                area = area.child(jump_button(pane, &t));
+            }
+            if let Some(line) = s.m.typing.line(&conv.id) {
+                area = area.child(
+                    hrow().pin(Some(0.0), None, Some(0.0), Some(4.0)).px(30.0).child(text(line).key("typing").font(TYPING).color(t.secondary)),
+                );
+            }
+            area
+        }
+    };
+    column.child(body)
+}
+
+/// The round button back to the newest message, centred over the list's
+/// foot.
+fn jump_button(pane: Pane, t: &Look) -> El {
+    let button = el()
+        .key("jump-to-latest")
+        .size(34.0, 34.0)
+        .radius(17.0)
+        .fill(t.msg.raised)
+        .border(1.0, t.msg.border_strong)
+        .center()
+        .cursor(Cursor::Pointer)
+        // The hover wash and the pressed fill flattened onto the raised
+        // colour, as the GPUI app's are, so the button never shows the
+        // messages through.
+        .hover(look::srgb(0x2D2D2E, 1.0))
+        .press(look::srgb(0x3B3B3C, 1.0))
+        .child(icon(&icons::CHEVRON_DOWN, 16.0).color(t.secondary))
+        .on_press_tx(move |_: &mut Teams, tx| tx.scroll_to_bottom(pane.transcript_key()));
+    hrow().pin(Some(0.0), None, Some(0.0), Some(10.0)).justify_center().child(button)
+}
+
+impl Teams {
+    /// The rows `rows` of `pane`'s transcript are in view: once the reader
+    /// has left its newest and nears the oldest loaded, the page before is
+    /// asked for (only then: a short chat shows its first row from the
+    /// start, and would page its whole history in).
+    fn on_transcript_rows(&mut self, pane: Pane, rows: std::ops::Range<usize>) -> bool {
+        if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
+            self.load_older(pane);
+        }
+        false
+    }
+}

@@ -1,0 +1,219 @@
+//! Message HTML read as the GPUI app's renderer reads it: the synthetic
+//! fixtures in `tests/fixtures/html` parsed into block trees, and the
+//! trees drawn in a transcript (texts, markers, cells side by side).
+
+use teams_rune::html_view::{Block, Inline, Mark, parse};
+use teams_rune::testing::{self, element, settle};
+use teams_rune::{History, Pane};
+
+fn para(text: &str) -> Block {
+    Block::Para(Inline { text: text.into(), marks: Vec::new() })
+}
+
+fn marked(text: &str, marks: Vec<(std::ops::Range<usize>, Mark)>) -> Inline {
+    Inline { text: text.into(), marks }
+}
+
+#[test]
+fn a_table_has_its_header_row_first_and_drops_empty_cells() {
+    let blocks = parse(include_str!("fixtures/html/table.html"));
+    assert_eq!(
+        blocks,
+        vec![
+            para("Release checklist:"),
+            Block::Table(vec![
+                vec![marked("Step", vec![]), marked("Owner", vec![])],
+                vec![marked("Freeze branch", vec![(7..13, Mark::Bold)]), marked("Mira", vec![])],
+                vec![marked("Tag build", vec![])],
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn headings_keep_their_levels() {
+    let blocks = parse(include_str!("fixtures/html/headings.html"));
+    let levels: Vec<(u8, &str)> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Heading(l, i) => Some((*l, i.text.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(levels, vec![(1, "Title"), (2, "Plan"), (3, "Three"), (4, "Four"), (5, "Five"), (6, "Six")]);
+    assert_eq!(blocks.last(), Some(&para("Body text")));
+}
+
+#[test]
+fn mark_takes_its_colour_from_its_attribute_or_style() {
+    let blocks = parse(include_str!("fixtures/html/mark.html"));
+    assert_eq!(
+        blocks,
+        vec![Block::Para(marked(
+            "plain orange green",
+            vec![(0..5, Mark::Highlight(None)), (6..12, Mark::Highlight(Some(0xFF8800))), (13..18, Mark::Highlight(Some(0x00FF00)))]
+        ))]
+    );
+}
+
+#[test]
+fn ordered_lists_nest_with_their_items() {
+    let blocks = parse(include_str!("fixtures/html/ol.html"));
+    let nested = Block::List { ordered: true, items: vec![vec![para("Two A")], vec![para("Two B")]] };
+    assert_eq!(
+        blocks,
+        vec![
+            Block::List { ordered: true, items: vec![vec![para("One")], vec![para("Two"), nested], vec![para("Three")]] },
+            Block::List { ordered: false, items: vec![vec![para("Dot"), Block::List { ordered: false, items: vec![vec![para("Circle")]] }]] },
+        ]
+    );
+}
+
+#[test]
+fn code_keeps_its_whitespace_and_inline_code_is_marked() {
+    let blocks = parse(include_str!("fixtures/html/code.html"));
+    assert_eq!(
+        blocks,
+        vec![
+            Block::Para(marked("Use cargo test:", vec![(4..14, Mark::Code)])),
+            Block::Code { language: Some("sh".into()), code: "cargo test\n  --release && echo <done>".into() },
+            para("after"),
+        ]
+    );
+}
+
+#[test]
+fn a_quote_holds_its_paragraphs_and_a_rule_stands_alone() {
+    let blocks = parse(include_str!("fixtures/html/quote.html"));
+    assert_eq!(
+        blocks,
+        vec![
+            Block::Quote(vec![para("Ship small."), Block::Para(marked("Ship often.", vec![(5..10, Mark::Italic)]))]),
+            Block::Rule,
+            para("after the rule"),
+        ]
+    );
+}
+
+#[test]
+fn inline_marks_links_and_mentions() {
+    let blocks = parse(include_str!("fixtures/html/inline.html"));
+    let text = "plain bold italic under struck a link Ana Fixture";
+    assert_eq!(
+        blocks,
+        vec![Block::Para(marked(
+            text,
+            vec![
+                (6..10, Mark::Bold),
+                (11..17, Mark::Italic),
+                (18..23, Mark::Underline),
+                (24..30, Mark::Strike),
+                (31..37, Mark::Link("https://example.com/x".into())),
+                (38..49, Mark::Mention("3".into())),
+            ]
+        ))]
+    );
+}
+
+#[test]
+fn breaks_and_blank_lines_close_as_in_a_browser() {
+    let blocks = parse(include_str!("fixtures/html/breaks.html"));
+    assert_eq!(blocks, vec![para("one\ntwo"), para(" "), para("\u{a0}"), para("three four"), para("five\n\u{a0}")]);
+}
+
+#[test]
+fn an_emoji_picture_reads_as_its_character() {
+    assert_eq!(parse(include_str!("fixtures/html/emoji.html")), vec![para("hi 🙂 and :custom:")]);
+}
+
+/// A window with one chat whose messages are the fixtures, open in the
+/// main pane, at its first message.
+fn fixtures_drawn() -> rune::Runtime<teams_rune::Teams> {
+    let files = [
+        include_str!("fixtures/html/table.html"),
+        include_str!("fixtures/html/headings.html"),
+        include_str!("fixtures/html/ol.html"),
+        include_str!("fixtures/html/code.html"),
+        include_str!("fixtures/html/quote.html"),
+    ];
+    let messages: Vec<serde_json::Value> = files
+        .iter()
+        .enumerate()
+        .map(|(i, html)| {
+            serde_json::json!({
+                "id": (1_700_000_000_000u64 + i as u64 * 60_000).to_string(),
+                "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": html,
+                "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
+                "from_me": false, "reactions": [], "images": [],
+            })
+        })
+        .collect();
+    let mut s = testing::fixtures();
+    let messages = serde_json::from_value(serde_json::Value::Array(messages)).expect("the fixtures make messages");
+    s.open(Pane::Main, testing::DESIGN_REVIEW, None);
+    if let Some(conv) = s.m.panes[0].conv.as_mut() {
+        conv.history = History::Known(messages);
+    }
+    s.m.panes[0].rev += 1;
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+/// The texts of message row `n` (0-based) of [`fixtures_drawn`], built.
+fn texts_of(rt: &mut rune::Runtime<teams_rune::Teams>, n: u64) -> Vec<rune::ElementInfo> {
+    let key = format!("m-{}", 1_700_000_000_000u64 + n * 60_000);
+    rt.update(|_, tx| tx.scroll_into_view(key.clone()));
+    settle(rt);
+    let row = element(rt, &key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&row) && e.text.is_some()).collect()
+}
+
+#[test]
+fn a_tables_cells_sit_side_by_side_under_its_header() {
+    let mut rt = fixtures_drawn();
+    let texts = texts_of(&mut rt, 0);
+    let at = |t: &str| texts.iter().find(|e| e.text.as_deref() == Some(t)).map(|e| e.rect).unwrap_or_else(|| panic!("no {t}: {texts:?}"));
+    let (step, owner, freeze, mira) = (at("Step"), at("Owner"), at("Freeze branch"), at("Mira"));
+    assert!((step[1] - owner[1]).abs() < 0.5 && owner[0] > step[0], "a row: {step:?} {owner:?}");
+    assert!(freeze[1] > step[1] && (freeze[0] - step[0]).abs() < 0.5, "a column: {step:?} {freeze:?}");
+    assert!((mira[0] - owner[0]).abs() < 0.5);
+    // The cells are keyed as the first piece's texts, for copying.
+    assert!(texts.iter().any(|e| e.key.as_deref() == Some("b0.1") && e.text.as_deref() == Some("Step")));
+}
+
+#[test]
+fn headings_are_drawn_larger_by_level() {
+    let mut rt = fixtures_drawn();
+    let texts = texts_of(&mut rt, 1);
+    let height = |t: &str| texts.iter().find(|e| e.text.as_deref() == Some(t)).map(|e| e.rect[3]).unwrap_or_else(|| panic!("no {t}"));
+    assert!(height("Title") > height("Plan") && height("Plan") > height("Three") && height("Three") > height("Body text"));
+}
+
+#[test]
+fn list_items_carry_their_markers() {
+    let mut rt = fixtures_drawn();
+    let texts: Vec<String> = texts_of(&mut rt, 2).into_iter().filter_map(|e| e.text).collect();
+    for marker in ["1. ", "2. ", "3. ", "A. ", "B. ", "• ", "◦ "] {
+        assert!(texts.iter().any(|t| t == marker), "{marker:?} in {texts:?}");
+    }
+}
+
+#[test]
+fn a_code_block_shows_its_language_its_copy_and_its_code() {
+    let mut rt = fixtures_drawn();
+    let texts: Vec<String> = texts_of(&mut rt, 3).into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Sh"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Copy"));
+    assert!(texts.iter().any(|t| t == "cargo test\n  --release && echo <done>"));
+}
+
+#[test]
+fn a_quote_is_drawn_on_its_own_ground() {
+    let mut rt = fixtures_drawn();
+    let texts = texts_of(&mut rt, 4);
+    let small = texts.iter().find(|e| e.text.as_deref() == Some("Ship small.")).map(|e| e.rect).unwrap_or_default();
+    let after = texts.iter().find(|e| e.text.as_deref() == Some("after the rule")).map(|e| e.rect).unwrap_or_default();
+    // Inset by the 4 pt edge and 15 pt of padding.
+    assert!(small[0] >= after[0] + 18.0, "{small:?} {after:?}");
+}

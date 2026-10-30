@@ -14,6 +14,7 @@
 mod avatar;
 mod fonts;
 mod grain;
+pub mod html_view;
 pub mod icons;
 pub mod look;
 pub mod mode;
@@ -43,6 +44,7 @@ pub use services::{Backend, Cache, Online, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
 pub use sync::{ConvNet, Fetch, Older, SyncState};
+pub use transcript::{JUMP_CONTEXT, Jump, TranscriptUi, Typing};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";
@@ -51,11 +53,12 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 /// `RUST_LOG` says otherwise).
 pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
-/// The UI font and the monospace one when fontconfig names no system
-/// font ([`fonts::ui_font`]), each with Noto Color Emoji named next:
-/// rune's own fallback list puts DejaVu Sans ahead of the colour font,
-/// which would draw bare emoji such as 😂 or ☕ in monochrome.
-const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "Inter, Noto Color Emoji");
+/// The UI font when fontconfig names no system font ([`fonts::ui_font`])
+/// and the monospace one (the system's, `ui-monospace`), each with Noto
+/// Color Emoji named next: rune's own fallback list puts DejaVu Sans ahead
+/// of the colour font, which would draw bare emoji such as 😂 or ☕ in
+/// monochrome.
+const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "ui-monospace, Noto Color Emoji");
 
 /// The window's first state offline: the GPUI app's cache, read only, with
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
@@ -86,8 +89,14 @@ fn spec() -> rune::AppSpec<Teams> {
         families: font.families,
         min_size: Some(shell::MIN_SIZE),
         on_key: Some(shell::on_key),
+        poll: Some(poll),
         ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root)
     }
+}
+
+/// The start of every frame: jumps to a message take their next step.
+fn poll(s: &mut Teams, _: f64, tx: &mut rune::Tx) -> bool {
+    s.advance_jumps(tx)
 }
 
 fn app() -> rune::App<Teams> {

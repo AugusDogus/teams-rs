@@ -1,0 +1,273 @@
+//! Blocks drawn as the GPUI app draws a message body (gpui-component's
+//! `TextView` with the app's `body_text_style`): paragraphs with no gap
+//! between them, lists with their markers (numbers for `<ol>`), quotes on a
+//! surface of their own with a thick left edge (our blockquote patch),
+//! headings, rules, tables with a header row and borders, and code blocks
+//! with their language and Copy over a sideways-scrolling body. Every text
+//! is selectable and keyed, so a copy can tell which message and piece it
+//! came from (see `transcript::copy`).
+
+use rune::{Color, Cursor, El, Link, Span, TextStyle, col, el, rich, row, text};
+
+use super::parse::{Block, Inline, Mark};
+use crate::look::{Look, srgb};
+use crate::state::Teams;
+
+/// A message's text, its lines spaced as gpui's (1.618 times its size).
+pub const TEXT: TextStyle = crate::look::BODY.lh(22.6);
+/// A code block's text.
+const CODE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.5).mono();
+/// A code block's header, and a table's text.
+const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+/// The renderer's bold (`FontWeight::BOLD`).
+const BOLD: f32 = 700.0;
+/// `<mark>` without a colour of its own: the renderer's yellow-200.
+const MARK_DEFAULT: u32 = 0xFEF08A;
+/// The renderer's bullets by depth, and its letters for nested numbers.
+const BULLETS: [&str; 5] = ["•", "◦", "▪", "‣", "⁃"];
+const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+
+/// How a piece of a body is drawn: the look, the text's colour, and the
+/// keys its selectable texts take (`<prefix>.<n>`, in order).
+pub struct Ctx<'a> {
+    pub look: &'a Look,
+    pub color: Color,
+    prefix: String,
+    next: usize,
+}
+
+impl<'a> Ctx<'a> {
+    /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
+    pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
+        Ctx { look, color, prefix: prefix.into(), next: 0 }
+    }
+
+    fn key(&mut self) -> String {
+        let key = format!("{}.{}", self.prefix, self.next);
+        self.next += 1;
+        key
+    }
+}
+
+/// `blocks` one under another, as the renderer stacks them.
+pub fn blocks(blocks: &[Block], cx: &mut Ctx) -> El {
+    blocks_at(blocks, 0, cx)
+}
+
+fn blocks_at(blocks: &[Block], depth: usize, cx: &mut Ctx) -> El {
+    let mut c = col();
+    for b in blocks {
+        c = c.child(block(b, depth, cx));
+    }
+    c
+}
+
+fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
+    match b {
+        Block::Para(inline) => inline_el(inline, TEXT, cx.color, cx),
+        Block::Heading(level, inline) => {
+            // Sizes as the renderer's, over a 14 px base: 2, 1.5, 1.25,
+            // 1.125 and 1 rem.
+            let (size, weight) = match level {
+                1 => (28.0, 700.0),
+                2 => (21.0, 600.0),
+                3 => (17.5, 600.0),
+                4 => (15.75, 600.0),
+                5 => (14.0, 600.0),
+                _ => (14.0, 500.0),
+            };
+            let style = TextStyle::new(size, weight).lh((size * 1.618_f32).round());
+            col().pb(4.8).child(inline_el(inline, style, cx.color, cx))
+        }
+        Block::List { ordered, items } => {
+            let mut list = col();
+            for (ix, item) in items.iter().enumerate() {
+                let marker = marker(*ordered, depth, ix);
+                list = list.child(
+                    row()
+                        .items_start()
+                        .child(text(marker).font(TEXT).color(cx.color))
+                        .child(blocks_at(item, depth + 1, cx).grow(1.0).shrink()),
+                );
+            }
+            list
+        }
+        Block::Quote(inner) => quote(inner, depth, cx),
+        Block::Table(rows) => table(rows, cx),
+        Block::Rule => el().h(2.0).fill(cx.look.msg.border_strong),
+        Block::Code { language, code } => {
+            let key = cx.key();
+            code_block(language.as_deref(), code, cx.look, key)
+        }
+    }
+}
+
+/// A list item's marker, as the renderer words it: `1.` at the top level,
+/// then `A.` and `a.`; bullets by depth.
+fn marker(ordered: bool, depth: usize, ix: usize) -> String {
+    if !ordered {
+        return format!("{} ", BULLETS[depth.min(BULLETS.len() - 1)]);
+    }
+    let letters = |set: &str| set.chars().nth(ix % set.len()).unwrap_or('?');
+    match depth {
+        0 => format!("{}. ", ix + 1),
+        1 => format!("{}. ", letters(UPPER)),
+        _ => format!("{}. ", letters(LOWER)),
+    }
+}
+
+/// A quote as the official client draws one (our blockquote patch): a
+/// 1 px border, 4 px down the left, 4 px corners, 7 by 15 px of padding,
+/// 7 px above and below, at least 36 px tall, on its own surface.
+fn quote(inner: &[Block], depth: usize, cx: &mut Ctx) -> El {
+    let m = &cx.look.msg;
+    let (edge, ground) = (m.border_strong, m.overlay);
+    col().my(7.0).child(
+        row()
+            .min_h(36.0)
+            .radius(4.0)
+            .clip_rounded(4.0)
+            .border(1.0, edge)
+            .fill(ground)
+            .child(el().w(3.0).self_stretch().fill(edge))
+            .child(blocks_at(inner, depth, cx).grow(1.0).shrink().px(15.0).py(7.0)),
+    )
+}
+
+/// A table: columns shared out by their longest text (5 to 150
+/// characters), at least 64 px each, the first row the header, bordered
+/// and ruled between rows and columns.
+fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut weights = vec![5usize; columns];
+    for r in rows {
+        for (i, cell) in r.iter().enumerate() {
+            weights[i] = weights[i].max(cell.text.chars().count()).min(150);
+        }
+    }
+    let border = cx.look.border;
+    let head = cx.look.msg.overlay;
+    let mut t = col().w_full().radius(6.0).clip_rounded(6.0).border(1.0, border);
+    for (ri, r) in rows.iter().enumerate() {
+        let mut line = row().w_full();
+        if ri == 0 {
+            line = line.fill(head);
+        }
+        for (ci, cell) in r.iter().enumerate() {
+            let content = inline_el(cell, TEXT, cx.color, cx);
+            line = line.child(col().grow(weights[ci] as f32).min_w(64.0).px(8.0).py(4.0).child(content));
+            if ci + 1 < r.len() {
+                line = line.child(el().w(1.0).self_stretch().fill(border));
+            }
+        }
+        t = t.child(line);
+        if ri + 1 < rows.len() {
+            t = t.child(el().w_full().h(1.0).fill(border));
+        }
+    }
+    col().pb(16.0).child(t)
+}
+
+/// A code block like the official client's: its language and Copy over
+/// the code, monospaced and coloured, keeping its whitespace, its long
+/// lines scrolling sideways. `key` names the code's text.
+pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) -> El {
+    let lang = language.map(str::to_ascii_lowercase).filter(|l| !matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt"));
+    let label = match &lang {
+        None => "Plain Text".to_owned(),
+        Some(l) => {
+            let mut chars = l.chars();
+            chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+        }
+    };
+    let highlights = rune_kit::syntax::highlight(lang.as_deref(), code);
+    let spans = rune_kit::syntax::SyntaxTheme::neutral(true).spans(&highlights, 0);
+    let copied = code.to_owned();
+    let copy = text("Copy")
+        .font(SMALL)
+        .color(look.tertiary)
+        .px(6.0)
+        .py(1.0)
+        .radius(4.0)
+        .hover(look.msg.overlay)
+        .cursor(Cursor::Pointer)
+        .on_press_tx(move |_: &mut Teams, tx| tx.copy(copied.clone()));
+    let header = row()
+        .px(10.0)
+        .py(4.0)
+        .items_center()
+        .justify_between()
+        .child(text(label).font(SMALL).color(look.tertiary))
+        .child(copy);
+    let body = rich(if code.is_empty() { " ".to_owned() } else { code.to_owned() }, spans)
+        .key(key)
+        .font(CODE)
+        .color(look.msg.code_text)
+        .selectable(true)
+        .selection_color(look.msg.selection);
+    col()
+        .w_full()
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .border(1.0, look.border)
+        .fill(look.msg.code_bg)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(look.border))
+        .child(col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body)))
+}
+
+/// A run of text with its marks: bold, italic, underline and strike;
+/// inline code on the code surface; links underlined in the accent and
+/// pressable; mentions in the accent; `<mark>` behind its text.
+fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
+    let look = cx.look;
+    let accent = look.accent;
+    let mut spans = Vec::with_capacity(inline.marks.len());
+    let mut strikes = Vec::new();
+    let mut links = Vec::new();
+    for (range, mark) in &inline.marks {
+        let span = Span::new(range.start, range.end);
+        let span = match mark {
+            Mark::Bold => span.weight(BOLD),
+            Mark::Italic => span.italic(),
+            Mark::Underline => span.underline(color),
+            Mark::Strike => {
+                strikes.push((range.start, range.end, None));
+                continue;
+            }
+            Mark::Code => span.mono().size(style.size - 1.0).color(look.msg.code_text).bg(look.msg.code_bg, 2.0),
+            Mark::Link(href) => {
+                links.push(Link::new(range.clone(), href.clone()));
+                span.color(accent).underline(accent)
+            }
+            Mark::Mention(_) => span.color(accent),
+            Mark::Highlight(rgb) => span.bg(srgb(rgb.unwrap_or(MARK_DEFAULT), 1.0), 0.0),
+        };
+        spans.push(span);
+    }
+    let has_links = !links.is_empty();
+    let mut e = rich(inline.text.clone(), spans).key(cx.key()).font(style).color(color).strikes(strikes);
+    for link in links {
+        e = e.link(link);
+    }
+    if has_links {
+        e = e.on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx));
+    }
+    // After the links, so the text shows the I-beam.
+    e.selectable(true).selection_color(look.msg.selection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_markers_number_then_letter_by_depth() {
+        assert_eq!(marker(true, 0, 1), "2. ");
+        assert_eq!(marker(true, 1, 2), "C. ");
+        assert_eq!(marker(true, 2, 0), "a. ");
+        assert_eq!(marker(false, 0, 9), "• ");
+        assert_eq!(marker(false, 7, 0), "⁃ ");
+    }
+}

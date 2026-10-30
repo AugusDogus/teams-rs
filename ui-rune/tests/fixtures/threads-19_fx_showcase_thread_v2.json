@@ -1,0 +1,26 @@
+{
+ "1761665400000": [
+  {
+   "id": "1761665460000",
+   "sender": "Sam Adeyemi",
+   "sender_id": "fx-sam",
+   "html": "<p>Works for me.</p>",
+   "time": "Oct 28, 10:31 AM",
+   "iso": "2025-10-28T15:31:00.000Z",
+   "from_me": false,
+   "reactions": [],
+   "images": []
+  },
+  {
+   "id": "1761665520000",
+   "sender": "Mira Okafor",
+   "sender_id": "fx-mira",
+   "html": "<p>Same.</p>",
+   "time": "Oct 28, 10:32 AM",
+   "iso": "2025-10-28T15:32:00.000Z",
+   "from_me": false,
+   "reactions": [],
+   "images": []
+  }
+ ]
+}

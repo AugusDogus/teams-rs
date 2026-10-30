@@ -35,6 +35,8 @@ pub struct Model {
     pub sync: SyncState,
     /// What the status line says.
     pub status: Status,
+    /// Who is typing where, from the push channel.
+    pub typing: crate::transcript::Typing,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -62,6 +64,9 @@ pub struct WinUi {
     pub at_bottom: [bool; Pane::COUNT],
     /// The view shown, the sidebar's width and fold, its filter.
     pub shell: crate::shell::Shell,
+    /// The transcripts' own state: jumps under way, the jump button, what
+    /// a copy reads.
+    pub transcript: crate::transcript::TranscriptUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -127,6 +132,10 @@ pub struct OpenConv {
     pub threads: HashMap<String, Vec<MessageVm>>,
     /// Its loads from the service.
     pub net: ConvNet,
+    /// Where it had been read up to when it was opened unread (a message
+    /// id): the "New messages" line goes before the first message from
+    /// someone else after it.
+    pub unread_after: Option<i64>,
 }
 
 impl OpenConv {
@@ -157,8 +166,16 @@ impl Teams {
         let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
         let shell = crate::shell::Shell::new(&prefs);
         let mut s = Teams {
-            m: Model { me: Me::default(), prefs, sidebar, panes: Default::default(), sync: SyncState::default(), status: Status::Offline },
-            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT], shell },
+            m: Model {
+                me: Me::default(),
+                prefs,
+                sidebar,
+                panes: Default::default(),
+                sync: SyncState::default(),
+                status: Status::Offline,
+                typing: Default::default(),
+            },
+            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT], shell, transcript: Default::default() },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };
         s.refresh_sidebar();
@@ -192,7 +209,13 @@ impl Teams {
             self.load_messages(pane, false);
         }
         tx.settle();
-        tx.scroll_to_bottom_instant(pane.transcript_key());
+        // Opened unread, it lands on its first unread message; otherwise
+        // on its newest.
+        if self.jumping(pane) {
+            self.advance_jumps(tx);
+        } else {
+            tx.scroll_to_bottom_instant(pane.transcript_key());
+        }
     }
 
     /// Open conversation `id` in `pane` with the messages (and a channel's
@@ -206,10 +229,13 @@ impl Teams {
             None => History::NotCached,
         };
         let threads = self.svc.cache.load(&Cache::threads_file(id)).unwrap_or_default();
+        // Opened unread: where it was read to, for the "New messages" line.
+        let unread_after = self.m.sidebar.find(id).filter(|c| c.unread).and_then(|c| c.read_until);
         let p = &mut self.m.panes[pane.ix()];
-        p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default() });
+        p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after });
         p.rev += 1;
         self.ui.at_bottom[pane.ix()] = true;
+        self.jump_to_first_unread(pane);
     }
 
     /// The conversation open in `pane`, if any.

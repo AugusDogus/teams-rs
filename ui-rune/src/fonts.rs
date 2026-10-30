@@ -25,9 +25,10 @@ pub fn ui_font() -> &'static UiFont {
         Some((family, files)) => {
             log::info!("ui font: {family} ({} files)", files.len());
             // Noto Color Emoji next, as the default families name it: rune's
-            // own fallbacks put DejaVu Sans ahead of the colour font.
+            // own fallbacks put DejaVu Sans ahead of the colour font. Code
+            // keeps the system's monospace.
             let list: &'static str = Box::leak(format!("{family}, Noto Color Emoji").into_boxed_str());
-            UiFont { files: Box::leak(files.into_boxed_slice()), families: (list, list) }
+            UiFont { files: Box::leak(files.into_boxed_slice()), families: (list, crate::FAMILIES.1) }
         }
         None => {
             log::info!("ui font: fontconfig named no readable sans-serif; drawing with Inter");

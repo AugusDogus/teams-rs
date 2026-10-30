@@ -13,11 +13,20 @@ const FIXTURES: &[(&str, &str)] = &[
     ("msg-19_fx_design_review_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_design_review_thread_v2.json")),
     ("msg-19_fx_me_fx_mira_unq_gbl_spaces.json", include_str!("../tests/fixtures/msg-19_fx_me_fx_mira_unq_gbl_spaces.json")),
     ("msg-19_fx_release_train_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_release_train_thread_v2.json")),
+    ("msg-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_showcase_thread_v2.json")),
+    ("threads-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/threads-19_fx_showcase_thread_v2.json")),
 ];
 
 /// The fixtures' group chat with the longest transcript, which the `chat`
 /// scene opens.
 pub const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
+
+/// A chat that isn't in the sidebar, whose messages show every element a
+/// transcript draws: marks, lists, code, a table, a quote, headings, a
+/// rule, `<mark>`, links, a mention, emoji, pictures, files, reactions, a
+/// reply, a forward, a subject with its replies, calls, a membership
+/// change, two days and where the unread ones begin.
+pub const SHOWCASE: &str = "19:fx-showcase@thread.v2";
 
 /// The fixture files as a cache.
 fn fixture_cache() -> Cache {
@@ -48,6 +57,21 @@ pub fn palette() -> Teams {
     s.m.prefs.dark_theme = Some("builtin:ember:dark".to_owned());
     s.m.prefs.light_theme = Some("builtin:ocean:light".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
+    s
+}
+
+/// The fixtures' window with [`SHOWCASE`] open, read up to its
+/// membership change, and Sam typing in it.
+pub fn showcase() -> Teams {
+    let mut s = fixtures();
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Priya Raman"), ("fx-sam", "Sam Adeyemi")] {
+        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+    }
+    s.open(Pane::Main, SHOWCASE, Some("Fixture showcase".to_owned()));
+    if let Some(conv) = s.m.panes[Pane::Main.ix()].conv.as_mut() {
+        conv.unread_after = Some(1_761_663_600_000);
+    }
+    s.note_typing(SHOWCASE, "8:orgid:fx-sam", "Sam Adeyemi", true);
     s
 }
 
@@ -82,5 +106,15 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         s.ui.shell.collapsed = true;
+    }),
+    ("showcase", |s| *s = showcase()),
+    // Landed where the unread messages begin, and on the first message.
+    ("showcase-unread", |s| {
+        *s = showcase();
+        s.jump_to_first_unread(Pane::Main);
+    }),
+    ("showcase-top", |s| {
+        *s = showcase();
+        s.jump_to_message(Pane::Main, "1761577200000");
     }),
 ];
