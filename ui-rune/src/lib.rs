@@ -63,6 +63,7 @@ mod timers;
 mod topbar;
 mod transcript;
 mod view;
+pub mod viewers;
 
 use std::sync::Arc;
 

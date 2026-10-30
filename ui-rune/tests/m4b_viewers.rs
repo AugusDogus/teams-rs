@@ -1,0 +1,195 @@
+//! A shared text file's and workbook's cards in a message and their
+//! viewers, offline on invented files: the cards show the first lines and
+//! the first rows once the files have come, say why when they can't (an
+//! offline window asks for nothing), and a press opens the whole file over
+//! the window; the text viewer copies the file and closes on Escape; the
+//! sheet viewer keeps its row numbers while the cells go sideways and its
+//! letters while the rows go down, the wheel moving one way at a time, and
+//! a tab shows another sheet from its start.
+
+use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime, WheelEvent};
+use teams_model::sheet::Workbook;
+use teams_rune::Teams;
+use teams_rune::testing::{element, runtime, settle, tap};
+use teams_rune::viewers::scenes::{PLAN_URL, SHARED_MSG, SHEET_URL, plan_text, shared};
+use teams_rune::viewers::{Fetched, FilePreview};
+
+fn card_key(n: usize) -> String {
+    format!("file-{SHARED_MSG}-{n}")
+}
+
+/// The texts drawn under `key`'s element, by its path.
+fn texts_under(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&path)).filter_map(|e| e.text).collect()
+}
+
+/// The first element drawn whose text is `words` and whose path holds
+/// `within`.
+fn text_at(rt: &Runtime<Teams>, within: &str, words: &str) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.contains(within) && e.text.as_deref() == Some(words))
+        .unwrap_or_else(|| panic!("no {words:?} in {within}"))
+}
+
+fn shown() -> Runtime<Teams> {
+    let mut rt = runtime(shared());
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_text_files_card_shows_its_first_lines_and_opens_the_whole_file() {
+    let mut rt = shown();
+    let code = texts_under(&rt, &card_key(0)).join("\n");
+    assert!(code.contains("# Fixture rollout plan") && code.contains("5. Move the fixture ring 5") && code.ends_with('…'), "{code}");
+    assert!(!code.contains("6. Move"), "eight lines, no more: {code}");
+    tap(&mut rt, &card_key(0));
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.text_viewer.is_some(), "the viewer opens");
+    assert_eq!(element(&rt, "text-viewer-count").text.as_deref(), Some("Markdown · 45 lines"));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(&mut rt, "text-viewer-copy");
+    assert_eq!(clipboard.text().map(|t| t.to_string()), Some(plan_text()), "Copy copies the whole file");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.ui.layers.text_viewer.is_none(), "Escape closes it");
+}
+
+#[test]
+fn a_long_file_builds_only_the_lines_in_view() {
+    let mut s = shared();
+    let text: String = (0..5000).map(|i| format!("line {i}\n")).collect();
+    let lines = std::rc::Rc::new(text.lines().map(str::to_owned).collect());
+    s.m.previews.insert(PLAN_URL, FilePreview::Text { text: std::rc::Rc::from(text), lines, truncated: true });
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    tap(&mut rt, &card_key(0));
+    settle(&mut rt);
+    let built = rt.elements().into_iter().filter(|e| e.path.contains("text-viewer-rows/l")).filter(|e| e.text.is_some()).count();
+    assert!(built > 20 && built < 400, "{built} lines built of 5000");
+    assert!(texts_under(&rt, "text-viewer").iter().any(|t| t == "first 256 KB"), "a cut file says so");
+}
+
+#[test]
+fn a_workbooks_viewer_keeps_its_row_numbers_and_letters_while_the_cells_move() {
+    let mut rt = shown();
+    let card = texts_under(&rt, &card_key(1));
+    assert!(card.iter().any(|t| t == "Fixture squad 1") && card.iter().any(|t| t == "60 rows · 26 columns · 2 sheets"), "{card:?}");
+    tap(&mut rt, &card_key(1));
+    settle(&mut rt);
+    let at = |rt: &Runtime<Teams>| {
+        let number = text_at(rt, "sheet-rows-list/r1/", "2").rect;
+        let cell = text_at(rt, "sheet-rows-list/r1/", "Fixture squad 1").rect;
+        let letter = text_at(rt, "sheet-head", "A").rect;
+        (number, cell, letter)
+    };
+    let (number, cell, letter) = at(&rt);
+    let rows = element(&rt, "sheet-rows").rect;
+    let (x, y) = (rows[0] + rows[2] / 2.0, rows[1] + rows[3] / 2.0);
+
+    // Sideways: the cells and their letters move, the numbers stay.
+    rt.wheel_event(WheelEvent::new(-200.0, 0.0).at(x, y));
+    rt.frame(0.25);
+    let (n2, c2, l2) = at(&rt);
+    assert_eq!(n2[0], number[0], "the row number stays");
+    assert!((cell[0] - c2[0] - 200.0).abs() < 0.5, "the cells moved 200: {cell:?} {c2:?}");
+    assert!((letter[0] - l2[0] - 200.0).abs() < 0.5, "and their letters with them: {letter:?} {l2:?}");
+    assert_eq!(c2[1], cell[1], "not down");
+
+    // Down: the rows move, the letters stay.
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(x, y));
+    rt.frame(0.25);
+    let head = text_at(&rt, "sheet-head", "A").rect;
+    assert_eq!(head[1], letter[1], "the letters stay at the top");
+    let moved = rt.elements().into_iter().find(|e| e.path.contains("sheet-rows-list/r1/") && e.text.as_deref() == Some("2")).map(|e| e.rect[1]);
+    assert!(moved.is_none_or(|top| top < number[1] - 100.0), "the rows went up: {moved:?}");
+    let sideways = rt.state.ui.layers.sheet_viewer.as_ref().map(|v| v.x.get()[0]);
+    assert_eq!(sideways, Some(-200.0), "and not sideways");
+
+    // A gesture mostly down moves only down.
+    rt.wheel_event(WheelEvent::new(-30.0, -80.0).at(x, y));
+    rt.frame(0.25);
+    assert_eq!(rt.state.ui.layers.sheet_viewer.as_ref().map(|v| v.x.get()[0]), Some(-200.0), "one axis at a time");
+
+    // Shift turns the wheel sideways, never past the last column.
+    let shift = Mods { shift: true, ..Mods::default() };
+    rt.wheel_event(WheelEvent::new(0.0, -100_000.0).at(x, y).mods(shift));
+    rt.frame(0.25);
+    let max = rt.state.ui.layers.sheet_viewer.as_ref().map(|v| v.max_x.get()).unwrap_or_default();
+    assert!(max > 200.0, "the sheet is wider than the window: {max}");
+    assert_eq!(rt.state.ui.layers.sheet_viewer.as_ref().map(|v| v.x.get()[0]), Some(-max), "to its last column and no further");
+}
+
+#[test]
+fn a_tab_shows_another_sheet_from_its_start() {
+    let mut rt = shown();
+    tap(&mut rt, &card_key(1));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        if let Some(v) = s.ui.layers.sheet_viewer.as_ref() {
+            v.x.set([-120.0, 0.0]);
+        }
+    });
+    tap(&mut rt, "sheet-tab-1");
+    settle(&mut rt);
+    let v = rt.state.ui.layers.sheet_viewer.as_ref().map(|v| (v.sheet_ix, v.x.get()[0]));
+    assert_eq!(v, Some((1, 0.0)));
+    assert!(texts_under(&rt, "sheet-rows").iter().any(|t| t == "Numbers are invented."));
+    assert_eq!(element(&rt, "sheet-viewer-note").text.as_deref(), Some("2 rows · 1 columns"));
+}
+
+#[test]
+fn a_workbook_as_it_comes_is_read_and_drawn() {
+    let mut s = shared();
+    let bytes = include_bytes!("../../assets/test/mini.xlsx").to_vec();
+    let book = Workbook::parse(bytes).unwrap_or_else(|e| panic!("{e:#}"));
+    s.on_file_preview(SHEET_URL, Ok(Some(Fetched::Sheet(book))));
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    let card = texts_under(&rt, &card_key(1));
+    assert!(card.iter().any(|t| t == "Ship the MCP") && card.iter().any(|t| t == "Task"), "{card:?}");
+    tap(&mut rt, &card_key(1));
+    settle(&mut rt);
+    assert!(element(&rt, "sheet-tab-0").path.contains("sheet-tabs"));
+    assert!(texts_under(&rt, "sheet-tabs").iter().any(|t| t == "Priorities"));
+}
+
+#[test]
+fn a_card_says_why_it_shows_nothing_and_offline_nothing_is_asked() {
+    let mut s = shared();
+    // As they were before anything came: the window offline asks for
+    // neither.
+    s.m.previews = Default::default();
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    for n in [0, 1] {
+        let kind = texts_under(&rt, &card_key(n));
+        assert!(kind.iter().any(|t| t.ends_with("· Not fetched: this window is offline")), "{kind:?}");
+    }
+    rt.update_if(|s, _| s.on_file_preview(PLAN_URL, Ok(None)));
+    settle(&mut rt);
+    assert!(texts_under(&rt, &card_key(0)).iter().any(|t| t == "MD · Too big to show here"));
+    rt.update_if(|s, _| s.on_file_preview(SHEET_URL, Err(anyhow::anyhow!("share item request failed"))));
+    settle(&mut rt);
+    assert!(texts_under(&rt, &card_key(1)).iter().any(|t| t == "XLSX · Couldn't fetch: share item request failed"));
+    let unreadable = Workbook::parse(b"not a workbook".to_vec()).err().map(|e| format!("{e:#}")).unwrap_or_default();
+    rt.update_if(|s, _| s.on_file_preview(SHEET_URL, Ok(Some(Fetched::Unreadable(unreadable.clone())))));
+    settle(&mut rt);
+    let why = format!("XLSX · Couldn't read the spreadsheet: {unreadable}");
+    assert!(texts_under(&rt, &card_key(1)).iter().any(|t| *t == why), "{why}");
+    // A press on a card with nothing to show opens nothing over the window
+    // (its link goes to the browser, which a test has none of).
+    tap(&mut rt, &card_key(0));
+    assert!(rt.state.ui.layers.text_viewer.is_none() && rt.state.ui.layers.sheet_viewer.is_none());
+}
+
+#[test]
+fn download_isnt_in_this_copy_and_says_so() {
+    let mut rt = shown();
+    tap(&mut rt, &format!("file-dl-{SHARED_MSG}-0"));
+    assert!(rt.state.notice_text().is_some_and(|n| n.starts_with("Saving a file to Downloads isn't in this copy yet")), "{:?}", rt.state.notice_text());
+    assert!(rt.state.ui.layers.text_viewer.is_none(), "the card's press isn't the button's");
+}

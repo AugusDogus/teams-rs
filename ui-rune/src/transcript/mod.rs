@@ -208,6 +208,7 @@ impl Teams {
     /// history in).
     fn on_transcript_rows(&mut self, pane: Pane, rows: std::ops::Range<usize>) -> bool {
         self.want_message_pictures(pane, rows.clone());
+        self.want_file_previews(pane, rows.clone());
         if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
             self.load_older(pane);
         }

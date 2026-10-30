@@ -68,13 +68,12 @@ pub struct Layers {
     /// GIF search for the composer (`gif_picker`).
     pub gif_picker: Option<GifPicker>,
 
-    // M9: files. Both open from a shared file's preview card in a message
-    // (the GPUI app's `media.rs`), which this build doesn't draw yet; the
-    // spreadsheet's reader is teams-model's (`teams_model::sheet`).
+    // M9: files. Both open from a shared file's card in a message
+    // (`viewers`).
     /// A text file's viewer (`text_viewer`).
-    pub text_viewer: Option<NotYet>,
+    pub text_viewer: Option<crate::viewers::TextViewer>,
     /// A spreadsheet's viewer (`sheet_viewer`).
-    pub sheet_viewer: Option<NotYet>,
+    pub sheet_viewer: Option<crate::viewers::SheetViewer>,
 
     // M10: the calendar and reminders.
     /// Which calendars show (`calendars_menu`).
@@ -290,7 +289,8 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::GifPicker => crate::gifs::view(s, size),
 
         // M9.
-        Layer::TextViewer | Layer::SheetViewer => None,
+        Layer::TextViewer => s.ui.layers.text_viewer.as_ref().map(|v| crate::viewers::text::view(v, size)),
+        Layer::SheetViewer => s.ui.layers.sheet_viewer.as_ref().map(|v| crate::viewers::sheet::view(v, size)),
 
         // M10.
         Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),

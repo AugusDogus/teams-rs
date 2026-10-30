@@ -71,6 +71,8 @@ pub struct Model {
     pub calendar: crate::calendar::CalModel,
     /// The meeting reminders and the stack's meetings.
     pub reminders: crate::reminders::RemindersModel,
+    /// What shared files' cards show of them, by link.
+    pub previews: crate::viewers::Previews,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -270,6 +272,7 @@ impl Teams {
                 folders: None,
                 calendar: Default::default(),
                 reminders: Default::default(),
+                previews: Default::default(),
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,

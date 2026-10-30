@@ -9,7 +9,8 @@
 //! pointer on a message's content brings its hover bar
 //! (`reactions::toolbar`); its reactions are chips under it
 //! (`reactions::chips`), its link previews cards in its bubble
-//! (`link_cards`).
+//! (`link_cards`), as are its shared text files and workbooks
+//! (`viewers::card`).
 
 use std::hash::{Hash, Hasher};
 
@@ -107,8 +108,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         &receipt,
         // The hover bar, and the emoji's characters, which reactions are
         // drawn with until their art comes; a post's pill, lit while its
-        // thread is open; the names its text is scanned for.
-        (&bar, s.m.emoji.rev, s.thread_root() == Some(m.id.as_str()), known.len()),
+        // thread is open; the names its text is scanned for; what its
+        // files' cards show.
+        (&bar, s.m.emoji.rev, s.thread_root() == Some(m.id.as_str()), known.len(), crate::viewers::card::version(&s.m.previews, &m.files)),
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -147,7 +149,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         content = content.child(lone_emoji(m, key, media, t));
     } else {
         wide = crate::html_view::wide(&m.html);
-        content = content.child(bubble(pane, m, wide, flash, media, known, t));
+        content = content.child(bubble(pane, m, wide, flash, (media, &s.m.previews), known, t));
     }
     if wide {
         content = content.w_full();
@@ -261,7 +263,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 /// previews. A `wide` one fills what holds it (at most 560 pt, as the GPUI
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
-fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, known: &[String], t: &Look) -> El {
+fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, (media, previews): (&Media, &crate::viewers::Previews), known: &[String], t: &Look) -> El {
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0).max_w(BUBBLE_W);
     if wide {
@@ -280,8 +282,13 @@ fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Me
         Some(card) => b.child(recording(card, known, t)),
         None => b.child(body::body(pane, m, media, t, color)),
     };
-    for file in &m.files {
-        b = b.child(parts::file_chip(file, t));
+    // A text file's or a workbook's card shows it; any other file, or
+    // one still going up, is a chip.
+    for (n, file) in m.files.iter().enumerate() {
+        b = b.child(match crate::viewers::shown_kind(file) {
+            Some(_) if !file.url.is_empty() => crate::viewers::card::card(file, n, &m.id, previews, t),
+            _ => parts::file_chip(file, t),
+        });
     }
     b = b.children(super::link_cards::cards(pane, m, media, t));
     // Last, so it washes over what the bubble holds.
