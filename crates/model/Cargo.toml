@@ -8,6 +8,7 @@ description = "The Teams client's UI model: the sidebar, chats, messages and eve
 [dependencies]
 teams-core = { path = "../core" }
 serde.workspace = true
+# The built-in palettes, read from assets/themes/built-in.json.
+serde_json.workspace = true
 chrono.workspace = true
 url.workspace = true
-serde_json.workspace = true

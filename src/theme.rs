@@ -1,120 +1,30 @@
 //! Visual palette, vendored and adapted from Waku (egoist/waku, GPL-3.0), with
 //! its `waku_client` couplings removed. Neutral graphite surfaces; color is
 //! reserved for meaning (Teams-purple accent, semantic states).
+//!
+//! The palettes themselves (every token, light and dark, T3 Code's and the
+//! imported ones, and the contrast and glass settings) are data in
+//! `teams_model::theme`, in sRGB; this is GPUI's edge, which draws them as
+//! `Hsla`, and reads VS Code themes in.
 
-use gpui::{hsla, rgb, transparent_black, App, Global, Hsla, WindowAppearance};
+use gpui::{App, Global, Hsla, WindowAppearance};
+use teams_model::theme as model;
 
-mod chip;
-pub use chip::Kind as ChipKind;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum ThemePreference {
-    System,
-    Light,
-    Dark,
-}
-
-impl ThemePreference {
-    pub const ALL: [ThemePreference; 3] = [ThemePreference::System, ThemePreference::Light, ThemePreference::Dark];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemePreference::System => "System",
-            ThemePreference::Light => "Light",
-            ThemePreference::Dark => "Dark",
-        }
-    }
-}
+pub use teams_model::theme::{built_in_palettes, set_imported_themes, ImportedTheme, Look, PaletteColors, ThemePreference};
 
 /// Whether `pref` means dark right now (system appearance for `System`).
 pub fn prefers_dark(pref: ThemePreference, cx: &App) -> bool {
     resolves_to_dark(pref, cx.window_appearance())
 }
 
-/// A palette as T3 Code defines one: a light and a dark set of the same
-/// named colours (background, foreground, card, primary, sidebar, …), hex.
-/// The built-in ones are T3 Code's (MIT; see assets/licenses/t3-code).
-#[derive(Clone, Debug, serde::Deserialize)]
-pub struct Palette {
-    pub id: String,
-    pub name: String,
-    pub light: PaletteColors,
-    pub dark: PaletteColors,
-}
-
-pub type PaletteColors = std::collections::HashMap<String, String>;
-
-impl Palette {
-    /// The id a choice is saved under: which palette, for which appearance.
-    pub fn theme_id(&self, dark: bool) -> String {
-        format!("builtin:{}:{}", self.id, if dark { "dark" } else { "light" })
-    }
-
-    pub fn colors(&self, dark: bool) -> &PaletteColors {
-        if dark { &self.dark } else { &self.light }
-    }
-}
-
-static BUILT_IN: std::sync::LazyLock<Vec<Palette>> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../assets/themes/built-in.json")).expect("the built-in palettes parse")
-});
-
-/// T3 Code's palettes, in its order.
-pub fn built_in_palettes() -> &'static [Palette] {
-    &BUILT_IN
-}
-
-/// The palette a saved choice names, for an appearance; `None` for the
-/// app's own palette, or a choice that names nothing we have.
-pub fn palette_for(id: Option<&str>, dark: bool) -> Option<&'static Palette> {
-    let id = id?;
-    built_in_palettes().iter().find(|p| p.theme_id(dark) == id)
-}
-
-/// A theme brought in from VS Code (a file, or an extension from Open
-/// VSX): one appearance's colours in the palette's terms.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ImportedTheme {
-    pub id: String,
-    pub name: String,
-    pub dark: bool,
-    pub colors: PaletteColors,
-}
-
-static IMPORTED: std::sync::RwLock<Vec<ImportedTheme>> = std::sync::RwLock::new(Vec::new());
-
-/// The imported themes the app knows (set from the saved preferences).
-pub fn set_imported_themes(themes: Vec<ImportedTheme>) {
-    if let Ok(mut list) = IMPORTED.write() {
-        *list = themes;
-    }
-}
-
-pub fn imported_theme(id: &str, dark: bool) -> Option<ImportedTheme> {
-    IMPORTED.read().ok()?.iter().find(|t| t.id == id && t.dark == dark).cloned()
+/// One of the model's colours as GPUI draws it.
+pub fn hsla(c: model::Rgba) -> Hsla {
+    gpui::Rgba { r: c.r, g: c.g, b: c.b, a: c.a }.into()
 }
 
 /// The theme an appearance resolves to under the saved choices.
-/// T3 Code's edges: one faint tint for every border and a little more for
-/// an input's, over any surface (its `--border` and `--input`: white at
-/// 6 % and 8 % in the dark, black at 8 % and 10 % in the light). No
-/// palette names its own.
-pub fn t3_borders(dark: bool) -> (Hsla, Hsla) {
-    if dark {
-        (gpui::white().opacity(0.06), gpui::white().opacity(0.08))
-    } else {
-        (gpui::black().opacity(0.08), gpui::black().opacity(0.10))
-    }
-}
-
 pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
-    if let Some(p) = palette_for(choice, dark) {
-        return Theme::from_palette(p.colors(dark), dark);
-    }
-    if let Some(t) = choice.and_then(|id| imported_theme(id, dark)) {
-        return Theme::from_palette(&t.colors, dark);
-    }
-    if dark { Theme::dark() } else { Theme::light() }
+    Theme::of(model::theme_for(choice, dark))
 }
 
 // ---- VS Code themes, as T3 Code and Nimbus read them ----
@@ -583,12 +493,6 @@ pub fn themes_from_vsix(bytes: &[u8]) -> Result<Vec<ImportedTheme>, String> {
     Ok(themes)
 }
 
-/// `#rrggbb` as a colour.
-pub fn hex_color(hex: &str) -> Option<Hsla> {
-    let v = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16).ok()?;
-    Some(rgb(v).into())
-}
-
 /// CSS `filter: saturate(s)` as a colour matrix (the luminance weights of
 /// the Filter Effects spec).
 pub fn saturate(s: f32) -> gpui::ColorMatrix {
@@ -601,53 +505,29 @@ pub fn saturate(s: f32) -> gpui::ColorMatrix {
     ])
 }
 
-/// Corner sizes by what is rounded, one set for the app: a thing's corner
-/// follows its height (about three tenths of it), so a row is rounder than
-/// the button in it and a box never sharper than what stands in it.
-pub mod corner {
-    /// A keycap or a mark.
-    pub const MARK: f32 = 4.;
-    /// A small control, 24 to 28 high.
-    pub const SMALL: f32 = 8.;
-    /// A control or a one-line row, 30 to 36 high.
-    pub const CONTROL: f32 = 10.;
-    /// A two-line row, 40 to 52 high.
-    pub const ROW: f32 = 12.;
-}
-
 /// `top` laid over `base` at `alpha`, flattened.
 pub fn mix(base: Hsla, top: Hsla, alpha: f32) -> Hsla {
     let (b, t) = (base.to_rgb(), top.to_rgb());
     gpui::Rgba { r: b.r + (t.r - b.r) * alpha, g: b.g + (t.g - b.g) * alpha, b: b.b + (t.b - b.b) * alpha, a: 1.0 }.into()
 }
 
+/// A palette's tokens as GPUI draws them: [`model::Theme`]'s, each as
+/// `Hsla` (see the fields' documentation there).
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub is_dark: bool,
-    /// How solid the frosted glass (menus, dialogs, the composer) is, 0.4
-    /// to 1 (Settings > Appearance > Glass opacity).
-    pub glass_opacity: f32,
     pub canvas: Hsla,
     pub sidebar: Hsla,
-    /// A chosen item in a list (T3 Code's `sidebar-accent`).
     pub sidebar_item_background: Hsla,
-    /// The sidebar's rows, as T3 Code tells them apart: under the pointer
-    /// and the open one.
     pub sidebar_row_hover: Hsla,
     pub sidebar_row_active: Hsla,
-    /// The sidebar's own text tones, which a palette can set apart from the
-    /// canvas's.
     pub sidebar_text: Hsla,
     pub sidebar_text_muted: Hsla,
-    /// Cards and incoming bubbles (T3 Code's `card`).
     pub raised: Hsla,
-    /// Our own bubbles and their text (T3 Code's message surface).
     pub message: Hsla,
     pub message_text: Hsla,
-    /// The send button (T3 Code's message action, an off-accent hue).
     pub action: Hsla,
     pub on_action: Hsla,
-    /// The composer box (T3 Code's raised surface).
     pub composer: Hsla,
     pub inset: Hsla,
     pub overlay: Hsla,
@@ -665,37 +545,20 @@ pub struct Theme {
     pub accent: Hsla,
 
     pub selection: Hsla,
-    /// Code blocks: their own surface and text.
     pub code_bg: Hsla,
     pub code_text: Hsla,
 
+    pub inverse: Hsla,
+    pub on_inverse: Hsla,
 
     pub warning: Hsla,
     pub success: Hsla,
     pub favorite: Hsla,
     pub danger: Hsla,
     pub danger_soft: Hsla,
+    /// What these were drawn from, for the glass.
+    tokens: model::Theme,
 }
-
-/// The interface settings that shape every palette (Settings >
-/// Appearance > Interface): T3 Code's contrast and glass opacity.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Look {
-    /// 50 to 200 %; 100 leaves the palette as it is.
-    pub contrast: u16,
-    /// 40 to 100 %.
-    pub glass_opacity: u16,
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        Self { contrast: 100, glass_opacity: 80 }
-    }
-}
-
-/// The most a small floating thing's glass blurs what is behind it (see
-/// [`Theme::glass_chip`]).
-const CHIP_BLUR: f32 = 3.;
 
 /// A frosted-glass surface: see [`Theme::glass_surface`].
 #[derive(Clone, Debug)]
@@ -709,128 +572,113 @@ pub struct Glass {
     pub blur: f32,
     /// `saturate()` on what is behind.
     pub saturation: f32,
+    tokens: model::Glass,
+}
+
+fn box_shadow(s: &model::Shadow) -> gpui::BoxShadow {
+    gpui::BoxShadow {
+        color: hsla(s.color),
+        offset: gpui::point(gpui::px(s.x), gpui::px(s.y)),
+        blur_radius: gpui::px(s.blur),
+        spread_radius: gpui::px(s.spread),
+        inset: s.inset,
+    }
 }
 
 impl Glass {
-    /// The shadow under the glass (a default deep one when the theme names
-    /// none), and the highlight along its top edge inside when it has one.
-    pub fn shadows(&self) -> Vec<gpui::BoxShadow> {
-        let mut shadows = vec![self.shadow.clone().unwrap_or(gpui::BoxShadow {
-            color: gpui::black().opacity(0.5),
-            offset: gpui::point(gpui::px(0.), gpui::px(12.)),
-            blur_radius: gpui::px(32.),
-            spread_radius: gpui::px(-14.),
-            inset: false,
-        })];
-        if let Some(highlight) = self.highlight {
-            shadows.push(gpui::BoxShadow {
-                color: highlight,
-                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
-                blur_radius: gpui::px(0.),
-                spread_radius: gpui::px(0.),
-                inset: true,
-            });
+    fn of(g: model::Glass) -> Glass {
+        Glass {
+            surface: hsla(g.surface),
+            outline: hsla(g.outline),
+            highlight: g.highlight.map(hsla),
+            shadow: g.shadow.as_ref().map(box_shadow),
+            blur: g.blur,
+            saturation: g.saturation,
+            tokens: g,
         }
-        shadows
+    }
+
+    /// See [`model::Glass::shadows`].
+    pub fn shadows(&self) -> Vec<gpui::BoxShadow> {
+        self.tokens.shadows().iter().map(box_shadow).collect()
     }
 }
 
 impl Theme {
-    /// The blur and saturation behind every glass: T3 Code's `--glass-blur`
-    /// and `--glass-saturation`, stronger blur and gentler saturation in
-    /// the dark.
-    fn frost<E: gpui::Styled>(&self, el: E) -> E {
-        el.backdrop_blur(gpui::px(if self.is_dark { 16. } else { 12. }))
-            .backdrop_matrix(saturate(if self.is_dark { 1.08 } else { 1.14 }))
-    }
-
-    /// Links in text: the accent lifted toward the text's side, so a long
-    /// linked passage reads as comfortably as the text around it (the
-    /// bare accent is too dark to read at length on the dark canvas).
-    pub fn link(&self) -> Hsla {
-        if self.is_dark { mix(self.accent, gpui::white(), 0.42) } else { mix(self.accent, gpui::black(), 0.15) }
-    }
-
-    /// The words of a chip of `kind`, T3 Code's way (its
-    /// `contextChipVariables`): a chip has no box, and its words are its
-    /// kind's accent with the lightness moved until it reads at 5:1 on
-    /// every surface a chip stands on.
-    pub fn chip(&self, kind: ChipKind) -> Hsla {
-        chip::solve(kind.accent(), &self.chip_surfaces())
-    }
-
-    /// A person tagged, in the box a message is written in and in the
-    /// message sent.
-    pub fn mention(&self) -> Hsla {
-        self.chip(ChipKind::Mention)
-    }
-
-    /// Whether our own bubble is the opposite shade of the canvas (a dark
-    /// bubble on a light theme). No one colour could be shared with the
-    /// canvas then, so the bubble is left out of a chip's surfaces and a
-    /// chip in it is drawn in the bubble's own text colour
-    /// (`AppRoot::body_html`), as T3 Code draws one there.
-    pub fn message_is_other_shade(&self) -> bool {
-        let canvas = chip::srgb(self.canvas);
-        chip::is_dark(chip::over(canvas, self.message)) != chip::is_dark(canvas)
-    }
-
-    /// The surfaces a chip stands on, each as it is painted over the
-    /// canvas: the canvas, the composer, a card, and our own bubble where
-    /// it is the canvas's shade.
-    fn chip_surfaces(&self) -> Vec<[f64; 3]> {
-        let canvas = chip::srgb(self.canvas);
-        let mut surfaces = vec![canvas, chip::over(canvas, self.composer), chip::over(canvas, self.raised)];
-        if !self.message_is_other_shade() {
-            surfaces.push(chip::over(canvas, self.message));
+    /// The model's theme in GPUI's colours.
+    pub fn of(t: model::Theme) -> Theme {
+        Theme {
+            is_dark: t.is_dark,
+            canvas: hsla(t.canvas),
+            sidebar: hsla(t.sidebar),
+            sidebar_item_background: hsla(t.sidebar_item_background),
+            sidebar_row_hover: hsla(t.sidebar_row_hover),
+            sidebar_row_active: hsla(t.sidebar_row_active),
+            sidebar_text: hsla(t.sidebar_text),
+            sidebar_text_muted: hsla(t.sidebar_text_muted),
+            raised: hsla(t.raised),
+            message: hsla(t.message),
+            message_text: hsla(t.message_text),
+            action: hsla(t.action),
+            on_action: hsla(t.on_action),
+            composer: hsla(t.composer),
+            inset: hsla(t.inset),
+            overlay: hsla(t.overlay),
+            overlay_strong: hsla(t.overlay_strong),
+            border: hsla(t.border),
+            border_strong: hsla(t.border_strong),
+            sidebar_border: hsla(t.sidebar_border),
+            text: hsla(t.text),
+            text_secondary: hsla(t.text_secondary),
+            text_tertiary: hsla(t.text_tertiary),
+            text_ghost: hsla(t.text_ghost),
+            accent: hsla(t.accent),
+            selection: hsla(t.selection),
+            code_bg: hsla(t.code_bg),
+            code_text: hsla(t.code_text),
+            inverse: hsla(t.inverse),
+            on_inverse: hsla(t.on_inverse),
+            warning: hsla(t.warning),
+            success: hsla(t.success),
+            favorite: hsla(t.favorite),
+            danger: hsla(t.danger),
+            danger_soft: hsla(t.danger_soft),
+            tokens: t,
         }
-        surfaces
     }
 
-    /// The colour of the user's own calendar on its events: the accent
-    /// taken half of the way to the quietest text's grey, so that the
-    /// accent itself is left to today, the time now and what is pressed.
-    pub fn calendar_own(&self) -> Hsla {
-        mix(self.accent, self.text_tertiary, 0.5)
+    pub fn dark() -> Self {
+        Self::of(model::Theme::dark())
     }
 
-    /// The frosted glass the composer is made of (T3 Code's composer's):
-    /// its surface at the glass opacity, in the dark a little lighter than
-    /// the canvas with a hair of light along its top edge, in the light the
-    /// card colour under a soft shadow; a faint outline either way; and
-    /// what is under it blurred and saturated (gpui's effect layers,
-    /// vendored as zed-effect-layers.patch). Menus, pickers and cards float
-    /// on the same glass (`glass`).
-    pub fn glass_surface(&self) -> Glass {
-        if self.is_dark {
-            let mut surface = mix(self.canvas, gpui::white(), 0.04);
-            surface.a = self.glass_opacity;
-            Glass {
-                surface,
-                outline: gpui::white().opacity(0.05),
-                highlight: Some(gpui::white().opacity(0.03)),
-                shadow: None,
-                blur: 16.,
-                saturation: 1.08,
-            }
+    pub fn light() -> Self {
+        Self::of(model::Theme::light())
+    }
+
+    /// See [`model::Theme::from_palette`].
+    pub fn from_palette(c: &PaletteColors, dark: bool) -> Self {
+        Self::of(model::Theme::from_palette(c, dark))
+    }
+
+    /// See [`model::Theme::with_look`].
+    pub fn with_look(self, look: Look) -> Self {
+        Self::of(self.tokens.with_look(look))
+    }
+
+    pub fn current(cx: &App) -> Self {
+        if cx.has_global::<ActiveTheme>() {
+            cx.global::<ActiveTheme>().0
         } else {
-            let mut surface = self.composer;
-            surface.a = self.glass_opacity;
-            Glass {
-                surface,
-                outline: gpui::black().opacity(0.08),
-                highlight: None,
-                blur: 12.,
-                saturation: 1.14,
-                shadow: Some(gpui::BoxShadow {
-                    color: gpui::black().opacity(0.4),
-                    offset: gpui::point(gpui::px(0.), gpui::px(12.)),
-                    blur_radius: gpui::px(28.),
-                    spread_radius: gpui::px(-18.),
-                    inset: false,
-                }),
-            }
+            Self::dark()
         }
+    }
+
+    /// The frosted glass the composer is made of (see
+    /// [`model::Theme::glass_surface`]), drawn with gpui's effect layers
+    /// (vendored as zed-effect-layers.patch). Menus, pickers and cards
+    /// float on the same glass (`glass`).
+    pub fn glass_surface(&self) -> Glass {
+        Glass::of(self.tokens.glass_surface())
     }
 
     /// The glass a menu, picker, card or toast floats on: the composer's
@@ -848,285 +696,21 @@ impl Theme {
             .shadow(glass.shadows())
     }
 
-    /// The glass of a small thing floating over what is read (a message's
-    /// hover bar, the jump to the latest, the pinned day, a link's
-    /// address): `glass` with a light frost. The full blur is wider than
-    /// such a thing is tall, and smeared the words behind it into an even
-    /// grey: at any opacity it looked solid (2026-11-30). With this the
-    /// words show through as blurred shapes, as much as the opacity set
-    /// in Settings lets them.
-    pub fn glass_chip<E: gpui::Styled>(&self, el: E) -> E {
-        let glass = self.glass_surface();
+    /// The glass a dialog (and the command palette) sits on (see
+    /// [`model::Theme::dialog_glass`]).
+    pub fn glass_dialog<E: gpui::Styled>(&self, el: E) -> E {
+        let glass = Glass::of(self.tokens.dialog_glass());
         el.bg(glass.surface)
             .border_1()
             .border_color(glass.outline)
-            .backdrop_blur(gpui::px(glass.blur.min(CHIP_BLUR)))
-            .backdrop_matrix(saturate(glass.saturation))
             .shadow(glass.shadows())
+            .backdrop_blur(gpui::px(glass.blur))
+            .backdrop_matrix(saturate(glass.saturation))
     }
 
-    /// The glass a dialog (and the command palette) sits on (T3 Code's
-    /// dialog glass): the canvas at the glass opacity, frosted, with its
-    /// own outline and a deep shadow (in the dark, a hair of light along
-    /// the top edge inside as well).
-    pub fn glass_dialog<E: gpui::Styled>(&self, el: E) -> E {
-        let mut shadows = vec![gpui::BoxShadow {
-            color: gpui::black().opacity(if self.is_dark { 0.9 } else { 0.65 }),
-            offset: gpui::point(gpui::px(0.), gpui::px(24.)),
-            blur_radius: gpui::px(if self.is_dark { 72. } else { 64. }),
-            spread_radius: gpui::px(if self.is_dark { -20. } else { -24. }),
-            inset: false,
-        }];
-        if self.is_dark {
-            shadows.push(gpui::BoxShadow {
-                color: gpui::white().opacity(0.04),
-                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
-                blur_radius: gpui::px(0.),
-                spread_radius: gpui::px(0.),
-                inset: true,
-            });
-        }
-        let outline = if self.is_dark { gpui::white().opacity(0.08) } else { Hsla { a: 0.10, ..self.text } };
-        self.frost(el.bg(Hsla { a: self.glass_opacity, ..self.canvas }).border_1().border_color(outline).shadow(shadows))
-    }
-
-    /// What a dialog dims the window with (T3 Code's dialog backdrop): the
-    /// canvas at 60 % (64 % in the dark) with a light blur behind it.
+    /// What a dialog dims the window with (see [`model::Theme::backdrop`]).
     pub fn glass_backdrop<E: gpui::Styled>(&self, el: E) -> E {
-        el.bg(Hsla { a: if self.is_dark { 0.64 } else { 0.60 }, ..self.canvas }).backdrop_blur(gpui::px(4.))
-    }
-
-    /// T3 Code's contrast setting: below 100 % each text tone is mixed
-    /// toward the surface it sits on (the canvas, the sidebar, our bubble,
-    /// the code block) and the borders fade; above it the text is pushed
-    /// toward white (dark) or black (light) and the borders take a quarter
-    /// of that, toward the text as it was.
-    pub fn with_look(mut self, look: Look) -> Self {
-        self.glass_opacity = glass_opacity(look, solid_glass());
-        let contrast = look.contrast.clamp(50, 200);
-        if contrast == 100 {
-            return self;
-        }
-        let base = f32::from(contrast.min(100)) / 100.;
-        let boost = f32::from(contrast.saturating_sub(100)) / 100.;
-        let target = if self.is_dark { gpui::white() } else { gpui::black() };
-        let text = |c: Hsla, surface: Hsla| {
-            let eased = if base < 1. { mix(surface, c, base) } else { c };
-            if boost > 0. { mix(eased, target, boost) } else { eased }
-        };
-        let (canvas, sidebar, message, code_bg) = (self.canvas, self.sidebar, self.message, self.code_bg);
-        let (foreground, sidebar_foreground) = (self.text, self.sidebar_text);
-        self.text = text(self.text, canvas);
-        self.text_secondary = text(self.text_secondary, canvas);
-        self.text_tertiary = text(self.text_tertiary, canvas);
-        self.text_ghost = text(self.text_ghost, canvas);
-        self.sidebar_text = text(self.sidebar_text, sidebar);
-        self.sidebar_text_muted = text(self.sidebar_text_muted, sidebar);
-        self.message_text = text(self.message_text, message);
-        self.code_text = text(self.code_text, code_bg);
-        let border = |b: Hsla, toward: Hsla| {
-            let mut out = b;
-            out.a *= base;
-            if boost > 0. {
-                let mixed = mix(b, toward, boost / 4.);
-                out = Hsla { a: out.a, ..mixed };
-            }
-            out
-        };
-        self.border = border(self.border, foreground);
-        self.border_strong = border(self.border_strong, foreground);
-        self.sidebar_border = border(self.sidebar_border, sidebar_foreground);
-        self
-    }
-
-    pub fn current(cx: &App) -> Self {
-        if cx.has_global::<ActiveTheme>() {
-            cx.global::<ActiveTheme>().0
-        } else {
-            Self::dark()
-        }
-    }
-
-    pub fn dark() -> Self {
-        Self {
-            is_dark: true,
-            glass_opacity: 0.8,
-            // Nearer black than charcoal, as T3 Code's dark is, so text and
-            // the raised surfaces stand off it.
-            canvas: rgb(0x151515).into(),
-            sidebar: if cfg!(target_os = "macos") {
-                transparent_black()
-            } else {
-                rgb(0x121212).into()
-            },
-            sidebar_item_background: hsla(0.0, 0.0, 0.941, 0.06),
-            sidebar_row_hover: hsla(0.0, 0.0, 0.941, 0.06),
-            sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.10),
-            sidebar_text: rgb(0xEDEDED).into(),
-            sidebar_text_muted: rgb(0x969696).into(),
-            raised: rgb(0x222222).into(),
-            // Our own bubbles, faintly in the accent, apart from everyone
-            // else's grey.
-            message: rgb(0x2C2D3C).into(),
-            message_text: rgb(0xEDEDED).into(),
-            action: rgb(0x7F85F5).into(),
-            on_action: rgb(0xFFFFFF).into(),
-            composer: rgb(0x1E1E1E).into(),
-            inset: rgb(0x101010).into(),
-            overlay: hsla(220.0 / 360.0, 0.10, 0.90, 0.05),
-            overlay_strong: hsla(220.0 / 360.0, 0.10, 0.90, 0.09),
-
-            border: t3_borders(true).0,
-            border_strong: t3_borders(true).1,
-            sidebar_border: t3_borders(true).0,
-
-            text: rgb(0xEDEDED).into(),
-            text_secondary: rgb(0xB0B0B0).into(),
-            text_tertiary: rgb(0x969696).into(),
-            text_ghost: rgb(0x6E6E6E).into(),
-
-            accent: rgb(0x7F85F5).into(),
-
-            selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.55),
-            code_bg: rgb(0x1F1F1F).into(),
-            code_text: rgb(0xEDEDED).into(),
-
-
-            warning: rgb(0xE0B36A).into(),
-            success: rgb(0x62C987).into(),
-            favorite: rgb(0xEAB308).into(),
-            danger: rgb(0xE2726A).into(),
-            danger_soft: hsla(4.0 / 360.0, 0.55, 0.63, 0.10),
-        }
-    }
-
-    pub fn light() -> Self {
-        Self {
-            is_dark: false,
-            glass_opacity: 0.8,
-            canvas: rgb(0xF6F5F6).into(),
-            sidebar: if cfg!(target_os = "macos") {
-                transparent_black()
-            } else {
-                rgb(0xF3F3F3).into()
-            },
-            sidebar_item_background: hsla(0.0, 0.0, 0.078, 0.06),
-            sidebar_row_hover: hsla(0.0, 0.0, 0.078, 0.06),
-            sidebar_row_active: hsla(0.0, 0.0, 0.078, 0.09),
-            sidebar_text: rgb(0x242424).into(),
-            sidebar_text_muted: rgb(0x858585).into(),
-            raised: rgb(0xECECEC).into(),
-            message: rgb(0xECECEC).into(),
-            message_text: rgb(0x242424).into(),
-            action: rgb(0x5B5FC7).into(),
-            on_action: rgb(0xFFFFFF).into(),
-            composer: rgb(0xFFFFFF).into(),
-            inset: rgb(0xE6E6E6).into(),
-            overlay: hsla(220.0 / 360.0, 0.10, 0.12, 0.05),
-            overlay_strong: hsla(220.0 / 360.0, 0.10, 0.12, 0.09),
-
-            border: t3_borders(false).0,
-            border_strong: t3_borders(false).1,
-            sidebar_border: t3_borders(false).0,
-
-            text: rgb(0x242424).into(),
-            text_secondary: rgb(0x666666).into(),
-            text_tertiary: rgb(0x858585).into(),
-            text_ghost: rgb(0xA4A4A4).into(),
-
-            accent: rgb(0x5B5FC7).into(),
-
-            selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.35),
-            code_bg: rgb(0xEDEDED).into(),
-            code_text: rgb(0x242424).into(),
-
-
-            warning: rgb(0xA66B20).into(),
-            success: rgb(0x2F8F52).into(),
-            favorite: rgb(0xCA8A04).into(),
-            danger: rgb(0xC64A42).into(),
-            danger_soft: hsla(4.0 / 360.0, 0.55, 0.52, 0.10),
-        }
-    }
-}
-
-impl Theme {
-    /// Our surfaces from a T3 Code palette: its background is the canvas,
-    /// its sidebar the sidebar, its card the raised surfaces, its popover
-    /// the floating ones, its primary the accent, and its newer roles
-    /// (message surface, code surface, the sidebar's three row states and
-    /// its own text) where the palette carries them, each falling back to
-    /// the older token it grew out of; the translucent tones come from its
-    /// foreground over its background at the strengths our own palettes use.
-    pub fn from_palette(c: &PaletteColors, dark: bool) -> Self {
-        let base = if dark { Self::dark() } else { Self::light() };
-        let color = |key: &str, fallback: Hsla| c.get(key).and_then(|h| hex_color(h)).unwrap_or(fallback);
-        let background = color("background", base.canvas);
-        let foreground = color("foreground", base.text);
-        // A card a clear step off the canvas: a palette whose card all but
-        // matches its background (a tinted dark one) lets bubbles, posts
-        // and the canvas run together.
-        let card = {
-            let card = color("card", base.raised);
-            let lift = if dark { card.l - background.l } else { background.l - card.l };
-            if dark && lift < 0.04 { mix(background, foreground, 0.045) } else { card }
-        };
-        let primary = color("primary", base.accent);
-        let sidebar = color("sidebar", base.sidebar);
-        let sidebar_accent = color("sidebar-accent", base.sidebar_item_background);
-        let destructive = color("destructive", base.danger);
-        // Metadata (times, previews, counts) one step under the text, and
-        // the faintest tone still legible (T3 Code's contrast tokens).
-        let text_tertiary = mix(background, foreground, 0.68);
-        let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
-        Self {
-            is_dark: dark,
-            glass_opacity: 0.8,
-            canvas: background,
-            sidebar,
-            sidebar_item_background: sidebar_accent,
-            sidebar_row_hover: color("sidebar-row-hover", sidebar_accent),
-            // The selected row a clear step above a hover's wash, unless the
-            // palette names its own.
-            sidebar_row_active: color("sidebar-row-active", wash(0.10)),
-            sidebar_text: color("sidebar-foreground", foreground),
-            sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
-            raised: card,
-            // Your own bubble, the only one in a transcript (others' words
-            // sit on the canvas): the palette's message surface where that
-            // is a clear step off its background, else a neutral lift of
-            // the canvas, so a long message isn't a block of the accent.
-            message: {
-                let surface = color("message-surface", card);
-                let lift = if dark { surface.l - background.l } else { background.l - surface.l };
-                if lift < 0.06 { mix(background, foreground, if dark { 0.08 } else { 0.055 }) } else { surface }
-            },
-            message_text: color("message-foreground", foreground),
-            action: color("message-action", primary),
-            on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),
-            composer: color("surface-raised", card),
-            inset: color("secondary", base.inset),
-            overlay: wash(0.06),
-            overlay_strong: wash(0.11),
-            // Every edge is T3 Code's one faint tint, whatever the palette
-            // (an imported theme's own panel border can be loud).
-            border: t3_borders(dark).0,
-            border_strong: t3_borders(dark).1,
-            sidebar_border: t3_borders(dark).0,
-            text: foreground,
-            text_secondary: color("muted-foreground", base.text_secondary),
-            text_tertiary,
-            text_ghost: mix(background, foreground, 0.45),
-            accent: primary,
-            selection: Hsla { a: 0.45, ..color("ring", primary) },
-            code_bg: color("code-background", mix(background, card, 0.9)),
-            code_text: color("code-foreground", foreground),
-            warning: color("warning", base.warning),
-            success: base.success,
-            favorite: base.favorite,
-            danger: destructive,
-            danger_soft: color("error-surface", Hsla { a: 0.10, ..destructive }),
-        }
+        el.bg(hsla(self.tokens.backdrop())).backdrop_blur(gpui::px(model::BACKDROP_BLUR))
     }
 }
 
@@ -1135,14 +719,7 @@ struct ActiveTheme(Theme);
 impl Global for ActiveTheme {}
 
 fn resolves_to_dark(pref: ThemePreference, appearance: WindowAppearance) -> bool {
-    match pref {
-        ThemePreference::System => matches!(
-            appearance,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
-        ThemePreference::Light => false,
-        ThemePreference::Dark => true,
-    }
+    pref.is_dark(matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark))
 }
 
 /// Publish the startup palette before any window exists.
@@ -1228,34 +805,6 @@ fn resolve_ui_font(cx: &App) -> gpui::SharedString {
     ".SystemUIFont".into()
 }
 
-/// Glass is drawn solid, whatever the setting: see [`set_solid_glass`].
-static SOLID_GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Draw glass solid from the next [`set_preference`] on (or as set
-/// again). For a window that draws on the processor: the effect layers
-/// need a frame they can copy from, which the GL it draws through
-/// doesn't give, so nothing behind glass is blurred, and through glass at
-/// its set opacity the messages under the composer and a menu showed
-/// sharp, over its own text.
-pub fn set_solid_glass(on: bool) {
-    SOLID_GLASS.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether glass is drawn solid whatever the setting ([`set_solid_glass`]).
-pub fn solid_glass() -> bool {
-    SOLID_GLASS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// How opaque glass is: the look's setting, or solid where nothing
-/// behind it can be blurred.
-fn glass_opacity(look: Look, solid: bool) -> f32 {
-    if solid {
-        1.
-    } else {
-        f32::from(look.glass_opacity.clamp(40, 100)) / 100.
-    }
-}
-
 /// Switch the active palette: the appearance `pref` resolves to, drawn
 /// with the palette chosen for it (`light` and `dark` name saved choices).
 pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, look: Look, cx: &mut App) {
@@ -1303,14 +852,6 @@ pub fn set_mono_font(family: Option<&str>, cx: &mut App) {
 #[cfg(test)]
 mod palette_tests {
     use super::*;
-
-    #[test]
-    fn glass_is_solid_where_nothing_behind_it_can_be_blurred() {
-        let look = Look { contrast: 100, glass_opacity: 60 };
-        assert_eq!(glass_opacity(look, false), 0.6);
-        assert_eq!(glass_opacity(Look { glass_opacity: 10, ..look }, false), 0.4);
-        assert_eq!(glass_opacity(look, true), 1.);
-    }
 
     #[test]
     fn vscode_themes_read_as_t3_code_maps_them() {
@@ -1364,95 +905,115 @@ mod palette_tests {
         assert_eq!(humanize_theme_name("catppuccin_mocha"), "Catppuccin Mocha");
     }
 
-    #[test]
-    fn imported_themes_resolve_by_id_and_appearance() {
-        set_imported_themes(vec![ImportedTheme { id: "imported:1".into(), name: "N".into(), dark: true, colors: [("background".to_string(), "#101010".to_string()), ("primary".to_string(), "#ff0000".to_string())].into_iter().collect() }]);
-        assert_eq!(theme_for(Some("imported:1"), true).canvas, hex_color("#101010").unwrap());
-        assert!(!theme_for(Some("imported:1"), false).is_dark);
-        set_imported_themes(Vec::new());
-    }
+    /// The VS Code themes the golden draws: one dark that names most of
+    /// what the mapping reads, one light that names nearly nothing.
+    const VSCODE_DARK: &str = r##"{"name": "Fixture Night", "type": "dark", "colors": {"editor.background": "#1e1e2e", "editor.foreground": "#cdd6f4", "button.background": "#89b4fa", "sideBar.background": "#181825", "list.hoverBackground": "#313244", "focusBorder": "#b4befe", "editorError.foreground": "#f38ba8", "textCodeBlock.background": "#11111b"}}"##;
+    const VSCODE_LIGHT: &str = r##"{"name": "Fixture Day", "colors": {"editor.background": "#fafafa", "editor.foreground": "#383a42"}}"##;
+    /// A palette that names only three colours, so every other token falls back.
+    const SPARSE: &[(&str, &str)] = &[("background", "#20242c"), ("foreground", "#d8dee9"), ("primary", "#88c0d0")];
+    const SPARSE_LIGHT: &[(&str, &str)] = &[("background", "#fbf7f0"), ("foreground", "#3b3228"), ("primary", "#b0573a")];
+    /// The contrast and glass opacity each case is drawn at.
+    const LOOKS: [(u16, u16); 5] = [(100, 80), (50, 80), (75, 60), (150, 100), (200, 40)];
 
-    // T3 Code's own checks of its chip colours ("context chip colors" in
-    // its `themePalette.test.ts`), on our themes, which are its palettes.
-
-    /// Our own two themes and every built-in palette, light and dark.
-    fn every_theme() -> Vec<(String, Theme)> {
-        let mut themes: Vec<(String, Theme)> = vec![("own dark".into(), Theme::dark()), ("own light".into(), Theme::light())];
-        for palette in built_in_palettes() {
-            for dark in [true, false] {
-                themes.push((palette.theme_id(dark), Theme::from_palette(palette.colors(dark), dark)));
-            }
+    fn bases() -> Vec<(String, Theme)> {
+        let mut out = vec![("waku:dark".to_string(), Theme::dark()), ("waku:light".to_string(), Theme::light())];
+        for p in built_in_palettes() {
+            out.push((format!("builtin:{}:dark", p.id), Theme::from_palette(&p.dark, true)));
+            out.push((format!("builtin:{}:light", p.id), Theme::from_palette(&p.light, false)));
         }
-        themes
+        let map = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<PaletteColors>();
+        out.push(("sparse:dark".to_string(), Theme::from_palette(&map(SPARSE), true)));
+        out.push(("sparse:light".to_string(), Theme::from_palette(&map(SPARSE_LIGHT), false)));
+        for (name, json) in [("vscode:dark", VSCODE_DARK), ("vscode:light", VSCODE_LIGHT)] {
+            let t = themes_from_file(json, "fixture.json").expect("the fixture theme reads");
+            out.push((name.to_string(), Theme::from_palette(&t.colors, t.dark)));
+        }
+        out
     }
 
-    fn solved(theme: &Theme, accent: chip::Oklch) -> [f64; 3] {
-        chip::srgb(chip::solve(accent, &theme.chip_surfaces()))
+    fn c(h: Hsla) -> String {
+        let r = h.to_rgb();
+        format!("{:?} {:?} {:?} {:?}", r.r, r.g, r.b, r.a)
     }
 
-    #[test]
-    fn chips_choose_readable_lightness_when_the_text_is_medium_gray() {
-        for (surface, minimum) in [(0xffffff, 5.), (0x777777, 4.5)] {
-            let surface: Hsla = rgb(surface).into();
-            let gray: Hsla = rgb(0x767676).into();
-            let theme = Theme { canvas: surface, composer: surface, raised: surface, message: surface, text: gray, message_text: gray, ..Theme::light() };
-            for (kind, accent) in chip::ACCENTS {
-                let reads = chip::contrast(solved(&theme, accent), chip::srgb(surface));
-                assert!(reads >= minimum, "{kind} reads at {reads:.2}:1 on {surface:?}");
-            }
+    fn shadow(s: &gpui::BoxShadow) -> String {
+        format!("{} {:?} {:?} {:?} {:?} {}", c(s.color), f32::from(s.offset.x), f32::from(s.offset.y), f32::from(s.blur_radius), f32::from(s.spread_radius), s.inset)
+    }
+
+    fn glass_lines(case: &str, name: &str, g: &Glass, out: &mut Vec<(String, String)>) {
+        let mut push = |token: &str, v: String| out.push((format!("{case}\t{name}.{token}"), v));
+        push("surface", c(g.surface));
+        push("outline", c(g.outline));
+        push("blur", format!("{:?}", g.blur));
+        push("saturation", format!("{:?}", g.saturation));
+        for (i, s) in g.shadows().iter().enumerate() {
+            push(&format!("shadows{i}"), shadow(s));
         }
     }
 
+    /// Every token `t` draws with, as `glass_dialog` and `glass_backdrop`
+    /// draw theirs too.
+    fn lines(case: &str, t: &Theme) -> Vec<(String, String)> {
+        let mut out = vec![(format!("{case}\tis_dark"), t.is_dark.to_string()), (format!("{case}\tglass_opacity"), format!("{:?}", t.tokens.glass_opacity))];
+        let fields = [
+            ("canvas", t.canvas), ("sidebar", t.sidebar), ("sidebar_item_background", t.sidebar_item_background),
+            ("sidebar_row_hover", t.sidebar_row_hover), ("sidebar_row_active", t.sidebar_row_active),
+            ("sidebar_text", t.sidebar_text), ("sidebar_text_muted", t.sidebar_text_muted), ("raised", t.raised),
+            ("message", t.message), ("message_text", t.message_text), ("action", t.action), ("on_action", t.on_action),
+            ("composer", t.composer), ("inset", t.inset), ("overlay", t.overlay), ("overlay_strong", t.overlay_strong),
+            ("border", t.border), ("border_strong", t.border_strong), ("sidebar_border", t.sidebar_border),
+            ("text", t.text), ("text_secondary", t.text_secondary), ("text_tertiary", t.text_tertiary), ("text_ghost", t.text_ghost),
+            ("accent", t.accent), ("selection", t.selection), ("code_bg", t.code_bg), ("code_text", t.code_text),
+            ("inverse", t.inverse), ("on_inverse", t.on_inverse), ("warning", t.warning), ("success", t.success),
+            ("favorite", t.favorite), ("danger", t.danger), ("danger_soft", t.danger_soft),
+        ];
+        out.extend(fields.iter().map(|(n, h)| (format!("{case}\t{n}"), c(*h))));
+        let g = t.glass_surface();
+        out.push((format!("{case}\tglass.highlight"), g.highlight.map(c).unwrap_or_else(|| "none".into())));
+        out.push((format!("{case}\tglass.shadow"), g.shadow.as_ref().map(shadow).unwrap_or_else(|| "none".into())));
+        glass_lines(case, "glass", &g, &mut out);
+        glass_lines(case, "dialog", &Glass::of(t.tokens.dialog_glass()), &mut out);
+        out.push((format!("{case}\tbackdrop.surface"), c(hsla(t.tokens.backdrop()))));
+        out.push((format!("{case}\tbackdrop.blur"), format!("{:?}", model::BACKDROP_BLUR)));
+        out
+    }
+
+    /// How far apart two values are: `None` unless their words match and
+    /// they have the same numbers of numbers, else the widest gap.
+    fn gap(a: &str, b: &str) -> Option<f32> {
+        let (a, b): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+        (a.len() == b.len()).then_some(())?;
+        a.iter().zip(&b).try_fold(0f32, |widest, (x, y)| match (x.parse::<f32>(), y.parse::<f32>()) {
+            (Ok(x), Ok(y)) => Some(widest.max((x - y).abs())),
+            _ => (x == y).then_some(widest),
+        })
+    }
+
+    /// The palettes moved to `teams_model::theme`, and GPUI draws every
+    /// token of every one of them, at every contrast and glass setting,
+    /// in the colour it drew before (`assets/test/theme-tokens.tsv`, written
+    /// by this file's `Theme` at 10aab8e): within a millionth of a channel
+    /// (a byte is a 255th), the rounding of the HSL GPUI keeps colours in.
     #[test]
-    fn chips_read_on_every_surface_of_every_built_in_theme_and_keep_each_hue() {
-        let themes = every_theme();
-        assert!(themes.len() > 8, "the built-in palettes are tried: {}", themes.len());
-        for (name, theme) in themes {
-            assert!(!theme.message_is_other_shade(), "{name}: its own bubble is the canvas's shade");
-            let canvas = chip::srgb(theme.canvas);
-            for (kind, accent) in chip::ACCENTS {
-                let words = solved(&theme, accent);
-                for (surface, on) in [(theme.canvas, "canvas"), (theme.composer, "composer"), (theme.raised, "card"), (theme.message, "own bubble")] {
-                    let reads = chip::contrast(words, chip::over(canvas, surface));
-                    assert!(reads >= 5., "{name}: a {kind} chip reads at {reads:.3}:1 on the {on}");
+    fn every_token_of_every_palette_is_the_colour_it_was() {
+        let golden: std::collections::HashMap<&str, &str> = include_str!("../assets/test/theme-tokens.tsv")
+            .lines()
+            .filter_map(|l| l.rsplit_once('\t'))
+            .collect();
+        let (mut checked, mut widest) = (0, 0f32);
+        for (name, base) in bases() {
+            for (contrast, glass_opacity) in LOOKS {
+                let case = format!("{name}@{contrast}/{glass_opacity}");
+                for (key, value) in lines(&case, &base.with_look(Look { contrast, glass_opacity })) {
+                    let Some(want) = golden.get(key.as_str()) else { panic!("the golden has no {key}") };
+                    let gap = gap(&value, want).filter(|g| *g <= 1e-6);
+                    assert!(gap.is_some(), "{key}: {value}, was {want}");
+                    widest = widest.max(gap.unwrap_or_default());
+                    checked += 1;
                 }
-                let now = chip::oklch_of(words);
-                if now.c > 0.04 {
-                    let drift = ((now.h - accent.h + 540.) % 360. - 180.).abs();
-                    assert!(drift < 4., "{name}: a {kind} chip's hue moved {drift:.1} degrees");
-                }
             }
         }
-    }
-
-    #[test]
-    fn a_bubble_with_opposite_shade_text_is_left_out_of_the_shared_solve() {
-        let theme = Theme { message: rgb(0x1b4ed8).into(), message_text: gpui::white(), ..Theme::light() };
-        assert!(theme.message_is_other_shade());
-        let canvas = chip::srgb(theme.canvas);
-        for (kind, accent) in chip::ACCENTS {
-            let reads = chip::contrast(solved(&theme, accent), canvas);
-            assert!(reads >= 5., "a {kind} chip reads at {reads:.2}:1 on the canvas");
-        }
-        let (_, file) = chip::ACCENTS[2];
-        assert!(chip::oklch_of(solved(&theme, file)).c > 0.08, "a file chip keeps its colour");
-        // The bubble no longer holds the colour back: with it counted, no
-        // colour reaches 5:1 on both it and the canvas.
-        let with_bubble = chip::srgb(chip::solve(ChipKind::Mention.accent(), &[canvas, chip::srgb(theme.message)]));
-        assert!(chip::contrast(with_bubble, canvas).min(chip::contrast(with_bubble, chip::srgb(theme.message))) < 5.);
-    }
-
-    #[test]
-    fn the_built_in_palettes_load_and_map() {
-        let palettes = built_in_palettes();
-        assert_eq!(palettes.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["t3-chat", "grove", "ocean", "ember", "iris"]);
-        let t3 = &palettes[0];
-        let dark = Theme::from_palette(&t3.dark, true);
-        assert!(dark.is_dark);
-        assert_eq!(dark.canvas, hex_color("#1f1a24").unwrap());
-        assert_eq!(dark.accent, hex_color("#a3004c").unwrap());
-        assert!(palette_for(Some("builtin:grove:light"), false).is_some_and(|p| p.name == "Grove"));
-        assert!(palette_for(Some("builtin:grove:light"), true).is_none());
-        assert!(palette_for(None, true).is_none());
+        assert_eq!(checked, golden.len(), "every line of the golden is checked");
+        eprintln!("{checked} tokens, the widest gap {widest:e}");
     }
 }
