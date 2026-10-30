@@ -1,7 +1,9 @@
 //! The Day, Work week and Week views, as the GPUI app's `render_time_grid`
-//! draws them: the days across the top, the all-day band under them (its
-//! bars in lanes, folding past six into a "+N" per day until expanded),
-//! and the hours down a scrolling body, its labels on their lines, the
+//! draws them: the days across the top (today's cell tinted under a bar
+//! in the accent, its date a filled circle, the dates of days gone by
+//! dimmed), the all-day band under them (its bars in lanes, folding past
+//! six into a "+N" per day until expanded), and the hours down a
+//! scrolling body, its labels on their lines, today's column tinted, the
 //! hours outside the working week hatched, the events as cards side by
 //! side where they overlap, the window being blocked out, and the now line
 //! across the days with a pill on the axis and a dot on today.
@@ -14,7 +16,7 @@ use chrono::{Duration, NaiveDate};
 use rune::{Cursor, Cx, Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, GUTTER_W, HOUR_H};
 
-use super::{BODY, COLS, ts};
+use super::{BODY, COLS, TODAY_TINT, ts};
 use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
@@ -39,22 +41,33 @@ fn line(left: f32, top: f32, w: f32, h: f32, color: rune::Color) -> El {
     el().pin(Some(left), Some(top), None, None).size(w, h).fill(color).inert()
 }
 
-/// The days' names and dates, today's date in the accent.
+/// The days' names and dates: today's cell tinted under a bar in the
+/// accent, as the official client marks it, its name in the accent and its
+/// date a filled circle; the dates of days gone by dimmed.
 fn header(start: NaiveDate, days: i64, today: NaiveDate, t: &Look) -> El {
     let mut header = row().key("cal-days").w_full().child(el().w(GUTTER_W));
     for i in 0..days {
         let day = start + Duration::days(i);
-        header = header.child(
-            col()
-                .key(format!("cal-day-{i}"))
-                .grow(1.0)
-                .min_w(0.0)
-                .items_center()
-                .py(8.0)
-                .gap(1.0)
-                .child(text(day.format("%a").to_string()).font(ts(11.0, 400.0)).color(t.tertiary))
-                .child(text(day.format("%-d").to_string()).key(format!("cal-date-{i}")).font(ts(18.0, 600.0)).color(if day == today { t.accent } else { t.text })),
-        );
+        let is_today = day == today;
+        let name = text(day.format("%a").to_string()).font(ts(11.0, if is_today { 600.0 } else { 400.0 })).color(if is_today { t.accent } else { t.tertiary });
+        let ink = if is_today {
+            rune::Color::WHITE
+        } else if day < today {
+            t.tertiary
+        } else {
+            t.text
+        };
+        let date = col().key(format!("cal-date-{i}")).size(30.0, 30.0).radius(15.0).center().child(text(day.format("%-d").to_string()).font(ts(16.0, 600.0)).color(ink));
+        let mut cell = col().key(format!("cal-day-{i}")).grow(1.0).min_w(0.0).items_center().py(8.0).gap(1.0);
+        cell = if is_today {
+            cell.fill(t.accent.alpha(TODAY_TINT * 2.0))
+                .child(el().key("cal-today-bar").pin(Some(0.0), Some(0.0), Some(0.0), None).h(3.0).fill(t.accent).inert())
+                .child(name)
+                .child(date.fill(t.accent))
+        } else {
+            cell.child(name).child(date)
+        };
+        header = header.child(cell);
     }
     col().w_full().child(header).child(el().w_full().h(1.0).fill(t.border))
 }
@@ -70,10 +83,12 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
     let folded = cal::all_day_folded(lanes, expanded);
     let hidden = cal::all_day_hidden(&bars, days, folded);
     let mut band = col().key("allday-band").grow(1.0).min_w(0.0).h(cal::all_day_band_h(lanes, folded));
-    // The columns' dividers, under the bars.
+    // The columns' dividers, under the bars, today's strip tinted.
+    let today = s.ui.cal.today();
     let mut dividers = row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert();
-    for _ in 0..days {
-        dividers = dividers.child(row().grow(1.0).h_full().justify_end().child(el().w(1.0).h_full().fill(t.border)));
+    for i in 0..days {
+        let strip = row().grow(1.0).h_full().justify_end().child(el().w(1.0).h_full().fill(t.border));
+        dividers = dividers.child(if start + Duration::days(i) == today { strip.key("allday-today").fill(t.accent.alpha(TODAY_TINT)) } else { strip });
     }
     band = band.child(dividers);
     for bar in bars.iter().filter(|b| !folded || b.lane < ALLDAY_MAX_LANES) {
@@ -149,6 +164,10 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
     let m = s.m.read();
     let colw = if days > 0 { cols_w / days as f32 } else { 0.0 };
     let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * HOUR_H).on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_empty_time(d));
+    // Today's column, tinted.
+    if let Some(i) = (0..days).find(|i| start + Duration::days(*i) == s.ui.cal.today()) {
+        cols = cols.child(el().key("cal-today-col").pin(Some(i as f32 * colw), Some(0.0), None, None).size(colw, 24.0 * HOUR_H).fill(t.accent.alpha(TODAY_TINT)).inert());
+    }
     // Outside the working week, hatched.
     if let Some(work) = &s.m.read().calendar.work {
         for i in 0..days {

@@ -47,6 +47,10 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
     rune::TextStyle::new(size, weight).lh(size * 1.618_034)
 }
 
+/// How strongly today's column is tinted in the accent (its header cell
+/// twice this), as the GPUI app's.
+pub(crate) const TODAY_TINT: f32 = 0.07;
+
 /// The key of the time grid's scrolling body.
 pub const BODY: &str = "cal-body";
 /// The key of the row of day columns, whose laid-out rect turns a point

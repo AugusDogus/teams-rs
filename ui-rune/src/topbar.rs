@@ -1,6 +1,8 @@
 //! The main pane's top bar, as the GPUI app's (`render_topbar` and
 //! `render_header_extra` in `src/ui/app/shell.rs`): the button that brings
-//! a folded sidebar back, the title (the open chat's, or the view's), and
+//! a folded sidebar back, the title (the open chat's, or the view's; the
+//! calendar's after its Today and arrows, its views, New and Calendars at
+//! the bar's right past the space that moves the window), and
 //! beside a chat's title what the GPUI app has there: a person's presence
 //! (its dot and label) with Call and Add people, a channel's Files, a
 //! group's member count, which opens its members, and Add people, which
@@ -38,11 +40,14 @@ pub fn view(s: &Teams, t: &Look) -> El {
         _ => text(title),
     };
     let title = title.key("chat-title").font(look::HEADING).color(t.text);
-    // The calendar's title keeps its width beside its controls.
+    // The calendar's title keeps its width between its date controls and
+    // the space that moves the window.
+    let calendar = shell.view == AppView::Calendar;
     let (title, extra) = match shell.view {
-        AppView::Calendar => (title, Some(crate::calendar::toolbar::controls(s, t))),
+        AppView::Calendar => (title, None),
         _ => (title.truncate().shrink(), chat.and_then(|c| model.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t))),
     };
+    let (lead, trail) = if calendar { (Some(crate::calendar::toolbar::lead(t)), Some(crate::calendar::toolbar::trail(s, t))) } else { (None, None) };
     // A load the reader waits on that has run past the delay: the GPUI
     // app's 14 pt spinner after the title and what is beside it.
     let loading = (shell.view == AppView::Chat && s.conv_loading(Pane::Main)).then(|| crate::motion::spinner(s, "header-loading", 14.0, t.tertiary).ml(10.0));
@@ -52,7 +57,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(false, tx))
     });
     // 44 points with the hairline under it, as the GPUI app's bordered bar.
-    let bar = row().w_full().h(43.0).px(16.0).gap(8.0).items_center().children(expand).child(heading).children(crate::activity::tabs(s, t));
+    let bar = row().w_full().h(43.0).px(16.0).gap(8.0).items_center().children(expand).children(lead).child(heading).children(trail).children(crate::activity::tabs(s, t));
     col().key("topbar").w_full().child(bar).child(el().w_full().h(1.0).fill(t.border))
 }
 

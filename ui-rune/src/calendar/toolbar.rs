@@ -1,11 +1,11 @@
 //! The calendar's controls in the top bar and the small month in the
 //! sidebar, as the GPUI app draws them (`render_topbar` in shell.rs,
-//! `render_mini_month` in sidebar.rs): the arrows round Today, the views
-//! as one segmented Day | Work week | Week | Month control, "+ New", and
-//! the Calendars button while there are calendars to tick; under the
-//! sidebar's Calendar row while the calendar shows, the month with the
-//! days shown marked and today ringed, a day opening the grid there, its
-//! arrows walking the months.
+//! `render_mini_month` in sidebar.rs): Today and the arrows ahead of the
+//! title, and at the bar's right the views as one segmented Day | Work
+//! week | Week | Month control, "+ New", and the Calendars button while
+//! there are calendars to tick; under the sidebar's Calendar row while
+//! the calendar shows, the month with the days shown marked and today
+//! ringed, a day opening the grid there, its arrows walking the months.
 
 use chrono::{Datelike, NaiveDate};
 use rune::{Cursor, El, col, el, icon, row, text};
@@ -21,22 +21,40 @@ fn arrow(key: &str, glyph: &'static rune::Icon, t: &Look) -> El {
     col().key(key).size(26.0, 26.0).radius(6.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 16.0).color(t.secondary))
 }
 
-/// The controls after the calendar's title.
-pub fn controls(s: &Teams, t: &Look) -> El {
-    let c = &s.ui.cal;
+/// The date controls ahead of the calendar's title, as the GPUI app's
+/// bar leads with them (f2c70b1): Today and the arrows, so a title of
+/// another width ("Oct 26 – 30, 2026", "Nov 2 – 6, 2026") never moves
+/// them from under the pointer.
+pub fn lead(t: &Look) -> El {
     let today = row()
         .key("cal-today")
         .px(10.0)
         .h(26.0)
         .radius(7.0)
         .items_center()
+        .border(1.0, t.border)
         .hover(t.sidebar_item)
+        .hover_group()
         .cursor(Cursor::Pointer)
-        .child(text("Today").font(ts(12.5, 400.0)).color(t.secondary))
+        .child(text("Today").font(ts(12.5, 400.0)).color(t.secondary).group_color(t.text))
         .on_press(|s: &mut Teams| {
             let today = s.ui.cal.today();
             s.cal_go_to(today)
         });
+    row()
+        .key("cal-dates")
+        .gap(8.0)
+        .items_center()
+        .child(today)
+        .child(arrow("cal-prev", &icons::CHEVRON_LEFT, t).on_press(|s: &mut Teams| s.cal_shift(false)))
+        .child(arrow("cal-next", &icons::CHEVRON_RIGHT, t).on_press(|s: &mut Teams| s.cal_shift(true)))
+}
+
+/// The controls at the bar's right, after the space that moves the
+/// window, as the official client and Google's have them: the views, New
+/// and the Calendars button.
+pub fn trail(s: &Teams, t: &Look) -> El {
+    let c = &s.ui.cal;
     // The views as one segmented control, the one shown raised in it.
     let mut views = row().key("cal-views").padding(2.0).gap(2.0).radius(8.0).fill(t.overlay);
     for view in CalView::ALL {
@@ -83,19 +101,7 @@ pub fn controls(s: &Teams, t: &Look) -> El {
             .on_press(|s: &mut Teams| s.open_calendars_menu());
         if s.ui.layers.calendars_menu.is_some() { b.fill(t.sidebar_item) } else { b }
     });
-    row()
-        .key("cal-controls")
-        .ml(8.0)
-        .gap(8.0)
-        .items_center()
-        .child(arrow("cal-prev", &icons::CHEVRON_LEFT, t).on_press(|s: &mut Teams| s.cal_shift(false)))
-        .child(today)
-        .child(arrow("cal-next", &icons::CHEVRON_RIGHT, t).on_press(|s: &mut Teams| s.cal_shift(true)))
-        .child(el().w(8.0))
-        .child(views)
-        .child(el().w(8.0))
-        .child(new)
-        .children(list)
+    row().key("cal-controls").gap(8.0).items_center().child(views).child(el().w(8.0)).child(new).children(list)
 }
 
 /// The sidebar's month, while the calendar shows.

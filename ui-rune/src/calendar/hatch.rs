@@ -1,5 +1,5 @@
 //! The hatching over the hours outside the working week, as the GPUI app
-//! fills them (`gpui::pattern_slash` at the border colour, 55%: lines
+//! fills them (`gpui::pattern_slash` at the border colour, 35%: lines
 //! 1.5 points thick, 7 points apart, rising to the right): one tile of the
 //! lines, made once per look at twice the points' resolution, repeated
 //! from a stretch's corner and clipped to it, never in the pointer's way.
@@ -19,7 +19,7 @@ const WIDTH: f32 = 1.5;
 /// Pixels per point in the tile.
 const SCALE: u32 = 2;
 /// How strong the lines are over the border colour's own alpha.
-const OPACITY: f32 = 0.55;
+const OPACITY: f32 = 0.35;
 
 thread_local! {
     /// The tile, and the look it was made for.

@@ -1,0 +1,91 @@
+//! The calendar's top bar and its days as the GPUI app draws them since
+//! 5a99b0f and f2c70b1, offline over the invented fixtures: Today and the
+//! arrows lead, ahead of the title, so a title of another width never
+//! moves them; the views, New and Calendars sit at the bar's right, the
+//! space between moving the window; today's header cell is tinted under a
+//! bar in the accent with its date a filled circle, its column and its
+//! strip of the all-day band tinted, and the dates of days gone by dimmed.
+
+use rune::{Color, ElementInfo, Runtime};
+use teams_model::calendar::CalView;
+use teams_rune::Teams;
+use teams_rune::look::Look;
+use teams_rune::testing::{self, calendar as fx, element, settle, tap};
+
+fn shown(view: CalView) -> Runtime<Teams> {
+    let mut rt = testing::runtime(fx::shown(view));
+    settle(&mut rt);
+    rt
+}
+
+fn rect(rt: &Runtime<Teams>, key: &str) -> [f32; 4] {
+    element(rt, key).rect
+}
+
+/// The text drawn inside the element keyed `key`.
+fn text_in(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && e.text.is_some()).unwrap_or_else(|| panic!("no text in {key}"))
+}
+
+/// `c` is `hue` at opacity `a`.
+fn is(c: Color, hue: Color, a: f32) -> bool {
+    (c.r - hue.r).abs() < 0.01 && (c.g - hue.g).abs() < 0.01 && (c.b - hue.b).abs() < 0.01 && (c.a - a).abs() < 0.01
+}
+
+#[test]
+fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
+    let mut rt = shown(CalView::WorkWeek);
+    let controls = ["cal-today", "cal-prev", "cal-next", "cal-views", "cal-new", "cal-list"];
+    let at = |rt: &Runtime<Teams>| controls.map(|k| rect(rt, k));
+    let first = at(&rt);
+    let title = rect(&rt, "chat-title");
+    let [today, prev, next, views, new, list] = first;
+    assert!(today[0] < prev[0] && prev[0] < next[0] && next[0] + next[2] <= title[0], "Today and the arrows ahead of the title: {first:?}, title {title:?}");
+    // The views, New and Calendars at the right, past the space that moves
+    // the window.
+    assert!(views[0] > title[0] + title[2] + 40.0 && views[0] < new[0] && new[0] < list[0], "{first:?}, title {title:?}");
+    let bar = rect(&rt, "topbar");
+    assert!((bar[0] + bar[2] - (list[0] + list[2]) - 16.0).abs() < 1.0, "Calendars at the bar's right edge: {list:?} in {bar:?}");
+
+    // Another week, then the month: the titles' widths differ, the controls
+    // stay where they are.
+    tap(&mut rt, "cal-next");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Nov 2 – 6, 2026"));
+    assert_ne!(rect(&rt, "chat-title")[2], title[2]);
+    assert_eq!(at(&rt), first);
+    tap(&mut rt, "cal-m");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("November 2026"));
+    assert_eq!(at(&rt), first);
+}
+
+#[test]
+fn today_is_marked_and_the_days_gone_by_are_dimmed() {
+    let rt = shown(CalView::WorkWeek);
+    let t = Look::current();
+    // Monday to Friday, the fixtures' today a Wednesday.
+    let cell = element(&rt, "cal-day-2");
+    assert!(is(cell.fill, t.accent, 0.14), "today's header cell tinted: {:?}", cell.fill);
+    let bar = rect(&rt, "cal-today-bar");
+    assert!((bar[1] - cell.rect[1]).abs() < 0.5 && (bar[3] - 3.0).abs() < 0.5 && (bar[2] - cell.rect[2]).abs() < 0.5, "a bar along its top: {bar:?} over {:?}", cell.rect);
+    assert!(element(&rt, "cal-day-1").fill.a < 0.01, "another day's isn't");
+    assert!(is(element(&rt, "cal-date-2").fill, t.accent, 1.0), "its date a filled circle");
+    assert_eq!(text_in(&rt, "cal-date-2").text_color, Some(Color::WHITE));
+    assert_eq!(text_in(&rt, "cal-date-0").text_color, Some(t.tertiary), "Monday has gone by");
+    assert_eq!(text_in(&rt, "cal-date-1").text_color, Some(t.tertiary));
+    assert_eq!(text_in(&rt, "cal-date-3").text_color, Some(t.text), "Thursday is to come");
+    // Its column and its strip of the all-day band, tinted.
+    let cols = rect(&rt, "cal-cols");
+    let column = element(&rt, "cal-today-col");
+    assert!((column.rect[0] - (cols[0] + 2.0 * cols[2] / 5.0)).abs() < 1.0 && (column.rect[2] - cols[2] / 5.0).abs() < 1.0, "{:?} in {cols:?}", column.rect);
+    assert!(is(column.fill, t.accent, 0.07));
+    assert!(is(element(&rt, "allday-today").fill, t.accent, 0.07));
+
+    // The month's today is a filled circle too.
+    let rt = shown(CalView::Month);
+    assert!(is(element(&rt, "cal-mday-2026-10-28").fill, t.accent, 1.0));
+    assert_eq!(text_in(&rt, "cal-mday-2026-10-28").text_color, Some(Color::WHITE));
+    assert!(element(&rt, "cal-mday-2026-10-29").fill.a < 0.01);
+}
