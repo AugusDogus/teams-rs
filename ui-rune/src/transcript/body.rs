@@ -105,9 +105,9 @@ fn picture(im: &MsgImage, k: usize, count: usize, look: &Look) -> El {
         .h(h)
         .mt(4.0)
         .radius(8.0)
-        .fill(look.msg.chip)
+        .fill(look.sidebar_item)
         .center()
-        .child(text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).color(look.tertiary).selectable(true).selection_color(look.msg.selection))
+        .child(text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).color(look.tertiary).selectable(true).selection_color(look.selection))
 }
 
 /// What piece `n` of `m` copies as within a selection spanning messages:

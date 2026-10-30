@@ -2,12 +2,13 @@
 //! chat (`tests/fixtures/msg-19_fx_showcase_thread_v2.json`): every message
 //! with its own header, day dividers, the "New messages" line, landing on
 //! the first unread message, the jump back to the newest, the typing line,
-//! links, and copying a selection in the GPUI app's format, rows outside
-//! the virtual window included.
+//! links, copying a selection in the GPUI app's format, rows outside the
+//! virtual window included, and the theme's colours on all of it.
 
-use rune::{ElementInfo, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use rune::{Color, ElementInfo, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_core::util::{html_to_markdown, short_time};
+use teams_model::theme::{self as model, Rgba};
 use teams_rune::testing::{self, SHOWCASE, element, settle, showcase, tap};
 use teams_rune::{Pane, Teams};
 
@@ -365,4 +366,61 @@ fn select_all_copies_every_message_headed_once_in_order() {
     }
     assert!(text.contains("> ↩ Replying to **Sam Adeyemi**"));
     assert!(text.ends_with(&html_to_markdown(&message(&rt, "1761665700000").html)));
+}
+
+/// `c` as drawn, back in sRGB.
+fn srgb(c: Color) -> [f32; 4] {
+    let e = rune::color::srgb_encode;
+    [e(c.r), e(c.g), e(c.b), c.a]
+}
+
+fn same(drawn: Color, token: Rgba) -> bool {
+    srgb(drawn).iter().zip([token.r, token.g, token.b, token.a]).all(|(a, b)| (a - b).abs() < 1e-4)
+}
+
+/// The fills of what message `id`'s row draws with corners of `radius`.
+fn fills(rt: &Runtime<Teams>, id: &str, radius: f32) -> Vec<Color> {
+    row_elements(rt, id).into_iter().filter(|e| e.radius == radius).map(|e| e.fill).collect()
+}
+
+fn text_color(rt: &Runtime<Teams>, id: &str, key: &str) -> Color {
+    text_in(rt, id, key).text_color.unwrap_or_default()
+}
+
+#[test]
+fn the_transcript_is_drawn_in_the_themes_colours() {
+    for (prefs_json, system_dark, theme) in [
+        ("{}", true, model::Theme::dark()),
+        ("{}", false, model::Theme::light()),
+        (r#"{"theme":"Dark","dark_theme":"builtin:ember:dark"}"#, false, model::theme_among(Some("builtin:ember:dark"), true, &[])),
+    ] {
+        let mut s = showcase();
+        s.m.prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, system_dark);
+        settle(&mut rt);
+        let case = format!("{prefs_json} dark={system_dark}");
+        // Someone else's bubble and its text, a code block in it.
+        reveal(&mut rt, SAM_CODE);
+        assert!(matches!(fills(&rt, SAM_CODE, 12.0).as_slice(), [f] if same(*f, theme.raised)), "{case}: their bubble");
+        assert!(same(text_color(&rt, SAM_CODE, "b0.0"), theme.text), "{case}: their text");
+        assert!(matches!(fills(&rt, SAM_CODE, 8.0).as_slice(), [f] if same(*f, theme.code_bg)), "{case}: the code's ground");
+        assert!(same(text_color(&rt, SAM_CODE, "b1.0"), theme.code_text), "{case}: the code");
+        // Ours, its text, and the reply it quotes.
+        reveal(&mut rt, MINE_REPLY);
+        assert!(matches!(fills(&rt, MINE_REPLY, 12.0).as_slice(), [f] if same(*f, theme.message)), "{case}: our bubble");
+        assert!(same(text_color(&rt, MINE_REPLY, "b0.0"), theme.message_text), "{case}: our text");
+        assert!(matches!(fills(&rt, MINE_REPLY, 8.0).as_slice(), [f] if same(*f, theme.inset)), "{case}: the reply card");
+        assert!(same(text_color(&rt, MINE_REPLY, "q"), theme.text_secondary), "{case}: the quoted text");
+        // A table's header row, a quote's ground, a reaction chip.
+        reveal(&mut rt, MIRA_TABLE);
+        assert!(row_elements(&rt, MIRA_TABLE).iter().any(|e| same(e.fill, theme.overlay)), "{case}: the table's header");
+        reveal(&mut rt, TOMAS);
+        assert!(matches!(fills(&rt, TOMAS, 4.0).as_slice(), [f] if same(*f, theme.overlay)), "{case}: the quote");
+        reveal(&mut rt, FIRST);
+        let chips = fills(&rt, FIRST, 10.0);
+        assert!(!chips.is_empty() && chips.iter().all(|f| same(*f, theme.sidebar_item_background)), "{case}: the reactions");
+        // Far from the bottom, the jump button.
+        assert!(rt.state.ui.transcript.far[0], "{case}: far from the bottom");
+        assert!(same(element(&rt, "jump-to-latest").fill, theme.raised), "{case}: the jump button");
+    }
 }

@@ -1,7 +1,7 @@
 //! The parts of a message row around its body, as the GPUI app draws them:
-//! the avatar, the quoted reply, the forwarded-from line, a post's
-//! subject, reaction chips, file chips, a channel root's replies pill, the
-//! call and membership lines, and the day and "New messages" dividers.
+//! the quoted reply, the forwarded-from line, a post's subject, reaction
+//! chips, file chips, a channel root's replies pill, the call and
+//! membership lines, and the day and "New messages" dividers.
 
 use std::collections::HashMap;
 
@@ -9,10 +9,10 @@ use rune::{Color, Cursor, El, TextStyle, col, el, icon, row, text};
 use teams_core::api::models::ForwardContext;
 use teams_core::util::{FileCard, ReplyContext, short_time};
 use teams_model::reactions::{REACTION_SET, reaction_key};
-use teams_model::{CallEvent, MemberEvent, MessageVm, avatar_hue, initials};
+use teams_model::{CallEvent, MemberEvent, MessageVm};
 
 use super::icons;
-use crate::look::{Look, srgb};
+use crate::look::Look;
 use crate::state::Teams;
 
 pub const NAME: TextStyle = crate::look::SENDER.lh(17.0);
@@ -28,33 +28,6 @@ const CHIP_COUNT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const CHIP_FACE: TextStyle = TextStyle::new(15.0, 400.0).lh(18.0);
 const FILE_NAME: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
 
-/// A round avatar of `size`: the initials of `name` on the hue `key` (a
-/// user id where there is one) picks, as the GPUI app draws one before
-/// its picture loads.
-pub fn avatar(name: &str, key: &str, size: f32) -> El {
-    el().size(size, size).radius(size / 2.0).fill(hsl(avatar_hue(key), 0.5, 0.45)).center().child(
-        text(initials(name)).font(TextStyle::new((size * 0.4).max(9.0), 700.0)).color(Color::WHITE),
-    )
-}
-
-/// An HSL colour (each 0 to 1), opaque.
-fn hsl(h: f32, s: f32, l: f32) -> Color {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = (h.fract() * 6.0).max(0.0);
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let byte = |v: f32| (((v + m) * 255.0).round().clamp(0.0, 255.0)) as u32;
-    srgb(byte(r) << 16 | byte(g) << 8 | byte(b), 1.0)
-}
-
 /// The quoted message a reply answers: its author and a preview of up to
 /// 200 characters, on the inset ground with the accent down its left. The
 /// preview is the message's quote text (`q`).
@@ -67,7 +40,7 @@ pub fn reply_card(reply: &ReplyContext, look: &Look) -> El {
         .mb(6.0)
         .radius(8.0)
         .clip_rounded(8.0)
-        .fill(look.msg.inset)
+        .fill(look.inset)
         .child(el().w(2.0).self_stretch().fill(look.accent))
         .child(
             // Sized by its text, so a long preview widens the bubble (to
@@ -88,7 +61,7 @@ pub fn reply_card(reply: &ReplyContext, look: &Look) -> El {
                         .color(look.secondary)
                         .wrap()
                         .selectable(true)
-                        .selection_color(look.msg.selection),
+                        .selection_color(look.selection),
                 ),
         )
 }
@@ -122,7 +95,7 @@ pub fn reactions(m: &MessageVm, look: &Look) -> El {
             .px(6.0)
             .py(1.0)
             .radius(10.0)
-            .fill(look.msg.chip)
+            .fill(look.sidebar_item)
             .border(1.0, if *mine { look.accent } else { look.border })
             .child(text(reaction_face(key)).font(CHIP_FACE));
         if *count > 1 {
@@ -162,7 +135,7 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
         .px(10.0)
         .py(8.0)
         .radius(8.0)
-        .fill(look.msg.raised)
+        .fill(look.raised)
         .border(1.0, look.border)
         .child(icon(&icons::FILE, 22.0).color(look.accent))
         .child(
@@ -174,7 +147,7 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
         );
     if !file.url.is_empty() {
         let url = file.url.clone();
-        chip = chip.cursor(Cursor::Pointer).hover(look.msg.overlay).on_press_tx(move |_: &mut Teams, tx| {
+        chip = chip.cursor(Cursor::Pointer).hover(look.overlay).on_press_tx(move |_: &mut Teams, tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::warn!("a file's link didn't open: {e}");
             }

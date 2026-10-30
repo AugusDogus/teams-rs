@@ -71,30 +71,6 @@ pub struct Look {
     pub kit: Kit,
     /// What these were made from.
     pub theme: model::Theme,
-    /// The transcript's surfaces and accents (`raised`, `message`, `inset`,
-    /// `overlay`, `code_bg`, `code_text`, `border_strong`, `danger`,
-    /// `sidebar_item_background` and `selection` of GPUI's dark theme).
-    pub msg: MsgLook,
-}
-
-/// What the transcript draws with beyond the shell's colours.
-pub struct MsgLook {
-    /// Someone else's bubble, and the jump button.
-    pub raised: Color,
-    /// Our own bubble.
-    pub own: Color,
-    /// A reply card's ground.
-    pub inset: Color,
-    /// A quote's ground, and hovers.
-    pub overlay: Color,
-    pub code_bg: Color,
-    pub code_text: Color,
-    pub border_strong: Color,
-    pub danger: Color,
-    /// A reaction chip's ground, and a picture's before it loads.
-    pub chip: Color,
-    /// Selected text.
-    pub selection: Color,
 }
 
 /// One of the palettes' sRGB colours as rune's linear one, alpha as it is.
@@ -199,20 +175,6 @@ impl Look {
             danger_soft: color(t.danger_soft),
             kit: Kit::neutral(t.is_dark),
             theme,
-            msg: MsgLook {
-                raised: srgb(0x232323, 1.0),
-                own: srgb(0x232323, 1.0),
-                inset: srgb(0x151515, 1.0),
-                // hsla(220°, 10 %, 90 %, 0.05)
-                overlay: srgb(0xE3E5E8, 0.05),
-                code_bg: srgb(0x222222, 1.0),
-                code_text: srgb(0xE2E2E2, 1.0),
-                border_strong: srgb(0xFFFFFF, 0.08),
-                danger: srgb(0xE2726A, 1.0),
-                chip: srgb(0xF0F0F0, 0.06),
-                // hsla(211°, 100 %, 50 %, 0.55)
-                selection: srgb(0x007BFF, 0.55),
-            },
         };
         look.kit = look.make_kit();
         look
@@ -273,11 +235,3 @@ pub const LABEL_STRONG: TextStyle = gpui(13.0, 600.0);
 pub const TITLE: TextStyle = gpui(14.0, 600.0);
 /// The top bar's counts and states beside the title.
 pub const SMALL: TextStyle = gpui(12.0, 400.0);
-
-/// An sRGB `0xRRGGBB` with straight alpha `a`, as rune's linear colour. The
-/// window blends in sRGB as GPUI does, so the GPUI app's translucent tokens
-/// carry over as they are.
-pub(crate) fn srgb(rgb: u32, a: f32) -> Color {
-    let channel = |shift: u32| rune::color::srgb_decode(((rgb >> shift) & 0xff) as f32 / 255.0);
-    Color { r: channel(16), g: channel(8), b: channel(0), a }
-}

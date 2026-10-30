@@ -8,9 +8,10 @@
 //! came from (see `transcript::copy`).
 
 use rune::{Color, Cursor, El, Link, Span, TextStyle, col, el, rich, row, text};
+use teams_model::theme::Rgba;
 
 use super::parse::{Block, Inline, Mark};
-use crate::look::{Look, srgb};
+use crate::look::Look;
 use crate::state::Teams;
 
 /// A message's text, its lines spaced as gpui's (1.618 times its size).
@@ -95,7 +96,7 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
         }
         Block::Quote(inner) => quote(inner, depth, cx),
         Block::Table(rows) => table(rows, cx),
-        Block::Rule => el().h(2.0).fill(cx.look.msg.border_strong),
+        Block::Rule => el().h(2.0).fill(cx.look.border_strong),
         Block::Code { language, code } => {
             let key = cx.key();
             code_block(language.as_deref(), code, cx.look, key)
@@ -121,8 +122,7 @@ fn marker(ordered: bool, depth: usize, ix: usize) -> String {
 /// 1 px border, 4 px down the left, 4 px corners, 7 by 15 px of padding,
 /// 7 px above and below, at least 36 px tall, on its own surface.
 fn quote(inner: &[Block], depth: usize, cx: &mut Ctx) -> El {
-    let m = &cx.look.msg;
-    let (edge, ground) = (m.border_strong, m.overlay);
+    let (edge, ground) = (cx.look.border_strong, cx.look.overlay);
     col().my(7.0).child(
         row()
             .min_h(36.0)
@@ -147,7 +147,7 @@ fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
         }
     }
     let border = cx.look.border;
-    let head = cx.look.msg.overlay;
+    let head = cx.look.overlay;
     let mut t = col().w_full().radius(6.0).clip_rounded(6.0).border(1.0, border);
     for (ri, r) in rows.iter().enumerate() {
         let mut line = row().w_full();
@@ -182,7 +182,7 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
         }
     };
     let highlights = rune_kit::syntax::highlight(lang.as_deref(), code);
-    let spans = rune_kit::syntax::SyntaxTheme::neutral(true).spans(&highlights, 0);
+    let spans = rune_kit::syntax::SyntaxTheme::neutral(look.dark).spans(&highlights, 0);
     let copied = code.to_owned();
     let copy = text("Copy")
         .font(SMALL)
@@ -190,7 +190,7 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
         .px(6.0)
         .py(1.0)
         .radius(4.0)
-        .hover(look.msg.overlay)
+        .hover(look.overlay)
         .cursor(Cursor::Pointer)
         .on_press_tx(move |_: &mut Teams, tx| tx.copy(copied.clone()));
     let header = row()
@@ -203,15 +203,15 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
     let body = rich(if code.is_empty() { " ".to_owned() } else { code.to_owned() }, spans)
         .key(key)
         .font(CODE)
-        .color(look.msg.code_text)
+        .color(look.code_text)
         .selectable(true)
-        .selection_color(look.msg.selection);
+        .selection_color(look.selection);
     col()
         .w_full()
         .radius(8.0)
         .clip_rounded(8.0)
         .border(1.0, look.border)
-        .fill(look.msg.code_bg)
+        .fill(look.code_bg)
         .child(header)
         .child(el().w_full().h(1.0).fill(look.border))
         .child(col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body)))
@@ -238,13 +238,13 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
             }
             // In the body's own font, as the GPUI app's inline code (a
             // highlight: its colour and ground, no family of its own).
-            Mark::Code => span.color(look.msg.code_text).bg(look.msg.code_bg, 2.0),
+            Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
                 links.push(Link::new(range.clone(), href.clone()));
                 span.color(accent).underline(accent)
             }
             Mark::Mention(_) => span.color(accent),
-            Mark::Highlight(rgb) => span.bg(srgb(rgb.unwrap_or(MARK_DEFAULT), 1.0), 0.0),
+            Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
         };
         spans.push(span);
     }
@@ -257,7 +257,7 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
         e = e.on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx));
     }
     // After the links, so the text shows the I-beam.
-    e.selectable(true).selection_color(look.msg.selection)
+    e.selectable(true).selection_color(look.selection)
 }
 
 #[cfg(test)]

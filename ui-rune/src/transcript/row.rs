@@ -71,7 +71,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let replies: &[MessageVm] = conv.and_then(|c| c.threads.get(&m.id)).map_or(&[], Vec::as_slice);
     let above = above(s, pane, i);
     let names = &s.m.sidebar.names;
-    // Everything the row draws comes from these, so they are its version.
+    let t = Look::current();
+    // Everything the row draws comes from these, so they are its version
+    // (the look's too: a theme changed redraws it).
     let version = (
         content_hash(m),
         &above.day,
@@ -80,9 +82,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         replies.last().map(|r| &r.time),
         names.len(),
         &s.m.me.id,
+        t.rev,
     );
     memo(key, version, || {
-        let t = Look::current();
         let mut c = col().w_full().items_center().arrives_whole();
         if let Some(day) = &above.day {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider(day, t.ghost, "day")));
@@ -111,7 +113,7 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     } else if m.standalone_emoji.is_some() {
         let face = teams_core::util::html_to_text(&m.html);
         content = content.child(
-            col().size(40.0, 40.0).center().child(text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.msg.selection)),
+            col().size(40.0, 40.0).center().child(text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.selection)),
         );
     } else {
         content = content.child(bubble(m, t));
@@ -132,10 +134,10 @@ fn message(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
         if let Some(p) = pill {
             c = c.child(p);
         }
-        c = c.child(text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.msg.selection));
+        c = c.child(text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection));
         return row().w_full().justify_end().child(c);
     }
-    let avatar = parts::avatar(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), 32.0);
+    let avatar = crate::avatar::disc(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), 32.0);
     let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
     if let Some(f) = forwarded {
         c = c.child(f);
@@ -157,13 +159,13 @@ fn header(name: &str, time: &str, t: &Look) -> El {
     row()
         .gap(6.0)
         .items_end()
-        .child(text(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.msg.selection))
-        .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.msg.selection))
+        .child(text(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.selection))
+        .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.selection))
 }
 
 /// The bubble: the quoted reply, the subject, the body, files.
 fn bubble(m: &MessageVm, t: &Look) -> El {
-    let (fill, color): (Color, Color) = if m.from_me { (t.msg.own, t.text) } else { (t.msg.raised, t.text) };
+    let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0);
     b = if crate::html_view::wide(&m.html) { b.w(BUBBLE_W) } else { b.max_w(BUBBLE_W) };
     if m.recording.is_none() {
@@ -195,10 +197,10 @@ fn recording(card: &teams_core::util::RecordingCard, t: &Look) -> El {
         .px(12.0)
         .py(10.0)
         .radius(8.0)
-        .fill(t.msg.raised)
+        .fill(t.raised)
         .border(1.0, t.border)
         .child(text("Meeting recording").font(TIME).color(t.tertiary))
-        .child(text(line).key("r").font(NAME).color(t.text).wrap().selectable(true).selection_color(t.msg.selection))
+        .child(text(line).key("r").font(NAME).color(t.text).wrap().selectable(true).selection_color(t.selection))
 }
 
 /// A hash of everything about a message a row draws.

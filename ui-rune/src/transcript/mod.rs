@@ -19,7 +19,8 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row as hrow, text};
+use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row as hrow, text};
+use teams_model::theme::Rgba;
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, Jump};
@@ -151,18 +152,25 @@ fn jump_button(pane: Pane, t: &Look) -> El {
         .key("jump-to-latest")
         .size(34.0, 34.0)
         .radius(17.0)
-        .fill(t.msg.raised)
-        .border(1.0, t.msg.border_strong)
+        .fill(t.raised)
+        .border(1.0, t.border_strong)
         .center()
         .cursor(Cursor::Pointer)
         // The hover wash and the pressed fill flattened onto the raised
         // colour, as the GPUI app's are, so the button never shows the
         // messages through.
-        .hover(look::srgb(0x2D2D2E, 1.0))
-        .press(look::srgb(0x3B3B3C, 1.0))
+        .hover(washed(t, 1.0))
+        .press(washed(t, 2.5))
         .child(icon(&icons::CHEVRON_DOWN, 16.0).color(t.secondary))
         .on_press_tx(move |_: &mut Teams, tx| tx.scroll_to_bottom(pane.transcript_key()));
     hrow().pin(Some(0.0), None, Some(0.0), Some(10.0)).justify_center().child(button)
+}
+
+/// The raised colour under the overlay's wash `times` over, flattened
+/// (the GPUI app's `mix`).
+fn washed(t: &Look, times: f32) -> Color {
+    let (raised, wash) = (t.theme.raised, t.theme.overlay);
+    look::color(Rgba::mix(raised, wash.with_alpha(1.0), wash.a * times))
 }
 
 impl Teams {
