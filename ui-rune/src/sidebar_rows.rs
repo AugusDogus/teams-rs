@@ -1,0 +1,264 @@
+//! The sidebar's list, as the GPUI app draws it (`src/ui/sidebar.rs`,
+//! `render_side_row`): section headers that fold, chats with their avatar,
+//! title, preview, age and unread dot, teams that open to their channels,
+//! and "Show N more" under Recent. A virtual list, each row built only
+//! while in view and kept by a memo whose version is everything it draws.
+//! As in the GPUI app, a click changes the list at once: nothing slides.
+
+use std::borrow::Cow;
+
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, memo, row, text};
+use teams_core::util::PreviewIcon;
+use teams_model::{ChatVm, SideRow};
+
+use crate::avatar::{self, Face};
+use crate::icons;
+use crate::look::{self, Look};
+use crate::state::{Pane, RECENT_PAGE, Teams};
+
+/// The list's estimate for a row not yet built (a chat's height).
+const ROW_H: f32 = 52.0;
+
+/// The list: the scroll viewport `sidebar` over the rows.
+pub fn list(s: &Teams) -> El {
+    // Rows inset from the sidebar's edges, as the GPUI app's are.
+    let rows = col()
+        .key("sidebar-rows")
+        .w_full()
+        .px(10.0)
+        .growth(GrowthSpec::default())
+        .virtual_rows(s.m.sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
+        .virtual_rows_version(s.m.sidebar.rev);
+    col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+}
+
+/// A row's key: `h-`, `c-`, `t-` or `ch-` and its id, or `more`.
+fn row_key(s: &Teams, i: usize) -> String {
+    match s.m.sidebar.rows.get(i) {
+        Some(SideRow::Section { key, .. }) => format!("h-{key}"),
+        Some(SideRow::Conv(c)) => format!("c-{}", c.id),
+        Some(SideRow::Team { id, .. }) => format!("t-{id}"),
+        Some(SideRow::Channel(c)) => format!("ch-{}", c.id),
+        Some(SideRow::ShowMore { .. }) => "more".to_owned(),
+        // Past the end: the count and the rows come from the same state, so
+        // only a bug gets here.
+        None => format!("gone-{i}"),
+    }
+}
+
+/// Whether `id` is listed as a channel (keyed `ch-`) rather than a chat.
+pub fn is_channel_row(rows: &[SideRow], id: &str) -> bool {
+    rows.iter().any(|r| matches!(r, SideRow::Channel(c) if c.id == id))
+}
+
+/// A row's slot: the GPUI app's list gives each kind of row its height, the
+/// row sitting at the top of it.
+fn slot(h: f32, inner: El) -> El {
+    col().w_full().h(h).child(inner)
+}
+
+fn build_row(s: &Teams, i: usize) -> El {
+    let key = row_key(s, i);
+    let Some(side_row) = s.m.sidebar.rows.get(i) else {
+        return col().key(key);
+    };
+    let t = Look::current();
+    match side_row {
+        SideRow::Section { key: section, label, expanded } => {
+            let (section, expanded) = (section.clone(), *expanded);
+            memo(key, (label, expanded, t.rev), || {
+                let label = text(label).font(look::SECTION).color(t.sidebar_muted).truncate().shrink();
+                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().cursor(Cursor::Pointer).child(chevron(&t, expanded)).child(label);
+                // Sections are open unless closed.
+                slot(30.0, header).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    s.toggle(&section, true);
+                    tx.instant();
+                })
+            })
+        }
+        SideRow::Team { id, name, expanded, unread, muted } => {
+            let (id, expanded, unread, muted) = (id.clone(), *expanded, *unread, *muted);
+            memo(key, (name, expanded, unread, muted, t.rev), || {
+                let label = text(name).font(if unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0);
+                let team = row()
+                    .w_full()
+                    .h(36.0)
+                    .px(6.0)
+                    .gap(6.0)
+                    .items_center()
+                    .radius(7.0)
+                    .hover(t.sidebar_item)
+                    .cursor(Cursor::Pointer)
+                    .child(chevron(&t, expanded))
+                    .child(avatar::team_square(name, &id))
+                    .child(label)
+                    .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
+                    .children(unread.then(|| dot(&t)));
+                // Teams are closed unless opened.
+                slot(38.0, team).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    s.toggle(&id, false);
+                    tx.instant();
+                })
+            })
+        }
+        SideRow::Conv(chat) => {
+            let line = ConvLine::of(s, chat, t.rev);
+            let id = chat.id.clone();
+            memo(key, &line, || slot(52.0, conv_row(&t, &line)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx)))
+        }
+        SideRow::Channel(chat) => {
+            let line = ConvLine::of(s, chat, t.rev);
+            let id = chat.id.clone();
+            memo(key, &line, || slot(32.0, channel_row(&t, &line)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx)))
+        }
+        SideRow::ShowMore { remaining } => {
+            let next = (*remaining).min(RECENT_PAGE);
+            memo(key, (next, t.rev), || {
+                let more = row()
+                    .w_full()
+                    .h(32.0)
+                    .pl(40.0)
+                    .pr(8.0)
+                    .items_center()
+                    .radius(7.0)
+                    .hover(t.sidebar_item)
+                    .cursor(Cursor::Pointer)
+                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent));
+                slot(34.0, more).on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+                    s.show_more_recent();
+                    tx.instant();
+                })
+            })
+        }
+    }
+}
+
+/// What a chat or channel row draws, all of it: the row's memo version.
+#[derive(Hash)]
+struct ConvLine {
+    title: String,
+    preview: String,
+    /// Drawn before the preview's text when the last message was media.
+    media: Option<Media>,
+    face: Face,
+    /// How long ago its last message came ("5m"), when known.
+    when: Option<String>,
+    unread: bool,
+    muted: bool,
+    private: bool,
+    /// Open in the chat view, or the filter's keyboard is on it.
+    chosen: bool,
+    look: u64,
+}
+
+impl ConvLine {
+    fn of(s: &Teams, chat: &ChatVm, look: u64) -> ConvLine {
+        let open = s.ui.shell.view == teams_model::AppView::Chat && s.open_id(Pane::Main) == Some(chat.id.as_str());
+        ConvLine {
+            title: chat.title.clone(),
+            preview: chat.preview.clone(),
+            media: chat.preview_icon.map(|kind| match kind {
+                PreviewIcon::Image => Media::Image,
+                PreviewIcon::File => Media::File,
+                PreviewIcon::Video => Media::Video,
+            }),
+            face: Face::of(chat),
+            when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
+            unread: chat.unread,
+            muted: chat.muted,
+            private: chat.private_channel,
+            chosen: open || s.filter_highlight() == Some(chat.id.as_str()),
+            look,
+        }
+    }
+}
+
+/// A preview's media mark (teams-core's `PreviewIcon`, which doesn't hash).
+#[derive(Clone, Copy, Hash)]
+enum Media {
+    Image,
+    File,
+    Video,
+}
+
+/// A chat: its avatar, title over its last message, and its age under the
+/// unread dot.
+fn conv_row(t: &Look, line: &ConvLine) -> El {
+    let title = text(&line.title)
+        .font(if line.unread { look::ROW_TITLE_UNREAD } else { look::ROW_TITLE })
+        .color(t.sidebar_text)
+        .truncate()
+        .shrink();
+    let preview = match line.media {
+        None => text(&line.preview).font(look::ROW_PREVIEW).color(t.sidebar_muted).truncate().shrink(),
+        Some(kind) => {
+            // "You: " stays in front of the icon.
+            let (prefix, rest) = line.preview.strip_prefix("You: ").map(|r| ("You: ", r)).unwrap_or(("", line.preview.as_str()));
+            let glyph = match kind {
+                Media::Image => &icons::IMAGE,
+                Media::File => &icons::PAPERCLIP,
+                Media::Video => &icons::VIDEO,
+            };
+            row()
+                .min_w(0.0)
+                .gap(3.0)
+                .items_center()
+                .children((!prefix.is_empty()).then(|| text(prefix).font(look::ROW_PREVIEW).color(t.tertiary)))
+                .child(icon(glyph, 13.0).color(t.tertiary))
+                .child(text(rest).font(look::ROW_PREVIEW).color(t.tertiary).truncate().shrink())
+        }
+    };
+    let age = text(line.when.clone().unwrap_or_default()).font(look::AGE).color(t.ghost);
+    let side = col().h(36.0).items_end().justify_between().child(if line.unread { dot(t) } else { el() }).child(age);
+    let row = row()
+        .w_full()
+        .h(52.0)
+        .px(8.0)
+        .gap(10.0)
+        .items_center()
+        .radius(7.0)
+        .cursor(Cursor::Pointer)
+        .child(line.face.el(32.0))
+        .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
+        .child(side);
+    // The open chat's row keeps its tint; the others light under the pointer.
+    if line.chosen { row.fill(t.row_active) } else { row.hover(t.row_hover) }
+}
+
+/// A channel under its team: `#` (or a lock), its name, and its mute and
+/// unread marks.
+fn channel_row(t: &Look, line: &ConvLine) -> El {
+    let lit = line.unread && !line.muted;
+    let mark = if line.private { icon(&icons::LOCK, 12.0).color(t.ghost) } else { text("#").font(look::LABEL).color(t.ghost) };
+    let name = text(&line.title)
+        .font(if lit { look::LABEL_STRONG } else { look::LABEL })
+        .color(if lit { t.sidebar_text } else { t.secondary })
+        .truncate()
+        .shrink()
+        .grow(1.0);
+    let row = row()
+        .w_full()
+        .h(30.0)
+        .pl(30.0)
+        .pr(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(7.0)
+        .cursor(Cursor::Pointer)
+        .child(mark)
+        .child(name)
+        .children(line.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
+        .children(lit.then(|| dot(t)));
+    if line.chosen { row.fill(t.row_active) } else { row.hover(t.row_hover) }
+}
+
+/// The open-or-closed chevron of a section or team.
+fn chevron(t: &Look, expanded: bool) -> El {
+    let glyph = if expanded { &icons::component::CHEVRON_DOWN } else { &icons::component::CHEVRON_RIGHT };
+    icon(glyph, 12.0).color(t.ghost)
+}
+
+/// The accent dot of something unread.
+fn dot(t: &Look) -> El {
+    col().size(7.0, 7.0).radius(3.5).fill(t.accent)
+}

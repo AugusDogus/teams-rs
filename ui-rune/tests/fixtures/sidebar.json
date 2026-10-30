@@ -16,7 +16,8 @@
      ],
      "titled": true,
      "last_time": "2026-10-28T11:03:00.000Z",
-     "muted": false
+     "muted": false,
+     "members_label": "Lena Hoffmann, Sam Adeyemi, Mira Okafor"
     },
     {
      "id": "19:fx-ops-standup@thread.v2",
@@ -29,7 +30,8 @@
      ],
      "titled": true,
      "last_time": "2026-10-29T09:15:00.000Z",
-     "muted": false
+     "muted": false,
+     "members_label": "Sam Adeyemi, Jonah Weiss"
     }
    ]
   }
@@ -58,7 +60,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-29T08:38:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Jonah Weiss, Priya Raman, Tomás Lindqvist"
   },
   {
    "id": "19:meeting_fx-weekly-planning@thread.v2",
@@ -71,7 +74,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-28T16:05:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Priya Raman, Sam Adeyemi"
   },
   {
    "id": "19:fx-me_fx-tomas@unq.gbl.spaces",
@@ -128,7 +132,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-26T17:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-platform-on-call@thread.v2",
@@ -141,7 +146,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-26T16:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-kenji@unq.gbl.spaces",
@@ -176,7 +182,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-25T17:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-ruth@unq.gbl.spaces",
@@ -200,7 +207,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-25T15:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-oskar@unq.gbl.spaces",
@@ -224,7 +232,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-24T17:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-yara@unq.gbl.spaces",
@@ -248,7 +257,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-24T15:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-felix@unq.gbl.spaces",
@@ -272,7 +282,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-23T17:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-nina@unq.gbl.spaces",
@@ -296,7 +307,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-23T15:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   },
   {
    "id": "19:fx-me_fx-theo@unq.gbl.spaces",
@@ -320,7 +332,8 @@
    ],
    "titled": true,
    "last_time": "2026-10-22T17:10:00.000Z",
-   "muted": false
+   "muted": false,
+   "members_label": "Sam Adeyemi, Lena Hoffmann"
   }
  ],
  "teams": [
@@ -356,7 +369,7 @@
      "member_ids": [],
      "titled": true,
      "last_time": "2026-10-26T15:00:00.000Z",
-     "muted": false
+     "muted": true
     }
    ]
   },
@@ -382,7 +395,8 @@
      "member_ids": [],
      "titled": true,
      "last_time": "2026-10-28T12:00:00.000Z",
-     "muted": false
+     "muted": false,
+     "private_channel": true
     }
    ]
   }

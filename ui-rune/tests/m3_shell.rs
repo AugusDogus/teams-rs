@@ -1,0 +1,275 @@
+//! The look and the shell, offline on the synthetic fixtures: the filter
+//! field (Ctrl+E, typing, Up/Down, Enter, Escape), sections folding under
+//! the pointer, Alt+Up/Down, the sidebar's edge dragged between the GPUI
+//! app's limits and never saved, its fold, the views not drawn yet, the
+//! top bar's extras, the theme's colours as drawn with sRGB blending, and
+//! the window's smallest size.
+
+use rune::{Color, Key, Mods, Runtime};
+use teams_model::AppView;
+use teams_model::theme::{self as model, Rgba};
+use teams_rune::look::Look;
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixtures, keys, press, settle, tap};
+use teams_rune::{Cache, Pane, Teams};
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+const RELEASE: &str = "19:fx-release-train@thread.v2";
+const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
+
+const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+const ALT: Mods = Mods { shift: false, cmd: false, alt: true, ctrl: false, logo: false };
+
+fn typed(rt: &mut Runtime<Teams>, text: &str) {
+    press(rt, Key::Text(text.to_owned()), Mods::default());
+}
+
+fn filter_focused(rt: &Runtime<Teams>) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-filter") && e.focused)
+}
+
+/// The chats and channels the list shows, by id, in order.
+fn listed(rt: &Runtime<Teams>) -> Vec<String> {
+    rt.state
+        .m
+        .sidebar
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            teams_model::SideRow::Conv(c) | teams_model::SideRow::Channel(c) => Some(c.id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fill of the row drawn in chat `id`'s slot of the list.
+fn row_fill(rt: &Runtime<Teams>, id: &str) -> Option<Color> {
+    let tail = format!("c-{id}/#0");
+    rt.elements().into_iter().find(|e| e.path.ends_with(&tail)).map(|e| e.fill)
+}
+
+fn open_id(rt: &Runtime<Teams>) -> Option<String> {
+    rt.state.open_id(Pane::Main).map(str::to_owned)
+}
+
+#[test]
+fn ctrl_e_focuses_the_filter_and_typing_lists_only_the_matches() {
+    let mut rt = testing::runtime(fixtures());
+    assert!(!filter_focused(&rt));
+    press(&mut rt, Key::Command('e'), CTRL);
+    assert!(filter_focused(&rt), "Ctrl+E focuses the sidebar's field");
+    let whole = rt.state.m.sidebar.rows.len();
+    typed(&mut rt, "re");
+    assert_eq!(rt.state.ui.shell.filter.text, "re");
+    let titles: Vec<String> = listed(&rt).iter().filter_map(|id| rt.state.m.sidebar.title_of(id).map(str::to_owned)).collect();
+    assert_eq!(titles, ["Design review", "Release train", "Lunch crew", "Ada Brennan", "Felix Moreau", "Accessibility review"]);
+    assert!(rt.state.m.sidebar.rows.len() < whole);
+    assert!(keys(&rt, "h-").is_empty(), "no section headers while filtering");
+    assert!(rt.find("sidebar-filter-clear").is_some(), "and a way to clear it");
+}
+
+#[test]
+fn up_down_enter_and_escape_in_the_filter() {
+    let mut rt = testing::runtime(fixtures());
+    press(&mut rt, Key::Command('e'), CTRL);
+    typed(&mut rt, "re");
+    let t = Look::current();
+    assert_eq!(rt.state.filter_highlight(), Some(DESIGN_REVIEW), "the keyboard starts on the first match");
+    assert_eq!(row_fill(&rt, DESIGN_REVIEW), Some(t.row_active), "lit as the open chat is");
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.filter_highlight(), Some(RELEASE));
+    press(&mut rt, Key::Up, Mods::default());
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.filter_highlight(), Some(DESIGN_REVIEW), "and stops at the first");
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(row_fill(&rt, RELEASE), Some(t.row_active), "the match the keyboard is on is lit");
+    assert_ne!(row_fill(&rt, DESIGN_REVIEW), Some(t.row_active), "and only it");
+
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(open_id(&rt).as_deref(), Some(RELEASE), "Enter opens it");
+    assert_eq!(rt.state.ui.shell.filter.text, "", "and clears the filter");
+    assert!(rt.find("h-__recent").is_some(), "the whole list is back");
+
+    typed(&mut rt, "zz");
+    assert!(listed(&rt).is_empty(), "nothing matches");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.ui.shell.filter.text, "", "Escape clears the text");
+    assert!(filter_focused(&rt), "and leaves the field focused");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!filter_focused(&rt), "a second Escape leaves the field");
+}
+
+#[test]
+fn a_section_folds_and_unfolds_under_the_pointer() {
+    let mut rt = testing::runtime(fixtures());
+    let design = format!("c-{DESIGN_REVIEW}");
+    assert!(rt.find(&design).is_some());
+    tap(&mut rt, "h-fx-pinned");
+    settle(&mut rt);
+    assert!(rt.find(&design).is_none(), "Pinned folded away its chats");
+    assert_eq!(rt.state.m.sidebar.expanded.get("fx-pinned"), Some(&false));
+    tap(&mut rt, "h-fx-pinned");
+    settle(&mut rt);
+    assert!(rt.find(&design).is_some(), "and opened again");
+}
+
+#[test]
+fn alt_up_and_down_walk_the_sidebars_chats() {
+    let mut rt = testing::runtime(fixtures());
+    let order = listed(&rt);
+    press(&mut rt, Key::Down, ALT);
+    assert_eq!(open_id(&rt).as_deref(), Some(order[0].as_str()), "with nothing open, the first");
+    press(&mut rt, Key::Down, ALT);
+    press(&mut rt, Key::Down, ALT);
+    assert_eq!(open_id(&rt).as_deref(), Some(order[2].as_str()));
+    press(&mut rt, Key::Up, ALT);
+    assert_eq!(open_id(&rt).as_deref(), Some(order[1].as_str()));
+    // From the filter field too, where the editor would take plain arrows.
+    press(&mut rt, Key::Command('e'), CTRL);
+    press(&mut rt, Key::Down, ALT);
+    assert_eq!(open_id(&rt).as_deref(), Some(order[2].as_str()));
+    assert!(filter_focused(&rt));
+}
+
+/// Drag the sidebar's edge `dx` points.
+fn drag_edge(rt: &mut Runtime<Teams>, dx: f32) {
+    let (x, y) = rt.find("sidebar-resize").unwrap_or_else(|| panic!("no resize handle"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=10 {
+        rt.pointer_move(x + dx * step as f32 / 10.0, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x + dx, y);
+    settle(rt);
+}
+
+#[test]
+fn the_sidebars_edge_drags_between_the_gpui_apps_limits_and_is_never_saved() {
+    let dir = std::env::temp_dir().join(format!("teams-rune-m3-resize-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures_dir.join("sidebar.json"), dir.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
+    let prefs = br#"{"theme":"Dark","sidebar_w":300.0,"something_else":[1,2]}"#;
+    std::fs::write(dir.join("prefs.json"), prefs).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut rt = testing::runtime(Teams::from_cache(Cache::Disk(dir.clone()), None));
+    assert_eq!(rt.state.ui.shell.sidebar_w, 300.0, "the GPUI app's width");
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], 300.0);
+    drag_edge(&mut rt, 40.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w, 340.0);
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], 340.0, "the sidebar follows the pointer");
+    drag_edge(&mut rt, 900.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w, 480.0, "no wider than the GPUI app's widest");
+    drag_edge(&mut rt, -900.0);
+    assert_eq!(rt.state.ui.shell.sidebar_w, 220.0, "no narrower than its narrowest");
+    assert_eq!(element(&rt, "main").rect[0], 220.0, "the chat pane takes the room");
+
+    assert_eq!(std::fs::read(dir.join("prefs.json")).ok().as_deref(), Some(&prefs[..]), "prefs.json is as it was");
+    let mut files: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, ["prefs.json", "sidebar.json"], "and nothing was written beside it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_sidebar_slides_away_and_back() {
+    let mut rt = testing::runtime(fixtures());
+    let w = rt.state.ui.shell.sidebar_w;
+    assert!(rt.find("expand-sidebar").is_none());
+    tap(&mut rt, "collapse-sidebar");
+    let mid = element(&rt, "sidebar-slot").rect[2];
+    assert!(mid > 0.0 && mid < w, "it slides: {mid} of {w} after a frame");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "sidebar-slot").rect[2], 0.0);
+    assert_eq!(element(&rt, "main").rect[0], 0.0, "the chat pane has the window");
+    assert!(rt.find("sidebar-resize").is_none(), "no edge to drag while it's away");
+    tap(&mut rt, "expand-sidebar");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "sidebar-slot").rect[2], w);
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], w, "its rows kept their width throughout");
+}
+
+#[test]
+fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
+    let mut rt = testing::runtime(fixtures());
+    tap(&mut rt, "act-calendar");
+    assert!(rt.state.ui.shell.view == AppView::Calendar, "the view is {}", stringify!(Calendar));
+    assert!(rt.find("view-placeholder").is_some());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Calendar"));
+    tap(&mut rt, "open-activity");
+    assert!(rt.state.ui.shell.view == AppView::Activity, "the view is {}", stringify!(Activity));
+    tap(&mut rt, "act-recordings");
+    assert!(rt.state.ui.shell.view == AppView::Recordings, "the view is {}", stringify!(Recordings));
+    tap(&mut rt, &format!("c-{MIRA}"));
+    assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));
+    assert!(rt.find("view-placeholder").is_none());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Mira Okafor"));
+}
+
+#[test]
+fn the_top_bar_names_a_groups_size_a_persons_presence_and_a_channels_files() {
+    let mut s = fixtures();
+    for c in s.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut()) {
+        c.group_id = Some("fx-engineering-group".to_owned());
+    }
+    let mut rt = testing::runtime(s);
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    let count: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("members-count")).filter_map(|e| e.text).collect();
+    assert_eq!(count, ["4"], "three others and me");
+    assert!(rt.find("dm-presence").is_none());
+    tap(&mut rt, &format!("c-{MIRA}"));
+    assert!(rt.find("dm-presence").is_some() && rt.find("dm-call-btn").is_some() && rt.find("dm-add-people-btn").is_some());
+    assert!(rt.find("members-count").is_none());
+    rt.update(|s, tx| s.open_from_sidebar(BUILDS, tx));
+    settle(&mut rt);
+    assert!(rt.find("channel-files-btn").is_some(), "a channel's Files");
+}
+
+/// `c` as drawn, back in sRGB.
+fn srgb(c: Color) -> [f32; 4] {
+    let e = rune::color::srgb_encode;
+    [e(c.r), e(c.g), e(c.b), c.a]
+}
+
+fn same(drawn: Color, token: Rgba) -> bool {
+    srgb(drawn).iter().zip([token.r, token.g, token.b, token.a]).all(|(a, b)| (a - b).abs() < 1e-4)
+}
+
+#[test]
+fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
+    for (prefs_json, system_dark, theme) in [
+        ("{}", true, model::Theme::dark()),
+        ("{}", false, model::Theme::light()),
+        (r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark","glass_opacity":69}"#, false, model::theme_among(Some("builtin:t3-chat:dark"), true, &[])),
+        (r#"{"theme":"System","light_theme":"builtin:ocean:light","contrast":150}"#, false, model::theme_among(Some("builtin:ocean:light"), false, &[]).with_look(model::Look { contrast: 150, glass_opacity: 80 })),
+    ] {
+        let mut s = fixtures();
+        s.m.prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, system_dark);
+        tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+        assert!(rt.srgb_blend(), "the window blends in sRGB, as GPUI does");
+        let t = Look::current();
+        let case = format!("{prefs_json} dark={system_dark}");
+        assert!(same(element(&rt, "sidebar-slot").fill, theme.sidebar), "{case}: the sidebar");
+        assert!(same(element(&rt, "main").fill, theme.canvas), "{case}: the canvas");
+        assert!(same(element(&rt, "chat-title").text_color.unwrap_or_default(), theme.text), "{case}: the title");
+        let open = row_fill(&rt, DESIGN_REVIEW);
+        assert!(open.is_some_and(|f| same(f, theme.sidebar_row_active)), "{case}: the open chat's row, translucent as it is: {open:?}");
+        // Every token, both ways, and the Kit made of them per plan §2.7.
+        for (drawn, token) in [(t.border, theme.border), (t.overlay, theme.overlay), (t.selection, theme.selection), (t.accent, theme.accent), (t.ghost, theme.text_ghost), (t.danger_soft, theme.danger_soft)] {
+            assert!(same(drawn, token), "{case}: {drawn:?} for {token:?}");
+        }
+        let k = &t.kit;
+        assert!(k.blend_over.is_none(), "{case}: nothing re-solved for linear-light blending");
+        assert_eq!((k.c.page, k.c.text_base, k.c.text_muted, k.c.text_faint, k.c.icon_faint), (t.canvas, t.text, t.secondary, t.tertiary, t.ghost));
+        assert_eq!((k.c.border_base, k.c.border_strong, k.c.hover, k.c.pressed), (t.border, t.border_strong, t.overlay, t.overlay_strong), "{case}: raw translucent tokens");
+        assert_eq!((k.c.bg_accent, k.c.text_accent, k.c.border_focus), (t.accent, t.accent, t.accent));
+        assert!(same(k.c.scrim, theme.backdrop()), "{case}: the scrim is the dialog backdrop");
+        assert_eq!(k.alpha(t.accent, 0.3), t.accent.alpha(0.3), "{case}: Kit::alpha leaves alpha alone");
+    }
+}
+
+#[test]
+fn the_window_keeps_the_gpui_apps_smallest_size() {
+    assert_eq!(testing::min_size(), Some((720.0, 480.0)));
+}

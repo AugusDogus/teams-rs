@@ -26,6 +26,8 @@ pub struct Teams {
 pub struct Model {
     /// Who is signed in; empty offline.
     pub me: Me,
+    /// What this window reads of the GPUI app's prefs.json.
+    pub prefs: crate::prefs::Prefs,
     pub sidebar: Sidebar,
     /// By [`Pane`].
     pub panes: [PaneModel; Pane::COUNT],
@@ -58,6 +60,8 @@ pub struct WinUi {
     pub focused: bool,
     /// By [`Pane`]: whether its transcript shows its newest message.
     pub at_bottom: [bool; Pane::COUNT],
+    /// The view shown, the sidebar's width and fold, its filter.
+    pub shell: crate::shell::Shell,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -150,9 +154,11 @@ impl Teams {
     /// main pane.
     pub fn from_cache(cache: Cache, open: Option<String>) -> Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
+        let prefs: crate::prefs::Prefs = cache.load("prefs.json").unwrap_or_default();
+        let shell = crate::shell::Shell::new(&prefs);
         let mut s = Teams {
-            m: Model { me: Me::default(), sidebar, panes: Default::default(), sync: SyncState::default(), status: Status::Offline },
-            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT] },
+            m: Model { me: Me::default(), prefs, sidebar, panes: Default::default(), sync: SyncState::default(), status: Status::Offline },
+            ui: WinUi { recent_shown: RECENT_PAGE, focused: false, at_bottom: [true; Pane::COUNT], shell },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };
         s.refresh_sidebar();
@@ -230,7 +236,7 @@ impl Teams {
     }
 
     pub fn refresh_sidebar(&mut self) {
-        self.m.sidebar.refresh(self.ui.recent_shown);
+        self.m.sidebar.refresh(self.ui.recent_shown, self.ui.shell.filter_text());
     }
 
     /// The window gained or lost the keyboard focus.
@@ -261,17 +267,18 @@ impl Sidebar {
         (sidebar, selected)
     }
 
-    /// Rebuild the rows from the tree. Mutes set on this computer live in
-    /// the GPUI app's prefs, which aren't read yet: only the service's
-    /// mutes show.
-    pub fn refresh(&mut self, recent_shown: usize) {
+    /// Rebuild the rows from the tree: only the chats and channels whose
+    /// titles have `filter` while it isn't empty. Mutes set on this
+    /// computer live in the GPUI app's prefs, which aren't read yet: only
+    /// the service's mutes show.
+    pub fn refresh(&mut self, recent_shown: usize, filter: &str) {
         let tree = SidebarTree {
             folders: &self.folders,
             recent: &self.recent,
             teams: &self.teams,
             expanded: &self.expanded,
             recent_shown,
-            filter: "",
+            filter,
         };
         self.rows = tree.rows(&|_| false, &|_| false);
         self.rev += 1;

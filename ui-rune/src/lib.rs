@@ -11,17 +11,23 @@
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
+mod avatar;
 mod fonts;
+mod grain;
 pub mod icons;
-mod look;
+pub mod look;
 pub mod mode;
+mod prefs;
 mod scenes;
 mod services;
+mod shell;
 mod sidebar;
+mod sidebar_rows;
 mod state;
 mod status;
 mod sync;
 pub mod testing;
+mod topbar;
 mod transcript;
 mod view;
 
@@ -31,6 +37,8 @@ use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
 pub use mode::Mode;
+pub use prefs::Prefs;
+pub use shell::Shell;
 pub use services::{Backend, Cache, Online, Services, Write, Writes};
 pub use state::{History, Me, Model, OpenConv, Pane, PaneModel, RECENT_PAGE, Sidebar, Teams, WinUi};
 pub use status::{Link, Status};
@@ -56,7 +64,13 @@ fn boot() -> Teams {
     if rune::tooling::Args::parse().scene.is_some() {
         return scenes::no_cache();
     }
-    Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start())
+    let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start());
+    // Who is signed in, from the session the GPUI app saved (read, its
+    // tokens unused), for the footer's avatar.
+    if let Ok(Some(session)) = Session::load() {
+        s.m.me = Me { id: session.user_id, name: session.display_name.unwrap_or_default() };
+    }
+    s
 }
 
 /// The chat `TEAMS_OPEN` names.
@@ -66,7 +80,14 @@ fn open_at_start() -> Option<String> {
 
 fn spec() -> rune::AppSpec<Teams> {
     let font = fonts::ui_font();
-    rune::AppSpec { scenes: scenes::SCENES, fonts: font.files, families: font.families, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root) }
+    rune::AppSpec {
+        scenes: scenes::SCENES,
+        fonts: font.files,
+        families: font.families,
+        min_size: Some(shell::MIN_SIZE),
+        on_key: Some(shell::on_key),
+        ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root)
+    }
 }
 
 fn app() -> rune::App<Teams> {

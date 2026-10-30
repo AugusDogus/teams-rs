@@ -12,10 +12,15 @@ use crate::state::{Me, Teams};
 pub use crate::scenes::{DESIGN_REVIEW, fixtures, no_cache};
 
 /// `state` in a runtime of the window's size, at scale 1, after its first
-/// frame.
+/// frame, on a system whose appearance is dark.
 pub fn runtime(state: Teams) -> Runtime<Teams> {
+    runtime_with(state, true)
+}
+
+/// [`runtime`] on a system whose appearance is dark or not.
+pub fn runtime_with(state: Teams, system_dark: bool) -> Runtime<Teams> {
     let spec = crate::spec();
-    let mut rt = Runtime::with_text(state, spec.view, spec.size, Env::new(true, 1.0), TextSystem::new(spec.fonts, spec.families));
+    let mut rt = Runtime::with_text(state, spec.view, spec.size, Env::new(system_dark, 1.0), TextSystem::new(spec.fonts, spec.families));
     rt.poll = spec.poll;
     rt.on_key = spec.on_key;
     rt.set_srgb_blend(true);
@@ -93,4 +98,15 @@ pub fn element(rt: &Runtime<Teams>, key: &str) -> ElementInfo {
 /// order.
 pub fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {
     rt.elements().into_iter().filter_map(|e| e.key.filter(|k| k.starts_with(prefix))).collect()
+}
+
+/// The window's smallest size, as the app asks for it.
+pub fn min_size() -> Option<(f32, f32)> {
+    crate::spec().min_size
+}
+
+/// Press `key` with `mods` held, and the frame after it.
+pub fn press(rt: &mut Runtime<Teams>, key: rune::Key, mods: rune::Mods) {
+    rt.key(rune::KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
 }

@@ -1,25 +1,82 @@
-//! The window: the sidebar beside the main chat pane, on Waku's dark canvas,
-//! and an observer's status bar under them.
+//! The window: the sidebar beside the main pane (its top bar over the open
+//! chat, or over a note for a view not drawn yet), in the user's theme, and
+//! an observer's status bar under them. The sidebar slides as it folds,
+//! and its edge drags.
 
-use rune::{Cx, El, col, el, row};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row, text};
+use teams_model::AppView;
 
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
-use crate::{sidebar, status, transcript};
+use crate::{grain, sidebar, status, topbar, transcript};
 
-pub fn root(s: &Teams, _: &mut Cx<Teams>) -> El {
-    let t = Look::current();
-    let main = row()
+pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
+    let t = Look::install(&s.m.prefs, cx.system_dark());
+    let shell = &s.ui.shell;
+    // The window's size, for how many tiles of grain each surface takes.
+    let [width, height] = cx.layout_size("root").unwrap_or([1100.0, 760.0]);
+    let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
+    let body = match shell.view {
+        AppView::Chat => transcript::view(s, Pane::Main),
+        view => not_yet(view, &t),
+    };
+    let main = col()
+        .key("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(t.canvas)
+        .child(grain::layer(width - shown, height))
+        .child(topbar::view(s, &t))
+        .child(body);
+    // The sidebar keeps its width inside a column whose width slides, so
+    // its rows don't re-wrap as it folds; the column paints its surface.
+    let slot = col()
+        .key("sidebar-slot")
+        .w(shown)
+        .h_full()
+        .fill(t.sidebar)
+        .clip_rounded(0.0)
+        .child(grain::layer(shell.sidebar_w, height))
+        .child(sidebar::view(s, &t));
+    let window = row()
         .key("root")
         .w_full()
         .fill(t.canvas)
-        .child(sidebar::view(s))
-        .child(el().w(1.0).h_full().fill(t.border))
-        .child(transcript::view(s, Pane::Main));
+        .child(slot)
+        .child(main)
+        .children((!shell.collapsed).then(|| resize_handle(shell.sidebar_w)));
     // An observer says so along the bottom; offline (scenes, snaps) there
     // is no bar.
     match status::view(&s.m.status) {
-        None => main.h_full(),
-        Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(main.grow(1.0).min_h(0.0)).child(bar),
+        None => window.h_full(),
+        Some(bar) => col().key("window").w_full().h_full().fill(t.canvas).child(window.grow(1.0).min_h(0.0)).child(bar),
     }
+}
+
+/// The strip along the sidebar's edge that drags it, between the GPUI
+/// app's limits; the width lasts as long as the window.
+fn resize_handle(width: f32) -> El {
+    el().key("sidebar-resize")
+        .w(8.0)
+        .pin(Some(width - 4.0), Some(0.0), None, Some(0.0))
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
+            Phase::Down => d.data = s.ui.shell.sidebar_w,
+            Phase::Move => s.drag_sidebar(d.data, d.dx),
+            Phase::Up if d.cancelled() => s.ui.shell.sidebar_w = d.data,
+            Phase::Up => {}
+        })
+}
+
+/// A view this build doesn't draw yet.
+fn not_yet(view: AppView, t: &Look) -> El {
+    let what = match view {
+        AppView::Activity => "Activity",
+        AppView::Calendar => "The calendar",
+        AppView::Recordings => "Recordings",
+        AppView::Chat => "This view",
+    };
+    let note = text(format!("{what} isn't drawn in this build yet; teams-client has it.")).font(look::NOTE).color(t.tertiary);
+    col().key("view-placeholder").w_full().grow(1.0).min_h(0.0).center().child(note)
 }

@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use rune::{El, GrowthSpec, ScrollSpec, col, el, memo, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, col, memo, row, text};
 use teams_core::util::html_to_text;
 use teams_model::MessageVm;
 
@@ -19,17 +19,10 @@ const ROW_H: f32 = 64.0;
 pub fn view(s: &Teams, pane: Pane) -> El {
     let t = Look::current();
     let p = &s.m.panes[pane.ix()];
-    let column = col().key(pane.key()).grow(1.0).h_full().min_w(0.0);
+    let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
     let Some(conv) = &p.conv else {
         return column.center().child(text("Pick a chat to read it").font(look::NOTE).color(t.tertiary));
     };
-    let header = row()
-        .key("chat-header")
-        .w_full()
-        .h(44.0)
-        .px(20.0)
-        .items_center()
-        .child(text(&conv.title).key("chat-title").font(look::HEADING).color(t.text).truncate().shrink());
     let body = match &conv.history {
         History::NotCached => {
             let note = match (&conv.net.failed, s.svc.online()) {
@@ -68,7 +61,7 @@ pub fn view(s: &Teams, pane: Pane) -> El {
                 .child(rows)
         }
     };
-    column.child(header).child(el().w_full().h(1.0).fill(t.border)).child(body)
+    column.child(body)
 }
 
 fn messages(s: &Teams, pane: Pane) -> &[MessageVm] {

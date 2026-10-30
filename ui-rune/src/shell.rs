@@ -1,0 +1,195 @@
+//! The window's shell, as the GPUI app's (`src/ui/app/shell.rs`,
+//! `src/ui/app/resize.rs` and the sidebar's slide in `src/ui/app.rs`):
+//! which view the main pane shows, the sidebar's width and whether it is
+//! folded away, the sidebar's filter field, and the window's keys.
+//!
+//! The width is dragged between the GPUI app's limits and kept in memory:
+//! an observer never writes prefs.json.
+
+use rune::{Curve, Easing, Key, KeyEvent, TextEdit, Tx};
+use teams_model::resize::SidePanel;
+use teams_model::{AppView, SideRow};
+
+use crate::prefs::Prefs;
+use crate::state::{Pane, Teams};
+
+/// The window's smallest size, the GPUI app's `window_min_size`.
+pub const MIN_SIZE: (f32, f32) = (720.0, 480.0);
+
+/// The shell's own state.
+pub struct Shell {
+    /// What the main pane shows. Only the chat view is drawn yet; the
+    /// others say so.
+    pub view: AppView,
+    /// The sidebar's width when open: the GPUI app's, then as dragged here.
+    pub sidebar_w: f32,
+    /// The sidebar is folded away (the top bar's button brings it back).
+    pub collapsed: bool,
+    /// The sidebar's filter field ("Search"): typing lists only the chats
+    /// and channels whose titles have the text.
+    pub filter: TextEdit,
+    /// The match the keyboard is on while filtering.
+    pub filter_ix: usize,
+}
+
+impl Shell {
+    pub fn new(prefs: &Prefs) -> Shell {
+        let (lo, hi) = SidePanel::Sidebar.bounds();
+        Shell { view: AppView::Chat, sidebar_w: prefs.sidebar_w.clamp(lo, hi), collapsed: false, filter: TextEdit::new(""), filter_ix: 0 }
+    }
+
+    /// The filter's text, as the rows are filtered by it.
+    pub fn filter_text(&self) -> &str {
+        self.filter.text.trim()
+    }
+}
+
+/// The panel slide: the GPUI app's `motion::panel()` at its default, on
+/// its ease-out.
+fn slide(tx: &mut Tx) {
+    let [x1, y1, x2, y2] = teams_model::motion::EASE_OUT.map(|v| v as f32);
+    tx.motion_curve(Curve::tween(f32::from(teams_model::motion::PANEL_MS) / 1000.0, Easing::cubic(x1, y1, x2, y2)));
+}
+
+impl Teams {
+    /// Show `view` in the main pane.
+    pub fn show_view(&mut self, view: AppView) {
+        self.ui.shell.view = view;
+    }
+
+    /// Fold the sidebar away, or bring it back, sliding.
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool, tx: &mut Tx) {
+        self.ui.shell.collapsed = collapsed;
+        slide(tx);
+    }
+
+    /// A drag of the sidebar's edge `dx` points from where it began, when
+    /// the sidebar was `w0` wide.
+    pub fn drag_sidebar(&mut self, w0: f32, dx: f32) {
+        self.ui.shell.sidebar_w = SidePanel::Sidebar.dragged(w0, dx, None);
+    }
+
+    /// Open conversation `id` from the sidebar (a click, the filter's
+    /// Enter, Alt+Up/Down): the chat view shows it.
+    pub fn open_from_sidebar(&mut self, id: &str, tx: &mut Tx) {
+        self.ui.shell.view = AppView::Chat;
+        self.select(Pane::Main, id, tx);
+    }
+
+    /// The filter's text changed: the list shows its matches, the keyboard
+    /// on the first.
+    pub fn filter_changed(&mut self) {
+        self.ui.shell.filter_ix = 0;
+        self.refresh_sidebar();
+    }
+
+    /// Empty the filter: the whole list again.
+    pub fn clear_filter(&mut self) {
+        self.ui.shell.filter.clear();
+        self.filter_changed();
+    }
+
+    /// The chat the keyboard is on while filtering.
+    pub fn filter_highlight(&self) -> Option<&str> {
+        if self.ui.shell.filter_text().is_empty() {
+            return None;
+        }
+        let ids = self.m.sidebar.rows.iter().filter_map(|r| match r {
+            SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.as_str()),
+            _ => None,
+        });
+        ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.last())
+    }
+
+    /// Enter in the filter: open the match the keyboard is on and clear
+    /// the filter.
+    pub fn open_filter_match(&mut self, tx: &mut Tx) {
+        let Some(id) = self.filter_highlight().map(str::to_owned) else { return };
+        self.clear_filter();
+        self.open_from_sidebar(&id, tx);
+    }
+
+    /// A key in the focused filter field, before its editor: Escape clears
+    /// the filter, then leaves the field; Up and Down walk the matches;
+    /// Alt+Up and Alt+Down walk the chats as anywhere else.
+    pub fn filter_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if let Some(next) = adjacent_key(ev) {
+            self.select_adjacent(next, tx);
+            return true;
+        }
+        let filtering = !self.ui.shell.filter_text().is_empty();
+        match ev.key {
+            Key::Escape if !self.ui.shell.filter.text.is_empty() => self.clear_filter(),
+            Key::Escape => tx.blur(),
+            Key::Up if filtering => self.ui.shell.filter_ix = self.ui.shell.filter_ix.saturating_sub(1),
+            Key::Down if filtering => {
+                let n = self.m.sidebar.rows.iter().filter(|r| matches!(r, SideRow::Conv(_) | SideRow::Channel(_))).count();
+                self.ui.shell.filter_ix = (self.ui.shell.filter_ix + 1).min(n.saturating_sub(1));
+            }
+            _ => return false,
+        }
+        // Nothing keyboard-driven animates, as in the GPUI app.
+        tx.instant();
+        true
+    }
+
+    /// Alt+Up / Alt+Down: the conversation above or below the open one in
+    /// the sidebar (the first when none is open).
+    pub fn select_adjacent(&mut self, next: bool, tx: &mut Tx) {
+        let ids: Vec<String> = self
+            .m
+            .sidebar
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.clone()),
+                _ => None,
+            })
+            .collect();
+        let Some(last) = ids.len().checked_sub(1) else { return };
+        let current = self.open_id(Pane::Main).and_then(|open| ids.iter().position(|id| id == open));
+        let target = match (current, next) {
+            (Some(i), true) => (i + 1).min(last),
+            (Some(i), false) => i.saturating_sub(1),
+            (None, _) => 0,
+        };
+        let id = ids[target].clone();
+        let key = match crate::sidebar_rows::is_channel_row(&self.m.sidebar.rows, &id) {
+            true => format!("ch-{id}"),
+            false => format!("c-{id}"),
+        };
+        self.open_from_sidebar(&id, tx);
+        tx.scroll_into_view(key);
+    }
+}
+
+/// Alt+Up is `Some(false)`, Alt+Down `Some(true)`.
+fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
+    if !ev.mods.alt || ev.mods.ctrl || ev.mods.cmd {
+        return None;
+    }
+    match ev.key {
+        Key::Up => Some(false),
+        Key::Down => Some(true),
+        _ => None,
+    }
+}
+
+/// The window's keys (`AppSpec::on_key`), as the GPUI app's root takes
+/// them: Ctrl+E focuses the sidebar's filter, Alt+Up/Down walk the
+/// sidebar's conversations.
+pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.is_command('e') && !ev.mods.shift && !ev.mods.alt {
+        if s.ui.shell.collapsed {
+            s.set_sidebar_collapsed(false, tx);
+        }
+        s.ui.shell.filter.focused = true;
+        tx.instant();
+        return true;
+    }
+    if let Some(next) = adjacent_key(ev) {
+        s.select_adjacent(next, tx);
+        return true;
+    }
+    false
+}

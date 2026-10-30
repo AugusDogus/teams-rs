@@ -29,16 +29,58 @@ pub fn fixtures() -> Teams {
     Teams::from_cache(fixture_cache(), None)
 }
 
+/// [`fixtures`] signed in as the fixtures' own user, as a scene shows it.
+fn signed_in() -> Teams {
+    let mut s = fixtures();
+    s.m.me = crate::testing::fixture_me();
+    s
+}
+
 /// A window with no cache at all.
 pub fn no_cache() -> Teams {
     Teams::from_cache(Cache::Fixtures(HashMap::new()), None)
 }
 
+/// The fixtures in T3 Code's Ember palette when dark and Ocean when light,
+/// with the design review open.
+pub fn palette() -> Teams {
+    let mut s = signed_in();
+    s.m.prefs.dark_theme = Some("builtin:ember:dark".to_owned());
+    s.m.prefs.light_theme = Some("builtin:ocean:light".to_owned());
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s
+}
+
 pub const SCENES: &[(&str, fn(&mut Teams))] = &[
-    ("default", |s| *s = fixtures()),
+    ("default", |s| *s = signed_in()),
     ("chat", |s| {
-        *s = fixtures();
+        *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
     ("no-cache", |s| *s = no_cache()),
+    ("palette", |s| *s = palette()),
+    // The sidebar filtered by "re", the keyboard on the second match.
+    ("filter", |s| {
+        *s = signed_in();
+        s.ui.shell.filter = rune::TextEdit::new("re");
+        s.ui.shell.filter.focused = true;
+        s.filter_changed();
+        s.ui.shell.filter_ix = 1;
+    }),
+    // An observer's status bar, as a live window shows it.
+    ("observer", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.m.status = crate::status::Status::Observer(crate::status::Link {
+            refreshed: Some("12:00:00".to_owned()),
+            partial: None,
+            failed: None,
+            pushes: true,
+        });
+    }),
+    ("collapsed", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.ui.shell.collapsed = true;
+    }),
 ];

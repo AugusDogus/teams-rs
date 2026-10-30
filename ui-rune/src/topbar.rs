@@ -1,0 +1,94 @@
+//! The main pane's top bar, as the GPUI app's (`render_topbar` and
+//! `render_header_extra` in `src/ui/app/shell.rs`): the button that brings
+//! a folded sidebar back, the title (the open chat's, or the view's), and
+//! beside a chat's title what the GPUI app has there: a person's presence
+//! with Call and Add people, a channel's Files, a group's member count.
+//! Those buttons need later work and do nothing yet. The window's own
+//! buttons are the system frame's.
+
+use rune::{Cursor, El, Tx, col, el, icon, row, text};
+use teams_model::{AppView, ChatVm};
+
+use crate::icons;
+use crate::look::{self, Look};
+use crate::sidebar::glyph_button;
+use crate::state::{Pane, Teams};
+
+pub fn view(s: &Teams, t: &Look) -> El {
+    let shell = &s.ui.shell;
+    let chat = match shell.view {
+        AppView::Chat => s.m.panes[Pane::Main.ix()].conv.as_ref(),
+        _ => None,
+    };
+    let title = match shell.view {
+        AppView::Chat => chat.map(|c| c.title.clone()).unwrap_or_default(),
+        AppView::Activity => "Activity".to_owned(),
+        AppView::Calendar => "Calendar".to_owned(),
+        AppView::Recordings => "Recordings".to_owned(),
+    };
+    let extra = chat.and_then(|c| s.m.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t));
+    let heading = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .items_center()
+        .window_drag()
+        .child(text(title).key("chat-title").font(look::HEADING).color(t.text).truncate().shrink())
+        .children(extra);
+    let expand = shell.collapsed.then(|| {
+        glyph_button("expand-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t)
+            .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(false, tx))
+    });
+    // 44 points with the hairline under it, as the GPUI app's bordered bar.
+    let bar = row().w_full().h(43.0).px(16.0).gap(8.0).items_center().children(expand).child(heading);
+    col().key("topbar").w_full().child(bar).child(el().w_full().h(1.0).fill(t.border))
+}
+
+/// What the GPUI app shows beside a chat's title: nothing for the notes
+/// chat, a person's presence and buttons, a channel's Files, a group's
+/// member count.
+fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
+    if chat.user_id.as_deref().is_some_and(|u| !s.m.me.id.is_empty() && u == s.m.me.id) {
+        return None;
+    }
+    if chat.user_id.is_some() {
+        // Presence isn't read yet: the GPUI app's look for an unknown one.
+        let presence = row()
+            .key("dm-presence")
+            .gap(6.0)
+            .items_center()
+            .child(col().size(8.0, 8.0).radius(4.0).fill(t.ghost))
+            .child(text("Unknown").font(look::SMALL).color(t.tertiary));
+        let call = small_button("dm-call-btn", &icons::PHONE, t).ml(6.0);
+        let add = small_button("dm-add-people-btn", &icons::USERS, t);
+        return Some(row().ml(10.0).gap(6.0).items_center().child(presence).child(call).child(add));
+    }
+    if chat.group_id.is_some() && s.m.sidebar.team_of(&chat.id).is_some() {
+        return Some(labelled("channel-files-btn", &icons::FILE, 13.0, "Files".to_owned(), t));
+    }
+    if chat.member_ids.len() < 2 {
+        return None;
+    }
+    Some(labelled("members-count", &icons::USERS, 14.0, format!("{}", chat.member_ids.len() + 1), t))
+}
+
+/// A 24 pt icon button.
+fn small_button(key: &str, glyph: &'static rune::Icon, t: &Look) -> El {
+    col().key(key).size(24.0, 24.0).radius(6.0).center().hover(t.overlay).cursor(Cursor::Pointer).child(icon(glyph, 13.0).color(t.tertiary))
+}
+
+/// A 24 pt pill of an icon and a short label.
+fn labelled(key: &str, glyph: &'static rune::Icon, size: f32, label: String, t: &Look) -> El {
+    row()
+        .key(key)
+        .ml(10.0)
+        .h(24.0)
+        .px(8.0)
+        .gap(5.0)
+        .items_center()
+        .radius(6.0)
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(icon(glyph, size).color(t.tertiary))
+        .child(text(label).font(look::SMALL).color(t.tertiary))
+}

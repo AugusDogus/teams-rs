@@ -1,26 +1,30 @@
-//! The sidebar: a virtual list of the cached chats, sections and teams,
-//! one plain row each, built only while in view and kept by a memo per row
-//! (its version is everything the row draws).
+//! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`): the header
+//! (the fold button and "Teams"), the filter field with New chat beside
+//! it, the Calendar row with the Activity bell, Recordings, the list of
+//! chats and teams ([`crate::sidebar_rows`]), and the footer (Settings and
+//! my avatar). New chat and Settings are drawn but do nothing yet.
 
-use std::borrow::Cow;
+use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
+use teams_model::AppView;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, memo, row, spacer, text};
-use teams_model::{ChatVm, SideRow};
-
+use crate::avatar;
+use crate::icons;
 use crate::look::{self, Look};
-use crate::state::{Pane, RECENT_PAGE, Teams};
+use crate::sidebar_rows;
+use crate::state::Teams;
 
-/// The GPUI app's sidebar width.
-const WIDTH: f32 = 280.0;
-/// A chat row's height, and the list's estimate for rows not yet built.
-const ROW_H: f32 = 52.0;
-
-pub fn view(s: &Teams) -> El {
-    let t = Look::current();
-    let title = text("Chat").font(look::HEADING).color(t.text);
-    let header = row().key("sidebar-header").w_full().h(44.0).px(18.0).items_center().child(title);
+pub fn view(s: &Teams, t: &Look) -> El {
+    let header = row()
+        .key("sidebar-header")
+        .w_full()
+        .h(44.0)
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .child(glyph_button("collapse-sidebar", &icons::component::PANEL_LEFT, 16.0, t.tertiary, false, t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx)))
+        .child(row().grow(1.0).h_full().items_center().window_drag().child(text("Teams").font(look::TITLE).color(t.text)));
     let body = if s.m.sidebar.is_empty() {
-        col().key("sidebar-note").w_full().px(18.0).py(12.0).child(
+        col().key("sidebar-note").w_full().grow(1.0).px(18.0).py(12.0).child(
             text(
                 "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \
                  This build only reads what teams-client has cached, so open teams-client once, then this again.",
@@ -31,151 +35,129 @@ pub fn view(s: &Teams) -> El {
             .w_full(),
         )
     } else {
-        // Rows inset from the sidebar's edges, as the GPUI app's are.
-        let rows = col()
-            .key("sidebar-rows")
-            .w_full()
-            .px(10.0)
-            .growth(GrowthSpec::default())
-            .virtual_rows(s.m.sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
-            .virtual_rows_version(s.m.sidebar.rev);
-        col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows)
+        sidebar_rows::list(s)
     };
-    col().key("sidebar-pane").w(WIDTH).h_full().fill(t.sidebar).child(header).child(body)
+    let content = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header)
+        .child(filter_row(s, t))
+        .child(nav_row(s, t))
+        .child(recordings_row(s, t))
+        .child(body)
+        .child(footer(s, t));
+    // The hairline along its right edge is inside its width, as the GPUI
+    // app's border is.
+    // Its surface and grain are the slot's around it (`view::root`).
+    row().key("sidebar-pane").w(s.ui.shell.sidebar_w).h_full().child(content).child(el().w(1.0).h_full().fill(t.sidebar_border))
 }
 
-/// A row's key: `h-`, `c-`, `t-` or `ch-` and its id, or `more`.
-fn row_key(s: &Teams, i: usize) -> String {
-    match s.m.sidebar.rows.get(i) {
-        Some(SideRow::Section { key, .. }) => format!("h-{key}"),
-        Some(SideRow::Conv(c)) => format!("c-{}", c.id),
-        Some(SideRow::Team { id, .. }) => format!("t-{id}"),
-        Some(SideRow::Channel(c)) => format!("ch-{}", c.id),
-        Some(SideRow::ShowMore { .. }) => "more".to_owned(),
-        // Past the end: the count and the rows come from the same state, so
-        // only a bug gets here.
-        None => format!("gone-{i}"),
-    }
-}
-
-fn build_row(s: &Teams, i: usize) -> El {
-    let key = row_key(s, i);
-    let Some(side_row) = s.m.sidebar.rows.get(i) else {
-        return col().key(key);
-    };
-    match side_row {
-        SideRow::Section { key: section, label, expanded } => {
-            let (section, expanded) = (section.clone(), *expanded);
-            memo(key, (label, expanded), || {
-                let t = Look::current();
-                let label = text(label).font(look::SECTION).color(t.secondary);
-                // Sections are open unless closed.
-                heading_row(&t, label, expanded, 28.0).on_press(move |s: &mut Teams| s.toggle(&section, true))
-            })
-        }
-        SideRow::Team { id, name, expanded, unread, .. } => {
-            let (id, expanded, unread) = (id.clone(), *expanded, *unread);
-            memo(key, (name, expanded, unread), || {
-                let t = Look::current();
-                let label = text(name).font(if unread { look::ROW_TITLE_UNREAD } else { look::ROW_TITLE }).color(t.text);
-                // Teams are closed unless opened.
-                heading_row(&t, label, expanded, 36.0).child(unread_dot(&t, unread)).on_press(move |s: &mut Teams| s.toggle(&id, false))
-            })
-        }
-        SideRow::Conv(chat) | SideRow::Channel(chat) => {
-            let line = ConvLine::of(chat, s.open_id(Pane::Main) == Some(chat.id.as_str()));
-            let id = chat.id.clone();
-            let open = move |s: &mut Teams, tx: &mut Tx| s.select(Pane::Main, &id, tx);
-            memo(key, &line, || conv_row(&line).on_press_tx(open))
-        }
-        SideRow::ShowMore { remaining } => {
-            let next = (*remaining).min(RECENT_PAGE);
-            memo(key, next, || {
-                let t = Look::current();
-                row()
-                    .w_full()
-                    .h(32.0)
-                    .pl(26.0)
-                    .items_center()
-                    .radius(7.0)
-                    .hover(t.row_active)
-                    .cursor(Cursor::Pointer)
-                    .child(text(format!("Show {next} more")).font(look::ROW_TITLE).color(t.accent))
-                    .on_press(|s: &mut Teams| s.show_more_recent())
-            })
-        }
-    }
-}
-
-/// What a chat or channel row draws, all of it: the row's memo version.
-#[derive(Hash)]
-struct ConvLine {
-    title: String,
-    preview: String,
-    /// How long ago its last message came ("5m"), when known.
-    when: Option<String>,
-    unread: bool,
-    muted: bool,
-    /// Open in the main pane.
-    open: bool,
-}
-
-impl ConvLine {
-    fn of(chat: &ChatVm, open: bool) -> ConvLine {
-        ConvLine {
-            title: chat.title.clone(),
-            preview: chat.preview.clone(),
-            when: chat.last_time.as_deref().and_then(teams_model::vm::rel_time),
-            unread: chat.unread,
-            muted: chat.muted,
-            open,
-        }
-    }
-}
-
-fn conv_row(line: &ConvLine) -> El {
-    let t = Look::current();
-    let unread = line.unread && !line.muted;
-    let title = text(&line.title)
-        .font(if unread { look::ROW_TITLE_UNREAD } else { look::ROW_TITLE })
-        .color(if line.muted { t.secondary } else { t.text })
-        .truncate()
-        .shrink();
-    let preview = text(&line.preview).font(look::ROW_PREVIEW).color(t.tertiary).truncate().shrink();
-    let age = text(line.when.clone().unwrap_or_default()).font(look::META).color(t.ghost);
-    let row = row()
-        .w_full()
-        .h(ROW_H)
+/// The filter field, its clear button while it filters, and New chat.
+fn filter_row(s: &Teams, t: &Look) -> El {
+    let shell = &s.ui.shell;
+    let field = text_input(&shell.filter, look::LABEL)
+        .key("sidebar-filter")
+        .single_line()
+        // Where the GPUI app's input starts its text, inside its padding.
+        .pl(10.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .color(t.text)
+        .placeholder("Search", t.secondary)
+        .caret(t.text, t.selection)
+        .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
+        .on_input_change(|s: &mut Teams, _| s.filter_changed())
+        .on_input_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
+        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx));
+    let clearing = s.filter_highlight().is_some() || !shell.filter.text.is_empty();
+    let clear = clearing.then(|| {
+        col()
+            .key("sidebar-filter-clear")
+            .size(18.0, 18.0)
+            .radius(5.0)
+            .center()
+            .hover(t.overlay)
+            .cursor(Cursor::Pointer)
+            .child(icon(&icons::X, 11.0).color(t.tertiary))
+            .on_press(|s: &mut Teams| s.clear_filter())
+    });
+    let search = row()
+        .key("act-search")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(30.0)
         .px(8.0)
-        .gap(10.0)
+        .gap(8.0)
         .items_center()
         .radius(7.0)
-        .cursor(Cursor::Pointer)
-        .child(col().grow(1.0).min_w(0.0).gap(1.0).child(title).child(preview))
-        .child(col().h(36.0).items_end().justify_between().child(unread_dot(&t, unread)).child(age));
-    // The open chat's row keeps the hover's tint, as the GPUI app's does.
-    if line.open { row.fill(t.row_active) } else { row.hover(t.row_active) }
+        .hover(t.sidebar_item)
+        .child(icon(&icons::component::SEARCH, 15.0).color(t.tertiary))
+        .child(field)
+        .children(clear);
+    let new_chat = glyph_button("act-new", &icons::SQUARE_PEN, 15.0, t.secondary, false, t);
+    row().w_full().px(10.0).pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
 }
 
-/// A section's or team's row: a chevron and the label.
-fn heading_row(t: &Look, label: El, expanded: bool, h: f32) -> El {
-    let chevron = text(if expanded { "\u{25BE}" } else { "\u{25B8}" }).font(look::META).color(t.ghost).w(12.0);
-    row()
-        .w_full()
-        .h(h)
+/// Calendar, with the Activity bell at the row's end.
+fn nav_row(s: &Teams, t: &Look) -> El {
+    let view = s.ui.shell.view;
+    let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, t)
+        .on_press(|s: &mut Teams| s.show_view(AppView::Calendar));
+    let bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
+        .on_press(|s: &mut Teams| s.show_view(AppView::Activity));
+    row().w_full().px(10.0).pb(4.0).gap(4.0).items_center().child(calendar).child(bell)
+}
+
+/// Recordings, under the calendar: the calls kept on this computer.
+fn recordings_row(s: &Teams, t: &Look) -> El {
+    let recordings = nav_item("act-recordings", &icons::VIDEO, "Recordings", s.ui.shell.view == AppView::Recordings, t)
+        .on_press(|s: &mut Teams| s.show_view(AppView::Recordings));
+    row().w_full().px(10.0).pb(4.0).child(recordings)
+}
+
+/// A nav row: an icon and a label, tinted while its view shows.
+fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, t: &Look) -> El {
+    let item = row()
+        .key(key)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(30.0)
         .px(8.0)
-        .gap(6.0)
+        .gap(8.0)
         .items_center()
         .radius(7.0)
-        .hover(t.row_active)
+        .hover(t.sidebar_item)
         .cursor(Cursor::Pointer)
-        .child(chevron)
-        .child(label.truncate().shrink())
-        .child(spacer())
+        .child(icon(glyph, 15.0).color(t.secondary))
+        .child(text(label).font(look::LABEL).color(t.secondary));
+    if on { item.fill(t.sidebar_item) } else { item }
 }
 
-/// The accent dot an unread row carries, or the room for it.
-fn unread_dot(t: &Look, unread: bool) -> El {
-    let dot = col().w(7.0).h(7.0).radius(3.5);
-    if unread { dot.fill(t.accent) } else { dot }
+/// A 26 pt square icon button: one rhythm from the header to the footer.
+pub fn glyph_button(key: &str, glyph: &'static rune::Icon, size: f32, tint: rune::Color, on: bool, t: &Look) -> El {
+    let button = col()
+        .key(key)
+        .size(26.0, 26.0)
+        .radius(6.0)
+        .center()
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(icon(glyph, size).color(tint));
+    if on { button.fill(t.sidebar_item) } else { button }
+}
+
+/// Settings, and my avatar with its presence dot (unknown until presence
+/// is read).
+fn footer(s: &Teams, t: &Look) -> El {
+    let me = &s.m.me;
+    let face = el()
+        .key("me-avatar")
+        .size(24.0, 24.0)
+        .child(avatar::disc(&me.name, &me.id, 24.0))
+        .child(col().size(10.0, 10.0).radius(5.0).fill(t.ghost).border(2.0, t.canvas).pin(None, None, Some(-2.0), Some(-2.0)));
+    let settings = glyph_button("open-settings", &icons::component::SETTINGS, 16.0, t.tertiary, false, t);
+    // 44 points with the hairline above, as the GPUI app's bordered row.
+    let bar = row().w_full().h(43.0).px(12.0).gap(4.0).items_center().child(settings).child(el().grow(1.0)).child(face);
+    col().key("sidebar-footer").w_full().child(el().w_full().h(1.0).fill(t.sidebar_border)).child(bar)
 }
