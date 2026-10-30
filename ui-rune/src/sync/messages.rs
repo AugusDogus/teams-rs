@@ -101,25 +101,28 @@ impl Teams {
         // Nothing before it, or already on its way.
         let Older::Next(url) = conv.net.older.clone() else { return };
         let conv_id = conv.id.clone();
+        let link = url.clone();
         let sent = self.svc.spawn(
             move |client| async move { client.get_messages_delta(&url).await },
-            move |s: &mut Teams, result, _| s.on_older(pane, &conv_id, result),
+            move |s: &mut Teams, result, _| s.on_older(pane, &conv_id, link, result),
         );
         if let Some(conv) = self.conv_mut(pane).filter(|_| sent) {
             conv.net.older = Older::Loading;
         }
     }
 
-    /// The page before what `pane` has of `conv_id`: what isn't there yet
-    /// goes in above.
-    pub fn on_older(&mut self, pane: Pane, conv_id: &str, result: anyhow::Result<MessagesPage>) -> bool {
+    /// The page before what `pane` has of `conv_id`, asked for by `link`:
+    /// what isn't there yet goes in above. Failed, the link is kept, and
+    /// the reader's next scroll near the top asks again, as in the GPUI
+    /// app.
+    pub fn on_older(&mut self, pane: Pane, conv_id: &str, link: String, result: anyhow::Result<MessagesPage>) -> bool {
         let my_id = self.m.me.id.clone();
         let Some(conv) = self.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let page = match result {
             Ok(page) => page,
             Err(e) => {
-                log::warn!("older messages of {conv_id} not loaded: {e:#}");
-                conv.net.older = Older::None;
+                log::warn!("older messages of {conv_id} not loaded (asked again on the next scroll near the top): {e:#}");
+                conv.net.older = Older::Next(link);
                 return false;
             }
         };
@@ -260,6 +263,13 @@ impl Teams {
         }
         let marked = self.m.sync.read_marked.entry(conv_id.clone()).or_default();
         *marked = (*marked).max(id);
+        // Read here: its badge clears now, whether the mark goes or not.
+        // The live app's own mark comes back as a read push that clears it;
+        // a refused one never does, and a delta that landed before this
+        // page may have lit it for the message just read.
+        if self.m.sidebar.set_unread(&conv_id, false) {
+            self.refresh_sidebar();
+        }
         if !self.svc.writes.allowed(Write::ReadMark) {
             return;
         }

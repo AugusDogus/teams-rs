@@ -15,22 +15,22 @@ use teams_model::vm::{build_chat_vm, build_sidebar, members_label, merge_chat_de
 use crate::state::{Pane, Teams};
 
 /// A cold refresh is due this long after the last.
-const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
+pub(super) const COLD_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// How old a message a poll turns up may be and still count as one no push
 /// announced: past this it was seen elsewhere long since.
 const MISSED_WINDOW_MS: i64 = 10 * 60 * 1000;
 
 impl Teams {
-    /// Ask for `/updates`: cold when `silent` is false, when there is no
-    /// sync token yet or the last cold one is 30 minutes old, else a delta.
-    /// One at a time: asked for while one is on its way, a delta follows it.
+    /// Ask for `/updates`: cold as `UpdatesSync::next_is_cold` says, else
+    /// a delta. One at a time: asked for while one is on its way, another
+    /// follows it (cold if one was asked for meanwhile).
     pub fn load_updates(&mut self, silent: bool) {
         let u = &mut self.m.sync.updates;
         if !u.fetch.ask() {
             return;
         }
-        let cold = !silent || u.token.is_none() || u.cold_at.is_none_or(|t| t.elapsed() > COLD_EVERY);
+        let cold = u.next_is_cold(silent);
         let token = if cold { None } else { u.token.clone() };
         log::debug!("updates: {}", if cold { "cold refresh" } else { "delta" });
         let sent = self.svc.spawn(
@@ -38,7 +38,11 @@ impl Teams {
             move |s: &mut Teams, result, _| s.on_updates(cold, result),
         );
         if sent {
-            self.m.sync.updates.fetch = super::Fetch::Busy;
+            let u = &mut self.m.sync.updates;
+            u.fetch = super::Fetch::Busy;
+            if cold {
+                u.cold_wanted = false;
+            }
         }
     }
 
@@ -116,7 +120,14 @@ impl Teams {
     fn rebuild_sidebar(&mut self, updates: UpdatesResponse) {
         self.learn_names_from_updates(&updates);
         let me = self.m.me.clone();
-        let (mut folders, recent, teams) = build_sidebar(&me.id, &me.name, &self.m.sidebar.names, updates);
+        let (mut folders, mut recent, mut teams) = build_sidebar(&me.id, &me.name, &self.m.sidebar.names, updates);
+        // The service never hears this copy's read marks (the gate refuses
+        // them), so a cold payload says unread of what was read here: it
+        // stays read, as a delta's does.
+        let rows = folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(recent.iter_mut()).chain(teams.iter_mut().flat_map(|t| t.channels.iter_mut()));
+        for c in rows.filter(|c| c.unread) {
+            c.unread = !self.marked_read_through(&c.id, c.last_id.as_deref());
+        }
         // `/updates` never fills some chats' last message (the notes chat):
         // keep the preview and time the cache (or the last build) had, or
         // they blank on every refresh.

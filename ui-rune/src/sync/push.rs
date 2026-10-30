@@ -65,7 +65,7 @@ impl Teams {
         let about_a_conv = !matches!(ev.kind, PushKind::Connected { .. } | PushKind::Presence(_));
         if about_a_conv && !conv.is_empty() && self.m.sidebar.find(&conv).is_none() {
             log::info!("push for a conversation the sidebar doesn't have ({conv}): refreshing the list");
-            self.m.sync.updates.token = None;
+            self.m.sync.updates.cold_wanted = true;
             burst.updates = true;
         }
         let showing = self.panes_showing(&conv);

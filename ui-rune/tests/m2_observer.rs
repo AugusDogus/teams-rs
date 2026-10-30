@@ -9,7 +9,7 @@ use teams_core::api::Refused;
 use teams_core::api::models::{MessagesPage, PostsResponse, UpdatesResponse};
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, keys, settle, tap};
-use teams_rune::{Link, Older, Pane, Status, Teams, Write};
+use teams_rune::{Fetch, Link, Older, Pane, Status, Teams, Write};
 use teams_model::SideRow;
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
@@ -263,12 +263,83 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(messages))));
     assert_eq!(rt.state.m.sync.read_marked.get(MIRA), Some(&NEW_ID), "read here up to it");
     assert!(!rt.state.svc.writes.allowed(Write::ReadMark));
+    // And the page that brought the newer message read it here: no read
+    // push will come back for a mark that was never sent.
+    assert!(!chat(&rt, MIRA).unread, "read here once its page shows it");
     // The cached history and the earlier message kept under the service's
     // newest window, the newer one added.
     let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
     let ids: Vec<&str> = conv.messages().iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids.len(), cached + 3, "{ids:?}");
     assert_eq!(ids[cached..], [(NEW_ID - 20).to_string(), (NEW_ID - 10).to_string(), NEW_ID.to_string()].each_ref().map(String::as_str));
+}
+
+#[test]
+fn a_cold_refresh_keeps_what_was_read_here_read() {
+    let mut rt = window();
+    rt.state.m.status = Status::Observer(Link::default());
+    // Tomás's chat read here and left, Mira's read here and open.
+    rt.update(|s, tx| s.select(Pane::Main, TOMAS, tx));
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID - 30, "fx-tomas", "Earlier")]))));
+    rt.update(|s, tx| s.select(Pane::Main, MIRA, tx));
+    rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(vec![message_json(NEW_ID - 10, "fx-mira", "Newest")]))));
+
+    // The service never heard either read mark: it says both are unread,
+    // Tomás's with a message newer than the one read here.
+    const INES: &str = "19:fx-me_fx-ines@unq.gbl.spaces";
+    let cold = json!({
+        "chats": [
+            chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, false),
+            chat_json(TOMAS, "fx-tomas", "Tomás Lindqvist", NEW_ID - 5, false),
+            chat_json(INES, "fx-ines", "Inés Varga", NEW_ID - 1, false)
+        ],
+        "teams": [],
+        "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
+        "metadata": {"syncToken": "t1"}
+    });
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
+    assert!(!chat(&rt, MIRA).unread, "the open chat, read here, stays read");
+    assert!(chat(&rt, TOMAS).unread, "a message after the one read here");
+    assert!(chat(&rt, INES).unread, "never read here");
+}
+
+#[test]
+fn a_cold_refresh_asked_for_while_a_delta_is_on_its_way_follows_it() {
+    let mut rt = window();
+    rt.state.m.status = Status::Observer(Link::default());
+    let cold = json!({
+        "chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, true)],
+        "teams": [],
+        "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
+        "metadata": {"syncToken": "t1"}
+    });
+    rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
+    assert!(!rt.state.m.sync.updates.next_is_cold(true), "deltas from here");
+
+    // A delta is on its way when a push names a group the sidebar lacks.
+    rt.state.m.sync.updates.fetch = Fetch::Busy;
+    rt.update_if(|s, _| s.on_pushes(vec![push("19:fx-new-group@thread.v2", NEW_ID, "fx-lena", "<p>Welcome</p>")]));
+    assert_eq!(rt.state.m.sync.updates.fetch, Fetch::BusyThenAgain, "one at a time");
+    // The delta lands with a token of its own: the one after it is cold.
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates(json!({"chats": [], "metadata": {"syncToken": "t2"}})))));
+    assert!(rt.state.m.sync.updates.next_is_cold(true), "the cold refresh still follows");
+}
+
+#[test]
+fn a_failed_older_page_is_asked_for_again() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+    rt.update_if(|s, _| s.on_page(Pane::Main, DESIGN_REVIEW, false, Ok(page(vec![message_json(NEW_ID, "fx-lena", "Newest")]))));
+    let older = |rt: &Runtime<Teams>| rt.state.m.panes[0].conv.as_ref().map(|c| c.net.older.clone());
+    let link = Older::Next("https://x/older".to_owned());
+    assert_eq!(older(&rt), Some(link.clone()));
+
+    // On its way (as load_older leaves it online), then failed.
+    if let Some(conv) = rt.state.m.panes[0].conv.as_mut() {
+        conv.net.older = Older::Loading;
+    }
+    rt.update_if(|s, _| s.on_older(Pane::Main, DESIGN_REVIEW, "https://x/older".to_owned(), Err(anyhow::anyhow!("timed out"))));
+    assert_eq!(older(&rt), Some(link), "kept for the next scroll near the top");
 }
 
 #[test]
@@ -288,7 +359,7 @@ fn an_older_page_goes_in_above_without_moving_what_the_reader_sees() {
 
     let older: Vec<serde_json::Value> = (1..=3).map(|i| message_json(1_793_000_000_000 + i, "fx-lena", &format!("Older {i}"))).collect();
     let older = page(older);
-    rt.update_if(|s, _| s.on_older(Pane::Main, DESIGN_REVIEW, Ok(older)));
+    rt.update_if(|s, _| s.on_older(Pane::Main, DESIGN_REVIEW, "https://x/older".to_owned(), Ok(older)));
     settle(&mut rt);
     let conv = rt.state.m.panes[0].conv.as_ref().unwrap_or_else(|| panic!("nothing open"));
     assert_eq!(conv.messages().first().map(|m| m.id.as_str()), Some("1793000000001"), "in above");
@@ -319,5 +390,5 @@ fn offline_the_poll_and_the_network_start_ask_for_nothing() {
     let mut rt = window();
     tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
     assert!(!rt.update_if(|s, _| s.on_tick() | s.start_network()));
-    assert_eq!(rt.state.m.sync.updates.fetch, teams_rune::Fetch::Idle, "nothing on its way");
+    assert_eq!(rt.state.m.sync.updates.fetch, Fetch::Idle, "nothing on its way");
 }

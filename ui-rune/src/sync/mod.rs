@@ -42,7 +42,20 @@ pub struct UpdatesSync {
     pub token: Option<String>,
     /// When the last cold refresh landed; one is due every 30 minutes.
     pub cold_at: Option<Instant>,
+    /// A cold refresh was asked for (a push named a conversation the
+    /// sidebar lacks) and hasn't gone yet: kept apart from the token,
+    /// which a response landing meanwhile puts back.
+    pub cold_wanted: bool,
     pub fetch: Fetch,
+}
+
+impl UpdatesSync {
+    /// Whether the next `/updates` is cold: when it isn't `silent`, when
+    /// one was asked for, when there is no sync token yet or the last cold
+    /// one is 30 minutes old.
+    pub fn next_is_cold(&self, silent: bool) -> bool {
+        !silent || self.cold_wanted || self.token.is_none() || self.cold_at.is_none_or(|t| t.elapsed() > updates::COLD_EVERY)
+    }
 }
 
 /// A request that is asked for again rather than twice at once.
