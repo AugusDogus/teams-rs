@@ -10,7 +10,7 @@
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use teams_model::sheet::Workbook;
 use teams_rune::{Teams, Viewed};
-use teams_rune::testing::{element, runtime, settle, tap};
+use teams_rune::testing::{element, find_label, runtime, settle, tap, tap_label};
 use teams_rune::viewers::scenes::{PICTURE_MSG, PICTURE_URL, PLAN_URL, SHARED_MSG, SHEET_URL, picture_and_pdf, plan_text, shared};
 use teams_rune::viewers::{Fetched, FilePreview};
 
@@ -133,7 +133,9 @@ fn a_tab_shows_another_sheet_from_its_start() {
             v.x.set([-120.0, 0.0]);
         }
     });
-    tap(&mut rt, "sheet-tab-1");
+    // The tabs are a kit segmented control, its segments found by name.
+    let second = rt.state.ui.layers.sheet_viewer.as_ref().and_then(|v| v.book.sheets.get(1).map(|s| s.name.clone())).unwrap_or_default();
+    tap_label(&mut rt, "radio", &second);
     settle(&mut rt);
     let v = rt.state.ui.layers.sheet_viewer.as_ref().map(|v| (v.sheet_ix, v.x.get()[0]));
     assert_eq!(v, Some((1, 0.0)));
@@ -153,7 +155,8 @@ fn a_workbook_as_it_comes_is_read_and_drawn() {
     assert!(card.iter().any(|t| t == "Ship the MCP") && card.iter().any(|t| t == "Task"), "{card:?}");
     tap(&mut rt, &card_key(1));
     settle(&mut rt);
-    assert!(element(&rt, "sheet-tab-0").path.contains("sheet-tabs"));
+    let first = rt.state.ui.layers.sheet_viewer.as_ref().and_then(|v| v.book.sheets.first().map(|s| s.name.clone())).unwrap_or_default();
+    assert!(find_label(&rt, "radio", &first).is_some_and(|tab| tab.path.contains("sheet-tabs")), "a tab for its first sheet");
     assert!(texts_under(&rt, "sheet-tabs").iter().any(|t| t == "Priorities"));
 }
 

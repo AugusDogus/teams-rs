@@ -12,15 +12,16 @@
 
 use std::borrow::Cow;
 
-use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TextStyle, Tx, WheelEvent, col, el, icon, memo, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, WheelEvent, col, el, icon, memo, row, text};
+use rune_kit::SegmentedControl;
 use teams_core::util::FileCard;
 use teams_model::sheet::{ROW_CAP, Sheet, Workbook, column_letters};
 
 use super::card::PREVIEW_H;
-use super::text::{button, close};
+use super::text::{DIALOG_HEADER, button};
 use super::{SheetViewer, open_in_browser};
+use crate::chrome::Dialog;
 use crate::icons;
-use crate::layers::Layer;
 use crate::look::Look;
 use crate::state::Teams;
 
@@ -32,12 +33,12 @@ const CARD_ROWS: usize = 7;
 const CARD_COLS: usize = 5;
 const CELL: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
 const CELL_STRONG: TextStyle = TextStyle::new(12.5, 600.0).lh(16.0);
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
 const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const NOTE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
-/// A cell, `w` by `h`, ruled at its right and foot; a header's (`strong`)
-/// on the inset ground. One line, as an unwrapped cell is in Excel.
+/// A cell, `w` by `h`, ruled at its right and foot in the table's rule; a
+/// header's (`strong`) on the table's head (rune-kit's `MarkdownStyle::
+/// from_kit` recipe, as `Look` keeps it). One line, as an unwrapped cell is in Excel.
 fn cell(t: &Look, words: &str, w: f32, h: f32, strong: bool) -> El {
     let words = text(words.replace(['\n', '\r'], " ")).font(if strong { CELL_STRONG } else { CELL }).color(if strong { t.secondary } else { t.text });
     let c = row()
@@ -46,9 +47,9 @@ fn cell(t: &Look, words: &str, w: f32, h: f32, strong: bool) -> El {
         .px(8.0)
         .items_center()
         .child(words.truncate().shrink().min_w(0.0))
-        .child(el().w(1.0).pin(None, Some(0.0), Some(0.0), Some(0.0)).fill(t.border))
-        .child(el().h(1.0).pin(Some(0.0), None, Some(0.0), Some(0.0)).fill(t.border));
-    if strong { c.fill(t.inset) } else { c }
+        .child(el().w(1.0).pin(None, Some(0.0), Some(0.0), Some(0.0)).fill(t.table_rule))
+        .child(el().h(1.0).pin(Some(0.0), None, Some(0.0), Some(0.0)).fill(t.table_rule));
+    if strong { c.fill(t.table_head) } else { c }
 }
 
 /// The card's grid: the first sheet's first rows and columns, and how
@@ -59,8 +60,7 @@ pub fn card_grid(book: &Workbook, t: &Look) -> El {
     };
     let widths = sheet.column_widths();
     let cols = sheet.width.min(CARD_COLS);
-    let ground = Color { a: t.inset.a * 0.4, ..t.inset };
-    let mut grid = col().key("sheet-card").w_full().h(PREVIEW_H).radius(6.0).clip_rounded(6.0).border(1.0, t.border).fill(ground);
+    let mut grid = col().key("sheet-card").w_full().h(PREVIEW_H).radius(t.kit.radius.md).clip_rounded(t.kit.radius.md).border(1.0, t.table_rule).fill(t.table);
     for (r, line) in sheet.rows.iter().take(CARD_ROWS).enumerate() {
         let mut cells = row();
         for c in 0..cols {
@@ -127,58 +127,31 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
     let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, list));
     let grid = col().key("sheet-grid").w_full().grow(1.0).min_h(0.0).child(head).child(list);
 
-    let mut tabs = row().key("sheet-tabs").w_full().h(36.0).px(12.0).gap(4.0).items_center();
-    for (ix, s) in v.book.sheets.iter().enumerate() {
-        let on = ix == v.sheet_ix;
-        let mut tab = row().key(format!("sheet-tab-{ix}")).h(26.0).px(10.0).items_center().radius(6.0).cursor(Cursor::Pointer);
-        tab = if on {
-            tab.fill(t.overlay).child(text(&s.name).font(TextStyle { weight: 600.0, ..super::text::BUTTON }).color(t.text))
-        } else {
-            tab.hover(t.overlay).child(text(&s.name).font(super::text::BUTTON).color(t.secondary))
-        };
-        tabs = tabs.child(tab.on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.show_sheet(ix, tx)));
-    }
+    let k = &t.kit;
+    // A tab per sheet, a kit segmented control, while there is more than
+    // one.
+    let names: Vec<&str> = v.book.sheets.iter().map(|s| s.name.as_str()).collect();
+    let tabs = (names.len() > 1).then(|| {
+        let picker = SegmentedControl::new(&names, Some(v.sheet_ix)).fit().on_pick(|s: &mut Teams, ix: usize, tx: &mut Tx| s.show_sheet(ix, tx)).build(k).key("sheet-tabs");
+        row().w_full().px(16.0).pb(10.0).child(picker)
+    });
     let note = if v.book.truncated() { format!("first {ROW_CAP} rows") } else { format!("{} rows · {} columns", sheet.rows.len(), sheet.width) };
     let url = v.url.clone();
     let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };
-    let header = row()
+    let actions = row()
         .w_full()
-        .h(48.0)
         .px(16.0)
-        .gap(12.0)
+        .pb(10.0)
+        .gap(6.0)
         .items_center()
-        .justify_between()
-        .child(
-            row()
-                .gap(10.0)
-                .items_center()
-                .min_w(0.0)
-                .shrink()
-                .child(icon(&icons::FILE, 16.0).color(t.accent))
-                .child(text(&v.title).font(TITLE).color(t.text).truncate().shrink())
-                .child(text(note).key("sheet-viewer-note").font(SMALL).color(t.tertiary)),
-        )
-        .child(
-            row()
-                .gap(6.0)
-                .child(button("sheet-viewer-open", "Edit in browser", &icons::VIDEO, &t).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)))
-                .child(button("sheet-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(move |s: &mut Teams| s.download_shared_file(&file)))
-                .child(close("sheet-viewer-close", Layer::SheetViewer, &t)),
-        );
-    let rule = || el().w_full().h(1.0).fill(t.border);
-    let mut panel = col()
-        .w(size[0] - 48.0)
-        .h(size[1] - 48.0)
-        .radius(12.0)
-        .clip_rounded(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .child(header)
-        .child(rule());
-    if v.book.sheets.len() > 1 {
-        panel = panel.child(tabs).child(rule());
-    }
-    crate::menu::modal("sheet-viewer", panel.child(grid), false)
+        .child(icon(&icons::FILE, 16.0).color(k.c.icon_accent))
+        .child(text(note).key("sheet-viewer-note").font(k.ty.text_xsmall).color(k.c.text_faint))
+        .child(el().grow(1.0))
+        .child(button("Edit in browser", &icons::VIDEO).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("sheet-viewer-open"))
+        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("sheet-viewer-dl"));
+    let rule = || el().w_full().h(1.0).fill(k.c.border_muted);
+    let content = col().key("sheet-viewer").w_full().h(size[1] - 48.0 - DIALOG_HEADER).child(actions).children(tabs).child(rule()).child(grid);
+    Dialog::new("sheet-viewer", v.title.clone(), Teams::dismiss_top_layer).width(size[0] - 48.0).child(content).build(&t)
 }
 
 /// Row `i` of the sheet showing: its number, which stays, then its cells,

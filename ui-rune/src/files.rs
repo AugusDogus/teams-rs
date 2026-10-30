@@ -6,19 +6,14 @@
 //! in place, a file in the browser. Escape closes it, as does the channel
 //! opening another conversation. Only reads: nothing here changes a file.
 
-use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::api::models::DriveEntry;
 use teams_core::util::short_time;
 
 use crate::icons;
 use crate::look::Look;
 use crate::state::{Pane, Teams};
-
-const CRUMB: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
-const CRUMB_HERE: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
-const NAME: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
-const META: TextStyle = TextStyle::new(11.5, 400.0).lh(15.0);
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 
 /// The open channel's folder, and where in it the tab is.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,33 +161,39 @@ impl Teams {
     }
 }
 
-/// The tab, while it shows: the path, then the folder's entries.
+/// The tab, while it shows: the path, its folders above the one open
+/// small kit buttons, then the folder's entries.
 pub fn view(s: &Teams, t: &Look) -> El {
     let Some(panel) = &s.ui.files else { return col().key("files").w_full().grow(1.0) };
-    let mut crumbs = row().key("files-path").w_full().h(39.0).px(16.0).gap(4.0).items_center();
+    let k = &t.kit;
+    let mut crumbs = row().key("files-path").w_full().h(39.0).px(16.0).gap(2.0).items_center();
     for (depth, folder) in panel.path.iter().enumerate() {
         let last = depth + 1 == panel.path.len();
         if depth > 0 {
-            crumbs = crumbs.child(icon(&icons::CHEVRON_RIGHT, 12.0).color(t.ghost));
+            crumbs = crumbs.child(icon(k.glyph.caret_right, 12.0).color(k.c.icon_faint));
         }
-        // The first is the channel, a title like any other in streamer mode.
-        let label = if depth == 0 { t.name(&folder.name) } else { text(&folder.name) };
-        let label = label.font(if last { CRUMB_HERE } else { CRUMB }).color(if last { t.text } else { t.secondary });
-        let crumb = row().key(format!("files-crumb-{depth}")).px(6.0).py(3.0).radius(5.0).child(label);
-        crumbs = crumbs.child(match last {
-            true => crumb,
-            false => crumb.hover(t.overlay).cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)),
+        let key = format!("files-crumb-{depth}");
+        crumbs = crumbs.child(if last {
+            // Where the tab is: words, not a button. The first is the
+            // channel, a title like any other in streamer mode.
+            let label = if depth == 0 { t.name(&folder.name) } else { text(&folder.name) };
+            row().key(key).px(6.0).child(label.font(k.ty.ui_medium).color(k.c.text_base))
+        } else {
+            // A kit button's label is text: the channel's name scrambled in
+            // streamer mode, not blurred (G16).
+            let label = if depth == 0 { t.shown(&folder.name).into_owned() } else { folder.name.clone() };
+            Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
         });
     }
-    let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(NOTE).color(color).wrap().w_full());
+    let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(k.ty.ui).color(color).wrap().w_full());
     let mut list = col().key("files-list").w_full().px(8.0).py(6.0);
     match &panel.listing {
-        Listing::Failed(why) => list = list.child(note(why, t.danger)),
+        Listing::Failed(why) => list = list.child(note(why, k.c.danger.fg)),
         Listing::Loading if panel.entries.is_empty() => {
-            let spinner = crate::motion::spinner(s, "files-loading", 13.0, t.tertiary);
-            list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(NOTE).color(t.tertiary)));
+            let spinner = crate::motion::spinner(s, "files-loading", 13.0, k.c.icon_muted);
+            list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(k.ty.ui).color(k.c.text_faint)));
         }
-        Listing::Listed if panel.entries.is_empty() => list = list.child(note("This folder is empty.", t.tertiary)),
+        Listing::Listed if panel.entries.is_empty() => list = list.child(note("This folder is empty.", k.c.text_faint)),
         _ => {}
     }
     if !matches!(panel.listing, Listing::Failed(_)) {
@@ -201,34 +202,28 @@ pub fn view(s: &Teams, t: &Look) -> El {
         }
     }
     let scroller = col().key("files-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
-    col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(el().w_full().h(1.0).fill(t.border)).child(scroller)
+    col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(scroller)
 }
 
 /// One entry: its icon, name, size (a folder's item count) and when it
-/// last changed.
+/// last changed; lit under the pointer and while pressed as the kit's
+/// rows are.
 fn entry_row(entry: &DriveEntry, t: &Look) -> El {
+    let k = &t.kit;
     let size = match (entry.is_folder, entry.child_count) {
         (true, 1) => "1 item".to_owned(),
         (true, n) => format!("{n} items"),
         (false, _) => human_size(entry.size),
     };
     let when = if entry.modified.is_empty() { String::new() } else { short_time(&entry.modified) };
-    let (glyph, tint) = if entry.is_folder { (&icons::FOLDER, t.accent) } else { (&icons::FILE, t.secondary) };
+    let (glyph, tint) = if entry.is_folder { (&icons::FOLDER, k.c.icon_accent) } else { (&icons::FILE, k.c.icon_muted) };
     let pressed = entry.clone();
-    row()
-        .key(format!("file-{}", entry.id))
-        .w_full()
-        .h(40.0)
-        .px(10.0)
-        .gap(10.0)
-        .items_center()
-        .radius(7.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
+    let meta = k.ty.small.features("'tnum' 1");
+    k.interactive(row().key(format!("file-{}", entry.id)).w_full().h(40.0).px(10.0).gap(10.0).items_center().radius(k.radius.md))
         .child(icon(glyph, 16.0).color(tint))
-        .child(text(&entry.name).font(NAME).color(t.text).truncate().grow(1.0).shrink().min_w(0.0))
-        .child(col().w(90.0).child(text(size).font(META).color(t.tertiary)))
-        .child(col().w(130.0).child(text(when).font(META).color(t.ghost)))
+        .child(text(&entry.name).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(col().w(90.0).child(text(size).font(meta).color(k.c.text_muted)))
+        .child(col().w(130.0).child(text(when).font(meta).color(k.c.text_faint)))
         .on_press_tx(move |s: &mut Teams, tx| s.open_entry(&pressed, tx))
 }
 

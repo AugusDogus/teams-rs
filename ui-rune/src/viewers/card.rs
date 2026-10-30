@@ -7,7 +7,8 @@
 //! kind has the header alone, narrower. A press opens the file
 //! ([`Teams::open_file_card`]).
 
-use rune::{Cursor, El, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{El, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::FileCard;
 
 use super::{FilePreview, Previews};
@@ -45,22 +46,21 @@ pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
         _ => ext,
     };
     let saved = file.clone();
-    let download = col()
-        .key(format!("file-dl-{msg}-{n}"))
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::DOWNLOAD, 14.0).color(t.secondary))
+    let k = &t.kit;
+    let download = IconButton::new(&icons::DOWNLOAD)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .label("Save to Downloads")
         .help("Save to Downloads")
-        .on_press(move |s: &mut Teams| s.download_shared_file(&saved));
+        .on_press(move |s: &mut Teams| s.download_shared_file(&saved))
+        .build(k)
+        .key(format!("file-dl-{msg}-{n}"));
     let header = row()
         .w_full()
         .gap(10.0)
         .items_center()
-        .child(icon(&icons::FILE, 22.0).color(t.accent))
-        .child(col().grow(1.0).min_w(0.0).shrink().child(text(&file.name).font(NAME).color(t.text).truncate()).child(text(kind).font(KIND).color(t.tertiary).truncate()))
+        .child(icon(&icons::FILE, 22.0).color(k.c.icon_accent))
+        .child(col().grow(1.0).min_w(0.0).shrink().child(text(&file.name).font(k.ty.ui_medium).color(k.c.text_base).truncate()).child(text(kind).font(k.ty.small).color(k.c.text_faint).truncate()))
         .child(download);
     let picture = super::is_picture(file);
     let shown = preview.map(|preview| match preview {
@@ -71,23 +71,25 @@ pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
         FilePreview::Loading => skeleton("Loading preview…", picture, t),
     });
     let opened = file.clone();
-    col()
-        .key(format!("file-{msg}-{n}"))
-        .mt(6.0)
-        .w(if shown.is_some() { 400.0 } else { 300.0 })
-        .shrink()
-        .min_w(0.0)
-        .gap(8.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(t.raised)
-        .border(1.0, t.border)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(header)
-        .children(shown)
-        .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
+    // A card on the Kit's first layer, lit under the pointer and while
+    // pressed as the kit's rows are.
+    k.interactive(
+        col()
+            .key(format!("file-{msg}-{n}"))
+            .mt(6.0)
+            .w(if shown.is_some() { 400.0 } else { 300.0 })
+            .shrink()
+            .min_w(0.0)
+            .gap(8.0)
+            .px(10.0)
+            .py(8.0)
+            .radius(k.radius.lg)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted),
+    )
+    .child(header)
+    .children(shown)
+    .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
 }
 
 /// A file of a message on its way, the `n`th of its files (the GPUI

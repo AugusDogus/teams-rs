@@ -7,47 +7,46 @@
 
 use std::borrow::Cow;
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::util::FileCard;
 
 use super::{TextViewer, open_in_browser};
+use crate::chrome::Dialog;
 use crate::icons;
-use crate::layers::Layer;
 use crate::look::Look;
 use crate::state::Teams;
 
 const LINE_H: f32 = 20.0;
 const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(LINE_H).mono();
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-pub(super) const BUTTON: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
 
-/// The viewer, in a window `size` points large.
+/// The viewer, in a window `size` points large, as `chrome::Dialog` draws
+/// one: the file's name and Close in its header (the kit's dialog has no
+/// header slots, G14, so Open in browser, Download and Copy sit in a row
+/// over the lines).
 pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
     let t = Look::current();
+    let k = &t.kit;
     let count = v.lines.len();
     let copied = v.text.to_string();
-    let copy = text("Copy")
-        .key("text-viewer-copy")
-        .font(SMALL)
-        .color(t.tertiary)
-        .px(6.0)
-        .py(1.0)
-        .radius(4.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
+    let copy = Button::new("Copy")
+        .icon(k.glyph.copy)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
         .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.copy(copied.clone());
             s.notify("Copied");
-        });
+        })
+        .build(k)
+        .key("text-viewer-copy");
     let language = teams_model::preview::language_label(&v.ext);
     let bar = row()
         .w_full()
+        .h(32.0)
         .px(10.0)
-        .py(4.0)
         .items_center()
         .justify_between()
-        .child(text(format!("{language} · {count} lines")).key("text-viewer-count").font(SMALL).color(t.tertiary))
+        .child(text(format!("{language} · {count} lines")).key("text-viewer-count").font(k.ty.text_xsmall).color(k.c.text_faint))
         .child(copy);
     let rows = col()
         .key("text-viewer-rows")
@@ -60,47 +59,31 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .border(1.0, t.border)
-        .fill(t.canvas)
+        .radius(k.radius.lg)
+        .clip_rounded(k.radius.lg)
+        .border(1.0, k.c.border_muted)
+        .fill(k.c.bg_base)
         .child(bar)
-        .child(el().w_full().h(1.0).fill(t.border))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
         .child(list);
     let url = v.url.clone();
     let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };
-    let mut title = row().gap(10.0).items_center().min_w(0.0).shrink().child(icon(&icons::FILE, 16.0).color(t.accent)).child(text(&v.title).font(TITLE).color(t.text).truncate().shrink());
+    let mut actions = row().w_full().gap(6.0).items_center().child(icon(&icons::FILE, 16.0).color(k.c.icon_accent));
     if v.truncated {
-        title = title.child(text("first 256 KB").font(SMALL).color(t.tertiary));
+        actions = actions.child(text("first 256 KB").font(k.ty.text_xsmall).color(k.c.text_faint));
     }
-    let header = row()
-        .w_full()
-        .h(48.0)
-        .px(16.0)
-        .gap(12.0)
-        .items_center()
-        .justify_between()
-        .child(title)
-        .child(
-            row()
-                .gap(6.0)
-                .child(button("text-viewer-open", "Open in browser", &icons::VIDEO, &t).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)))
-                .child(button("text-viewer-dl", "Download", &icons::DOWNLOAD, &t).on_press(move |s: &mut Teams| s.download_shared_file(&file)))
-                .child(close("text-viewer-close", Layer::TextViewer, &t)),
-        );
-    let panel = col()
-        .w(900.0)
-        .max_w(size[0] - 48.0)
-        .h(700.0)
-        .max_h(size[1] - 48.0)
-        .radius(12.0)
-        .fill(t.raised)
-        .border(1.0, t.border_strong)
-        .child(header)
-        .child(el().w_full().h(1.0).fill(t.border))
-        .child(col().w_full().grow(1.0).min_h(0.0).padding(16.0).child(body));
-    crate::menu::modal("text-viewer", panel, false)
+    let actions = actions
+        .child(el().grow(1.0))
+        .child(button("Open in browser", &icons::VIDEO).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("text-viewer-open"))
+        .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("text-viewer-dl"));
+    let (w, h) = (900.0f32.min(size[0] - 48.0), 700.0f32.min(size[1] - 48.0));
+    let content = col().key("text-viewer").w_full().h(h - DIALOG_HEADER).px(16.0).pb(16.0).gap(12.0).child(actions).child(body);
+    Dialog::new("text-viewer", v.title.clone(), Teams::dismiss_top_layer).width(w).child(content).build(&t)
 }
+
+/// What `chrome::Dialog`'s header takes over its body (16 points round
+/// a title row as tall as its Close button).
+pub(super) const DIALOG_HEADER: f32 = 16.0 + 18.0 + 16.0;
 
 /// Line `i` of the open file.
 fn line(s: &Teams, i: usize) -> El {
@@ -112,33 +95,7 @@ fn line(s: &Teams, i: usize) -> El {
     row().h(LINE_H).px(12.0).items_center().child(text(words).key("t").font(LINE).color(t.text).selectable(true).selection_color(t.selection))
 }
 
-/// A viewer's button: its glyph and word on the item ground.
-pub(super) fn button(key: &str, label: &str, glyph: &'static rune::Icon, t: &Look) -> El {
-    row()
-        .key(key)
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .items_center()
-        .radius(7.0)
-        .fill(t.sidebar_item)
-        .hover(t.overlay)
-        // Deeper while pressed (the GPUI app dims it to 0.75).
-        .press(t.overlay_strong)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, 13.0).color(t.secondary))
-        .child(text(label).font(BUTTON).color(t.text))
-}
-
-/// A viewer's close.
-pub(super) fn close(key: &str, layer: Layer, t: &Look) -> El {
-    col()
-        .key(key)
-        .size(26.0, 26.0)
-        .radius(6.0)
-        .center()
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 14.0).color(t.secondary))
-        .on_press(move |s: &mut Teams| s.close_layer(layer))
+/// A viewer's button: a kit button with its glyph and word.
+pub(super) fn button(label: &str, glyph: &'static rune::Icon) -> Button {
+    Button::new(label).icon(glyph).variant(ButtonVariant::Neutral).control_size(ControlSize::Regular)
 }
