@@ -84,6 +84,7 @@ impl Teams {
         }
         self.refresh_presence();
         self.load_emoji();
+        self.load_activity();
         true
     }
 }

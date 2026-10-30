@@ -55,6 +55,9 @@ pub struct Model {
     pub compose: crate::composer::ComposeModel,
     /// The emoji: the catalog, custom emoji, recent reactions.
     pub emoji: crate::reactions::EmojiBook,
+    /// The activity feed, the mentions feed's marks, the threads we
+    /// follow.
+    pub activity: crate::activity::ActivityModel,
     /// Our follow of each channel thread (by its root), from the posts
     /// loaded.
     pub follows: HashMap<String, teams_model::vm::ThreadFollow>,
@@ -109,6 +112,8 @@ pub struct WinUi {
     pub thread_w: f32,
     /// The open channel's Files tab, while it shows.
     pub files: Option<crate::files::FilesPanel>,
+    /// The Activity view's tab, and the sidebar's stack of its cards.
+    pub activity: crate::activity::ActivityUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -234,6 +239,7 @@ impl Teams {
                 tenant: String::new(),
                 compose,
                 emoji,
+                activity: Default::default(),
                 follows: HashMap::new(),
             },
             ui: WinUi {
@@ -252,6 +258,7 @@ impl Teams {
                 gifs: Default::default(),
                 thread_w: crate::threads::resting_width(prefs_thread_w),
                 files: None,
+                activity: Default::default(),
             },
             svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
         };

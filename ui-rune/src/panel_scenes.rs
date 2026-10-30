@@ -1,12 +1,14 @@
-//! Scenes of a channel's thread panel and its Files tab (`--scene`), and
-//! the fixtures their tests share: the fixtures' Incidents channel (its
-//! posts, one post's replies and that thread's own conversation are
-//! fixture files) and an invented drive listing, every person and chat in
-//! them invented.
+//! Scenes of a channel's thread panel, its Files tab and the Activity view
+//! (`--scene`), and the fixtures their tests share: the fixtures'
+//! Incidents channel (its posts, one post's replies and that thread's own
+//! conversation are fixture files), an invented drive listing, and an
+//! invented activity feed and followed-threads stream, every person and
+//! chat in them invented.
 
-use teams_core::api::models::DriveEntry;
+use teams_core::api::models::{DriveEntry, Message};
 
 use crate::files::Folder;
+use crate::media::Pic;
 use crate::state::{Pane, Teams};
 
 /// The fixtures' channel with posts: Engineering's Incidents.
@@ -96,6 +98,100 @@ pub fn files_folder() -> Teams {
     s
 }
 
+/// A feed message about `activity`.
+fn feed_message(id: &str, read: bool, activity: serde_json::Value) -> Message {
+    Message { id: id.to_owned(), properties: Some(serde_json::json!({ "isread": if read { "true" } else { "false" }, "activity": activity })), ..Message::default() }
+}
+
+/// An invented activity feed, oldest last as the service has it: Lena's
+/// mention in the design review, Tomas's reply inside the Incidents
+/// thread, Mira's reaction in her 1:1, a Calendar invite, and an older
+/// reply, read.
+pub fn fixture_feed() -> Vec<Message> {
+    vec![
+        feed_message(
+            "1793185390000",
+            false,
+            serde_json::json!({
+                "activityType": "mentionInChat", "activitySubtype": "person", "activityTimestamp": "2026-10-28T11:03:00.000Z",
+                "sourceThreadId": "19:fx-design-review@thread.v2", "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
+                "sourceUserImDisplayName": "Lena Hoffmann", "messagePreview": "Alex Fixture can you check the spacing tokens?", "sourceThreadTopic": "Design review"
+            }),
+        ),
+        feed_message(
+            "1793180000000",
+            false,
+            serde_json::json!({
+                "activityType": "replyToReply", "activityTimestamp": "2026-10-28T09:33:20.000Z",
+                "sourceThreadId": INCIDENTS, "sourceMessageId": "1761740600000", "sourceReplyChainId": INCIDENT_POST, "sourceUserId": "8:orgid:fx-tomas",
+                "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "Yes, it times out at 30 s. Raising the limit for this one.", "sourceThreadTopic": "Incidents"
+            }),
+        ),
+        feed_message(
+            "1793242100000",
+            false,
+            serde_json::json!({
+                "activityType": "reactionInChat", "activitySubtype": "heart", "activityTimestamp": "2026-10-29T02:48:00.000Z",
+                "sourceThreadId": "19:fx-me_fx-mira@unq.gbl.spaces", "sourceMessageId": "1793240100023", "sourceUserId": "8:orgid:fx-mira",
+                "sourceUserImDisplayName": "Mira Okafor", "messagePreview": "Thanks. Ping me if anything moves."
+            }),
+        ),
+        feed_message(
+            "1793100000000",
+            false,
+            serde_json::json!({
+                "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "activityTimestamp": "2026-10-27T10:00:00.000Z",
+                "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Priya Raman",
+                "messagePreview": "Fixture planning", "sourceAppDisplayName": "Calendar",
+                "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFXplanning%3D&orderBy=1"
+            }),
+        ),
+        feed_message(
+            "1792900000000",
+            true,
+            serde_json::json!({
+                "activityType": "reply", "activityTimestamp": "2026-10-25T08:00:00.000Z",
+                "sourceThreadId": INCIDENTS, "sourceMessageId": "1761747500000", "sourceReplyChainId": "1761747200000", "sourceUserId": "8:orgid:fx-sam",
+                "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
+            }),
+        ),
+    ]
+}
+
+/// An invented followed-threads stream: the Incidents thread, unread.
+pub fn fixture_followed() -> Vec<Message> {
+    vec![feed_message(
+        "1793181000000",
+        false,
+        serde_json::json!({
+            "activityType": "replyToReply", "activityTimestamp": "2026-10-28T09:50:00.000Z",
+            "sourceThreadId": INCIDENTS, "sourceMessageId": "1761741200000", "sourceReplyChainId": INCIDENT_POST,
+            "sourceUserImDisplayName": "Alex Fixture", "messagePreview": "Thanks, I'll rerun the pipeline once it's in.", "sourceThreadTopic": "Incidents"
+        }),
+    )]
+}
+
+/// The fixtures signed in with the invented feed and followed thread
+/// come, on the chat view (the sidebar's stack shows the unread ones).
+pub fn with_activity() -> Teams {
+    let mut s = channel();
+    s.on_activity(Ok((fixture_feed(), Vec::new())));
+    s.on_followed(Ok(fixture_followed()));
+    for id in ["fx-lena", "fx-tomas", "fx-mira", "fx-sam", "fx-priya", "fx-me"] {
+        s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(crate::fixture_art::portrait(id, 64))));
+    }
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
+/// [`with_activity`] on the Activity view.
+pub fn activity() -> Teams {
+    let mut s = with_activity();
+    s.show_view(teams_model::AppView::Activity);
+    s
+}
+
 pub fn scene_thread(s: &mut Teams) {
     *s = thread();
 }
@@ -106,4 +202,21 @@ pub fn scene_files(s: &mut Teams) {
 
 pub fn scene_files_folder(s: &mut Teams) {
     *s = files_folder();
+}
+
+pub fn scene_activity(s: &mut Teams) {
+    *s = activity();
+}
+
+pub fn scene_activity_unread(s: &mut Teams) {
+    *s = activity();
+    s.ui.activity.tab = teams_model::activity::ActivityTab::Unread;
+}
+
+/// The sidebar's stack fanned out under the pointer, the newest card's
+/// dismiss showing.
+pub fn scene_activity_stack(s: &mut Teams) {
+    *s = with_activity();
+    s.ui.activity.stack_open = true;
+    s.ui.activity.hovered_card = s.activity_cards().first().map(|c| c.id.clone());
 }

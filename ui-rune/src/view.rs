@@ -1,6 +1,6 @@
 //! The window: the sidebar beside the main pane (its top bar over the open
-//! chat with its thread beside it, a channel's Files tab, or a note for a
-//! view not drawn yet), in the user's theme, and
+//! chat with its thread beside it, a channel's Files tab, the Activity
+//! view, or a note for a view not drawn yet), in the user's theme, and
 //! an observer's status bar under them; the notice over the main pane's
 //! foot; the search palette and the open layers (menus, dialogs, a
 //! picture's lightbox) over it all.
@@ -25,6 +25,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         // A channel's Files tab takes the transcript's place while it shows.
         AppView::Chat if s.ui.files.is_some() => crate::files::view(s, &t),
         AppView::Chat => crate::threads::chat_area(s, width - shown),
+        AppView::Activity => crate::activity::view(s, &t),
         view => not_yet(view, &t),
     };
     let main = col()

@@ -91,6 +91,9 @@ impl Teams {
             self.return_keyboard();
             return;
         }
+        if self.ui.shell.view == AppView::Activity {
+            self.activity_shown();
+        }
         for pane in Pane::ALL {
             self.composer_mut(pane).edit.focused = false;
             self.m.media.show_animations(crate::media::Region::Transcript(pane), Vec::new());

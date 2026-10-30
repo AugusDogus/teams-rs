@@ -1,0 +1,166 @@
+//! The sidebar's stack of unread activity, above its footer, as the GPUI
+//! app's (`render_activity_stack` in `src/ui/sidebar.rs`): collapsed, the
+//! newest card in front with the next two peeking out above it, inset;
+//! under the pointer the stack fans out into a list of up to five, with
+//! "N more in Activity" over them. A card opens what it is about; its
+//! dismiss, on hover, marks it read (a change on the service, held with a
+//! notice where this copy may not make it). Meetings about to start head
+//! the stack, as the calendar's reminders give them (`seams.rs`).
+
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use teams_model::activity::{ActivityCard, CardKind};
+use teams_model::vm::rel_time;
+
+use super::Asked;
+use crate::avatar;
+use crate::icons;
+use crate::look::Look;
+use crate::media::Pic;
+use crate::state::Teams;
+
+const CARD_H: f32 = 54.0;
+const GAP: f32 = 6.0;
+const PEEK: f32 = 12.0;
+const PEEK_INSET: f32 = 7.0;
+const COLLAPSED_SHOWN: usize = 3;
+const EXPANDED_SHOWN: usize = 5;
+
+const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
+const PREVIEW: TextStyle = TextStyle::new(11.5, 400.0).lh(15.0);
+const AGE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const MORE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+
+impl Teams {
+    /// The stack's cards, newest first: the meetings about to start, then
+    /// the unread activities.
+    pub fn activity_cards(&self) -> Vec<ActivityCard> {
+        let mut cards = self.meeting_cards();
+        cards.extend(self.m.activity.rows.iter().filter(|a| !a.read).map(|a| {
+            let one_on_one = self.m.sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+            a.card(one_on_one, &self.activity_place(a))
+        }));
+        cards
+    }
+
+    /// A card pressed: a meeting's reminder, or an activity opened (and so
+    /// read).
+    pub fn open_activity_card(&mut self, id: &str, tx: &mut Tx) {
+        match id.strip_prefix("meeting:") {
+            Some(event) => self.open_meeting_alert(event),
+            None => self.open_activity(id, tx),
+        }
+    }
+
+    /// A card's dismiss: a meeting's reminder put away, or an activity
+    /// marked read, as the user asked.
+    pub fn dismiss_activity_card(&mut self, id: &str) {
+        match id.strip_prefix("meeting:") {
+            Some(event) => self.dismiss_meeting_alert(event),
+            None => {
+                self.mark_activity_read(id, Asked::ByUser);
+            }
+        }
+        if self.ui.activity.hovered_card.as_deref() == Some(id) {
+            self.ui.activity.hovered_card = None;
+        }
+    }
+
+    /// The faces the stack shows: its first cards' actors.
+    pub(crate) fn stack_faces(&self) -> Vec<Pic> {
+        self.activity_cards().into_iter().filter(|c| c.kind == CardKind::Activity && !c.actor_id.is_empty()).take(EXPANDED_SHOWN).map(|c| Pic::Avatar(c.actor_id)).collect()
+    }
+}
+
+/// The stack, while any card is in it.
+pub fn stack(s: &Teams, t: &Look) -> Option<El> {
+    let cards = s.activity_cards();
+    if cards.is_empty() {
+        return None;
+    }
+    let open = s.ui.activity.stack_open;
+    let shown = cards.len().min(if open { EXPANDED_SHOWN } else { COLLAPSED_SHOWN });
+    let more = cards.len().saturating_sub(shown);
+    let height = if open { shown as f32 * (CARD_H + GAP) - GAP + if more > 0 { 22.0 } else { 0.0 } } else { CARD_H + (shown as f32 - 1.0) * PEEK };
+    let mut stack = el()
+        .key("activity-stack")
+        .w_full()
+        .h(height)
+        .on_hover_change(|s: &mut Teams, inside, _| {
+            s.ui.activity.stack_open = inside;
+            if !inside {
+                s.ui.activity.hovered_card = None;
+            }
+        });
+    // Back to front, so the newest paints on top.
+    for (i, card) in cards.iter().enumerate().take(shown).rev() {
+        let (bottom, inset) = if open { (i as f32 * (CARD_H + GAP), 0.0) } else { (i as f32 * PEEK, i as f32 * PEEK_INSET) };
+        stack = stack.child(card_el(s, card, open, t).pin(Some(inset), None, Some(inset), Some(bottom)));
+    }
+    if open && more > 0 {
+        let line = text(format!("{more} more in Activity")).font(MORE).color(t.tertiary);
+        stack = stack.child(
+            row()
+                .key("activity-stack-more")
+                .h(18.0)
+                .justify_center()
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .child(line)
+                .on_press(|s: &mut Teams| s.show_view(teams_model::AppView::Activity))
+                .pin(Some(0.0), Some(0.0), Some(0.0), None),
+        );
+    }
+    Some(col().w_full().px(10.0).pt(6.0).pb(8.0).child(stack))
+}
+
+/// One card: the actor's face (a meeting's calendar mark), its line and
+/// preview, how long ago; on hover in the open stack, its dismiss.
+fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
+    let hovered = s.ui.activity.hovered_card.as_deref() == Some(card.id.as_str());
+    let meeting = card.kind == CardKind::Meeting;
+    let face = if meeting {
+        col().size(20.0, 20.0).radius(10.0).fill(t.accent.alpha(0.18)).center().child(icon(&icons::CALENDAR, 12.0).color(t.accent))
+    } else {
+        let picture = s.m.media.picture(&Pic::Avatar(card.actor_id.clone()));
+        avatar::person(&card.actor, &card.actor_id, picture.as_ref(), 20.0)
+    };
+    let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(&card.line).font(LINE).color(t.text).truncate());
+    if !card.preview.is_empty() {
+        words = words.child(text(&card.preview).font(PREVIEW).color(t.tertiary).truncate());
+    }
+    let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(AGE).color(t.ghost));
+    let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age);
+    let (opened, hover_id) = (card.id.clone(), card.id.clone());
+    let mut c = col()
+        .key(format!("activity-card-{}", card.id))
+        .h(CARD_H)
+        .radius(10.0)
+        .border(1.0, t.border)
+        .fill(if hovered { t.overlay } else { t.raised })
+        .cursor(Cursor::Pointer)
+        .on_hover_change(move |s: &mut Teams, inside, _| {
+            if inside {
+                s.ui.activity.hovered_card = Some(hover_id.clone());
+            } else if s.ui.activity.hovered_card.as_deref() == Some(hover_id.as_str()) {
+                s.ui.activity.hovered_card = None;
+            }
+        })
+        .on_press_tx(move |s: &mut Teams, tx| s.open_activity_card(&opened, tx))
+        .child(body);
+    if hovered && open {
+        let id = card.id.clone();
+        let dismiss = col()
+            .key(format!("activity-dismiss-{}", card.id))
+            .size(26.0, 26.0)
+            .radius(6.0)
+            .center()
+            .fill(t.raised)
+            .hover(t.sidebar_item)
+            .cursor(Cursor::Pointer)
+            .child(icon(&icons::X, 13.0).color(t.secondary))
+            .on_press(move |s: &mut Teams| s.dismiss_activity_card(&id))
+            .pin(None, Some(13.0), Some(8.0), None);
+        c = c.child(dismiss);
+    }
+    c
+}

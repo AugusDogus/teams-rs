@@ -192,6 +192,9 @@ impl Teams {
         if let Some(f) = self.m.follows.get_mut(root) {
             f.read_until = latest;
         }
+        if let Some(f) = self.m.activity.followed.iter_mut().find(|f| f.root_id == root) {
+            f.unread = false;
+        }
         let root = root.to_owned();
         self.svc.spawn(
             move |client| async move { client.mark_thread_read(&channel, &root, latest).await },

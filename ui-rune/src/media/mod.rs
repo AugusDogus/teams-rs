@@ -177,6 +177,8 @@ pub enum Region {
     EmojiPicker,
     /// The GIF picker's grid.
     GifPicker,
+    /// The Activity view's rows, and the sidebar's stack of its cards.
+    Activity,
 }
 
 /// The pictures, as far as they have come.

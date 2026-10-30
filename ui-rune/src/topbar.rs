@@ -42,7 +42,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(false, tx))
     });
     // 44 points with the hairline under it, as the GPUI app's bordered bar.
-    let bar = row().w_full().h(43.0).px(16.0).gap(8.0).items_center().children(expand).child(heading);
+    let bar = row().w_full().h(43.0).px(16.0).gap(8.0).items_center().children(expand).child(heading).children(crate::activity::tabs(s, t));
     col().key("topbar").w_full().child(bar).child(el().w_full().h(1.0).fill(t.border))
 }
 

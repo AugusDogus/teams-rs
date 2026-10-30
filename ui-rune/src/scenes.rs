@@ -376,10 +376,13 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("add-member", crate::overlay_scenes::add_member),
     ("new-section", crate::overlay_scenes::new_section),
     ("notice", crate::overlay_scenes::notice),
-    // A channel's thread and its Files tab (`panel_scenes`).
+    // A channel's thread, its Files tab, the Activity view (`panel_scenes`).
     ("thread", crate::panel_scenes::scene_thread),
     ("files", crate::panel_scenes::scene_files),
     ("files-folder", crate::panel_scenes::scene_files_folder),
+    ("activity", crate::panel_scenes::scene_activity),
+    ("activity-unread", crate::panel_scenes::scene_activity_unread),
+    ("activity-stack", crate::panel_scenes::scene_activity_stack),
 ];
 
 /// [`pictures`] with its first picture open over the window, its full size

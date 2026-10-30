@@ -168,6 +168,10 @@ impl Teams {
             self.refresh_presence();
             self.subscribe_presence(false);
         }
+        // The activity feed, in case a push for it was missed.
+        if n.is_multiple_of(crate::activity::FEED_TICKS) && n > 0 {
+            self.load_activity();
+        }
         if n.is_multiple_of(HEARTBEAT_TICKS) && n > 0 {
             self.register_presence_endpoint();
             self.report_activity(true);

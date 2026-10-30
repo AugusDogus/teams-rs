@@ -1,0 +1,167 @@
+//! The Activity view and what counts towards the bell, offline over the
+//! synthetic fixtures and an invented feed: its rows newest first, worded
+//! by where each happened; opening one lands on its message (a reply
+//! inside a thread with the thread open); its tabs' counts and the bell's
+//! dot; the sidebar's stack of unread cards; and the read marks, which an
+//! observer (as an offline window judges) never makes, a user's own being
+//! held with a notice.
+
+use rune::Runtime;
+use teams_core::api::Mode;
+use teams_model::AppView;
+use teams_model::activity::ActivityTab;
+use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, activity, element, keys, settle, tap, with_activity};
+use teams_rune::{Pane, Teams};
+
+/// The feed's rows, newest first.
+const MIRA_REACTION: &str = "1793242100000";
+const LENA_MENTION: &str = "1793185390000";
+const TOMAS_REPLY: &str = "1793180000000";
+const INVITE: &str = "1793100000000";
+const SAM_REPLY_READ: &str = "1792900000000";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+fn unread(rt: &Runtime<Teams>, id: &str) -> bool {
+    rt.state.m.activity.rows.iter().any(|a| a.id == id && !a.read)
+}
+
+/// The text drawn inside the element keyed `key`, in order.
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
+    let mut rt = shown(activity());
+    let ids: Vec<&str> = rt.state.m.activity.rows.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, [MIRA_REACTION, LENA_MENTION, TOMAS_REPLY, INVITE, SAM_REPLY_READ]);
+    let drawn: Vec<String> = keys(&rt, "activity-1").into_iter().collect();
+    assert_eq!(drawn, ids.iter().map(|id| format!("activity-{id}")).collect::<Vec<_>>(), "drawn in that order");
+    // A 1:1's reaction names no place; a group's mention its title; a
+    // channel's reply the channel.
+    assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Mira Okafor".to_owned(), "reacted to your message".to_owned()]);
+    assert_eq!(texts_in(&rt, &format!("activity-{LENA_MENTION}"))[1], "mentioned you in Design review");
+    assert_eq!(texts_in(&rt, &format!("activity-{TOMAS_REPLY}"))[1], "replied in Incidents");
+    // The followed thread with an unread reply heads the view.
+    assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
+    rt.update(|s, _| s.ui.activity.tab = ActivityTab::Unread);
+    settle(&mut rt);
+    assert!(rt.find("activity-unread").is_some() && rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
+}
+
+#[test]
+fn the_tabs_and_the_bell_count_what_is_unread() {
+    let rt = shown(activity());
+    let unread_chats = rt.state.unread_chats().len();
+    assert!(unread_chats > 0, "the fixtures have unread chats");
+    assert_eq!(rt.state.activity_unread(), 4);
+    assert_eq!(texts_in(&rt, "activity-tab-feed"), ["Activity · 4"]);
+    assert_eq!(texts_in(&rt, "activity-tab-unread"), [format!("Unread · {unread_chats}")]);
+    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts"]);
+    assert_eq!(rt.state.unread_badge_count(), (unread_chats + 4 + 1) as u64, "chats, activities and the followed thread");
+    assert!(rt.find("activity-dot").is_some(), "the bell carries the dot");
+    assert!(rt.find("activity-mark-read").is_some());
+
+    // Nothing unread: no dot.
+    let mut s = testing::channel();
+    for c in s.m.sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(s.m.sidebar.recent.iter_mut()).chain(s.m.sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut())) {
+        c.unread = false;
+    }
+    let rt = shown(s);
+    assert_eq!(rt.state.unread_badge_count(), 0);
+    assert!(rt.find("activity-dot").is_none());
+}
+
+#[test]
+fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
+    let mut rt = shown(activity());
+    tap(&mut rt, &format!("activity-{TOMAS_REPLY}"));
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Chat);
+    assert_eq!(rt.state.open_id(Pane::Main), Some(INCIDENTS));
+    assert_eq!(rt.state.thread_root(), Some(INCIDENT_POST), "the reply's thread opens beside its post");
+    assert!(rt.state.flash_of(Pane::Main, INCIDENT_POST).is_some(), "the post is jumped to");
+    // An observer (as the offline window judges) makes no read mark: the
+    // row stays unread, as the service still has it.
+    assert!(unread(&rt, TOMAS_REPLY));
+}
+
+#[test]
+fn opening_a_mention_jumps_to_its_message_and_the_live_copy_marks_it_read() {
+    let mut s = activity();
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = shown(s);
+    tap(&mut rt, &format!("activity-{LENA_MENTION}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW));
+    assert!(rt.state.flash_of(Pane::Main, "1793185380031").is_some());
+    assert!(!rt.state.thread_open());
+    assert!(!unread(&rt, LENA_MENTION), "read where the copy may mark it");
+}
+
+#[test]
+fn reading_a_chat_reads_the_activity_in_it_where_the_copy_may() {
+    // An observer: the design review read, its mention stays unread.
+    let mut rt = shown(with_activity());
+    rt.update(|s, tx| s.open_from_sidebar(DESIGN_REVIEW, tx));
+    rt.update(|s, _| s.mark_open_read(Pane::Main));
+    settle(&mut rt);
+    assert!(unread(&rt, LENA_MENTION));
+    // The live copy: read.
+    let mut s = with_activity();
+    s.svc.offline_mode = Mode::Live;
+    let mut rt = shown(s);
+    rt.update(|s, tx| s.open_from_sidebar(DESIGN_REVIEW, tx));
+    rt.update(|s, _| s.mark_open_read(Pane::Main));
+    settle(&mut rt);
+    assert!(!unread(&rt, LENA_MENTION));
+    assert!(unread(&rt, MIRA_REACTION), "another chat's stays");
+}
+
+#[test]
+fn mark_all_as_read_is_a_change_the_offline_window_holds() {
+    let mut rt = shown(activity());
+    tap(&mut rt, "activity-mark-read");
+    settle(&mut rt);
+    assert_eq!(rt.state.activity_unread(), 4, "nothing marked");
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Marking all activity read").as_str()));
+}
+
+#[test]
+fn the_sidebar_stacks_the_unread_cards_and_fans_them_out_under_the_pointer() {
+    let mut rt = shown(with_activity());
+    let cards: Vec<String> = keys(&rt, "activity-card-");
+    assert_eq!(cards.len(), 3, "collapsed, three show: {cards:?}");
+    let (x, y) = rt.find(&format!("activity-card-{MIRA_REACTION}")).expect("the newest card");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert!(rt.state.ui.activity.stack_open);
+    assert_eq!(keys(&rt, "activity-card-").len(), 4, "fanned out, the four unread");
+    // Its dismiss, a read mark the user asked for: held offline.
+    let dismiss = format!("activity-dismiss-{}", rt.state.ui.activity.hovered_card.clone().unwrap_or_default());
+    tap(&mut rt, &dismiss);
+    settle(&mut rt);
+    assert_eq!(rt.state.activity_unread(), 4);
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Marking an activity read").as_str()));
+    // A card opens what it is about.
+    tap(&mut rt, &format!("activity-card-{MIRA_REACTION}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+}
+
+#[test]
+fn the_view_opening_asks_for_the_feed_and_offline_says_it_isnt_cached() {
+    let mut rt = shown(testing::channel());
+    rt.update(|s, _| s.show_view(AppView::Activity));
+    settle(&mut rt);
+    assert!(rt.find("activity").is_some());
+    let line = texts_in(&rt, "activity");
+    assert!(line.iter().any(|l| l.contains("isn't cached")), "{line:?}");
+}

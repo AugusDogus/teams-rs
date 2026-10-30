@@ -1,0 +1,437 @@
+//! The Activity view, as the GPUI app's (`src/ui/app/activity.rs`,
+//! `follow.rs`): the feed of mentions, reactions and replies aimed at us
+//! (`48:notifications`, with the mentions feed's own marks beside it), the
+//! followed threads with unread replies (`48:threads`), the unread chats
+//! the bell's dot counts, and the sidebar's stack of the unread
+//! activities' cards (`stack.rs`). The rows are teams-model's
+//! (`teams_model::activity`); this is when they are asked for, what
+//! opening one does, and the read marks.
+//!
+//! The feed is read at the network's start, on a push to it, every five
+//! minutes, and whenever the view opens. Opening a row goes where it
+//! points: the message in its chat, a post in its channel (a reply's
+//! thread open beside it), a meeting notice to the calendar.
+//!
+//! Every read mark is a change on the service, through the write gate.
+//! One the user asks for (a card's dismiss, Mark all as read) that this
+//! copy may not make is held, the notice saying so; one that goes with
+//! something else (a row opened, a message read where the activity
+//! happened, the feed's horizon as the view opens) isn't asked for at
+//! all, and the row stays unread as the service still has it.
+
+mod stack;
+mod view;
+
+use std::collections::HashMap;
+
+use rune::Tx;
+use teams_core::api::Change;
+use teams_core::api::models::Message;
+use teams_model::activity::{
+    ActivityTab, ActivityVm, FEED_CONV, FollowedThread, MENTIONS_CONV, MentionRow, Opens, THREADS_CONV, build_activity_list, build_mention_rows,
+    followed_threads,
+};
+use teams_model::sidebar::SidebarTree;
+use teams_model::{AppView, ChatVm};
+
+pub use stack::stack;
+pub use view::{tabs, view};
+
+use crate::state::{Pane, Teams};
+use crate::sync::Fetch;
+
+/// The followed threads are asked for again after this long, in seconds.
+const FOLLOWED_EVERY: f64 = 5.0 * 60.0;
+/// How many of a feed's rows are asked for, as the official client asks.
+const FEED_PAGE: u32 = 200;
+/// How often the poll reads the feed, in its 3 s ticks (five minutes), in
+/// case a push for it was missed.
+pub const FEED_TICKS: u64 = 100;
+
+/// What the window knows of the activity feeds.
+#[derive(Default)]
+pub struct ActivityModel {
+    /// The feed's rows, newest first.
+    pub rows: Vec<ActivityVm>,
+    /// The feed's load.
+    pub fetch: Fetch,
+    /// Bumped whenever the rows are listed afresh, so the list knows its
+    /// keys may have changed.
+    pub rev: u64,
+    /// The mentions feed's rows by the message each is about.
+    pub mentions: HashMap<(String, String), MentionRow>,
+    /// The threads we follow.
+    pub followed: Vec<FollowedThread>,
+    /// When the followed threads were last asked for, on the poll clock.
+    pub followed_at: Option<f64>,
+}
+
+/// The Activity view's own state, and the sidebar stack's.
+#[derive(Default)]
+pub struct ActivityUi {
+    pub tab: ActivityTab,
+    /// The stack is fanned out: the pointer is over it.
+    pub stack_open: bool,
+    /// The card under the pointer, whose dismiss shows.
+    pub hovered_card: Option<String>,
+}
+
+/// Whether a read mark was asked for by the user, or goes with something
+/// else they did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// A card's dismiss: held with a notice when this copy may not make it.
+    ByUser,
+    /// A row opened, a message read: not asked for when this copy may not
+    /// make it, quietly.
+    Implied,
+}
+
+impl Teams {
+    /// The view just opened (the GPUI app's `show_activity`): the feed and
+    /// the followed threads are read afresh, the feed's horizon moving to
+    /// its newest row as the official client's does.
+    pub(crate) fn activity_shown(&mut self) {
+        self.touch_activity_horizon();
+        self.load_activity();
+        self.refresh_followed_threads();
+    }
+
+    /// Read the feed and the mentions feed (the page the official client
+    /// asks for at its start). One at a time; asked again meanwhile, it
+    /// goes again once the one on its way lands.
+    pub fn load_activity(&mut self) {
+        if !self.m.activity.fetch.ask() {
+            return;
+        }
+        let sent = self.svc.spawn(
+            |client| async move {
+                let (feed, mentions) = futures::join!(client.get_messages(FEED_CONV, FEED_PAGE), client.get_messages(MENTIONS_CONV, FEED_PAGE));
+                let mentions = mentions.unwrap_or_else(|e| {
+                    log::warn!("mentions feed not read (its rows' marks keep what they had): {e:#}");
+                    Vec::new()
+                });
+                feed.map(|feed| (feed, mentions))
+            },
+            |s: &mut Teams, result, _| s.on_activity(result),
+        );
+        if sent {
+            self.m.activity.fetch = Fetch::Busy;
+        }
+    }
+
+    /// The feed and the mentions feed came (or why not): the feed's rows,
+    /// newest first. An activity in a conversation open here was seen
+    /// where it happened, and is marked read (where this copy may).
+    pub fn on_activity(&mut self, result: anyhow::Result<(Vec<Message>, Vec<Message>)>) -> bool {
+        let again = self.m.activity.fetch.landed();
+        match result {
+            Ok((feed, mentions)) => {
+                if !mentions.is_empty() {
+                    self.m.activity.mentions = build_mention_rows(&mentions);
+                }
+                let notices = |rows: &[ActivityVm]| -> Vec<String> { rows.iter().filter(|a| a.meeting.is_some()).map(|a| a.id.clone()).collect() };
+                let before = notices(&self.m.activity.rows);
+                self.m.activity.rows = build_activity_list(feed);
+                self.m.activity.rev += 1;
+                log::info!("activity: {} rows, {} unread", self.m.activity.rows.len(), self.activity_unread());
+                // A Calendar notice that wasn't there before: the calendar
+                // reads its grid again.
+                if !before.is_empty() && notices(&self.m.activity.rows).iter().any(|id| !before.contains(id)) {
+                    self.calendar_notices_changed();
+                }
+                if self.ui.shell.view == AppView::Activity {
+                    self.touch_activity_horizon();
+                }
+                let seen: Vec<String> =
+                    self.m.activity.rows.iter().filter(|a| !a.read && !self.panes_showing(&a.thread_id).is_empty()).map(|a| a.id.clone()).collect();
+                for id in seen {
+                    self.mark_activity_read(&id, Asked::Implied);
+                }
+                // The stack's faces; the view's come as its rows show.
+                self.show_activity_faces(Vec::new());
+            }
+            Err(e) => log::warn!("activity feed not read (the view keeps what it showed): {e:#}"),
+        }
+        if again {
+            self.load_activity();
+        }
+        true
+    }
+
+    /// The feed's consumption horizon at its newest row, as the official
+    /// client sets it when Activity opens: a change that goes with opening
+    /// the view, so not asked for where this copy may not make it.
+    fn touch_activity_horizon(&mut self) {
+        let Some(newest) = teams_model::activity::newest(&self.m.activity.rows) else { return };
+        if !self.svc.permits(Change::Other) {
+            log::debug!("activity horizon: not moved (this copy doesn't change the service)");
+            return;
+        }
+        let (id, reference) = (newest.id.clone(), newest.horizon_ref.clone());
+        self.svc.spawn(
+            move |client| async move { client.set_activity_horizon(&id, &reference).await },
+            |_: &mut Teams, result, _| {
+                if let Err(e) = result {
+                    log::debug!("activity horizon: {e:#}");
+                }
+                false
+            },
+        );
+    }
+
+    /// The feed's unread rows.
+    pub fn activity_unread(&self) -> usize {
+        teams_model::activity::unread_count(&self.m.activity.rows)
+    }
+
+    /// Mark row `id` read, here and on the service (the official client
+    /// does when a row is opened; a card's dismiss does the same), and the
+    /// mentions feed's row about the same message with it. Whether it was
+    /// marked: not where this copy may not make the change, which is held
+    /// with a notice when `asked` by the user.
+    pub fn mark_activity_read(&mut self, id: &str, asked: Asked) -> bool {
+        let Some(a) = self.m.activity.rows.iter().find(|a| a.id == id) else { return false };
+        if a.read {
+            return false;
+        }
+        let mention = matches!(a.kind, teams_model::activity::ActivityKind::Mention { .. }).then(|| (a.thread_id.clone(), a.message_id.clone()));
+        if !self.may_mark(FEED_CONV, "Marking an activity read", asked) {
+            return false;
+        }
+        if let Some(a) = self.m.activity.rows.iter_mut().find(|a| a.id == id) {
+            a.read = true;
+        }
+        let row = id.to_owned();
+        self.svc.spawn(
+            move |client| async move { client.mark_activity_read(&row).await.map_err(|e| (row, e)) },
+            |_: &mut Teams, result, _| {
+                if let Err((id, e)) = result {
+                    log::warn!("marking activity {id} read: {e:#}");
+                }
+                false
+            },
+        );
+        if let Some((thread, Some(message))) = mention {
+            self.mark_mention_row_read(&thread, &message);
+        }
+        true
+    }
+
+    /// Whether a mark on feed `feed` may go. One the user asked for goes
+    /// through the notice's gate: held with a notice where this copy may
+    /// not make it (offline, or an observer). One implied goes where the
+    /// client would take it (offline, as `Services::offline_mode` judges),
+    /// else isn't asked for, quietly.
+    fn may_mark(&mut self, feed: &str, what: &'static str, asked: Asked) -> bool {
+        match asked {
+            Asked::ByUser => match self.held(Change::Message(feed)) {
+                None => true,
+                Some(why) => {
+                    self.hold(what, why);
+                    false
+                }
+            },
+            Asked::Implied => {
+                let may = self.svc.permits(Change::Message(feed));
+                if !may {
+                    log::debug!("{what}: not asked for (this copy doesn't change the service)");
+                }
+                may
+            }
+        }
+    }
+
+    /// The mentions feed's row about `message` in `thread` read, here and
+    /// on the service.
+    fn mark_mention_row_read(&mut self, thread: &str, message: &str) {
+        let Some(row) = self.m.activity.mentions.get_mut(&(thread.to_owned(), message.to_owned())) else { return };
+        if row.read {
+            return;
+        }
+        row.read = true;
+        let id = row.id.clone();
+        self.svc.spawn(
+            move |client| async move { client.mark_feed_read(MENTIONS_CONV, &id).await.map_err(|e| (id, e)) },
+            |_: &mut Teams, result, _| {
+                if let Err((id, e)) = result {
+                    log::warn!("marking mention row {id} read: {e:#}");
+                }
+                false
+            },
+        );
+    }
+
+    /// The activities about messages up to `newest` that reading `conv` (a
+    /// chat, a channel's posts, or a channel thread) has shown, marked read
+    /// (the GPUI app's `activity_read_in`).
+    pub(crate) fn activity_read_in(&mut self, conv: &str, newest: i64) {
+        let seen: Vec<String> = self.m.activity.rows.iter().filter(|a| !a.read && a.seen_reading(conv, newest)).map(|a| a.id.clone()).collect();
+        for id in seen {
+            self.mark_activity_read(&id, Asked::Implied);
+        }
+    }
+
+    /// The top bar's "Mark all as read", as the official client's: every
+    /// row's mark and the mentions feed's, then the feed's bookmark and
+    /// horizon. A change the user asked for: held with a notice where this
+    /// copy may not make it, nothing marked here either.
+    pub fn mark_all_activity_read(&mut self) {
+        let unread: Vec<String> = self.m.activity.rows.iter().filter(|a| !a.read).map(|a| a.id.clone()).collect();
+        let unread_mentions: Vec<String> = self.m.activity.mentions.values().filter(|r| !r.read).map(|r| r.id.clone()).collect();
+        let newest = teams_model::activity::newest(&self.m.activity.rows).map(|a| (a.id.clone(), a.horizon_ref.clone()));
+        let went = self.write(
+            "Marking all activity read",
+            Change::Other,
+            move |client| async move {
+                for id in unread {
+                    if let Err(e) = client.mark_activity_read(&id).await {
+                        log::warn!("marking activity {id} read: {e:#}");
+                    }
+                }
+                for id in unread_mentions {
+                    if let Err(e) = client.mark_feed_read(MENTIONS_CONV, &id).await {
+                        log::warn!("marking mention row {id} read: {e:#}");
+                    }
+                }
+                if let Err(e) = client.mark_unread(FEED_CONV).await {
+                    log::debug!("activity bookmark: {e:#}");
+                }
+                match newest {
+                    Some((id, reference)) => client.set_activity_horizon(&id, &reference).await,
+                    None => Ok(()),
+                }
+            },
+            |_: &mut Teams, _, _| true,
+        );
+        if went {
+            for a in self.m.activity.rows.iter_mut() {
+                a.read = true;
+            }
+            for r in self.m.activity.mentions.values_mut() {
+                r.read = true;
+            }
+        }
+    }
+
+    /// A feed row (or a stack card) opened: it is read, and the view goes
+    /// where it points (the GPUI app's `open_activity`).
+    pub fn open_activity(&mut self, id: &str, tx: &mut Tx) {
+        let Some(a) = self.m.activity.rows.iter().find(|a| a.id == id).cloned() else { return };
+        self.mark_activity_read(id, Asked::Implied);
+        match a.opens() {
+            Opens::Meeting(meeting) => self.open_meeting_notice(meeting),
+            Opens::Nowhere => {}
+            Opens::Message { conv, jump, thread } => {
+                let title = self.activity_place(&a);
+                self.show_chat_titled(&conv, Some(title), tx);
+                if let Some(id) = jump {
+                    self.jump_to_message(Pane::Main, &id);
+                    self.advance_jumps(tx);
+                }
+                // A reply inside a channel post's thread: that thread too.
+                if let Some(root) = thread {
+                    self.open_thread(&root);
+                }
+            }
+        }
+    }
+
+    /// Where an activity happened, as its row words it.
+    pub fn activity_place(&self, a: &ActivityVm) -> String {
+        a.place(self.m.sidebar.title_of(&a.thread_id))
+    }
+
+    /// How row `a` reads after its actor's name, and its reaction's key.
+    pub fn activity_verb(&self, a: &ActivityVm) -> (String, Option<String>) {
+        let one_on_one = self.m.sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+        a.verb(one_on_one, &self.activity_place(a))
+    }
+
+    /// Read the followed threads, no more than every five minutes: one
+    /// request, as the official client makes when the view opens.
+    pub fn refresh_followed_threads(&mut self) {
+        let now = self.ui.clock.now();
+        if self.m.activity.followed_at.is_some_and(|at| now - at < FOLLOWED_EVERY) {
+            return;
+        }
+        let sent = self.svc.spawn(|client| async move { client.get_messages(THREADS_CONV, FEED_PAGE).await }, |s: &mut Teams, result, _| s.on_followed(result));
+        if sent {
+            self.m.activity.followed_at = Some(now);
+        }
+    }
+
+    /// The followed threads' stream came (or why not).
+    pub fn on_followed(&mut self, result: anyhow::Result<Vec<Message>>) -> bool {
+        match result {
+            Ok(msgs) => {
+                let followed = followed_threads(msgs, &|id| self.m.sidebar.title_of(id).map(str::to_owned));
+                self.m.activity.followed = followed;
+                true
+            }
+            Err(e) => {
+                log::warn!("followed threads not read (the list keeps what it showed): {e:#}");
+                false
+            }
+        }
+    }
+
+    /// A followed thread opened from the list: its row is read (where this
+    /// copy may), and the channel opens on its post with the thread beside
+    /// it.
+    pub fn open_followed(&mut self, feed_id: &str, tx: &mut Tx) {
+        let Some(f) = self.m.activity.followed.iter().find(|f| f.feed_id == feed_id).cloned() else { return };
+        if f.unread && self.may_mark(THREADS_CONV, "Marking a followed thread read", Asked::Implied) {
+            if let Some(row) = self.m.activity.followed.iter_mut().find(|r| r.feed_id == feed_id) {
+                row.unread = false;
+            }
+            let id = feed_id.to_owned();
+            self.svc.spawn(
+                move |client| async move { client.set_message_property(THREADS_CONV, &id, "isread", serde_json::Value::from("true")).await },
+                |_: &mut Teams, result, _| {
+                    if let Err(e) = result {
+                        log::debug!("followed thread read mark: {e:#}");
+                    }
+                    false
+                },
+            );
+        }
+        self.show_chat_titled(&f.channel_id, Some(f.channel_name.clone()), tx);
+        self.jump_to_message(Pane::Main, &f.root_id);
+        self.advance_jumps(tx);
+        self.open_thread(&f.root_id);
+    }
+
+    /// The unread chats the bell's dot counts, newest first: what the
+    /// Unread tab lists (teams-model's `SidebarTree::unread_chats`, a mute
+    /// set here leaving one out as the sidebar draws it muted).
+    pub fn unread_chats(&self) -> Vec<&ChatVm> {
+        let sidebar = &self.m.sidebar;
+        let prefs = &self.m.prefs;
+        let now = chrono::Utc::now().timestamp();
+        let muted = |id: &str| {
+            !prefs.mutes.is_empty()
+                && (prefs.muted_at(id, now) || sidebar.team_of(id).is_some_and(|team| prefs.muted_at(&crate::prefs::Prefs::team_key(team), now)))
+        };
+        let tree = SidebarTree {
+            folders: &sidebar.folders,
+            recent: &sidebar.recent,
+            teams: &sidebar.teams,
+            expanded: &sidebar.expanded,
+            recent_shown: self.ui.recent_shown,
+            filter: "",
+        };
+        tree.unread_chats(&muted)
+    }
+
+    /// What the bell's dot and the launcher's badge count: the unread
+    /// chats, activities and followed threads.
+    pub fn unread_badge_count(&self) -> u64 {
+        teams_model::activity::badge_count(self.unread_chats().len(), &self.m.activity.rows, &self.m.activity.followed)
+    }
+
+    /// The unread followed threads, as the Activity view lists them.
+    pub fn unread_followed(&self) -> Vec<&FollowedThread> {
+        self.m.activity.followed.iter().filter(|f| f.unread).collect()
+    }
+}

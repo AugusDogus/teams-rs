@@ -293,6 +293,10 @@ impl Teams {
         }
         let marked = self.m.sync.read_marked.entry(conv_id.clone()).or_default();
         *marked = (*marked).max(id);
+        // What is read here is read in the activity feed too: a mention, a
+        // reply or a reaction on a message up to this one, in this chat (or
+        // in this thread, for a reply in a channel).
+        self.activity_read_in(&conv_id, id);
         // Read here: its badge clears now, whether the mark goes or not.
         // The live app's own mark comes back as a read push that clears it;
         // a refused one never does, and a delta that landed before this

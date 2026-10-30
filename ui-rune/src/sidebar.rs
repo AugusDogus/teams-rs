@@ -1,9 +1,11 @@
 //! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`): the header
 //! (the fold button and "Teams"), the filter field with New chat beside
-//! it, the Calendar row with the Activity bell, Recordings, the list of
-//! chats and teams ([`crate::sidebar_rows`]), and the footer (Settings and
-//! my avatar, which opens my presence's menu). New chat opens the palette
-//! on people; Settings is M11's.
+//! it, the Calendar row with the Activity bell (its dot when anything is
+//! unread), Recordings, the list of chats and teams
+//! ([`crate::sidebar_rows`]), the stack of unread activity
+//! (`crate::activity::stack`), and the footer (Settings and my avatar,
+//! which opens my presence's menu). New chat opens the palette on people;
+//! Settings is M11's.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, text, text_input};
 use teams_model::AppView;
@@ -56,6 +58,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(nav_row(s, t))
         .child(recordings_row(s, t))
         .child(body)
+        .children(crate::activity::stack(s, t))
         .child(footer(s, t));
     // The hairline along its right edge is inside its width, as the GPUI
     // app's border is.
@@ -120,8 +123,13 @@ fn nav_row(s: &Teams, t: &Look) -> El {
     let view = s.ui.shell.view;
     let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, t)
         .on_press(|s: &mut Teams| s.view_button(AppView::Calendar));
-    let bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
+    let mut bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
         .on_press(|s: &mut Teams| s.view_button(AppView::Activity));
+    // The dot the launcher's icon carries, on the bell: something a tab
+    // lists, or a meeting card in the stack.
+    if s.unread_badge_count() > 0 || !s.meeting_cards().is_empty() {
+        bell = bell.child(col().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(1.0, t.sidebar).pin(None, Some(3.0), Some(3.0), None));
+    }
     row().w_full().px(10.0).pb(4.0).gap(4.0).items_center().child(calendar).child(bell)
 }
 

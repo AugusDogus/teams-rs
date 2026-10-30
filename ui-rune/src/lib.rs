@@ -13,6 +13,7 @@
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
 //! (`--list-scenes` names them).
 
+pub mod activity;
 mod avatar;
 pub mod composer;
 mod escape;
@@ -60,6 +61,7 @@ use std::sync::Arc;
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
+pub use activity::{ActivityModel, ActivityUi, Asked};
 pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, Sending, Staged, Toast};
 pub use escape::Escape;
 pub use files::{FilesPanel, Folder, Listing};

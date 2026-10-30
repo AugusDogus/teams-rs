@@ -8,13 +8,10 @@
 use teams_core::api::models::Message;
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_core::util::Preview;
+use teams_model::activity::FEED_CONV;
 use teams_model::vm::build_message_list;
 
 use crate::state::{History, Pane, Teams};
-
-/// The activity feed's conversation: a push there is a new activity, which
-/// this build doesn't show yet.
-const FEED_CONV: &str = "48:notifications";
 
 /// What a burst asked for.
 #[derive(Default)]
@@ -33,6 +30,8 @@ struct Burst {
     typing: bool,
     /// Someone's presence changed.
     presence: bool,
+    /// The activity feed changed.
+    activity: bool,
 }
 
 impl Teams {
@@ -55,12 +54,19 @@ impl Teams {
         for pane in Pane::ALL.into_iter().filter(|p| burst.reload[p.ix()]) {
             self.load_messages(pane, true);
         }
+        if burst.activity {
+            self.load_activity();
+        }
         burst.rows || burst.typing || burst.presence || burst.reload.iter().any(|r| *r)
     }
 
     fn on_push(&mut self, ev: TrouterEvent, burst: &mut Burst) {
         let conv = ev.conversation_id;
+        // The activity feed is a conversation of its own: a push on it is a
+        // new activity (or one read elsewhere), which the sidebar's stack
+        // and the bell show once the feed is fetched again.
         if conv == FEED_CONV {
+            burst.activity = true;
             return;
         }
         // A conversation the sidebar doesn't have (a group just made): the
