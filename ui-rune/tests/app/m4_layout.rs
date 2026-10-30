@@ -14,9 +14,12 @@ fn row_elements(rt: &Runtime<Teams>, id: &str) -> Vec<ElementInfo> {
     rt.elements().into_iter().filter(|e| e.path == row || e.path.starts_with(&format!("{row}/"))).collect()
 }
 
-/// Message `id`'s bubble (the only element of its row with 12 pt corners).
+/// Message `id`'s bubble: the largest of its row's elements with the
+/// Kit's large corners (what it holds with them, a reply card or a link
+/// card, is inside it).
 fn bubble(rt: &Runtime<Teams>, id: &str) -> Option<[f32; 4]> {
-    row_elements(rt, id).into_iter().find(|e| e.radius == 12.0).map(|e| e.rect)
+    let lg = teams_rune::look::Look::current().kit.radius.lg;
+    row_elements(rt, id).into_iter().filter(|e| e.radius == lg).max_by(|a, b| (a.rect[2] * a.rect[3]).total_cmp(&(b.rect[2] * b.rect[3]))).map(|e| e.rect)
 }
 
 fn reveal(rt: &mut Runtime<Teams>, id: &str) {

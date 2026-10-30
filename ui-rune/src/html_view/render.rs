@@ -18,8 +18,8 @@ use crate::state::{Pane, Teams};
 
 /// A message's text, its lines spaced as gpui's (1.618 times its size).
 pub const TEXT: TextStyle = crate::look::BODY.lh(22.6);
-/// A code block's text.
-const CODE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.5).mono();
+/// A code block's text: the Kit's `mono`.
+const CODE: TextStyle = crate::look::MONO;
 /// A code block's header, and a table's text.
 const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 /// The renderer's bold (`FontWeight::BOLD`).

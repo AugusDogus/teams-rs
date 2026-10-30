@@ -281,7 +281,8 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look) -> El {
     let media = &s.m.read().media;
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
-    let mut b = col().radius(12.0).max_w(BUBBLE_W);
+    // Unkeyed, so its texts' key paths stay the row's (`m-<id>/b0.0`).
+    let mut b = col().radius(t.kit.radius.lg).max_w(BUBBLE_W);
     if wide {
         b = b.w_full();
     }

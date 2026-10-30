@@ -431,8 +431,9 @@ const UI: TextStyle = inter(13.0, 440.0, 20.0, -0.04);
 const UI_MEDIUM: TextStyle = inter(13.0, 530.0, 20.0, -0.04);
 /// `small`: captions, 11 on a 12 line.
 const SMALL_TYPE: TextStyle = inter(11.0, 440.0, 12.0, 0.05);
-/// `body`: 14 on a 21 line.
+/// `body`: 14 on a 21 line, and its medium weight.
 const BODY_TYPE: TextStyle = inter(14.0, 400.0, 21.0, 0.0);
+const BODY_MEDIUM_TYPE: TextStyle = inter(14.0, 500.0, 21.0, 0.0);
 /// `text_small`: 13 on 19.5.
 const TEXT_SMALL: TextStyle = inter(13.0, 400.0, 19.5, 0.0);
 /// `text_xsmall` and its medium weight: 12 on 18.
@@ -460,6 +461,17 @@ pub const LABEL_STRONG: TextStyle = UI_MEDIUM;
 pub const TITLE: TextStyle = UI_MEDIUM;
 /// The top bar's counts and states beside the title.
 pub const SMALL: TextStyle = TEXT_XSMALL;
+/// A caption: a divider's words, a receipt, a link's site, a file's kind.
+pub const CAPTION: TextStyle = SMALL_TYPE;
+/// The transcript's smaller lines (a quote, a pill, a call's or a
+/// member's line, a forward's), and their medium weight (a quote's
+/// author).
+pub const XSMALL: TextStyle = TEXT_XSMALL;
+pub const XSMALL_MEDIUM: TextStyle = TEXT_XSMALL_MEDIUM;
+/// A channel post's subject.
+pub const SUBJECT: TextStyle = BODY_MEDIUM_TYPE;
+/// Code, in the code font.
+pub const MONO: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(18.0);
 
 #[cfg(test)]
 mod tests {
@@ -483,6 +495,11 @@ mod tests {
             (META, ty.small.features(TNUM)),
             (BODY, ty.body),
             (NOTE, ty.text_small),
+            (CAPTION, ty.small),
+            (XSMALL, ty.text_xsmall),
+            (XSMALL_MEDIUM, ty.text_xsmall_medium),
+            (SUBJECT, ty.body_medium),
+            (MONO, ty.mono),
         ] {
             assert_eq!(ours, theirs);
         }

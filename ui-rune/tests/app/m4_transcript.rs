@@ -459,9 +459,23 @@ fn same(drawn: Color, token: Rgba) -> bool {
     srgb(drawn).iter().zip([token.r, token.g, token.b, token.a]).all(|(a, b)| (a - b).abs() < 1e-4)
 }
 
-/// The fills of what message `id`'s row draws with corners of `radius`.
+/// Message `id`'s bubble: the largest of its row's elements with the
+/// Kit's large corners (`radius.lg`), which hold the rest.
+fn bubble(rt: &Runtime<Teams>, id: &str) -> ElementInfo {
+    let lg = teams_rune::look::Look::current().kit.radius.lg;
+    row_elements(rt, id).into_iter().filter(|e| e.radius == lg).max_by(|a, b| (a.rect[2] * a.rect[3]).total_cmp(&(b.rect[2] * b.rect[3]))).unwrap_or_else(|| panic!("no bubble in {id}'s row"))
+}
+
+/// The fills of what message `id`'s row draws with corners of `radius`,
+/// its bubble apart.
 fn fills(rt: &Runtime<Teams>, id: &str, radius: f32) -> Vec<Color> {
-    row_elements(rt, id).into_iter().filter(|e| e.radius == radius).map(|e| e.fill).collect()
+    let bubble = bubble(rt, id).path;
+    row_elements(rt, id).into_iter().filter(|e| e.radius == radius && e.path != bubble).map(|e| e.fill).collect()
+}
+
+/// Message `id`'s bubble's fill.
+fn bubble_fill(rt: &Runtime<Teams>, id: &str) -> Color {
+    bubble(rt, id).fill
 }
 
 fn text_color(rt: &Runtime<Teams>, id: &str, key: &str) -> Color {
@@ -483,13 +497,13 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         let case = format!("{prefs_json} dark={system_dark}");
         // Someone else's bubble and its text, a code block in it.
         reveal(&mut rt, SAM_CODE);
-        assert!(matches!(fills(&rt, SAM_CODE, 12.0).as_slice(), [f] if same(*f, theme.raised)), "{case}: their bubble");
+        assert!(same(bubble_fill(&rt, SAM_CODE), theme.raised), "{case}: their bubble");
         assert!(same(text_color(&rt, SAM_CODE, "b0.0"), theme.text), "{case}: their text");
         assert!(matches!(fills(&rt, SAM_CODE, 8.0).as_slice(), [f] if same(*f, theme.code_bg)), "{case}: the code's ground");
         assert!(same(text_color(&rt, SAM_CODE, "b1.0"), theme.code_text), "{case}: the code");
         // Ours, its text, and the reply it quotes.
         reveal(&mut rt, MINE_REPLY);
-        assert!(matches!(fills(&rt, MINE_REPLY, 12.0).as_slice(), [f] if same(*f, theme.message)), "{case}: our bubble");
+        assert!(same(bubble_fill(&rt, MINE_REPLY), theme.message), "{case}: our bubble");
         assert!(same(text_color(&rt, MINE_REPLY, "b0.0"), theme.message_text), "{case}: our text");
         assert!(matches!(fills(&rt, MINE_REPLY, 8.0).as_slice(), [f] if same(*f, theme.inset)), "{case}: the reply card");
         assert!(same(text_color(&rt, MINE_REPLY, "q"), theme.text_secondary), "{case}: the quoted text");

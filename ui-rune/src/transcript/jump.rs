@@ -160,13 +160,14 @@ pub fn row_path(pane: Pane, id: &str) -> String {
     format!("{}/messages/m-{id}", pane.transcript_key())
 }
 
-/// A jumped-to bubble's flash over it (the GPUI app's `flash_overlay`):
+/// A jumped-to bubble's flash over it (the GPUI app's `flash_overlay`), its
+/// corners the bubble's:
 /// the accent wash at 35% while `lit`, fading to nothing over [`FLASH`]
 /// once not. It takes no input.
 pub fn flash_overlay(lit: bool, t: &Look) -> El {
     el().key("flash")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(12.0)
+        .radius(t.kit.radius.lg)
         .fill(t.accent.alpha(FLASH_ALPHA))
         .opacity(if lit { 1.0 } else { 0.0 })
         .opacity_motion(Curve::tween(FLASH as f32, Easing::LINEAR))

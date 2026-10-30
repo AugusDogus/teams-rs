@@ -22,7 +22,7 @@ use crate::state::{Pane, Teams};
 /// How often a refresh with nothing new asks for the receipts again
 /// (seconds).
 const EVERY: f64 = 60.0;
-const LABEL: TextStyle = TextStyle::new(10.0, 400.0).lh(13.0);
+const LABEL: TextStyle = crate::look::CAPTION;
 /// How long the pointer rests on a Seen before its list opens, and how
 /// long the list outlasts it (the GPUI app's `seen_hover`).
 const OPEN_AFTER: Duration = Duration::from_millis(350);

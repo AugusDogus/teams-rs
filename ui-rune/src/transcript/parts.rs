@@ -16,16 +16,20 @@ use super::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
+// The Kit's type (OpenCode's, under `look`'s names), kit-plan §4.2: a
+// sender in `ui_medium`, times in `small`, quotes, pills and the call and
+// member lines in `text_xsmall`, a subject in `body_medium`.
 pub const NAME: TextStyle = crate::look::SENDER.lh(17.0);
-pub const TIME: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const FORWARD: TextStyle = TextStyle::new(11.5, 400.0).lh(15.0);
-const SUBJECT: TextStyle = TextStyle::new(15.5, 600.0).lh(21.0);
-const QUOTE_NAME: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
-const QUOTE_TEXT: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
-const EVENT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const PILL: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
-const DIVIDER: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const FILE_NAME: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
+pub const TIME: TextStyle = crate::look::META;
+const FORWARD: TextStyle = crate::look::XSMALL;
+const SUBJECT: TextStyle = crate::look::SUBJECT;
+const QUOTE_NAME: TextStyle = crate::look::XSMALL_MEDIUM;
+const QUOTE_TEXT: TextStyle = crate::look::XSMALL;
+const EVENT: TextStyle = crate::look::XSMALL;
+const EVENT_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
+const PILL: TextStyle = crate::look::XSMALL;
+const DIVIDER: TextStyle = crate::look::CAPTION;
+const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 
 /// The quoted message a reply answers: its author and a preview of up to
 /// 200 characters, on the inset ground with the accent down its left. The
@@ -222,7 +226,7 @@ pub fn call_line(m: &MessageVm, call: &CallEvent, look: &Look) -> El {
     let mut line = event_line(&icons::VIDEO, &m.time, look);
     if call.ended {
         line = line.child(text("Meeting ended:").font(EVENT).color(look.tertiary));
-        line = line.child(text(call.duration_secs.map(short_duration).unwrap_or_default()).font(TextStyle { weight: 600.0, ..EVENT }).color(look.tertiary));
+        line = line.child(text(call.duration_secs.map(short_duration).unwrap_or_default()).font(EVENT_STRONG).color(look.tertiary));
     } else {
         line = line.child(text("Meeting started").font(EVENT).color(look.tertiary));
     }

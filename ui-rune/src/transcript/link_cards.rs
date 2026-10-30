@@ -17,9 +17,9 @@ use crate::media::{Media, Pic};
 use crate::gate::MessageWrite;
 use crate::state::{History, Pane, Teams};
 
-const TITLE: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
-const DESCRIPTION: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const SITE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const TITLE: TextStyle = crate::look::LABEL_STRONG;
+const DESCRIPTION: TextStyle = crate::look::XSMALL;
+const SITE: TextStyle = crate::look::CAPTION;
 
 /// Message `m`'s link previews, each a card.
 pub fn cards(pane: Pane, m: &MessageVm, media: &Media, t: &Look) -> Vec<El> {
