@@ -7,3 +7,5 @@ vendor/zed/
 *.har
 vendor/gpui-component/
 .remote-build.env
+# The rune app's stills (scripts/rune-snap-all.sh).
+/ui-rune/snaps/

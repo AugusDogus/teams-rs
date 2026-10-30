@@ -55,7 +55,7 @@ for a in "${ARGS[@]}"; do [ "$a" = --release ] && PROFILE=release; done
 echo "== sync -> $HOST:$DIR"
 ssh "$HOST" "mkdir -p '$DIR'"
 rsync -az --delete --info=stats0 \
-  --exclude /target --exclude /ui-rune/target --exclude 'vendor/*/target' --exclude 'vendor/*/.git' \
+  --exclude /target --exclude /ui-rune/target --exclude /ui-rune/snaps --exclude 'vendor/*/target' --exclude 'vendor/*/.git' \
   --exclude '*.har' --exclude '*.session' --exclude /.env --exclude /secrets \
   --exclude 'session.json' --exclude '*.pcap' --exclude /.remote-build.env \
   "$ROOT/" "$HOST:$DIR/"
