@@ -14,6 +14,8 @@ use crate::{grain, sidebar, status, topbar, transcript};
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let t = Look::install(&s.m.prefs, cx.system_dark());
+    // Animations stand still while motion is reduced.
+    s.m.media.note_reduced_motion(cx.is_reduced_motion());
     let shell = &s.ui.shell;
     // The window's size, for how many tiles of grain each surface takes.
     let [width, height] = cx.layout_size("root").unwrap_or([1100.0, 760.0]);
@@ -31,7 +33,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(grain::layer(width - shown, height))
         .child(topbar::view(s, &t))
         .child(body)
-        .children(crate::notice::view(s));
+        // Under the lightbox the notice is the lightbox's, over its
+        // backdrop.
+        .children(s.ui.layers.lightbox.is_none().then(|| crate::notice::view(s)).flatten());
     // The sidebar keeps its width inside a column whose width slides, so
     // its rows don't re-wrap as it folds; the column paints its surface.
     let slot = col()

@@ -212,6 +212,12 @@ fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
     tap(&mut rt, "lightbox-img");
     settle(&mut rt);
     assert!(rt.state.ui.layers.lightbox.is_some(), "a press on the picture keeps it open");
+    // It zooms in (twice the fit, past the window), as the GPUI app's click
+    // does; a second press fits it again, uncovering the backdrop.
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.view.zoom), Some(2.0));
+    tap(&mut rt, "lightbox-img");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.lightbox.as_ref().map(|l| l.view.zoom), Some(1.0));
     rt.pointer_move(8.0, 8.0);
     rt.pointer_down(8.0, 8.0);
     rt.pointer_up(8.0, 8.0);

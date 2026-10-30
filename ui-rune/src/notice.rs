@@ -85,13 +85,19 @@ impl Teams {
 
     /// Show `text` for [`SHOWN_FOR`] seconds. The same text while it
     /// shows keeps the one notice, its time unchanged.
-    pub fn notify(&mut self, text: String) {
+    pub fn notify(&mut self, text: impl Into<String>) {
+        let text = text.into();
         if self.ui.menus.notice.as_ref().is_some_and(|n| n.text == text) {
             return;
         }
         let until = self.ui.clock.now() + SHOWN_FOR;
         self.ui.menus.notice = Some(Notice { text, until });
         self.ui.timers.arm(until, Timer::NoticeOver);
+    }
+
+    /// What the notice says, if one shows.
+    pub fn notice_text(&self) -> Option<&str> {
+        self.ui.menus.notice.as_ref().map(|n| n.text.as_str())
     }
 
     /// `what` was held for `why`: the notice says so.
@@ -146,7 +152,8 @@ impl Teams {
     }
 }
 
-/// The notice over the main pane's foot, centred, while one shows.
+/// The notice over the main pane's foot (or the lightbox's, which draws
+/// it while open), centred, while one shows.
 pub fn view(s: &Teams) -> Option<El> {
     let notice = s.ui.menus.notice.as_ref()?;
     let t = Look::current();

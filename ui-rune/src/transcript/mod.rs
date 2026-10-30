@@ -11,6 +11,7 @@ mod body;
 mod copy;
 mod icons;
 mod jump;
+mod link_cards;
 mod links;
 mod parts;
 mod receipts;
@@ -26,6 +27,7 @@ use teams_model::theme::Rgba;
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
+pub use parts::reaction_face;
 pub use receipts::{Reads, Receipt, receipt};
 pub use typing::Typing;
 
@@ -149,7 +151,8 @@ pub fn view(s: &Teams, pane: Pane) -> El {
             if s.ui.transcript.far[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, composer_h, &t));
             }
-            area
+            // Out of the list's clip: who reacted, over their chip.
+            area.children(crate::reactions::chips::people_list(s, pane, &t))
         }
     };
     let typing = s.m.typing.line(&conv.id, s.ui.clock.now());

@@ -1,0 +1,161 @@
+//! The reactions under a message, as the GPUI app draws them
+//! (`render_reactions`): a chip per reaction, its art (15 pt) and how many
+//! when more than one, ours edged in the accent; a press reacts or takes
+//! ours back. Resting on a chip that others reacted with lists who did
+//! (`render_reaction_people`): after a short wait, on the glass over the
+//! chip, kept inside the window, open while the pointer is on the chip or
+//! the list.
+
+use std::time::Duration;
+
+use rune::{Align, Color, Cursor, El, Side, SurfaceFit, TextStyle, col, el, row, text};
+use teams_model::MessageVm;
+
+use super::{EmojiBook, reaction_pic};
+use crate::look::Look;
+use crate::media::{Media, Pic};
+use crate::state::{Pane, Teams};
+
+const COUNT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const FACE_LINE: f32 = 18.0;
+const LIST_COUNT: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const LIST_NAME: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
+/// How long the pointer rests on a chip before its list opens, and how
+/// long the list outlasts it (the GPUI app's `reaction_hover`).
+const OPEN_AFTER: Duration = Duration::from_millis(350);
+const GRACE: Duration = Duration::from_millis(80);
+
+/// The chip of reaction `key` on message `msg`: what its list is anchored
+/// to.
+pub fn chip_key(msg: &str, key: &str) -> String {
+    format!("rx-{msg}-{key}")
+}
+
+/// Which chip's list is open, and where the pointer is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PeopleHover {
+    pub pane: Option<Pane>,
+    pub msg: String,
+    pub key: String,
+    pub chip: bool,
+    pub list: bool,
+}
+
+/// Reaction `key`'s face at `size`: its art once it has come, the
+/// classic six's bundled; until then a Fluent reaction's character, a
+/// custom emoji's empty place (never its key), the same size either way.
+/// A Fluent reaction's character (the catalog's, `book`) stays under its
+/// art, unseen, as what the face says.
+pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media, t: &Look) -> El {
+    let slot = col().size(size, size).center();
+    let glyph = || text(book.glyph(key)).font(TextStyle::new(size * 0.94, 400.0).lh(size));
+    match media.picture(&reaction_pic(key)) {
+        Some(art) if key.contains(';') => {
+            slot.child(el().role("image").label(key.split(';').next().unwrap_or(key)).size(size, size).pixels_fit(art.pixels(), SurfaceFit::Fit))
+        }
+        Some(art) => slot.role("image").label(key).pixels_fit(art.pixels(), SurfaceFit::Fit).child(glyph().color(Color::TRANSPARENT)),
+        None if key.contains(';') => slot,
+        None => slot.child(glyph().color(t.text)),
+    }
+}
+
+/// The chips under message `m` of `pane`.
+pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media, t: &Look) -> El {
+    let mut r = row().gap(4.0);
+    for (key, count, mine) in &m.reactions {
+        let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
+        let mut chip = row()
+            .key(chip_key(&m.id, key))
+            .gap(3.0)
+            .items_center()
+            .px(6.0)
+            .py(1.0)
+            .radius(10.0)
+            .cursor(Cursor::Pointer)
+            .fill(t.sidebar_item)
+            .border(1.0, if *mine { t.accent } else { t.border })
+            .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media, t)))
+            .on_press_tx(move |s: &mut Teams, tx| {
+                tx.instant();
+                s.toggle_reaction(pane, &msg, &k, !was_mine);
+            });
+        if *count > 1 {
+            chip = chip.child(text(count.to_string()).font(COUNT).color(t.tertiary));
+        }
+        // Nothing to learn from a list of just us.
+        if m.reaction_users.get(key).is_some_and(|ids| ids.iter().any(|id| id != me)) {
+            let (msg, k) = (m.id.clone(), key.clone());
+            chip = chip.on_hover_change(move |s: &mut Teams, inside, _| s.note_chip_hover(pane, &msg, &k, inside)).hover_delays(OPEN_AFTER, GRACE);
+        }
+        r = r.child(chip);
+    }
+    r
+}
+
+impl Teams {
+    fn note_chip_hover(&mut self, pane: Pane, msg: &str, key: &str, inside: bool) {
+        let h = &mut self.ui.reacts.people;
+        let same = h.pane == Some(pane) && h.msg == msg && h.key == key;
+        match (same, inside) {
+            (true, _) => h.chip = inside,
+            (false, true) => *h = PeopleHover { pane: Some(pane), msg: msg.to_owned(), key: key.to_owned(), chip: true, list: false },
+            (false, false) => {}
+        }
+    }
+
+    fn note_people_list_hover(&mut self, inside: bool) {
+        self.ui.reacts.people.list = inside;
+    }
+
+    /// Who reacted with `key` to message `msg` of `pane`'s conversation,
+    /// by id and name: us as "You".
+    pub fn reacted(&self, pane: Pane, msg: &str, key: &str) -> Vec<(String, String)> {
+        let messages = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
+        let Some(ids) = messages.iter().find(|m| m.id == msg).and_then(|m| m.reaction_users.get(key)) else { return Vec::new() };
+        if !ids.iter().any(|id| *id != self.m.me.id) {
+            return Vec::new();
+        }
+        ids.iter()
+            .map(|id| {
+                let name = if *id == self.m.me.id { "You".to_owned() } else { self.m.sidebar.names.get(id).cloned().unwrap_or_else(|| "Unknown".into()) };
+                (id.clone(), name)
+            })
+            .collect()
+    }
+}
+
+/// The list over the chip whose list is open in `pane`, at the root of
+/// the pane's transcript (out of its scroll's clip), anchored over the
+/// chip and kept inside the window.
+pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
+    let h = &s.ui.reacts.people;
+    if h.pane != Some(pane) || !(h.chip || h.list) {
+        return None;
+    }
+    let people = s.reacted(pane, &h.msg, &h.key);
+    if people.is_empty() {
+        return None;
+    }
+    let media = &s.m.media;
+    let mut list = col()
+        .gap(1.0)
+        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.emoji, media, t)).child(text(people.len().to_string()).font(LIST_COUNT).color(t.tertiary)));
+    for (id, name) in &people {
+        let picture = media.picture(&Pic::Avatar(id.clone()));
+        list = list.child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .px(8.0)
+                .py(3.0)
+                .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
+                .child(text(name).key("reacted-name").font(LIST_NAME).color(t.text)),
+        );
+    }
+    let panel = crate::float::glass(list.padding(4.0).radius(8.0), t)
+        .key("reaction-people")
+        .anchored(chip_key(&h.msg, &h.key), Side::Top, Align::Start, 2.0)
+        .on_hover_change(|s: &mut Teams, inside, _| s.note_people_list_hover(inside))
+        .hover_delays(Duration::ZERO, GRACE);
+    Some(panel)
+}

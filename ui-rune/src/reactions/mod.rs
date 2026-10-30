@@ -1,0 +1,321 @@
+//! Reactions and emoji, as the GPUI app has them (`src/ui/app/reactions.rs`):
+//! the emoji the window knows (the Fluent catalog, the tenant's custom
+//! emoji, the recent reactions and how often each was used here), each
+//! reaction's art (the bundled six, the CDN's frame, a custom emoji's
+//! picture), and a reaction toggled on a message. The chips under a
+//! message are `chips.rs`, its hover bar `toolbar.rs`, the emoji grid
+//! `picker.rs`.
+//!
+//! The emoji come from the GPUI app's cache, read and never written
+//! (`emoji-catalog.json`, `custom-emoji.json`, `reaction-usage.json`), Teams'
+//! shortcut table standing for the catalog until one is had; then from
+//! the service (the catalog when the cached one is a week old, the custom
+//! emoji and the recent reactions every start), kept in memory.
+//!
+//! A reaction changes the service: an observer's client takes it only in
+//! the notes chat (`teams_core::api::gate`), so elsewhere the window
+//! changes nothing and says so in the toast.
+
+pub mod chips;
+pub mod picker;
+pub mod toolbar;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
+use teams_model::emoji;
+
+use crate::media::Pic;
+use crate::gate::MessageWrite;
+use crate::services::Cache;
+use crate::state::{History, Pane, Teams};
+
+pub use chips::PeopleHover;
+pub use picker::PickerUi;
+pub use toolbar::{Bar, MsgHover};
+
+/// The GPUI app's bundled pictures of the classic six reactions.
+const BUNDLED: [(&str, &[u8]); 6] = [
+    ("like", include_bytes!("../../../assets/emoji/like.png")),
+    ("heart", include_bytes!("../../../assets/emoji/heart.png")),
+    ("laugh", include_bytes!("../../../assets/emoji/laugh.png")),
+    ("surprised", include_bytes!("../../../assets/emoji/surprised.png")),
+    ("sad", include_bytes!("../../../assets/emoji/sad.png")),
+    ("angry", include_bytes!("../../../assets/emoji/angry.png")),
+];
+
+/// Teams' emoji table, the picker's emoji until a catalog is had.
+const SHORTCUTS: &str = include_str!("../../../assets/emoji/shortcuts.tsv");
+
+/// How old the cached catalog may be before the service's is asked for
+/// (the GPUI app's week).
+const CATALOG_FRESH: Duration = Duration::from_secs(7 * 86_400);
+
+/// The bundled picture of reaction `key`, for the classic six.
+pub fn bundled(key: &str) -> Option<&'static [u8]> {
+    BUNDLED.iter().find(|(k, _)| *k == key).map(|(_, png)| *png)
+}
+
+/// The picture reaction `key` is drawn with: a custom emoji's own, else
+/// the Fluent art.
+pub fn reaction_pic(key: &str) -> Pic {
+    if key.contains(';') { Pic::CustomEmoji(key.to_owned()) } else { Pic::Reaction(key.to_owned()) }
+}
+
+/// The window's own state for reactions: the hover bar's message, the
+/// chip whose list is open, the emoji picker's search.
+#[derive(Default)]
+pub struct ReactUi {
+    /// By [`Pane`]: the message the pointer is over, for its hover bar.
+    pub hover: [Option<MsgHover>; Pane::COUNT],
+    pub people: PeopleHover,
+    pub picker: PickerUi,
+}
+
+/// The emoji the window knows.
+pub struct EmojiBook {
+    /// The Fluent catalog's categories, in the official picker's order.
+    pub catalog: Vec<EmojiCategory>,
+    /// Where the catalog came from.
+    pub catalog_from: CatalogFrom,
+    /// The tenant's custom emoji, deleted ones left out.
+    pub custom: Vec<Emoticon>,
+    /// The official client's most recently used reactions, newest first
+    /// (the `recentReactions` user property).
+    pub recent: Vec<String>,
+    /// How often each reaction was used, as the GPUI app counted them
+    /// (`reaction-usage.json`, read only), and here since.
+    pub usage: HashMap<String, u32>,
+    /// A catalog key's Unicode.
+    pub unicode: HashMap<String, String>,
+    /// Bumped by every change, so what is drawn from it is made again.
+    pub rev: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogFrom {
+    /// Teams' shortcut table: nothing cached, nothing fetched yet.
+    Table,
+    /// The GPUI app's cache, this old.
+    Cache { age: Option<Duration> },
+    Service,
+}
+
+impl EmojiBook {
+    /// What `cache` holds of the emoji.
+    pub fn from_cache(cache: &Cache) -> EmojiBook {
+        let mut book = EmojiBook {
+            catalog: Vec::new(),
+            catalog_from: CatalogFrom::Table,
+            custom: Vec::new(),
+            recent: Vec::new(),
+            usage: cache.load("reaction-usage.json").unwrap_or_default(),
+            unicode: HashMap::new(),
+            rev: 0,
+        };
+        match cache.load::<EmojiCatalog>("emoji-catalog.json").filter(|c| !c.categories.is_empty()) {
+            Some(c) => book.set_catalog(c, CatalogFrom::Cache { age: age(cache, "emoji-catalog.json") }),
+            None => book.set_catalog(EmojiCatalog { categories: vec![emoji::shortcut_category(SHORTCUTS, "Emoji")] }, CatalogFrom::Table),
+        }
+        if let Some(c) = cache.load::<EmojiCatalog>("custom-emoji.json") {
+            book.set_custom(c);
+        }
+        book
+    }
+
+    pub fn set_catalog(&mut self, catalog: EmojiCatalog, from: CatalogFrom) {
+        self.unicode = catalog.categories.iter().flat_map(|c| &c.emoticons).filter_map(|e| Some((e.id.clone(), e.unicode.clone()?))).collect();
+        self.catalog = catalog.categories;
+        self.catalog_from = from;
+        self.rev += 1;
+    }
+
+    pub fn set_custom(&mut self, catalog: EmojiCatalog) {
+        self.custom = catalog.categories.into_iter().flat_map(|c| c.emoticons).filter(|e| !e.is_deleted).collect();
+        self.rev += 1;
+    }
+
+    /// Whether the service's catalog is worth asking for.
+    fn catalog_stale(&self) -> bool {
+        match self.catalog_from {
+            CatalogFrom::Table => true,
+            CatalogFrom::Cache { age } => age.is_none_or(|a| a > CATALOG_FRESH),
+            CatalogFrom::Service => false,
+        }
+    }
+
+    /// The three reactions the hover bar offers.
+    pub fn top(&self) -> Vec<String> {
+        emoji::top_reactions(&self.catalog, &self.recent, &self.usage)
+    }
+
+    /// The character emoji `key` draws as until its art comes: the
+    /// catalog's (a toned key's from its base), else what the transcript
+    /// knows of it (`reaction_face`); none for a custom emoji, which only
+    /// has its picture.
+    pub fn glyph(&self, key: &str) -> String {
+        if key.contains(';') {
+            return String::new();
+        }
+        let (base, tone) = teams_model::html::split_tone(key);
+        match (self.unicode.get(key), self.unicode.get(base), tone) {
+            (Some(g), ..) => g.clone(),
+            (None, Some(g), Some(n)) => teams_model::html::toned_glyph(g, n),
+            _ => crate::transcript::reaction_face(key),
+        }
+    }
+
+    /// What `key` types as in a message: its Unicode, or `:name:` for a
+    /// custom emoji, which the send makes its picture.
+    pub fn typed(&self, key: &str) -> String {
+        match key.split_once(';') {
+            Some((name, _)) => format!(":{name}:"),
+            None => emoji::glyph_for(&self.unicode, key),
+        }
+    }
+}
+
+/// How old cache file `name` is, for a cache on disk.
+fn age(cache: &Cache, name: &str) -> Option<Duration> {
+    match cache {
+        Cache::Disk(dir) => std::fs::metadata(dir.join(name)).ok()?.modified().ok()?.elapsed().ok(),
+        Cache::Fixtures(_) => None,
+    }
+}
+
+impl Teams {
+    /// React to message `msg_id` of `pane`'s conversation with `key`, or
+    /// take the reaction back (`on` false), as the GPUI app's
+    /// `toggle_reaction`: drawn at once, sent, then the conversation read
+    /// again, which puts right whatever the service didn't take. Where this
+    /// copy may not write, nothing changes and the toast says so.
+    pub fn toggle_reaction(&mut self, pane: Pane, msg_id: &str, key: &str, on: bool) {
+        let Some(conv_id) = self.open_id(pane).map(str::to_owned) else { return };
+        if self.message_write(&conv_id) == MessageWrite::ReadOnly {
+            self.refused_here(if on { "Not reacted" } else { "Reaction not taken back" });
+            return;
+        }
+        if on {
+            *self.m.emoji.usage.entry(key.to_owned()).or_insert(0) += 1;
+            self.note_recent_reaction(key);
+        }
+        let p = &mut self.m.panes[pane.ix()];
+        let Some(conv) = p.conv.as_mut() else { return };
+        let History::Known(messages) = &mut conv.history else { return };
+        let Some(m) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
+        match m.reactions.iter_mut().find(|(k, ..)| k == key) {
+            Some((_, count, mine)) => {
+                if on && !*mine {
+                    *count += 1;
+                    *mine = true;
+                } else if !on && *mine {
+                    *count = count.saturating_sub(1);
+                    *mine = false;
+                }
+            }
+            None if on => m.reactions.push((key.to_owned(), 1, true)),
+            None => {}
+        }
+        m.reactions.retain(|(_, count, _)| *count > 0);
+        p.rev += 1;
+        let (msg, key) = (msg_id.to_owned(), key.to_owned());
+        self.svc.spawn(
+            move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await },
+            move |s: &mut Teams, result, _| {
+                if let Err(e) = result {
+                    log::warn!("reaction not saved: {e:#}");
+                }
+                s.load_messages(pane, true);
+                true
+            },
+        );
+    }
+
+    /// A reaction used: first in the recent list, which the live copy
+    /// tells the service of (the official client shows the same list); an
+    /// observer keeps it here.
+    fn note_recent_reaction(&mut self, key: &str) {
+        emoji::note_recent(&mut self.m.emoji.recent, key);
+        self.m.emoji.rev += 1;
+        if !self.svc.live() {
+            return;
+        }
+        let keys = self.m.emoji.recent.clone();
+        self.svc.spawn(
+            move |client| async move { client.set_recent_reactions(&keys).await },
+            |_: &mut Teams, result, _| {
+                if let Err(e) = result {
+                    log::warn!("recent reactions not saved: {e:#}");
+                }
+                false
+            },
+        );
+    }
+
+    /// The emoji from the service, at the network's start: the recent
+    /// reactions and the custom emoji every time, the catalog when the one
+    /// read is a week old or none was. All reads; nothing is saved.
+    pub fn load_emoji(&mut self) {
+        self.svc.spawn(|client| async move { client.get_user_properties().await }, |s: &mut Teams, result, _| s.on_user_properties(result));
+        self.svc.spawn(|client| async move { client.custom_emoji().await }, |s: &mut Teams, result, _| s.on_custom_emoji(result));
+        if self.m.emoji.catalog_stale() {
+            self.svc.spawn(|client| async move { client.emoji_catalog().await }, |s: &mut Teams, result, _| s.on_emoji_catalog(result));
+        }
+    }
+
+    /// The user's properties: their recent reactions (a JSON list in a
+    /// string). Whether the view changed.
+    pub fn on_user_properties(&mut self, result: anyhow::Result<serde_json::Value>) -> bool {
+        let props = match result {
+            Ok(props) => props,
+            Err(e) => {
+                log::warn!("recent reactions not read: {e:#}");
+                return false;
+            }
+        };
+        let Some(keys) = props.get("recentReactions").and_then(|r| r.as_str()).and_then(|l| serde_json::from_str::<Vec<String>>(l).ok()) else {
+            return false;
+        };
+        self.m.emoji.recent = keys;
+        self.m.emoji.rev += 1;
+        true
+    }
+
+    pub fn on_custom_emoji(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
+        match result {
+            Ok(c) => {
+                self.m.emoji.set_custom(c);
+                true
+            }
+            Err(e) => {
+                log::warn!("custom emoji not loaded: {e:#}");
+                false
+            }
+        }
+    }
+
+    pub fn on_emoji_catalog(&mut self, result: anyhow::Result<EmojiCatalog>) -> bool {
+        match result {
+            Ok(c) if !c.categories.is_empty() => {
+                self.m.emoji.set_catalog(c, CatalogFrom::Service);
+                true
+            }
+            Ok(_) => {
+                log::warn!("the emoji catalog came back empty; keeping the one read");
+                false
+            }
+            Err(e) => {
+                log::warn!("emoji catalog not loaded: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// The keys of the reactions we have on message `msg_id` of `pane`'s
+    /// conversation.
+    pub fn my_reactions(&self, pane: Pane, msg_id: &str) -> Vec<String> {
+        let messages = self.m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]);
+        messages.iter().find(|m| m.id == msg_id).map(|m| m.reactions.iter().filter(|(_, _, mine)| *mine).map(|(k, ..)| k.clone()).collect()).unwrap_or_default()
+    }
+}

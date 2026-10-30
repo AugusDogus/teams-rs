@@ -1,7 +1,8 @@
 //! Synthetic pictures for scenes and tests, drawn here as PNG bytes so they
 //! go through the same decoder as the service's: a person's portrait (a
 //! head and shoulders on a ground of their hue), a landscape for a
-//! message's picture, an emoji face. Nothing here is anyone's picture.
+//! message's picture, an emoji face; and, as GIF and as a Teams emoticon's
+//! strip, animations of them. Nothing here is anyone's picture.
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use teams_model::theme::Rgba as Srgb;
@@ -57,6 +58,52 @@ pub fn emoji(size: u32) -> Vec<u8> {
         match r {
             r if r >= 0.46 => Rgba([0, 0, 0, 0]),
             _ if eye || smile => pixel(ink),
+            _ => pixel(face),
+        }
+    }))
+}
+
+/// A `w` by `h` GIF of `frames` frames, `delay_ms` each, looping: a sun
+/// crossing a sky in `seed`'s hue, a step a frame, so each frame differs.
+pub fn animated_gif(seed: &str, w: u32, h: u32, frames: u32, delay_ms: u32) -> Vec<u8> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let hue = teams_model::avatar_hue(seed);
+    let (fw, fh) = (w as f32, h as f32);
+    let mut out = Vec::new();
+    let encoded = (|| -> image::ImageResult<()> {
+        let mut encoder = GifEncoder::new(&mut out);
+        encoder.set_repeat(Repeat::Infinite)?;
+        for i in 0..frames {
+            let at = (i as f32 + 0.5) / frames as f32;
+            let frame = RgbaImage::from_fn(w, h, |x, y| {
+                let (u, v) = ((x as f32 + 0.5) / fw, (y as f32 + 0.5) / fh);
+                let sun = ((u - at) * fw / fh).powi(2) + (v - 0.45).powi(2) < 0.03;
+                pixel(if sun { Srgb::hsla(0.12, 0.90, 0.70, 1.0) } else { Srgb::hsla(hue, 0.45, 0.35 + 0.3 * v, 1.0) })
+            });
+            encoder.encode_frame(image::Frame::from_parts(frame, 0, 0, image::Delay::from_numer_denom_ms(delay_ms, 1)))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = encoded {
+        log::warn!("a synthetic GIF didn't encode: {e}");
+    }
+    out
+}
+
+/// A Teams emoticon's animated strip: `frames` square `size`-pixel faces
+/// stacked top to bottom, each a little more turned.
+pub fn emoji_strip(size: u32, frames: u32) -> Vec<u8> {
+    let s = size as f32;
+    let face = Srgb::hsla(0.13, 0.95, 0.60, 1.0);
+    let ink = Srgb::hsla(0.08, 0.60, 0.25, 1.0);
+    png(RgbaImage::from_fn(size, size * frames, |x, y| {
+        let turn = (y / size) as f32 / frames as f32 * 0.2;
+        let (u, v) = ((x as f32 + 0.5) / s - 0.5, ((y % size) as f32 + 0.5) / s - 0.5);
+        let r = (u * u + v * v).sqrt();
+        let eye = ((u.abs() - 0.15 + turn).powi(2) + (v + 0.10).powi(2)).sqrt() < 0.06;
+        match r {
+            r if r >= 0.46 => Rgba([0, 0, 0, 0]),
+            _ if eye => pixel(ink),
             _ => pixel(face),
         }
     }))

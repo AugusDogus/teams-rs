@@ -6,22 +6,25 @@
 //! a worker of its own and wakes the window; the poll then takes what was
 //! decoded, and a view draws a [`Picture`] in place of what stood for it
 //! (initials, a blank box, an emoji's character). A GIF draws its first
-//! frame, still: animation comes later, through `Pixels::set`, rune's
-//! streaming path for frames decoded here (no mip levels, one atlas slot
-//! reused while the size holds, only the windows showing it woken), where
-//! `ImageCache` suits a still picture (decoded and mip-mapped once on its
-//! worker, shared by content, released when the last handle goes).
+//! frame from there until its every frame is decoded on the pictures' own
+//! worker (`worker.rs`), then plays through `Pixels::set` (`anim.rs`),
+//! rune's streaming path, where `ImageCache` suits a still picture (decoded
+//! and mip-mapped once on its worker, shared by content, released when the
+//! last handle goes).
 //!
 //! Memory is bounded in entries and in decoded bytes: past either bound,
 //! the pictures used longest ago go, except those in view now
 //! ([`Media::show`]). One request per picture is ever on its way, and one
 //! that failed is asked for again only after [`RETRY_AFTER`].
 
+pub mod anim;
 pub mod lightbox;
 mod load;
+pub mod worker;
 
-pub use load::message_pictures;
+pub use load::{message_animations, message_pictures};
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -51,6 +54,13 @@ pub enum Pic {
     Emoji(String),
     /// A tenant's custom emoji's art, by its key (`<name>;<document id>`).
     CustomEmoji(String),
+    /// A Fluent reaction's art (the CDN's still 40 px frame of the
+    /// emoticon it is drawn with, `teams_model::emoji::emoticon_art_url`;
+    /// the bundled picture for the classic six), by its reaction key.
+    Reaction(String),
+    /// A link preview's picture, through the service's thumbnail rendition,
+    /// by the picture's URL.
+    LinkThumb(String),
 }
 
 impl Pic {
@@ -72,8 +82,8 @@ impl Pic {
             Pic::Message(oid) => Some(format!("msgimg-{oid}")),
             Pic::FullMessage(oid) => Some(format!("msgimg-full-{oid}")),
             // A reaction's art, which for an emoji is the same CDN frame.
-            Pic::Emoji(key) | Pic::CustomEmoji(key) => Some(format!("reaction-{key}")),
-            Pic::Remote(_) => None,
+            Pic::Emoji(key) | Pic::CustomEmoji(key) | Pic::Reaction(key) => Some(format!("reaction-{key}")),
+            Pic::Remote(_) | Pic::LinkThumb(_) => None,
         }
     }
 
@@ -97,7 +107,7 @@ impl Pic {
             Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) => true,
             // An address this copy doesn't follow (see `load::fetch`).
             Pic::Remote(url) => !url.starts_with("https://"),
-            Pic::Message(_) | Pic::Emoji(_) => false,
+            Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) => false,
         }
     }
 }
@@ -163,6 +173,10 @@ pub enum Region {
     /// The composer's picker rows' art, and its staged pictures.
     Picker(Pane),
     Staged(Pane),
+    /// The emoji picker's grid.
+    EmojiPicker,
+    /// The GIF picker's grid.
+    GifPicker,
 }
 
 /// The pictures, as far as they have come.
@@ -182,6 +196,17 @@ pub struct Media {
     /// How many fetches have been asked of the service (offline, where
     /// none goes out, as well).
     fetches: u64,
+    /// The animations among them, played on the poll clock.
+    pub anims: anim::Anims,
+    /// Decodes animations and makes PNGs, off the UI thread.
+    worker: worker::Worker,
+    /// Wakes the window: an animation come into view while it idles.
+    wake: Waker,
+    /// Whether motion is reduced, as the last view found it (animations
+    /// stand still then, as gpui's do).
+    reduced_motion: Cell<bool>,
+    /// PNGs made for Copy image, waiting for the poll.
+    copies: Vec<Copied>,
 }
 
 struct Entry {
@@ -231,7 +256,7 @@ impl Media {
     /// each picture.
     pub fn new(wake: Waker, dir: Option<PathBuf>, limits: Limits) -> Media {
         Media {
-            cache: ImageCache::new(wake),
+            cache: ImageCache::new(wake.clone()),
             dir,
             entries: HashMap::new(),
             decoding: Vec::new(),
@@ -240,6 +265,11 @@ impl Media {
             bytes: 0,
             stamp: 0,
             fetches: 0,
+            anims: anim::Anims::new(anim::Limits::DEFAULT),
+            worker: worker::Worker::new(wake.clone()),
+            wake,
+            reduced_motion: Cell::new(false),
+            copies: Vec::new(),
         }
     }
 
@@ -318,6 +348,10 @@ impl Media {
         };
         let failed = match result {
             Ok(Some(bytes)) => {
+                // A GIF or WebP from elsewhere plays once its frames are in.
+                if let (Pic::Remote(_), Some(kind)) = (pic, anim::Kind::sniff(&bytes)) {
+                    self.anims.offer(pic, kind, bytes.as_slice().into(), &mut self.worker);
+                }
                 entry.slot = Slot::Decoding { image: self.cache.load(bytes), from: Origin::Service, stale };
                 self.decoding.push(pic.clone());
                 return false;
@@ -347,7 +381,7 @@ impl Media {
     /// the pictures to fetch now (a cached copy that didn't decode, or one
     /// past its age, drawn meanwhile).
     pub fn take_decoded(&mut self, now: f64) -> (bool, Vec<Pic>) {
-        let mut changed = false;
+        let mut changed = self.take_worked();
         let mut fetch = Vec::new();
         let decoding = std::mem::take(&mut self.decoding);
         for pic in decoding {
@@ -443,6 +477,84 @@ impl Media {
                 let _ = image.wait();
             }
         }
+        self.worker.wait();
+    }
+
+    /// What the pictures' worker finished: animations' frames, which
+    /// start showing, and PNGs for Copy image, which wait for the poll
+    /// ([`Media::take_copies`]). Whether what is drawn changed.
+    fn take_worked(&mut self) -> bool {
+        let mut changed = false;
+        for done in self.worker.take_done() {
+            match done {
+                worker::Done::Animation { pic, result } => changed |= self.anims.decoded(&pic, result),
+                worker::Done::Png { oid, full, result } => self.copies.push(Copied { oid, full, result }),
+            }
+        }
+        if changed {
+            for pic in self.anims.trim() {
+                self.forget(&pic);
+            }
+        }
+        changed
+    }
+
+    /// The PNGs made for Copy image since last asked.
+    pub fn take_copies(&mut self) -> Vec<Copied> {
+        std::mem::take(&mut self.copies)
+    }
+
+    /// Make `bytes` (message picture `oid`, at its `full` size or not) a
+    /// PNG on the worker, for Copy image.
+    pub fn make_png(&mut self, oid: &str, full: bool, bytes: Vec<u8>) {
+        self.worker.run(worker::Job::Png { oid: oid.to_owned(), full, bytes });
+    }
+
+    /// The bytes the GPUI app's image cache holds for `pic`, read now (a
+    /// user's Copy image: one file).
+    pub fn cached_bytes(&self, pic: &Pic) -> Option<Vec<u8>> {
+        let path = self.dir.as_ref()?.join(teams_core::store::conv_key(&pic.cache_name()?));
+        std::fs::read(path).ok()
+    }
+
+    /// A strip's bytes for `pic` (a lone emoji's animation) came, or not.
+    pub fn strip_fetched(&mut self, pic: &Pic, result: Result<Vec<u8>, String>) {
+        match result {
+            Ok(bytes) => {
+                self.anims.offer(pic, anim::Kind::Strip, bytes.into(), &mut self.worker);
+            }
+            Err(why) => self.anims.strip_failed(pic, &why),
+        }
+    }
+
+    /// The animations `region` shows now: those come into view wake the
+    /// window, which may be idle, for the poll to play them.
+    pub fn show_animations(&mut self, region: Region, pics: Vec<Pic>) {
+        if self.anims.show(region, pics, &mut self.worker) {
+            (self.wake)();
+        }
+    }
+
+    /// What `pic` plays through, once its frames are here.
+    pub fn animation(&self, pic: &Pic) -> Option<Pixels> {
+        self.anims.pixels(pic).cloned()
+    }
+
+    /// The view found motion reduced, or not.
+    pub fn note_reduced_motion(&self, on: bool) {
+        self.reduced_motion.set(on);
+    }
+
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion.get()
+    }
+
+    /// Let `pic` go from the store, whatever state it is in: asked for
+    /// again, it is looked for afresh.
+    fn forget(&mut self, pic: &Pic) {
+        if let Some(Entry { slot: Slot::Ready(shown), .. }) = self.entries.remove(pic) {
+            self.bytes = self.bytes.saturating_sub(shown.bytes);
+        }
     }
 
     /// How many pictures the store holds, in any state.
@@ -473,6 +585,14 @@ impl Media {
     pub fn pending(&self, pic: &Pic) -> bool {
         matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Fetching { .. } | Slot::Decoding { .. }))
     }
+}
+
+/// A PNG made for Copy image.
+pub struct Copied {
+    pub oid: String,
+    /// Of the full size, not the inline one.
+    pub full: bool,
+    pub result: Result<Vec<u8>, String>,
 }
 
 /// What `image` holds decoded: its pixels and the mip levels under them

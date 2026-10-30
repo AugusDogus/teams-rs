@@ -1,0 +1,241 @@
+//! The emoji grid (the GPUI app's `render_reaction_picker`): a search over
+//! the catalog and the tenant's custom emoji, sectioned as the official
+//! client's (recent, custom, then the catalog's categories), nine to a
+//! row, under the element it was opened from. A cell reacts to the
+//! message with its emoji (or takes ours back), or puts it in the
+//! composer; Enter in the search picks the first match, Escape closes it.
+//! It is the layer stack's `Layer::ReactionPicker`.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use rune::{Align, Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use teams_model::emoji::{ADD_CUSTOM_EMOJI, PICKER_ROW, PickerRow, picker_rows, picker_sections};
+
+use super::chips::face;
+use super::reaction_pic;
+use crate::icons;
+use crate::layers::{Layer, PickerFor, ReactionPicker};
+use crate::look::{self, Look};
+use crate::media::Region;
+use crate::state::{Pane, Teams};
+
+const PANEL_W: f32 = 332.0;
+const GRID_H: f32 = 320.0;
+const CELL: f32 = 32.0;
+const HEADER: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+
+/// The picker's own state beside its layer slot.
+#[derive(Default)]
+pub struct PickerUi {
+    /// The search field.
+    pub search: TextEdit,
+    /// The grid's rows as last made, and what they were made from.
+    rows: RefCell<Option<(RowsKey, Rc<Vec<PickerRow>>)>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RowsKey {
+    query: String,
+    rev: u64,
+    mine: Vec<String>,
+}
+
+impl Teams {
+    /// Open the emoji grid for `target` under the element keyed `anchor`:
+    /// a message's React (or a chip's), or the composer's emoji button.
+    /// Its search starts empty, with the keyboard in it.
+    pub fn open_reaction_picker(&mut self, pane: Pane, target: PickerFor, anchor: String) {
+        let search = &mut self.ui.reacts.picker.search;
+        *search = TextEdit::new("");
+        search.focused = true;
+        self.ui.layers.reaction_picker = Some(ReactionPicker { pane, target, anchor });
+    }
+
+    /// The grid's rows for the open picker (none while it is closed).
+    pub fn picker_rows(&self) -> Rc<Vec<PickerRow>> {
+        let Some(open) = &self.ui.layers.reaction_picker else { return Rc::default() };
+        let mine = match &open.target {
+            PickerFor::Message(msg) => self.my_reactions(open.pane, msg),
+            PickerFor::Composer => Vec::new(),
+        };
+        let key = RowsKey { query: self.ui.reacts.picker.search.text.clone(), rev: self.m.emoji.rev, mine };
+        let mut cached = self.ui.reacts.picker.rows.borrow_mut();
+        if let Some((k, rows)) = cached.as_ref()
+            && *k == key
+        {
+            return rows.clone();
+        }
+        let book = &self.m.emoji;
+        let rows = Rc::new(picker_rows(picker_sections(&key.query, &book.catalog, &book.custom, &book.recent)));
+        *cached = Some((key, rows.clone()));
+        rows
+    }
+
+    /// Emoji `key` picked (`on`: one of ours on the message): the picker
+    /// closes, then the message takes the reaction (or loses ours), or the
+    /// composer the emoji. The cell that makes a custom emoji is the GPUI
+    /// app's own, for the tenant: refused here.
+    pub fn pick_emoji(&mut self, key: &str, on: bool) {
+        let Some(open) = self.ui.layers.reaction_picker.clone() else { return };
+        self.close_layer(Layer::ReactionPicker);
+        if key == ADD_CUSTOM_EMOJI {
+            if self.svc.live() {
+                self.notify("Making a custom emoji isn't in this build yet; teams-client has it.");
+            } else {
+                self.refused_here("No custom emoji made");
+            }
+            return;
+        }
+        match open.target {
+            PickerFor::Message(msg) => self.toggle_reaction(open.pane, &msg, key, !on),
+            PickerFor::Composer => {
+                let typed = self.m.emoji.typed(key);
+                self.insert_emoji(open.pane, &typed, key);
+            }
+        }
+    }
+
+    /// Enter in the search: the first emoji shown is picked.
+    pub fn pick_first_emoji(&mut self) {
+        let mine = self.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
+            PickerFor::Message(msg) => self.my_reactions(p.pane, msg),
+            PickerFor::Composer => Vec::new(),
+        });
+        let rows = self.picker_rows();
+        let first = rows.iter().find_map(|r| match r {
+            PickerRow::Cells(keys) => keys.first().cloned(),
+            PickerRow::Header(_) => None,
+        });
+        if let (Some(key), Some(mine)) = (first, mine) {
+            let on = mine.contains(&key);
+            self.pick_emoji(&key, on);
+        }
+    }
+
+    /// A key in the focused search, before its editor: Escape goes down
+    /// the window's chain (which closes the picker) rather than blurring.
+    fn emoji_search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        match ev.key {
+            rune::Key::Escape => self.escape(tx),
+            _ => false,
+        }
+    }
+
+    /// The grid shows rows `rows`: their art is wanted.
+    fn on_picker_rows(&mut self, rows: Range<usize>) -> bool {
+        let all = self.picker_rows();
+        let pics: Vec<_> = all
+            .get(rows.start.min(all.len())..rows.end.min(all.len()))
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|r| match r {
+                PickerRow::Cells(keys) => keys.iter().filter(|k| *k != ADD_CUSTOM_EMOJI).map(|k| reaction_pic(k)).collect(),
+                PickerRow::Header(_) => Vec::new(),
+            })
+            .collect();
+        for pic in &pics {
+            self.want_picture(pic);
+        }
+        self.m.media.show(Region::EmojiPicker, pics);
+        false
+    }
+
+    /// The picker closed: its art may go.
+    pub(crate) fn reaction_picker_closed(&mut self) {
+        self.m.media.show(Region::EmojiPicker, Vec::new());
+        self.ui.reacts.picker.search.focused = false;
+        for pane in Pane::ALL {
+            self.drop_hover_if_gone(pane);
+        }
+    }
+}
+
+/// The picker, while open.
+pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
+    let open = s.ui.layers.reaction_picker.as_ref()?;
+    let t = Look::current();
+    let rows = s.picker_rows();
+    let mine = match &open.target {
+        PickerFor::Message(msg) => s.my_reactions(open.pane, msg),
+        PickerFor::Composer => Vec::new(),
+    };
+    let search = text_input(&s.ui.reacts.picker.search, look::LABEL)
+        .key("emoji-search")
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(t.text)
+        .placeholder("Search emoji", t.secondary)
+        .caret(t.text, t.selection)
+        .on_edit(|s: &mut Teams| &mut s.ui.reacts.picker.search)
+        .on_input_key(|s: &mut Teams, ev, tx| s.emoji_search_key(ev, tx))
+        .on_submit(|s: &mut Teams, tx| {
+            tx.instant();
+            s.pick_first_emoji();
+        });
+    let header = row()
+        .px(10.0)
+        .py(4.0)
+        .h(30.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(&icons::component::SEARCH, 14.0).color(t.tertiary))
+        .child(search);
+    let version = (s.ui.reacts.picker.search.text.clone(), s.m.emoji.rev, mine);
+    let grid_rows = col()
+        .key("emoji-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(rows.len(), PICKER_ROW, |_: &Teams, i| Cow::Owned(format!("emoji-row-{i}")), |s: &Teams, i| grid_row(s, i))
+        .virtual_rows_version(version)
+        .on_visible_rows(|s: &mut Teams, rows| s.on_picker_rows(rows));
+    let grid = col().key("emoji-grid").w_full().h(GRID_H).scroll(ScrollSpec { stick_bottom: false }).child(grid_rows);
+    let panel = crate::float::glass(col().key("reaction-picker").w(PANEL_W).radius(10.0), &t)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(t.border))
+        .child(col().padding(6.0).child(grid))
+        .anchored(open.anchor.clone(), Side::Bottom, Align::Start, 4.0);
+    Some(crate::float::popover("reaction-picker-scrim", Layer::ReactionPicker, panel))
+}
+
+/// Row `i` of the grid: a section's title, or up to nine cells.
+fn grid_row(s: &Teams, i: usize) -> El {
+    let t = Look::current();
+    let rows = s.picker_rows();
+    let Some(row_of) = rows.get(i) else { return col().h(PICKER_ROW) };
+    match row_of {
+        PickerRow::Header(title) => col().h(PICKER_ROW).px(4.0).pb(4.0).justify_end().child(text(title).font(HEADER).color(t.tertiary)),
+        PickerRow::Cells(keys) => {
+            let mine = s.ui.layers.reaction_picker.as_ref().map(|p| match &p.target {
+                PickerFor::Message(msg) => s.my_reactions(p.pane, msg),
+                PickerFor::Composer => Vec::new(),
+            });
+            let mut r = row().h(PICKER_ROW).gap(2.0).items_center();
+            for key in keys {
+                let on = mine.as_ref().is_some_and(|m| m.contains(key));
+                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(t.secondary) } else { face(key, 24.0, &s.m.emoji, &s.m.media, &t) };
+                let k = key.clone();
+                let mut cell = col()
+                    .key(format!("emoji-{key}"))
+                    .size(CELL, CELL)
+                    .radius(6.0)
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .hover(t.overlay)
+                    .child(inner)
+                    .on_press_tx(move |s: &mut Teams, tx| {
+                        tx.instant();
+                        s.pick_emoji(&k, on);
+                    });
+                if on {
+                    cell = cell.fill(t.overlay);
+                }
+                r = r.child(cell);
+            }
+            r
+        }
+    }
+}

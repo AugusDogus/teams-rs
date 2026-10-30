@@ -64,6 +64,11 @@ pub enum Timer {
     CopiedOver,
     /// The pane's composer toast may have shown long enough.
     ToastOver(crate::state::Pane),
+    /// An animation in view is due its next frame.
+    AnimFrame,
+    /// Typing in the GIF picker's search has paused: the search of this
+    /// sequence number goes, if it is still the latest.
+    GifSearch(u64),
 }
 
 /// The armed timers, by when they fire.
@@ -112,6 +117,12 @@ impl Teams {
                 Timer::NoticeOver => self.notice_over(now),
                 Timer::CopiedOver => self.copied_over(now),
                 Timer::ToastOver(pane) => self.toast_over(pane, now),
+                Timer::AnimFrame => {
+                    // The poll plays them next (`Teams::play_media`).
+                    self.m.media.anims.fired();
+                    false
+                }
+                Timer::GifSearch(seq) => self.gif_search_due(seq),
             };
         }
         changed

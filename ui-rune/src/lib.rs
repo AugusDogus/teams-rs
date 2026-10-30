@@ -17,7 +17,10 @@ mod avatar;
 pub mod composer;
 mod escape;
 pub mod fixture_art;
+mod float;
 mod fonts;
+mod gate;
+mod gifs;
 mod grain;
 pub mod html_view;
 pub mod icons;
@@ -27,12 +30,14 @@ pub mod media;
 mod menu;
 pub mod menus;
 pub mod mode;
+mod msg_actions;
 mod notice;
 mod overlay_scenes;
 pub mod palette;
 pub mod people;
 mod prefs;
 pub mod profile;
+pub mod reactions;
 mod scenes;
 mod seams;
 mod services;
@@ -55,7 +60,10 @@ use teams_core::auth::{Session, TokenManager};
 
 pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, PickerKind, Sending, Staged, Toast};
 pub use escape::Escape;
+pub use gate::MessageWrite;
+pub use gifs::{GifPicker, GifUi};
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
+pub use media::lightbox::{ImageMenu, Lightbox};
 pub use media::{Limits, Media, Pic, Picture, Region};
 pub use menus::{
     AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
@@ -142,12 +150,14 @@ fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
 }
 
 /// The start of every frame, with rune's clock `t`: the timers due fire,
-/// the pictures decoded since are taken, jumps to a message take their
-/// next step, and a wake is asked for the next timer.
+/// the pictures decoded since are taken, copied pictures go on the
+/// clipboard and the animations in view play, jumps to a message take
+/// their next step, and a wake is asked for the next timer.
 fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.ui.clock.polled(t);
     let mut changed = s.fire_timers(t);
     changed |= s.take_decoded_pictures();
+    s.play_media(tx);
     changed |= s.advance_jumps(tx);
     s.ui.timers.wake(t, tx);
     changed

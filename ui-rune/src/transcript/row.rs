@@ -5,7 +5,11 @@
 //! name and time, then the bubble. Ours: the bubble on the right, its time
 //! under it. Every message has its own header, as in the GPUI app. Calls
 //! and membership changes are a quiet line each. A secondary press on a
-//! message opens its menu; a press on someone's avatar, their card.
+//! message opens its menu; a press on someone's avatar, their card. The
+//! pointer on a message's content brings its hover bar
+//! (`reactions::toolbar`); its reactions are chips under it
+//! (`reactions::chips`), its link previews cards in its bubble
+//! (`link_cards`).
 
 use std::hash::{Hash, Hasher};
 
@@ -18,6 +22,7 @@ use super::parts::{self, NAME, TIME};
 use super::receipts;
 use crate::look::Look;
 use crate::media::{Media, Pic, message_pictures};
+use crate::reactions::{Bar, chips, toolbar};
 use crate::state::{Pane, Teams};
 
 /// The widest a message's column is drawn.
@@ -78,9 +83,11 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     // Its pictures as far as they have come: each one loaded, or not to be
     // had.
     let media = &s.m.media;
-    let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p))).collect();
+    // Each animated one's frames come once, then play by themselves.
+    let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p), media.animation(p).is_some())).collect();
     let flash = s.flash_of(pane, &m.id);
     let receipt = if m.from_me { s.receipt_shown(pane, i) } else { Default::default() };
+    let bar = s.bar_for(pane, m);
     // Everything the row draws comes from these, so they are its version
     // (the look's too: a theme changed redraws it).
     let version = (
@@ -95,6 +102,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         pictures,
         flash,
         &receipt,
+        // The hover bar, and the emoji's characters, which reactions are
+        // drawn with until their art comes.
+        (&bar, s.m.emoji.rev),
     );
     memo(key, version, || {
         let mut c = col().w_full().items_center().arrives_whole();
@@ -104,13 +114,14 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent, "new-messages")));
         }
-        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, &t)))
+        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &t)))
     })
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
-/// when it has one, ours with its `receipt` beside its time.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, t: &Look) -> El {
+/// when it has one, ours with its `receipt` beside its time, its hover
+/// `bar` over it while it shows.
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, t: &Look) -> El {
     let names = &s.m.sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
@@ -132,13 +143,14 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         content = content.child(lone_emoji(m, key, media, t));
     } else {
         wide = crate::html_view::wide(&m.html);
-        content = content.child(bubble(m, wide, flash, media, t));
+        content = content.child(bubble(pane, m, wide, flash, media, t));
     }
     if wide {
         content = content.w_full();
     }
+    let content = toolbar::wrap(content, pane, &m.id, bar, &s.m.emoji, media, t);
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
-    let reactions = (!m.reactions.is_empty()).then(|| parts::reactions(m, media, t));
+    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.me.id, &s.m.emoji, media, t));
     let pill = root.then(|| parts::thread_pill(replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
     if own {
@@ -205,24 +217,29 @@ fn header(name: &str, time: &str, t: &Look) -> El {
         .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.selection))
 }
 
-/// A message that is one emoji: its art in a 40 pt slot once it has come
-/// (the GPUI app's still CDN frame), its character until then; the same
-/// size either way. The character stays over the art, unseen, for a
-/// selection to copy.
+/// A message that is one emoji: its art in a 40 pt slot, playing once its
+/// strip has come (the GPUI app's animated art), the CDN's still frame
+/// until then, its character before either; the same size every way. The
+/// character stays over the art, unseen, for a selection to copy.
 fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
     let face = teams_core::util::html_to_text(&m.html);
     let glyph = text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.selection);
     let slot = col().size(40.0, 40.0).center();
-    match media.picture(&Pic::Emoji(key.to_owned())) {
+    let pic = Pic::Emoji(key.to_owned());
+    if let Some(frames) = media.animation(&pic) {
+        return slot.key("emoji-art").role("image").pixels(&frames).child(glyph.color(Color::TRANSPARENT));
+    }
+    match media.picture(&pic) {
         Some(art) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph.color(Color::TRANSPARENT)),
         None => slot.child(glyph),
     }
 }
 
-/// The bubble: the quoted reply, the subject, the body, files. A `wide`
-/// one fills what holds it (at most 560 pt, as the GPUI app's
-/// `w(560).max_w_full()`); the rest are as wide as their content, to 560.
-fn bubble(m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, t: &Look) -> El {
+/// The bubble: the quoted reply, the subject, the body, files, link
+/// previews. A `wide` one fills what holds it (at most 560 pt, as the GPUI
+/// app's `w(560).max_w_full()`); the rest are as wide as their content, to
+/// 560.
+fn bubble(pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, t: &Look) -> El {
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     let mut b = col().radius(12.0).max_w(BUBBLE_W);
     if wide {
@@ -244,6 +261,7 @@ fn bubble(m: &MessageVm, wide: bool, flash: Option<bool>, media: &Media, t: &Loo
     for file in &m.files {
         b = b.child(parts::file_chip(file, t));
     }
+    b = b.children(super::link_cards::cards(pane, m, media, t));
     // Last, so it washes over what the bubble holds.
     if let Some(lit) = flash {
         b = b.child(super::jump::flash_overlay(lit, t));
@@ -271,6 +289,12 @@ fn recording(card: &teams_core::util::RecordingCard, t: &Look) -> El {
 fn content_hash(m: &MessageVm) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (&m.id, &m.sender, &m.sender_id, &m.html, &m.time, &m.iso, m.from_me, &m.reactions).hash(&mut h);
+    let mut reacted: Vec<_> = m.reaction_users.iter().collect();
+    reacted.sort();
+    reacted.hash(&mut h);
+    for l in &m.links {
+        (&l.url, &l.title, &l.description, &l.image_url).hash(&mut h);
+    }
     (&m.subject, &m.standalone_emoji, &m.thread_root, m.pending).hash(&mut h);
     for im in &m.images {
         (&im.id, im.w.map(f32::to_bits), im.h.map(f32::to_bits)).hash(&mut h);

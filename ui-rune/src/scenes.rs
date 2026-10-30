@@ -15,6 +15,7 @@ const FIXTURES: &[(&str, &str)] = &[
     ("msg-19_fx_release_train_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_release_train_thread_v2.json")),
     ("msg-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_showcase_thread_v2.json")),
     ("threads-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/threads-19_fx_showcase_thread_v2.json")),
+    ("msg-48_notes.json", include_str!("../tests/fixtures/msg-48_notes.json")),
 ];
 
 /// The fixtures' group chat with the longest transcript, which the `chat`
@@ -27,6 +28,13 @@ pub const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// reply, a forward, a subject with its replies, calls, a membership
 /// change, two days and where the unread ones begin.
 pub const SHOWCASE: &str = "19:fx-showcase@thread.v2";
+
+/// The user's own notes chat (`48:notes`), the one conversation an
+/// observer may change: the fixtures' has our reacted message with a link
+/// preview, a GIF from elsewhere, a lone emoji and a plain message.
+pub const NOTES: &str = "48:notes";
+/// The notes fixture's GIF, by its address.
+pub const NOTES_GIF: &str = "https://media.example.com/fixture.gif";
 
 /// The fixture files as a cache.
 fn fixture_cache() -> Cache {
@@ -136,6 +144,92 @@ pub fn composer() -> Teams {
     s
 }
 
+/// [`fixtures`] signed in, with the notes chat open.
+pub fn notes() -> Teams {
+    let mut s = signed_in();
+    s.open(Pane::Main, NOTES, Some("Notes".to_owned()));
+    s
+}
+
+/// Synthetic GIFs as the picker's search finds them, their previews at
+/// addresses nothing serves.
+pub fn fixture_gifs(n: usize) -> Vec<teams_core::api::models::Gif> {
+    (0..n)
+        .map(|i| teams_core::api::models::Gif {
+            title: format!("Fixture GIF {i}"),
+            url: format!("https://media.example.com/fx-{i}/giphy.gif"),
+            width: 240,
+            height: 160,
+            preview: String::new(),
+            preview_width: 0,
+            preview_height: 0,
+            webp: format!("https://media.example.com/fx-{i}/giphy.webp"),
+        })
+        .collect()
+}
+
+/// `s` with `pictures` come and decoded, as scenes show them.
+fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<u8>)>) -> Teams {
+    for (pic, bytes) in pictures {
+        s.on_picture(&pic, Ok(Some(bytes)));
+    }
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
+/// The classic six reactions' bundled art, come.
+fn reaction_art() -> Vec<(crate::media::Pic, Vec<u8>)> {
+    ["like", "heart", "laugh", "surprised", "sad", "angry"]
+        .into_iter()
+        .filter_map(|k| Some((crate::media::Pic::Reaction(k.to_owned()), crate::reactions::bundled(k)?.to_vec())))
+        .collect()
+}
+
+/// [`notes`] with its pictures come: the GIF playing, the lone emoji's
+/// strip and art, the link preview's picture, the reactions' art.
+pub fn notes_shown() -> Teams {
+    use crate::fixture_art::{animated_gif, emoji, emoji_strip, landscape};
+    use crate::media::Pic;
+    let mut pictures = vec![
+        (Pic::Remote(NOTES_GIF.to_owned()), animated_gif("fx-notes", 240, 160, 6, 120)),
+        (Pic::Emoji("laugh".to_owned()), emoji(40)),
+        (Pic::LinkThumb("https://www.example.com/offsite.png".to_owned()), landscape("fx-offsite", 720, 320)),
+    ];
+    pictures.extend(reaction_art());
+    let mut s = with_pictures(notes(), pictures);
+    s.m.media.strip_fetched(&Pic::Emoji("laugh".to_owned()), Ok(emoji_strip(40, 8)));
+    s.m.media.wait_decoding();
+    s.take_decoded_pictures();
+    s
+}
+
+/// [`pictures`] read at its top, the pointer on Lena's message: its hover
+/// bar, and who reacted with 👍 listed over the chip.
+pub fn reacted() -> Teams {
+    let first = "1761577200000";
+    let mut s = with_pictures(pictures(), reaction_art());
+    s.m.emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned()];
+    s.jump_to_message(Pane::Main, first);
+    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: first.to_owned(), bubble: true, bar: false, width: None });
+    s.ui.reacts.people =
+        crate::reactions::PeopleHover { pane: Some(Pane::Main), msg: first.to_owned(), key: "like".to_owned(), chip: true, list: false };
+    s
+}
+
+/// [`notes_shown`] with the emoji grid open from the plain message's hover
+/// bar, searched for `query`.
+pub fn emoji_picker(query: &str) -> Teams {
+    let msg = "1761750900000";
+    let mut s = notes_shown();
+    s.m.emoji.recent = vec!["heart".to_owned(), "laugh".to_owned(), "like".to_owned(), "fire".to_owned()];
+    s.ui.reacts.hover[Pane::Main.ix()] = Some(crate::reactions::MsgHover { msg: msg.to_owned(), bubble: true, bar: false, width: None });
+    s.open_reaction_picker(Pane::Main, crate::layers::PickerFor::Message(msg.to_owned()), crate::reactions::toolbar::react_key(msg));
+    s.ui.reacts.picker.search = rune::TextEdit::new(query);
+    s.ui.reacts.picker.search.focused = true;
+    s
+}
+
 pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("default", |s| *s = signed_in()),
     ("chat", |s| {
@@ -220,15 +314,40 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
             s.on_sent(Pane::Main, &id, Err(anyhow::anyhow!("message send returned 503")));
         }
     }),
-    // The first picture open over the window, its full size come.
-    ("lightbox", |s| {
-        *s = pictures();
-        let full = crate::media::Pic::FullMessage("fx-img-1".to_owned());
-        s.on_picture(&full, Ok(Some(crate::fixture_art::landscape("fx-img-1", 1200, 600))));
-        s.m.media.wait_decoding();
-        s.take_decoded_pictures();
-        s.open_lightbox("fx-img-1");
+    // The notes chat: a reacted message with a link preview, a GIF from
+    // elsewhere playing, a lone emoji's strip, a plain message.
+    ("notes", |s| *s = notes_shown()),
+    // A message's hover bar, and who reacted listed over a chip.
+    ("reactions", |s| *s = reacted()),
+    // The emoji grid from a hover bar's React, then searched.
+    ("emoji-picker", |s| *s = emoji_picker("")),
+    ("emoji-search", |s| *s = emoji_picker("smil")),
+    // The GIF picker with six synthetic GIFs come.
+    ("gif-picker", |s| {
+        use crate::media::Pic;
+        let gifs = fixture_gifs(6);
+        let art = gifs.iter().enumerate().map(|(i, g)| (Pic::Remote(g.webp.clone()), crate::fixture_art::animated_gif(&format!("fx-gif-{i}"), 200, 200, 4, 150))).collect();
+        let mut n = notes_shown();
+        n.open_gif_picker(Pane::Main, "transcript".to_owned());
+        let seq = n.ui.gifs.seq;
+        n.on_gifs(seq, Ok(gifs));
+        *s = with_pictures(n, art);
     }),
+    // The lightbox zoomed two and a half times about a point, then panned;
+    // and its picture's menu.
+    ("lightbox-zoomed", |s| {
+        *s = lightbox();
+        s.lightbox_wheel(150.0, (700.0, 300.0), [1100.0, 760.0]);
+        if let Some(lb) = s.ui.layers.lightbox.as_mut() {
+            lb.view.pan.0 -= 60.0;
+        }
+    }),
+    ("image-menu", |s| {
+        *s = lightbox();
+        s.open_image_menu("fx-img-1", (520.0, 380.0));
+    }),
+    // The first picture open over the window, its full size come.
+    ("lightbox", |s| *s = lightbox()),
     // The menus, dialogs, cards and the palette (`overlay_scenes`).
     ("sidebar-menu", crate::overlay_scenes::sidebar_menu),
     ("channel-menu", crate::overlay_scenes::channel_menu),
@@ -249,3 +368,12 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("new-section", crate::overlay_scenes::new_section),
     ("notice", crate::overlay_scenes::notice),
 ];
+
+/// [`pictures`] with its first picture open over the window, its full size
+/// come.
+pub fn lightbox() -> Teams {
+    let full = crate::media::Pic::FullMessage("fx-img-1".to_owned());
+    let mut s = with_pictures(pictures(), vec![(full, crate::fixture_art::landscape("fx-img-1", 1200, 600))]);
+    s.open_lightbox("fx-img-1");
+    s
+}

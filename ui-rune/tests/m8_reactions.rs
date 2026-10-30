@@ -1,0 +1,264 @@
+//! Reactions, offline, over the synthetic fixtures: a message's hover bar
+//! comes with the pointer and its buttons answer; a reaction toggles in
+//! the notes chat, the one an observer may change, and elsewhere nothing
+//! changes and the toast says why; resting on a chip others reacted with
+//! lists who did; the emoji picker searches as typed, picks its first
+//! match on Enter, closes on Escape or a press off it, and hands the
+//! composer what it picks; the GIF picker searches once typing pauses,
+//! drops a stale answer, and sends only where this copy may.
+
+use rune::{Key, Mods, Runtime};
+use teams_model::emoji::PickerRow;
+use teams_rune::testing::{self, art, element, fixture_gifs, notes, press, reacted, settle, showcase, tap};
+use teams_rune::{Layer, Pane, PickerFor, Pic, Teams};
+
+/// The notes chat's reacted message, and its plain one.
+const LIKED: &str = "1761750000000";
+const PLAIN: &str = "1761750900000";
+/// Lena's message at the showcase's top: 👍 from us and two others.
+const FIRST: &str = "1761577200000";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+fn reactions(rt: &Runtime<Teams>, id: &str) -> Vec<(String, usize, bool)> {
+    rt.state.m.panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == id).map(|m| m.reactions.clone())).unwrap_or_default()
+}
+
+/// The pointer onto the first text of message `id`'s body.
+fn hover(rt: &mut Runtime<Teams>, id: &str) {
+    let row = element(rt, &format!("m-{id}")).path;
+    let body = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("b0.0")).map(|e| e.rect);
+    let Some(r) = body else { panic!("no body text in m-{id}") };
+    rt.pointer_move(r[0] + 4.0, r[1] + r[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    settle(rt);
+}
+
+/// The recent reactions, as the service tells them: 👍.
+fn recent_like(rt: &mut Runtime<Teams>) {
+    rt.update(|s, _| {
+        s.on_user_properties(Ok(serde_json::json!({ "recentReactions": "[\"like\"]" })));
+    });
+}
+
+fn typed(rt: &mut Runtime<Teams>, text: &str) {
+    press(rt, Key::Text(text.to_owned()), Mods::default());
+}
+
+#[test]
+fn the_hover_bar_comes_with_the_pointer_and_its_buttons_answer() {
+    let mut rt = shown(notes());
+    assert!(rt.find("bar-reply").is_none());
+    hover(&mut rt, PLAIN);
+    for key in ["bar-rx0", "bar-rx1", "bar-rx2", &format!("bar-react-{PLAIN}"), "bar-reply", "bar-forward", "bar-edit", &format!("bar-more-{PLAIN}")] {
+        assert!(rt.find(key).is_some(), "the bar has {key}");
+    }
+    // Ours: it hangs from the bubble's right edge.
+    let bar = element(&rt, &format!("bar-{PLAIN}")).rect;
+    let row = element(&rt, &format!("m-{PLAIN}")).rect;
+    assert!(bar[1] < row[1] + 14.0, "over the bubble's top: {bar:?} in {row:?}");
+    // Reply, forward, edit and the menu are other lanes': each says so.
+    tap(&mut rt, "bar-reply");
+    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("Replying isn't in this build yet")), "{:?}", rt.state.notice_text());
+    // Away from the message, after the grace, the bar goes.
+    rt.pointer_move(5.0, 5.0);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(rt.find("bar-reply").is_none(), "gone once the pointer has left for the grace");
+}
+
+#[test]
+fn a_reaction_toggles_in_the_notes_chat_from_its_chip_and_the_hover_bar() {
+    let mut rt = shown(notes());
+    assert_eq!(reactions(&rt, LIKED), vec![("like".to_owned(), 1, true)]);
+    tap(&mut rt, &format!("rx-{LIKED}-like"));
+    assert_eq!(reactions(&rt, LIKED), Vec::new(), "ours taken back, and the chip with it");
+    assert!(rt.find(&format!("rx-{LIKED}-like")).is_none());
+    assert_eq!(rt.state.notice_text(), None, "nothing to say: it went");
+
+    hover(&mut rt, PLAIN);
+    let first = rt.state.m.emoji.top()[0].clone();
+    tap(&mut rt, "bar-rx0");
+    assert_eq!(reactions(&rt, PLAIN), vec![(first.clone(), 1, true)], "the bar's first reaction is ours");
+    assert_eq!(rt.state.m.emoji.recent.first(), Some(&first), "and first among the recent");
+    assert!(rt.find(&format!("rx-{PLAIN}-{first}")).is_some(), "its chip is drawn");
+}
+
+#[test]
+fn elsewhere_a_reaction_changes_nothing_and_the_toast_says_why() {
+    let mut s = showcase();
+    s.jump_to_message(Pane::Main, FIRST);
+    let mut rt = shown(s);
+    let before = reactions(&rt, FIRST);
+    tap(&mut rt, &format!("rx-{FIRST}-like"));
+    assert_eq!(reactions(&rt, FIRST), before, "not taken back");
+    let toast = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(toast.starts_with("Reaction not taken back") && toast.contains("only reads") && toast.contains("notes chat"), "{toast}");
+    rt.update(|s, _| s.toggle_reaction(Pane::Main, FIRST, "heart", true));
+    assert_eq!(reactions(&rt, FIRST), before, "nor reacted");
+}
+
+#[test]
+fn resting_on_a_chip_others_reacted_with_lists_who_did() {
+    let mut rt = shown(reacted());
+    // The scene opens it already; start from the pointer away.
+    rt.update(|s, _| s.ui.reacts.people = Default::default());
+    settle(&mut rt);
+    assert!(rt.find("reaction-people").is_none());
+    let chip = element(&rt, &format!("rx-{FIRST}-like")).rect;
+    rt.pointer_move(chip[0] + 4.0, chip[1] + chip[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("reaction-people").is_none(), "a brush across opens nothing");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let names: Vec<String> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("reacted-name")).filter_map(|e| e.text).collect();
+    assert_eq!(names, ["You", "Lena Hoffmann", "Tomas Varga"]);
+    let list = element(&rt, "reaction-people").rect;
+    assert!(list[1] + list[3] <= chip[1] + 0.5, "over the chip: {list:?} above {chip:?}");
+    assert_eq!(rt.state.reacted(Pane::Main, FIRST, "heart"), vec![("fx-priya".to_owned(), "Priya Raman".to_owned())], "♥: Priya alone");
+}
+
+#[test]
+fn the_emoji_picker_searches_and_enter_picks_its_first_match() {
+    let mut rt = shown(notes());
+    rt.update(|s, _| {
+        s.on_user_properties(Ok(serde_json::json!({ "recentReactions": "[\"heart\",\"fire\"]" })));
+    });
+    hover(&mut rt, PLAIN);
+    tap(&mut rt, &format!("bar-react-{PLAIN}"));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::ReactionPicker));
+    assert!(rt.state.ui.reacts.picker.search.focused, "the keyboard is in its search");
+    let titles: Vec<String> = rt.state.picker_rows().iter().filter_map(|r| if let PickerRow::Header(t) = r { Some(t.clone()) } else { None }).collect();
+    assert_eq!(titles, ["Recent", "Custom emoji", "Emoji"], "recent, custom, then Teams' table before any catalog");
+    let picker = element(&rt, "reaction-picker").rect;
+    let react = element(&rt, &format!("bar-react-{PLAIN}")).rect;
+    assert!(picker[1] >= react[1] + react[3] || picker[1] + picker[3] <= react[1], "beside the button it came from: {picker:?} {react:?}");
+    assert!(rt.find("emoji-heart").is_some(), "the recent reactions' cells");
+
+    typed(&mut rt, "laugh");
+    settle(&mut rt);
+    let first = rt.state.picker_rows().iter().find_map(|r| if let PickerRow::Cells(k) = r { k.first().cloned() } else { None });
+    assert_eq!(first.as_deref(), Some("laugh"));
+    assert!(rt.find("emoji-laugh").is_some());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None, "it closes");
+    assert_eq!(reactions(&rt, PLAIN), vec![("laugh".to_owned(), 1, true)], "and the message has it");
+}
+
+#[test]
+fn escape_or_a_press_off_it_closes_the_picker_and_a_cell_picks() {
+    let mut rt = shown(notes());
+    recent_like(&mut rt);
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Message(PLAIN.to_owned()), "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    typed(&mut rt, "fire");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None, "Escape from its search closes it");
+
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Message(PLAIN.to_owned()), "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    let panel = element(&rt, "reaction-picker").rect;
+    let (x, y) = (panel[0] + panel[2] + 40.0, panel[1] + 10.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None, "a press off it closes it");
+    assert_eq!(reactions(&rt, PLAIN), Vec::new(), "and picks nothing");
+
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Message(PLAIN.to_owned()), "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    // A press on the panel itself stays the panel's.
+    let panel = element(&rt, "reaction-picker").rect;
+    rt.pointer_move(panel[0] + 3.0, panel[1] + panel[3] - 3.0);
+    rt.pointer_down(panel[0] + 3.0, panel[1] + panel[3] - 3.0);
+    rt.pointer_up(panel[0] + 3.0, panel[1] + panel[3] - 3.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::ReactionPicker));
+    tap(&mut rt, "emoji-like");
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(reactions(&rt, PLAIN), vec![("like".to_owned(), 1, true)]);
+}
+
+#[test]
+fn the_composers_picker_hands_the_composer_what_is_picked() {
+    let mut rt = shown(notes());
+    recent_like(&mut rt);
+    rt.update(|s, _| s.open_reaction_picker(Pane::Main, PickerFor::Composer, "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    assert!(rt.state.m.emoji.typed("laugh") == "😆" && rt.state.m.emoji.typed("parrot;0-doc") == ":parrot:", "a glyph, or a custom emoji's shortcode");
+    tap(&mut rt, "emoji-like");
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("The composer isn't in this build yet")), "the seam M5 fills: {:?}", rt.state.notice_text());
+    assert!(reactions(&rt, PLAIN).is_empty(), "no message reacted to");
+}
+
+#[test]
+fn the_gif_picker_searches_once_typing_pauses_and_drops_a_stale_answer() {
+    let mut rt = shown(notes());
+    rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::GifPicker));
+    assert!(rt.find("gif-note").is_some(), "Loading GIFs… until an answer");
+    let trending = rt.state.ui.gifs.seq;
+    typed(&mut rt, "c");
+    rt.frame(0.1);
+    typed(&mut rt, "a");
+    rt.frame(0.2);
+    assert_eq!(rt.state.ui.gifs.seq, trending + 2, "no search yet: typing hasn't paused");
+    rt.frame(0.4);
+    let searched = rt.state.ui.gifs.seq;
+    assert_eq!(searched, trending + 3, "one search once it has");
+    rt.update_if(move |s, _| s.on_gifs(trending, Ok(fixture_gifs(2))));
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.gif_picker.as_ref().is_some_and(|p| p.gifs.is_empty()), "the older answer is dropped");
+    rt.update_if(move |s, _| s.on_gifs(searched, Ok(fixture_gifs(5))));
+    settle(&mut rt);
+    for i in 0..5 {
+        assert!(rt.find(&format!("gif-{i}")).is_some(), "tile {i}");
+    }
+    // A tile's preview plays once its frames are in.
+    rt.update(|s, _| s.ui.focused = true);
+    let webp = Pic::Remote(fixture_gifs(1)[0].webp.clone());
+    assert!(rt.state.m.media.holds(&webp), "its preview is asked for");
+    let bytes = art::animated_gif("fx-tile", 120, 120, 3, 100);
+    let fed = webp.clone();
+    rt.update_if(move |s, _| s.on_picture(&fed, Ok(Some(bytes))));
+    rt.state.m.media.wait_decoding();
+    rt.frame(1.0 / 60.0);
+    let at = rt.state.m.media.anims.frame(&webp);
+    assert!(at.is_some());
+    // A tenth of a second a frame: a sixth of a second on, the next one.
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_ne!(rt.state.m.media.anims.frame(&webp), at, "it plays");
+    // In the notes chat a tile is sent: the picker closes.
+    tap(&mut rt, "gif-1");
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(rt.state.notice_text(), None);
+    assert!(!rt.state.m.media.anims.any_in_view(), "its tiles stop with it");
+}
+
+#[test]
+fn elsewhere_a_gif_isnt_sent_and_the_toast_says_why() {
+    let mut rt = shown(showcase());
+    rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
+    let seq = rt.state.ui.gifs.seq;
+    rt.update_if(move |s, _| s.on_gifs(seq, Ok(fixture_gifs(3))));
+    settle(&mut rt);
+    tap(&mut rt, "gif-0");
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert!(rt.state.notice_text().is_some_and(|t| t.starts_with("GIF not sent") && t.contains("Nothing was sent")), "{:?}", rt.state.notice_text());
+}

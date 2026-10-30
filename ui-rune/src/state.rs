@@ -53,6 +53,8 @@ pub struct Model {
     /// What the composers keep across chat switches: drafts, what each
     /// chat staged, channels' rosters, the emoji table.
     pub compose: crate::composer::ComposeModel,
+    /// The emoji: the catalog, custom emoji, recent reactions.
+    pub emoji: crate::reactions::EmojiBook,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -96,6 +98,10 @@ pub struct WinUi {
     pub menus: crate::menus::MenusUi,
     /// By [`Pane`]: its composer.
     pub composer: [crate::composer::Composer; Pane::COUNT],
+    /// Reactions' own state: the hover bar, the chips' lists, the picker.
+    pub reacts: crate::reactions::ReactUi,
+    /// The GIF picker's search.
+    pub gifs: crate::gifs::GifUi,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -199,6 +205,7 @@ impl Teams {
         let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
         let read_horizons = cache.load("read-horizons.json").unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
+        let emoji = crate::reactions::EmojiBook::from_cache(&cache);
         let mut s = Teams {
             m: Model {
                 me: Me::default(),
@@ -214,6 +221,7 @@ impl Teams {
                 cards: Default::default(),
                 tenant: String::new(),
                 compose,
+                emoji,
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
@@ -227,6 +235,8 @@ impl Teams {
                 palette: Default::default(),
                 menus: Default::default(),
                 composer: Default::default(),
+                reacts: Default::default(),
+                gifs: Default::default(),
             },
             svc: Services { backend: Backend::Offline, cache, writes: Writes::default() },
         };

@@ -9,7 +9,7 @@
 //! the reactions' work (`crate::seams`); Forward opens the palette on the
 //! chats to forward to.
 
-use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
+use rune::{Align, Cursor, El, Side, TextStyle, Tx, col, icon, row, text};
 use teams_model::MessageVm;
 use teams_model::reactions::reaction_fallback;
 
@@ -21,13 +21,14 @@ use crate::state::{Pane, Teams};
 /// A quick reaction's face.
 const FACE: TextStyle = TextStyle::new(18.0, 400.0).lh(22.0);
 
-/// The menu while open: on whose message, where the press landed, and what
-/// was selected then (its copy, as the transcript copies it).
+/// The menu while open: on whose message, where it sits (where the press
+/// landed, or under the hover bar's "…"), and what was selected then (its
+/// copy, as the transcript copies it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MsgMenu {
     pub pane: Pane,
     pub msg_id: String,
-    pub at: (f32, f32),
+    pub place: Place,
     pub selection: Option<String>,
 }
 
@@ -44,7 +45,16 @@ impl Teams {
     /// `open_msg_menu`, which puts the emoji picker away).
     pub fn open_msg_menu(&mut self, pane: Pane, msg_id: &str, at: (f32, f32), selection: Option<String>) {
         self.ui.layers.reaction_picker = None;
-        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), at, selection });
+        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place: Place::At(at.0, at.1), selection });
+    }
+
+    /// Message `msg_id`'s menu under the element keyed `anchor` (the hover
+    /// bar's "…", which the GPUI app opens just below the bar so the menu
+    /// doesn't cover it).
+    pub fn open_msg_menu_under(&mut self, pane: Pane, msg_id: &str, anchor: String) {
+        self.ui.layers.reaction_picker = None;
+        let place = Place::By { key: anchor, side: Side::Bottom, align: Align::Start, gap: 4.0 };
+        self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place, selection: None });
     }
 
     /// A secondary press on a link at `at`: its menu (a mention isn't a
@@ -146,7 +156,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
                 }));
         }
     }
-    menu::popover("msg-menu", Place::At(m.at.0, m.at.1), panel, None)
+    menu::popover("msg-menu", m.place.clone(), panel, None)
 }
 
 /// A 30 pt cell of the reactions row.

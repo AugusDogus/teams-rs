@@ -20,7 +20,8 @@ use rune::El;
 
 pub use teams_model::overlay::Layer;
 
-use crate::media::lightbox::Lightbox;
+use crate::gifs::GifPicker;
+use crate::media::lightbox::{ImageMenu, Lightbox};
 use crate::state::{Pane, Teams};
 
 /// The state of a layer this build doesn't draw yet: there is no value of
@@ -60,12 +61,12 @@ pub struct Layers {
     /// A message's picture over the window (`lightbox`).
     pub lightbox: Option<Lightbox>,
     /// A picture's menu, in the lightbox or on a message (`image_menu`).
-    pub image_menu: Option<NotYet>,
+    pub image_menu: Option<ImageMenu>,
     /// The emoji grid (`reaction_picker`): a reaction to a message, or an
     /// emoji for the composer.
     pub reaction_picker: Option<ReactionPicker>,
     /// GIF search for the composer (`gif_picker`).
-    pub gif_picker: Option<NotYet>,
+    pub gif_picker: Option<GifPicker>,
 
     // M9: files.
     /// A text file's viewer (`text_viewer`).
@@ -109,7 +110,7 @@ pub struct Layers {
 
 /// The emoji grid while open: the GPUI app's `reaction_picker`, whose
 /// message id is `COMPOSER_PICKER` when it is the composer's emoji button.
-/// M8 adds the rest of its state (the search, the hovered emoji).
+/// Its search is `WinUi.reacts.picker` (`reactions::picker`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReactionPicker {
     pub pane: Pane,
@@ -224,6 +225,14 @@ impl Teams {
             Layer::PresenceMenu => self.ui.menus.status_note.focused = false,
             Layer::RenameDialog => self.ui.menus.rename.focused = false,
             Layer::NewSectionDialog => self.ui.menus.section.focused = false,
+            // The hover bar they were opened from may go now.
+            Layer::ReactionPicker => self.reaction_picker_closed(),
+            Layer::MsgMenu => {
+                for pane in Pane::ALL {
+                    self.drop_hover_if_gone(pane);
+                }
+            }
+            Layer::GifPicker => self.gif_picker_closed(),
             _ => {}
         }
     }
@@ -263,7 +272,9 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
 
         // M8.
         Layer::Lightbox => crate::media::lightbox::view(s, size),
-        Layer::ImageMenu | Layer::ReactionPicker | Layer::GifPicker => None,
+        Layer::ImageMenu => crate::media::lightbox::menu_view(s, size),
+        Layer::ReactionPicker => crate::reactions::picker::view(s, size),
+        Layer::GifPicker => crate::gifs::view(s, size),
 
         // M9.
         Layer::TextViewer | Layer::SheetViewer => None,

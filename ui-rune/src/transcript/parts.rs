@@ -1,7 +1,8 @@
 //! The parts of a message row around its body, as the GPUI app draws them:
-//! the quoted reply, the forwarded-from line, a post's subject, reaction
-//! chips, file chips, a channel root's replies pill, the call and
-//! membership lines, and the day and "New messages" dividers.
+//! the quoted reply, the forwarded-from line, a post's subject, a reaction's
+//! character (the chips are `reactions::chips`), file chips, a channel
+//! root's replies pill, the call and membership lines, and the day and "New
+//! messages" dividers.
 
 use std::collections::HashMap;
 
@@ -13,7 +14,6 @@ use teams_model::{CallEvent, MemberEvent, MessageVm};
 
 use super::icons;
 use crate::look::Look;
-use crate::media::{Media, Pic};
 use crate::state::Teams;
 
 pub const NAME: TextStyle = crate::look::SENDER.lh(17.0);
@@ -25,8 +25,6 @@ const QUOTE_TEXT: TextStyle = TextStyle::new(12.5, 400.0).lh(17.0);
 const EVENT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const PILL: TextStyle = TextStyle::new(12.5, 400.0).lh(16.0);
 const DIVIDER: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
-const CHIP_COUNT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
-const CHIP_FACE: TextStyle = TextStyle::new(15.0, 400.0).lh(18.0);
 const FILE_NAME: TextStyle = TextStyle::new(13.0, 600.0).lh(17.0);
 
 /// The quoted message a reply answers: its author and a preview of up to
@@ -83,40 +81,6 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &L
 /// A channel post's title, over its body.
 pub fn subject(subject: &str, look: &Look) -> El {
     col().pb(6.0).child(text(subject).font(SUBJECT).color(look.text).wrap())
-}
-
-/// The reactions as chips, read only: the reaction's face (a custom
-/// emoji's art, 15 pt, once it has come), and how many when more than one;
-/// ours edged in the accent.
-pub fn reactions(m: &MessageVm, media: &Media, look: &Look) -> El {
-    let mut r = row().gap(4.0);
-    for (key, count, mine) in &m.reactions {
-        let art = key.contains(';').then(|| media.picture(&Pic::CustomEmoji(key.clone()))).flatten();
-        let face = match art {
-            // In a slot of the face's line height, so the chip keeps its size.
-            Some(art) => col().h(CHIP_FACE.line_height).center().child(
-                el().role("image").label(key.split(';').next().unwrap_or(key)).size(15.0, 15.0).pixels_fit(art.pixels(), rune::SurfaceFit::Fit),
-            ),
-            // A custom emoji's art not come (or not to be had): its place,
-            // empty, as the GPUI app keeps it, never its key.
-            None if key.contains(';') => el().size(15.0, CHIP_FACE.line_height),
-            None => text(reaction_face(key)).font(CHIP_FACE),
-        };
-        let mut chip = row()
-            .gap(3.0)
-            .items_center()
-            .px(6.0)
-            .py(1.0)
-            .radius(10.0)
-            .fill(look.sidebar_item)
-            .border(1.0, if *mine { look.accent } else { look.border })
-            .child(face);
-        if *count > 1 {
-            chip = chip.child(text(count.to_string()).font(CHIP_COUNT).color(look.tertiary));
-        }
-        r = r.child(chip);
-    }
-    r
 }
 
 /// The face a reaction key is drawn as: the classic six and the picker's

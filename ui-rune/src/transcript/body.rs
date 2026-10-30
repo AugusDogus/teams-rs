@@ -97,8 +97,9 @@ const PICTURE_MAX: (f32, f32) = (380.0, 320.0);
 /// reserves its place before the bytes arrive, so its coming moves nothing
 /// that declared a size. Until then the box is blank; what the picture
 /// copies as is in it unseen, for a selection, before and after. A
-/// message's own picture opens in the lightbox when pressed; one hosted
-/// elsewhere that couldn't be had says so.
+/// message's own picture opens in the lightbox when pressed, and its menu
+/// (Copy image) on a right click; one hosted elsewhere plays once its
+/// frames are in when it is a GIF, or says so when it couldn't be had.
 fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) -> El {
     let pic = Pic::of_image(im);
     let loaded = pic.as_ref().and_then(|p| media.picture(p));
@@ -111,11 +112,19 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) ->
     let (w, h) = declared.or(own).map(fit).unwrap_or((PICTURE_MAX.0, 240.0));
     let label = text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).selectable(true).selection_color(look.selection);
     let frame = col().key(format!("pic{k}")).w(w).h(h).mt(4.0).radius(8.0).fill(look.sidebar_item).center();
+    let frames = pic.as_ref().and_then(|p| media.animation(p));
     match (loaded, pic) {
         (Some(picture), pic) => {
-            let shown = frame.role("image").pixels_fit(picture.pixels(), SurfaceFit::Fit).child(label.color(Color::TRANSPARENT));
+            let pixels = frames.unwrap_or_else(|| picture.pixels().clone());
+            let shown = frame.role("image").pixels_fit(&pixels, SurfaceFit::Fit).child(label.color(Color::TRANSPARENT));
             match pic {
-                Some(Pic::Message(oid)) => shown.cursor(Cursor::Pointer).on_press(move |s: &mut Teams| s.open_lightbox(&oid)),
+                Some(Pic::Message(oid)) => {
+                    let menu = oid.clone();
+                    shown
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut Teams| s.open_lightbox(&oid))
+                        .on_secondary_press(move |s: &mut Teams, p: rune::PointerPress, _| s.open_image_menu(&menu, (p.x, p.y)))
+                }
                 _ => shown,
             }
         }

@@ -1,0 +1,507 @@
+//! Animated pictures, played as the GPUI app plays them (gpui's image
+//! element): a GIF or animated WebP a message shows from elsewhere (a Giphy
+//! GIF), the GIF picker's tiles (their animated WebP renditions), and a
+//! lone emoji's CDN strip (`40_anim_f`, square frames stacked, 40 ms each).
+//! Each is decoded whole on the pictures' worker (`worker.rs`), every frame
+//! scaled to fit [`FRAME_BOX`], then played on the poll clock through one
+//! rune `Pixels` (the streaming path: no mip levels, one atlas slot while
+//! the size holds, only the windows showing it woken): a frame is set when
+//! its time comes, and the poll asks for a wake at the next. Only those in
+//! view play, and only while the window has the keyboard focus and motion
+//! isn't reduced, as gpui's do; with none playing, nothing wakes the window.
+//! Until its frames come, and for good when it is one frame, too big or
+//! doesn't decode, the picture is drawn still (rune's `ImageCache`, `mod.rs`).
+//!
+//! Memory is bounded: one animation's frames at most [`Limits::each`]
+//! (past it, it stays still), all of them at most [`Limits::frames`] (past
+//! it, the frames of those used longest ago and not in view go, decoded
+//! again when shown), and at most [`Limits::entries`] animations kept with
+//! their bytes (past it, those used longest ago and not in view are
+//! forgotten whole, with their still picture, and fetched again if wanted).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use rune::Pixels;
+
+use super::{Pic, Region};
+use super::worker::{Job, Worker};
+
+/// The box an animation's frames are scaled to fit (its largest picture in
+/// the transcript is 380 by 320 points).
+pub const FRAME_BOX: u32 = 480;
+/// The shortest a frame shows: a zero delay steps a frame a repaint in
+/// gpui, about this at 60 Hz.
+pub const MIN_DELAY: f64 = 1.0 / 60.0;
+/// A strip's frames' delay, as the GPUI app plays them.
+const STRIP_DELAY: f64 = 0.040;
+/// How near a frame's time counts as come: a timer set for it fires on
+/// the whole millisecond, and sums of delays carry rounding.
+const EPSILON: f64 = 1e-6;
+
+/// How much the animations hold.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Decoded frame bytes of one animation.
+    pub each: usize,
+    /// Decoded frame bytes of all of them.
+    pub frames: usize,
+    /// Animations kept, with their source bytes.
+    pub entries: usize,
+}
+
+impl Limits {
+    pub const DEFAULT: Limits = Limits { each: 32 << 20, frames: 96 << 20, entries: 96 };
+}
+
+/// What an animation's bytes are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Gif,
+    WebP,
+    /// A Teams emoticon's strip: a PNG of square frames, stacked.
+    Strip,
+}
+
+impl Kind {
+    /// A GIF or WebP by its first bytes; anything else isn't animated.
+    pub fn sniff(bytes: &[u8]) -> Option<Kind> {
+        if bytes.starts_with(b"GIF8") {
+            Some(Kind::Gif)
+        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            Some(Kind::WebP)
+        } else {
+            None
+        }
+    }
+}
+
+/// An animation's frames, decoded.
+#[derive(Debug)]
+pub struct Decoded {
+    pub width: u32,
+    pub height: u32,
+    /// Straight-alpha RGBA, `width * height` pixels each, with how long
+    /// each shows in seconds.
+    pub frames: Vec<(Vec<u8>, f64)>,
+}
+
+impl Decoded {
+    fn bytes(&self) -> usize {
+        self.frames.iter().map(|(rgba, _)| rgba.len()).sum()
+    }
+}
+
+/// Why an animation is drawn still.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// One frame: a still picture after all.
+    OneFrame,
+    /// Its frames would pass the bound for one animation.
+    TooBig { bytes: usize, limit: usize },
+    Failed(String),
+}
+
+/// Every frame of `bytes`, as `kind`, each scaled to fit [`FRAME_BOX`]; or
+/// why it is drawn still. Stops decoding as soon as the frames pass
+/// `limit` bytes.
+pub fn decode(kind: Kind, bytes: &[u8], limit: usize) -> Result<Decoded, Still> {
+    use image::AnimationDecoder;
+    let failed = |what: &str, e: image::ImageError| Still::Failed(format!("{what}: {e}"));
+    let cursor = std::io::Cursor::new(bytes);
+    let frames: image::Frames<'_> = match kind {
+        Kind::Gif => image::codecs::gif::GifDecoder::new(cursor).map_err(|e| failed("the GIF didn't open", e))?.into_frames(),
+        Kind::WebP => {
+            let decoder = image::codecs::webp::WebPDecoder::new(cursor).map_err(|e| failed("the WebP didn't open", e))?;
+            if !decoder.has_animation() {
+                return Err(Still::OneFrame);
+            }
+            decoder.into_frames()
+        }
+        Kind::Strip => return strip(bytes, limit),
+    };
+    let mut out = Decoded { width: 0, height: 0, frames: Vec::new() };
+    let mut held = 0;
+    for frame in frames {
+        let frame = frame.map_err(|e| failed("a frame didn't decode", e))?;
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let delay = (f64::from(numer) / f64::from(denom.max(1)) / 1000.0).max(MIN_DELAY);
+        let rgba = fit(frame.into_buffer());
+        held += rgba.as_raw().len();
+        if held > limit {
+            return Err(Still::TooBig { bytes: held, limit });
+        }
+        (out.width, out.height) = rgba.dimensions();
+        out.frames.push((rgba.into_raw(), delay));
+    }
+    if out.frames.len() < 2 {
+        return Err(Still::OneFrame);
+    }
+    Ok(out)
+}
+
+/// A strip's square frames, top first, 40 ms each, their alpha kept.
+fn strip(bytes: &[u8], limit: usize) -> Result<Decoded, Still> {
+    let image = image::load_from_memory(bytes).map_err(|e| Still::Failed(format!("the strip didn't decode: {e}")))?.to_rgba8();
+    let (w, h) = image.dimensions();
+    if w == 0 || h < w {
+        return Err(Still::Failed(format!("the strip is {w}x{h}, not square frames stacked")));
+    }
+    let count = h / w;
+    let bytes = (w as usize) * (w as usize) * 4 * count as usize;
+    if bytes > limit {
+        return Err(Still::TooBig { bytes, limit });
+    }
+    if count < 2 {
+        return Err(Still::OneFrame);
+    }
+    let frames = (0..count).map(|i| (image::imageops::crop_imm(&image, 0, i * w, w, w).to_image().into_raw(), STRIP_DELAY)).collect();
+    Ok(Decoded { width: w, height: w, frames })
+}
+
+/// `frame` scaled down to fit [`FRAME_BOX`], when it doesn't.
+fn fit(frame: image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = frame.dimensions();
+    if w <= FRAME_BOX && h <= FRAME_BOX {
+        return frame;
+    }
+    let k = (FRAME_BOX as f32 / w as f32).min(FRAME_BOX as f32 / h as f32);
+    let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    image::imageops::resize(&frame, nw, nh, image::imageops::FilterType::Triangle)
+}
+
+/// The animations, as far as they have come.
+pub struct Anims {
+    entries: HashMap<Pic, Anim>,
+    in_view: HashMap<Region, Vec<Pic>>,
+    limits: Limits,
+    /// Decoded frame bytes held.
+    bytes: usize,
+    stamp: u64,
+    /// When the frame timer is armed for, if it is.
+    armed: Option<f64>,
+}
+
+struct Anim {
+    state: State,
+    /// What it plays through, once its frames are here.
+    pixels: Pixels,
+    used: u64,
+}
+
+enum State {
+    /// Its bytes asked of the service (a strip).
+    Fetching,
+    Decoding { kind: Kind, source: Arc<[u8]> },
+    Ready { kind: Kind, source: Arc<[u8]>, play: Play },
+    /// Its frames let go to keep the bound; decoded again when shown.
+    Idle { kind: Kind, source: Arc<[u8]> },
+    /// Drawn still for good.
+    Still,
+}
+
+struct Play {
+    decoded: Decoded,
+    /// The frame shown.
+    at: usize,
+    /// When it began showing, on the poll clock; `None` while paused, as
+    /// gpui forgets its last frame time when a picture stops playing.
+    since: Option<f64>,
+}
+
+impl Anims {
+    pub fn new(limits: Limits) -> Anims {
+        Anims { entries: HashMap::new(), in_view: HashMap::new(), limits, bytes: 0, stamp: 0, armed: None }
+    }
+
+    /// `pic`'s bytes came: a GIF or WebP is decoded on `worker`, unless
+    /// it is known still. Whether they were taken.
+    pub fn offer(&mut self, pic: &Pic, kind: Kind, source: Arc<[u8]>, worker: &mut Worker) -> bool {
+        self.stamp += 1;
+        if let Some(anim) = self.entries.get(pic)
+            && matches!(anim.state, State::Still | State::Ready { .. } | State::Decoding { .. })
+        {
+            return false;
+        }
+        worker.run(Job::Animation { pic: pic.clone(), kind, source: source.clone(), limit: self.limits.each });
+        let anim = self.entries.entry(pic.clone()).or_insert_with(|| Anim { state: State::Fetching, pixels: Pixels::new(), used: 0 });
+        anim.state = State::Decoding { kind, source };
+        anim.used = self.stamp;
+        true
+    }
+
+    /// A strip for `pic` is wanted: whether to fetch its bytes (only the
+    /// first time).
+    pub fn want_strip(&mut self, pic: &Pic) -> bool {
+        self.stamp += 1;
+        if let Some(anim) = self.entries.get_mut(pic) {
+            anim.used = self.stamp;
+            return false;
+        }
+        self.entries.insert(pic.clone(), Anim { state: State::Fetching, pixels: Pixels::new(), used: self.stamp });
+        true
+    }
+
+    /// The strip for `pic` couldn't be had: it stays still.
+    pub fn strip_failed(&mut self, pic: &Pic, why: &str) {
+        log::warn!("animation {pic:?} not loaded: {why}; drawn still");
+        if let Some(anim) = self.entries.get_mut(pic) {
+            anim.state = State::Still;
+        }
+    }
+
+    /// The worker decoded `pic`: it shows its first frame. Whether what is
+    /// drawn changed (then [`Anims::trim`] keeps the bounds).
+    pub fn decoded(&mut self, pic: &Pic, result: Result<Decoded, Still>) -> bool {
+        let Some(anim) = self.entries.get_mut(pic) else { return false };
+        let State::Decoding { kind, source } = std::mem::replace(&mut anim.state, State::Still) else { return false };
+        match result {
+            Ok(decoded) => {
+                let (w, h) = (decoded.width, decoded.height);
+                anim.pixels.set(w, h, decoded.frames[0].0.clone());
+                self.bytes += decoded.bytes();
+                anim.state = State::Ready { kind, source, play: Play { decoded, at: 0, since: None } };
+                true
+            }
+            Err(Still::OneFrame) => false,
+            Err(why) => {
+                log::info!("animation {pic:?} drawn still: {why:?}");
+                false
+            }
+        }
+    }
+
+    /// What `pic` plays through, once its frames are here.
+    pub fn pixels(&self, pic: &Pic) -> Option<&Pixels> {
+        match &self.entries.get(pic)?.state {
+            State::Ready { .. } => Some(&self.entries.get(pic)?.pixels),
+            _ => None,
+        }
+    }
+
+    /// The frame `pic` shows, once its frames are here.
+    pub fn frame(&self, pic: &Pic) -> Option<usize> {
+        match &self.entries.get(pic)?.state {
+            State::Ready { play, .. } => Some(play.at),
+            _ => None,
+        }
+    }
+
+    /// Whether `pic` is decoding.
+    pub fn decoding(&self, pic: &Pic) -> bool {
+        matches!(self.entries.get(pic).map(|a| &a.state), Some(State::Decoding { .. }))
+    }
+
+    /// The animations `region` shows now, in place of those it showed: an
+    /// idle one among them is decoded again. Whether one came into view
+    /// (to wake a window that isn't drawing).
+    pub fn show(&mut self, region: Region, pics: Vec<Pic>, worker: &mut Worker) -> bool {
+        self.stamp += 1;
+        let before: HashSet<Pic> = self.in_view.values().flatten().cloned().collect();
+        let mut came = false;
+        for pic in &pics {
+            let Some(anim) = self.entries.get_mut(pic) else { continue };
+            anim.used = self.stamp;
+            came |= !before.contains(pic) && matches!(anim.state, State::Ready { .. });
+            if let State::Idle { kind, source } = &anim.state {
+                let (kind, source) = (*kind, source.clone());
+                worker.run(Job::Animation { pic: pic.clone(), kind, source: source.clone(), limit: self.limits.each });
+                anim.state = State::Decoding { kind, source };
+            }
+        }
+        self.in_view.insert(region, pics);
+        came
+    }
+
+    /// Whether any animation in view has its frames.
+    pub fn any_in_view(&self) -> bool {
+        self.in_view.values().flatten().any(|p| self.frame(p).is_some())
+    }
+
+    /// Play what is in view at `now` on the poll clock, if `playing` (the
+    /// window focused, motion not reduced): each animation whose frame's
+    /// time has passed shows the frame due now. When the next frame is due,
+    /// if one is playing. Those not playing pause on their frame.
+    pub fn advance(&mut self, now: f64, playing: bool) -> Option<f64> {
+        let shown: HashSet<&Pic> = self.in_view.values().flatten().collect();
+        let mut next: Option<f64> = None;
+        for (pic, anim) in &mut self.entries {
+            let State::Ready { play, .. } = &mut anim.state else { continue };
+            if !playing || !shown.contains(pic) {
+                play.since = None;
+                continue;
+            }
+            let frames = &play.decoded.frames;
+            let total: f64 = frames.iter().map(|(_, d)| d).sum();
+            let mut since = *play.since.get_or_insert(now);
+            // Whole loops gone by while nothing drew are skipped.
+            if now - since > total {
+                since += ((now - since) / total).floor() * total;
+            }
+            let mut at = play.at;
+            while now - since >= frames[at].1 - EPSILON {
+                since += frames[at].1;
+                at = (at + 1) % frames.len();
+            }
+            if at != play.at {
+                anim.pixels.set(play.decoded.width, play.decoded.height, frames[at].0.clone());
+                play.at = at;
+            }
+            play.since = Some(since);
+            let due = since + frames[at].1;
+            next = Some(next.map_or(due, |n: f64| n.min(due)));
+        }
+        next
+    }
+
+    /// The frame timer is to fire at `due`: whether to arm it (it isn't
+    /// armed for then or sooner).
+    pub fn arm(&mut self, due: f64, now: f64) -> bool {
+        if self.armed.is_some_and(|at| at > now && at <= due) {
+            return false;
+        }
+        self.armed = Some(due);
+        true
+    }
+
+    /// The frame timer fired.
+    pub fn fired(&mut self) {
+        self.armed = None;
+    }
+
+    /// Past the bounds, let go of what was used longest ago and isn't in
+    /// view: frames first, then whole animations. The animations forgotten
+    /// whole, whose still pictures go too.
+    pub fn trim(&mut self) -> Vec<Pic> {
+        let shown: HashSet<Pic> = self.in_view.values().flatten().cloned().collect();
+        let mut by_age: Vec<(u64, Pic)> = self.entries.iter().filter(|(p, _)| !shown.contains(*p)).map(|(p, a)| (a.used, p.clone())).collect();
+        by_age.sort_unstable_by_key(|(used, _)| *used);
+        for (_, pic) in &by_age {
+            if self.bytes <= self.limits.frames {
+                break;
+            }
+            let Some(anim) = self.entries.get_mut(pic).filter(|a| matches!(a.state, State::Ready { .. })) else { continue };
+            if let State::Ready { kind, source, play } = std::mem::replace(&mut anim.state, State::Still) {
+                self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
+                anim.state = State::Idle { kind, source };
+            }
+        }
+        let mut forgotten = Vec::new();
+        for (_, pic) in by_age {
+            if self.entries.len() <= self.limits.entries {
+                break;
+            }
+            if matches!(self.entries.get(&pic).map(|a| &a.state), Some(State::Decoding { .. } | State::Fetching)) {
+                continue;
+            }
+            if let Some(Anim { state: State::Ready { play, .. }, .. }) = self.entries.remove(&pic) {
+                self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
+            }
+            forgotten.push(pic);
+        }
+        forgotten
+    }
+
+    /// Decoded frame bytes held.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// How many animations are kept, in any state.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture_art::{animated_gif, emoji_strip, landscape};
+
+    #[test]
+    fn a_gif_decodes_every_frame_with_its_delay_and_a_strip_its_squares() {
+        let gif = animated_gif("t", 32, 16, 3, 70);
+        assert_eq!(Kind::sniff(&gif), Some(Kind::Gif));
+        let d = decode(Kind::Gif, &gif, usize::MAX).expect("frames");
+        assert_eq!((d.width, d.height, d.frames.len()), (32, 16, 3));
+        assert!(d.frames.iter().all(|(rgba, delay)| rgba.len() == 32 * 16 * 4 && (*delay - 0.07).abs() < 1e-9));
+        assert_ne!(d.frames[0].0, d.frames[1].0, "each frame differs");
+        let strip = decode(Kind::Strip, &emoji_strip(20, 5), usize::MAX).expect("strip");
+        assert_eq!((strip.width, strip.height, strip.frames.len()), (20, 20, 5));
+        assert!(strip.frames.iter().all(|(_, delay)| *delay == STRIP_DELAY));
+    }
+
+    #[test]
+    fn what_cant_play_is_drawn_still() {
+        assert_eq!(decode(Kind::Gif, &animated_gif("t", 8, 8, 1, 50), usize::MAX).err(), Some(Still::OneFrame));
+        let too_big = decode(Kind::Gif, &animated_gif("t", 64, 64, 4, 50), 64 * 64 * 4 * 2);
+        assert!(matches!(too_big, Err(Still::TooBig { .. })), "{too_big:?}");
+        assert!(matches!(decode(Kind::Gif, b"GIF89a broken", usize::MAX), Err(Still::Failed(_))));
+        assert_eq!(Kind::sniff(&landscape("t", 4, 4)), None, "a PNG isn't animated");
+    }
+
+    #[test]
+    fn a_large_gif_is_scaled_to_fit_the_box() {
+        let d = decode(Kind::Gif, &animated_gif("t", 960, 240, 2, 50), usize::MAX).expect("frames");
+        assert_eq!((d.width, d.height), (FRAME_BOX, FRAME_BOX / 4));
+    }
+
+    #[test]
+    fn frames_advance_with_the_clock_only_while_shown_and_playing() {
+        let mut worker = Worker::new(std::sync::Arc::new(|| {}));
+        let mut anims = Anims::new(Limits::DEFAULT);
+        let pic = Pic::Remote("https://media.example.com/t.gif".into());
+        anims.offer(&pic, Kind::Gif, animated_gif("t", 8, 8, 4, 100).into(), &mut worker);
+        worker.wait();
+        for done in worker.take_done() {
+            if let super::super::worker::Done::Animation { pic, result } = done {
+                anims.decoded(&pic, result);
+            }
+        }
+        let near = |due: Option<f64>, at: f64| due.is_some_and(|d| (d - at).abs() < 1e-9);
+        assert_eq!(anims.frame(&pic), Some(0));
+        assert_eq!(anims.advance(0.0, true), None, "nothing in view plays");
+        anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        assert!(near(anims.advance(1.0, true), 1.1), "the first frame shows its 100 ms from now");
+        assert!(near(anims.advance(1.25, true), 1.3));
+        assert_eq!(anims.frame(&pic), Some(2));
+        // Unfocused: it holds its frame, and nothing is due.
+        assert_eq!(anims.advance(5.0, false), None);
+        assert_eq!(anims.frame(&pic), Some(2));
+        // Playing again, it goes on from that frame.
+        assert!(near(anims.advance(9.0, true), 9.1));
+        assert_eq!(anims.frame(&pic), Some(2));
+        assert!(near(anims.advance(9.1, true), 9.2), "a frame's time come to the millisecond is come");
+        assert_eq!(anims.frame(&pic), Some(3));
+        anims.show(Region::Lightbox, Vec::new(), &mut worker);
+        assert_eq!(anims.advance(9.5, true), None, "out of view, it stops");
+    }
+
+    #[test]
+    fn past_the_bound_the_frames_not_in_view_go_and_come_back_when_shown() {
+        let mut worker = Worker::new(std::sync::Arc::new(|| {}));
+        let one = 8 * 8 * 4 * 4;
+        let mut anims = Anims::new(Limits { each: usize::MAX, frames: one * 2, entries: 3 });
+        let pics: Vec<Pic> = (0..4).map(|i| Pic::Remote(format!("https://media.example.com/{i}.gif"))).collect();
+        let mut forgotten = Vec::new();
+        for pic in &pics {
+            anims.offer(pic, Kind::Gif, animated_gif("t", 8, 8, 4, 100).into(), &mut worker);
+            worker.wait();
+            for done in worker.take_done() {
+                if let super::super::worker::Done::Animation { pic, result } = done {
+                    anims.decoded(&pic, result);
+                }
+            }
+            forgotten.extend(anims.trim());
+            anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        }
+        assert!(anims.bytes() <= one * 2, "{} bytes held", anims.bytes());
+        assert!(anims.len() <= 3);
+        assert_eq!(forgotten, vec![pics[0].clone()], "the oldest forgotten whole");
+        assert_eq!(anims.frame(&pics[3]), Some(0), "what is in view keeps its frames");
+        assert_eq!(anims.frame(&pics[1]), None, "the next oldest let its frames go");
+        // Shown again, it is decoded again.
+        anims.show(Region::Lightbox, vec![pics[1].clone()], &mut worker);
+        assert!(anims.decoding(&pics[1]));
+    }
+}

@@ -22,7 +22,17 @@ impl Teams {
     pub fn want_picture(&mut self, pic: &Pic) {
         let now = self.ui.clock.now();
         if self.m.media.want(pic, now) == Want::Fetch {
-            self.fetch_picture(pic.clone());
+            // The classic six reactions' art is the GPUI app's bundled own.
+            let bundled = match pic {
+                Pic::Reaction(key) => crate::reactions::bundled(key),
+                _ => None,
+            };
+            match bundled {
+                Some(png) => {
+                    self.m.media.fetched(pic, Ok(Some(png.to_vec())), now);
+                }
+                None => self.fetch_picture(pic.clone()),
+            }
         }
     }
 
@@ -49,6 +59,24 @@ impl Teams {
             self.fetch_picture(pic);
         }
         changed
+    }
+
+    /// The poll's last part for pictures: the PNGs made for Copy image go
+    /// on the clipboard, and the animations in view play, the frame timer
+    /// armed for the next frame due. Only while the window has the
+    /// keyboard focus and motion isn't reduced do they move, as gpui's.
+    pub fn play_media(&mut self, tx: &mut rune::Tx) {
+        for copied in self.m.media.take_copies() {
+            log::info!("copy of picture {} made", copied.oid);
+            self.on_png_for_copy(copied.full, copied.result, tx);
+        }
+        let now = self.ui.clock.now();
+        let playing = self.ui.focused && !self.m.media.reduced_motion();
+        if let Some(due) = self.m.media.anims.advance(now, playing)
+            && self.m.media.anims.arm(due, now)
+        {
+            self.ui.timers.arm(due, crate::timers::Timer::AnimFrame);
+        }
     }
 
     /// The sidebar shows rows `rows`: their people's pictures (a chat's
@@ -84,18 +112,53 @@ impl Teams {
     }
 
     /// `pane`'s transcript shows rows `rows`: their senders' pictures,
-    /// their pictures, a lone emoji's art and custom emoji reactions' art
-    /// are wanted.
+    /// their pictures, a lone emoji's art (and its animated strip),
+    /// reactions' art and link previews' pictures are wanted, for the rows
+    /// around too; the animations of the rows in view play.
     pub(crate) fn want_message_pictures(&mut self, pane: Pane, rows: Range<usize>) {
         let Some(conv) = self.m.panes[pane.ix()].conv.as_ref() else { return };
         let messages = conv.messages();
         let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
-        let pics: Vec<Pic> = messages.get(around).unwrap_or_default().iter().flat_map(message_pictures).collect();
+        let near = messages.get(around).unwrap_or_default();
+        let pics: Vec<Pic> = near.iter().flat_map(message_pictures).collect();
+        let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
+        let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
+        let playing: Vec<Pic> = messages.get(shown).unwrap_or_default().iter().flat_map(message_animations).collect();
         for pic in &pics {
             self.want_picture(pic);
         }
         self.m.media.show(Region::Transcript(pane), pics);
+        for pic in strips {
+            if self.m.media.anims.want_strip(&pic) {
+                self.fetch_strip(pic);
+            }
+        }
+        self.m.media.show_animations(Region::Transcript(pane), playing);
     }
+
+    /// Fetch a lone emoji's animated strip (the CDN's `40_anim_f`, public);
+    /// offline nothing goes out, and it stays still.
+    fn fetch_strip(&mut self, pic: Pic) {
+        let Pic::Emoji(key) = &pic else { return };
+        let url = teams_model::html::emoticon_asset_url(key, "40_anim_f");
+        self.svc.spawn(
+            move |client| async move { client.fetch_public(&url).await },
+            move |s: &mut Teams, result, _| {
+                s.m.media.strip_fetched(&pic, result.map_err(|e| format!("{e:#}")));
+                false
+            },
+        );
+    }
+}
+
+/// What of a message row may animate: its pictures from elsewhere (a GIF
+/// or WebP, known once its bytes come) and a lone emoji's strip.
+pub fn message_animations(m: &MessageVm) -> Vec<Pic> {
+    let mut pics: Vec<Pic> = m.images.iter().filter(|im| im.url.is_some()).filter_map(Pic::of_image).collect();
+    if let Some(key) = &m.standalone_emoji {
+        pics.push(Pic::Emoji(key.clone()));
+    }
+    pics
 }
 
 /// The pictures a message row draws.
@@ -110,7 +173,8 @@ pub fn message_pictures(m: &MessageVm) -> Vec<Pic> {
     if let Some(key) = &m.standalone_emoji {
         pics.push(Pic::Emoji(key.clone()));
     }
-    pics.extend(m.reactions.iter().filter(|(key, ..)| key.contains(';')).map(|(key, ..)| Pic::CustomEmoji(key.clone())));
+    pics.extend(m.reactions.iter().map(|(key, ..)| crate::reactions::reaction_pic(key)));
+    pics.extend(m.links.iter().filter_map(|l| l.picture_url()).map(Pic::LinkThumb));
     pics
 }
 
@@ -130,5 +194,10 @@ async fn fetch(client: &TeamsClient, pic: &Pic) -> anyhow::Result<Option<Vec<u8>
             Some((_, document)) => client.fetch_custom_emoji_image(document).await,
             None => Ok(None),
         },
+        Pic::Reaction(key) => client.fetch_public(&teams_model::emoji::emoticon_art_url(key)).await.map(Some),
+        // Through the service's thumbnail rendition, as the GPUI app draws
+        // them; only a web address over TLS.
+        Pic::LinkThumb(url) if url.starts_with("https://") => client.fetch_link_thumbnail(url).await.map(Some),
+        Pic::LinkThumb(_) => Ok(None),
     }
 }

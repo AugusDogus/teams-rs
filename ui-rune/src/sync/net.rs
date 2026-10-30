@@ -83,6 +83,7 @@ impl Teams {
             self.load_messages(pane, false);
         }
         self.refresh_presence();
+        self.load_emoji();
         true
     }
 }
