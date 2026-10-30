@@ -11,7 +11,6 @@ use teams_core::api::models::Person;
 use crate::layers::Layer;
 use crate::look::Look;
 use crate::menu;
-use crate::notice::Held;
 use crate::state::{Pane, Teams};
 
 /// Naming a group, while the dialog is open.
@@ -117,17 +116,6 @@ impl Teams {
         self.ui.layers.new_section_dialog = Some(NewSectionDialog { conv: conv.to_owned() });
     }
 
-    /// Make the section named in the dialog with its chat in it: a change
-    /// to the folder tree, which this copy doesn't load (the GPUI app's
-    /// `create_section` needs its version).
-    pub fn create_section(&mut self) {
-        if self.ui.menus.section.text.trim().is_empty() {
-            return self.notify("Give the section a name first.".to_owned());
-        }
-        self.ui.layers.new_section_dialog = None;
-        let why = self.held(Change::Other).unwrap_or(Held::NotYet);
-        self.hold("Making a section", why);
-    }
 }
 
 /// A dialog's field: Escape goes up the window's chain (closing the

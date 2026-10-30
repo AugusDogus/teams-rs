@@ -19,6 +19,7 @@ pub mod composer;
 mod escape;
 pub mod files;
 pub mod fixture_art;
+mod folders;
 mod float;
 mod fonts;
 mod gate;

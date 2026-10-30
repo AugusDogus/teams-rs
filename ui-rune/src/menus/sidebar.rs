@@ -6,10 +6,10 @@
 //! beside its row when the row is hovered or pressed, and goes when
 //! another row is hovered.
 //!
-//! The service's changes (read, unread, mute, hide) go through the write
-//! gate. Sections and a channel's or team's quiet are the GPUI app's own
-//! (its folder tree, its prefs.json), which this copy doesn't change: they
-//! are held with a notice.
+//! The service's changes (read, unread, mute, hide, a chat's section,
+//! `crate::folders`) go through the write gate. A channel's or team's
+//! quiet is the GPUI app's own (its prefs.json), which this copy doesn't
+//! change: it is held with a notice.
 
 use rune::{El, Tx, col, text};
 use teams_core::api::Change;
@@ -18,7 +18,6 @@ use teams_model::vm::channel_link;
 use crate::layers::Layer;
 use crate::look::Look;
 use crate::menu::{self, Place};
-use crate::notice::Held;
 use crate::prefs::Prefs;
 use crate::state::Teams;
 
@@ -96,17 +95,6 @@ impl Teams {
             MenuTarget::Chat | MenuTarget::Channel => self.is_muted(id),
         };
         self.ui.layers.sidebar_menu = Some(SidebarMenu { id: id.to_owned(), target, unread, section, muted, open: None, at });
-    }
-
-    /// The user's sections, by id and name: the sidebar's folders, which
-    /// are the Favorites and the user's own (the GPUI app's `sections`).
-    pub fn sections(&self) -> Vec<(String, String)> {
-        self.m.sidebar.folders.iter().map(|f| (f.id.clone(), f.name.clone())).collect()
-    }
-
-    /// The section a chat is filed under, if any.
-    pub fn section_of(&self, id: &str) -> Option<String> {
-        self.m.sidebar.folders.iter().find(|f| f.chats.iter().any(|c| c.id == id)).map(|f| f.id.clone())
     }
 
     /// Muted by the service, or here (a channel's own mute or its team's).
@@ -246,14 +234,6 @@ impl Teams {
     pub fn set_notify_level(&mut self, target: MenuTarget, _level: Option<NotifyLevel>) {
         let why = self.held_setting();
         self.hold(if target == MenuTarget::Team { "Changing a team's notifications" } else { "Changing a channel's notifications" }, why);
-    }
-
-    /// File a chat under a section, or under none: a change to the folder
-    /// tree, which this copy doesn't load (the GPUI app's
-    /// `move_to_section` needs its version).
-    pub fn move_to_section(&mut self, _id: &str, _section: Option<String>) {
-        let why = self.held(Change::Other).unwrap_or(Held::NotYet);
-        self.hold("Moving a chat to a section", why);
     }
 
     /// What the notification row says under its label: the level in

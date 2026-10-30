@@ -1,9 +1,10 @@
-//! A channel's Files tab, offline over the
+//! A channel's Files tab and the sidebar's sections, offline over the
 //! synthetic fixtures and an invented drive: the top bar's Files opens the
 //! tab over the channel and closes it; a folder opens in place and the
 //! path goes back up; a file opens in the browser; a listing for a folder
 //! the tab has left is ignored; the channel opening another chat closes
-//! it.
+//! it. Sections come from the folder service's tree once it has come, and
+//! a move to one is a change the offline window holds.
 
 use rune::Runtime;
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENTS, channel, element, files, files_folder, fixture_drive, keys, settle, tap};
@@ -96,4 +97,26 @@ fn the_channel_opening_another_chat_closes_its_files() {
     rt.update(|s, tx| s.open_from_sidebar(DESIGN_REVIEW, tx));
     settle(&mut rt);
     assert!(rt.state.ui.files.is_none() && rt.find("files").is_none());
+}
+
+#[test]
+fn sections_come_from_the_folder_tree_once_it_has_come_and_a_move_is_held_offline() {
+    let mut rt = shown(channel());
+    // Before the tree: the sidebar's sections.
+    assert_eq!(rt.state.sections().into_iter().map(|(id, _)| id).collect::<Vec<_>>(), ["fx-pinned"]);
+    let tree: teams_core::api::models::FoldersResponse = serde_json::from_value(serde_json::json!({
+        "folderHierarchyVersion": 12,
+        "conversationFolders": [
+            { "id": "fx-pinned", "name": "Pinned", "folderType": "UserCreated", "conversationFolderItems": [{ "conversationId": DESIGN_REVIEW }] },
+            { "id": "fx-later", "name": "Later", "folderType": "UserCreated", "conversationFolderItems": [] },
+            { "id": "fx-recent", "folderType": "RecentChats", "conversationFolderItems": [] }
+        ]
+    }))
+    .expect("a folder tree");
+    rt.update_if(|s, _| s.on_folders(Ok(tree)));
+    let sections: Vec<String> = rt.state.sections().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(sections, ["fx-pinned", "fx-later"], "the user's own; no system folder");
+    assert_eq!(rt.state.section_of(DESIGN_REVIEW).as_deref(), Some("fx-pinned"));
+    rt.update(|s, _| s.move_to_section(DESIGN_REVIEW, Some("fx-later".to_owned())));
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Moving a chat to a section").as_str()));
 }

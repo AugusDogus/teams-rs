@@ -61,6 +61,9 @@ pub struct Model {
     /// Our follow of each channel thread (by its root), from the posts
     /// loaded.
     pub follows: HashMap<String, teams_model::vm::ThreadFollow>,
+    /// The sidebar's sections as the folder service holds them, with the
+    /// version a change names; `None` until they load.
+    pub folders: Option<teams_core::api::models::FoldersResponse>,
 }
 
 /// The signed-in user, from the session the GPUI app saved.
@@ -241,6 +244,7 @@ impl Teams {
                 emoji,
                 activity: Default::default(),
                 follows: HashMap::new(),
+                folders: None,
             },
             ui: WinUi {
                 recent_shown: RECENT_PAGE,
