@@ -173,7 +173,9 @@ impl Teams {
         }
     }
 
-    /// A press on the surface off the menus: the open one closes.
+    /// The bar's menu closes: a press on the surface off it, Escape, a
+    /// choice made. Its own close, as each overlay that isn't a layer has
+    /// (`chrome`'s rule): the layers' `dismiss_top_layer` is never it.
     pub fn close_call_popover(&mut self) {
         let reactions = self.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == "reactions");
         self.m.write().call.ui.popover = None;
@@ -318,9 +320,15 @@ impl Teams {
     }
 
     /// The shortcuts while a call runs (Ctrl on Linux, Cmd on macOS, with
-    /// Shift): M mutes, O turns the camera, H hangs up; and on the
+    /// Shift): M mutes, O turns the camera, H hangs up; Escape closes the
+    /// bar's menu open in this window (no layer or palette over it); and on the
     /// pre-join screen Enter joins. Whether `ev` was one.
     pub fn call_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape && self.m.read().call.ui.popover.is_some() && self.call_drawn_here() && self.ui.layers.top().is_none() && !self.search_open() {
+            self.close_call_popover();
+            tx.instant();
+            return true;
+        }
         if self.m.read().call.prejoin.is_some() && self.call_drawn_here() && ev.key == Key::Enter && !ev.mods.shift && !ev.mods.cmd && !ev.mods.alt {
             self.join_from_prejoin();
             tx.instant();

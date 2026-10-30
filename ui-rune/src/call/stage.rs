@@ -10,7 +10,7 @@
 //! drag panning and a double click toggling the fit and twice it, and the
 //! tiles go to a strip of small ones under it.
 
-use rune::{Color, Cursor, Drag, El, Live, Phase, SurfaceFit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, Drag, El, Live, Phase, SurfaceFit, Tx, col, el, icon, row, text};
 use teams_model::call::{TILE_GAP, TileLayout, letterbox, share_stage};
 
 use crate::call::video::{Board, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE, SlotVideo};
@@ -19,8 +19,6 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::state::Teams;
-
-const SHARER: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// One person on the stage.
 pub struct Tile<'a> {
@@ -101,18 +99,21 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
 /// One tile, as the GPUI app's `call_tile`.
 pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     let Tile { name, id, user_id, is_me, muted, ring, video } = tile;
+    let k = &t.kit;
+    // Over a picture the name is white on its dark wash, whatever the theme.
+    let (ink, quiet) = if video.is_some() { (k.c.white, k.c.white.alpha(0.75)) } else { (t.text, t.secondary) };
     // Kept inside the tile: a long name is cut short, "(You)" stays.
-    let mut label = row().gap(4.0).items_center().min_w(0.0).child(t.name(&name).font(if layout.small { look::META } else { look::LABEL }).color(t.text).truncate().shrink());
+    let mut label = row().gap(4.0).items_center().min_w(0.0).child(t.name(&name).font(if layout.small { look::META } else { look::LABEL }).color(ink).truncate().shrink());
     if is_me {
-        label = label.child(text("(You)").font(if layout.small { look::META } else { look::LABEL }).color(t.secondary));
+        label = label.child(text("(You)").font(if layout.small { look::META } else { look::LABEL }).color(quiet));
     }
-    let label = row().max_w(layout.w - 20.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(t.danger)));
-    let base = el().key(format!("call-tile-{id}")).size(layout.w, layout.h()).radius(12.0).fill(t.canvas).border(2.0, t.border).clip_rounded(12.0);
+    let label = row().max_w(layout.w - 20.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(k.c.danger.icon)));
+    let base = el().key(format!("call-tile-{id}")).size(layout.w, layout.h()).radius(k.radius.xl).fill(k.c.bg_deep).border(2.0, t.border).clip_rounded(k.radius.xl);
     let body = match video {
         Some(v) => base
             // Inside the tile's border, carrying its inner radius.
-            .child(el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(10.0).native_surface(&v.surface, SurfaceFit::Fill))
-            .child(row().pin(Some(10.0), None, None, Some(8.0)).py(3.0).radius(6.0).fill(Color::BLACK.alpha(0.55)).child(label)),
+            .child(el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(k.radius.xl - 2.0).native_surface(&v.surface, SurfaceFit::Fill))
+            .child(row().pin(Some(10.0), None, None, Some(8.0)).py(3.0).radius(k.radius.sm).fill(Color::BLACK.alpha(0.55)).child(label)),
         None => {
             let picture = user_id.as_ref().and_then(|u| s.m.read().media.picture(&Pic::Avatar(u.clone())));
             let face = crate::avatar::person(&name, &id, picture.as_ref(), layout.avatar);
@@ -124,7 +125,7 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     let sending = is_me && s.m.read().call.call.as_ref().is_some_and(|c| c.camera);
     let body = body.children(sending.then(|| crate::call::prejoin::background_pill(s, &s.camera_background(), true, t)).flatten());
     // The ring over the hairline, lit while they talk.
-    let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(12.0).border(2.0, t.accent).inert();
+    let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(k.radius.xl).border(2.0, t.accent).inert();
     let lit = match ring {
         Some(live) => lit.live_opacity(live),
         None => lit.opacity(0.0),
@@ -193,7 +194,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
             true
         })
         .child(picture)
-        .child(row().key("share-sharer").pin(Some(10.0), Some(10.0), None, None).px(8.0).py(3.0).radius(6.0).fill(t.overlay_strong).child(text(sharer).key("share-sharer-text").font(SHARER).color(t.text)))
+        .child(row().key("share-sharer").pin(Some(10.0), Some(10.0), None, None).px(8.0).py(3.0).radius(t.kit.radius.sm).fill(Color::BLACK.alpha(0.55)).child(text(sharer).key("share-sharer-text").font(look::META).color(t.kit.c.white)))
 }
 
 impl Teams {

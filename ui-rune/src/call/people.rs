@@ -6,7 +6,7 @@
 //! on the service (a group chat made, or the person added to the one
 //! carrying the call), through the write gate, then the add on the call.
 
-use rune::{Cursor, El, TextStyle, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
@@ -15,8 +15,6 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::state::Teams;
-
-const HEAD: TextStyle = TextStyle::new(12.0, 400.0).lh(17.0);
 
 /// The list.
 pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
@@ -39,29 +37,22 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
             .items_center()
             .child(crate::avatar::person(name, &user, picture.as_ref(), 32.0))
             .child(label)
-            .child(icon(if muted { &icons::MIC_OFF } else { &icons::MIC }, 14.0).color(if muted { t.danger } else { t.tertiary }))
+            .child(icon(if muted { &icons::MIC_OFF } else { &icons::MIC }, 14.0).color(if muted { t.kit.c.danger.icon } else { t.kit.c.icon_faint }))
     };
     let mut list = col().key("call-people").w_full().py(6.0);
     // Bring someone in (a direct call: it moves onto a group chat).
     if !call.is_meeting {
+        let k = &t.kit;
+        // A row as the kit lights its rows under the pointer and pressed.
+        let add = row().key("call-add-people").role("button").label("Add people").mx(8.0).px(6.0).py(6.0).gap(10.0).items_center().radius(k.radius.md);
         list = list.child(
-            row()
-                .key("call-add-people")
-                .mx(8.0)
-                .px(6.0)
-                .py(6.0)
-                .gap(10.0)
-                .items_center()
-                .radius(6.0)
-                .hover(t.overlay)
-                .press(look::faded(t.canvas, 0.65))
-                .cursor(Cursor::Pointer)
-                .child(col().size(32.0, 32.0).radius(16.0).fill(t.inset).center().child(icon(&icons::CIRCLE_PLUS, 16.0).color(t.secondary)))
+            k.interactive(add)
+                .child(col().size(32.0, 32.0).radius(16.0).fill(k.c.layer_02).center().child(icon(&icons::CIRCLE_PLUS, 16.0).color(k.c.icon_muted)))
                 .child(text("Add people").font(look::LABEL).color(t.text))
                 .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall)),
         );
     }
-    list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(HEAD).color(t.tertiary)));
+    list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(look::SECTION).color(t.tertiary)));
     if !in_roster {
         list = list.child(person(&s.m.read().me.mri(), &s.m.read().me.name, true, call.muted));
     }

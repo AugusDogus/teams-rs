@@ -13,16 +13,15 @@
 //! stream (joining the page's session, which the others see) are the
 //! GPUI app's and not in this copy yet: the panel says it is read only.
 
-use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::call::ActiveCall;
 use crate::call::controls::CallSide;
-use crate::icons;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
 
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
-const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
+const NOTE: rune::TextStyle = look::NOTE;
 
 /// The meeting's notes, as read for the call's thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,14 +49,9 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         CallSide::Notes => ("Notes", "call-notes-close"),
     };
     let read_only = which == CallSide::Notes && s.m.read().call.ui.notes.as_ref().is_some_and(|n| matches!(n.state, NotesState::Ready(_)));
-    let close = col()
-        .key(close_key)
-        .padding(4.0)
-        .radius(6.0)
-        .hover(t.overlay)
-        .cursor(Cursor::Pointer)
-        .child(icon(&icons::X, 14.0).color(t.secondary))
-        .on_press(move |s: &mut Teams| s.toggle_call_side(which));
+    let k = &t.kit;
+    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).label(format!("Close {}", title.to_lowercase())).help("Close");
+    let close = close.on_press(move |s: &mut Teams| s.toggle_call_side(which)).build(k).key(close_key);
     let header = row()
         .key("call-side-header")
         .w_full()
@@ -65,7 +59,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         .px(14.0)
         .gap(8.0)
         .items_center()
-        .child(text(title).font(TITLE).color(t.text))
+        .child(text(title).font(look::TITLE).color(t.text))
         .children(read_only.then(|| text("read only").font(look::META).color(t.tertiary)))
         .child(el().grow(1.0))
         .child(close);

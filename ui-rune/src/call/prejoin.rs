@@ -465,7 +465,7 @@ fn picker_list(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Lo
             })
     });
     let anchor = format!("prejoin-dev-{}", which.label());
-    crate::call::popovers::shadow_lg(col())
+    t.kit.elevate(col(), &t.kit.elevation.floating)
         .key(format!("prejoin-list-{}", which.label()))
         .w(480.0)
         .max_h(240.0)

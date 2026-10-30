@@ -8,10 +8,12 @@
 //! was closed). Icons with their tooltips, no labels. The pre-join screen
 //! and the ringing card are drawn here too, over the window.
 
-use rune::{Color, Cursor, El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{El, Icon, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::call::controls::{CallPopover, CallSide};
 use crate::call::{ActiveCall, incoming, popovers, prejoin, side, stage};
+use crate::chrome::{self, Tone};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -21,8 +23,8 @@ pub const HEADER_H: f32 = 44.0;
 /// The control bar's height.
 pub const BAR_H: f32 = 72.0;
 
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
-const BADGE: TextStyle = TextStyle::new(10.0, 600.0).lh(14.0);
+/// Tabular figures, for counts that change in place.
+const TNUM: &str = "'tnum' 1";
 
 /// What of a call covers the window `size` big: the pre-join screen, or
 /// the call's surface, where the call is drawn in this window. Kit
@@ -49,7 +51,9 @@ pub fn ringing(s: &Teams) -> Option<El> {
     incoming::view(s, &Look::current())
 }
 
-/// The in-call surface.
+/// The in-call surface. The bar's menus go into `floating`, over the
+/// window, each closing through its own close
+/// ([`Teams::close_call_popover`]).
 fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
     let header = row()
         .key("call-header")
@@ -60,10 +64,10 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .gap(10.0)
         .items_center()
         .window_drag()
-        .child(t.name(&call.title).key("call-title").font(TITLE).color(t.text).truncate().shrink())
+        .child(t.name(&call.title).key("call-title").font(look::TITLE).color(t.text).truncate().shrink())
         // A box for the clock as it reads now, room for it to grow (the
         // view runs again when the state changes the words).
-        .child(text(call.clock.get().to_string()).key("call-clock").font(look::SMALL).color(t.tertiary).min_w(72.0).live_text(&call.clock))
+        .child(text(call.clock.get().to_string()).key("call-clock").font(look::META).color(t.tertiary).min_w(72.0).live_text(&call.clock))
         .child(el().grow(1.0));
     let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t, floating));
     let panel_w = if side.is_some() { s.m.read().call.ui.panel_w } else { 0.0 };
@@ -75,6 +79,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .child(stage::view(s, call, size, panel_w, t))
         .children(popovers::float(s, call, t))
         .children(side);
+    floating.extend(popovers::view(s, call, t));
     col()
         .key("call-surface")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -87,12 +92,11 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .child(middle)
         .child(el().w_full().h(1.0).fill(t.border))
         .child(bar(s, call, t))
-        .children(popovers::view(s, call, t))
 }
 
 /// A group of bar buttons on one rounded surface.
 fn pill(key: &str, t: &Look) -> El {
-    row().key(key).h(44.0).padding(4.0).gap(2.0).items_center().radius(10.0).fill(t.overlay)
+    row().key(key).padding(4.0).gap(2.0).items_center().radius(t.kit.radius.xl).fill(t.overlay)
 }
 
 /// A point `x` along a pill's top that one of its menus hangs over, as
@@ -101,65 +105,91 @@ fn menu_point(key: &str, x: f32) -> El {
     el().key(key).pin(Some(x), Some(0.0), None, None).size(0.0, 0.0).inert()
 }
 
-/// A bar button: an icon with a tooltip; `danger` draws it as the muted
-/// microphone (red on its own red tint), `active` as a switched-on state.
-fn button(key: &str, glyph: &'static Icon, tip: &str, danger: bool, active: bool, t: &Look) -> El {
-    // The GPUI app's hovers replace the fill (the red tint at 0.3, the
-    // accent at 0.85); rune's draw over it, so each is what turns the fill
-    // into that.
-    let (bg, fg, hover) = if danger {
-        (t.danger.alpha(0.22), t.danger, t.danger.alpha((0.3 - 0.22) / (1.0 - 0.22)))
-    } else if active {
-        (t.accent, Color::WHITE, look::faded(t.canvas, 0.85))
-    } else {
-        (Color::TRANSPARENT, t.text, t.overlay_strong)
-    };
-    col().key(key).size(44.0, 36.0).radius(8.0).fill(bg).hover(hover).center().cursor(Cursor::Pointer).help(tip).child(icon(glyph, 18.0).color(fg))
+/// A call shortcut's accelerator for a button's tooltip: the command key
+/// (Ctrl here, Cmd on macOS) with Shift and `c`, as `call_key` reads it.
+fn shortcut(c: char) -> String {
+    let command = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    format!("{command}+shift+{c}")
 }
 
-/// The chevron beside a bar button, opening its menu.
-fn chevron(key: &str, tip: &str, open: bool, danger: bool, t: &Look) -> El {
-    col()
+/// A bar button: a kit ghost icon button, 36 points, with its tooltip
+/// (and its shortcut's keys), its pressed fill while `on`. Out of the Tab
+/// order, and a press leaves the keyboard where it was
+/// ([`chrome::keeps_focus`]): Space after a click on it reaches the
+/// window's keys, never the button again (the keyboard has Ctrl+Shift+M,
+/// O and H).
+fn button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: Option<char>, on: bool, press: fn(&mut Teams)) -> El {
+    let mut b = IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).label(tip).help(tip).expanded(on);
+    if let Some(c) = keys {
+        b = b.shortcut(shortcut(c));
+    }
+    chrome::keeps_focus(b.on_press(press).build(k).key(key))
+}
+
+/// The muted microphone, unmistakably red (a stand-in: rune-kit's
+/// IconButton has no danger tone, gap G13): the danger tint under a red
+/// edge and glyph, the kit's hover and press over it, the size, tooltip
+/// and keyboard of the other bar buttons.
+fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: char, press: fn(&mut Teams)) -> El {
+    let tooltip = format!("{tip}  {}", shortcut_keys(keys));
+    let face = row()
         .key(key)
-        .size(22.0, 36.0)
-        .radius(8.0)
-        .fill(if open { t.overlay_strong } else { Color::TRANSPARENT })
-        .hover(t.overlay_strong)
+        .role("button")
+        .label(tip)
+        .help(tooltip)
+        .size(36.0, 36.0)
         .center()
-        .cursor(Cursor::Pointer)
-        .help(tip)
-        .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 13.0).color(if danger { t.danger } else { t.secondary }))
+        .radius(k.radius.lg)
+        .fill(k.c.danger.bg)
+        .border(1.0, k.c.danger.border);
+    chrome::keeps_focus(k.interactive(face).child(icon(glyph, 18.0).key("icon").color(k.c.danger.icon)).on_press(press))
+}
+
+/// A shortcut's keys as the kit's tooltips write them ("Ctrl+Shift+M").
+fn shortcut_keys(c: char) -> String {
+    let caps = shortcut(c).parse::<rune::Shortcut>().map(|s| s.menu_keycaps()).unwrap_or_default();
+    caps.join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
+/// The chevron beside a bar button, opening its menu: a kit ghost button
+/// as tall as the bar's, narrower.
+fn chevron(k: &Kit, key: &str, tip: &str, open: bool, press: fn(&mut Teams)) -> El {
+    let glyph = if open { k.glyph.chevron_up } else { k.glyph.chevron_down };
+    let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::ExtraLarge).label(tip).help(tip).expanded(open).on_press(press);
+    chrome::keeps_focus(b.build(k).key(key).w(22.0))
 }
 
 /// The control bar: the controls centred between two equal halves, the
 /// side panels' switches riding the right one.
 fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
+    let k = &t.kit;
     let open = |kind: &str| s.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == kind);
     let muted = call.muted;
     let cam = call.camera;
+    let mic = if muted {
+        muted_button(k, "call-mic", &icons::MIC_OFF, "Unmute", 'm', |s: &mut Teams| s.toggle_mute())
+    } else {
+        button(k, "call-mic", &icons::MIC, "Mute", Some('m'), false, |s: &mut Teams| s.toggle_mute())
+    };
     let av = pill("call-mic-pill", t)
-        .child(button("call-mic", if muted { &icons::MIC_OFF } else { &icons::MIC }, if muted { "Unmute" } else { "Mute" }, muted, false, t).on_press(|s: &mut Teams| s.toggle_mute()))
-        .child(chevron("call-mic-more", "Audio devices", open("devices"), muted, t).on_press(|s: &mut Teams| s.toggle_call_popover("devices")))
+        .child(mic)
+        .child(chevron(k, "call-mic-more", "Audio devices", open("devices"), |s: &mut Teams| s.toggle_call_popover("devices")))
         .child(el().w(6.0))
-        .child(button("call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, false, false, t).on_press(|s: &mut Teams| s.toggle_camera()))
-        .child(chevron("call-video-more", "Camera options", open("camera") || open("video"), false, t).on_press(|s: &mut Teams| s.toggle_call_popover("camera")))
+        .child(button(k, "call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, Some('o'), false, |s: &mut Teams| s.toggle_camera()))
+        .child(chevron(k, "call-video-more", "Camera options", open("camera") || open("video"), |s: &mut Teams| s.toggle_call_popover("camera")))
         .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
         .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
     let sharing = call.sharing;
     let share = pill("call-share-pill", t)
-        .child(button("call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { "Share your screen" }, false, sharing, t).on_press(|s: &mut Teams| s.toggle_share()))
-        .child(button("call-react", &icons::SMILE_PLUS, "React", false, open("reactions"), t).on_press(|s: &mut Teams| s.toggle_call_popover("reactions")))
+        .child(button(k, "call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { "Share your screen" }, None, sharing, |s: &mut Teams| s.toggle_share()))
+        .child(button(k, "call-react", &icons::SMILE_PLUS, "React", None, open("reactions"), |s: &mut Teams| s.toggle_call_popover("reactions")))
         .child(menu_point(popovers::REACTIONS_AT.0, popovers::REACTIONS_AT.1));
-    let leave = col()
+    // Filled red, ours on the Kit's tokens (rune-kit has no filled danger
+    // button, G13), as tall as the bar's buttons.
+    let leave = chrome::filled(k, "Leave", Some(&icons::PHONE_OFF), Tone::Danger)
         .key("call-leave")
-        .size(64.0, 44.0)
-        .radius(10.0)
-        .fill(t.danger)
-        .hover(look::faded(t.canvas, 0.85))
-        .center()
-        .cursor(Cursor::Pointer)
-        .help("Leave")
-        .child(icon(&icons::PHONE_OFF, 20.0).color(Color::WHITE))
+        .h(36.0)
+        .help(format!("Leave  {}", shortcut_keys('h')))
         .on_press(|s: &mut Teams| s.end_call());
     let controls = row().gap(12.0).items_center().child(av).child(share).child(leave);
     row()
@@ -176,30 +206,41 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
 
 /// The side panels' switches: the people (with the count), a meeting's
 /// notes, the chat (with what arrived while it was closed); the open
-/// panel's lit, and the chat's and notes' faded while the call has no
-/// chat yet.
+/// panel's in the pressed fill, and the chat's and notes' disabled while
+/// the call has no chat yet.
 fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
+    let k = &t.kit;
     let side = s.m.read().call.ui.side;
     let has_chat = s.call_chat_conv().is_some();
     let count = stage::tiles(s, call, &s.m.read().call.ui.video).len();
     let people_open = side == Some(CallSide::People);
-    let people = row()
-        .key("call-people-count")
-        .h(36.0)
-        .px(10.0)
-        .gap(5.0)
-        .radius(8.0)
-        .items_center()
-        .fill(if people_open { t.accent } else { Color::TRANSPARENT })
-        .hover(if people_open { look::faded(t.canvas, 0.85) } else { t.overlay_strong })
-        .cursor(Cursor::Pointer)
+    // The count is what it draws; "People" is what it is called.
+    let people = Button::new("People")
+        .icon(&icons::USERS)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::ExtraLarge)
+        .expanded(people_open)
         .help("People")
-        .child(icon(&icons::USERS, 18.0).color(if people_open { Color::WHITE } else { t.text }))
-        .child(text(format!("{count}")).font(look::LABEL).color(if people_open { Color::WHITE } else { t.text }))
-        .on_press(|s: &mut Teams| s.toggle_call_side(CallSide::People));
-    let faded = |b: El, side: CallSide| if has_chat { b.on_press(move |s: &mut Teams| s.toggle_call_side(side)) } else { b.opacity(0.4) };
-    let notes = call.is_meeting.then(|| faded(button("call-notes", &icons::NOTEBOOK_PEN, "Notes", false, side == Some(CallSide::Notes), t), CallSide::Notes));
+        .label_with(move |font, ink| text(format!("{count}")).key("label").font(font.features(TNUM)).color(ink))
+        .on_press(|s: &mut Teams| s.toggle_call_side(CallSide::People))
+        .build(k)
+        .key("call-people-count")
+        .px(10.0);
+    let switch = |key: &str, glyph: &'static Icon, tip: &str, which: CallSide| {
+        let b = IconButton::new(glyph)
+            .variant(IconButtonVariant::Ghost)
+            .control_size(ControlSize::ExtraLarge)
+            .label(tip)
+            .help(tip)
+            .expanded(side == Some(which))
+            .disabled(!has_chat)
+            .on_press(move |s: &mut Teams| s.toggle_call_side(which));
+        chrome::keeps_focus(b.build(k).key(key))
+    };
+    let notes = call.is_meeting.then(|| switch("call-notes", &icons::NOTEBOOK_PEN, "Notes", CallSide::Notes));
     let chat_open = side == Some(CallSide::Chat);
+    // A count in the danger colour (rune-kit's Badge has no danger
+    // variant, G13).
     let unseen = (!chat_open && call.chat_unseen > 0).then(|| {
         row()
             .key("call-chat-unseen")
@@ -208,13 +249,13 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
             .h(16.0)
             .px(4.0)
             .radius(8.0)
-            .fill(t.danger)
+            .fill(k.c.danger.icon)
             .center()
             .inert()
-            .child(text(format!("{}", call.chat_unseen)).key("call-chat-unseen-count").font(BADGE).color(Color::WHITE))
+            .child(text(format!("{}", call.chat_unseen)).key("call-chat-unseen-count").font(k.ty.small_medium.features(TNUM)).color(k.c.white))
     });
-    let chat = el().child(faded(button("call-chat", &icons::MESSAGE_SQUARE, "Chat", false, chat_open, t), CallSide::Chat)).children(unseen);
-    pill("call-switches", t).child(people).children(notes).child(chat)
+    let chat = el().child(switch("call-chat", &icons::MESSAGE_SQUARE, "Chat", CallSide::Chat)).children(unseen);
+    pill("call-switches", t).child(chrome::keeps_focus(people)).children(notes).child(chat)
 }
 
 impl Teams {

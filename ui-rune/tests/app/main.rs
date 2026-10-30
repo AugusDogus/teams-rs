@@ -6,6 +6,7 @@
 
 mod chrome;
 mod focus_composer;
+mod labels_call;
 mod labels_shell;
 mod m10_cal_cards;
 mod m10_calendar;
