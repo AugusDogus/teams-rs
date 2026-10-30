@@ -27,6 +27,7 @@ use rune::{Cx, El, Tx};
 use teams_core::api::TeamsClient;
 use teams_core::api::models::{GraphCalendar, GraphEvent, WorkingHours};
 use teams_model::EventVm;
+use teams_model::activity::MeetingRef;
 use teams_model::calendar::{self as cal, CalDrag, CalView};
 use teams_model::vm::{build_event, build_event_from_graph};
 
@@ -291,6 +292,38 @@ impl Teams {
             self.show_view(teams_model::AppView::Calendar);
         }
         self.load_calendar();
+    }
+
+    /// A Calendar notice opened from the Activity feed (the GPUI app's
+    /// `open_meeting_notice`): the grid goes to the meeting's day, fetched
+    /// afresh so an invite that arrived since the last load is drawn, on
+    /// the morning, and the meeting's dialog opens once Graph has read it,
+    /// as the web client's deep link does. A notice naming no meeting
+    /// shows the calendar.
+    pub fn open_meeting_notice(&mut self, meeting: Option<MeetingRef>) {
+        let Some(m) = meeting else { return self.show_view(teams_model::AppView::Calendar) };
+        self.leave_settings();
+        let day = m.start.map(|t| t.with_timezone(&Local).date_naive()).unwrap_or_else(|| self.ui.cal.today());
+        self.cal_go_to(day);
+        if self.ui.cal.view != CalView::Month {
+            self.ui.cal.to_morning = true;
+        }
+        let id = m.event_id;
+        self.svc.spawn(move |client| async move { client.graph_event(&id).await }, |s: &mut Teams, result, _| s.on_meeting_notice_event(result));
+    }
+
+    /// The event a Calendar notice names, read: its dialog opens.
+    pub fn on_meeting_notice_event(&mut self, result: anyhow::Result<GraphEvent>) -> bool {
+        match result {
+            Ok(event) => {
+                self.open_event(build_event_from_graph(event, None));
+                true
+            }
+            Err(e) => {
+                log::warn!("a meeting notice's event wasn't read (the calendar shows its day): {e:#}");
+                false
+            }
+        }
     }
 
     /// The sidebar's month walks without moving the grid.

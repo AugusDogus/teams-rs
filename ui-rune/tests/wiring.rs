@@ -5,11 +5,20 @@
 //! window's layers, and a pick lands in the box; Escape peels every lane's
 //! layers in the stack's order, then the palette, then the reply; the
 //! notice sits over the composer and over its toast; the window's
-//! shortcuts reach it while the composer has the keyboard.
+//! shortcuts reach it while the composer has the keyboard. Then the
+//! threads', the calendar's and the settings' lanes: the sidebar's stack
+//! heads the activity with the meetings due, whose Alerts tab snoozes,
+//! brings back and dismisses them; a Calendar notice in the feed opens its
+//! day and its dialog; Escape peels the calendar's and the settings'
+//! layers, then the channel's Files tab, then its thread, and on the
+//! settings page closes only what is over it.
 
 use rune::{Key, Mods, Runtime};
+use teams_model::AppView;
+use teams_model::activity::ActivityTab;
+use teams_model::calendar::CalView;
 use teams_rune::composer::Context;
-use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, notes, settle, tap};
+use teams_rune::testing::{self, DESIGN_REVIEW, calendar as fx, element, fixture_me, fixtures, keys, notes, settle, tap};
 use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPicker, SearchMode, Teams};
 
 /// Our newest message in the design review.
@@ -322,4 +331,152 @@ fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
 /// focused, and the model says so.
 fn composer_has_keys(rt: &Runtime<Teams>) -> bool {
     rt.state.composer(Pane::Main).edit.focused && rt.find("composer-input").is_some() && element(rt, "composer-input").focused
+}
+
+/// The text drawn inside the element keyed `key`, in order.
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
+}
+
+/// The threads' invented feed on the Activity view, with the calendar's
+/// reminders come: two meetings due, a third later.
+fn activity_and_reminders() -> Runtime<Teams> {
+    let mut s = testing::activity();
+    let list = fx::reminder_list(&s);
+    s.on_reminders(Ok(list));
+    s.tick_reminders();
+    shown(s)
+}
+
+/// `s` on the calendar's work week, its invented events loaded.
+fn on_calendar(mut s: Teams) -> Teams {
+    s.ui.cal.view = CalView::WorkWeek;
+    s.show_view(AppView::Calendar);
+    s.load_calendar();
+    let generation = s.m.calendar.load_gen;
+    s.on_calendars(generation, "", "", Ok(fx::calendars()));
+    s.on_own_events(generation, Ok(fx::own_events()));
+    s.on_shared_events(generation, Ok(fx::shared_events()));
+    s
+}
+
+#[test]
+fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes_brings_back_and_dismisses_them() {
+    let mut rt = activity_and_reminders();
+    // Collapsed: three cards, the two meetings in front of the activity.
+    let cards = keys(&rt, "activity-card-");
+    assert_eq!(cards.len(), 3, "{cards:?}");
+    assert!(cards.contains(&"activity-card-meeting:fx-ev-pairing".to_owned()) && cards.contains(&"activity-card-meeting:fx-ev-customer".to_owned()), "{cards:?}");
+    assert!(rt.find("activity-dot").is_some());
+    // Fanned out: five of the six (two meetings, four unread), and the
+    // rest in Activity.
+    let (x, y) = rt.find("activity-card-meeting:fx-ev-pairing").expect("the front card");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "activity-card-").len(), 5);
+    assert_eq!(texts_in(&rt, "activity-stack-more"), ["1 more in Activity"]);
+    // The Alerts tab counts the two ringing and lists them, soonest first.
+    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 2"]);
+    tap(&mut rt, "activity-tab-alerts");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.activity.tab, ActivityTab::Alerts);
+    assert_eq!(keys(&rt, "alert-fx-"), ["alert-fx-ev-pairing", "alert-fx-ev-customer"]);
+    // Snooze from the tab: the card leaves the stack, the row moves under
+    // Snoozed with Bring back.
+    tap(&mut rt, "alert-snooze-fx-ev-customer");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
+    tap(&mut rt, "snooze-choice-0");
+    settle(&mut rt);
+    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 1"]);
+    assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none(), "out of the stack while snoozed");
+    assert!(rt.find("alert-unsnooze-fx-ev-customer").is_some() && rt.find("alert-join-fx-ev-customer").is_none());
+    tap(&mut rt, "alert-unsnooze-fx-ev-customer");
+    settle(&mut rt);
+    assert!(rt.find("activity-card-meeting:fx-ev-customer").is_some(), "back in the stack");
+    assert_eq!(texts_in(&rt, "activity-tab-alerts"), ["Alerts · 2"]);
+    // Dismiss from the tab: gone from both.
+    tap(&mut rt, "alert-dismiss-fx-ev-pairing");
+    settle(&mut rt);
+    assert!(rt.find("alert-fx-ev-pairing").is_none() && rt.find("activity-card-meeting:fx-ev-pairing").is_none());
+    assert_eq!(rt.state.ringing_alert_count(), 1);
+}
+
+#[test]
+fn a_calendar_notice_in_the_feed_opens_its_day_on_the_calendar_and_then_its_dialog() {
+    let mut rt = shown(testing::activity());
+    rt.update(|s, _| s.ui.cal.anchor = fx::today() + chrono::Duration::days(14));
+    tap(&mut rt, "activity-1793100000000");
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Calendar);
+    assert_eq!(rt.state.ui.cal.anchor, fx::today(), "a notice naming no start opens on today");
+    // Graph's answer for the event the notice names opens its dialog.
+    let event = serde_json::from_value(serde_json::json!({ "id": "AAMkFXplanning=", "subject": "Fixture planning" })).unwrap_or_else(|e| panic!("{e}"));
+    rt.update(move |s, _| {
+        s.on_meeting_notice_event(Ok(event));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.id.as_str()), Some("AAMkFXplanning="));
+}
+
+#[test]
+fn escape_peels_the_calendars_and_the_settings_layers_then_the_channels_files_then_its_thread() {
+    let mut s = testing::thread();
+    s.toggle_channel_files();
+    let mut rt = shown(on_calendar(s));
+    rt.update(|s, _| {
+        // M10's.
+        s.open_snooze_menu("fx-ev-customer", "act-calendar".to_owned());
+        s.open_calendars_menu();
+        s.open_new_event();
+        // M11's.
+        s.open_add_theme();
+        // And an event's flyout, last (a press on its card would land on
+        // the dialogs' backdrops).
+        let customer = s.m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
+        if let Some(e) = customer {
+            s.open_event_flyout(e, "evb-fx-ev-customer");
+        }
+    });
+    settle(&mut rt);
+    let expected: Vec<Escape> = Layer::STACK
+        .into_iter()
+        .filter(|&l| rt.state.ui.layers.is_open(l))
+        .map(Escape::Layer)
+        .chain([Escape::ChannelFiles(Pane::Main), Escape::OpenThread(Pane::Main)])
+        .collect();
+    assert_eq!(expected.len(), 7, "{expected:?}");
+    let mut closed = Vec::new();
+    while let Some(target) = rt.state.escape_target() {
+        escape(&mut rt);
+        assert_ne!(rt.state.escape_target(), Some(target.clone()), "{target:?} closed");
+        closed.push(target);
+        assert!(closed.len() <= expected.len(), "{closed:?}");
+    }
+    assert_eq!(closed, expected);
+    assert!(rt.state.ui.files.is_none() && !rt.state.thread_open());
+}
+
+#[test]
+fn on_the_settings_page_escape_closes_only_what_is_over_it() {
+    let mut s = testing::thread();
+    s.toggle_channel_files();
+    let mut rt = shown(s);
+    rt.update(|s, _| {
+        s.open_settings();
+        s.open_add_theme();
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::AddThemeDialog));
+    escape(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    escape(&mut rt);
+    assert!(rt.state.settings_open(), "the page stays");
+    assert!(rt.state.ui.files.is_some() && rt.state.thread_open(), "and what is under it");
+    tap(&mut rt, "settings-back");
+    settle(&mut rt);
+    assert!(!rt.state.settings_open());
+    escape(&mut rt);
+    assert!(rt.state.ui.files.is_none() && rt.state.thread_open());
 }

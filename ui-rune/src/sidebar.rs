@@ -127,8 +127,9 @@ fn nav_row(s: &Teams, t: &Look) -> El {
     let mut bell = glyph_button("open-activity", &icons::component::BELL, 16.0, t.secondary, view == AppView::Activity, t)
         .on_press(|s: &mut Teams| s.view_button(AppView::Activity));
     // The dot the launcher's icon carries, on the bell: something a tab
-    // lists, or a meeting card in the stack.
-    if s.unread_badge_count() > 0 || !s.meeting_cards().is_empty() {
+    // lists, or a meeting card in the stack (a snoozed one is out of
+    // sight, so out of the dot).
+    if s.unread_badge_count() > 0 || s.ringing_alert_count() > 0 {
         bell = bell.child(col().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(1.0, t.sidebar).pin(None, Some(3.0), Some(3.0), None));
     }
     row().w_full().px(10.0).pb(4.0).gap(4.0).items_center().child(calendar).child(bell)

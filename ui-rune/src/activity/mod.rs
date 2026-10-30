@@ -134,10 +134,11 @@ impl Teams {
                 self.m.activity.rows = build_activity_list(feed);
                 self.m.activity.rev += 1;
                 log::info!("activity: {} rows, {} unread", self.m.activity.rows.len(), self.activity_unread());
-                // A Calendar notice that wasn't there before: the calendar
-                // reads its grid again.
+                // A Calendar notice that wasn't there before: the grid is
+                // fetched again, so the invite it is about is drawn without
+                // a week's walk away and back.
                 if !before.is_empty() && notices(&self.m.activity.rows).iter().any(|id| !before.contains(id)) {
-                    self.calendar_notices_changed();
+                    self.load_calendar();
                 }
                 if self.ui.shell.view == AppView::Activity {
                     self.touch_activity_horizon();

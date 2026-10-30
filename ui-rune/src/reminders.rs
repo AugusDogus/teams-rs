@@ -12,15 +12,16 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Align, Color, Cursor, El, Side, Tx, icon, row, text};
+use rune::{Align, Color, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
-use teams_model::reminders::{self as rm, Alerts, Snooze};
+use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
 use crate::calendar::ts;
+use crate::icons;
 use crate::layers::Layer;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::menu::{self, Place};
 use crate::state::Teams;
 use crate::timers::Timer;
@@ -223,6 +224,18 @@ impl Teams {
         true
     }
 
+    /// The reminders ringing now (not snoozed): the Alerts tab's count,
+    /// and the bell's dot (the GPUI app's `ringing_alert_count`).
+    pub fn ringing_alert_count(&self) -> usize {
+        self.m.reminders.alerts.ringing_count()
+    }
+
+    /// A snooze cut short: the card is back in the stack now, quietly (the
+    /// GPUI app's `unsnooze_meeting_alert`).
+    pub fn unsnooze_meeting_alert(&mut self, event_id: &str) {
+        let now = self.reminder_now();
+        self.m.reminders.alerts.unsnooze(event_id, now);
+    }
 }
 
 /// A small pill button (Snooze, Join), on the stack's meeting cards and
@@ -246,4 +259,96 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
         }));
     }
     menu::popover("snooze-menu", Place::By { key: m.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 4.0 }, panel, None)
+}
+
+/// The Activity view's Alerts tab, as the GPUI app's `render_alerts_tab`:
+/// the reminders ringing now, with the card's Snooze, Join and Dismiss,
+/// and under a rule the snoozed ones with when they come back, to bring
+/// back or dismiss. A row opens the event.
+pub fn alerts_tab(s: &Teams, t: &Look) -> El {
+    let now = s.reminder_now();
+    let ringing = s.m.reminders.alerts.ringing();
+    let snoozed = s.m.reminders.alerts.snoozed();
+    if ringing.is_empty() && snoozed.is_empty() {
+        let line = text("No meeting reminders: one shows here when it comes due, and stays while snoozed.").font(look::NOTE).color(t.tertiary).wrap();
+        return col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).center().px(24.0).child(line);
+    }
+    let mut list = col().w_full().px(8.0).py(8.0);
+    if !ringing.is_empty() {
+        list = list.child(heading(format!("Now · {}", ringing.len()), t));
+        for a in &ringing {
+            let id = &a.event_id;
+            let (snooze_id, join_id) = (id.clone(), id.clone());
+            let snooze_key = format!("alert-snooze-{id}");
+            let anchor = snooze_key.clone();
+            let buttons = [
+                pill(snooze_key, "Snooze", &icons::CLOCK, false, t).on_press(move |s: &mut Teams| s.open_snooze_menu(&snooze_id, anchor.clone())),
+                pill(format!("alert-join-{id}"), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&join_id)),
+                dismiss(id, t),
+            ];
+            list = list.child(alert_row(a, true, rm::ringing_line(a, now), buttons, t));
+        }
+    }
+    if !snoozed.is_empty() {
+        // Under a rule when there are ringing ones over it.
+        if !ringing.is_empty() {
+            list = list.child(el().w_full().h(1.0).mt(6.0).mb(10.0).fill(t.border));
+        }
+        list = list.child(heading(format!("Snoozed · {}", snoozed.len()), t));
+        for a in &snoozed {
+            let back = a.event_id.clone();
+            let buttons = [
+                pill(format!("alert-unsnooze-{}", a.event_id), "Bring back", &icons::BELL, false, t).on_press(move |s: &mut Teams| s.unsnooze_meeting_alert(&back)),
+                dismiss(&a.event_id, t),
+            ];
+            list = list.child(alert_row(a, false, rm::snoozed_line(a, now), buttons, t));
+        }
+    }
+    col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list)
+}
+
+fn heading(label: String, t: &Look) -> El {
+    col().px(10.0).pb(4.0).child(text(label).font(ts(11.0, 400.0)).color(t.tertiary))
+}
+
+/// A row's dismiss: the reminder put away for good.
+fn dismiss(event_id: &str, t: &Look) -> El {
+    let id = event_id.to_owned();
+    col()
+        .key(format!("alert-dismiss-{event_id}"))
+        .size(26.0, 26.0)
+        .radius(6.0)
+        .center()
+        .fill(t.raised)
+        .hover(t.sidebar_item)
+        .cursor(Cursor::Pointer)
+        .child(icon(&icons::X, 13.0).color(t.secondary))
+        .on_press(move |s: &mut Teams| s.dismiss_meeting_alert(&id))
+}
+
+/// A row: the mark, the subject over its line, the buttons after.
+fn alert_row<const N: usize>(a: &MeetingAlert, ringing: bool, line: String, buttons: [El; N], t: &Look) -> El {
+    let (glyph, mark_fill, mark_color) = if ringing { (&icons::CALENDAR, t.accent.alpha(0.18), t.accent) } else { (&icons::CLOCK, t.raised, t.tertiary) };
+    let mark = col().size(36.0, 36.0).radius(18.0).fill(mark_fill).center().child(icon(glyph, 16.0).color(mark_color));
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(a.title().to_owned()).font(ts(13.0, 600.0)).color(if ringing { t.text } else { t.secondary }).truncate())
+        .child(text(line).font(ts(12.0, 400.0)).color(t.tertiary).truncate());
+    let id = a.event_id.clone();
+    row()
+        .key(format!("alert-{}", a.event_id))
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.overlay)
+        .cursor(Cursor::Pointer)
+        .child(mark)
+        .child(words)
+        .child(row().gap(4.0).children(buttons))
+        .on_press(move |s: &mut Teams| s.open_meeting_alert(&id))
 }

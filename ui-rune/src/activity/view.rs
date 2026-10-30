@@ -36,7 +36,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     match s.ui.activity.tab {
         ActivityTab::Feed => feed(s, t),
         ActivityTab::Unread => unread_tab(s, t),
-        ActivityTab::Alerts => crate::seams::alerts_tab(s, t),
+        ActivityTab::Alerts => crate::reminders::alerts_tab(s, t),
     }
 }
 
