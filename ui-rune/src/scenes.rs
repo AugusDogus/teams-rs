@@ -246,6 +246,13 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
     ("no-cache", |s| *s = no_cache()),
+    // Two agents asking to be let in through the MCP server, the card
+    // asking of the first over the design review.
+    ("mcp-approval", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        crate::mcp::waiting(s, &["Fixture Agent", "Second Fixture Agent"]);
+    }),
     ("palette", |s| *s = palette()),
     // The sidebar filtered by "re", the keyboard on the second match.
     ("filter", |s| {

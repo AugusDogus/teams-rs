@@ -18,6 +18,7 @@ mod avatar;
 pub mod cal_scenes;
 pub mod calendar;
 pub mod composer;
+pub mod desktop;
 mod escape;
 pub mod files;
 pub mod fixture_art;
@@ -32,6 +33,7 @@ pub mod icons;
 pub mod layers;
 pub mod look;
 pub mod media;
+pub mod mcp;
 mod menu;
 pub mod menus;
 pub mod mode;
@@ -182,6 +184,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.play_media(tx);
     changed |= s.advance_jumps(tx);
     changed |= s.calendar_poll(tx);
+    // The launcher badge follows the unread counts (the live copy's).
+    s.update_badge();
     s.ui.timers.wake(t, tx);
     changed
 }

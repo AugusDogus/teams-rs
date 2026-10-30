@@ -2,8 +2,9 @@
 //! moves its chat to the top as unread and goes into an open transcript at
 //! once, a read elsewhere clears the badge, and one delta `/updates` and
 //! one refresh of each open chat follow the burst. The GPUI app's
-//! `on_trouter_event`, `note_pushed_message` and `note_read_elsewhere`;
-//! this copy never notifies.
+//! `on_trouter_event`, `note_pushed_message` and `note_read_elsewhere`.
+//! The live copy notifies of a new message as the GPUI app does
+//! (`desktop.rs`); an observer never does.
 
 use teams_core::api::models::Message;
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
@@ -93,6 +94,7 @@ impl Teams {
                 }
                 burst.rows |= self.note_pushed_message(&conv, &msg, !showing.is_empty());
                 burst.updates = true;
+                self.maybe_notify(&conv, msg, !showing.is_empty());
             }
             PushKind::Update => {
                 burst.other += 1;
@@ -204,6 +206,8 @@ impl Teams {
             return false;
         }
         log::info!("{conv} read elsewhere up to {last_read_id}");
+        // Its notification goes with the badge, as the official client's.
+        self.dismiss_notification(conv);
         self.m.sidebar.set_unread(conv, false)
     }
 }

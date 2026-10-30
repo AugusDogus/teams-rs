@@ -102,7 +102,7 @@ impl Teams {
         self.m.sidebar.find(id).is_some_and(|c| c.muted) || self.muted_here(id)
     }
 
-    fn muted_here(&self, id: &str) -> bool {
+    pub(crate) fn muted_here(&self, id: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
         let prefs = &self.m.prefs;
         prefs.muted_at(id, now) || self.m.sidebar.team_of(id).is_some_and(|team| prefs.muted_at(&Prefs::team_key(team), now))

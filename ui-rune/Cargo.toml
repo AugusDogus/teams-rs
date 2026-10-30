@@ -14,6 +14,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba225c9f9f10c892a157e", features = ["markdown"] }
 teams-core = { path = "../crates/core" }
 teams-model = { path = "../crates/model" }
+# The live copy's notifications, their sound, the launcher badge and the
+# idle time (teams-desktop); the MCP server (teams-mcp), as the GPUI app's.
+teams-desktop = { path = "../crates/desktop" }
+teams-mcp = { path = "../crates/mcp" }
 serde = "1"
 serde_json = "1"
 # The network, in an observer beside the GPUI app: teams-core's client and
@@ -32,6 +36,12 @@ log = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 uuid = { version = "1", features = ["v4"] }
+
+# The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
+# already, so the lockfile gains nothing).
+[dev-dependencies]
+base64 = "0.22"
+sha2 = "0.10"
 
 # A workspace of its own, which the root one excludes: rune's dependencies
 # and gpui's never share a Cargo.lock or a target/.
@@ -61,6 +71,16 @@ incremental = true
 codegen-units = 256
 rustflags = ["-Clto=off"]
 
+[profile.release.package.teams-desktop]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-mcp]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
 [profile.dev.package.teams-rune]
 opt-level = 0
 debug = "line-tables-only"
@@ -70,5 +90,13 @@ opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package.teams-model]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-desktop]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-mcp]
 opt-level = 0
 debug = "line-tables-only"

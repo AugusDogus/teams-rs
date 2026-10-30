@@ -297,7 +297,14 @@ impl Teams {
                 new_event: Default::default(),
                 settings: Default::default(),
             },
-            svc: Services { backend: Backend::Offline, offline_mode: teams_core::api::Mode::Observer, cache, writes: Writes::default() },
+            svc: Services {
+                backend: Backend::Offline,
+                offline_mode: teams_core::api::Mode::Observer,
+                cache,
+                writes: Writes::default(),
+                desktop: Default::default(),
+                mcp: Default::default(),
+            },
         };
         s.refresh_sidebar();
         let open = open.map(|id| (id, None)).or(selected.map(|(id, title)| (id, Some(title))));
@@ -368,6 +375,8 @@ impl Teams {
         if pane == Pane::Main && self.open_id(Pane::Main) != Some(id) {
             self.main_conv_left();
         }
+        // Opening the chat answers its notification.
+        self.dismiss_notification(id);
         self.stash_composer(pane);
         let sidebar_title = self.m.sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
@@ -422,10 +431,15 @@ impl Teams {
     }
 
     /// The window gained or lost the keyboard focus: the live copy tells
-    /// the push channel whether the user is here.
+    /// the push channel whether the user is here, and coming back to the
+    /// window with a chat open answers that chat's notification, as
+    /// clicking it would have.
     pub fn on_focus(&mut self, focused: bool) {
-        self.ui.focused = focused;
+        let was = std::mem::replace(&mut self.ui.focused, focused);
         self.report_activity(false);
+        if focused && !was && let Some(open) = self.open_id(Pane::Main) {
+            self.dismiss_notification(open);
+        }
     }
 }
 

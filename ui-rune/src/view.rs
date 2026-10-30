@@ -22,8 +22,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // The window's size, for how many tiles of grain each surface takes.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
     // Settings replace the window's content, as the GPUI app's page does.
+    // An agent waiting to be let in is asked over everything, the
+    // settings page too.
     if let Some(page) = s.ui.settings.page {
-        return crate::settings::window(s, page, &t, cx, [width, height]);
+        return crate::settings::window(s, page, &t, cx, [width, height]).children(crate::mcp::approval_card(s));
     }
     let shown = if shell.collapsed { 0.0 } else { shell.sidebar_w };
     let body = match shell.view {
@@ -71,7 +73,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     };
     // The palette replaces nothing: it floats over the window, under the
     // layers; a sidebar row being dragged has its name over everything.
-    whole.children(crate::palette::view(s)).children(crate::layers::view(s, [width, height])).children(crate::sidebar_drag::ghost(s, cx))
+    whole
+        .children(crate::palette::view(s))
+        .children(crate::layers::view(s, [width, height]))
+        .children(crate::mcp::approval_card(s))
+        .children(crate::sidebar_drag::ghost(s, cx))
 }
 
 /// The strip along the sidebar's edge that drags it, between the GPUI

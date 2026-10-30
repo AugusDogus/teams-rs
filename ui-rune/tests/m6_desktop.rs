@@ -1,0 +1,200 @@
+//! The desktop's part, offline over the synthetic fixtures with a fake
+//! notifier in place of the desktop's server: an observer (as an offline
+//! window judges) never shows, withdraws or plays anything, however its
+//! pushes come; the live copy (an offline window judged as the live one)
+//! announces a new message elsewhere as teams-model's rules say, withdraws
+//! it when the chat is opened, read elsewhere or the window comes back to
+//! it, waits for a channel's own settings before a post, and a click opens
+//! the chat in the main pane; and whether the user is here follows the
+//! session's idle time when the desktop tells it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use teams_core::api::Mode;
+use teams_core::api::models::ChannelNotifySettings;
+use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
+use teams_desktop::notify::{Clicked, Notification, Notifier};
+use teams_model::AppView;
+use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENTS, NOTES};
+use teams_rune::{Pane, Teams};
+
+/// What the fake notifier was asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asked {
+    Show(Notification),
+    Dismiss(String),
+}
+
+/// A notifier that only records.
+#[derive(Clone, Default)]
+struct Record(Rc<RefCell<Vec<Asked>>>);
+
+impl Notifier for Record {
+    fn show(&self, notification: Notification) {
+        self.0.borrow_mut().push(Asked::Show(notification));
+    }
+    fn dismiss(&self, tag: &str) {
+        self.0.borrow_mut().push(Asked::Dismiss(tag.to_owned()));
+    }
+}
+
+impl Record {
+    fn take(&self) -> Vec<Asked> {
+        std::mem::take(&mut self.0.borrow_mut())
+    }
+
+    fn shown(&self) -> Vec<(String, String, String)> {
+        self.take()
+            .into_iter()
+            .filter_map(|a| match a {
+                Asked::Show(n) => Some((n.tag, n.title, n.body)),
+                Asked::Dismiss(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// The notes chat open, signed in as the fixtures' user, with `record` as
+/// its notifier, judged as `mode` would.
+fn window(mode: Mode, record: &Record) -> Teams {
+    let mut s = testing::notes();
+    s.svc.offline_mode = mode;
+    s.svc.desktop.notifier = Some(Box::new(record.clone()));
+    s
+}
+
+fn message(id: i64, from: &str, mentions: &[&str]) -> PushMessage {
+    PushMessage {
+        id: id.to_string(),
+        sender_name: "Fixture Person".into(),
+        sender_mri: from.into(),
+        content: "<p>Hello <b>there</b></p>".into(),
+        message_type: "RichText/Html".into(),
+        mentions: mentions.iter().map(|m| m.to_string()).collect(),
+        reply_to: None,
+    }
+}
+
+fn pushed(conv: &str, msg: PushMessage) -> Vec<TrouterEvent> {
+    vec![TrouterEvent { conversation_id: conv.into(), kind: PushKind::Message(msg) }]
+}
+
+const NOW: i64 = 1_761_800_000_000;
+const SOMEONE: &str = "8:orgid:fx-someone";
+
+#[test]
+fn an_observer_never_notifies_withdraws_or_counts() {
+    let record = Record::default();
+    let mut s = window(Mode::Observer, &record);
+    assert!(!s.desktop_live());
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW, SOMEONE, &[])));
+    s.maybe_notify(DESIGN_REVIEW, message(NOW + 1, SOMEONE, &[]), false);
+    s.on_pushes(vec![TrouterEvent { conversation_id: DESIGN_REVIEW.into(), kind: PushKind::Read { last_read_id: NOW + 1 } }]);
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.on_focus(true);
+    s.update_badge();
+    assert_eq!(record.take(), [], "an observer asks nothing of the desktop");
+    // The push still reached the sidebar.
+    assert!(s.m.sidebar.find(DESIGN_REVIEW).is_some());
+}
+
+#[test]
+fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is_answered() {
+    let record = Record::default();
+    let mut s = window(Mode::Live, &record);
+    assert!(s.desktop_live());
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW, SOMEONE, &[])));
+    assert_eq!(record.shown(), [(DESIGN_REVIEW.to_owned(), "Fixture Person in Design review".to_owned(), "Hello there".to_owned())]);
+
+    // Not for the chat on screen, nor our own, nor on Do not disturb, nor
+    // with notifications off.
+    s.on_pushes(pushed(NOTES, message(NOW + 1, SOMEONE, &[])));
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 2, &s.m.me.mri(), &[])));
+    s.m.people.mine = Some("DoNotDisturb".into());
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 3, SOMEONE, &[])));
+    s.m.people.mine = None;
+    s.m.prefs.notifications = false;
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 4, SOMEONE, &[])));
+    s.m.prefs.notifications = true;
+    assert_eq!(record.shown(), []);
+
+    // Read elsewhere: its notification goes with the badge.
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 5, SOMEONE, &[])));
+    record.take();
+    s.on_pushes(vec![TrouterEvent { conversation_id: DESIGN_REVIEW.into(), kind: PushKind::Read { last_read_id: NOW + 5 } }]);
+    assert_eq!(record.take(), [Asked::Dismiss(DESIGN_REVIEW.into())]);
+
+    // Opened here.
+    s.on_pushes(pushed(DESIGN_REVIEW, message(NOW + 6, SOMEONE, &[])));
+    record.take();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    assert_eq!(record.take(), [Asked::Dismiss(DESIGN_REVIEW.into())]);
+
+    // The window come back to, with the chat open.
+    s.on_focus(false);
+    s.on_focus(true);
+    assert_eq!(record.take(), [Asked::Dismiss(DESIGN_REVIEW.into())]);
+    s.on_focus(true);
+    assert_eq!(record.take(), [], "only on coming back");
+}
+
+/// A channel of the fixtures' team that isn't muted (Incidents is).
+const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
+
+#[test]
+fn a_channel_post_waits_for_its_channels_own_settings() {
+    let record = Record::default();
+    let mut s = window(Mode::Live, &record);
+    // Offline nothing is fetched, so nothing is shown.
+    s.maybe_notify(BUILDS, message(NOW, SOMEONE, &[]), false);
+    assert_eq!(record.shown(), []);
+    // A mention of me needs no settings; a muted channel stays quiet even
+    // so.
+    let me = s.m.me.mri();
+    s.maybe_notify(BUILDS, message(NOW + 1, SOMEONE, &[&me]), false);
+    assert_eq!(record.shown().len(), 1);
+    s.maybe_notify(INCIDENTS, message(NOW + 1, SOMEONE, &[&me]), false);
+    assert_eq!(record.shown(), []);
+    // The settings come: they say, and the post that waited is weighed
+    // again.
+    let quiet = ChannelNotifySettings::default();
+    s.on_channel_settings(BUILDS, Ok(quiet), message(NOW + 2, SOMEONE, &[]));
+    assert_eq!(record.shown(), [], "the defaults announce no post");
+    let posts = ChannelNotifySettings { all_new_posts: Some("Banner".into()), ..Default::default() };
+    s.on_channel_settings(BUILDS, Ok(posts), message(NOW + 3, SOMEONE, &[]));
+    assert_eq!(record.shown().len(), 1);
+    // Kept a while: the next post needs no fetch.
+    s.maybe_notify(BUILDS, message(NOW + 4, SOMEONE, &[]), false);
+    assert_eq!(record.shown().len(), 1);
+}
+
+#[test]
+fn a_click_opens_its_chat_in_the_main_pane_over_the_settings() {
+    let record = Record::default();
+    let mut rt = testing::runtime(window(Mode::Live, &record));
+    rt.update(|s, _| s.open_settings());
+    testing::settle(&mut rt);
+    rt.update(|s, tx| s.notification_clicked(Clicked { tag: DESIGN_REVIEW.into(), token: None }, tx));
+    testing::settle(&mut rt);
+    assert!(!rt.state.settings_open());
+    assert!(rt.state.ui.shell.view == AppView::Chat);
+    assert_eq!(rt.state.open_id(Pane::Main), Some(DESIGN_REVIEW));
+}
+
+#[test]
+fn whether_the_user_is_here_follows_the_idle_time_when_the_desktop_tells_it() {
+    let record = Record::default();
+    let mut s = window(Mode::Live, &record);
+    s.on_focus(false);
+    assert!(!s.user_present(), "unknown idle time: the window's focus");
+    s.on_machine_idle(Ok(Duration::from_secs(20)));
+    assert!(s.user_present(), "input twenty seconds ago");
+    s.on_machine_idle(Ok(Duration::from_secs(6 * 60)));
+    assert!(!s.user_present(), "six minutes without input");
+    s.on_focus(true);
+    assert!(!s.user_present(), "the focus doesn't count while the idle time is known");
+    s.on_machine_idle(Err(anyhow::anyhow!("no idle monitor")));
+    assert!(s.user_present(), "back to the focus");
+}

@@ -88,6 +88,10 @@ impl Teams {
         self.load_folders();
         self.load_calendar();
         self.load_reminders();
+        // The live copy's notifications, sound, badge and idle time; the
+        // MCP server where this copy may serve (`mcp::place`).
+        self.start_desktop();
+        self.start_mcp();
         true
     }
 }

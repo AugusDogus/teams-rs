@@ -172,6 +172,10 @@ impl Teams {
         if n.is_multiple_of(crate::activity::FEED_TICKS) && n > 0 {
             self.load_activity();
         }
+        // Whether anyone is at this computer (the live copy's).
+        if n.is_multiple_of(crate::desktop::IDLE_TICKS) {
+            self.poll_machine_idle();
+        }
         if n.is_multiple_of(HEARTBEAT_TICKS) && n > 0 {
             self.register_presence_endpoint();
             self.report_activity(true);

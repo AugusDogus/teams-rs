@@ -404,7 +404,15 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                 "While teams-client runs it serves MCP at http://127.0.0.1:7325/mcp: chats, channels, the calendar, mail and files to read, and mail drafts, filing and inbox rules to write; nothing is ever sent. An agent signs in once; a card in teams-client asks whether to let it in. Off, nothing listens.",
                 switch(s, Toggle::McpServer, t),
             ),
-            note_row(t, "mcp-owner-note", "teams-client serves it, not this copy: the agents below are read from its list (mcp-auth.json), which this copy never changes."),
+            note_row(
+                t,
+                "mcp-owner-note",
+                if s.mcp_serving() {
+                    "This copy serves it now, and the agents below are the ones its list (mcp-auth.json) has let in."
+                } else {
+                    "teams-client serves it, not this copy: the agents below are read from its list (mcp-auth.json), which this copy never changes."
+                },
+            ),
         ],
     );
     let none_yet = "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card in teams-client asks whether to let it in.";
@@ -429,7 +437,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                         .hover(t.overlay_strong)
                         .cursor(Cursor::Pointer)
                         .child(text("Remove").font(TextStyle::new(12.5, 500.0).lh(18.0)).color(t.text))
-                        .on_press(|s: &mut Teams| s.revoke_agent());
+                        .on_press(move |s: &mut Teams| s.revoke_agent(i));
                     let linked = agents::linked(a);
                     setting_row(t, &format!("agent-{i}"), a.client_name.clone(), format!("Linked {linked}. Reads your Teams, calendar and mail through teams-client."), remove)
                 })
@@ -440,10 +448,21 @@ fn agents_page(s: &Teams, t: &Look) -> El {
 }
 
 impl Teams {
-    /// An agent's Remove: teams-client's store is its own, so the notice
-    /// says nothing changed (an observer's reason, or that this copy
-    /// doesn't remove agents).
-    pub fn revoke_agent(&mut self) {
+    /// The `i`th agent's Remove: while this copy serves, its token stops
+    /// working at once and the list is read again; otherwise teams-client's
+    /// store is its own, so the notice says nothing changed (an observer's
+    /// reason, or that this copy doesn't remove agents).
+    pub fn revoke_agent(&mut self, i: usize) {
+        let agent = match &self.ui.settings.agents {
+            Agents::Listed(list) => list.get(i).cloned(),
+            _ => None,
+        };
+        if let Some(agent) = agent
+            && self.revoke_served_agent(&agent.client_name, &agent.linked_at)
+        {
+            self.ui.settings.agents = super::agents::read(&self.svc.cache);
+            return;
+        }
         let why = self.held_setting();
         self.hold("Removing an agent", why);
     }

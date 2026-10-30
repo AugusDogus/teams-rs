@@ -180,6 +180,11 @@ impl Teams {
             if fresh.unread && self.marked_read_through(&c.id, fresh.last_id.as_deref()) {
                 fresh.unread = false;
             }
+            // Read elsewhere between polls: its notification goes with the
+            // badge.
+            if c.is_read && self.m.sidebar.find(&c.id).is_some_and(|c| c.unread) {
+                self.dismiss_notification(&c.id);
+            }
             let sidebar = &mut self.m.sidebar;
             merge_chat_delta(&mut sidebar.folders, &mut sidebar.recent, fresh, !c.listed());
         }
@@ -217,13 +222,15 @@ impl Teams {
     }
 
     /// Record each chat's newest message; one newer than what was known,
-    /// recent and from someone else is a message no push announced (the
-    /// GPUI app notifies for it; this copy only logs it).
+    /// recent and from someone else is a message no push announced, which
+    /// the live copy notifies of as its push would have (`desktop.rs`).
     fn note_missed(&mut self, chats: &[Chat]) {
         let now = chrono::Utc::now().timestamp_millis();
-        for (conv, id) in newly_arrived(&self.m.sync.newest_seen, chats, &self.m.me.mri(), now) {
+        let arrived = newly_arrived(&self.m.sync.newest_seen, chats, &self.m.me.mri(), now);
+        for (conv, id) in &arrived {
             log::info!("poll found a message no push announced in {conv} (sent {} s ago)", (now - id) / 1000);
         }
+        self.notify_missed(chats, &arrived);
         for c in chats {
             if let Some(id) = c.last_message.as_ref().and_then(|m| m.id.as_deref()).and_then(|i| i.parse::<i64>().ok()) {
                 let seen = self.m.sync.newest_seen.entry(c.id.clone()).or_default();

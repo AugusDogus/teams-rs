@@ -27,6 +27,12 @@ pub struct Services {
     pub cache: Cache,
     /// The writes the client refused, so none is asked for twice.
     pub writes: Writes,
+    /// Notifications, their sound, the launcher badge and the idle time:
+    /// the live copy's (`desktop.rs`).
+    pub desktop: crate::desktop::Desktop,
+    /// The MCP server, while this copy serves, and the agents waiting to
+    /// be let in (`mcp.rs`).
+    pub mcp: crate::mcp::Mcp,
 }
 
 /// How the window reaches Teams.

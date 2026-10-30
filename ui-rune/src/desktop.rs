@@ -1,0 +1,390 @@
+//! The window's place on the desktop, as the GPUI app has it, for the live
+//! copy only: a desktop notification for a new message elsewhere
+//! (teams-model's `notify` rules, the GPUI app's `maybe_notify`), withdrawn
+//! when its chat is opened, read elsewhere or the window comes back to it,
+//! and a click on one opening its chat in the main pane and bringing the
+//! window up; Teams' sound with it, and with a meeting reminder; the unread
+//! count on the launcher icon (`update_badge`); whether anyone is at the
+//! computer, from the session's idle time (`poll_machine_idle`), which the
+//! push channel reports; and the desktop entry the shell names this copy
+//! by. An observer and an offline window do none of it: nothing is shown,
+//! played or counted, and their push channel never says the user is here.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rune::Tx;
+use teams_core::api::Mode;
+use teams_core::api::models::{ChannelNotifySettings, Chat};
+use teams_core::realtime::PushMessage;
+use teams_core::store;
+use teams_desktop::notify::{Clicked, Notification, Notifier, Picture};
+use teams_desktop::sound::Sound;
+use teams_model::AppView;
+use teams_model::notify::{Decision, Facts, Level, Why};
+
+use crate::menus::NotifyLevel;
+use crate::prefs::Prefs;
+use crate::services::{Backend, Role};
+use crate::state::{Pane, Teams};
+
+/// How long without input before the user counts as away: the official
+/// client's `appIdleTimeoutInMs`.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How long a channel's fetched notification settings are trusted.
+const CHANNEL_SETTINGS_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Every how many 3 s ticks the session's idle time is asked: half a
+/// minute, as the GPUI app's.
+pub const IDLE_TICKS: u64 = 10;
+
+/// The desktop entry this copy's notifications and badge name.
+pub const DESKTOP_ENTRY: &str = "teams-rune";
+
+/// The name notifications go out under.
+const APP_NAME: &str = "Microsoft Teams (rune)";
+
+/// This copy's desktop entry: the GPUI app's, named for this binary, with
+/// the app's icon.
+const ENTRY: &str = "[Desktop Entry]
+Type=Application
+Name=Microsoft Teams (rune)
+GenericName=Team chat and meetings
+Comment=Native Microsoft Teams client on rune
+Exec=@EXEC@ %U
+Icon=teams-client
+Terminal=false
+Categories=Network;Chat;InstantMessaging;Office;
+StartupWMClass=teams-rune
+StartupNotify=true
+";
+
+/// What the window keeps for the desktop.
+#[derive(Default)]
+pub struct Desktop {
+    /// Where notifications go: the desktop's notification server once the
+    /// live copy's network starts, a test's record, or nowhere.
+    pub notifier: Option<Box<dyn Notifier>>,
+    /// Teams' notification sound, once read or fetched.
+    sound: Option<Arc<Sound>>,
+    /// The count the launcher's badge last showed.
+    badge_shown: Option<u64>,
+    /// The session's idle time as the desktop last told it; `None` when it
+    /// can't say, and presence follows the window's focus.
+    pub machine_idle: Option<Duration>,
+    /// Channels' own notification settings, by channel, when fetched.
+    channel_settings: HashMap<String, (Instant, ChannelNotifySettings)>,
+    /// The channels whose settings are on their way.
+    settings_pending: HashSet<String>,
+}
+
+impl NotifyLevel {
+    /// The level as teams-model's notification rules weigh it.
+    fn model(self) -> Level {
+        match self {
+            NotifyLevel::All => Level::All,
+            NotifyLevel::Mentions => Level::Mentions,
+            NotifyLevel::Nothing => Level::Nothing,
+        }
+    }
+}
+
+impl Teams {
+    /// Whether this window acts on the desktop: the live copy (and, in a
+    /// test, an offline window judged as the live one).
+    pub fn desktop_live(&self) -> bool {
+        match &self.svc.backend {
+            Backend::Online(online) => online.role == Role::Live,
+            Backend::Offline => self.svc.offline_mode == Mode::Live,
+        }
+    }
+
+    /// The live copy's desktop, as its network starts: its entry, its
+    /// notifications (a click comes back through the window's handle),
+    /// Teams' sound, and what the session's idle time says.
+    pub fn start_desktop(&mut self) {
+        let Backend::Online(online) = &self.svc.backend else { return };
+        if online.role != Role::Live {
+            return;
+        }
+        teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
+            file_name: "teams-rune.desktop",
+            template: ENTRY,
+            icon: store::installed_icon_path().map(|path| (path, include_bytes!("../../assets/branding/teams.svg").as_slice())),
+        });
+        #[cfg(target_os = "linux")]
+        {
+            let app = online.app.clone();
+            let notifier = teams_desktop::notify::Xdg::new(APP_NAME, DESKTOP_ENTRY, move |clicked| app.update(move |s, tx| s.notification_clicked(clicked, tx)));
+            self.svc.desktop.notifier = Some(Box::new(notifier));
+        }
+        self.load_notification_sound();
+        self.poll_machine_idle();
+    }
+
+    /// A new message in `conv` (`open`: shown in a pane), pushed or found
+    /// by a poll: announced as teams-model's rules say, a channel's own
+    /// settings fetched first when they decide. Only the live copy.
+    pub fn maybe_notify(&mut self, conv: &str, msg: PushMessage, open: bool) {
+        if !self.desktop_live() || self.svc.desktop.notifier.is_none() {
+            return;
+        }
+        let me = self.m.me.mri();
+        let settings = self.svc.desktop.channel_settings.get(conv).filter(|(at, _)| at.elapsed() < CHANNEL_SETTINGS_TTL).map(|(_, s)| s.clone());
+        let facts = Facts {
+            enabled: self.m.prefs.notifications && std::env::var_os("TEAMS_NO_NOTIFY").is_none(),
+            me: &me,
+            open,
+            muted: self.is_muted(conv),
+            do_not_disturb: self.m.people.mine.as_deref() == Some("DoNotDisturb"),
+            level: channel_level(&self.m.prefs, conv, self.m.sidebar.team_of(conv)),
+            team_id: self.m.sidebar.team_of(conv),
+            settings: settings.as_ref(),
+        };
+        match teams_model::notify::decide(conv, &msg, &facts) {
+            Decision::Show { because } => {
+                if let Some(because) = because {
+                    log::info!("channel post in {conv} {because}");
+                }
+                self.show_notification(conv, &msg);
+            }
+            Decision::Skip(why) => log::info!("notification skipped for {conv}: {why}"),
+            Decision::FetchSettings { team_id } => self.fetch_channel_settings(conv, team_id, msg),
+        }
+    }
+
+    /// A channel post waits for its channel's settings, asked for once.
+    fn fetch_channel_settings(&mut self, conv: &str, team_id: String, msg: PushMessage) {
+        if !self.svc.desktop.settings_pending.insert(conv.to_owned()) {
+            return log::info!("notification skipped for {conv}: {}", Why::Fetching);
+        }
+        let (done, channel) = (conv.to_owned(), conv.to_owned());
+        let asked = self.svc.spawn(
+            move |client| async move { client.channel_notify_settings(&team_id, &channel).await },
+            move |s: &mut Teams, result, _| s.on_channel_settings(&done, result, msg),
+        );
+        if !asked {
+            self.svc.desktop.settings_pending.remove(conv);
+        }
+    }
+
+    /// A channel's notification settings came: kept a while, and the post
+    /// that waited for them weighed again.
+    pub fn on_channel_settings(&mut self, conv: &str, result: anyhow::Result<ChannelNotifySettings>, msg: PushMessage) -> bool {
+        self.svc.desktop.settings_pending.remove(conv);
+        match result {
+            Ok(settings) => {
+                log::info!("notification settings for {conv}: {settings:?}");
+                self.svc.desktop.channel_settings.insert(conv.to_owned(), (Instant::now(), settings));
+                let open = !self.panes_showing(conv).is_empty();
+                self.maybe_notify(conv, msg, open);
+            }
+            Err(e) => log::warn!("notification settings for {conv} didn't come ({e:#}), so its post isn't announced; the next one asks again"),
+        }
+        false
+    }
+
+    /// Show the notification for `msg` (tagged with its conversation, so a
+    /// newer one replaces it and a click knows where to go), with the
+    /// sender's picture when it is cached, else the app's icon, and the
+    /// sound when that is on.
+    fn show_notification(&mut self, conv: &str, msg: &PushMessage) {
+        let (title, body) = teams_model::notify::text(self.m.sidebar.find(conv), msg);
+        // GNOME draws the entry's icon desaturated in the banner's header;
+        // only a picture given with the notification shows in colour.
+        let image = msg
+            .sender_mri
+            .strip_prefix("8:orgid:")
+            .and_then(|uid| store::load_image(&format!("avatar-{uid}")))
+            .and_then(|bytes| teams_desktop::notify::avatar(&bytes))
+            .map(Picture::Rgba)
+            .or_else(|| store::installed_icon_path().filter(|p| p.exists()).map(Picture::Path));
+        let Some(notifier) = &self.svc.desktop.notifier else { return };
+        log::info!("notification shown for {conv}");
+        notifier.show(Notification { tag: conv.to_owned(), title, body, image });
+        if self.m.prefs.notification_sound
+            && let Some(sound) = &self.svc.desktop.sound
+        {
+            sound.play();
+        }
+    }
+
+    /// Withdraw `conv`'s notification: it was opened, read elsewhere, or
+    /// the window came back to it.
+    pub fn dismiss_notification(&self, conv: &str) {
+        if !self.desktop_live() {
+            return;
+        }
+        if let Some(notifier) = &self.svc.desktop.notifier {
+            notifier.dismiss(conv);
+        }
+    }
+
+    /// A notification was clicked: its chat opens in the main pane (a
+    /// meeting reminder's, from an older build, opens its event), and the
+    /// window comes up, with the shell's activation token when it sent one.
+    pub fn notification_clicked(&mut self, clicked: Clicked, tx: &mut Tx) {
+        if let Some(event) = clicked.tag.strip_prefix("reminder:") {
+            self.open_meeting_alert(event);
+        } else {
+            self.show_view(AppView::Chat);
+            self.select_titled(Pane::Main, &clicked.tag, Some("Chat".to_owned()), tx);
+        }
+        if let Backend::Online(online) = &self.svc.backend {
+            match clicked.token {
+                Some(token) => online.app.activate(token),
+                None => online.app.open(),
+            }
+        }
+    }
+
+    /// The messages a poll turned up that no push announced, each with the
+    /// notification its push would have had (the GPUI app's
+    /// `notify_missed`), from the chat's last message.
+    pub(crate) fn notify_missed(&mut self, chats: &[Chat], arrived: &[(String, i64)]) {
+        if !self.desktop_live() {
+            return;
+        }
+        for (conv, id) in arrived {
+            let Some(msg) = chats.iter().find(|c| c.id == *conv).and_then(|c| missed_message(c, *id)) else { continue };
+            let open = !self.panes_showing(conv).is_empty();
+            self.maybe_notify(conv, msg, open);
+        }
+    }
+
+    /// The launcher badge shows the unread count (the GPUI app's), sent
+    /// when it changes. Only the live copy.
+    pub fn update_badge(&mut self) {
+        if !self.desktop_live() {
+            return;
+        }
+        let Backend::Online(online) = &self.svc.backend else { return };
+        let count = self.unread_badge_count();
+        if self.svc.desktop.badge_shown == Some(count) {
+            return;
+        }
+        self.svc.desktop.badge_shown = Some(count);
+        online.rt.spawn(async move {
+            if let Err(e) = teams_desktop::badge::set_count(DESKTOP_ENTRY, count).await {
+                log::debug!("launcher badge: {e:#}");
+            }
+        });
+    }
+
+    /// Ask the desktop how long the session has been idle; the activity
+    /// report follows the answer. Only the live copy.
+    pub fn poll_machine_idle(&mut self) {
+        if !self.desktop_live() {
+            return;
+        }
+        self.svc.spawn(|_| teams_desktop::idle::session_idle(), |s: &mut Teams, result, _| s.on_machine_idle(result));
+    }
+
+    /// The session's idle time, or why the desktop can't say (presence
+    /// then follows the window's focus).
+    pub fn on_machine_idle(&mut self, result: anyhow::Result<Duration>) -> bool {
+        self.svc.desktop.machine_idle = match result {
+            Ok(idle) => Some(idle),
+            Err(e) => {
+                if self.svc.desktop.machine_idle.is_some() {
+                    log::warn!("idle time unavailable ({e:#}); reporting whether the user is here by the window's focus");
+                }
+                None
+            }
+        };
+        self.report_activity(false);
+        false
+    }
+
+    /// Whether someone is at this computer: input within the last five
+    /// minutes when the desktop tells the idle time, else whether the
+    /// window has the keyboard focus.
+    pub fn user_present(&self) -> bool {
+        match self.svc.desktop.machine_idle {
+            Some(idle) => idle < IDLE_TIMEOUT,
+            None => self.ui.focused,
+        }
+    }
+
+    /// Read Teams' notification sound from the cache, else fetch it once
+    /// (and keep it there), and decode it. Only the live copy.
+    fn load_notification_sound(&mut self) {
+        if let Some(bytes) = store::load_image("notification-sound.mp3") {
+            return self.decoded_sound(bytes);
+        }
+        self.svc.spawn(
+            |client| async move { client.fetch_public(teams_desktop::sound::SOUND_URL).await },
+            |s: &mut Teams, result, _| {
+                match result {
+                    Ok(bytes) => {
+                        store::save_image("notification-sound.mp3", &bytes);
+                        s.decoded_sound(bytes);
+                    }
+                    Err(e) => log::warn!("notification sound not fetched ({e:#}); notifications come without it"),
+                }
+                false
+            },
+        );
+    }
+
+    fn decoded_sound(&mut self, bytes: Vec<u8>) {
+        match Sound::from_mp3(bytes) {
+            Ok(sound) => self.svc.desktop.sound = Some(Arc::new(sound)),
+            Err(e) => log::warn!("notification sound unreadable ({e:#}); notifications come without it"),
+        }
+    }
+
+    /// A meeting reminder's sound: the notification sound (Teams' set has
+    /// no reminder chime), unless sounds are off or the user is on Do not
+    /// disturb. Only the live copy.
+    pub(crate) fn play_alert_sound(&self) {
+        if !self.desktop_live() || !self.m.prefs.notification_sound || self.m.people.mine.as_deref() == Some("DoNotDisturb") {
+            return;
+        }
+        if let Some(sound) = &self.svc.desktop.sound {
+            sound.play();
+        }
+    }
+}
+
+/// The level set here for channel `conv` (its own, else its team's), as
+/// the GPUI app's `channel_level`.
+fn channel_level(prefs: &Prefs, conv: &str, team: Option<&str>) -> Option<Level> {
+    let own = prefs.notify_levels.get(conv).copied();
+    let team = team.and_then(|t| prefs.notify_levels.get(&Prefs::team_key(t)).copied());
+    own.or(team).map(NotifyLevel::model)
+}
+
+/// A chat's last message `id`, as its push would have carried it: the
+/// sender from the contacts URL it names.
+fn missed_message(chat: &Chat, id: i64) -> Option<PushMessage> {
+    let last = chat.last_message.as_ref()?;
+    let from = last.from.as_deref().filter(|f| !f.is_empty())?;
+    Some(PushMessage {
+        id: id.to_string(),
+        sender_name: last.im_display_name.clone().unwrap_or_default(),
+        sender_mri: from.rsplit('/').next().unwrap_or(from).to_owned(),
+        content: last.content.clone().unwrap_or_default(),
+        message_type: last.message_type.clone().unwrap_or_else(|| "Text".into()),
+        mentions: teams_core::realtime::mentioned_mris(last.properties.as_ref()),
+        reply_to: last.parent_message_id.clone().filter(|p| *p != id.to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_channels_level_is_its_own_else_its_teams() {
+        let mut prefs = Prefs::default();
+        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), None);
+        prefs.notify_levels.insert(Prefs::team_key("fx-team"), NotifyLevel::Mentions);
+        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::Mentions));
+        prefs.notify_levels.insert("19:fx-chan@thread.tacv2".into(), NotifyLevel::All);
+        assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::All));
+        assert_eq!(channel_level(&prefs, "19:other@thread.tacv2", None), None);
+    }
+}

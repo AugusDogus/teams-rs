@@ -1,0 +1,261 @@
+//! The MCP server in this copy, as the GPUI app's (`src/ui/app/mcp.rs`
+//! over teams-mcp): the questions about the window's own state come over a
+//! channel and are answered here from the sidebar (`teams_mcp::answers`,
+//! as the GPUI app answers them), and an agent asking to be let in waits on
+//! a card at the top of the window, Allow or Deny, over every layer as the
+//! GPUI app draws it over everything (it isn't one of the layers Escape
+//! peels: only its buttons answer it).
+//!
+//! The live copy serves where the GPUI app would (`TEAMS_MCP_PORT`, else
+//! 7325; its agents in `mcp-auth.json`, or `TEAMS_MCP_STORE`). An observer
+//! serves only as a test copy, given both a port and a store of its own
+//! ([`place`]), so it never takes the user's port nor their agents; an
+//! offline window never serves.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::Path;
+
+use rune::{Cursor, El, TextStyle, col, icon, row, text};
+use teams_mcp::{AppQuery, ApprovalRequest, DEFAULT_PORT, Place};
+use teams_model::theme::Rgba;
+
+use crate::look::{self, Look};
+use crate::services::{Backend, Role};
+use crate::state::Teams;
+
+/// The server, while this copy serves, and who waits to be let in.
+#[derive(Default)]
+pub struct Mcp {
+    pub server: Option<teams_mcp::McpServer>,
+    /// Agents asking to be let in, oldest first: the card asks of the
+    /// first, and says how many more wait.
+    pub approvals: VecDeque<ApprovalRequest>,
+}
+
+/// Why this copy doesn't serve.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotServing {
+    /// An observer not given both a port and a store of its own.
+    NotATestCopy,
+    /// `TEAMS_MCP_PORT` isn't a port.
+    BadPort(String),
+    /// An observer given the user's own port.
+    UsersPort,
+    /// An observer given the user's own store.
+    UsersStore,
+}
+
+impl std::fmt::Display for NotServing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotServing::NotATestCopy => write!(f, "an observer serves only as a test copy, with TEAMS_MCP_PORT and TEAMS_MCP_STORE both set to its own"),
+            NotServing::BadPort(p) => write!(f, "TEAMS_MCP_PORT={p} isn't a port; set it to a free one"),
+            NotServing::UsersPort => write!(f, "TEAMS_MCP_PORT is the user's own port ({DEFAULT_PORT}), which teams-client serves; give the test copy another"),
+            NotServing::UsersStore => write!(f, "TEAMS_MCP_STORE is the user's own list of agents; give the test copy a file of its own"),
+        }
+    }
+}
+
+/// Where this copy serves, from the environment as `var` reads it: the
+/// live copy as the GPUI app does; an observer only with both its own
+/// port (never [`DEFAULT_PORT`]) and its own store (never `users_store`,
+/// the user's `mcp-auth.json`).
+pub fn place(live: bool, var: impl Fn(&str) -> Option<OsString>, users_store: &Path) -> Result<Place, NotServing> {
+    let port = var("TEAMS_MCP_PORT").map(|p| {
+        let p = p.to_string_lossy().into_owned();
+        p.parse::<u16>().ok().filter(|p| *p != 0).ok_or(NotServing::BadPort(p))
+    });
+    let store = var("TEAMS_MCP_STORE").filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+    if live {
+        // As the GPUI app: a port that doesn't parse is the default one.
+        let port = port.and_then(Result::ok).unwrap_or(DEFAULT_PORT);
+        return Ok(Place { port, store: store.unwrap_or_else(|| users_store.to_path_buf()) });
+    }
+    let (Some(port), Some(store)) = (port, store) else { return Err(NotServing::NotATestCopy) };
+    let port = port?;
+    if port == DEFAULT_PORT {
+        return Err(NotServing::UsersPort);
+    }
+    let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    if same(&store, users_store) {
+        return Err(NotServing::UsersStore);
+    }
+    Ok(Place { port, store })
+}
+
+impl Teams {
+    /// Serve, once the network runs: unless Settings has the server off,
+    /// it already serves, or this copy may not ([`place`]).
+    pub fn start_mcp(&mut self) {
+        if !self.m.prefs.mcp_server || self.svc.mcp.server.is_some() {
+            return;
+        }
+        let Backend::Online(online) = &self.svc.backend else { return };
+        let users_store = teams_core::store::data_root().join(crate::settings::agents::FILE);
+        let live = online.role == Role::Live;
+        let place = match place(live, |name| std::env::var_os(name), &users_store) {
+            Ok(place) => place,
+            Err(why) => return log::info!("mcp: not serving: {why}"),
+        };
+        let (queries, mut asked) = tokio::sync::mpsc::unbounded_channel::<AppQuery>();
+        let app = online.app.clone();
+        online.rt.spawn(async move {
+            while let Some(query) = asked.recv().await {
+                app.update_if(move |s, _| {
+                    s.answer_mcp(query);
+                    false
+                });
+            }
+        });
+        let (approvals, mut waiting) = tokio::sync::mpsc::unbounded_channel::<ApprovalRequest>();
+        let app = online.app.clone();
+        online.rt.spawn(async move {
+            while let Some(request) = waiting.recv().await {
+                app.update_if(move |s, _| s.on_mcp_approval(request));
+            }
+        });
+        log::info!("mcp: serving on 127.0.0.1:{} ({})", place.port, if live { "the live copy" } else { "a test copy, with its own store" });
+        // A recording's shared screen needs teams-call's decoder, which
+        // this copy is built without.
+        self.svc.mcp.server = Some(teams_mcp::serve_at(place, &online.rt, online.client.clone(), queries, approvals, None));
+    }
+
+    /// Stop serving: the listener and every open connection close, and
+    /// whoever waited to be let in is told no; the agents let in stay on
+    /// file for the next start.
+    pub fn stop_mcp(&mut self) {
+        if self.svc.mcp.server.take().is_some() {
+            log::info!("mcp: stopped from Settings");
+        }
+        self.svc.mcp.approvals.clear();
+    }
+
+    /// Whether this copy serves.
+    pub fn mcp_serving(&self) -> bool {
+        self.svc.mcp.server.is_some()
+    }
+
+    /// The question answered from the sidebar, as teams-mcp answers it
+    /// for either app.
+    pub fn answer_mcp(&self, query: AppQuery) {
+        let muted = |id: &str| self.muted_here(id);
+        let bar = &self.m.sidebar;
+        let sidebar = teams_mcp::answers::Sidebar { folders: &bar.folders, recent: &bar.recent, teams: &bar.teams, locally_muted: &muted };
+        teams_mcp::answers::answer(query, &sidebar);
+    }
+
+    /// An agent wants in: the card asks, and the window comes up so it is
+    /// seen.
+    pub fn on_mcp_approval(&mut self, request: ApprovalRequest) -> bool {
+        self.svc.mcp.approvals.push_back(request);
+        if let Backend::Online(online) = &self.svc.backend {
+            online.app.focus();
+        }
+        true
+    }
+
+    /// The user's answer to the card's question.
+    pub fn decide_mcp_approval(&mut self, allow: bool) {
+        if let Some(request) = self.svc.mcp.approvals.pop_front() {
+            log::info!("mcp: {} {}", request.client_name, if allow { "allowed in" } else { "denied" });
+            let _ = request.reply.send(allow);
+        }
+    }
+
+    /// Settings > Agents' Remove while this copy serves: the agent's token
+    /// stops working at once. `false` when this copy doesn't serve (the
+    /// list is teams-client's) or no such agent is let in.
+    pub fn revoke_served_agent(&mut self, client_name: &str, linked_at: &str) -> bool {
+        let Some(server) = &self.svc.mcp.server else { return false };
+        let Ok(mut store) = server.store.lock() else { return false };
+        let Some(hash) = store.agents().into_iter().find(|a| a.client_name == client_name && a.linked_at == linked_at).map(|a| a.token_hash) else { return false };
+        store.revoke(&hash);
+        true
+    }
+}
+
+/// Agents named `names` waiting to be let in, for a scene: nobody hears
+/// the answer.
+pub(crate) fn waiting(s: &mut Teams, names: &[&str]) {
+    for name in names {
+        let (reply, _) = tokio::sync::oneshot::channel();
+        s.svc.mcp.approvals.push_back(ApprovalRequest { client_name: (*name).to_owned(), reply });
+    }
+}
+
+const CARD_KICKER: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const CARD_TITLE: TextStyle = TextStyle::new(15.0, 600.0).lh(20.0);
+const CARD_NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const BUTTON: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
+
+/// The card asking whether to let the first waiting agent in, at the top
+/// of the window like an incoming call's, while one waits.
+pub fn approval_card(s: &Teams) -> Option<El> {
+    let request = s.svc.mcp.approvals.front()?;
+    let t = Look::current();
+    let more = s.svc.mcp.approvals.len() - 1;
+    let kicker = if more > 0 { format!("An agent wants in · {more} more waiting") } else { "An agent wants in".to_owned() };
+    let button = |key: &str, label: &str, hex: u32, glyph: &'static rune::Icon| {
+        let fill = look::color(Rgba::hex(hex));
+        row()
+            .key(key)
+            .h(34.0)
+            .px(14.0)
+            .gap(8.0)
+            .items_center()
+            .radius(17.0)
+            .fill(fill)
+            .hover(look::color(Rgba::hex(hex).with_alpha(0.9)))
+            .cursor(Cursor::Pointer)
+            .child(icon(glyph, 14.0).color(rune::Color::WHITE))
+            .child(text(label).font(BUTTON).color(rune::Color::WHITE))
+    };
+    let badge = col().size(44.0, 44.0).radius(22.0).fill(t.overlay).center().child(icon(&crate::icons::SHIELD, 22.0).color(t.accent));
+    let words = col()
+        .gap(2.0)
+        .max_w(420.0)
+        .child(text(kicker).key("mcp-approval-kicker").font(CARD_KICKER).color(t.tertiary))
+        .child(text(format!("Let {} read your Teams, calendar and mail?", request.client_name)).key("mcp-approval-title").font(CARD_TITLE).color(t.text).wrap())
+        .child(text("It reads, saves mail drafts and files mail through this app while it runs; nothing is sent. You can remove it in Settings.").font(CARD_NOTE).color(t.secondary).wrap());
+    let buttons = row()
+        .ml(8.0)
+        .gap(8.0)
+        .child(button("mcp-deny", "Deny", 0xd13438, &crate::icons::X).on_press(|s: &mut Teams| s.decide_mcp_approval(false)))
+        .child(button("mcp-allow", "Allow", 0x2e9e5b, &crate::icons::CHECK).on_press(|s: &mut Teams| s.decide_mcp_approval(true)));
+    let card = crate::float::glass(row().key("mcp-approval").radius(14.0).px(16.0).py(12.0).gap(14.0).items_center(), &t).child(badge).child(words).child(buttons);
+    Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |name| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| OsString::from(v))
+    }
+
+    #[test]
+    fn an_observer_serves_only_on_a_port_and_store_of_its_own() {
+        let users = Path::new("/home/fx/.local/share/teams-client/mcp-auth.json");
+        let own = [("TEAMS_MCP_PORT", "47325"), ("TEAMS_MCP_STORE", "/tmp/fx-mcp-auth.json")];
+        assert_eq!(place(false, env(&own), users), Ok(Place { port: 47325, store: "/tmp/fx-mcp-auth.json".into() }));
+        assert_eq!(place(false, env(&[]), users), Err(NotServing::NotATestCopy));
+        assert_eq!(place(false, env(&own[..1]), users), Err(NotServing::NotATestCopy));
+        assert_eq!(place(false, env(&own[1..]), users), Err(NotServing::NotATestCopy));
+        assert_eq!(place(false, env(&[("TEAMS_MCP_PORT", "7325"), own[1]]), users), Err(NotServing::UsersPort));
+        assert_eq!(place(false, env(&[own[0], ("TEAMS_MCP_STORE", "/home/fx/.local/share/teams-client/mcp-auth.json")]), users), Err(NotServing::UsersStore));
+        assert_eq!(place(false, env(&[("TEAMS_MCP_PORT", "nope"), own[1]]), users), Err(NotServing::BadPort("nope".into())));
+        assert_eq!(place(false, env(&[("TEAMS_MCP_PORT", "0"), own[1]]), users), Err(NotServing::BadPort("0".into())));
+    }
+
+    #[test]
+    fn the_live_copy_serves_where_the_gpui_app_would() {
+        let users = Path::new("/home/fx/.local/share/teams-client/mcp-auth.json");
+        assert_eq!(place(true, env(&[]), users), Ok(Place { port: DEFAULT_PORT, store: users.to_path_buf() }));
+        assert_eq!(place(true, env(&[("TEAMS_MCP_PORT", "47325")]), users), Ok(Place { port: 47325, store: users.to_path_buf() }));
+        assert_eq!(place(true, env(&[("TEAMS_MCP_PORT", "x")]), users), Ok(Place { port: DEFAULT_PORT, store: users.to_path_buf() }));
+        assert_eq!(place(true, env(&[("TEAMS_MCP_STORE", "/tmp/fx.json")]), users), Ok(Place { port: DEFAULT_PORT, store: "/tmp/fx.json".into() }));
+    }
+}

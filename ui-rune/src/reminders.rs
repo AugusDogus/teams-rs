@@ -134,7 +134,14 @@ impl Teams {
                 changed = true;
             }
         }
-        changed |= r.alerts.tick(now).changed;
+        // A raised alert, or a snooze run out ringing again, comes with
+        // the sound (the live copy's).
+        let raised = changed;
+        let ticked = r.alerts.tick(now);
+        changed |= ticked.changed;
+        if raised || ticked.rang {
+            self.play_alert_sound();
+        }
         self.arm_reminder_tick(rm::TICK.as_secs_f64());
         changed
     }

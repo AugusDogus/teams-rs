@@ -16,14 +16,14 @@ use crate::state::Teams;
 pub const HEARTBEAT_TICKS: u64 = 100;
 
 impl Teams {
-    /// Tell the push channel whether the user is here: the window has the
-    /// keyboard focus (the GPUI app's answer when the desktop's idle time
-    /// is unknown; reading it comes with the desktop crate), or the
-    /// always-active preference is on. A change goes out at once; `force`
-    /// says it as it stands, for the heartbeat. Only the live copy, once
-    /// its push channel runs.
+    /// Tell the push channel whether the user is here: someone is at the
+    /// computer (input within five minutes by the desktop's idle time, or
+    /// the window has the keyboard focus when the desktop can't say:
+    /// `Teams::user_present`), or the always-active preference is on. A
+    /// change goes out at once; `force` says it as it stands, for the
+    /// heartbeat. Only the live copy, once its push channel runs.
     pub fn report_activity(&mut self, force: bool) {
-        let active = self.m.prefs.always_active || self.ui.focused;
+        let active = self.m.prefs.always_active || self.user_present();
         let Backend::Online(online) = &mut self.svc.backend else { return };
         if online.role != Role::Live {
             return;
