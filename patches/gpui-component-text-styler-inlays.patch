@@ -1,8 +1,19 @@
 diff --git a/crates/base/src/input/base/element.rs b/crates/base/src/input/base/element.rs
-index ed55d50..17ccf39 100644
+index ed55d50..72579c1 100644
 --- a/crates/base/src/input/base/element.rs
 +++ b/crates/base/src/input/base/element.rs
-@@ -473,6 +473,10 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -463,6 +463,10 @@ impl<M: InputModeKind> TextElement<M> {
+             selected_range = (ime_marked_range.end..ime_marked_range.end).into();
+         }
+         let is_selected_all = selected_range.len() == state.text.len();
++        // Paint keeps the buffer's selection, so compare it before the
++        // offsets move to the display's (past inlays): compared after, it
++        // differs every frame and the scroll is pulled back to the cursor.
++        let selection_changed = state.last_selected_range != Some(selected_range);
+ 
+         let mut cursor = state.cursor();
+         // Buffer rows from the raw (pre-mask) offsets, used to locate the cursor line.
+@@ -473,6 +477,10 @@ impl<M: InputModeKind> TextElement<M> {
              selected_range.start = masked_display_offset(&state.text, selected_range.start);
              selected_range.end = masked_display_offset(&state.text, selected_range.end);
              cursor = masked_display_offset(&state.text, cursor);
@@ -13,7 +24,15 @@ index ed55d50..17ccf39 100644
          }
  
          let mut scroll_offset = state.scroll_handle.offset();
-@@ -843,6 +847,9 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -510,7 +518,6 @@ impl<M: InputModeKind> TextElement<M> {
+         let cursor_end = caret_for(sel_end_row, selected_range.end, false);
+ 
+         let cursor_bounds = {
+-            let selection_changed = state.last_selected_range != Some(selected_range);
+             let auto_scrolling = state.auto_scroll.is_active();
+             if selection_changed && !is_selected_all {
+                 // For Right alignment use 0 margin: cursor is clamped to bounds separately,
+@@ -843,6 +850,9 @@ impl<M: InputModeKind> TextElement<M> {
          if state.masked {
              selected_range.start = masked_display_offset(&state.text, selected_range.start);
              selected_range.end = masked_display_offset(&state.text, selected_range.end);
@@ -23,7 +42,7 @@ index ed55d50..17ccf39 100644
          }
  
          let (start_ix, end_ix) = if selected_range.start < selected_range.end {
-@@ -1118,6 +1125,72 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1118,6 +1128,72 @@ impl<M: InputModeKind> TextElement<M> {
      ///
      /// This creates hitboxes for the fold icon area, positioned to the right of line numbers.
      /// Icons are created and prepainted here to avoid panics.
@@ -96,7 +115,7 @@ index ed55d50..17ccf39 100644
      fn layout_fold_icons(
          &self,
          origin_x: Pixels,
-@@ -1407,10 +1480,16 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1407,10 +1483,16 @@ impl<M: InputModeKind> TextElement<M> {
          _visible_top: Pixels,
          visible_byte_range: Range<usize>,
          cx: &mut App,
@@ -114,7 +133,7 @@ index ed55d50..17ccf39 100644
  
          let (mut highlighter, diagnostics) = match &state.mode {
              LayoutMode::CodeEditor {
-@@ -1419,15 +1498,54 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1419,15 +1501,54 @@ impl<M: InputModeKind> TextElement<M> {
                  ..
              } => (highlighter.borrow_mut(), diagnostics),
              _ => {
@@ -177,7 +196,7 @@ index ed55d50..17ccf39 100644
              }
          };
          let Some(highlighter) = highlighter.as_mut() else {
-@@ -1439,7 +1557,8 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1439,7 +1560,8 @@ impl<M: InputModeKind> TextElement<M> {
                          visible_byte_range,
                      )
                  })
@@ -187,7 +206,7 @@ index ed55d50..17ccf39 100644
          };
  
          let mut styles = Vec::with_capacity(visible_buffer_lines.len());
-@@ -1549,7 +1668,7 @@ impl<M: InputModeKind> TextElement<M> {
+@@ -1549,7 +1671,7 @@ impl<M: InputModeKind> TextElement<M> {
          // composed styles back to the groups.
          styles = clip_styles_to_ranges(styles, &group_ranges);
  
@@ -196,7 +215,7 @@ index ed55d50..17ccf39 100644
      }
  }
  
-@@ -1575,6 +1694,9 @@ pub(super) struct PrepaintState {
+@@ -1575,6 +1697,9 @@ pub(super) struct PrepaintState {
      bounds: Bounds<Pixels>,
      /// Fold icon layout data
      fold_icon_layout: FoldIconLayout,
@@ -206,7 +225,7 @@ index ed55d50..17ccf39 100644
      // Inline completion rendering data
      /// Shaped ghost lines to paint after cursor row (completion lines 2+)
      ghost_lines: Vec<ShapedLine>,
-@@ -1689,12 +1811,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1689,12 +1814,37 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          self.state.update(cx, |state, cx| {
              state.display_map.set_font(font, text_size, cx);
@@ -245,7 +264,7 @@ index ed55d50..17ccf39 100644
          let is_empty = text.len() == 0;
          let placeholder = self.placeholder.clone();
  
-@@ -1712,6 +1859,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1712,6 +1862,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
                  &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
                  fg,
              )
@@ -254,7 +273,7 @@ index ed55d50..17ccf39 100644
          } else {
              (&text, fg)
          };
-@@ -1781,6 +1930,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1781,6 +1933,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
              let range_offset = masked_display_offset(&text, visible_start_offset)
                  ..masked_display_offset(&text, visible_end_offset);
              (offsets, range_offset)
@@ -270,7 +289,7 @@ index ed55d50..17ccf39 100644
          } else {
              (
                  visible_line_byte_offsets,
-@@ -1827,15 +1985,27 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -1827,15 +1988,27 @@ impl<M: InputModeKind> Element for TextElement<M> {
  
          let ime_marked_range = ime_marked_display_range(
              &text,
@@ -300,7 +319,7 @@ index ed55d50..17ccf39 100644
                  if disabled {
                      run.color = run.color.opacity(0.5);
                  }
-@@ -2052,8 +2222,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -2052,8 +2225,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
              )));
          let fold_icon_layout =
              self.layout_fold_icons(original_x, &bounds, &last_layout, window, cx);
@@ -311,7 +330,7 @@ index ed55d50..17ccf39 100644
              bounds,
              last_layout,
              scroll_size,
-@@ -2258,6 +2430,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
+@@ -2258,6 +2433,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
              }
          }
  
