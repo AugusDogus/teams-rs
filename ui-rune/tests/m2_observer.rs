@@ -99,7 +99,10 @@ fn a_new_message_moves_its_chat_to_the_top_as_unread() {
     assert!(row.unread, "unread");
     assert_eq!(row.preview, "Are we still on for Friday?");
     assert_eq!(row.last_id.as_deref(), Some(NEW_ID.to_string().as_str()));
-    // And it draws there: right under Recent's heading.
+    // And it draws there: right under Recent's heading, once it has slid
+    // there from where it was drawn (rune slides reordered rows since
+    // 9802277, the kit look's "what the service changes moves" rule).
+    settle(&mut rt);
     let heading = element(&rt, "h-__recent").rect;
     let drawn = element(&rt, &format!("c-{TOMAS}")).rect;
     assert!((drawn[1] - (heading[1] + heading[3])).abs() < 1.0, "under the heading: {drawn:?} vs {heading:?}");

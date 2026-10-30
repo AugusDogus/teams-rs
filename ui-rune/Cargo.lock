@@ -4977,7 +4977,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=27e9745df15c83be7b0ba225c9f9f10c892a157e#27e9745df15c83be7b0ba225c9f9f10c892a157e"
+source = "git+https://github.com/anomalyco/rune?rev=8ea2c077f9760c0674a736c986bd02a8d8a75582#8ea2c077f9760c0674a736c986bd02a8d8a75582"
 dependencies = [
  "arboard",
  "blake3",
@@ -5043,7 +5043,7 @@ dependencies = [
 [[package]]
 name = "rune-kit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=27e9745df15c83be7b0ba225c9f9f10c892a157e#27e9745df15c83be7b0ba225c9f9f10c892a157e"
+source = "git+https://github.com/anomalyco/rune?rev=8ea2c077f9760c0674a736c986bd02a8d8a75582#8ea2c077f9760c0674a736c986bd02a8d8a75582"
 dependencies = [
  "pulldown-cmark",
  "rune",
@@ -5054,12 +5054,12 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=27e9745df15c83be7b0ba225c9f9f10c892a157e#27e9745df15c83be7b0ba225c9f9f10c892a157e"
+source = "git+https://github.com/anomalyco/rune?rev=8ea2c077f9760c0674a736c986bd02a8d8a75582#8ea2c077f9760c0674a736c986bd02a8d8a75582"
 
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=27e9745df15c83be7b0ba225c9f9f10c892a157e#27e9745df15c83be7b0ba225c9f9f10c892a157e"
+source = "git+https://github.com/anomalyco/rune?rev=8ea2c077f9760c0674a736c986bd02a8d8a75582#8ea2c077f9760c0674a736c986bd02a8d8a75582"
 dependencies = [
  "wgpu",
 ]
