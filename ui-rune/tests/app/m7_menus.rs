@@ -207,6 +207,41 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
 }
 
 #[test]
+fn the_message_and_link_menus_fade_out_as_every_menu_of_ours() {
+    // kit-plan §6.2's menus row, as the sidebar's (p1_ui) and the
+    // calendar's: whole on the next frame, faded out over 0.25 s when a
+    // press off it dismisses it.
+    let mut rt = shown(showcase());
+    reveal(&mut rt, MINE_LINK);
+    let body = message_text(&rt, MINE_LINK, "b0.0").rect;
+    let at = (body[0] + 4.0, body[1] + body[3] / 2.0);
+    for (key, open) in [("msg-menu", false), ("link-menu", true)] {
+        if open {
+            rt.update(move |s, _| s.open_link_menu("https://example.com/build/42", at));
+        } else {
+            rt.pointer_move(at.0, at.1);
+            rt.secondary_down(at.0, at.1);
+            rt.secondary_up(at.0, at.1);
+        }
+        rt.frame(1.0 / 60.0);
+        let menu = element(&rt, key);
+        assert!((menu.opacity - 1.0).abs() < 0.01, "{key} whole at once: {}", menu.opacity);
+        // Off it, in the window's corner.
+        rt.pointer_move(4.0, 750.0);
+        rt.pointer_down(4.0, 750.0);
+        rt.pointer_up(4.0, 750.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(key).is_none() && rt.state.ui.layers.top().is_none(), "{key} closed");
+        assert!(rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some(key)), "{key} fading out");
+        for _ in 0..18 {
+            rt.frame(1.0 / 60.0);
+        }
+        let backdrop = format!("{key}-backdrop");
+        assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some(key) && e.key.as_deref() != Some(backdrop.as_str())), "{key} gone within 0.3 s");
+    }
+}
+
+#[test]
 fn the_message_menu_copies_what_was_selected_as_the_transcript_copies_it() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();

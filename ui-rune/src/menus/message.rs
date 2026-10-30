@@ -19,7 +19,6 @@ use crate::chrome;
 use crate::layers::{Layer, PickerFor};
 use crate::look::Look;
 use crate::menus::Place;
-use crate::reactions::popup;
 use crate::state::{Pane, Teams};
 
 /// The menu while open: on whose message, where it sits (where the press
@@ -189,7 +188,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             }));
         }
     }
-    popup::menu_popover("msg-menu", m.place.clone(), panel)
+    super::popover("msg-menu", m.place.clone(), panel, None, Teams::dismiss_top_layer)
 }
 
 /// A 28 pt cell of the reactions row, labelled `label`, lit under the
@@ -218,5 +217,5 @@ pub fn link_view(m: &LinkMenu) -> El {
             s.close_layer(Layer::LinkMenu);
             tx.copy(copy.clone());
         }));
-    popup::menu_popover("link-menu", Place::At(m.at.0, m.at.1), panel)
+    super::popover("link-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::dismiss_top_layer)
 }

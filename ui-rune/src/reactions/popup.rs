@@ -1,18 +1,18 @@
 //! The conversation's popups on rune-kit's tokens, where the kit has none
 //! that fits (`docs/app.md`'s Rune gaps): the emoji and GIF pickers and
 //! the lists of who reacted and who has seen a message on the kit's
-//! raised popover surface (G6), the backdrops our menus and pickers sit
-//! over, which close them on a press off them (G1 to G5), and the kit's
+//! raised popover surface (G6), the backdrop our pickers sit over, which
+//! closes them on a press off it (G1 to G5; our menus are placed by
+//! `menus::popover`), and the kit's
 //! overlay entrance for a popup placed in its row rather than anchored.
 //! They move as the kit's own do, not as the GPUI app's popovers, which
 //! arrive from their trigger (decision 5).
 
-use rune::{Align, Drag, El, PointerPress, Side, Transition, Tx, Vec2, col, el};
+use rune::{Align, Drag, El, PointerPress, Side, Transition, Tx, Vec2, col};
 
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menus::Place;
 use crate::state::Teams;
 
 /// `e`, `radius` round, on what a picker or a hover list floats on: the
@@ -69,32 +69,4 @@ pub fn picker_backdrop(key: &str, layer: Layer, panel: El) -> El {
         .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| crate::menus::on_press_down(d, tx, |tx| close(s, tx)))
         .on_secondary_press(move |s: &mut Teams, _: PointerPress, tx: &mut Tx| close(s, tx))
         .child(panel.on_press(|_: &mut Teams| {}))
-}
-
-/// A menu of ours, `panel` (`chrome::menu`, keyed `key`), placed by
-/// `place` over a transparent backdrop that holds the keyboard (a rune
-/// modal: Escape closes the topmost layer) and closes it on a press of
-/// either button off the panel, on the press itself. As a kit menu, it is
-/// there the next frame with no entrance; it goes at once, as every exit.
-pub fn menu_popover(key: &str, place: Place, panel: El) -> El {
-    let close = |s: &mut Teams, tx: &mut Tx| {
-        tx.instant();
-        s.dismiss_top_layer();
-    };
-    let mut backdrop = col()
-        .key(format!("{key}-backdrop"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .transition(chrome::instant())
-        .modal(false, Teams::dismiss_top_layer)
-        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| crate::menus::on_press_down(d, tx, |tx| close(s, tx)))
-        .on_secondary_press(move |s: &mut Teams, _: PointerPress, tx: &mut Tx| close(s, tx));
-    let (anchor, side, align, gap) = match place {
-        Place::At(x, y) => {
-            let point = format!("{key}-point");
-            backdrop = backdrop.child(el().key(point.clone()).absolute(x, y).size(0.0, 0.0));
-            (point, Side::Bottom, Align::Start, 0.0)
-        }
-        Place::By { key, side, align, gap } => (key, side, align, gap),
-    };
-    backdrop.child(panel.key(key).transition(chrome::instant()).anchored_fit(anchor, side, align, gap))
 }

@@ -55,36 +55,18 @@ pub(crate) enum MenuAt {
 }
 
 /// One of the calendar's menus (the Calendars menu, an event's, the New
-/// event form's pickers): `panel`, keyed `key`, hanging `at`, over a
-/// transparent backdrop that takes Escape and closes with `close` on a
-/// press of either button off it. As rune_kit::Menu shows its surface
-/// (`menu_anchor`, crate-private): there the next frame, no entrance, and
-/// a quarter second's fade on the way out. Our menus stay ours on the
-/// Kit's tokens (the user's decision; `docs/app.md`'s Rune gaps).
+/// event form's pickers): `panel`, keyed `key`, hanging `at`, placed and
+/// moving as every menu of ours (`menus::popover`: Escape and a press of
+/// either button off it close it with `close`; there the next frame, no
+/// entrance, a quarter second's fade on the way out). Our menus stay ours
+/// on the Kit's tokens (the user's decision; `docs/app.md`'s Rune gaps).
 pub(crate) fn menu_layer(key: &str, at: MenuAt, panel: El, close: fn(&mut Teams)) -> El {
-    use rune::{Align, Drag, Effect, Phase, Side, Spring, SpringPair, Transition};
-    let fade = Transition { insertion: Effect::IDENTITY, removal: Effect::opacity(0.0), springs: SpringPair::new(Spring::NONE, Spring::new(0.25, 0.0)), ..Transition::identity() };
-    let mut backdrop = rune::col()
-        .key(format!("{key}-backdrop"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .transition(fade)
-        .modal(false, close)
-        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
-            if d.phase == Phase::Down {
-                close(s);
-            }
-        })
-        .on_secondary_press(move |s: &mut Teams, _, _| close(s));
-    let (anchor, gap) = match at {
-        MenuAt::Point(x, y) => {
-            let point = format!("{key}-point");
-            backdrop = backdrop.child(rune::el().key(point.clone()).absolute(x, y).size(0.0, 0.0));
-            (point, 0.0)
-        }
-        MenuAt::Below(key) => (key, 4.0),
+    let place = match at {
+        MenuAt::Point(x, y) => crate::menus::Place::At(x, y),
+        MenuAt::Below(key) => crate::menus::Place::By { key, side: rune::Side::Bottom, align: rune::Align::Start, gap: 4.0 },
     };
     // A press on the panel itself (its padding) is its own.
-    backdrop.child(panel.key(key).on_press(|_: &mut Teams| {}).anchored_fit(anchor, Side::Bottom, Align::Start, gap))
+    crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}), None, close)
 }
 
 /// How strongly today's column is tinted in the accent (its header cell

@@ -87,8 +87,8 @@ pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
 /// which clears the menu's own state ([`Teams::dismiss_top_layer`] for a
 /// layer); the press closes it on its way down, as the GPUI app's backdrop
 /// does. Like the kit's, it is there on the next frame with no entrance
-/// and fades out over 0.25 s; a row's choice takes it away at once with
-/// its change (`Tx::instant`).
+/// and fades out over 0.25 s, after a row's choice too unless the row
+/// commits with `Tx::instant` (the sidebar's rows do).
 pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
     let mut backdrop = col()
         .key(format!("{key}-backdrop"))

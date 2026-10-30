@@ -325,7 +325,8 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
 }
 
 /// A picture's menu, while open: Copy image, ours on the Kit's tokens
-/// (`chrome::menu`) at the click, kept inside the window.
+/// (`chrome::menu`) at the click, kept inside the window, placed and
+/// moving as every menu of ours (`menus::popover`).
 pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.image_menu.as_ref()?;
     let t = Look::current();
@@ -339,6 +340,6 @@ pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     const H: f32 = 32.0;
     let x = open.at.0.min(size[0] - W - 8.0).max(8.0);
     let y = open.at.1.min(size[1] - H - 8.0).max(8.0);
-    let menu = crate::chrome::menu(&t).key("image-menu").min_w(W).pin(Some(x), Some(y), None, None).transition(crate::chrome::instant()).child(copy);
-    Some(crate::reactions::popup::picker_backdrop("image-menu-scrim", Layer::ImageMenu, menu))
+    let menu = crate::chrome::menu(&t).min_w(W).child(copy);
+    Some(crate::menus::popover("image-menu", crate::menus::Place::At(x, y), menu, None, |s: &mut Teams| s.close_layer(Layer::ImageMenu)))
 }
