@@ -104,10 +104,13 @@ fn menu_point(key: &str, x: f32) -> El {
 /// A bar button: an icon with a tooltip; `danger` draws it as the muted
 /// microphone (red on its own red tint), `active` as a switched-on state.
 fn button(key: &str, glyph: &'static Icon, tip: &str, danger: bool, active: bool, t: &Look) -> El {
+    // The GPUI app's hovers replace the fill (the red tint at 0.3, the
+    // accent at 0.85); rune's draw over it, so each is what turns the fill
+    // into that.
     let (bg, fg, hover) = if danger {
-        (t.danger.alpha(0.22), t.danger, t.danger.alpha(0.3))
+        (t.danger.alpha(0.22), t.danger, t.danger.alpha((0.3 - 0.22) / (1.0 - 0.22)))
     } else if active {
-        (t.accent, Color::WHITE, t.accent.alpha(0.85))
+        (t.accent, Color::WHITE, look::faded(t.canvas, 0.85))
     } else {
         (Color::TRANSPARENT, t.text, t.overlay_strong)
     };
@@ -152,7 +155,7 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .size(64.0, 44.0)
         .radius(10.0)
         .fill(t.danger)
-        .hover(t.danger.alpha(0.85))
+        .hover(look::faded(t.canvas, 0.85))
         .center()
         .cursor(Cursor::Pointer)
         .help("Leave")
@@ -188,7 +191,7 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .radius(8.0)
         .items_center()
         .fill(if people_open { t.accent } else { Color::TRANSPARENT })
-        .hover(if people_open { t.accent.alpha(0.85) } else { t.overlay_strong })
+        .hover(if people_open { look::faded(t.canvas, 0.85) } else { t.overlay_strong })
         .cursor(Cursor::Pointer)
         .help("People")
         .child(icon(&icons::USERS, 18.0).color(if people_open { Color::WHITE } else { t.text }))

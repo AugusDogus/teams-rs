@@ -8,7 +8,7 @@ use teams_call::transcribe::Progress;
 
 use super::{Tile, progress_label, running};
 use crate::icons;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER, speaker};
 use crate::state::Teams;
@@ -121,7 +121,7 @@ fn shown_dir(e: &Entry, t: &Look) -> String {
 
 /// A header button: filled with the accent, or on the overlay.
 fn button(key: &str, label: String, filled: bool, t: &Look) -> El {
-    let b = row().key(key).h(30.0).px(12.0).radius(7.0).items_center().cursor(Cursor::Pointer);
+    let b = row().key(key).h(30.0).px(12.0).radius(7.0).items_center().cursor(Cursor::Pointer).press(look::faded(t.canvas, 0.75));
     match filled {
         true => b.fill(t.accent).child(text(label).font(BUTTON_STRONG).color(Color::WHITE)),
         false => b.fill(t.overlay).hover(t.overlay_strong).child(text(label).font(BUTTON).color(t.text)),

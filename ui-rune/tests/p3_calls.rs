@@ -230,3 +230,146 @@ fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are
     assert!(rt.find("call-reaction-float").is_some());
     assert!(rt.state.m.media.animation(&faces::pic("applause", FLOAT_FACE)).is_none());
 }
+
+/// The fills drawn inside the element keyed `key`.
+fn paint(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
+    let [x, y, w, h] = element(rt, key).rect;
+    let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
+    rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect()
+}
+
+/// What `key` draws at rest, under the pointer, then held down (let go
+/// off it after, so nothing it does is done).
+fn touched(rt: &mut Runtime<Teams>, key: &str) -> [Vec<[f32; 4]>; 3] {
+    let rest = paint(rt, key);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    settle(rt);
+    let hovered = paint(rt, key);
+    rt.pointer_down(x, y);
+    settle(rt);
+    let pressed = paint(rt, key);
+    rt.pointer_move(2.0, 2.0);
+    rt.pointer_up(2.0, 2.0);
+    settle(rt);
+    [rest, hovered, pressed]
+}
+
+fn shows_hover(rt: &mut Runtime<Teams>, key: &str) {
+    let [rest, hovered, _] = touched(rt, key);
+    assert_ne!(hovered, rest, "{key} answers the pointer");
+}
+
+fn shows_press(rt: &mut Runtime<Teams>, key: &str) {
+    let [_, hovered, pressed] = touched(rt, key);
+    assert_ne!(pressed, hovered, "{key} dims while held");
+}
+
+#[test]
+fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
+    // Ringing: Accept and Decline fade under the pointer, more held.
+    let (s, call) = calls::ringing();
+    let mut rt = shown(s);
+    for key in ["incoming-accept", "incoming-decline"] {
+        shows_hover(&mut rt, key);
+        shows_press(&mut rt, key);
+    }
+    assert!(rt.state.m.call.incoming.is_some() && call.asked().is_empty(), "let go off them: nothing answered");
+
+    // In a call: Leave, a lit button (React with its menu open), the
+    // people switch lit, a reaction's face held (Add people, a direct
+    // call's, below).
+    let (s, _) = calls::call_of(2);
+    let mut rt = shown(s);
+    shows_hover(&mut rt, "call-leave");
+    rt.update(|s, _| s.toggle_call_side(teams_rune::call::controls::CallSide::People));
+    settle(&mut rt);
+    shows_hover(&mut rt, "call-people-count");
+    rt.update(|s, _| s.toggle_call_popover("reactions"));
+    settle(&mut rt);
+    shows_hover(&mut rt, "call-react");
+    shows_press(&mut rt, "call-react-applause");
+    assert!(rt.state.m.call.call.is_some(), "still in the call");
+    // The camera panel's switch.
+    rt.update(|s, _| s.toggle_call_popover("video"));
+    settle(&mut rt);
+    shows_hover(&mut rt, "call-video-switch");
+
+    // Pre-join: the switches' discs and Join now.
+    let (s, _) = calls::prejoin();
+    let mut rt = shown(s);
+    let disc = |rt: &Runtime<Teams>, key: &str| {
+        let path = element(rt, key).path;
+        rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && (e.rect[2] - 44.0).abs() < 0.5).map(|e| e.rect)
+    };
+    for key in ["prejoin-mic", "prejoin-camera"] {
+        let [x, y, w, h] = disc(&rt, key).unwrap_or_else(|| panic!("{key}'s disc"));
+        let inside = |r: [f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] + r[2] <= x + w + 0.5 && r[1] + r[3] <= y + h + 0.5;
+        let fills = |rt: &Runtime<Teams>| rt.instances.iter().filter(|i| inside(i.rect)).map(|i| i.fill).collect::<Vec<_>>();
+        let rest = fills(&rt);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        settle(&mut rt);
+        assert_ne!(fills(&rt), rest, "{key}'s disc fades under the pointer");
+        rt.pointer_move(2.0, 2.0);
+        settle(&mut rt);
+    }
+    shows_hover(&mut rt, "prejoin-join");
+    assert!(rt.state.m.call.prejoin.is_some(), "not joined");
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn a_recordings_buttons_dim_while_held() {
+    use teams_rune::rec_scenes::{RECORDING_MSG, notes_with_media};
+    let mut rt = shown(notes_with_media());
+    for part in ["rec-recap-", "rec-chip-"] {
+        shows_press(&mut rt, &format!("{part}{RECORDING_MSG}"));
+    }
+    assert_eq!(rt.state.ui.layers.top(), None, "let go off them: no recap");
+    let mut rt = shown(teams_rune::rec_scenes::recap());
+    shows_press(&mut rt, "recap-play");
+    let (s, _clock) = teams_rune::rec_scenes::recording_at(std::time::Duration::from_secs(5));
+    let mut rt = shown(s);
+    for key in ["rec-back", "rec-transcribe"] {
+        shows_press(&mut rt, key);
+    }
+    assert!(rt.state.ui.recordings.open.is_some(), "still open");
+}
+
+/// In a direct call with Mira, connected.
+fn direct_call() -> Teams {
+    let (mut s, dialer) = calls::calling(2);
+    s.start_direct_call("fx-mira", Some("Mira Okafor".to_owned()));
+    s.join_from_prejoin();
+    if let Some(call) = dialer.calls().pop() {
+        call.with(|c| c.status = Some(teams_rune::call::link::CallStatus::Connected));
+    }
+    s.tick_call();
+    s
+}
+
+#[test]
+fn adding_someone_says_so_then_clears_or_says_why_not() {
+    let mut rt = shown(direct_call());
+    rt.update(|s, _| s.toggle_call_side(teams_rune::call::controls::CallSide::People));
+    settle(&mut rt);
+    shows_press(&mut rt, "call-add-people");
+    let adding = "Adding Ada Fixture to the call…";
+    rt.update(|s, _| {
+        s.notify(adding);
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Ok("19:fx-group@thread.v2".into()));
+    });
+    assert_eq!(rt.state.notice_text(), None, "added: the notice goes");
+    assert_eq!(rt.state.m.call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
+    rt.update(|s, _| {
+        s.notify(adding);
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Err(anyhow::anyhow!("the service said 403")));
+    });
+    assert_eq!(rt.state.notice_text(), Some("Couldn't add Ada Fixture: the service said 403"));
+    // A refusal keeps the gate's words.
+    rt.update(|s, _| {
+        s.notify("held");
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None })));
+    });
+    assert_eq!(rt.state.notice_text(), Some("held"));
+}

@@ -28,7 +28,10 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
             .items_center()
             .radius(17.0)
             .fill(bg)
-            .hover(bg.alpha(0.9))
+            // The GPUI app's 0.9 under the pointer and 0.7 pressed, as
+            // overlays of the card they sit on.
+            .hover(look::faded(t.raised, 0.9))
+            .press(look::faded(t.raised, 0.7))
             .cursor(Cursor::Pointer)
             .child(icon(glyph, 14.0).color(Color::WHITE))
             .child(text(label.to_owned()).font(look::LABEL_STRONG).color(Color::WHITE))

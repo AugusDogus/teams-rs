@@ -281,6 +281,8 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
         // Zoom do: the state to notice is the one that shows).
         let (bg, fg) = if on { (t.overlay_strong, t.text) } else { (t.danger, Color::WHITE) };
         let disc = col().size(44.0, 44.0).radius(22.0).fill(bg).center().child(icon(if on { on_glyph } else { off_glyph }, 20.0).color(fg));
+        // Under the pointer it fades to 0.85, over the card.
+        let disc = if enabled { disc.hover(look::faded(t.raised, 0.85)) } else { disc };
         let b = col().key(key).items_center().gap(6.0).child(disc).child(text(if on { on_label } else { off_label }).font(look::META).color(t.secondary));
         if enabled { b.cursor(Cursor::Pointer) } else { b.opacity(0.4) }
     };
@@ -320,6 +322,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look) -> El {
                 .items_center()
                 .radius(8.0)
                 .fill(t.accent)
+                .hover(look::faded(t.raised, 0.9))
                 .cursor(Cursor::Pointer)
                 .child(text("Join now").font(look::LABEL_STRONG).color(Color::WHITE))
                 .on_press(|s: &mut Teams| s.join_from_prejoin()),

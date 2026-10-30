@@ -7,7 +7,7 @@
 //! carrying the call), through the write gate, then the add on the call.
 
 use rune::{Cursor, El, TextStyle, col, icon, row, text};
-use teams_core::api::Change;
+use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
 use crate::call::ActiveCall;
@@ -54,6 +54,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
                 .items_center()
                 .radius(6.0)
                 .hover(t.overlay)
+                .press(look::faded(t.canvas, 0.65))
                 .cursor(Cursor::Pointer)
                 .child(col().size(32.0, 32.0).radius(16.0).fill(t.inset).center().child(icon(&icons::CIRCLE_PLUS, 16.0).color(t.secondary)))
                 .child(text("Add people").font(look::LABEL).color(t.text))
@@ -92,7 +93,12 @@ impl Teams {
         drop(m);
         all.extend(members);
         all.push(person.object_id.clone());
-        let (added, name) = (person.object_id.clone(), person.display_name.clone());
+        let added = person.object_id.clone();
+        // The GPUI app's words: "Adding …" while it goes, gone once it has,
+        // "Couldn't add …" when it didn't (the name as streamer mode shows it).
+        let name = Look::current().shown(&person.display_name).into_owned();
+        let adding = format!("Adding {name} to the call…");
+        let (said, mri) = (adding.clone(), format!("8:orgid:{}", person.object_id));
         let went = self.write(
             "Adding someone to the call",
             Change::Other,
@@ -106,16 +112,34 @@ impl Teams {
                 }
             },
             move |s: &mut Teams, result: anyhow::Result<String>, _| {
-                let Ok(thread) = result else { return true };
-                if let Some(call) = s.m.write().call.call.as_mut() {
-                    call.link.add_participant(format!("8:orgid:{}", person.object_id), thread.clone());
-                    call.chat_direct = Some(thread);
-                }
+                s.added_to_call(mri, &name, &said, result);
                 true
             },
         );
         if went {
-            self.notify(format!("Adding {name} to the call…"));
+            self.notify(adding);
+        }
+    }
+
+    /// What came of bringing `name` (`mri`) into the call, `adding` the
+    /// notice that said it was on its way: on the group chat `Ok` gives,
+    /// the add goes on the call and the notice goes; a failure says so in
+    /// place of the write's own words (a refusal keeps its).
+    pub fn added_to_call(&mut self, mri: String, name: &str, adding: &str, result: anyhow::Result<String>) {
+        match result {
+            Ok(thread) => {
+                if let Some(call) = self.m.call.call.as_mut() {
+                    call.link.add_participant(mri, thread.clone());
+                    call.chat_direct = Some(thread);
+                }
+                if self.notice_text() == Some(adding) {
+                    self.ui.menus.notice = None;
+                }
+            }
+            Err(e) if e.downcast_ref::<Refused>().is_none() => {
+                self.notify(format!("Couldn't add {name}: {}", crate::status::short(&e)));
+            }
+            Err(_) => {}
         }
     }
 }

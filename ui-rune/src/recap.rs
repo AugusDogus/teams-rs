@@ -19,7 +19,7 @@ use teams_model::MessageVm;
 
 use crate::icons;
 use crate::layers::Layer;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::media::{Media, Pic};
 use crate::state::{Pane, Teams};
 
@@ -184,7 +184,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
     };
     let recap = opens(
         format!("rec-recap-{}", m.id),
-        row().h(30.0).px(12.0).radius(7.0).items_center().fill(t.accent).child(text("View recap").font(BUTTON_STRONG).color(Color::WHITE)),
+        row().h(30.0).px(12.0).radius(7.0).items_center().fill(t.accent).press(look::faded(t.raised, 0.8)).child(text("View recap").font(BUTTON_STRONG).color(Color::WHITE)),
     );
     let chip = opens(
         format!("rec-chip-{}", m.id),
@@ -196,6 +196,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
             .items_center()
             .border(1.0, t.border_strong)
             .hover(t.overlay)
+            .press(look::faded(t.raised, 0.7))
             .child(icon(&icons::REPLY, 13.0).color(t.secondary))
             .child(text("Transcript").font(CHIP).color(t.text)),
     );
@@ -244,7 +245,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let t = Look::current();
     let card = &r.card;
     let button = |key: &str, label: &str, glyph: &'static rune::Icon, filled: bool| {
-        let b = row().key(key).h(30.0).px(12.0).gap(7.0).radius(7.0).items_center().cursor(Cursor::Pointer);
+        let b = row().key(key).h(30.0).px(12.0).gap(7.0).radius(7.0).items_center().cursor(Cursor::Pointer).press(look::faded(t.raised, 0.75));
         match filled {
             true => b.fill(t.accent).child(icon(glyph, 13.0).color(Color::WHITE)).child(text(label).font(BUTTON_STRONG).color(Color::WHITE)),
             false => b.fill(t.sidebar_item).hover(t.overlay).child(icon(glyph, 13.0).color(t.secondary)).child(text(label).font(BUTTON).color(t.text)),
