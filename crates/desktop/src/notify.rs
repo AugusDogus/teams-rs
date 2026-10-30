@@ -84,9 +84,13 @@ mod xdg {
     //! notification replace or close it (any other caller gets "Invalid
     //! notification ID"), and its signals are broadcast, so the shower's
     //! connection hears them as long as it asked to. As gpui's own Linux
-    //! notifications (the GPUI app's) do it.
+    //! notifications (the GPUI app's) do it. Shows and dismissals go to
+    //! the bus one at a time, in order, on a thread of their own: a show
+    //! for a tag replaces the one before it once that one's id has come
+    //! back, and a dismissal closes what was shown before it.
 
     use std::collections::HashMap;
+    use std::sync::mpsc;
     use std::sync::{Arc, Mutex, OnceLock, Weak};
 
     use futures::StreamExt as _;
@@ -101,7 +105,21 @@ mod xdg {
 
     /// Notifications through the session bus's notification server.
     pub struct Xdg {
-        inner: Arc<Inner>,
+        /// To the worker, which holds the rest; none when it didn't start.
+        jobs: Option<mpsc::Sender<Job>>,
+    }
+
+    /// A request, run on the worker in the order it was made.
+    enum Job {
+        Show(Notification),
+        Dismiss(String),
+    }
+
+    /// The server's two calls, apart from the bus for the tests.
+    trait Server {
+        /// Show `notification` in place of `replaces` (0: none): its id.
+        fn notify(&self, replaces: u32, notification: &Notification) -> Result<u32, String>;
+        fn close(&self, id: u32) -> Result<(), String>;
     }
 
     struct Inner {
@@ -134,7 +152,69 @@ mod xdg {
                 connection: OnceLock::new(),
                 state: Mutex::new(State::default()),
             };
-            Xdg { inner: Arc::new(inner) }
+            let bus = Bus(Arc::new(inner));
+            let (jobs, rx) = mpsc::channel::<Job>();
+            let spawned = std::thread::Builder::new().name("notifications".into()).spawn(move || {
+                for job in rx {
+                    run(&bus.0.state, &bus, job);
+                }
+            });
+            match spawned {
+                Ok(_) => Xdg { jobs: Some(jobs) },
+                Err(e) => {
+                    log::warn!("notifications: their thread didn't start ({e}), so none is shown");
+                    Xdg { jobs: None }
+                }
+            }
+        }
+    }
+
+    /// The session bus's server, through [`Inner`]'s connection.
+    struct Bus(Arc<Inner>);
+
+    impl Server for Bus {
+        fn notify(&self, replaces: u32, notification: &Notification) -> Result<u32, String> {
+            let inner = &self.0;
+            let connection = inner.connection().ok_or("no session bus")?;
+            let actions = [DEFAULT_ACTION, DEFAULT_ACTION];
+            let hints = hints(&inner.desktop_entry, &notification.image);
+            let args = (&inner.app_name, replaces, "", &notification.title, &notification.body, &actions[..], &hints, -1i32);
+            let reply = zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args)).map_err(|e| e.to_string())?;
+            reply.body().deserialize::<u32>().map_err(|e| format!("shown, but its id was unreadable ({e}); it can't be replaced or withdrawn"))
+        }
+
+        fn close(&self, id: u32) -> Result<(), String> {
+            let connection = self.0.connection().ok_or("no session bus")?;
+            zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &(id))).map(|_| ()).map_err(|e| e.to_string())
+        }
+    }
+
+    /// Run `job` against `server`, `state` keeping what is showing: the id
+    /// a show replaces, and the one a dismissal closes, are read here, after
+    /// every request made before them has had its answer.
+    fn run(state: &Mutex<State>, server: &dyn Server, job: Job) {
+        let lock = || state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shown_id = |tag: &str| lock().shown.iter().find(|(_, t)| t == tag).map(|(id, _)| *id);
+        match job {
+            Job::Show(notification) => {
+                let replaces = shown_id(&notification.tag).unwrap_or(0);
+                match server.notify(replaces, &notification) {
+                    Ok(id) => {
+                        log::info!("notification {id} shown for {}", notification.tag);
+                        let mut state = lock();
+                        state.shown.retain(|(i, t)| *i != id && *t != notification.tag);
+                        state.shown.push((id, notification.tag));
+                    }
+                    Err(e) => log::warn!("notification for {} not shown: {e}", notification.tag),
+                }
+            }
+            Job::Dismiss(tag) => {
+                let Some(id) = shown_id(&tag) else { return };
+                match server.close(id) {
+                    Ok(()) => lock().shown.retain(|(i, _)| *i != id),
+                    Err(e) => log::warn!("notification {id} couldn't be withdrawn: {e}"),
+                }
+            }
         }
     }
 
@@ -143,12 +223,8 @@ mod xdg {
             self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         }
 
-        fn shown_id(&self, tag: &str) -> Option<u32> {
-            self.state().shown.iter().find(|(_, t)| t == tag).map(|(id, _)| *id)
-        }
-
-        /// The connection, made (blocking, on the caller's thread: a show's
-        /// or a dismissal's own) and its listener started on first use.
+        /// The connection, made (blocking, on the worker's thread) and its
+        /// listener started on first use.
         fn connection(self: &Arc<Self>) -> Option<zbus::Connection> {
             if let Some(connection) = self.connection.get() {
                 return Some(connection.clone());
@@ -284,47 +360,65 @@ mod xdg {
 
     impl Notifier for Xdg {
         fn show(&self, notification: Notification) {
-            let inner = self.inner.clone();
             // Off the caller's thread: a bus round trip.
-            let spawned = std::thread::Builder::new().name("notification-show".into()).spawn(move || {
-                let Some(connection) = inner.connection() else { return };
-                let replaces = inner.shown_id(&notification.tag).unwrap_or(0);
-                let actions = [DEFAULT_ACTION, DEFAULT_ACTION];
-                let hints = hints(&inner.desktop_entry, &notification.image);
-                let args = (&inner.app_name, replaces, "", &notification.title, &notification.body, &actions[..], &hints, -1i32);
-                match zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args)) {
-                    Ok(reply) => match reply.body().deserialize::<u32>() {
-                        Ok(id) => {
-                            log::info!("notification {id} shown for {}", notification.tag);
-                            let mut state = inner.state();
-                            state.shown.retain(|(i, t)| *i != id && *t != notification.tag);
-                            state.shown.push((id, notification.tag));
-                        }
-                        Err(e) => log::warn!("notification shown for {}, but its id was unreadable ({e}); it can't be replaced or withdrawn", notification.tag),
-                    },
-                    Err(e) => log::warn!("notification for {} not shown: {e}", notification.tag),
-                }
-            });
-            if let Err(e) = spawned {
-                log::warn!("notification not shown: its thread didn't start ({e})");
+            let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send(Job::Show(notification)).is_ok());
+            if !sent {
+                log::warn!("notification not shown: its thread isn't running");
             }
         }
 
         fn dismiss(&self, tag: &str) {
-            let Some(id) = self.inner.shown_id(tag) else { return };
-            let inner = self.inner.clone();
             // Closed on the connection that showed it, the only one the
-            // daemon takes that from; off the caller's thread.
-            let spawned = std::thread::Builder::new().name("notification-dismiss".into()).spawn(move || {
-                let Some(connection) = inner.connection() else { return };
-                match zbus::block_on(connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &(id))) {
-                    Ok(_) => inner.forget(id),
-                    Err(e) => log::warn!("notification {id} couldn't be withdrawn: {e}"),
-                }
-            });
-            if let Err(e) = spawned {
-                log::warn!("notification {id} not withdrawn: its thread didn't start ({e})");
+            // daemon takes that from.
+            let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send(Job::Dismiss(tag.to_owned())).is_ok());
+            if !sent {
+                log::warn!("notification for {tag} not withdrawn: its thread isn't running");
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::cell::RefCell;
+
+        use super::*;
+
+        /// A server that numbers its notifications and records the calls.
+        #[derive(Default)]
+        struct Record {
+            next: RefCell<u32>,
+            calls: RefCell<Vec<String>>,
+        }
+
+        impl Server for Record {
+            fn notify(&self, replaces: u32, n: &Notification) -> Result<u32, String> {
+                let id = if replaces == 0 {
+                    *self.next.borrow_mut() += 1;
+                    *self.next.borrow()
+                } else {
+                    replaces
+                };
+                self.calls.borrow_mut().push(format!("notify {} replacing {replaces}: {id}", n.tag));
+                Ok(id)
+            }
+            fn close(&self, id: u32) -> Result<(), String> {
+                self.calls.borrow_mut().push(format!("close {id}"));
+                Ok(())
+            }
+        }
+
+        fn shown(tag: &str) -> Notification {
+            Notification { tag: tag.into(), title: "Fixture".into(), body: "A message".into(), image: None }
+        }
+
+        #[test]
+        fn shows_for_a_tag_in_a_burst_replace_each_other_and_a_dismissal_queued_behind_them_closes_it() {
+            let (state, server) = (Mutex::new(State::default()), Record::default());
+            for job in [Job::Show(shown("19:a")), Job::Show(shown("19:a")), Job::Show(shown("19:b")), Job::Dismiss("19:a".into()), Job::Dismiss("19:a".into())] {
+                run(&state, &server, job);
+            }
+            assert_eq!(server.calls.borrow().as_slice(), ["notify 19:a replacing 0: 1", "notify 19:a replacing 1: 1", "notify 19:b replacing 0: 2", "close 1"]);
+            assert_eq!(state.lock().map(|s| s.shown.clone()).unwrap_or_default(), [(2, "19:b".to_owned())]);
         }
     }
 }
