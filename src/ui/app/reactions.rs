@@ -857,7 +857,7 @@ pub(super) fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui
 /// Normalize a Teams reaction key to one we have a bundled image for.
 pub(super) fn reaction_key(key: &str) -> String {
     match key {
-        "love" | "smile" => "heart",
+        "love" => "heart",
         "yes" => "like",
         other => other,
     }
@@ -1105,6 +1105,14 @@ pub(super) fn emoji_strip_to_frames(strip: &[u8]) -> Result<Arc<gpui::RenderImag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_smile_reaction_stays_a_smile() {
+        // "smile" is the smiling face in Teams' emoticon catalog (what the
+        // phone app sends for it), not another name for the heart.
+        assert_eq!(reaction_key("smile"), "smile");
+        assert_eq!(reaction_key("yes"), "like");
+    }
 
     #[test]
     fn a_strip_becomes_one_frame_per_square() {
