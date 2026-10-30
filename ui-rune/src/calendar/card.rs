@@ -23,7 +23,7 @@ use crate::state::Teams;
 /// The point beside a press that the flyout's corner goes to, as the GPUI
 /// app places it: right of the pointer and a little up, so the panel
 /// doesn't take a double click's second press.
-const FLYOUT_OFFSET: (f32, f32) = (18.0, -12.0);
+pub(super) const FLYOUT_OFFSET: (f32, f32) = (18.0, -12.0);
 
 /// The zero-sized mark of where the last press on `key` landed, which the
 /// flyout hangs from.

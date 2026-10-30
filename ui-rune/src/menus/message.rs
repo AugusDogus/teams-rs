@@ -197,9 +197,13 @@ pub fn link_view(m: &LinkMenu) -> El {
     let copy = m.url.clone();
     let panel = menu::panel(&t)
         .min_w(150.0)
+        // To the browser, whatever the link is, as the GPUI app's menu
+        // hands it over (`cx.open_url`).
         .child(menu::icon_row(&t, "link-menu-open", &crate::icons::GLOBE, "Open link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::LinkMenu);
-            s.open_link(&open, tx);
+            if let Err(e) = tx.open_url(&open) {
+                log::info!("a link from its menu wasn't opened: {e}");
+            }
         }))
         .child(menu::icon_row(&t, "link-menu-copy", &crate::icons::COPY, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::LinkMenu);

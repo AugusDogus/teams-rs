@@ -241,7 +241,7 @@ impl Teams {
 
     /// The now line to the clock, and the next tick armed at the next
     /// minute while the calendar shows. Whether the time moved.
-    fn set_calendar_clock(&mut self) -> bool {
+    pub(crate) fn set_calendar_clock(&mut self) -> bool {
         let clock = self.ui.clock.now();
         let now = self.ui.cal.wall.now(clock);
         let changed = now != self.ui.cal.now;

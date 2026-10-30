@@ -37,7 +37,10 @@ pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
         EventView::Details => details(s, form, &t),
         EventView::Scheduler => super::scheduler::view(s, form, &t),
     };
-    let panel = menu::dialog_glass(&t, col().key("new-event-dialog").role("dialog").w(w).h(h).radius(10.0).border(1.0, t.border_strong).clip_rounded(10.0)).child(title_bar).child(body);
+    // A press anywhere in the dialog that nothing in it takes puts the
+    // attendee suggestions away, as the GPUI app's panel does.
+    let content = col().w_full().h_full().on_press(|s: &mut Teams| s.ui.layers.event_picker = None).child(title_bar).child(body);
+    let panel = menu::dialog_glass(&t, col().key("new-event-dialog").role("dialog").w(w).h(h).radius(10.0).border(1.0, t.border_strong).clip_rounded(10.0)).child(content);
     menu::modal("new-event", panel, true)
 }
 

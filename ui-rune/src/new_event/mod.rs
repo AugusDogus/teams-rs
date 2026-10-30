@@ -77,6 +77,9 @@ impl Teams {
         if self.ui.layers.new_event_form.is_some() {
             return;
         }
+        // The clock as the form opens, as the GPUI app reads it: the
+        // calendar's moves only while the calendar shows.
+        self.set_calendar_clock();
         let today = self.ui.cal.today();
         let (first, end) = self.ui.cal.range();
         let day = if (first..end).contains(&today) { today } else { self.ui.cal.anchor };
@@ -255,6 +258,8 @@ impl Teams {
 
     /// Open picker `which` under the control keyed `anchor`.
     pub fn open_event_picker(&mut self, which: EventPicker, anchor: &str) {
+        // A date picker rings today as of now.
+        self.set_calendar_clock();
         if let Some(d) = self.draft_mut() {
             d.open_picker(which, anchor.to_owned());
         }

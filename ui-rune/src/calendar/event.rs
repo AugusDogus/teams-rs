@@ -10,7 +10,7 @@
 //! its pre-join screen, which this copy doesn't have yet: it says so, and
 //! the meeting's link is never handed to the browser.
 
-use rune::{Align, Cursor, El, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{Align, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use teams_core::api::Change;
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
@@ -53,8 +53,10 @@ pub struct EventMenu {
 pub struct CalendarsMenu;
 
 /// How long after a press a second one on the same spot is a double
-/// click's (rune's own interval).
+/// click's (rune's own interval), and how near the first it must land
+/// (rune's own distance).
 const DOUBLE_CLICK: f64 = 0.5;
+const DOUBLE_CLICK_SLOP: f32 = 4.0;
 
 impl Teams {
     /// The flyout for `e`, beside where the press on `key` landed (or the
@@ -86,12 +88,23 @@ impl Teams {
         self.ui.layers.calendars_menu = Some(CalendarsMenu);
     }
 
-    /// A press on the flyout's backdrop: a double click's second press
-    /// opens the full dialog, as the GPUI app's scrim takes it; any other
-    /// closes the flyout.
-    fn flyout_backdrop_pressed(&mut self) {
+    /// A press coming down on the flyout's backdrop at `at` (window
+    /// points): the second press of a double click on the event (within a
+    /// double click's time of the press that opened the flyout, and near
+    /// `first`, where that one landed) opens the full dialog, as the GPUI
+    /// app's scrim takes it; any other just closes the flyout.
+    fn flyout_backdrop_down(&mut self, at: (f32, f32), first: Option<(f32, f32)>) {
         let Some(f) = self.ui.layers.event_flyout.take() else { return };
-        if self.ui.clock.now() - f.opened_at <= DOUBLE_CLICK {
+        let soon = self.ui.clock.now() - f.opened_at <= DOUBLE_CLICK;
+        let near = first.is_some_and(|(x, y)| (at.0 - x).abs() <= DOUBLE_CLICK_SLOP && (at.1 - y).abs() <= DOUBLE_CLICK_SLOP);
+        if soon && near {
+            self.open_event(f.event);
+        }
+    }
+
+    /// A double press on the flyout's panel opens the full dialog.
+    fn flyout_double_pressed(&mut self) {
+        if let Some(f) = self.ui.layers.event_flyout.take() {
             self.open_event(f.event);
         }
     }
@@ -213,15 +226,17 @@ fn location(e: &EventVm, key: &str, t: &Look) -> El {
         return t.name(loc).key(key).font(ts(13.0, 400.0)).color(t.text).truncate();
     }
     if loc.starts_with("https://") || loc.starts_with("http://") {
-        let (open, menu) = (loc.to_owned(), loc.to_owned());
+        // A link in the text, so the text stays selectable round it.
         return text(loc.to_owned())
             .key(key)
             .font(ts(13.0, 400.0))
             .color(t.accent)
             .wrap_anywhere()
-            .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_link(&open, tx))
-            .on_secondary_press(move |s: &mut Teams, p: rune::PointerPress, _| s.open_link_menu(&menu, (p.x, p.y)));
+            .w_full()
+            .link(rune::Link::new(0..loc.len(), loc))
+            .on_link(|s: &mut Teams, href: &str, tx: &mut Tx| s.open_link(href, tx))
+            .on_link_secondary(|s: &mut Teams, href: &str, p: rune::PointerPress, _: &mut Tx| s.open_link_menu(href, (p.x, p.y)))
+            .selectable(true);
     }
     text(loc.to_owned()).key(key).font(ts(13.0, 400.0)).color(t.text).wrap().selectable(true)
 }
@@ -280,7 +295,15 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
     }
     panel = panel.child(line(&icons::CHECK, text(resp).key("ev-fly-response").font(ts(13.0, 400.0)).color(if resp_ok { t.accent } else { t.secondary })));
     // The backdrop takes a double click's second press, which lands
-    // beside the panel (it hangs off the first one).
+    // beside the panel (it hangs off the first one), as it comes down;
+    // where the first landed is the point the panel hangs from, less the
+    // flyout's offset.
+    let first = f
+        .anchor
+        .ends_with("-press")
+        .then(|| rune::memo::layout(&f.anchor))
+        .flatten()
+        .map(|[x, y, ..]| (x - super::card::FLYOUT_OFFSET.0, y - super::card::FLYOUT_OFFSET.1));
     // It arrives from the left, beside the pointer, as the GPUI app's
     // `event-flyout-in` (the transparent backdrop carries the panel in).
     col()
@@ -288,9 +311,14 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(crate::motion::pop_in(-crate::motion::POP_TRAVEL, 0.0))
         .modal(false, Teams::dismiss_top_layer)
-        .on_press(|s: &mut Teams| s.flyout_backdrop_pressed())
+        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
+            if d.phase == Phase::Down {
+                s.flyout_backdrop_down((d.x, d.y), first);
+            }
+        })
+        .on_press(|_: &mut Teams| {})
         .on_secondary_press(|s: &mut Teams, _, _| s.dismiss_top_layer())
-        .child(panel.on_press(|_: &mut Teams| {}).anchored_fit(f.anchor.clone(), Side::Bottom, Align::Start, 0.0))
+        .child(panel.on_press(|_: &mut Teams| {}).on_double_press(|s: &mut Teams| s.flyout_double_pressed()).anchored_fit(f.anchor.clone(), Side::Bottom, Align::Start, 0.0))
 }
 
 /// The full dialog.
@@ -385,11 +413,13 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     if e.online {
         body = body.child(text("Microsoft Teams").font(ts(16.0, 600.0)).color(t.text));
         if e.join_url.is_some() {
+            const JOIN_NOW: &str = "Join the meeting now";
             body = body.child(
-                text("Join the meeting now")
+                text(JOIN_NOW)
                     .key("ev-dlg-join-link")
                     .font(ts(13.5, 400.0))
                     .color(t.accent)
+                    .decorations(vec![rune::Span::new(0, JOIN_NOW.len()).underline(t.accent)])
                     .cursor(Cursor::Pointer)
                     .on_press(|s: &mut Teams| s.join_event(Layer::EventModal)),
             );
@@ -397,7 +427,8 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     }
     match detail.and_then(|d| d.body.as_ref()).filter(|b| b.content_type.eq_ignore_ascii_case("html") && !b.content.trim().is_empty()) {
         // The whole invitation, as Graph hands it over.
-        Some(b) => body = body.child(crate::html_view::piece(&b.content, &mut crate::html_view::Ctx::new(&t, t.secondary, "ev-body"))),
+        // A secondary press on one of its links offers to open or copy it.
+        Some(b) => body = body.child(crate::html_view::piece(&b.content, &mut crate::html_view::Ctx::new(&t, t.secondary, "ev-body").link_menu())),
         None => {
             let lines = cal::body_lines(&e.body_preview);
             if lines.is_empty() && !e.online {

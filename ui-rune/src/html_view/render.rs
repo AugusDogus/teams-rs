@@ -41,7 +41,16 @@ pub struct Ctx<'a> {
     next: usize,
     /// Tables drawn so far, for their rows' keys.
     tables: usize,
-    menu: Option<(Pane, String)>,
+    menu: Option<LinkMenuOf>,
+}
+
+/// What a secondary press on a link opens.
+#[derive(Clone)]
+enum LinkMenuOf {
+    /// Message `id`'s menu in its pane.
+    Message(Pane, String),
+    /// The link's own (Open link, Copy link).
+    Link,
 }
 
 /// What a table row's key starts with (see [`table`]).
@@ -57,7 +66,15 @@ impl<'a> Ctx<'a> {
     /// that link its Copy link's (the GPUI app's `menu_link`). Without
     /// one, the press is whatever holds the text's.
     pub fn menu_of(mut self, pane: Pane, id: &str) -> Ctx<'a> {
-        self.menu = Some((pane, id.to_owned()));
+        self.menu = Some(LinkMenuOf::Message(pane, id.to_owned()));
+        self
+    }
+
+    /// A secondary press on a link opens the link's own menu, for text
+    /// with no menu of its own (an event's invitation: the GPUI app's
+    /// `open_link_menu`).
+    pub fn link_menu(mut self) -> Ctx<'a> {
+        self.menu = Some(LinkMenuOf::Link);
         self
     }
 
@@ -312,8 +329,10 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         e = e.on_link(|s: &mut Teams, href: &str, tx| s.open_link(href, tx));
         // A secondary press on a link: the message's menu, as anywhere on
         // it, the link its Copy link's.
-        if let Some((pane, id)) = cx.menu.clone() {
-            e = e.on_link_secondary(move |s: &mut Teams, href: &str, p, tx| s.press_msg_menu(pane, &id, p, Some(href), tx));
+        match cx.menu.clone() {
+            Some(LinkMenuOf::Message(pane, id)) => e = e.on_link_secondary(move |s: &mut Teams, href: &str, p, tx| s.press_msg_menu(pane, &id, p, Some(href), tx)),
+            Some(LinkMenuOf::Link) => e = e.on_link_secondary(|s: &mut Teams, href: &str, p: rune::PointerPress, _: &mut rune::Tx| s.open_link_menu(href, (p.x, p.y))),
+            None => {}
         }
     }
     // After the links, so the text shows the I-beam.
