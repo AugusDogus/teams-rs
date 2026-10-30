@@ -1,0 +1,216 @@
+//! Scenes of the menus, dialogs, cards and the palette (`--scene`), over
+//! the synthetic fixtures with the design review open: each opens one, as
+//! a press or a shortcut would. Their people, cards and charts are
+//! invented.
+
+use teams_core::api::models::{MessageHit, Person};
+use teams_core::api::{OrgChart, OrgPerson, PeopleCard};
+
+use crate::menus::{DurationDraft, MenuTarget, PresenceDuration, PresenceMenu, PresenceSub, SubMenu};
+use crate::palette::SearchMode;
+use crate::profile::OrgTab;
+use crate::scenes::DESIGN_REVIEW;
+use crate::state::{Pane, Teams};
+
+/// The design review's last message, from Lena: a card hangs off her
+/// avatar beside it.
+const LENA_LAST: &str = "1793185380031";
+
+/// The fixtures signed in, the design review open, its people named and
+/// a few of them present.
+fn base() -> Teams {
+    let mut s = crate::scenes::fixtures();
+    s.m.me = crate::testing::fixture_me();
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+        s.m.sidebar.names.insert(id.to_owned(), name.to_owned());
+    }
+    for (id, availability) in [("fx-lena", "Available"), ("fx-sam", "Busy"), ("fx-mira", "Away")] {
+        s.m.people.presence.insert(id.to_owned(), availability.to_owned());
+    }
+    s.m.people.mine = Some("Available".to_owned());
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s
+}
+
+/// A chat row's menu, its sections submenu out.
+pub fn sidebar_menu(s: &mut Teams) {
+    *s = base();
+    s.open_sidebar_menu(DESIGN_REVIEW, MenuTarget::Chat, false, (150.0, 214.0));
+    if let Some(m) = s.ui.layers.sidebar_menu.as_mut() {
+        m.open = Some(SubMenu::Sections);
+    }
+}
+
+/// A channel row's menu, its notifications submenu out.
+pub fn channel_menu(s: &mut Teams) {
+    *s = base();
+    s.open_sidebar_menu("19:fx-eng-builds@thread.tacv2", MenuTarget::Channel, false, (120.0, 420.0));
+    if let Some(m) = s.ui.layers.sidebar_menu.as_mut() {
+        m.open = Some(SubMenu::Notify);
+    }
+}
+
+/// Our message's menu, with text selected.
+pub fn msg_menu(s: &mut Teams) {
+    *s = base();
+    s.open_msg_menu(Pane::Main, "1793184720027", (760.0, 380.0), Some("Let's keep it".to_owned()));
+}
+
+/// A link's menu.
+pub fn link_menu(s: &mut Teams) {
+    *s = base();
+    s.open_link_menu("https://example.com/design/spacing", (520.0, 420.0));
+}
+
+/// The design review's members, Sam's row hovered.
+pub fn members(s: &mut Teams) {
+    *s = base();
+    s.open_members_menu(Pane::Main);
+    if let Some(m) = s.ui.layers.members_menu.as_mut() {
+        m.hovered = Some("fx-sam".to_owned());
+    }
+}
+
+/// My presence's menu, its status submenu out.
+pub fn presence_menu(s: &mut Teams) {
+    *s = base();
+    s.m.people.my_note = Some("Heads down on the spacing tokens".to_owned());
+    s.m.people.my_location = Some("Remote".to_owned());
+    s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), editing: false });
+}
+
+/// The status duration dialog.
+pub fn duration(s: &mut Teams) {
+    *s = base();
+    s.ui.layers.duration_dialog = Some(DurationDraft { availability: "Busy", reset_after: PresenceDuration::Minutes(60) });
+}
+
+/// Lena's card, open under her avatar.
+pub fn profile(s: &mut Teams) {
+    *s = base();
+    s.on_people_card("fx-lena", Ok(lena_card()));
+    s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));
+}
+
+/// Lena's card before its answer is in.
+pub fn profile_loading(s: &mut Teams) {
+    *s = base();
+    s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));
+}
+
+/// The organization view on Lena.
+pub fn org(s: &mut Teams) {
+    *s = base();
+    s.on_people_card("fx-lena", Ok(lena_card()));
+    s.m.cards.orgs.insert("fx-lena".to_owned(), lena_org());
+    s.open_org_modal("fx-lena", "Lena Hoffmann", OrgTab::Organization);
+}
+
+/// The palette at its root.
+pub fn palette(s: &mut Teams) {
+    *s = base();
+    s.open_search();
+}
+
+/// The palette on a query, with people and a message found.
+pub fn palette_query(s: &mut Teams) {
+    *s = base();
+    s.open_search();
+    s.ui.palette.field = rune::TextEdit::new("re");
+    s.ui.palette.field.focused = true;
+    s.ui.palette.people = vec![person("fx-ruth", "Ruth Mbeki", "ruth.mbeki@example.com")];
+    s.ui.palette.hits = vec![MessageHit {
+        conversation_id: "19:fx-release-train@thread.v2".to_owned(),
+        message_id: "1793184000001".to_owned(),
+        parent_id: None,
+        sender: "Priya Raman".to_owned(),
+        sender_id: Some("fx-priya".to_owned()),
+        to: "Release train".to_owned(),
+        preview: "The release notes are ready for review".to_owned(),
+        time: Some("2026-10-28T09:00:00.000Z".to_owned()),
+    }];
+    s.ui.palette.ix = 2;
+}
+
+/// New chat (Ctrl+N): the palette on people.
+pub fn new_chat(s: &mut Teams) {
+    *s = base();
+    s.open_new_chat();
+}
+
+/// A new group with two picked.
+pub fn new_group(s: &mut Teams) {
+    *s = base();
+    s.open_palette(SearchMode::NewGroup);
+    s.ui.palette.group_draft = vec![person("fx-sam", "Sam Adeyemi", "sam@example.com"), person("fx-lena", "Lena Hoffmann", "lena@example.com")];
+}
+
+/// Naming the design review.
+pub fn rename(s: &mut Teams) {
+    *s = base();
+    s.open_rename_dialog(DESIGN_REVIEW);
+}
+
+/// Adding Ruth to the design review, a week of history chosen.
+pub fn add_member(s: &mut Teams) {
+    *s = base();
+    s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), person("fx-ruth", "Ruth Mbeki", "ruth.mbeki@example.com"));
+    if let Some(d) = s.ui.layers.add_member_dialog.as_mut() {
+        d.history = crate::menus::HistoryShare::Days(7);
+    }
+}
+
+/// A new section for the design review.
+pub fn new_section(s: &mut Teams) {
+    *s = base();
+    s.open_new_section_dialog(DESIGN_REVIEW);
+}
+
+/// A held write's notice, as a menu's Mute shows it offline.
+pub fn notice(s: &mut Teams) {
+    *s = base();
+    s.toggle_chat_mute(DESIGN_REVIEW);
+}
+
+fn person(id: &str, name: &str, email: &str) -> Person {
+    Person { object_id: id.to_owned(), display_name: name.to_owned(), email: Some(email.to_owned()) }
+}
+
+fn lena_card() -> PeopleCard {
+    PeopleCard {
+        name: "Lena Hoffmann".to_owned(),
+        title: "Senior Product Designer".to_owned(),
+        department: "Design Systems".to_owned(),
+        office: "Building 4, Floor 2".to_owned(),
+        email: "lena.hoffmann@example.com".to_owned(),
+        phone: "+1 555 0100".to_owned(),
+        availability: "Available".to_owned(),
+        manager_name: "Ruth Mbeki".to_owned(),
+        work_start: "09:00:00.0000000".to_owned(),
+        work_end: "17:30:00.0000000".to_owned(),
+        ..PeopleCard::default()
+    }
+}
+
+fn org_person(id: &str, name: &str, title: &str, reports: usize) -> OrgPerson {
+    OrgPerson { id: id.to_owned(), name: name.to_owned(), title: title.to_owned(), department: "Product".to_owned(), reports, ..OrgPerson::default() }
+}
+
+fn lena_org() -> OrgChart {
+    OrgChart {
+        chain: vec![
+            org_person("fx-ada", "Ada Brennan", "Chief Product Officer", 6),
+            org_person("fx-kenji", "Kenji Watanabe", "VP, Design", 4),
+            org_person("fx-ruth", "Ruth Mbeki", "Design Director", 5),
+        ],
+        person: OrgPerson { location: "Building 4".to_owned(), ..org_person("fx-lena", "Lena Hoffmann", "Senior Product Designer", 1) },
+        directs: vec![org_person("fx-theo", "Theo Grant", "Product Designer", 0)],
+        works_with: vec![
+            org_person("fx-sam", "Sam Adeyemi", "Engineer", 0),
+            org_person("fx-mira", "Mira Okafor", "Engineer", 0),
+            org_person("fx-tomas", "Tomás Lindqvist", "Researcher", 0),
+            org_person("fx-priya", "Priya Raman", "Product Manager", 0),
+            org_person("fx-jonah", "Jonah Weiss", "Writer", 0),
+        ],
+    }
+}

@@ -158,4 +158,23 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.take_decoded_pictures();
         s.open_lightbox("fx-img-1");
     }),
+    // The menus, dialogs, cards and the palette (`overlay_scenes`).
+    ("sidebar-menu", crate::overlay_scenes::sidebar_menu),
+    ("channel-menu", crate::overlay_scenes::channel_menu),
+    ("msg-menu", crate::overlay_scenes::msg_menu),
+    ("link-menu", crate::overlay_scenes::link_menu),
+    ("members", crate::overlay_scenes::members),
+    ("presence-menu", crate::overlay_scenes::presence_menu),
+    ("duration", crate::overlay_scenes::duration),
+    ("profile", crate::overlay_scenes::profile),
+    ("profile-loading", crate::overlay_scenes::profile_loading),
+    ("org", crate::overlay_scenes::org),
+    ("search", crate::overlay_scenes::palette),
+    ("search-query", crate::overlay_scenes::palette_query),
+    ("new-chat", crate::overlay_scenes::new_chat),
+    ("new-group", crate::overlay_scenes::new_group),
+    ("rename", crate::overlay_scenes::rename),
+    ("add-member", crate::overlay_scenes::add_member),
+    ("new-section", crate::overlay_scenes::new_section),
+    ("notice", crate::overlay_scenes::notice),
 ];

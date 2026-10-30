@@ -27,6 +27,7 @@ mod menu;
 pub mod menus;
 pub mod mode;
 mod notice;
+mod overlay_scenes;
 pub mod palette;
 pub mod people;
 mod prefs;
