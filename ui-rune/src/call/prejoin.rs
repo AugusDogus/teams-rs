@@ -291,8 +291,13 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
     let bg_entries = background_entries(&s.camera_background());
     let selects = [DevicePicker::Mic, DevicePicker::Speaker, DevicePicker::Camera, DevicePicker::Background].map(|which| device_row(pre, which, &bg_entries, t, floating));
     let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(el().w_full().h(1.0).my(6.0).fill(k.c.border_muted)).children(selects);
+    // Its buttons are kept from the keyboard, so Tab walks only the
+    // switches and selects: Enter joins from anywhere on the screen
+    // (`call_key`) and Escape cancels, and a Cancel or Close that took the
+    // keyboard would turn Enter on it into a join.
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_prejoin()).build(k).key("prejoin-cancel");
     let join = Button::new("Join now").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.join_from_prejoin()).build(k).key("prejoin-join");
+    let (cancel, join) = (crate::chrome::keeps_focus(cancel), crate::chrome::keeps_focus(join));
     let footer = row().w_full().px(16.0).pt(12.0).pb(16.0).gap(8.0).justify_end().child(cancel).child(join);
     // The header as `chrome::Dialog` draws its: the title (a direct
     // call's is a name, scrambled in streamer mode as kit text is), the
@@ -312,7 +317,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
                 .child(text(t.shown(&pre.title).into_owned()).key("prejoin-title").font(title_font).color(k.c.text_base).truncate())
                 .child(text("Choose your audio and video settings before joining").font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full()),
         )
-        .child(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0));
+        .child(crate::chrome::keeps_focus(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0)));
     let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w(520.0).max_w(520.0).radius(6.0))
         .child(header)
         .child(preview)

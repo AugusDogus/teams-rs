@@ -99,7 +99,10 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
             .child(rune::el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
             .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
         let (person, name) = (id.clone(), chat.title.clone());
-        let call = icon_button(&icons::PHONE, "Call", None, false).on_press(move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone()))).build(k).key("dm-call-btn").ml(6.0);
+        // The call's openers keep the keyboard where it was: the pre-join
+        // screen gives it back to what had it, and Space on a focused Call
+        // would open it again.
+        let call = crate::chrome::keeps_focus(icon_button(&icons::PHONE, "Call", None, false).on_press(move |s: &mut Teams| s.start_direct_call(&person, Some(name.clone()))).build(k).key("dm-call-btn").ml(6.0));
         let conv = chat.id.clone();
         let add = icon_button(&icons::USERS, "Add people", None, false).on_press(move |s: &mut Teams| s.open_add_people(&conv)).build(k).key("dm-add-people-btn");
         return Some(row().ml(10.0).gap(2.0).items_center().child(presence).child(call).child(add));
@@ -135,7 +138,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
             if i > 0 { face.ml(-8.0) } else { face }
         }));
         let people = (!in_call.is_empty()).then(|| row().gap(8.0).items_center().child(faces).child(text(in_call.len().to_string()).key("meeting-count").font(look::META).color(t.tertiary)));
-        let join = Button::new("Join").variant(ButtonVariant::Submit).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.start_live_call(&url)).build(k).key("join-meeting");
+        let join = crate::chrome::keeps_focus(Button::new("Join").variant(ButtonVariant::Submit).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.start_live_call(&url)).build(k).key("join-meeting"));
         row().ml(10.0).gap(8.0).items_center().child(clock).children(people).child(join)
     });
     Some(row().items_center().children(join).child(members))

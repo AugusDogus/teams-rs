@@ -117,6 +117,27 @@ fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
 }
 
 #[test]
+fn tab_on_the_prejoin_screen_walks_its_switches_and_selects_never_its_buttons() {
+    // Enter joins from anywhere on the screen, so a Cancel or Close that
+    // took the keyboard would turn Enter on it into a join.
+    let (s, dialer) = calls::prejoin();
+    let mut rt = shown(s);
+    let card = element(&rt, "prejoin-card").path;
+    let buttons = |rt: &Runtime<Teams>| rt.elements().into_iter().filter(|e| e.path.starts_with(&card) && matches!(e.key.as_deref(), Some("prejoin-cancel" | "prejoin-join" | "close"))).collect::<Vec<_>>();
+    assert_eq!(buttons(&rt).len(), 3, "Cancel, Join now and Close");
+    assert!(buttons(&rt).iter().all(|b| !b.focusable), "none in the Tab order");
+    let mut reached = Vec::new();
+    for _ in 0..12 {
+        testing::press(&mut rt, Key::Tab, Mods::default());
+        reached.extend(rt.elements().into_iter().filter(|e| e.focused).map(|e| e.path));
+    }
+    assert!(!reached.is_empty() && reached.iter().all(|p| p.starts_with(&card)), "Tab stays on the screen: {reached:?}");
+    let keys: Vec<String> = buttons(&rt).into_iter().map(|b| b.path).collect();
+    assert!(reached.iter().all(|p| !keys.iter().any(|k| p.starts_with(k.as_str()))), "never a button: {reached:?}");
+    assert!(dialer.calls().is_empty(), "nothing joined");
+}
+
+#[test]
 fn tiles_are_laid_out_as_the_gpui_apps_for_one_to_nine_people() {
     for n in 1..=9 {
         let (s, _) = calls::call_of(n);

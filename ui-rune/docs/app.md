@@ -78,7 +78,7 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | any key (agent approval card showing) | none answers it: Allow and Deny are out of the Tab order and never focused, a pointer press only (`m6_mcp`) | yes |
 | Ctrl+Shift+M, Ctrl+Shift+O, Ctrl+Shift+H (in a call) | mute, camera, hang up; shown in the Mute, camera and Leave tooltips ("Mute  Ctrl+Shift+M"); the bar's buttons are out of the Tab order, so these are its keyboard | tooltips (`labels_call`) |
 | Escape (a call bar menu open, no layer or palette over it) | closes the menu (`call_key`), the call going on | yes (`labels_call`) |
-| Tab, Space, Enter (pre-join) | walk and toggle its switches and selects; Enter joins from anywhere on it but an open list | switches and selects |
+| Tab, Space, Enter (pre-join) | walk and toggle its switches and selects (Cancel, Join now and Close stay out of the Tab order, as do the Call and Join that open it); Enter joins from anywhere on it but an open list | switches and selects |
 
 ## Motion
 
