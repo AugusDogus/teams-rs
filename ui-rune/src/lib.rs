@@ -1,43 +1,46 @@
 //! The Teams client on rune (github.com/anomalyco/rune), beside the GPUI
 //! one until it takes over. For now it is offline: it reads what the GPUI
-//! app cached and never reaches Teams.
+//! app cached (the sidebar) and never reaches Teams or writes anything.
 //!
-//! `teams-rune` opens the window; `teams-rune --snap out.png --scene demo`
-//! renders a scene headless (`--list-scenes` names them).
+//! `teams-rune` opens the window; `teams-rune --snap out.png --scene
+//! default` renders a scene headless (`--list-scenes` names them).
 
+mod look;
+mod scenes;
+mod services;
 mod sidebar;
+mod state;
+pub mod testing;
 mod view;
 
-pub use sidebar::SidebarCount;
+pub use services::{Backend, Cache, Services};
+pub use state::{Model, RECENT_PAGE, Sidebar, Teams, WinUi};
 
 /// The window's title.
 pub const TITLE: &str = "Microsoft Teams (rune)";
 
-/// Everything the window shows.
-pub struct State {
-    /// What the cached sidebar holds, when there is one to read.
-    pub sidebar: Option<SidebarCount>,
-}
+/// The UI font and the monospace one, each with Noto Color Emoji named
+/// next: rune's own fallback list puts DejaVu Sans ahead of the colour
+/// font, which would draw bare emoji such as 😂 or ☕ in monochrome.
+const FAMILIES: (&str, &str) = ("Inter, Noto Color Emoji", "Inter, Noto Color Emoji");
 
-impl State {
-    /// The first frame's state, from the cache the GPUI app keeps.
-    fn cached() -> State {
-        State { sidebar: SidebarCount::cached() }
+/// The window's first state: the GPUI app's cache, read only. A scene
+/// replaces it with fixtures, so for one the cache isn't read at all.
+fn boot() -> Teams {
+    if rune::tooling::Args::parse().scene.is_some() {
+        return scenes::no_cache();
     }
+    Teams::from_cache(Cache::Disk)
 }
 
-/// Named states for `--snap --scene`, the same wherever they're drawn:
-/// none reads the cache.
-const SCENES: &[(&str, fn(&mut State))] = &[
-    ("demo", |s| s.sidebar = Some(SidebarCount { chats: 12, channels: 5, teams: 2 })),
-    ("no-cache", |s| s.sidebar = None),
-];
+fn spec() -> rune::AppSpec<Teams> {
+    rune::AppSpec { scenes: scenes::SCENES, families: FAMILIES, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), boot, view::root) }
+}
 
 /// Opens the window and returns when it closes, or renders headless for
 /// rune's tooling arguments (`--snap`, `--tree`, ...). An error is why it
 /// couldn't start, such as no display to open the window on.
 pub fn run() -> Result<(), String> {
     rune::set_app_id("teams-rune");
-    let spec = rune::AppSpec { scenes: SCENES, ..rune::AppSpec::new(TITLE, (1100.0, 760.0), State::cached, view::root) };
-    rune::App::new(spec).try_run()
+    rune::App::new(spec()).try_run()
 }

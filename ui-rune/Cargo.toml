@@ -13,9 +13,8 @@ description = "The Teams client's UI on rune, beside the GPUI one until it takes
 rune = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba225c9f9f10c892a157e", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "27e9745df15c83be7b0ba225c9f9f10c892a157e", features = ["markdown"] }
 teams-core = { path = "../crates/core" }
-serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
+teams-model = { path = "../crates/model" }
+serde = "1"
 serde_json = "1"
 
 # A workspace of its own, which the root one excludes: rune's dependencies
@@ -41,10 +40,19 @@ incremental = true
 codegen-units = 256
 rustflags = ["-Clto=off"]
 
+[profile.release.package.teams-model]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
 [profile.dev.package.teams-rune]
 opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package.teams-core]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-model]
 opt-level = 0
 debug = "line-tables-only"

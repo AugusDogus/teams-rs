@@ -1,0 +1,392 @@
+{
+ "folders": [
+  {
+   "id": "fx-pinned",
+   "name": "Pinned",
+   "chats": [
+    {
+     "id": "19:fx-design-review@thread.v2",
+     "title": "Design review",
+     "preview": "Lena: I'll update the spacing tokens tonight.",
+     "unread": false,
+     "member_ids": [
+      "fx-lena",
+      "fx-sam",
+      "fx-mira"
+     ],
+     "titled": true,
+     "last_time": "2026-10-28T11:03:00.000Z",
+     "muted": false
+    },
+    {
+     "id": "19:fx-ops-standup@thread.v2",
+     "title": "Ops standup",
+     "preview": "Sam: Nothing blocking from me.",
+     "unread": false,
+     "member_ids": [
+      "fx-sam",
+      "fx-jonah"
+     ],
+     "titled": true,
+     "last_time": "2026-10-29T09:15:00.000Z",
+     "muted": false
+    }
+   ]
+  }
+ ],
+ "recent": [
+  {
+   "id": "19:fx-me_fx-mira@unq.gbl.spaces",
+   "title": "Mira Okafor",
+   "preview": "Can you review the checklist before tomorrow?",
+   "unread": true,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-29T02:47:00.000Z",
+   "muted": false,
+   "user_id": "fx-mira"
+  },
+  {
+   "id": "19:fx-release-train@thread.v2",
+   "title": "Release train",
+   "preview": "Jonah: Tagging at noon unless anyone objects.",
+   "unread": true,
+   "member_ids": [
+    "fx-jonah",
+    "fx-priya",
+    "fx-tomas"
+   ],
+   "titled": true,
+   "last_time": "2026-10-29T08:38:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:meeting_fx-weekly-planning@thread.v2",
+   "title": "Weekly planning",
+   "preview": "Priya: Notes are in the agenda doc.",
+   "unread": false,
+   "member_ids": [
+    "fx-priya",
+    "fx-sam"
+   ],
+   "titled": true,
+   "last_time": "2026-10-28T16:05:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-tomas@unq.gbl.spaces",
+   "title": "Tomás Lindqvist",
+   "preview": "The staging box is free again.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-27T17:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-tomas"
+  },
+  {
+   "id": "19:fx-me_fx-priya@unq.gbl.spaces",
+   "title": "Priya Raman",
+   "preview": "You: Thanks, that fixed it.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-27T16:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-priya"
+  },
+  {
+   "id": "19:fx-me_fx-jonah@unq.gbl.spaces",
+   "title": "Jonah Weiss",
+   "preview": "On call handover at 5?",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-27T15:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-jonah"
+  },
+  {
+   "id": "19:fx-me_fx-sam@unq.gbl.spaces",
+   "title": "Sam Adeyemi",
+   "preview": "Sent you the notes.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-27T14:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-sam"
+  },
+  {
+   "id": "19:fx-lunch-crew@thread.v2",
+   "title": "Lunch crew",
+   "preview": "Kenji: Tacos on Thursday?",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-26T17:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-platform-on-call@thread.v2",
+   "title": "Platform on-call",
+   "preview": "Ada: Pager is quiet today.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-26T16:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-kenji@unq.gbl.spaces",
+   "title": "Kenji Watanabe",
+   "preview": "See you at the offsite.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-26T15:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-kenji"
+  },
+  {
+   "id": "19:fx-me_fx-ada@unq.gbl.spaces",
+   "title": "Ada Brennan",
+   "preview": "You: Merged, thanks!",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-26T14:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-ada"
+  },
+  {
+   "id": "19:fx-data-guild@thread.v2",
+   "title": "Data guild",
+   "preview": "Ruth: Slides are uploaded.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-25T17:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-ruth@unq.gbl.spaces",
+   "title": "Ruth Mbeki",
+   "preview": "Can we move our 1:1?",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-25T16:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-ruth"
+  },
+  {
+   "id": "19:fx-hiring-loop@thread.v2",
+   "title": "Hiring loop",
+   "preview": "Sam: Feedback due Friday.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-25T15:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-oskar@unq.gbl.spaces",
+   "title": "Oskar Nyberg",
+   "preview": "Got it.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-25T14:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-oskar"
+  },
+  {
+   "id": "19:fx-office-move@thread.v2",
+   "title": "Office move",
+   "preview": "Facilities: Boxes arrive Monday.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-24T17:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-yara@unq.gbl.spaces",
+   "title": "Yara Haddad",
+   "preview": "You: Will do.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-24T16:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-yara"
+  },
+  {
+   "id": "19:fx-book-club@thread.v2",
+   "title": "Book club",
+   "preview": "Lena: Next pick is up.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-24T15:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-felix@unq.gbl.spaces",
+   "title": "Felix Moreau",
+   "preview": "Thanks for the review!",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-24T14:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-felix"
+  },
+  {
+   "id": "19:fx-security-champions@thread.v2",
+   "title": "Security champions",
+   "preview": "Oskar: Patch notes posted.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-23T17:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-nina@unq.gbl.spaces",
+   "title": "Nina Petrova",
+   "preview": "Happy Friday!",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-23T16:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-nina"
+  },
+  {
+   "id": "19:fx-accessibility-review@thread.v2",
+   "title": "Accessibility review",
+   "preview": "Yara: Contrast fixes are in.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-23T15:10:00.000Z",
+   "muted": false
+  },
+  {
+   "id": "19:fx-me_fx-theo@unq.gbl.spaces",
+   "title": "Theo Grant",
+   "preview": "You: Sounds good.",
+   "unread": false,
+   "member_ids": [],
+   "titled": true,
+   "last_time": "2026-10-23T14:10:00.000Z",
+   "muted": false,
+   "user_id": "fx-theo"
+  },
+  {
+   "id": "19:fx-quarterly-offsite@thread.v2",
+   "title": "Quarterly offsite",
+   "preview": "Kenji: Agenda draft attached.",
+   "unread": false,
+   "member_ids": [
+    "fx-sam",
+    "fx-lena"
+   ],
+   "titled": true,
+   "last_time": "2026-10-22T17:10:00.000Z",
+   "muted": false
+  }
+ ],
+ "teams": [
+  {
+   "id": "19:fx-eng-general@thread.tacv2",
+   "name": "Engineering",
+   "channels": [
+    {
+     "id": "19:fx-eng-general@thread.tacv2",
+     "title": "General",
+     "preview": "general",
+     "unread": false,
+     "member_ids": [],
+     "titled": true,
+     "last_time": "2026-10-28T11:00:00.000Z",
+     "muted": false
+    },
+    {
+     "id": "19:fx-eng-builds@thread.tacv2",
+     "title": "Builds",
+     "preview": "Nightly build passed",
+     "unread": true,
+     "member_ids": [],
+     "titled": true,
+     "last_time": "2026-10-29T06:00:00.000Z",
+     "muted": false
+    },
+    {
+     "id": "19:fx-eng-incidents@thread.tacv2",
+     "title": "Incidents",
+     "preview": "Resolved: queue backlog",
+     "unread": false,
+     "member_ids": [],
+     "titled": true,
+     "last_time": "2026-10-26T15:00:00.000Z",
+     "muted": false
+    }
+   ]
+  },
+  {
+   "id": "19:fx-ops-general@thread.tacv2",
+   "name": "Operations",
+   "channels": [
+    {
+     "id": "19:fx-ops-general@thread.tacv2",
+     "title": "General",
+     "preview": "general",
+     "unread": false,
+     "member_ids": [],
+     "titled": true,
+     "last_time": "2026-10-27T10:00:00.000Z",
+     "muted": false
+    },
+    {
+     "id": "19:fx-ops-rota@thread.tacv2",
+     "title": "Rota",
+     "preview": "Next week's rota is up",
+     "unread": false,
+     "member_ids": [],
+     "titled": true,
+     "last_time": "2026-10-28T12:00:00.000Z",
+     "muted": false
+    }
+   ]
+  }
+ ],
+ "names": {},
+ "expanded": {}
+}

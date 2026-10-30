@@ -1,0 +1,45 @@
+//! What the window reaches outside itself: the backend (offline only, for
+//! now) and the cache the sidebar is first read from.
+
+use std::collections::HashMap;
+
+use serde::de::DeserializeOwned;
+use teams_core::store;
+
+/// The window's services, beside its model and UI state.
+pub struct Services {
+    pub backend: Backend,
+    pub cache: Cache,
+}
+
+/// How the window reaches Teams.
+pub enum Backend {
+    /// It doesn't: everything shown comes from the cache. Scenes, `--snap`,
+    /// `--tree` and every test run this way, and so does every run until
+    /// the network lands (an `Online` backend holding the client, the
+    /// runtime and the app's handle).
+    Offline,
+}
+
+/// Where the cached sidebar is read from. Nothing is ever written to it.
+pub enum Cache {
+    /// The GPUI app's cache (`~/.cache/teams-client`), read through
+    /// teams-core's store.
+    Disk,
+    /// Files held in memory by name (`sidebar.json`):
+    /// scenes and tests, which never read the disk, so they draw the same
+    /// anywhere.
+    Fixtures(HashMap<String, String>),
+}
+
+impl Cache {
+    /// The cache file `name` parsed, or `None` when it is missing or
+    /// doesn't parse (an older or newer app's shape): either way there is
+    /// nothing cached to show, as for the GPUI app.
+    pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        match self {
+            Cache::Disk => store::load(name),
+            Cache::Fixtures(files) => serde_json::from_str(files.get(name)?).ok(),
+        }
+    }
+}

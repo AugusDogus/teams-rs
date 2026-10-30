@@ -4017,6 +4017,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "teams-model"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "teams-core",
+ "url",
+]
+
+[[package]]
 name = "teams-rune"
 version = "0.1.0"
 dependencies = [
@@ -4025,6 +4035,7 @@ dependencies = [
  "serde",
  "serde_json",
  "teams-core",
+ "teams-model",
 ]
 
 [[package]]
