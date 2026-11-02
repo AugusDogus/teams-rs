@@ -9,7 +9,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
-use teams_matting::pack::{Pack, MODEL_FP16, MODEL_FP32, NVIDIA_RUNTIME};
+use teams_matting::pack::{Pack, MODEL_FP16};
+#[cfg(any(test, not(all(target_os = "macos", target_arch = "x86_64"))))]
+use teams_matting::pack::{MODEL_FP32, NVIDIA_RUNTIME};
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+use crate::macos;
 use teams_matting::{protocol, AlphaFrame};
 
 use super::packs_root;
@@ -21,11 +25,20 @@ pub enum Plan {
     Nvidia { helper: PathBuf, runtime: Pack, model: Pack },
     /// This process, on WebGPU.
     WebGpu { model: Pack },
+    /// Apple's built-in person segmentation, with no downloaded model.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    Vision,
 }
 
 impl Plan {
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    pub fn for_this_machine() -> Self {
+        Self::Vision
+    }
+
     /// The plan for this machine: the NVIDIA helper when there's an NVIDIA
     /// driver and the helper was built alongside the app, else WebGPU.
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     pub fn for_this_machine() -> Self {
         let nvidia = Path::new("/proc/driver/nvidia/version").exists();
         match (nvidia, helper_binary()) {
@@ -43,9 +56,11 @@ impl Plan {
     }
 
     /// The weights.
-    pub fn model(&self) -> Pack {
+    pub fn model(&self) -> Option<Pack> {
         match self {
-            Plan::Nvidia { model, .. } | Plan::WebGpu { model } => *model,
+            Plan::Nvidia { model, .. } | Plan::WebGpu { model } => Some(*model),
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Plan::Vision => None,
         }
     }
 
@@ -54,6 +69,8 @@ impl Plan {
         match self {
             Plan::Nvidia { runtime, model, .. } => vec![*runtime, *model],
             Plan::WebGpu { model } => vec![*model],
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Plan::Vision => vec![],
         }
     }
 
@@ -71,6 +88,8 @@ impl Plan {
         match self {
             Plan::Nvidia { .. } => "NVIDIA helper",
             Plan::WebGpu { .. } => "WebGPU",
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Plan::Vision => "Apple Vision",
         }
     }
 }
@@ -79,6 +98,7 @@ impl Plan {
 /// build, in the release profile's directory beside this one, where
 /// `cargo build -p teams-matting-nv --release` puts it), or where
 /// `TEAMS_MATTING_NV` points.
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 fn helper_binary() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("TEAMS_MATTING_NV") {
         let p = PathBuf::from(p);
@@ -331,10 +351,12 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
                 log::warn!("background: the NVIDIA helper didn't start ({e:#}); matting on WebGPU instead");
                 let fallback = Plan::webgpu();
                 anyhow::ensure!(fallback.ready(), "the WebGPU weights aren't fetched either");
-                (Box::new(Local::start(fallback.model())?), fallback.name())
+                (Box::new(Local::start(fallback.model().context("WebGPU plan has no model")?)?), fallback.name())
             }
         },
         Plan::WebGpu { model } => (Box::new(Local::start(*model)?), plan.name()),
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        Plan::Vision => (Box::new(Helper::spawn(macos::helper().arg("segment"), "Apple Vision")?), plan.name()),
     };
     let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
     while let Some(job) = next_job(inbox) {
@@ -391,7 +413,7 @@ impl Backend for Local {
     }
 }
 
-/// The `teams-matting-nv` helper process.
+/// A matting helper using the frame/alpha pipe protocol.
 struct Helper {
     child: std::process::Child,
     /// Its input; taken back and closed to end it.
@@ -406,7 +428,8 @@ impl Helper {
     fn start(helper: &Path, runtime: Pack, model: Pack) -> Result<Self> {
         let root = packs_root();
         let cache = crate::store::cache_dir().join("matting-nv");
-        let mut child = std::process::Command::new(helper)
+        let mut command = std::process::Command::new(helper);
+        command
             .arg("--models")
             .arg(model.dir(&root))
             .arg("--runtime")
@@ -414,20 +437,25 @@ impl Helper {
             .arg("--cache")
             .arg(&cache)
             .arg("--side")
-            .arg(teams_matting::SIDE.to_string())
+            .arg(teams_matting::SIDE.to_string());
+        Self::spawn(&mut command, "NVIDIA")
+    }
+
+    fn spawn(command: &mut std::process::Command, name: &'static str) -> Result<Self> {
+        let mut child = command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .with_context(|| format!("starting {}", helper.display()))?;
+            .with_context(|| format!("starting the {name} background helper"))?;
         // Its log lines become ours.
         if let Some(stderr) = child.stderr.take() {
             std::thread::Builder::new()
-                .name("teams-matting-nv-log".into())
+                .name("teams-matting-helper-log".into())
                 .spawn(move || {
                     use std::io::BufRead as _;
                     for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                        log::info!("matting-nv: {line}");
+                        log::info!("matting {name}: {line}");
                     }
                 })
                 .ok();
@@ -438,7 +466,7 @@ impl Helper {
             let mut stdout = std::io::BufReader::with_capacity(1 << 20, child.stdout.take().context("the helper's output")?);
             let (side, alpha_side) = protocol::read_hello(&mut stdout).context("waiting for the helper to load")?;
             anyhow::ensure!(side as usize == teams_matting::SIDE, "the helper runs at {side}, not {}", teams_matting::SIDE);
-            log::info!("background: the NVIDIA helper is ready in {:.1} s (alpha at {alpha_side})", started.elapsed().as_secs_f32());
+            log::info!("background: the {name} helper is ready in {:.1} s (alpha at {alpha_side})", started.elapsed().as_secs_f32());
             Ok((stdin, stdout, side))
         })();
         let (stdin, stdout, side) = match ready {
@@ -488,11 +516,21 @@ impl Drop for Helper {
 mod tests {
     use super::*;
 
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_backgrounds_use_vision_without_downloads() {
+        let plan = Plan::for_this_machine();
+        assert!(matches!(plan, Plan::Vision));
+        assert!(plan.packs().is_empty());
+        assert!(plan.model().is_none());
+        assert!(plan.ready());
+    }
+
     #[test]
     fn a_plan_lists_its_packs_with_the_model_last() {
         let plan = Plan::webgpu();
         assert_eq!(plan.packs().len(), 1);
-        assert_eq!(plan.model().id, MODEL_FP16.id);
+        assert_eq!(plan.model().expect("WebGPU model").id, MODEL_FP16.id);
         let plan = Plan::Nvidia { helper: "/nonexistent".into(), runtime: NVIDIA_RUNTIME, model: MODEL_FP32 };
         let ids: Vec<&str> = plan.packs().iter().map(|p| p.id).collect();
         assert_eq!(ids, vec![NVIDIA_RUNTIME.id, MODEL_FP32.id]);

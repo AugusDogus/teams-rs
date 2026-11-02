@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 /// is unpacked, and the next build completes the copy.
 pub fn stage(names: &[&str], avoid: &[&str]) {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "macos" && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        return; // No ONNX Runtime on Intel Macs: the app segments with Apple Vision.
+    }
     let origin = if target_os == "macos" { "@executable_path" } else { "$ORIGIN" };
     // The binary's own directory and its parent: examples and tests sit one below.
     println!("cargo:rustc-link-arg=-Wl,-rpath,{origin}:{origin}/..");

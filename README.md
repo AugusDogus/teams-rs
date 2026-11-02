@@ -228,6 +228,10 @@ Packaging regression checks run with `python3 -B -m unittest discover -s macos/t
 
 Audio uses CoreAudio and cameras use AVFoundation. Allow microphone and camera
 access when prompted. Screen sharing opens the macOS system source picker.
+Transcription uses Metal. Intel Mac camera backgrounds use Apple's built-in
+Vision person segmentation pinned to the discrete GPU (never the CPU; with no
+discrete GPU the effects stay off), with no model download. Apple Silicon and Linux
+retain the existing SAM2Matting backends.
 If access was denied, review System Settings > Privacy & Security. Notifications
 are handled by GPUI's macOS backend. Launch the bundle for a stable app identity.
 

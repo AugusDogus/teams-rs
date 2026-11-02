@@ -15,7 +15,7 @@ fn main() {
         _ => panic!("unsupported macOS architecture"),
     };
     let helper = out.join("teams-macos");
-    let sources = ["main.swift", "Login.swift", "LoginVerification.swift", "ScreenCapture.swift", "ParentLifetime.swift"].map(|f| format!("../../macos/{f}"));
+    let sources = ["main.swift", "Login.swift", "LoginVerification.swift", "ScreenCapture.swift", "ParentLifetime.swift", "Segmentation.swift"].map(|f| format!("../../macos/{f}"));
     let status = std::process::Command::new("xcrun")
         .args(["swiftc", "-O", "-target", &format!("{arch}-apple-macos14.0")])
         .args(&sources)
