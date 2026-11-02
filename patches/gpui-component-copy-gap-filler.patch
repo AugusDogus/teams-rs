@@ -167,12 +167,13 @@
      pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
 --- a/crates/base/src/lib.rs
 +++ b/crates/base/src/lib.rs
-@@ -150,7 +150,7 @@
+@@ -150,8 +150,8 @@
      TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
      TextSelectionEvent, TextSelectionGroupId, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
      TextSelectionRegistration, TextSelectionRun, TextSelectionScopeId, TextSelectionSnapshot,
--    TextSelectionWindowPoints};
-+    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller};
+-    TextSelectionWindowPoints,
++    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller,
+ };
  pub use theme::{ResizableTheme, ScrollbarTheme, Theme};
  pub use theme_tokens::{
      ColorTokens, RadiusTokens, SemanticThemeTokens, ShadowTokens, SpacingTokens, TextStyleToken,

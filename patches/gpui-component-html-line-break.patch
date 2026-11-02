@@ -2,24 +2,31 @@ diff --git a/crates/ui/src/text/format/html.rs b/crates/ui/src/text/format/html.
 index 9b24560..11972e6 100644
 --- a/crates/ui/src/text/format/html.rs
 +++ b/crates/ui/src/text/format/html.rs
-@@ -349,7 +349,7 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &Rc<Node>) {
-             // a markdown hard break becomes (the default arm below merges
-             // an element's children, and this one has none).
-             local_name!("br") => {
--                paragraph.push(InlineNode::new("\n"));
-+                paragraph.push(InlineNode::line_break());
+@@ -345,6 +345,9 @@
+             local_name!("u") => {
+                 merge_children_with_mark(node, paragraph, Some(TextMark::default().underline()));
              }
++            local_name!("br") => {
++                paragraph.push(InlineNode::line_break());
++            }
              local_name!("code") => {
                  merge_children_with_mark(node, paragraph, Some(TextMark::default().code()));
-@@ -433,7 +433,7 @@ fn parse_node(
-             // land before the whole paragraph, which is only flushed when
-             // the block closes, so the text on both sides ran together.
-             local_name!("br") => {
--                paragraph.push(InlineNode::new("\n"));
-+                paragraph.push(InlineNode::line_break());
-                 None
              }
+@@ -424,10 +427,10 @@
+             ref attrs,
+             ..
+         } => match name.local {
+-            local_name!("br") => Some(BlockNode::Break {
+-                html: true,
+-                span: None,
+-            }),
++            local_name!("br") => {
++                paragraph.push(InlineNode::line_break());
++                None
++            }
              local_name!("h1")
+             | local_name!("h2")
+             | local_name!("h3")
 @@ -527,7 +527,9 @@ fn parse_node(
                      if let Some(child_node) = parse_node(child, &mut child_paragraph, cx) {
                          children.push(child_node);

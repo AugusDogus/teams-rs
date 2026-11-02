@@ -116,13 +116,29 @@ if [ "$(git -C vendor/gpui-component rev-parse HEAD 2>/dev/null || true)" != "$R
     git -C vendor/gpui-component checkout -q --force FETCH_HEAD
     git -C vendor/gpui-component clean -qfd
 fi
-for p in patches/gpui-component-*.patch; do
-    [ -e "$p" ] || continue
+# Patches build on one another; alphabetical order is not their application
+# order. Keep this list in sync when adding a patch.
+PATCHES="blockquote-style copy-paragraph-lines effect-layers-compat
+inline-flow-text-style link-under-pointer mention-links notification-image
+popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
+selection-groups copy-headings window-selection-miss copy-gap-filler
+word-drag-selection html-line-break flow-single-run"
+STAMP=vendor/gpui-component/.git/teams-patches
+CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
+# Later patches can change earlier patches' context, so reverse-apply alone
+# cannot recognize a completed stack on the next run.
+if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$CHECKSUM" ]; then
+    echo "vendor/gpui-component at $REV, patches already applied"
+    exit 0
+fi
+for name in $PATCHES; do
+    p="patches/gpui-component-$name.patch"
     if git -C vendor/gpui-component apply --check --reverse "../../$p" 2>/dev/null; then
         continue  # already applied
     fi
     git -C vendor/gpui-component apply "../../$p"
 done
+printf '%s\n' "$CHECKSUM" > "$STAMP"
 echo "vendor/gpui-component at $REV, $(ls patches/gpui-component-*.patch 2>/dev/null | wc -l | tr -d ' ') patch(es) applied"
 #   gpui-component-copy-paragraph-lines.patch
 #                                The HTML parser wraps every block element

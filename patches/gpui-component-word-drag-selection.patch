@@ -499,18 +499,13 @@ diff --git a/crates/base/src/lib.rs b/crates/base/src/lib.rs
 index 6ced0e5..54b14e0 100644
 --- a/crates/base/src/lib.rs
 +++ b/crates/base/src/lib.rs
-@@ -147,11 +147,10 @@ pub use switch::{
- pub use table::{Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow};
- pub use tabs::{Tab, TabStyles, Tabs};
- pub use text_selection::{
--    TextSelection, TextSelectionContentKey, TextSelectionCoverage, TextSelectionEndpoint,
--    TextSelectionEvent, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
-+    TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
-+    TextSelectionEvent, TextSelectionGroupId, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
+@@ -150,8 +150,8 @@
+     TextSelection, TextSelectionContentKey, TextSelectionCopyHeading, TextSelectionCoverage, TextSelectionEndpoint,
+     TextSelectionEvent, TextSelectionGroupId, TextSelectionHandle, TextSelectionLayer, TextSelectionProjection,
      TextSelectionRegistration, TextSelectionRun, TextSelectionScopeId, TextSelectionSnapshot,
--    TextSelectionWindowPoints,
--};
-+    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller, TextSelectionUnit};
+-    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller,
++    TextSelectionWindowPoints, CopyFill, CopyGap, CopyGapFiller, TextSelectionUnit,
+ };
  pub use theme::{ResizableTheme, ScrollbarTheme, Theme};
  pub use theme_tokens::{
      ColorTokens, RadiusTokens, SemanticThemeTokens, ShadowTokens, SpacingTokens, TextStyleToken,
