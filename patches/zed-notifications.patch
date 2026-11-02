@@ -1,8 +1,130 @@
+diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
+index 1dceee0..9824c08 100644
+--- a/crates/gpui/src/app/test_context.rs
++++ b/crates/gpui/src/app/test_context.rs
+@@ -1156,6 +1156,7 @@ mod tests {
+     ) {
+         cx.update(|cx| {
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task started".into(),
+                 body: "Running tests".into(),
+@@ -1168,12 +1169,14 @@ mod tests {
+         cx.update(|cx| {
+             cx.set_app_identity("com.example.tasks", "Tasks");
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task started".into(),
+                 body: "Running tests".into(),
+                 actions: Vec::new(),
+             });
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+@@ -1192,6 +1195,7 @@ mod tests {
+         assert_eq!(
+             cx.delivered_system_notifications(),
+             [SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+@@ -1271,6 +1275,7 @@ mod tests {
+         cx.update(|cx| {
+             cx.set_app_identity("com.example.tasks", "Tasks");
+             cx.show_system_notification(SystemNotification {
++                image: None,
+                 tag: "thread-1".into(),
+                 title: "Task finished".into(),
+                 body: "All tests passed".into(),
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index fda6f99..6fd8d74 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -386,6 +386,27 @@ pub struct SystemNotification {
+     /// Buttons offered on the notification. Platforms that cannot display
+     /// action buttons show the notification without them.
+     pub actions: Vec<SystemNotificationAction>,
++    /// A picture shown with the notification (a sender's avatar, the app's
++    /// icon), where the platform draws one. On Linux the app icon a shell
++    /// attributes from the desktop entry may be drawn desaturated (GNOME
++    /// does), so a picture given here is what shows in colour.
++    pub image: Option<SystemNotificationImage>,
++}
++
++/// The picture a [`SystemNotification`] shows.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum SystemNotificationImage {
++    /// An image file on disk (PNG, SVG, ...).
++    Path(std::path::PathBuf),
++    /// Raw pixels, 8-bit RGBA, rows packed.
++    Rgba {
++        /// Width in pixels.
++        width: u32,
++        /// Height in pixels.
++        height: u32,
++        /// `width * height * 4` bytes, row by row.
++        data: Vec<u8>,
++    },
+ }
+ 
+ /// A button offered on a [`SystemNotification`].
+diff --git a/crates/gpui_linux/src/linux/platform.rs b/crates/gpui_linux/src/linux/platform.rs
+index b134bf4..184b484 100644
+--- a/crates/gpui_linux/src/linux/platform.rs
++++ b/crates/gpui_linux/src/linux/platform.rs
+@@ -126,6 +126,7 @@ pub(crate) struct LinuxCommon {
+     pub(crate) signal: LoopSignal,
+     pub(crate) menus: Vec<OwnedMenu>,
+     app_name: Option<String>,
++    app_identifier: Option<String>,
+     system_notifications: crate::linux::system_notifications::SystemNotificationState,
+     #[cfg_attr(
+         not(all(target_os = "linux", any(feature = "wayland", feature = "x11"))),
+@@ -168,6 +169,7 @@ impl LinuxCommon {
+             signal,
+             menus: Vec::new(),
+             app_name: None,
++            app_identifier: None,
+             system_notifications: crate::linux::system_notifications::SystemNotificationState::new(
+             ),
+             wake_sender,
+@@ -566,16 +568,20 @@ impl<P: LinuxClient + 'static> Platform for LinuxPlatform<P> {
+         });
+     }
+ 
+-    fn set_app_identity(&self, _identifier: &str, name: &str) {
+-        self.inner
+-            .with_common(|common| common.app_name = Some(name.to_string()));
++    fn set_app_identity(&self, identifier: &str, name: &str) {
++        self.inner.with_common(|common| {
++            common.app_name = Some(name.to_string());
++            common.app_identifier = Some(identifier.to_string());
++        });
+     }
+ 
+     fn show_system_notification(&self, notification: gpui::SystemNotification) {
+         self.inner.with_common(|common| {
+-            common
+-                .system_notifications
+-                .show(common.app_name.as_deref(), notification)
++            common.system_notifications.show(
++                common.app_name.as_deref(),
++                common.app_identifier.as_deref(),
++                notification,
++            )
+         });
+     }
+ 
 diff --git a/crates/gpui_linux/src/linux/system_notifications.rs b/crates/gpui_linux/src/linux/system_notifications.rs
-index 39c60f3..b34788a 100644
+index 3530c6f..35c4505 100644
 --- a/crates/gpui_linux/src/linux/system_notifications.rs
 +++ b/crates/gpui_linux/src/linux/system_notifications.rs
-@@ -1,12 +1,17 @@
+@@ -1,10 +1,17 @@
 -//! System notifications over the XDG notifications D-Bus interface, via
 -//! `notify-rust`.
 +//! System notifications over the XDG notifications D-Bus interface.
@@ -16,14 +138,13 @@ index 39c60f3..b34788a 100644
  use std::cell::RefCell;
  use std::collections::HashMap;
  use std::rc::Rc;
- use std::sync::{Mutex, OnceLock};
--use std::time::{Duration, Instant};
++use std::sync::{Mutex, OnceLock};
  
 +use ashpd::zbus;
  use futures::StreamExt as _;
  use futures::channel::mpsc;
  use gpui::{
-@@ -16,137 +21,172 @@ use gpui::{
+@@ -14,9 +21,174 @@ use gpui::{
  /// The XDG action key invoked when the user activates the notification body
  /// rather than a specific action button.
  const DEFAULT_ACTION: &str = "default";
@@ -32,12 +153,6 @@ index 39c60f3..b34788a 100644
  
  type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
  
--/// Activation tokens (`org.freedesktop.Notifications.ActivationToken`) by
--/// notification id. GNOME emits one right before `ActionInvoked` when the
--/// user clicks a notification; spending it is what lets the app raise its
--/// window on Wayland, and it also ends the startup sequence the shell
--/// opened for the click (which otherwise spins as "loading" until it times
--/// out).
 +/// A notification we showed, by the server's id: the caller's tag and how
 +/// its action buttons' wire ids map back to the caller's ids.
 +#[derive(Clone)]
@@ -52,38 +167,27 @@ index 39c60f3..b34788a 100644
 +/// emits one right before `ActionInvoked` when the user clicks. Spending it
 +/// lets the window raise on Wayland and ends the startup sequence (busy
 +/// cursor) the shell opened for the click.
- static ACTIVATION_TOKENS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
- 
- /// The token of the most recently activated notification, for the next
- /// window activation to spend.
- static PENDING_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
- 
--/// Live notifications by caller tag, with the server-assigned id
--/// `CloseNotification` needs; a re-shown tag replaces its entry.
--static SHOWN_NOTIFICATIONS: Mutex<Vec<(SharedString, u32)>> = Mutex::new(Vec::new());
++static ACTIVATION_TOKENS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
++
++/// The token of the most recently activated notification, for the next
++/// window activation to spend.
++static PENDING_ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
++
 +/// Where clicks are delivered (the platform state's channel).
 +static RESPONSES: Mutex<Option<mpsc::UnboundedSender<SystemNotificationResponse>>> =
 +    Mutex::new(None);
- 
--fn remember_notification(tag: &SharedString, id: u32) {
--    if let Ok(mut shown) = SHOWN_NOTIFICATIONS.lock() {
--        shown.retain(|(t, _)| t != tag);
--        shown.push((tag.clone(), id));
--    }
++
 +/// The one bus connection, made on first use; the signal listener runs on it.
 +static CONNECTION: OnceLock<zbus::Connection> = OnceLock::new();
 +
 +pub(crate) fn take_activation_token() -> Option<String> {
 +    PENDING_ACTIVATION_TOKEN.lock().ok()?.take()
- }
- 
--fn forget_notification(id: u32) {
--    if let Ok(mut shown) = SHOWN_NOTIFICATIONS.lock() {
--        shown.retain(|(_, i)| *i != id);
++}
++
 +fn connection() -> Option<zbus::Connection> {
 +    if let Some(connection) = CONNECTION.get() {
 +        return Some(connection.clone());
-     }
++    }
 +    let connection = match zbus::block_on(zbus::Connection::session()) {
 +        Ok(connection) => connection,
 +        Err(error) => {
@@ -94,10 +198,8 @@ index 39c60f3..b34788a 100644
 +    let connection = CONNECTION.get_or_init(|| connection).clone();
 +    start_listener(connection.clone());
 +    Some(connection)
- }
- 
--pub(crate) fn take_activation_token() -> Option<String> {
--    PENDING_ACTIVATION_TOKEN.lock().ok()?.take()
++}
++
 +fn shown_id(tag: &str) -> Option<u32> {
 +    SHOWN
 +        .lock()
@@ -105,27 +207,8 @@ index 39c60f3..b34788a 100644
 +        .iter()
 +        .find(|(_, shown)| shown.tag.as_ref() == tag)
 +        .map(|(id, _)| *id)
- }
- 
--/// The `ActivationToken` signal arrives on our own bus connection and
--/// `ActionInvoked` on notify-rust's, so the click can be delivered before
--/// its token has been recorded; a response acted on then would activate
--/// without the token and leave the shell's startup sequence (its busy
--/// cursor) running until it times out. Give the token a moment to land.
--fn wait_for_activation_token(id: u32, timeout: Duration) -> bool {
--    let deadline = Instant::now() + timeout;
--    loop {
--        let have = ACTIVATION_TOKENS
--            .lock()
--            .map(|tokens| tokens.iter().any(|(t, _)| *t == id))
--            .unwrap_or(false);
--        if have {
--            return true;
--        }
--        if Instant::now() >= deadline {
--            return false;
--        }
--        std::thread::sleep(Duration::from_millis(10));
++}
++
 +/// Hear the interface's signals on our connection, for good: the click
 +/// (`ActionInvoked`), its token (`ActivationToken`, emitted first), and the
 +/// close (`NotificationClosed`).
@@ -189,10 +272,9 @@ index 39c60f3..b34788a 100644
 +        });
 +    if let Err(error) = spawned {
 +        log::warn!("failed to spawn the notification signal listener: {error}");
-     }
- }
- 
--fn stash_activation_token(id: u32) {
++    }
++}
++
 +/// The user activated notification `id` (its body, or an action button).
 +fn handle_action(id: u32, action: &str) {
 +    let shown = SHOWN
@@ -208,111 +290,53 @@ index 39c60f3..b34788a 100644
 +    };
 +    // Its token came first on this same connection, so it's here if the
 +    // shell sent one.
-     let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
-         let ix = tokens.iter().position(|(t, _)| *t == id)?;
-         Some(tokens.remove(ix).1)
-     });
++    let token = ACTIVATION_TOKENS.lock().ok().and_then(|mut tokens| {
++        let ix = tokens.iter().position(|(t, _)| *t == id)?;
++        Some(tokens.remove(ix).1)
++    });
 +    log::info!(
 +        "notification {id}: action {action:?} invoked; activation token {}",
 +        if token.is_some() { "present" } else { "missing" }
 +    );
-     if let Some(token) = token {
-         if let Ok(mut pending) = PENDING_ACTIVATION_TOKEN.lock() {
-             *pending = Some(token);
-         }
-     }
++    if let Some(token) = token {
++        if let Ok(mut pending) = PENDING_ACTIVATION_TOKEN.lock() {
++            *pending = Some(token);
++        }
++    }
 +    if let Some(sender) = RESPONSES.lock().ok().and_then(|s| s.clone()) {
 +        sender
 +            .unbounded_send(SystemNotificationResponse { tag: shown.tag, action_id })
 +            .ok();
 +    }
- }
- 
--/// One listener for the whole app: notification servers address the signal
--/// to us, so filtering by notification id on receipt is enough.
--fn start_activation_token_listener() {
--    static STARTED: OnceLock<()> = OnceLock::new();
--    STARTED.get_or_init(|| {
--        let spawned = std::thread::Builder::new()
--            .name("notification-tokens".to_string())
--            .spawn(|| {
--                let listen = || -> ashpd::zbus::Result<()> {
--                    ashpd::zbus::block_on(async {
--                        let connection = ashpd::zbus::Connection::session().await?;
--                        // Plain match rules on the interface, read off the raw
--                        // message stream (as notify-rust does for ActionInvoked):
--                        // a signal stream on a proxy addressed by the service's
--                        // well-known name never yielded the shell's broadcasts.
--                        let dbus = ashpd::zbus::fdo::DBusProxy::new(&connection).await?;
--                        for member in ["ActivationToken", "ActionInvoked", "NotificationClosed"] {
--                            let rule = ashpd::zbus::MatchRule::builder()
--                                .msg_type(ashpd::zbus::message::Type::Signal)
--                                .interface("org.freedesktop.Notifications")?
--                                .member(member)?
--                                .build();
--                            dbus.add_match_rule(rule).await?;
--                        }
--                        log::info!(
--                            "notification signal listener up on {:?}",
--                            connection.unique_name().map(|n| n.to_string())
--                        );
--                        let mut stream = ashpd::zbus::MessageStream::from(&connection);
--                        while let Some(message) = stream.next().await {
--                            let Ok(message) = message else { continue };
--                            let header = message.header();
--                            if header.message_type() != ashpd::zbus::message::Type::Signal {
--                                continue;
--                            }
--                            let member = header.member().map(|m| m.to_string()).unwrap_or_default();
--                            if member == "ActivationToken" {
--                                if let Ok((id, token)) = message.body().deserialize::<(u32, String)>() {
--                                    log::info!("notification {id}: activation token received ({} chars)", token.len());
--                                    if let Ok(mut tokens) = ACTIVATION_TOKENS.lock() {
--                                        tokens.retain(|(t, _)| *t != id);
--                                        tokens.push((id, token));
--                                    }
--                                }
--                            } else if member == "ActionInvoked" {
--                                log::info!("notification signal ActionInvoked: {:?}", message.body().deserialize::<(u32, String)>().ok());
--                            } else if member == "NotificationClosed" {
--                                log::info!("notification signal NotificationClosed: {:?}", message.body().deserialize::<(u32, u32)>().ok());
--                            }
--                        }
--                        Ok(())
--                    })
--                };
--                if let Err(error) = listen() {
--                    log::warn!("notification activation tokens unavailable: {error}");
--                }
--            });
--        if let Err(error) = spawned {
--            log::warn!("failed to spawn the notification token listener: {error}");
--        }
--    });
++}
++
 +fn forget_notification(id: u32) {
 +    if let Ok(mut shown) = SHOWN.lock() {
 +        shown.retain(|(i, _)| *i != id);
 +    }
- }
- 
++}
++
  pub(crate) struct SystemNotificationState {
-@@ -173,104 +213,71 @@ impl SystemNotificationState {
-         app_identifier: Option<&str>,
-         notification: SystemNotification,
-     ) {
--        start_activation_token_listener();
+     response_sender: mpsc::UnboundedSender<SystemNotificationResponse>,
+     response_receiver: Option<mpsc::UnboundedReceiver<SystemNotificationResponse>>,
+@@ -35,61 +207,109 @@ impl SystemNotificationState {
+         }
+     }
+ 
+-    pub(crate) fn show(&self, app_name: Option<&str>, notification: SystemNotification) {
 -        let mut builder = notify_rust::Notification::new();
 -        if let Some(app_name) = app_name {
 -            builder.appname(app_name);
++    pub(crate) fn show(
++        &self,
++        app_name: Option<&str>,
++        app_identifier: Option<&str>,
++        notification: SystemNotification,
++    ) {
 +        let Some(connection) = connection() else { return };
 +        if let Ok(mut responses) = RESPONSES.lock() {
 +            *responses = Some(self.response_sender.clone());
          }
--        if let Some(identifier) = app_identifier {
--            // Lets the shell attribute the notification (name, icon, and the
--            // startup sequence of a click) to the app's desktop entry.
--            builder.hint(notify_rust::Hint::DesktopEntry(identifier.to_string()));
--        }
 -        builder
 -            .summary(&notification.title)
 -            .body(&notification.body)
@@ -341,11 +365,7 @@ index 39c60f3..b34788a 100644
 -        let spawn_result = std::thread::Builder::new()
 -            .name("system-notification".to_string())
 -            .spawn(move || match built.show() {
--                Ok(handle) => {
--                    let notification_id = handle.id();
--                    log::info!("notification {notification_id} shown (tag {tag:?})");
--                    remember_notification(&tag, notification_id);
--                    handle.wait_for_action(|action| {
+-                Ok(handle) => handle.wait_for_action(|action| {
 -                    let action_id = match action {
 -                        // Sent by `notify-rust` when the notification closes
 -                        // without being activated.
@@ -361,6 +381,7 @@ index 39c60f3..b34788a 100644
 -                            action_id
 +        let summary = notification.title.to_string();
 +        let body = notification.body.to_string();
++        let image = notification.image.clone();
 +        // Off the UI thread: a bus round trip.
 +        let spawned = std::thread::Builder::new()
 +            .name("notification-show".to_string())
@@ -370,6 +391,32 @@ index 39c60f3..b34788a 100644
 +                    // Lets the shell attribute the notification (name, icon,
 +                    // and the startup sequence of a click) to the desktop entry.
 +                    hints.insert("desktop-entry", zbus::zvariant::Value::from(identifier.as_str()));
++                }
++                // The picture, as the spec's image-path (a file) or
++                // image-data (pixels: width, height, row stride, has alpha,
++                // bits per sample, channels, bytes).
++                match &image {
++                    Some(gpui::SystemNotificationImage::Path(path)) => {
++                        hints.insert("image-path", zbus::zvariant::Value::from(path.to_string_lossy().into_owned()));
++                    }
++                    Some(gpui::SystemNotificationImage::Rgba { width, height, data }) => {
++                        let pixels = zbus::zvariant::StructureBuilder::new()
++                            .add_field(*width as i32)
++                            .add_field(*height as i32)
++                            .add_field((*width * 4) as i32)
++                            .add_field(true)
++                            .add_field(8i32)
++                            .add_field(4i32)
++                            .add_field(data.clone())
++                            .build();
++                        match pixels {
++                            Ok(pixels) => {
++                                hints.insert("image-data", zbus::zvariant::Value::Structure(pixels));
++                            }
++                            Err(error) => log::warn!("notification image left out: {error}"),
++                        }
++                    }
++                    None => {}
 +                }
 +                let args = (&app_name, replaces, "", &summary, &body, &wire_actions, &hints, -1i32);
 +                let call = connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &args);
@@ -383,24 +430,15 @@ index 39c60f3..b34788a 100644
 +                            }
                          }
 -                    };
--                    let have_token = wait_for_activation_token(notification_id, Duration::from_millis(700));
--                    log::info!(
--                        "notification {notification_id}: action {action:?} invoked; activation token {}",
--                        if have_token { "present" } else { "missing" }
--                    );
--                    stash_activation_token(notification_id);
 -                    sender
--                        .unbounded_send(SystemNotificationResponse { tag: tag.clone(), action_id })
+-                        .unbounded_send(SystemNotificationResponse { tag, action_id })
 -                        .ok();
--                    });
--                    // `wait_for_action` returns once the notification is gone
--                    // (activated, dismissed, or closed by us).
--                    forget_notification(notification_id);
+-                }),
+-                Err(error) => log::warn!("failed to show system notification: {error}"),
 +                        Err(error) => log::warn!("notification shown but its id was unreadable: {error}"),
 +                    },
 +                    Err(error) => log::warn!("failed to show system notification: {error}"),
-                 }
--                Err(error) => log::warn!("failed to show system notification: {error}"),
++                }
              });
 -        if let Err(error) = spawn_result {
 -            log::warn!("failed to spawn system notification thread: {error}");
@@ -409,38 +447,18 @@ index 39c60f3..b34788a 100644
          }
      }
  
-     pub(crate) fn dismiss(&self, tag: &str) {
--        // The protocol closes by server-assigned id; ours are remembered as
--        // notifications are shown. Off the UI thread: closing connects to
--        // the session bus.
--        let id = SHOWN_NOTIFICATIONS.lock().ok().and_then(|mut shown| {
--            let ix = shown.iter().position(|(t, _)| t.as_ref() == tag)?;
--            Some(shown.remove(ix).1)
--        });
--        let Some(id) = id else { return };
+-    pub(crate) fn dismiss(&self, _tag: &str) {
+-        // The XDG notifications protocol only allows closing via the
+-        // server-assigned id on a live handle, which `wait_for_action`
+-        // consumes; stale notifications simply age out of the shade.
++    pub(crate) fn dismiss(&self, tag: &str) {
 +        // Closed on the connection that showed it, the only one the daemon
 +        // accepts that from. Off the UI thread: a bus round trip.
 +        let Some(id) = shown_id(tag) else { return };
 +        let Some(connection) = connection() else { return };
-         let spawned = std::thread::Builder::new()
-             .name("notification-dismiss".to_string())
-             .spawn(move || {
--                let close = || -> ashpd::zbus::Result<()> {
--                    ashpd::zbus::block_on(async {
--                        let connection = ashpd::zbus::Connection::session().await?;
--                        let proxy = ashpd::zbus::Proxy::new(
--                            &connection,
--                            "org.freedesktop.Notifications",
--                            "/org/freedesktop/Notifications",
--                            "org.freedesktop.Notifications",
--                        )
--                        .await?;
--                        proxy.call_method("CloseNotification", &(id)).await?;
--                        Ok(())
--                    })
--                };
--                if let Err(error) = close() {
--                    log::warn!("couldn't close notification {id}: {error}");
++        let spawned = std::thread::Builder::new()
++            .name("notification-dismiss".to_string())
++            .spawn(move || {
 +                let call = connection.call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &(id));
 +                match zbus::block_on(call) {
 +                    Ok(_) => {
@@ -448,10 +466,15 @@ index 39c60f3..b34788a 100644
 +                        forget_notification(id);
 +                    }
 +                    Err(error) => log::warn!("couldn't close notification {id}: {error}"),
-                 }
-             });
-         if let Err(error) = spawned {
-@@ -285,8 +292,8 @@ impl SystemNotificationState {
++                }
++            });
++        if let Err(error) = spawned {
++            log::warn!("failed to spawn the notification-dismiss thread: {error}");
++        }
+     }
+ 
+     pub(crate) fn on_response(
+@@ -99,8 +319,8 @@ impl SystemNotificationState {
      ) {
          *self.callback.borrow_mut() = Some(callback);
  
@@ -462,3 +485,34 @@ index 39c60f3..b34788a 100644
          if let Some(mut receiver) = self.response_receiver.take() {
              let callback = self.callback.clone();
              self._response_task = Some(executor.spawn(async move {
+diff --git a/crates/gpui_linux/src/linux/wayland/window.rs b/crates/gpui_linux/src/linux/wayland/window.rs
+index eb84b7f..7a990f9 100644
+--- a/crates/gpui_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_linux/src/linux/wayland/window.rs
+@@ -1759,11 +1759,22 @@ impl PlatformWindow for WaylandWindow {
+     }
+ 
+     fn activate(&self) {
+-        // Try to request an activation token. Even though the activation is likely going to be rejected,
+-        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
+         let state = self.borrow();
+-        if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+-        {
++        let Some(activation) = &state.globals.activation else {
++            return;
++        };
++        // A token handed to us (a clicked notification): a real activation
++        // the compositor honours, which also closes the startup sequence the
++        // shell opened for it.
++        if let Some(token) = crate::linux::system_notifications::take_activation_token() {
++            log::info!("activate: spending the notification's activation token");
++            activation.activate(token, &state.surface);
++            return;
++        }
++        log::info!("activate: no notification token; requesting our own (usually declined)");
++        // Otherwise request a token ourselves. Even though the activation is likely going to be rejected,
++        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
++        if let Some(app_id) = state.app_id.clone() {
+             state.client.set_pending_activation(state.surface.id());
+             let token = activation.get_activation_token(&state.globals.qh, ());
+             // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.

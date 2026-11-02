@@ -50,45 +50,28 @@
 #                                its offsets do: without it, a position the
 #                                padding's height short of the end read as
 #                                the end.
-#   zed-notification-dismiss.patch
-#                                dismiss_system_notification() really closes
-#                                the notification: server ids are remembered
-#                                per tag and closed via CloseNotification.
-#   zed-notification-activation-token.patch
-#                                Clicking a desktop notification: the
-#                                notification server's xdg-activation token is
-#                                captured and spent by the next
-#                                activate_window(), so the window really
-#                                raises on Wayland (and GNOME's startup
-#                                spinner ends); notifications carry the app's
-#                                desktop-entry hint.
+#   zed-notifications.patch      System notifications, one patch as its parts
+#                                build on one another. Linux: dismissing one
+#                                really closes it (server ids remembered per
+#                                tag, closed via CloseNotification); a click
+#                                captures the server's xdg-activation token,
+#                                waiting up to 700 ms for its ActivationToken
+#                                signal, and the next activate_window() spends
+#                                it, so the window raises on Wayland (and
+#                                GNOME's startup spinner ends); notifications
+#                                carry the desktop-entry hint; showing,
+#                                hearing and closing share one bus connection
+#                                without notify-rust (GNOME lets only the
+#                                connection that showed one close or replace
+#                                it); and one can carry a picture (a file or
+#                                RGBA pixels, the spec's image-path or
+#                                image-data hint).
 #   zed-wayland-clipboard-image.patch
 #                                write_to_clipboard() on Wayland offers each
 #                                image entry's mime type (text ones only when
 #                                there is text) and serves the image bytes on
 #                                request, so "Copy image" works; before, only
 #                                text was ever offered or sent.
-#   zed-notification-token-wait.patch
-#                                A notification click waits up to 700 ms for
-#                                its ActivationToken signal (which arrives on
-#                                a different bus connection than ActionInvoked)
-#                                before the response is delivered, so the
-#                                activation spends the token; and the token
-#                                flow is logged at info.
-#   zed-notification-unified-connection.patch
-#                                (applies after the three above) Showing,
-#                                hearing and closing notifications all use
-#                                one bus connection, without notify-rust:
-#                                GNOME's daemon lets only the connection
-#                                that showed a notification close or replace
-#                                it ("Invalid notification ID" otherwise).
-#   zed-notification-with-image.patch
-#                                (applies after the one above) A notification
-#                                can carry a picture (a file, or RGBA
-#                                pixels), sent as the spec's image-path or
-#                                image-data hint. GNOME draws the desktop
-#                                entry's icon desaturated in a banner's
-#                                header and only this picture in colour.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)
