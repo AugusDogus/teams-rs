@@ -65,7 +65,10 @@
 #                                connection that showed one close or replace
 #                                it); and one can carry a picture (a file or
 #                                RGBA pixels, the spec's image-path or
-#                                image-data hint).
+#                                image-data hint). macOS: authorization asks
+#                                for badges too, as the notification center
+#                                starts, without which macOS hides the Dock
+#                                tile's badge label (the unread count).
 #   zed-wayland-clipboard-image.patch
 #                                write_to_clipboard() on Wayland offers each
 #                                image entry's mime type (text ones only when

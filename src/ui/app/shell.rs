@@ -99,11 +99,17 @@ impl AppRoot {
             return;
         }
         self.badge_shown = Some(count);
+        #[cfg(target_os = "linux")]
         self.rt.spawn(async move {
             if let Err(e) = crate::badge::set_count(count).await {
                 log::debug!("launcher badge: {e:#}");
             }
         });
+        // AppKit's Dock tile is set here, on the UI (main) thread.
+        #[cfg(target_os = "macos")]
+        if let Err(e) = crate::badge::set_count(count) {
+            log::debug!("Dock badge: {e:#}");
+        }
     }
 
     /// The sidebar's snapshot for this frame; see [`SidebarView`].

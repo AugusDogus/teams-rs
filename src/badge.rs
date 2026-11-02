@@ -1,7 +1,9 @@
-//! The unread count on our launcher icon, through the `LauncherEntry`
-//! D-Bus signal (`com.canonical.Unity.LauncherEntry.Update`) that KDE
-//! Plasma, GNOME's docks and Unity read: no service to register, just a
-//! broadcast on the session bus naming our desktop entry.
+//! The unread count on our launcher icon. On Linux, through the
+//! `LauncherEntry` D-Bus signal (`com.canonical.Unity.LauncherEntry.Update`)
+//! that KDE Plasma, GNOME's docks and Unity read: no service to register,
+//! just a broadcast on the session bus naming our desktop entry. On macOS,
+//! as the Dock tile's badge label, which AppKit takes on the main thread
+//! only (so it is set there, not on the runtime).
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -37,7 +39,20 @@ mod linux {
 #[cfg(target_os = "linux")]
 pub use linux::set_count;
 
-#[cfg(not(target_os = "linux"))]
-pub async fn set_count(_count: u64) -> anyhow::Result<()> {
-    Ok(())
+#[cfg(target_os = "macos")]
+mod macos {
+    use anyhow::{Context, Result};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    /// Show `count` on the Dock icon; 0 hides the badge. Main thread only.
+    pub fn set_count(count: u64) -> Result<()> {
+        let mtm = MainThreadMarker::new().context("setting the Dock badge off the main thread (AppKit allows it only there)")?;
+        let label = (count > 0).then(|| NSString::from_str(&count.to_string()));
+        NSApplication::sharedApplication(mtm).dockTile().setBadgeLabel(label.as_deref());        Ok(())
+    }
 }
+
+#[cfg(target_os = "macos")]
+pub use macos::set_count;

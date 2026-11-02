@@ -516,3 +516,31 @@ index eb84b7f..7a990f9 100644
              state.client.set_pending_activation(state.surface.id());
              let token = activation.get_activation_token(&state.globals.qh, ());
              // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.
+diff --git a/crates/gpui_macos/src/system_notifications.rs b/crates/gpui_macos/src/system_notifications.rs
+index 4bfd952..d52ad52 100644
+--- a/crates/gpui_macos/src/system_notifications.rs
++++ b/crates/gpui_macos/src/system_notifications.rs
+@@ -78,9 +78,12 @@ impl SystemNotificationState {
+ 
+         let (sender, mut receiver) = mpsc::unbounded();
+         self.center = NotificationCenter::new(sender);
+-        if self.center.is_none() {
++        let Some(center) = &self.center else {
+             return;
+-        }
++        };
++        // Asked up front, not at the first notification: the Dock tile's
++        // badge label shows only once badges are authorized.
++        center.request_authorization();
+ 
+         // Responses arrive from the delegate on an arbitrary thread; this task
+         // hands them to the registered callback on the main thread.
+@@ -156,7 +159,7 @@ impl NotificationCenter {
+         });
+         self.center
+             .requestAuthorizationWithOptions_completionHandler(
+-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
++                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
+                 &completion,
+             );
+     }
