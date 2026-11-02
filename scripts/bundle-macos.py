@@ -30,7 +30,7 @@ def source_revision() -> str:
         return "unknown"
 
 
-def build(profile: str, package_id: str) -> tuple[Path, Path]:
+def build(profile: str, package_id: str, core_package_id: str) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = None
     command = ["cargo", "build", "--locked", "--bin", "teams-client", "--message-format=json-render-diagnostics"]
@@ -41,11 +41,9 @@ def build(profile: str, package_id: str) -> tuple[Path, Path]:
             raise RuntimeError("Cargo did not provide its build output stream")
         for line in process.stdout:
             message = json.loads(line)
-            if message.get("package_id") != package_id:
-                continue
-            if message["reason"] == "compiler-artifact" and message.get("executable"):
+            if message.get("package_id") == package_id and message["reason"] == "compiler-artifact" and message.get("executable"):
                 binary = Path(message["executable"])
-            elif message["reason"] == "build-script-executed":
+            elif message.get("package_id") == core_package_id and message["reason"] == "build-script-executed":
                 helper = Path(message["out_dir"]) / "teams-macos"
         if process.wait() != 0:
             raise RuntimeError("Cargo build failed; the previous app bundle is preserved")
@@ -97,7 +95,8 @@ def package(profile: str, dmg: bool) -> None:
     metadata = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1", capture_output=True, text=True).stdout)
     package = next(p for p in metadata["packages"] if Path(p["manifest_path"]) == ROOT / "Cargo.toml")
     settings = package["metadata"]["bundle"]["bin"]["teams-client"]
-    binary, helper = build(profile, package["id"])
+    core = next(p for p in metadata["packages"] if Path(p["manifest_path"]) == ROOT / "crates/core/Cargo.toml")
+    binary, helper = build(profile, package["id"], core["id"])
     output = binary.parent
     app_name = settings["name"] + ".app"
     arch = platform.machine()

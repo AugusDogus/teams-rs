@@ -1,12 +1,14 @@
 """Packaging failures must preserve installed artifacts and reject host dependencies."""
 
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +26,26 @@ libraries = load_script("bundle-macos-libs")
 
 
 class PackagingTests(unittest.TestCase):
+    def test_build_takes_helper_from_core_and_executable_from_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "teams-client"
+            helper = root / "core/teams-macos"
+            helper.parent.mkdir()
+            executable.touch()
+            helper.touch()
+            messages = [
+                {"package_id": "core", "reason": "build-script-executed", "out_dir": str(helper.parent)},
+                {"package_id": "app", "reason": "build-script-executed", "out_dir": str(root / "app")},
+                {"package_id": "app", "reason": "compiler-artifact", "executable": str(executable)},
+            ]
+            process = MagicMock()
+            process.__enter__.return_value = process
+            process.stdout = io.StringIO("\n".join(json.dumps(message) for message in messages))
+            process.wait.return_value = 0
+            with patch.object(packaging.subprocess, "Popen", return_value=process):
+                self.assertEqual(packaging.build("release", "app", "core"), (executable, helper))
+
     def test_source_archive_has_unknown_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(packaging, "ROOT", Path(directory)):

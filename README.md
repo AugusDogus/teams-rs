@@ -216,7 +216,7 @@ development build. Build natively on each architecture; artifact names identify
 `arm64` or `x86_64`. Cargo target-directory overrides are respected.
 
 Packaging uses pinned `cargo-bundle` and the metadata in `Cargo.toml`. It reuses
-the Swift helper compiled by `build.rs` for WKWebView sign-in and ScreenCaptureKit,
+the Swift helper compiled by `crates/core/build.rs` for WKWebView sign-in and ScreenCaptureKit,
 bundles non-system libraries, and checks their architecture, minimum macOS
 version, and library paths. Version and source revision are recorded inside the
 app. Completed artifacts replace previous builds only after verification.
