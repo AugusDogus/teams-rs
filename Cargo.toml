@@ -11,7 +11,7 @@ license = "GPL-3.0-only"
 description = "A native Microsoft Teams client for Linux and macOS"
 
 [package.metadata.bundle.bin.teams-client]
-name = "Teams Client"
+name = "Microsoft Teams"
 identifier = "gg.augie.teams-client"
 icon = ["assets/branding/teams-macos.icns"]
 resources = ["LICENSE"]

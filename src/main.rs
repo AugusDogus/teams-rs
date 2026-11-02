@@ -81,8 +81,8 @@ fn main() -> Result<()> {
         {
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
-            cx.set_menus([gpui::Menu::new("Teams Client")
-                .items([gpui::MenuItem::action("Quit Teams Client", Quit)])]);
+            cx.set_menus([gpui::Menu::new("Microsoft Teams")
+                .items([gpui::MenuItem::action("Quit Microsoft Teams", Quit)])]);
         }
         // Who we are to the desktop: notifications carry this as their
         // desktop-entry hint, so the shell can attribute them (and their

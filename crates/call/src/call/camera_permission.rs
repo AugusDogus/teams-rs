@@ -37,7 +37,7 @@ fn wait(rx: &mpsc::Receiver<bool>, cancelled: impl Fn() -> bool, timeout: Durati
                     return Ok(Permission::Cancelled);
                 }
                 if !allowed {
-                    bail!("camera access is denied; enable Teams Client in System Settings > Privacy & Security > Camera");
+                    bail!("camera access is denied; enable Microsoft Teams in System Settings > Privacy & Security > Camera");
                 }
                 return Ok(Permission::Granted);
             }

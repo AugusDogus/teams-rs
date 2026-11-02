@@ -134,7 +134,7 @@ def package(profile: str, dmg: bool) -> None:
         artifacts = [(app, output / app_name)]
         if dmg:
             suffix = "-debug" if profile == "debug" else ""
-            name = f"Teams-Client-{package['version']}-macos-{arch}{suffix}.dmg"
+            name = f"Microsoft-Teams-{package['version']}-macos-{arch}{suffix}.dmg"
             image = stage / name
             contents = stage / "dmg"
             contents.mkdir()

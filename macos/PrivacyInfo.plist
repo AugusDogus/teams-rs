@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>NSMicrophoneUsageDescription</key><string>Teams Client uses your microphone for calls and meetings.</string>
-    <key>NSCameraUsageDescription</key><string>Teams Client uses your camera for video calls and camera preview.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Microsoft Teams uses your microphone for calls and meetings.</string>
+    <key>NSCameraUsageDescription</key><string>Microsoft Teams uses your camera for video calls and camera preview.</string>
 </dict>
 </plist>

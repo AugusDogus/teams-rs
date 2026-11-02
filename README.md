@@ -206,7 +206,7 @@ cargo install cargo-bundle --version 0.11.0 --locked
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
 scripts/bundle-macos.sh
-open "target/debug/Teams Client.app"
+open "target/debug/Microsoft Teams.app"
 ```
 
 Use `scripts/bundle-macos.sh release` to produce an optimized `.app`, a versioned
