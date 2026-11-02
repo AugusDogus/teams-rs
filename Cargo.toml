@@ -129,7 +129,7 @@ openh264 = "0.9"
 webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
 hound = "3"
-whisper-rs = { version = "0.16", features = ["vulkan"] }
+whisper-rs = "0.16"
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 glib = "0.18"

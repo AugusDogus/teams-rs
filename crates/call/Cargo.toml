@@ -47,14 +47,15 @@ webrtc-audio-processing.workspace = true
 flate2.workspace = true
 # Local recordings' audio and their Whisper transcripts.
 hound.workspace = true
-whisper-rs.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+whisper-rs = { workspace = true, features = ["vulkan"] }
 cpal = { workspace = true, features = ["pipewire"] }
 nokhwa = { workspace = true, features = ["input-v4l"] }
 ashpd.workspace = true
 pipewire.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { workspace = true, features = ["metal"] }
 tokio = { workspace = true, features = ["process"] }
 nokhwa = { workspace = true, features = ["input-avfoundation"] }
