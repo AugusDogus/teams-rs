@@ -11,7 +11,8 @@
 //! one is through [`progress`]. The model (whisper.cpp's ggml small.en,
 //! 487 MB) is fetched once into the data directory, in the background
 //! as soon as recording is turned on, so a call's end never waits on it.
-//! The GPU is used through Vulkan where there is one, Metal on macOS.
+//! The GPU is used through Vulkan where there is one (MoltenVK on an
+//! Intel Mac), Metal on Apple silicon.
 
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, VecDeque};

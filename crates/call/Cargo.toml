@@ -56,6 +56,17 @@ ashpd.workspace = true
 pipewire.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { workspace = true, features = ["metal", "log_backend"] }
 tokio = { workspace = true, features = ["process"] }
 nokhwa = { workspace = true, features = ["input-avfoundation"] }
+
+# Whisper on the GPU: Metal on Apple silicon. An Intel Mac's AMD Radeon
+# runs 64-wide SIMD groups, where ggml's Metal kernels assume 32 and
+# compute garbage, so there it runs on Vulkan (MoltenVK), whose kernels
+# take the device's subgroup size. Building it needs MoltenVK, the Vulkan
+# headers and glslc, and VULKAN_SDK naming them (scripts/bundle-macos.py
+# sets it up).
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+whisper-rs = { workspace = true, features = ["metal", "log_backend"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+whisper-rs = { workspace = true, features = ["vulkan", "log_backend"] }
