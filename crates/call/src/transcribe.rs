@@ -11,7 +11,7 @@
 //! one is through [`progress`]. The model (whisper.cpp's ggml small.en,
 //! 487 MB) is fetched once into the data directory, in the background
 //! as soon as recording is turned on, so a call's end never waits on it.
-//! The GPU is used through Vulkan where there is one.
+//! The GPU is used through Vulkan where there is one, Metal on macOS.
 
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, VecDeque};
@@ -137,6 +137,10 @@ fn set(dir: &Path, p: Progress) {
 }
 
 fn work() {
+    // whisper.cpp and ggml print to stderr, which nothing keeps when the
+    // app is opened from Finder or the launcher: their warnings and
+    // errors (a failed GPU command buffer, say) go to the log instead.
+    whisper_rs::install_logging_hooks();
     loop {
         let job = {
             let mut q = queue();

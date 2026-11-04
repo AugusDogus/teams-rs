@@ -49,13 +49,13 @@ flate2.workspace = true
 hound.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-whisper-rs = { workspace = true, features = ["vulkan"] }
+whisper-rs = { workspace = true, features = ["vulkan", "log_backend"] }
 cpal = { workspace = true, features = ["pipewire"] }
 nokhwa = { workspace = true, features = ["input-v4l"] }
 ashpd.workspace = true
 pipewire.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { workspace = true, features = ["metal"] }
+whisper-rs = { workspace = true, features = ["metal", "log_backend"] }
 tokio = { workspace = true, features = ["process"] }
 nokhwa = { workspace = true, features = ["input-avfoundation"] }

@@ -41,7 +41,7 @@ pub fn init() {
         let _ = std::fs::rename(&path, path.with_extension("log.1"));
     }
     let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info,teams_core=info,teams_call=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn"))
         .target(env_logger::Target::Pipe(Box::new(Tee { file })))
         .init();
     log::info!("teams-client starting; log at {}", path.display());
