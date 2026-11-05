@@ -659,39 +659,38 @@ impl AppRoot {
         VideoPanel::Preview(crate::call::media::CameraPreview::start(self.call_camera_source.clone(), self.prefs.camera_background.clone()))
     }
 
-    /// Open or close the camera preview over the bar (the camera menu's
+    /// Show or hide the camera preview at the top of the camera menu (its
     /// "Preview camera"). With the camera off it is a private look through
     /// it, so you can check how you look and what is behind you before
-    /// anyone else sees it.
+    /// anyone else sees it. The menu stays open either way.
     pub(super) fn toggle_video_panel(&mut self, cx: &mut Context<Self>) {
         if self.call.is_none() {
             return;
         }
-        self.call_camera_menu = false;
         self.call_video_panel = match self.call_video_panel.take() {
             Some(_) => None,
-            None => {
-                self.call_devices = None;
-                self.call_reactions_open = false;
-                Some(if self.call_camera { VideoPanel::Sending } else { self.start_panel_preview() })
-            }
+            None => Some(if self.call_camera { VideoPanel::Sending } else { self.start_panel_preview() }),
         };
         cx.notify();
     }
 
-    /// Open or close the camera chevron's menu.
+    /// Open or close the camera chevron's menu; the preview in it closes
+    /// with it.
     pub(super) fn toggle_camera_menu(&mut self, cx: &mut Context<Self>) {
         self.call_camera_menu = !self.call_camera_menu;
+        self.call_video_panel = None;
         if self.call_camera_menu {
             self.call_devices = None;
             self.call_reactions_open = false;
-            self.call_video_panel = None;
         }
         cx.notify();
     }
 
-    /// The camera chevron's menu: the background choices, and the preview.
-    fn render_camera_menu(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The camera chevron's menu: the preview when it is shown, the
+    /// background choices, and the preview's switch. Picking a background
+    /// keeps the menu open, so the change can be watched and another tried.
+    fn render_camera_menu(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let preview = self.call_video_panel.is_some().then(|| self.render_video_panel(t, cx));
         let row = |id: SharedString, lead: AnyElement, name: String, t: Theme| {
             h_flex()
                 .id(id)
@@ -718,20 +717,25 @@ impl AppRoot {
             col = col.child(row(SharedString::from(format!("call-video-bg-{}", id.unwrap_or_default())), check, name, t).on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.call_camera_menu = false;
                     this.choose_background_entry(id_for_click.clone(), window, cx);
                 },
             )));
         }
         col = col.child(div().h(px(1.)).my(px(4.)).mx(px(6.)).bg(t.border)).child(
-            row("call-video-preview".into(), icon("video", 14., t.text_secondary).into_any_element(), "Preview camera".into(), t).on_click(cx.listener(|this, _, _, cx| {
+            row(
+                "call-video-preview".into(),
+                icon(if preview.is_some() { "video-off" } else { "video" }, 14., t.text_secondary).into_any_element(),
+                if preview.is_some() { "Hide preview" } else { "Preview camera" }.into(),
+                t,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_video_panel(cx);
             })),
         );
         v_flex()
             .id("call-camera-menu")
-            .w(px(260.))
+            .w(px(if preview.is_some() { 360. } else { 260. }))
             .p(px(6.))
             .rounded(px(10.))
             .bg(t.raised)
@@ -741,6 +745,7 @@ impl AppRoot {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
+            .children(preview)
             .child(col)
             .into_any_element()
     }
@@ -848,7 +853,8 @@ impl AppRoot {
             .into_any_element()
     }
 
-    /// The camera preview: the picture and the camera switch.
+    /// The camera preview at the top of the camera menu: the picture and
+    /// the camera switch.
     fn render_video_panel(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let sending = self.call_camera;
         let frame = match &self.call_video_panel {
@@ -860,17 +866,8 @@ impl AppRoot {
         let background = self.prefs.camera_background.clone();
         v_flex()
             .id("call-video-panel")
-            .w(px(360.))
-            .p(px(6.))
             .gap(px(6.))
-            .rounded(px(10.))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.border_strong)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(|_, _, cx| cx.stop_propagation())
+            .pb(px(4.))
             .child(
                 div()
                     .w_full()
@@ -2437,10 +2434,7 @@ impl AppRoot {
                             wrap = wrap.child(popover(self.render_call_devices(devices, t, cx), "call-devices-in", 0.));
                         }
                         if cam_open {
-                            wrap = wrap.child(popover(self.render_camera_menu(t, cx), "call-camera-menu-in", 76.));
-                        }
-                        if preview_open {
-                            wrap = wrap.child(popover(self.render_video_panel(t, cx), "call-video-in", 40.));
+                            wrap = wrap.child(popover(self.render_camera_menu(t, cx), "call-camera-menu-in", if preview_open { 40. } else { 76. }));
                         }
                         wrap
                     })
