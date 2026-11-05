@@ -2064,7 +2064,16 @@ impl FrameSource {
             Self::Camera(cam) => {
                 let frame = cam.frame().context("camera frame")?;
                 let img = frame.decode_image::<nokhwa::pixel_format::RgbFormat>().context("camera decode")?;
-                Ok((img.width() as usize, img.height() as usize, img.into_raw()))
+                let (w, h) = (img.width() as usize, img.height() as usize);
+                let mut rgb = img.into_raw();
+                // AVFoundation's buffer can run past the picture (the
+                // FaceTime HD camera's 720p YUYV carries a spare row), and
+                // nokhwa decodes all of it.
+                if rgb.len() < w * h * 3 {
+                    anyhow::bail!("camera frame: {} bytes for {w}x{h} RGB", rgb.len());
+                }
+                rgb.truncate(w * h * 3);
+                Ok((w, h, rgb))
             }
             Self::Pattern { w, h, n, buf } => {
                 std::thread::sleep(Duration::from_millis(66));
@@ -2094,7 +2103,7 @@ impl FrameSource {
 /// RGB8 → BGRA8 (opaque) into `out`.
 fn rgb_to_bgra(rgb: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     out.resize(w * h * 4, 255);
-    for (i, px) in rgb.as_chunks::<3>().0.iter().enumerate() {
+    for (i, px) in rgb.as_chunks::<3>().0.iter().take(w * h).enumerate() {
         out[i * 4] = px[2];
         out[i * 4 + 1] = px[1];
         out[i * 4 + 2] = px[0];
