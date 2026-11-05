@@ -704,8 +704,9 @@ impl AppRoot {
         div().flex().flex_col().child(general).into_any_element()
     }
 
-    /// Calls: the devices a meeting or call starts on.
-    fn render_calls_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Calls: the devices a meeting or call starts on, the camera's
+    /// background with a preview of it, and recording.
+    fn render_calls_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(260.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
         let devices = card(
@@ -715,6 +716,7 @@ impl AppRoot {
                 setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
             ],
         );
+        let camera = self.render_camera_settings(theme, cx);
         let record = self.prefs.record_calls;
         let record_toggle = toggle_switch("record-calls-toggle", record, self.toggle_just_flipped("record-calls-toggle"), theme, cx, |this, _, cx| {
             this.note_toggle("record-calls-toggle");
@@ -730,7 +732,90 @@ impl AppRoot {
                 record_toggle.into_any_element(),
             )],
         );
-        div().flex().flex_col().child(devices).child(label("Recording")).child(recording).into_any_element()
+        div().flex().flex_col().child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()
+    }
+
+    /// The camera card: the background, chosen as pills, and a preview
+    /// through the camera with it applied. The preview starts only when
+    /// asked (it turns the camera's light on) and stops with the page.
+    fn render_camera_settings(&mut self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let allowed = self.settings_camera_allowed();
+        let on = self.settings_camera.is_some();
+        let picture = self.settings_camera_image();
+        let background = self.prefs.camera_background.clone();
+        let selected = Self::background_entry_id(&background);
+        let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
+        entries.extend(self.background_entries().into_iter().map(|d| (Some(d.id), d.name)));
+        let choices = entries.into_iter().fold(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(px(300.)), |row, (id, name)| {
+            let is_sel = id == selected;
+            row.child(
+                div()
+                    .id(SharedString::from(format!("settings-bg-{}", id.clone().unwrap_or_default())))
+                    .h(px(30.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(15.))
+                    .bg(if is_sel { theme.accent } else { theme.overlay })
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_sel { gpui::white() } else { theme.text })
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay_strong)))
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_background_entry(id.clone(), window, cx))),
+            )
+        });
+        let switch = div()
+            .id("settings-camera-preview")
+            .flex()
+            .h(px(30.))
+            .px(px(12.))
+            .items_center()
+            .rounded(px(15.))
+            .bg(theme.overlay)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .whitespace_nowrap()
+            .child(if on { "Stop preview" } else { "Preview camera" })
+            .when(!allowed, |d| d.opacity(0.4))
+            .when(allowed, |d| {
+                d.cursor_pointer().hover(move |d| d.bg(theme.overlay_strong)).on_click(cx.listener(|this, _, _, cx| this.toggle_settings_camera(cx)))
+            });
+        let mut rows = vec![
+            setting_row(theme, "Background", "What is behind you on camera in a meeting or call: blurred, or a picture in its place. The pre-join screen and the call's camera menu change the same choice.", choices.into_any_element()),
+            setting_row(
+                theme,
+                "Preview",
+                if allowed { "A look through the camera with the background applied, seen only here." } else { "A call has the camera now: its camera menu has a preview." },
+                switch.into_any_element(),
+            ),
+        ];
+        if on {
+            rows.push(
+                div().w_full().px(px(20.)).pb(px(16.)).child(
+                    div()
+                        .relative()
+                        .w(px(480.))
+                        .max_w_full()
+                        .h(px(270.))
+                        .rounded(px(10.))
+                        .overflow_hidden()
+                        .bg(theme.canvas)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match picture {
+                            Some(img) => gpui::StyledImage::object_fit(gpui::img(img).size_full(), gpui::ObjectFit::Cover).into_any_element(),
+                            None => div().text_size(px(12.)).text_color(theme.text_tertiary).child("Starting the camera…").into_any_element(),
+                        })
+                        .children(self.background_status_pill(&background, theme)),
+                ),
+            );
+        }
+        card(theme, rows)
     }
 
     /// Agents: the MCP server this app runs for them, and who has been

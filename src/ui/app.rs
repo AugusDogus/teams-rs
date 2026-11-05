@@ -1470,6 +1470,8 @@ pub struct AppRoot {
     pub(super) speaker_choices: Vec<AudioDevice>,
     /// Whether the pickers list the devices of this opening of settings.
     pub(super) settings_devices_fresh: bool,
+    /// Settings' camera preview, while it is on (Calls page, no call).
+    pub(super) settings_camera: Option<crate::call::media::CameraPreview>,
     /// The Add theme dialog: open, its Open VSX search, what it is doing.
     pub(super) add_theme_open: bool,
     pub(super) theme_search_input: Entity<InputState>,
@@ -1915,11 +1917,17 @@ impl PreJoin {
 
     /// The camera the call will send from.
     fn camera_source(&self) -> crate::call::media::CameraSource {
-        if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
-            return crate::call::media::CameraSource::TestPattern;
-        }
-        crate::call::media::CameraSource::Device(self.camera_device.unwrap_or(0))
+        camera_source_for(self.camera_device)
     }
+}
+
+/// The camera a preview or call opens: `device`, else the first one.
+/// `TEAMS_DEBUG_CAMERA=test` puts the moving test pattern in its place.
+fn camera_source_for(device: Option<u32>) -> crate::call::media::CameraSource {
+    if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
+        return crate::call::media::CameraSource::TestPattern;
+    }
+    crate::call::media::CameraSource::Device(device.unwrap_or(0))
 }
 
 /// A short human title for a meeting link.
@@ -2511,7 +2519,7 @@ impl AppRoot {
             call_reaction_sent: None,
             call_reaction_anims: HashMap::new(),
             prefs,
-            settings_page: None,
+            settings_page: (std::env::var("TEAMS_VIEW").as_deref() == Ok("settings-calls")).then_some(SettingsPage::Calls),
             settings_search,
             add_theme_open: false,
             theme_search_input,
@@ -2525,6 +2533,7 @@ impl AppRoot {
             mic_choices: Vec::new(),
             speaker_choices: Vec::new(),
             settings_devices_fresh: false,
+            settings_camera: None,
             theme_search: crate::ui::settings::ThemeSearch::Idle,
             theme_installing: None,
             theme_importing: false,

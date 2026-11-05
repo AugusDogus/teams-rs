@@ -7,6 +7,8 @@ const FLOAT_FACE: f32 = 56.;
 /// The private preview's frames are cached under this key (apart from the
 /// call's own local preview, whose frames come from the send side).
 const PANEL_PREVIEW: usize = usize::MAX - 1;
+/// Settings' camera preview's frames are cached under this key.
+const SETTINGS_PREVIEW: usize = usize::MAX - 2;
 
 /// What the camera panel shows.
 pub(super) enum VideoPanel {
@@ -77,6 +79,7 @@ impl AppRoot {
         if self.call.is_some() {
             return; // already in a call
         }
+        self.settings_camera = None; // the pre-join screen may open the camera
         let name = name.filter(|n| !n.trim().is_empty()).or_else(|| self.call_name(url, &target));
         let mut pre = PreJoin::new(url, target, cx);
         if let Some(name) = name {
@@ -115,8 +118,9 @@ impl AppRoot {
         [event, chat, person].into_iter().flatten().find(|n| !n.trim().is_empty())
     }
 
-    /// Repaint ~20×/s while the pre-join or call surface is up, so the level
-    /// meter and call timer move. Stops itself when neither is showing.
+    /// Repaint ~20×/s while the pre-join or call surface (or Settings' camera
+    /// preview) is up, so the level meter, call timer and pictures move.
+    /// Stops itself when none is showing.
     pub(super) fn start_call_tick(&mut self, cx: &mut Context<Self>) {
         if self.call_tick_running {
             return;
@@ -125,7 +129,12 @@ impl AppRoot {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(50)).await;
             let keep = this.update(cx, |this, cx| {
-                let alive = this.prejoin.is_some() || this.call.is_some() || this.incoming.is_some();
+                // Settings' preview goes when its page does, or when a call
+                // or the pre-join screen wants the camera.
+                if this.settings_camera.is_some() && (this.settings_page != Some(SettingsPage::Calls) || !this.settings_camera_allowed()) {
+                    this.settings_camera = None;
+                }
+                let alive = this.prejoin.is_some() || this.call.is_some() || this.incoming.is_some() || this.settings_camera.is_some();
                 if alive {
                     this.tick_ring();
                     cx.notify();
@@ -638,6 +647,7 @@ impl AppRoot {
             return;
         }
         self.call_camera = !self.call_camera;
+        self.settings_camera = None; // the call takes the camera from Settings' preview
         // The panel, when open, follows the camera: the private preview
         // gives the device up before the call opens it (its drop waits for
         // the capture thread), and takes it back when the camera goes off.
@@ -1048,9 +1058,31 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// Whether Settings may open the camera: no call or pre-join screen
+    /// has it.
+    pub(in crate::ui) fn settings_camera_allowed(&self) -> bool {
+        self.call.is_none() && self.prejoin.is_none()
+    }
+
+    /// Start or stop Settings' camera preview, under the chosen background.
+    pub(in crate::ui) fn toggle_settings_camera(&mut self, cx: &mut Context<Self>) {
+        if self.settings_camera.take().is_none() && self.settings_camera_allowed() {
+            self.forget_video_image(SETTINGS_PREVIEW);
+            self.settings_camera = Some(crate::call::media::CameraPreview::start(super::camera_source_for(None), self.prefs.camera_background.clone()));
+            self.start_call_tick(cx);
+        }
+        cx.notify();
+    }
+
+    /// Settings' preview's latest picture, while it is on and has one.
+    pub(in crate::ui) fn settings_camera_image(&mut self) -> Option<Arc<gpui::RenderImage>> {
+        let frame = self.settings_camera.as_ref()?.frame()?;
+        Some(self.video_image(SETTINGS_PREVIEW, &frame))
+    }
+
     /// The background picker's entries, as device entries: blur, the
     /// picture in use, and a way to choose another.
-    pub(super) fn background_entries(&self) -> Vec<AudioDevice> {
+    pub(in crate::ui) fn background_entries(&self) -> Vec<AudioDevice> {
         use crate::call::background::Background;
         let mut entries = vec![AudioDevice { id: "blur".into(), name: "Blur".into() }];
         if let Background::Image(path) = &self.prefs.camera_background {
@@ -1061,7 +1093,7 @@ impl AppRoot {
     }
 
     /// The entry id a background is shown selected by (`None` for off).
-    pub(super) fn background_entry_id(background: &crate::call::background::Background) -> Option<String> {
+    pub(in crate::ui) fn background_entry_id(background: &crate::call::background::Background) -> Option<String> {
         use crate::call::background::Background;
         match background {
             Background::Off => None,
@@ -1071,7 +1103,7 @@ impl AppRoot {
     }
 
     /// A background entry picked (on the pre-join screen or in a call).
-    pub(super) fn choose_background_entry(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn choose_background_entry(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::call::background::Background;
         match id.as_deref() {
             None => self.set_camera_background(Background::Off, cx),
@@ -1086,7 +1118,7 @@ impl AppRoot {
     }
 
     /// Keep the background choice, and put it on the camera wherever it is
-    /// running: the pre-join preview, or the call.
+    /// running: the pre-join preview, Settings', or the call.
     pub(super) fn set_camera_background(&mut self, background: crate::call::background::Background, cx: &mut Context<Self>) {
         if background != crate::call::background::Background::Off {
             // The weights (and an NVIDIA runtime) come first, under their terms.
@@ -1106,6 +1138,9 @@ impl AppRoot {
             }
         }
         if let Some(VideoPanel::Preview(preview)) = &self.call_video_panel {
+            preview.set_background(background.clone());
+        }
+        if let Some(preview) = &self.settings_camera {
             preview.set_background(background.clone());
         }
         if let Some(call) = &self.call {
@@ -1132,7 +1167,7 @@ impl AppRoot {
 
     /// A word over the camera tile while the background's model loads (the
     /// room alone goes out until then), or when it has failed.
-    pub(super) fn background_status_pill(&self, background: &crate::call::background::Background, t: Theme) -> Option<AnyElement> {
+    pub(in crate::ui) fn background_status_pill(&self, background: &crate::call::background::Background, t: Theme) -> Option<AnyElement> {
         use crate::call::background::{matting_status, Background, MattingStatus};
         if *background == Background::Off {
             return None;
