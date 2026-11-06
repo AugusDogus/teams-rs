@@ -14,8 +14,8 @@
 #                                the element's style scope, so lines wrapped
 #                                for 16 px text while being drawn at 14 px,
 #                                short and ragged, with an outsized gap at
-#                                each picture. The element's own style is
-#                                captured beforehand. Its lines are filled
+#                                each picture (see inline-flow-captured-style
+#                                for the fix). Its lines are filled
 #                                from words, spaces and pictures measured as
 #                                shaped (the text system's wrapper estimates
 #                                every character with the paragraph's font,
@@ -100,6 +100,14 @@
 #                                TextViewStyle::blockquote: a style
 #                                refinement over a blockquote's default
 #                                (muted text, the theme's secondary bar).
+#   gpui-component-inline-flow-captured-style.patch
+#                                The inline flow measures with its own text
+#                                style, captured before layout: the measure
+#                                closure runs outside the element's style
+#                                scope, where the window default (16 px)
+#                                stands in, so a paragraph with an emoji
+#                                broke its lines short and set the picture
+#                                past the drawn text by the difference.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -122,7 +130,7 @@ PATCHES="blockquote-style copy-paragraph-lines effect-layers-compat
 inline-flow-text-style link-under-pointer mention-links notification-image
 popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
-word-drag-selection html-line-break flow-single-run"
+word-drag-selection html-line-break flow-single-run inline-flow-captured-style"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone
