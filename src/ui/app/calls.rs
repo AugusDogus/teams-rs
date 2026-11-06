@@ -2119,7 +2119,10 @@ impl AppRoot {
             self.share_view.reset();
         }
         let has_stage = stage_slot.is_some();
-        let layout = TileLayout::new(count, has_stage, None);
+        // The tiles fit the stage beside an open side panel (its padding is 24 a side).
+        let panel_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { self.prefs.call_panel_w } else { 0. };
+        let stage_w = (window.viewport_size().width - px(48. + panel_w)).max(px(160.));
+        let layout = TileLayout::new(count, has_stage, Some(f32::from(stage_w)));
         let tile_w = layout.w;
         let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
             self.call_tile(Tile { name, id, user_id, is_me, muted: show_mute, ring, video }, &layout, &t, cx)
@@ -2162,7 +2165,13 @@ impl AppRoot {
             let el = tile(p.name.clone(), p.id.clone(), user_id, is_me, if is_me { muted } else { p.muted }, ring, vid, cx);
             tiles.push(el);
         }
-        let grid = tile_grid(tiles, cols);
+        // Under a share the tiles are one row; one too long for the window
+        // even at their smallest scrolls sideways rather than running off it.
+        let grid = if has_stage {
+            div().id("call-strip").max_w_full().flex_none().overflow_x_scroll().child(tile_grid(tiles, cols))
+        } else {
+            div().id("call-grid").child(tile_grid(tiles, cols))
+        };
 
         div()
             .id("call-surface")
@@ -2280,8 +2289,6 @@ impl AppRoot {
                         // scaled to width and got clipped instead of letterboxed.
                         let strip_h = tile_w * 0.62 + 4.;
                         let stage_h = (window.viewport_size().height - px(44. + 72. + 48. + 16. + strip_h)).max(px(120.));
-                        let chat_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { self.prefs.call_panel_w } else { 0. };
-                        let stage_w = (window.viewport_size().width - px(48. + chat_w)).max(px(160.));
                         // Letterbox by hand (gpui's Contain scaled to width here).
                         let (fw, fh) = frames
                             .iter()
@@ -2579,6 +2586,24 @@ mod live_call_tests {
     fn back_to_back_calls_report_the_running_one() {
         let events = [("1", ev("x", false)), ("2", ev("x", true)), ("3", ev("y", false))];
         assert_eq!(live_call(events.iter().map(|(id, e)| (*id, e))).map(|l| l.call_id).as_deref(), Some("y"));
+    }
+
+    /// The row of tiles under a share, and the grid without one, as wide as they are drawn.
+    fn row_w(layout: &TileLayout, count: usize) -> f32 {
+        let n = count.min(layout.cols) as f32;
+        layout.w * n + 12. * (n - 1.)
+    }
+
+    #[test]
+    fn a_narrow_meeting_window_shrinks_its_tiles_to_fit() {
+        // Half a 1680 pt screen without the chat: about 790 pt of stage.
+        let strip = TileLayout::new(6, true, Some(790.));
+        assert!(row_w(&strip, 6) <= 790., "strip {} wider than the stage", row_w(&strip, 6));
+        // With the chat open, about 456 pt: the grid still fits, and the
+        // strip stops at its smallest tile (the rest of it scrolls).
+        let grid = TileLayout::new(6, false, Some(456.));
+        assert!(row_w(&grid, 6) <= 456., "grid {} wider than the stage", row_w(&grid, 6));
+        assert_eq!(TileLayout::new(6, true, Some(456.)).w, 72.);
     }
 }
 
