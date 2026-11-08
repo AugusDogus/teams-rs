@@ -149,6 +149,14 @@ pub const CALL_BAR_H: f32 = 72.;
 pub const STAGE_PAD: f32 = 24.;
 pub const STAGE_GAP: f32 = 16.;
 
+/// The stage's width inside its padding on a call surface `viewport_w`
+/// wide, with a side panel `panel_w` wide beside it (0 with none): what
+/// the tiles fit ([`TileLayout::new`]'s `fit_w`) and the shared screen's
+/// box takes, never under 160.
+pub fn stage_w(viewport_w: f32, panel_w: f32) -> f32 {
+    (viewport_w - (2. * STAGE_PAD + panel_w)).max(160.)
+}
+
 /// The shared screen's box on a call surface `viewport` big, with a side
 /// panel `panel_w` wide beside the stage (0 with none) and the tiles'
 /// strip of `strip_tile_w`-wide tiles under it: never smaller than 160 by
@@ -156,8 +164,7 @@ pub const STAGE_GAP: f32 = 16.;
 pub fn share_stage(viewport: (f32, f32), panel_w: f32, strip_tile_w: f32) -> (f32, f32) {
     let strip_h = strip_tile_w * 0.62 + 4.;
     let h = (viewport.1 - (CALL_HEADER_H + CALL_BAR_H + 2. * STAGE_PAD + STAGE_GAP + strip_h)).max(120.);
-    let w = (viewport.0 - (2. * STAGE_PAD + panel_w)).max(160.);
-    (w, h)
+    (stage_w(viewport.0, panel_w), h)
 }
 
 /// The scale that fits a `frame`-sized picture whole into `stage`
@@ -304,6 +311,45 @@ mod tests {
         let grid = TileLayout::new(6, false, Some(456.));
         assert!(row_w(&grid, 6) <= 456., "grid {} wider than the stage", row_w(&grid, 6));
         assert_eq!(TileLayout::new(6, true, Some(456.)).w, 72.);
+    }
+
+    #[test]
+    fn the_tiles_fit_every_stage_their_smallest_allows() {
+        for viewport_w in [520., 640., 800., 1100., 1400., 1920.] {
+            for panel_w in [0., 380.] {
+                let w = stage_w(viewport_w, panel_w);
+                assert!(w >= 160. && w <= viewport_w, "stage {w} of {viewport_w}");
+                for count in 1..=9 {
+                    for small in [false, true] {
+                        let fitted = TileLayout::new(count, small, Some(w));
+                        let full = TileLayout::new(count, small, None);
+                        // Never wider than the default, never under 72.
+                        assert!(fitted.w <= full.w && fitted.w >= 72., "{count} on {w}: {}", fitted.w);
+                        assert_eq!(fitted.cols, full.cols);
+                        // Where the smallest tiles fit, the row does; the
+                        // default is kept wherever it fits.
+                        let smallest = 72. * fitted.cols.min(count) as f32 + TILE_GAP * (fitted.cols.min(count) as f32 - 1.);
+                        let drawn = row_w(&fitted, count);
+                        if smallest <= w {
+                            assert!(drawn <= w + 1e-3, "{count} {}: row {drawn} wider than the stage {w}", if small { "in a strip" } else { "in the grid" });
+                        } else {
+                            assert_eq!(fitted.w, 72., "{count} on {w}: at their smallest, running over (a strip scrolls)");
+                        }
+                        if row_w(&full, count) <= w {
+                            assert_eq!(fitted.w, full.w, "{count} on {w}: room for the default");
+                        }
+                    }
+                }
+            }
+        }
+        // The grid's three across fit 456 at their smallest; nine in a
+        // strip don't, and run over.
+        assert!(row_w(&TileLayout::new(9, false, Some(456.)), 9) <= 456.);
+        assert!(row_w(&TileLayout::new(9, true, Some(456.)), 9) > 456.);
+        // The stage is the surface less its padding and the side panel.
+        assert_eq!(stage_w(1100., 0.), 1052.);
+        assert_eq!(stage_w(1100., 380.), 672.);
+        assert_eq!(stage_w(300., 380.), 160.);
     }
 
     #[test]

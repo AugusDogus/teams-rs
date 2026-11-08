@@ -188,6 +188,14 @@ pub fn call_share(s: &mut Teams) {
     *s = t;
 }
 
+/// Nine under a shared screen: in a narrow window (`--size 800x760`) a
+/// strip too long for the stage, which scrolls.
+pub fn call_share_9(s: &mut Teams) {
+    let (mut t, call) = call_of(9);
+    share_from(&mut t, &call);
+    *s = t;
+}
+
 pub fn call_people(s: &mut Teams) {
     let (mut t, _) = call_of(5);
     t.toggle_call_side(CallSide::People);

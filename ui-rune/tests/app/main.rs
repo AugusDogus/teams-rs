@@ -4,6 +4,7 @@
 //! one per file. A new file is one `mod` line below; its fixtures stay in
 //! `tests/fixtures`.
 
+mod call_fit;
 mod chrome;
 mod focus_composer;
 mod labels_call;

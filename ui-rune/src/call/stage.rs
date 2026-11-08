@@ -8,10 +8,12 @@
 //! screen takes the stage, letterboxed (`teams_model::call::share_stage`
 //! and `letterbox`), the wheel or a pinch zooming about the pointer, a
 //! drag panning and a double click toggling the fit and twice it, and the
-//! tiles go to a strip of small ones under it.
+//! tiles go to a strip of small ones under it. The tiles narrow to fit
+//! the stage beside the side panel, and a strip that still can't fit
+//! scrolls sideways.
 
 use rune::{Color, Cursor, Drag, El, Live, Phase, SurfaceFit, Tx, col, el, icon, row, text};
-use teams_model::call::{TILE_GAP, TileLayout, letterbox, share_stage};
+use teams_model::call::{TILE_GAP, TileLayout, letterbox, share_stage, stage_w};
 
 use crate::call::video::{Board, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE, SlotVideo};
 use crate::call::{ActiveCall, ME};
@@ -78,12 +80,16 @@ pub fn stage_slot(board: &Board) -> Option<usize> {
 }
 
 /// The stage: the shared screen when there is one, the tiles, the share's
-/// starting line; `size` is the window's, `panel_w` the side panel's.
+/// starting line; `size` is the window's, `panel_w` the side panel's. The
+/// tiles fit the stage's width beside the panel (the GPUI app's 49583c1):
+/// the grid's always do, down to their smallest; under a share their one
+/// row, too long for the stage even at its smallest, scrolls sideways
+/// rather than running off it.
 pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look) -> El {
     let board = &s.m.read().call.ui.video;
     let tiles = tiles(s, call, board);
     let stage = stage_slot(board);
-    let layout = TileLayout::new(tiles.len(), stage.is_some(), None);
+    let layout = TileLayout::new(tiles.len(), stage.is_some(), Some(stage_w(size[0], panel_w)));
     let mut col_ = col().key("call-stage").grow(1.0).min_w(0.0).h_full().clip_rounded(0.0).items_center().justify_center().gap(16.0).padding(24.0);
     if let Some(slot) = stage {
         col_ = col_.child(share(s, call, slot, layout.w, size, panel_w, t));
@@ -93,7 +99,9 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
     let rows = layout.rows(tiles.len());
     let mut tiles = tiles.into_iter();
     let grid = col().key("call-grid").gap(TILE_GAP).items_center().children(rows.into_iter().map(|n| row().gap(TILE_GAP).children(tiles.by_ref().take(n).map(|tile| tile_el(s, tile, &layout, t)))));
-    col_.child(grid)
+    // The strip as wide as the stage, its row centred in it while it fits.
+    let tiles = if stage.is_some() { col().key("call-strip").w_full().scroll_x().child(grid) } else { grid };
+    col_.child(tiles)
 }
 
 /// One tile, as the GPUI app's `call_tile`.
