@@ -326,6 +326,8 @@ pub struct Feed {
     pub source: Arc<dyn FrameFeed>,
     pub board: Arc<Mutex<Board>>,
     run: Running,
+    /// The board's rev when [`Feed::step`] last looked.
+    looked: u64,
 }
 
 enum Running {
@@ -351,7 +353,7 @@ impl Feed {
             }
             None => Running::ByHand(pump),
         };
-        Feed { source, board, run }
+        Feed { source, board, run, looked: 0 }
     }
 
     /// Go on on a thread of its own with `wake` (the window's, given once
@@ -371,12 +373,16 @@ impl Feed {
         }
     }
 
-    /// Headless: push what is new now. Whether the board changed.
+    /// Push what is new now, headless (in a window the pump's thread
+    /// does). Whether the board changed since the last step, by this push
+    /// or on that thread, whose wake runs the window's poll but not its
+    /// view: a view drawing the board from the feed runs again for it.
     pub fn step(&mut self) -> bool {
-        match &mut self.run {
-            Running::ByHand(pump) => pump.step(self.source.frames()),
-            Running::Thread { .. } => false,
+        if let Running::ByHand(pump) = &mut self.run {
+            pump.step(self.source.frames());
         }
+        let rev = self.board.lock().map(|b| b.rev).unwrap_or(self.looked);
+        std::mem::replace(&mut self.looked, rev) != rev
     }
 
     /// The board as it is now.

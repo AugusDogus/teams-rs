@@ -597,7 +597,7 @@ impl Teams {
         let mut faces: Vec<String> = Vec::new();
         let mut faces_changed = false;
         if let Some(pre) = self.m.write_here().call.prejoin.as_mut() {
-            pre.tick();
+            changed |= pre.tick();
         }
         let background = self.m.read().call.dialer.as_ref().map(|d| d.background_status()).unwrap_or_default();
         if background != self.m.read().call.background_status {
@@ -641,8 +641,8 @@ impl Teams {
                 feed.step();
             }
         }
-        // The camera menu's private look, headless (on its own thread in a
-        // window).
+        // The camera menu's private look: pumped here headless, on its own
+        // thread in a window; the menu draws its first picture either way.
         if let Some(controls::CallPopover::Camera(Some(controls::VideoPanel::Private(Some((_, feed)))))) = m.call.ui.popover.as_mut() {
             changed |= feed.step();
         }

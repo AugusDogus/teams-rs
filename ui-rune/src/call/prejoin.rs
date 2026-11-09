@@ -102,8 +102,10 @@ impl PreJoin {
     }
 
     /// The meter and the ring for what the microphone hears now: cells lit
-    /// by the level, in the accent while it hears speech.
-    pub fn tick(&mut self) {
+    /// by the level, in the accent while it hears speech. Whether the
+    /// view runs again: the camera's first picture came, or its size
+    /// changed.
+    pub fn tick(&mut self) -> bool {
         let t = Look::current();
         let (level, speaking) = self.mic_preview.as_ref().map(|p| (p.level(), p.speaking())).unwrap_or((0.0, false));
         let lit = ((level * METER_CELLS as f32).round() as usize).min(METER_CELLS);
@@ -112,9 +114,7 @@ impl PreJoin {
             cell.set(if !on { t.overlay_strong } else if speaking { t.accent } else { t.tertiary });
         }
         self.ring.set(if speaking && self.mic_on { 1.0 } else { 0.0 });
-        if let Some(feed) = self.video.as_mut() {
-            feed.step();
-        }
+        self.video.as_mut().is_some_and(|feed| feed.step())
     }
 
     /// The camera's default entry: the first camera's name, or that there

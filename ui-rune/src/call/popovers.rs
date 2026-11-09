@@ -125,8 +125,8 @@ fn video_panel(s: &Teams, call: &ActiveCall, panel: &VideoPanel, t: &Look) -> El
     };
     let mut picture = col().key("call-video-picture").w_full().h(195.0).radius(k.radius.md).fill(k.c.bg_deep).clip_rounded(k.radius.md).center();
     picture = match surface {
-        Some(surface) => picture.child(rune::el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, SurfaceFit::Fill)),
-        None => picture.child(text("Starting the camera…").font(look::SMALL).color(t.tertiary)),
+        Some(surface) => picture.child(rune::el().key("call-video-surface").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, SurfaceFit::Fill)),
+        None => picture.child(text("Starting the camera…").key("call-video-starting").font(look::SMALL).color(t.tertiary)),
     };
     picture = picture.children(crate::call::prejoin::background_pill(s, &s.camera_background(), false, t));
     if !sending {

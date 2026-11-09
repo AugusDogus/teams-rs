@@ -6,6 +6,7 @@
 //! that opens no camera (`call::link::FakeDialer`).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rune::Runtime;
 use teams_model::call::Background;
@@ -37,6 +38,27 @@ fn label(rt: &Runtime<Teams>, key: &str) -> String {
 /// Whether something besides the dialer's list and this test holds `p`.
 fn held(p: &Arc<FakePreview>) -> bool {
     Arc::strong_count(p) > 2
+}
+
+/// The window's wake given, as the app's `AppSpec::setup` gives it: a
+/// camera's picture started after it is pumped on a thread of its own.
+fn in_a_window(rt: &mut Runtime<Teams>) {
+    let wake: rune::Waker = Arc::new(|| {});
+    rt.update(|s, _| s.window_setup(wake));
+}
+
+/// Frames, ten milliseconds apart, until the element keyed `key` is built
+/// (the pump's thread took the picture and the view ran for it), for up
+/// to two seconds: whether it was.
+fn built_within(rt: &mut Runtime<Teams>, key: &str) -> bool {
+    for _ in 0..200 {
+        rt.frame(1.0 / 60.0);
+        if rt.find(key).is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
 }
 
 #[test]
@@ -230,3 +252,47 @@ fn an_observer_never_opens_the_camera_from_settings() {
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).filter_map(|e| e.text).collect();
     assert!(words.iter().any(|w| w.starts_with("This copy joins no calls beside teams-client")), "{words:?}");
 }
+
+#[test]
+fn in_a_window_the_camera_menus_private_look_is_drawn_once_its_thread_has_a_picture() {
+    // In a window the pictures are pumped on threads of their own, whose
+    // wake runs the poll and not the view: the first picture is drawn
+    // anyway, in a quiet call with nothing else changing.
+    let (s, dialer, _call) = calls::joined(2);
+    let mut rt = shown(s);
+    in_a_window(&mut rt);
+    tap(&mut rt, "call-video-more");
+    settle(&mut rt);
+    tap(&mut rt, "call-video-preview");
+    settle(&mut rt);
+    assert!(rt.find("call-video-starting").is_some(), "a word until the camera's first picture");
+    calls::feed_last_camera_preview(&dialer);
+    assert!(built_within(&mut rt, "call-video-surface"), "the camera menu's private look drawn");
+    assert!(rt.find("call-video-starting").is_none());
+}
+
+#[test]
+fn in_a_window_the_prejoin_picture_is_drawn_once_its_thread_has_one() {
+    let (s, dialer) = calls::prejoin();
+    let mut rt = shown(s);
+    in_a_window(&mut rt);
+    tap(&mut rt, "prejoin-camera");
+    settle(&mut rt);
+    assert!(rt.find("prejoin-camera-picture").is_none(), "no picture yet");
+    calls::feed_last_camera_preview(&dialer);
+    assert!(built_within(&mut rt, "prejoin-camera-picture"), "the pre-join's picture drawn");
+}
+
+#[test]
+fn in_a_window_settings_preview_is_drawn_once_its_thread_has_a_picture() {
+    let (mut s, dialer) = calls::calling(2);
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    in_a_window(&mut rt);
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    assert!(rt.find("settings-camera-starting").is_some());
+    calls::feed_last_camera_preview(&dialer);
+    assert!(built_within(&mut rt, "settings-camera-video"), "Settings' preview drawn");
+}
+

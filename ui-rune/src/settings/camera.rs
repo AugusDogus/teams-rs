@@ -20,12 +20,10 @@ use crate::look::{self, Look};
 use crate::notice::Held;
 use crate::state::Teams;
 
-/// The preview while it runs: the camera's look, its picture's pump, and
-/// the pump's board as last drawn.
+/// The preview while it runs: the camera's look and its picture's pump.
 pub struct SettingsCamera {
     preview: Arc<dyn Preview>,
     feed: video::Feed,
-    drawn: u64,
 }
 
 impl SettingsCamera {
@@ -72,7 +70,7 @@ impl Teams {
         let Some(preview) = self.m.read().call.dialer.as_ref().and_then(|d| d.camera_preview(None, background)) else { return };
         let source: Arc<dyn video::FrameFeed> = preview.clone();
         let feed = video::Feed::start(source, self.ui.wake.clone());
-        self.ui.settings.camera = Some(SettingsCamera { preview, feed, drawn: 0 });
+        self.ui.settings.camera = Some(SettingsCamera { preview, feed });
     }
 
     /// The preview stops, giving the camera up (its capture thread's stop
@@ -108,10 +106,7 @@ impl Teams {
             changed = true;
         }
         if let Some(camera) = self.ui.settings.camera.as_mut() {
-            camera.feed.step();
-            let rev = camera.feed.board.lock().map(|b| b.rev).unwrap_or(camera.drawn);
-            changed |= rev != camera.drawn;
-            camera.drawn = rev;
+            changed |= camera.feed.step();
         }
         changed
     }
