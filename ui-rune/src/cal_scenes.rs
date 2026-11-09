@@ -301,6 +301,14 @@ pub fn new_event_showas(s: &mut Teams) {
     s.open_event_picker(EventPicker::ShowAs, "ev-showas");
 }
 
+/// New event's calendars, opened at a press on its calendar's button (the
+/// list ours, as the Calendars menu: its names are names).
+pub fn new_event_calendars(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    s.open_new_event();
+    s.open_event_picker_at(EventPicker::Calendar, "ev-calendar", Some((190.0, 160.0)));
+}
+
 pub fn new_event_suggest(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.open_new_event();
