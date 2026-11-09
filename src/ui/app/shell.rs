@@ -289,8 +289,29 @@ impl AppRoot {
             let availability = self.presence_by_id.get(uid).cloned();
             let mri = format!("8:orgid:{uid}");
             let hover_bg = t.overlay;
+            // Presence beside the name; the actions at the bar's right
+            // edge, labelled, as T3 Code places a header's actions.
+            let action = |id: &'static str, glyph: &'static str, label: &'static str| {
+                div()
+                    .id(id)
+                    .h(px(28.))
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(t.text_secondary)
+                    .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                    .active(|d| d.opacity(0.65))
+                    .child(icon(glyph, 15., t.text_secondary))
+                    .child(label)
+            };
             return Some(
                 h_flex()
+                    .flex_1()
                     .ml(px(10.))
                     .gap(px(6.))
                     .items_center()
@@ -302,21 +323,11 @@ impl AppRoot {
                             .text_color(t.text_tertiary)
                             .child(availability_label(availability.as_deref())),
                     )
+                    .child(div().flex_1().min_w(px(12.)))
                     // Call them: a direct audio call, through the pre-join
                     // screen like a meeting.
                     .child(
-                        div()
-                            .id("dm-call-btn")
-                            .ml(px(6.))
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .active(|d| d.opacity(0.65))
-                            .child(icon("phone", 15., t.text_secondary))
+                        action("dm-call-btn", "phone", "Call")
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -326,18 +337,7 @@ impl AppRoot {
                     // Add people: a group of the two of us and whoever is
                     // picked, as the official client's 1:1 header offers.
                     .child(
-                        div()
-                            .id("dm-add-people-btn")
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .active(|d| d.opacity(0.65))
-                            .child(icon("users", 15., t.text_secondary))
-                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Add people").build(window, cx))
+                        action("dm-add-people-btn", "users", "Add people")
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener({
                                 let conv = chat.id.clone();
@@ -446,15 +446,16 @@ impl AppRoot {
         };
         Some(
             h_flex()
+                .flex_1()
                 .gap(px(10.))
                 .items_center()
+                .child(div().flex_1().min_w(px(12.)))
                 .children(join)
                 .child(
             h_flex()
                 .id("members-count")
-                .ml(px(10.))
-                .px(px(8.))
-                .h(px(24.))
+                .px(px(9.))
+                .h(px(28.))
                 .gap(px(5.))
                 .items_center()
                 .rounded(px(6.))
@@ -463,8 +464,9 @@ impl AppRoot {
                 .active(|d| d.opacity(0.65))
                 .relative()
                 .child(zone_recorder(&chat!(self).members_btn_zone))
+                .rounded(px(7.))
                 .child(icon("users", 15., t.text_secondary))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(format!("{count}")))
+                .child(div().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(format!("{count} people")))
                 // The click is the button's: not a titlebar press (which
                 // would arm a window move) nor half of a titlebar double
                 // click (which would zoom the window).
@@ -870,7 +872,7 @@ impl AppRoot {
                         .ml(px(16.))
                         .gap(px(4.))
                         .child(tab("activity-tab-feed", count(self.activity_unread(), "Activity"), activity::ActivityTab::Feed))
-                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread))
+                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread chats"), activity::ActivityTab::Unread))
                         .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )
             })

@@ -670,7 +670,7 @@ impl AppRoot {
         let glyph: AnyElement = match &a.kind {
             ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 11., gpui::white()).into_any_element(),
             ActivityKind::Reply => crate::ui::icons::icon("reply", 11., gpui::white()).into_any_element(),
-            ActivityKind::Reaction { key } => self.reaction_face(&reaction_key(key), 13.),
+            ActivityKind::Reaction { .. } => crate::ui::icons::icon("smile-plus", 11., t.text).into_any_element(),
             ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 11., gpui::white()).into_any_element(),
             ActivityKind::Other(_) => return None,
         };
@@ -702,8 +702,12 @@ impl AppRoot {
         let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
-        // A reaction's face is on the avatar's badge.
         let (verb, place) = self.activity_line(a);
+        // The reaction itself, in the sentence where it means something.
+        let face = match &a.kind {
+            ActivityKind::Reaction { key } => Some(self.reaction_face(&reaction_key(key), 16.)),
+            _ => None,
+        };
         // What's addressed to you reads a step above what isn't.
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
@@ -736,61 +740,30 @@ impl AppRoot {
                     v_flex()
                         .flex_1()
                         .min_w_0()
+                        .max_w(px(680.))
                         .gap(px(2.))
+                        // Who, what, and where, as one sentence: unread in full
+                        // weight, read a step back; where it happened takes the
+                        // width left (a one-to-one chat needs no naming).
                         .child(
                             h_flex()
-                                .gap(px(6.))
+                                .gap(px(5.))
                                 .items_center()
                                 .min_w_0()
-                                // Unread rows lead in full weight; read ones step back.
+                                .text_size(px(13.))
                                 .child(
                                     div()
                                         .flex_none()
-                                        .text_size(px(13.))
                                         .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                                         .text_color(if unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
-                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(if to_you { t.text } else { t.text_secondary }).child(verb)),
+                                .child(div().flex_none().text_color(if unread || to_you { t.text } else { t.text_secondary }).child(verb))
+                                .children(face)
+                                .children(place.map(|place| div().min_w_0().truncate().text_color(t.text_tertiary).child(format!("in {place}")))),
                         )
-                        // Where it happened, then what was said, in a measure
-                        // that stays readable on a wide window.
-                        .map(|d| {
-                            d.child(
-                                h_flex()
-                                    .min_w_0()
-                                    .max_w(px(640.))
-                                    .gap(px(6.))
-                                    .text_size(px(12.))
-                                    // Where, as a label of its own; then what was
-                                    // said, brighter while it's unread.
-                                    // Every row's context in the same slot, so the
-                                    // snippets start in one column: the conversation,
-                                    // or what it was (a chat with the actor, an app).
-                                    .map(|d| {
-                                        let place = place.unwrap_or_else(|| match &a.kind {
-                                            ActivityKind::App { app, .. } => app.clone(),
-                                            _ => "Chat".to_string(),
-                                        });
-                                        d.child(
-                                            div()
-                                                .flex_none()
-                                                .w(px(140.))
-                                                .h(px(18.))
-                                                .px(px(6.))
-                                                .rounded(px(5.))
-                                                .bg(t.overlay)
-                                                .flex()
-                                                .items_center()
-                                                .text_size(px(11.5))
-                                                .text_color(t.text_secondary)
-                                                .child(div().truncate().child(place)),
-                                        )
-                                    })
-                                    .when(!a.preview.is_empty(), |d| {
-                                        d.child(div().min_w_0().truncate().text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
-                                    }),
-                            )
+                        .when(!a.preview.is_empty(), |d| {
+                            d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
                         }),
                 )
                 // The time in a column of its own, so every row's text ends

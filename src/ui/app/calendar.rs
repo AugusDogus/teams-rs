@@ -1580,11 +1580,12 @@ impl AppRoot {
         // ---- Time body ----
         let range_has_today = (0..days).any(|i| start + Duration::days(i) == today);
         // Each hour's label sits on its line (midnight's, at the very top,
-        // goes without).
+        // goes without, as does one the time-now pill would cover).
         let mut gutter = v_flex().w(px(GUTTER_W)).flex_none().relative();
         for h in 0..24u32 {
+            let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25;
             gutter = gutter.child(
-                div().relative().h(px(HOUR_H)).w_full().when(h > 0, |d| {
+                div().relative().h(px(HOUR_H)).w_full().when(h > 0 && !under_now, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -2024,21 +2025,10 @@ enum Room {
     Cramped,
 }
 
-/// The mark before an event's title: a filled tick once it is settled
-/// (ours, or accepted), a hollow one while tentative, a ring while it
-/// waits on our answer.
-fn rsvp_mark(e: &EventVm, hue: Hsla, t: &Theme, size: f32) -> AnyElement {
-    let ring = div().flex_none().size(px(size)).rounded_full().flex().items_center().justify_center();
-    let glyph = (size * 0.7).round();
-    match e.response.as_deref() {
-        Some("Accepted") | Some("Organizer") => ring.bg(hue).child(icon("check", glyph, t.canvas)).into_any_element(),
-        Some("TentativelyAccepted") => ring.border_1().border_color(hue).child(icon("check", glyph, hue)).into_any_element(),
-        _ => ring.border_1().border_color(hue.opacity(0.8)).into_any_element(),
-    }
-}
 
-/// An event's card in its day column: its RSVP mark and title, then as
-/// height allows its place and its time, and the organizer's picture.
+/// An event's card in its day column: its title, then as height allows
+/// its time and place and the organizer's picture; how you answered shows
+/// in its outline.
 /// `ours` names the day column when the event is ours to stretch by its
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
@@ -2048,6 +2038,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
     // now line, a gridline) doesn't show through it.
+    let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     let fill = if e.cancelled { t.canvas } else { crate::theme::mix(t.canvas, hue, if active { 0.32 } else { 0.18 }) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
@@ -2087,16 +2078,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
-    // A one-line card or one side by side gives the title the room: the
-    // reply mark shows in the flyout, and beside a title and its time it
-    // had left titles a word or less.
     let title_row = h_flex()
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        // The reply mark where a card has room for it; a tight card is its
-        // title and time, the reply in the flyout.
-        .when(!cramped && !one_row, |d| d.child(rsvp_mark(e, hue, t, 13.)))
         // A one-line card leads with its start, compact, then the title.
         .when(one_row && !cramped, |d| {
             d.child(div().flex_none().text_size(px(11.)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
@@ -2124,6 +2109,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .bg(fill)
         .hover(|d| d.bg(crate::theme::mix(t.canvas, hue, if e.cancelled { 0.08 } else { 0.26 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
+        // How you've answered, on the card at any size: accepted (or yours)
+        // solid; tentative or not yet answered, a dashed outline over a
+        // fainter fill.
+        .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, hue, 0.08)).border_1().border_dashed().border_color(hue.opacity(0.7)))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))

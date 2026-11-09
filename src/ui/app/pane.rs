@@ -164,7 +164,7 @@ pub struct ChatPane {
 }
 
 /// What a chat's composer says while empty.
-const COMPOSER_PLACEHOLDER: &str = "Type a message, press Enter";
+const COMPOSER_PLACEHOLDER: &str = "Type a message";
 
 impl ChatPane {
     /// A pane with nothing open, its composer and thread input made and

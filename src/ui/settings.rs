@@ -655,7 +655,7 @@ impl AppRoot {
         let notifications = card(
             theme,
             vec![
-                setting_row(theme, "Notifications", "A desktop notification for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
+                setting_row(theme, "Desktop notifications", "One for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
                 setting_row(theme, "Notification sound", "Play Teams' notification sound with each notification.", sound_toggle.into_any_element()),
                 setting_row(theme, "Meeting reminders", "A notification when a meeting's reminder comes due, with Join and Dismiss.", reminders_toggle.into_any_element()),
                 setting_row(theme, "Keep this computer active", "Notifications stay here when the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
@@ -838,7 +838,7 @@ impl AppRoot {
         };
         let agents = self.linked_agents();
         let agent_rows: Vec<gpui::Div> = if !here {
-            vec![note_row(theme, "Agents connect to the copy of the app you run.")]
+            vec![note_row(theme, "None in this copy.")]
         } else if !serving {
             vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
         } else if agents.is_empty() {
@@ -1541,7 +1541,7 @@ fn theme_swatch(t: &Theme) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(div().w(px(40.)).h(px(12.)).rounded(px(3.)).bg(t.message).px(px(3.)).flex().items_center().child(line(28., t.text)))
+                .child(div().w(px(40.)).h(px(12.)).rounded(px(3.)).bg(t.raised).px(px(3.)).flex().items_center().child(line(28., t.text)))
                 .child(div().flex().justify_end().child(div().w(px(30.)).h(px(12.)).rounded(px(3.)).bg(t.accent)))
                 .child(line(34., t.text_secondary)),
         )

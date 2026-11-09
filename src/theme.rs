@@ -886,7 +886,9 @@ impl Theme {
             sidebar_text: rgb(0xEDEDED).into(),
             sidebar_text_muted: rgb(0x969696).into(),
             raised: rgb(0x222222).into(),
-            message: rgb(0x222222).into(),
+            // Our own bubbles, faintly in the accent, apart from everyone
+            // else's grey.
+            message: rgb(0x2C2D3C).into(),
             message_text: rgb(0xEDEDED).into(),
             action: rgb(0x7F85F5).into(),
             on_action: rgb(0xFFFFFF).into(),
@@ -1006,7 +1008,7 @@ impl Theme {
             sidebar_text: color("sidebar-foreground", foreground),
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
             raised: card,
-            message: color("message-surface", card),
+            message: color("message-surface", mix(card, primary, if dark { 0.12 } else { 0.10 })),
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),
             on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),
