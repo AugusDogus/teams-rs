@@ -123,7 +123,8 @@ pub enum Source {
 /// file that isn't a GIF or WebP is a still picture. Frames that pass
 /// `limit` at a box larger than [`FRAME_BOX`] are decoded again at
 /// [`FRAME_BOX`], so a long animation plays (softer) rather than standing
-/// still.
+/// still; they still say `frame_box` was asked for, so a window at that
+/// scale doesn't ask again.
 pub fn decode_source(source: &Source, limit: usize, frame_box: u32) -> Result<Decoded, Still> {
     let at = |frame_box| match source {
         Source::Bytes(kind, bytes) => decode(*kind, bytes, limit, frame_box),
@@ -138,7 +139,7 @@ pub fn decode_source(source: &Source, limit: usize, frame_box: u32) -> Result<De
     match at(frame_box) {
         Err(Still::TooBig { bytes, .. }) if frame_box > FRAME_BOX => {
             log::info!("an animation's frames at {frame_box} px passed {limit} bytes ({bytes} so far): decoded again at {FRAME_BOX} px");
-            at(FRAME_BOX)
+            at(FRAME_BOX).map(|fitted| Decoded { frame_box, ..fitted })
         }
         decoded => decoded,
     }
@@ -152,7 +153,8 @@ pub struct Decoded {
     /// Straight-alpha RGBA, `width * height` pixels each, with how long
     /// each shows in seconds.
     pub frames: Vec<(Vec<u8>, f64)>,
-    /// The box it was fitted to, and whether that made it smaller than its
+    /// The box it was decoded for (fitted to it, or to [`FRAME_BOX`] when
+    /// that passed the bound), and whether that made it smaller than its
     /// own size: a window drawn at a larger scale decodes it again.
     pub frame_box: u32,
     pub cut: bool,
@@ -584,6 +586,30 @@ mod tests {
         let limit = 480 * 480 * 4 * 3;
         let d = decode_source(&Source::Bytes(Kind::Gif, gif), limit, frame_box(2.0)).expect("frames at the box");
         assert_eq!((d.width, d.height, d.frames.len()), (FRAME_BOX, FRAME_BOX, 3));
+    }
+
+    #[test]
+    fn one_fitted_to_the_box_for_the_bound_isnt_decoded_again_at_the_same_scale() {
+        note_scale(2.0);
+        let mut worker = Worker::new(std::sync::Arc::new(|| {}));
+        // Room for three frames at 480 px, not at the 2x window's 960.
+        let mut anims = Anims::new(Limits { each: 480 * 480 * 4 * 3, ..Limits::DEFAULT });
+        let pic = Pic::Remote("https://media.example.com/large.gif".into());
+        let take = |anims: &mut Anims, worker: &mut Worker| {
+            worker.wait();
+            for done in worker.take_done() {
+                if let super::super::worker::Done::Animation { pic, result } = done {
+                    anims.decoded(&pic, result);
+                }
+            }
+        };
+        anims.offer(&pic, Kind::Gif, animated_gif("t", 960, 960, 3, 50).into(), &mut worker);
+        take(&mut anims, &mut worker);
+        assert_eq!(anims.pixels(&pic).map(|p| p.size()), Some((FRAME_BOX, FRAME_BOX)), "fitted to the box for the bound");
+        for _ in 0..2 {
+            anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+            assert!(!anims.decoding(&pic), "playing, not decoded again for the window it was decoded for");
+        }
     }
 
     #[test]
