@@ -1217,6 +1217,14 @@ impl AppRoot {
     /// `child` (a message's name-and-time row, or the time under our own)
     /// as the message's header row: it copies nothing itself, but a
     /// selection reaching it copies the message's heading.
+    /// Whether the message at `ix` continues the one before it (see
+    /// [`continues`]).
+    fn continues_run(&self, ix: usize) -> bool {
+        let messages = &chat!(self).messages;
+        let (Some(prev), Some(msg)) = (ix.checked_sub(1).and_then(|p| messages.get(p)), messages.get(ix)) else { return false };
+        continues(&RunPoint::of(prev), &RunPoint::of(msg), chat!(self).unread_divider_after)
+    }
+
     pub(super) fn header_stand_in(&self, msg: &MessageVm, child: AnyElement) -> AnyElement {
         match chat!(self).copy_handles.get(&format!("hdr-{}", msg.id)) {
             Some(handle) => crate::ui::copy_stand_in::copy_stand_in(handle, "", "", child)
@@ -1796,50 +1804,59 @@ impl AppRoot {
                 .into_any_element();
         }
 
-        // Incoming: avatar on the left, sender + time header, then body.
-        let avatar = self.avatar_el(
-            &self.shown_name(&msg.sender),
-            msg.sender_id.as_deref().unwrap_or(&msg.sender),
-            msg.sender_id.as_deref(),
-            32.,
-            cx,
-        );
-        let avatar = self.person_anchor(avatar, msg.sender_id.clone().unwrap_or_default(), msg.sender.clone(), &msg.id, cx);
+        // Incoming: avatar on the left, sender + time header, then body. A
+        // message that continues its sender's run goes under the run's
+        // header, as the official client groups them.
+        let continued = self.continues_run(ix);
+        let avatar = if continued {
+            div().w(px(32.)).flex_none().into_any_element()
+        } else {
+            let avatar = self.avatar_el(
+                &self.shown_name(&msg.sender),
+                msg.sender_id.as_deref().unwrap_or(&msg.sender),
+                msg.sender_id.as_deref(),
+                32.,
+                cx,
+            );
+            div().pt(px(14.)).child(self.person_anchor(avatar, msg.sender_id.clone().unwrap_or_default(), msg.sender.clone(), &msg.id, cx)).into_any_element()
+        };
         h_flex()
             .w_full()
             .gap(px(10.))
             .items_start()
-            .child(div().pt(px(14.)).child(avatar))
+            .child(avatar)
             .child(
                 v_flex()
                     .relative()
-                    .pt(px(12.))
+                    .pt(px(if continued { 3. } else { 12. }))
                     // Narrow transcripts (the thread panel): shrink and wrap
                     // rather than run off the right edge, as own messages do.
                     .min_w_0()
                     .max_w_full()
                     .items_start()
                     .gap(px(3.))
-                    .child(self.header_stand_in(
-                        msg,
-                        h_flex()
-                            .gap(px(6.))
-                            .items_baseline()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text)
-                                    .child(self.name_el(&msg.sender)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(t.text_tertiary)
-                                    .child(msg.time.clone()),
-                            )
-                            .into_any_element(),
-                    ))
+                    .when(!continued, |col| {
+                        col.child(self.header_stand_in(
+                            msg,
+                            h_flex()
+                                .gap(px(6.))
+                                .items_baseline()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.text)
+                                        .child(self.name_el(&msg.sender)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(t.text_tertiary)
+                                        .child(msg.time.clone()),
+                                )
+                                .into_any_element(),
+                        ))
+                    })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
@@ -1937,5 +1954,60 @@ impl AppRoot {
             })
             .child(label)
             .into_any_element()
+    }
+}
+
+/// What deciding a sender's run reads of a message.
+struct RunPoint<'a> {
+    from_me: bool,
+    /// A meeting's or the roster's line, not a message.
+    event: bool,
+    sender: Option<&'a str>,
+    /// The message id, its time in ms.
+    at: i64,
+    iso: &'a str,
+}
+
+impl<'a> RunPoint<'a> {
+    fn of(m: &'a MessageVm) -> Self {
+        RunPoint { from_me: m.from_me, event: m.call_event.is_some() || m.member_event.is_some(), sender: m.sender_id.as_deref(), at: m.id.parse().unwrap_or(0), iso: &m.iso }
+    }
+}
+
+/// Whether `msg` continues `prev`'s run, to go under its header: someone
+/// else's, from the same person, the same day, within five minutes, with
+/// nothing between them (a meeting's line, the new-messages line past
+/// `unread_after`).
+fn continues(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> bool {
+    if msg.from_me || prev.from_me || prev.event || msg.event || msg.sender.is_none() || prev.sender != msg.sender {
+        return false;
+    }
+    if unread_after.is_some_and(|after| prev.at <= after && msg.at > after) {
+        return false;
+    }
+    let at = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+    match (at(prev.iso), at(msg.iso)) {
+        (Some(a), Some(b)) => a.date_naive() == b.date_naive() && b >= a && b - a <= chrono::Duration::minutes(5),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+
+    fn point<'a>(sender: &'a str, iso: &'a str, at: i64) -> RunPoint<'a> {
+        RunPoint { from_me: false, event: false, sender: Some(sender), at, iso }
+    }
+
+    #[test]
+    fn a_message_goes_under_its_senders_header_only_within_five_minutes() {
+        let first = point("julian", "2026-11-06T17:18:00-06:00", 1);
+        assert!(continues(&first, &point("julian", "2026-11-06T17:21:00-06:00", 2), None));
+        assert!(!continues(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), "17 minutes on starts a new run");
+        assert!(!continues(&first, &point("dan", "2026-11-06T17:19:00-06:00", 2), None), "someone else starts a new run");
+        assert!(!continues(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), "the new-messages line starts a new run");
+        let mine = RunPoint { from_me: true, ..point("julian", "2026-11-06T17:19:00-06:00", 2) };
+        assert!(!continues(&first, &mine, None), "our own messages keep their own layout");
     }
 }
