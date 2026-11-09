@@ -596,7 +596,7 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(36.))
+                            .h(px(16.))
                             .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
                     )
                 }),

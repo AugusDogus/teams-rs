@@ -1047,6 +1047,24 @@ impl Render for SidebarView {
 
 
         let scroll_handle = self.scroll.base_handle().clone();
+        // The section the list's top row is in, once its own heading has
+        // scrolled out of sight.
+        let pinned_section: Option<String> = {
+            let top = -f32::from(scroll_handle.offset().y);
+            let mut y = 0.;
+            let mut current = None;
+            for row in &self.data.rows {
+                if y > top {
+                    break;
+                }
+                if let SideRow::Section { label, .. } = row {
+                    current = Some((label.clone(), y));
+                }
+                y += row_height(row);
+            }
+            current.filter(|(_, at)| *at < top - 1.).map(|(label, _)| label)
+        };
+        let has_pinned = pinned_section.is_some();
         v_flex()
             .w(px(w))
             .h_full()
@@ -1234,13 +1252,34 @@ impl Render for SidebarView {
                         }),
                     )
                     .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(self.scroll.base_handle()), &self.bar))
+                    // The heading of the section scrolled past stays pinned
+                    // over the list, so a scrolled list keeps its context.
+                    .children(pinned_section.map(|label| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(28.))
+                            .px(px(18.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .bg(t.sidebar)
+                            .occlude()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.sidebar_text_muted)
+                            .child(Icon::new(IconName::ChevronDown).size(px(12.)).text_color(t.text_ghost))
+                            .child(label)
+                    }))
                     // And a short shade under it, so the row it cuts reads as
                     // scrolled under rather than cropped.
                     .when(self.scroll.base_handle().offset().y < px(-1.), |d| {
                         d.child(
                             div()
                                 .absolute()
-                                .top_0()
+                                .top(px(if has_pinned { 28. } else { 0. }))
                                 .left_0()
                                 .right_0()
                                 .h(px(14.))

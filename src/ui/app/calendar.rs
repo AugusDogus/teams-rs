@@ -2097,6 +2097,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The reply mark where a card has room for it; a tight card is its
         // title and time, the reply in the flyout.
         .when(!cramped && !one_row, |d| d.child(rsvp_mark(e, hue, t, 13.)))
+        // A one-line card leads with its start, compact, then the title.
+        .when(one_row && !cramped, |d| {
+            d.child(div().flex_none().text_size(px(11.)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
+        })
         .child(
             div()
                 .flex_1()

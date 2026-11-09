@@ -742,12 +742,20 @@ impl AppRoot {
                                 .gap(px(6.))
                                 .items_center()
                                 .min_w_0()
-                                .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                // Unread rows lead in full weight; read ones step back.
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(13.))
+                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .text_color(if unread { t.text } else { t.text_secondary })
+                                        .child(a.actor.clone()),
+                                )
                                 .child(div().min_w_0().truncate().text_size(px(13.)).text_color(if to_you { t.text } else { t.text_secondary }).child(verb)),
                         )
                         // Where it happened, then what was said, in a measure
                         // that stays readable on a wide window.
-                        .when(place.is_some() || !a.preview.is_empty(), |d| {
+                        .map(|d| {
                             d.child(
                                 h_flex()
                                     .min_w_0()
@@ -756,11 +764,18 @@ impl AppRoot {
                                     .text_size(px(12.))
                                     // Where, as a label of its own; then what was
                                     // said, brighter while it's unread.
-                                    .when_some(place, |d, place| {
+                                    // Every row's context in the same slot, so the
+                                    // snippets start in one column: the conversation,
+                                    // or what it was (a chat with the actor, an app).
+                                    .map(|d| {
+                                        let place = place.unwrap_or_else(|| match &a.kind {
+                                            ActivityKind::App { app, .. } => app.clone(),
+                                            _ => "Chat".to_string(),
+                                        });
                                         d.child(
                                             div()
                                                 .flex_none()
-                                                .max_w(px(160.))
+                                                .w(px(140.))
                                                 .h(px(18.))
                                                 .px(px(6.))
                                                 .rounded(px(5.))
