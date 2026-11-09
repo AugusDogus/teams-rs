@@ -892,8 +892,8 @@ impl Theme {
 
             text: rgb(0xE2E2E2).into(),
             text_secondary: rgb(0xA3A3A3).into(),
-            text_tertiary: rgb(0x7D7D7D).into(),
-            text_ghost: rgb(0x575757).into(),
+            text_tertiary: rgb(0x8C8C8C).into(),
+            text_ghost: rgb(0x6B6B6B).into(),
 
             accent: rgb(0x7F85F5).into(),
 
@@ -982,7 +982,9 @@ impl Theme {
         let sidebar = color("sidebar", base.sidebar);
         let sidebar_accent = color("sidebar-accent", base.sidebar_item_background);
         let destructive = color("destructive", base.danger);
-        let text_tertiary = mix(background, foreground, 0.55);
+        // Metadata (times, previews, counts) one step under the text, and
+        // the faintest tone still legible (T3 Code's contrast tokens).
+        let text_tertiary = mix(background, foreground, 0.62);
         let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
         Self {
             is_dark: dark,
@@ -1011,7 +1013,7 @@ impl Theme {
             text: foreground,
             text_secondary: color("muted-foreground", base.text_secondary),
             text_tertiary,
-            text_ghost: mix(background, foreground, 0.35),
+            text_ghost: mix(background, foreground, 0.45),
             accent: primary,
             selection: Hsla { a: 0.45, ..color("ring", primary) },
             code_bg: color("code-background", mix(background, card, 0.9)),
