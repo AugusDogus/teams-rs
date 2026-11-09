@@ -7,7 +7,7 @@
 use rune::Runtime;
 use teams_model::activity::ActivityTab;
 use teams_model::calendar::CalView;
-use teams_rune::testing::{self, calendar as fx, element, find_label, settle, tap};
+use teams_rune::testing::{self, calendar as fx, element, find_label, settle};
 use teams_rune::{Layer, SettingsPage, Teams};
 
 /// The fills drawn inside the element keyed `key` (its own and its
@@ -147,7 +147,7 @@ fn the_snooze_menu_opens_where_its_button_was_pressed() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
     assert!(menu_from(&rt, px, py), "from the press");
-    tap(&mut rt, "snooze-choice-0");
+    testing::tap_label(&mut rt, "menuitem", "5 minutes before start");
     settle(&mut rt);
 
     // An Alerts row's, pressed at its left end.

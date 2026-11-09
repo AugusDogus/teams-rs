@@ -11,18 +11,19 @@
 //! the meeting's link is never handed to the browser.
 
 use rune::{Align, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem};
 use teams_core::api::Change;
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
 use teams_model::vm::{response_group, response_label};
 
-use super::{MenuAt, menu_layer, ts};
+use super::ts;
 use crate::avatar;
 use crate::chrome::{self, Dialog};
 use crate::icons;
 use crate::layers::Layer;
 use crate::look::Look;
+use crate::menus::{self, Place};
 use crate::state::Teams;
 
 /// An event's flyout, while open: the event, the element it hangs beside,
@@ -487,58 +488,47 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
 /// tall as its Close button (20 points, drawn 2 above the row's top).
 const DIALOG_HEADER: f32 = 16.0 + 18.0 + 16.0;
 
-/// One of the user's own events' menu, ours on the Kit's floating
-/// surface (`chrome::menu`): Open, then Delete event in the danger ink a
-/// kit menu item has no tone for (G2).
+/// One of the user's own events' menu: rune_kit's Menu
+/// (`menus::kit_menu`, keyed `event`: its surface `event-menu`), Open,
+/// then Delete event as the kit's danger item.
 pub fn menu_view(m: &EventMenu) -> El {
-    let t = Look::current();
-    let k = &t.kit;
     let (open, delete) = (m.event.clone(), m.event.id.clone());
-    let remove = chrome::menu_row(&t, "ev-menu-delete")
-        .label("Delete event")
-        .child(icon(&icons::X, 14.0).color(k.c.danger.icon))
-        .child(text("Delete event").font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink())
-        .on_press(move |s: &mut Teams| {
-            s.close_layer(Layer::EventMenu);
-            s.delete_event(&delete);
-        });
-    let panel = chrome::menu(&t)
-        .w(180.0)
-        .child(chrome::menu_item(&t, "ev-menu-open", Some(&icons::CALENDAR), "Open").on_press(move |s: &mut Teams| {
-            s.close_layer(Layer::EventMenu);
-            s.open_event(open.clone());
-        }))
-        .child(chrome::menu_separator(&t))
-        .child(remove);
-    menu_layer("event-menu", MenuAt::Point(m.at.0, m.at.1), panel, Teams::dismiss_top_layer)
+    let open = MenuItem::new("Open").icon(&icons::CALENDAR).on_select(move |s: &mut Teams| {
+        s.close_layer(Layer::EventMenu);
+        s.open_event(open.clone());
+    });
+    let remove = MenuItem::new("Delete event").icon(&icons::X).danger(true).on_select(move |s: &mut Teams| {
+        s.close_layer(Layer::EventMenu);
+        s.delete_event(&delete);
+    });
+    menus::kit_menu("event", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| menu.min_width(180.0).item(open).separator().item(remove))
 }
 
-/// The Calendars menu, ours on the Kit's floating surface
-/// (`chrome::menu`): a row per calendar with its owner under its name and
-/// the kit menu's tick at its end while it shows; the default one always
-/// shows, and can't be unticked.
+/// The Calendars menu: rune_kit's Menu (`menus::kit_menu`, keyed
+/// `calendars`: its surface `calendars-menu`) under its button, an item
+/// per calendar with its owner under its name and the kit's check at its
+/// end while it shows, ticked and unticked in place; the default one
+/// always shows, a disabled item that can't be unticked. The names are
+/// the kit's text, scrambled in streamer mode (G16).
 pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
-    let k = &t.kit;
-    let mut panel = chrome::menu(&t).min_w(240.0);
-    for c in &s.m.read().calendar.calendars {
-        let shown = cal::calendar_shown(c, &s.m.read().prefs.shown_calendars);
-        let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
-        let two = !owner.is_empty() && owner != c.name;
-        let mut names = col().grow(1.0).min_w(0.0).shrink().child(t.name(&c.name).font(k.ty.ui_compact).color(if c.is_default_calendar { k.c.text_faint } else { k.c.text_base }).truncate());
-        if two {
-            names = names.child(t.name(&owner).font(k.ty.small).color(k.c.text_faint).truncate());
-        }
-        let key = format!("cal-pick-{}", c.id);
-        let line = if c.is_default_calendar {
-            // Not a control: always ticked, never lit.
-            row().key(key).role("menuitem").h(28.0).pl(12.0).pr(6.0).gap(8.0).radius(4.0).center_y()
-        } else {
+    let items: Vec<MenuItem> = s
+        .m
+        .read()
+        .calendar
+        .calendars
+        .iter()
+        .map(|c| {
+            let shown = cal::calendar_shown(c, &s.m.read().prefs.shown_calendars);
+            let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
+            let mut item = MenuItem::new(t.shown(&c.name).into_owned()).checked(shown).disabled(c.is_default_calendar);
+            if !owner.is_empty() && owner != c.name {
+                item = item.description(t.shown(&owner).into_owned());
+            }
             let id = c.id.clone();
-            chrome::menu_row(&t, key).on_press(move |s: &mut Teams| s.toggle_calendar(&id))
-        };
-        let line = line.label(t.shown(&c.name).into_owned()).h(if two { 40.0 } else { 28.0 }).child(names).child(chrome::menu_check(&t, shown));
-        panel = panel.child(line);
-    }
-    menu_layer("calendars-menu", MenuAt::Below("cal-list".to_owned()), panel, Teams::dismiss_top_layer)
+            item.on_select(move |s: &mut Teams| s.toggle_calendar(&id))
+        })
+        .collect();
+    let below = Place::By { key: "cal-list".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
+    menus::kit_menu("calendars", below, Teams::dismiss_top_layer, |menu| items.into_iter().fold(menu.min_width(240.0), Menu::item))
 }

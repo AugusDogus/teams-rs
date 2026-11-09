@@ -391,7 +391,7 @@ fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes
     tap(&mut rt, "alert-snooze-fx-ev-customer");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
-    tap(&mut rt, "snooze-choice-0");
+    testing::tap_label(&mut rt, "menuitem", "5 minutes before start");
     settle(&mut rt);
     assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 1"]);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none(), "out of the stack while snoozed");
@@ -515,7 +515,7 @@ fn tick_and_drag(rt: &mut Runtime<Teams>) {
     settle(rt);
     tap(rt, "cal-list");
     settle(rt);
-    tap(rt, "cal-pick-fx-cal-hol");
+    testing::tap_label(rt, "menuitemcheckbox", "Fixture Holidays");
     settle(rt);
 }
 

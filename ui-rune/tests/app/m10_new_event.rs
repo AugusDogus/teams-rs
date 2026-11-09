@@ -7,7 +7,7 @@ use chrono::{NaiveDate, NaiveDateTime};
 use rune::{Key, Mods, Runtime, TextEdit};
 use teams_model::calendar::CalView;
 use teams_model::new_event::{EventPicker, EventView, Standing};
-use teams_rune::testing::{self, calendar as fx, settle, tap};
+use teams_rune::testing::{self, calendar as fx, settle, tap, tap_label};
 use teams_rune::{Held, Layer, Teams};
 
 fn shown() -> Runtime<Teams> {
@@ -107,7 +107,7 @@ fn the_pickers_move_the_time_keeping_its_length() {
     // A menu's choice.
     tap(&mut rt, "ev-showas");
     settle(&mut rt);
-    tap(&mut rt, "ev-showas-free");
+    tap_label(&mut rt, "menuitemcheckbox", "Free");
     settle(&mut rt);
     assert_eq!(rt.state.new_event_draft().map(|d| d.show_as.label()), Some("Free"));
 }

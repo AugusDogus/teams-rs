@@ -91,7 +91,7 @@ fn snooze_puts_the_card_away_until_shortly_before_the_start() {
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "5 minutes before start"), "{texts:?}");
-    tap(&mut rt, "snooze-choice-0");
+    testing::tap_label(&mut rt, "menuitem", "5 minutes before start");
     settle(&mut rt);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none(), "put away");
     assert!(rt.state.ui.layers.snooze_menu.is_none());

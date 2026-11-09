@@ -294,6 +294,13 @@ pub fn new_event_picker(s: &mut Teams) {
     s.open_event_picker(EventPicker::StartDate, "ev-preview-day");
 }
 
+/// New event's Show as list, one of its lists that are rune_kit's Menu.
+pub fn new_event_showas(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    s.open_new_event();
+    s.open_event_picker(EventPicker::ShowAs, "ev-showas");
+}
+
 pub fn new_event_suggest(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.open_new_event();

@@ -146,7 +146,7 @@ fn a_change_of_the_calendars_shown_drops_what_is_held() {
     assert!(rt.state.m.read().calendar.cache.holds(next_week()));
     tap(&mut rt, "cal-list");
     settle(&mut rt);
-    tap(&mut rt, "cal-pick-fx-cal-hol");
+    testing::tap_label(&mut rt, "menuitemcheckbox", "Fixture Holidays");
     settle(&mut rt);
     assert!(!rt.state.m.read().calendar.cache.holds(next_week()), "every range held may be stale");
     assert!(asked(&rt) > ahead, "and the days shown are fetched");

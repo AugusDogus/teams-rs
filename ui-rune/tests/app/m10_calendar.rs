@@ -392,13 +392,13 @@ fn the_calendars_menu_ticks_shared_calendars_for_this_window_only() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu));
     let generation = rt.state.m.read().calendar.load_gen;
-    tap(&mut rt, "cal-pick-fx-cal-hol");
+    tap_label(&mut rt, "menuitemcheckbox", "Fixture Holidays");
     settle(&mut rt);
     assert!(rt.state.m.read().prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
     assert_eq!(rt.state.svc.cache.read("prefs.json").ok().flatten(), file, "an offline window's prefs.json as read, never written");
     assert_eq!(rt.state.m.read().calendar.load_gen, generation + 1, "the days load again");
     // The default calendar can't be unticked.
-    tap(&mut rt, "cal-pick-fx-cal-default");
+    tap_label(&mut rt, "menuitemcheckbox", "Calendar");
     assert_eq!(rt.state.m.read().calendar.load_gen, generation + 1);
     escape(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
@@ -413,7 +413,7 @@ fn one_of_ours_has_a_menu_whose_delete_is_held() {
     rt.secondary_up(x, y);
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventMenu));
-    tap(&mut rt, "ev-menu-delete");
+    tap_label(&mut rt, "menuitem", "Delete event");
     settle(&mut rt);
     assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"));
     assert!(start_of(&rt, "fx-ev-pairing").is_some(), "still on the calendar");

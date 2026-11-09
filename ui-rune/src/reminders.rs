@@ -23,7 +23,6 @@ use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
 use crate::calendar::Press;
 use crate::icons;
-use crate::chrome;
 use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::menus::Place;
@@ -297,23 +296,26 @@ pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
         .on_press(move |s: &mut Teams| s.open_snooze_menu(&id, anchor.clone()))
 }
 
-/// A card's Snooze menu.
+/// A card's Snooze menu: rune_kit's Menu (`menus::kit_menu`, keyed
+/// `snooze`: its surface `snooze-menu`), at the press on Snooze, or under
+/// Snooze when the keyboard pressed it.
 pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
-    let t = Look::current();
     let now = s.reminder_now();
-    let mut panel = chrome::menu(&t).min_w(190.0).child(chrome::menu_heading(&t, "Snooze"));
-    for (ix, (snooze, label)) in s.m.read().reminders.alerts.snooze_choices(&m.event_id, now).into_iter().enumerate() {
-        let id = m.event_id.clone();
-        panel = panel.child(chrome::menu_item(&t, format!("snooze-choice-{ix}"), None, label).on_press(move |s: &mut Teams| {
-            s.close_layer(Layer::SnoozeMenu);
-            s.snooze_meeting_alert(&id, snooze);
-        }));
-    }
+    let choices = s.m.read().reminders.alerts.snooze_choices(&m.event_id, now);
     let place = match m.at {
         Some((x, y)) => Place::At(x, y),
         None => Place::By { key: m.anchor.clone(), placement: rune_kit::Placement::BottomStart, gap: 4.0 },
     };
-    crate::menus::popover("snooze-menu", place, panel, None, Teams::dismiss_top_layer)
+    let id = m.event_id.clone();
+    crate::menus::kit_menu("snooze", place, Teams::dismiss_top_layer, move |menu| {
+        choices.into_iter().fold(menu.min_width(190.0).group_label("Snooze"), |menu, (snooze, label)| {
+            let id = id.clone();
+            menu.item(rune_kit::MenuItem::new(label).on_select(move |s: &mut Teams| {
+                s.close_layer(Layer::SnoozeMenu);
+                s.snooze_meeting_alert(&id, snooze);
+            }))
+        })
+    })
 }
 
 /// The Activity view's Alerts tab, as the GPUI app's `render_alerts_tab`:

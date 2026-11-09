@@ -7,41 +7,33 @@
 
 use chrono::Datelike;
 use rune::{Align, Color, El, ScrollSpec, Side, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, PopupItem, PopupList};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuEntry, MenuItem, PopupItem, PopupList};
 use teams_model::calendar::{self as cal, WEEKDAY_LETTERS};
 use teams_model::new_event::{self as ne, EventPicker, NewEventDraft, Repeat, ShowAs};
 
 use super::Suggestions;
 use super::details::{face, switch};
-use crate::calendar::{MenuAt, menu_layer};
+use crate::calendar::menu_layer;
 use crate::chrome;
 use crate::icons;
 use crate::look::{self, Look};
+use crate::menus::Place;
 use crate::state::Teams;
 
-/// A choice, as a kit menu item draws one (ours: `chrome::menu_row`): its
-/// label, and the kit's tick at its end when it is the one in force;
-/// pressed, it is taken and the picker closes.
-fn item(key: String, label: String, on: bool, t: &Look, act: impl Fn(&mut NewEventDraft<String>) + 'static) -> El {
-    item_with(key, None, label, on, t, act)
+/// A choice of one of the kit pickers: a kit `MenuItem` labelled `label`,
+/// checked when it is the one in force (the menu opening on it from the
+/// keyboard, as the kit's does); chosen, it is taken and the picker
+/// closes.
+fn item(label: String, on: bool, act: impl Fn(&mut NewEventDraft<String>) + 'static) -> MenuItem {
+    MenuItem::new(label).checked(on).on_select(move |s: &mut Teams| {
+        s.edit_draft(&act);
+        s.close_event_picker();
+    })
 }
 
-/// [`item`] with a mark before its label (a category's colour).
-fn item_with(key: String, lead: Option<El>, label: String, on: bool, t: &Look, act: impl Fn(&mut NewEventDraft<String>) + 'static) -> El {
-    let k = &t.kit;
-    chrome::menu_row(t, key)
-        .label(label.clone())
-        .children(lead)
-        .child(text(label).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
-        .child(chrome::menu_check(t, on))
-        .on_press(move |s: &mut Teams| {
-            s.edit_draft(&act);
-            s.close_event_picker();
-        })
-}
-
-/// A row that flips one of the draft's switches, the picker staying open
-/// (hokum's whole-row toggle: the row and its kit switch alike).
+/// A row of ours that flips one of the draft's switches, the picker
+/// staying open (hokum's whole-row toggle: the row and its kit switch
+/// alike).
 fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft<String>)) -> El {
     let k = &t.kit;
     chrome::menu_row(t, key)
@@ -52,11 +44,26 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
         .on_press(move |s: &mut Teams| s.edit_draft(act))
 }
 
-/// The open picker, under the control keyed `anchor`: ours on the Kit's
-/// floating surface (`chrome::menu`), its rows as a kit menu's.
+/// The open picker, under the control keyed `anchor`. The lists of
+/// choices (show as, the reminder, the category, the sensitivity, how a
+/// series repeats, the calendar) are rune_kit's Menu (`menus::kit_menu`,
+/// keyed `event-picker`); the time lists (a 280 point list scrolling,
+/// which a kit Menu has no height for), the switches (rows of their own,
+/// G5) and the month of days stay ours (`calendar::menu_layer`).
 pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, anchor: &str) -> El {
     let t = Look::current();
     let k = &t.kit;
+    let kit = |entries: Vec<MenuEntry>, width: f32| {
+        let below = Place::By { key: anchor.to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
+        crate::menus::kit_menu("event-picker", below, Teams::dismiss_top_layer, move |menu| {
+            entries.into_iter().fold(menu.min_width(width), |menu, entry| match entry {
+                MenuEntry::Item(i) => menu.item(*i),
+                MenuEntry::Separator => menu.separator(),
+                MenuEntry::Label(l) => menu.group_label(l),
+            })
+        })
+    };
+    let items = |list: Vec<MenuItem>| list.into_iter().map(MenuEntry::item).collect::<Vec<_>>();
     let panel: El = match which {
         EventPicker::StartDate | EventPicker::EndDate => chrome::floating(&t, col().radius(k.radius.xl)).child(dates(s, draft, which, &t)),
         EventPicker::StartTime | EventPicker::EndTime => {
@@ -74,22 +81,13 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             }
             chrome::menu(&t).w(220.0).child(col().key("ev-time-scroll").w_full().h(280.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
         }
-        EventPicker::ShowAs => {
-            let mut list = chrome::menu(&t).w(200.0);
-            for v in ShowAs::ALL {
-                list = list.child(item(format!("ev-showas-{}", v.graph()), v.label().to_owned(), draft.show_as == v, &t, move |d| d.show_as = v));
-            }
-            list
-        }
+        EventPicker::ShowAs => return kit(items(ShowAs::ALL.into_iter().map(|v| item(v.label().to_owned(), draft.show_as == v, move |d| d.show_as = v)).collect()), 200.0),
         EventPicker::Reminder => {
-            let mut list = chrome::menu(&t).w(200.0);
-            for (minutes, label) in ne::REMINDERS {
-                list = list.child(item(format!("ev-rem-{}", minutes.unwrap_or(-1)), label.to_owned(), draft.reminder == minutes, &t, move |d| d.reminder = minutes));
-            }
-            list
+            let choices = ne::REMINDERS.into_iter().map(|(minutes, label)| item(label.to_owned(), draft.reminder == minutes, move |d| d.reminder = minutes)).collect();
+            return kit(items(choices), 200.0);
         }
         EventPicker::Category => {
-            let mut list = chrome::menu(&t).w(220.0).child(item("ev-cat-none".into(), "None".into(), draft.category.is_none(), &t, |d| d.category = None));
+            let mut entries = vec![MenuEntry::item(item("None".into(), draft.category.is_none(), |d| d.category = None))];
             match &s.m.read().calendar.categories {
                 Some(categories) => {
                     for (name, preset) in categories {
@@ -100,30 +98,26 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                         let on = draft.category.as_deref() == Some(name.as_str());
                         let n = name.clone();
                         let swatch = el().size(12.0, 12.0).radius(3.0).fill(color);
-                        list = list.child(item_with(format!("ev-cat-{name}"), Some(swatch), name.clone(), on, &t, move |d| d.category = Some(n.clone())));
+                        entries.push(MenuEntry::item(item(name.clone(), on, move |d| d.category = Some(n.clone())).lead(swatch)));
                     }
                 }
-                None => list = list.child(chrome::menu_heading(&t, "Loading categories…")),
+                // Under None, where the categories come.
+                None => entries.push(MenuEntry::Label("Loading categories…".to_owned())),
             }
-            list
+            return kit(entries, 220.0);
         }
-        EventPicker::Sensitivity => chrome::menu(&t)
-            .w(180.0)
-            .child(item("ev-sens-normal".into(), "Normal".into(), !draft.private, &t, |d| d.private = false))
-            .child(item("ev-sens-private".into(), "Private".into(), draft.private, &t, |d| d.private = true)),
+        EventPicker::Sensitivity => {
+            return kit(items(vec![item("Normal".into(), !draft.private, |d| d.private = false), item("Private".into(), draft.private, |d| d.private = true)]), 180.0);
+        }
         EventPicker::Repeat => {
-            let mut list = chrome::menu(&t).w(240.0);
             let start = draft.start.date();
-            for r in Repeat::ALL {
-                list = list.child(item(format!("ev-rep-{r:?}"), r.label(start), draft.repeat == r, &t, move |d| d.repeat = r));
-            }
-            list
+            return kit(items(Repeat::ALL.into_iter().map(|r| item(r.label(start), draft.repeat == r, move |d| d.repeat = r)).collect()), 240.0);
         }
         EventPicker::Calendar => {
-            let mut list = chrome::menu(&t).w(280.0);
             let cals = &s.m.read().calendar.calendars;
+            let mut entries: Vec<MenuEntry> = Vec::new();
             if cals.is_empty() {
-                list = list.child(chrome::menu_heading(&t, "Loading calendars…"));
+                entries.push(MenuEntry::Label("Loading calendars…".to_owned()));
             }
             for c in cals {
                 let on = match &draft.calendar {
@@ -131,9 +125,9 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                     None => c.is_default_calendar,
                 };
                 let pick = (!c.is_default_calendar).then(|| c.id.clone());
-                list = list.child(item(format!("ev-cal-{}", c.id), t.shown(&c.name).into_owned(), on, &t, move |d| d.calendar = pick.clone()));
+                entries.push(MenuEntry::item(item(t.shown(&c.name).into_owned(), on, move |d| d.calendar = pick.clone())));
             }
-            list
+            return kit(entries, 280.0);
         }
         EventPicker::Attendance => chrome::menu(&t)
             .w(250.0)
@@ -150,7 +144,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             .child(chrome::menu_separator(&t))
             .child(toggle("ev-o-online", "Teams meeting", draft.online, &t, |d| d.online = !d.online)),
     };
-    menu_layer("event-picker", MenuAt::Below(anchor.to_owned()), panel, Teams::dismiss_top_layer)
+    menu_layer("event-picker", anchor, panel, Teams::dismiss_top_layer)
 }
 
 /// A month of days for a date picker (ours: rune-kit has no date picker,
