@@ -1,12 +1,14 @@
 //! Animated pictures, played as the GPUI app plays them (gpui's image
 //! element): a GIF or animated WebP a message shows from elsewhere (a Giphy
-//! GIF), the GIF picker's tiles (their animated WebP renditions), and a
-//! lone emoji's CDN strip (`40_anim_f`, square frames stacked, 40 ms each).
-//! Each is decoded whole on the pictures' worker (`worker.rs`), every frame
-//! scaled to fit [`FRAME_BOX`], then played on the poll clock through one
-//! rune `Pixels` (the streaming path: no mip levels, one atlas slot while
-//! the size holds, only the windows showing it woken): a frame is set when
-//! its time comes, and the poll asks for a wake at the next. Only those in
+//! GIF), the GIF picker's tiles (their animated WebP renditions), a lone
+//! emoji's CDN strip (`40_anim_f`, square frames stacked, 40 ms each), and
+//! a custom emoji in a message's text whose art is a GIF (gpui plays the
+//! inline flow's pictures, which have ids, as any). Each is decoded whole
+//! on the pictures' worker (`worker.rs`), every frame scaled to fit
+//! [`FRAME_BOX`], then played on the poll clock through one rune `Pixels`
+//! (the streaming path: no mip levels, one atlas slot while the size
+//! holds, only the windows showing it woken): a frame is set when its time
+//! comes, and the poll asks for a wake at the next. Only those in
 //! view play, and only while the window has the keyboard focus and motion
 //! isn't reduced, as gpui's do; with none playing, nothing wakes the window.
 //! Until its frames come, and for good when it is one frame, too big or
@@ -20,6 +22,7 @@
 //! forgotten whole, with their still picture, and fetched again if wanted).
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::Pixels;
@@ -72,6 +75,29 @@ impl Kind {
             Some(Kind::WebP)
         } else {
             None
+        }
+    }
+}
+
+/// Where an animation's bytes are: in hand, of a known kind, or in a file
+/// (the GPUI app's cache), read and sniffed on the worker.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Bytes(Kind, Arc<[u8]>),
+    File(PathBuf),
+}
+
+/// `source`'s frames, as [`decode`] gives them; a file that isn't a GIF or
+/// WebP is a still picture.
+pub fn decode_source(source: &Source, limit: usize) -> Result<Decoded, Still> {
+    match source {
+        Source::Bytes(kind, bytes) => decode(*kind, bytes, limit),
+        Source::File(path) => {
+            let bytes = std::fs::read(path).map_err(|e| Still::Failed(format!("{} wasn't read: {e}", path.display())))?;
+            match Kind::sniff(&bytes) {
+                Some(kind) => decode(kind, &bytes, limit),
+                None => Err(Still::OneFrame),
+            }
         }
     }
 }
@@ -195,10 +221,10 @@ struct Anim {
 enum State {
     /// Its bytes asked of the service (a strip).
     Fetching,
-    Decoding { kind: Kind, source: Arc<[u8]> },
-    Ready { kind: Kind, source: Arc<[u8]>, play: Play },
+    Decoding { source: Source },
+    Ready { source: Source, play: Play },
     /// Its frames let go to keep the bound; decoded again when shown.
-    Idle { kind: Kind, source: Arc<[u8]> },
+    Idle { source: Source },
     /// Drawn still for good.
     Still,
 }
@@ -220,17 +246,37 @@ impl Anims {
     /// `pic`'s bytes came: a GIF or WebP is decoded on `worker`, unless
     /// it is known still. Whether they were taken.
     pub fn offer(&mut self, pic: &Pic, kind: Kind, source: Arc<[u8]>, worker: &mut Worker) -> bool {
+        self.offer_source(pic, Source::Bytes(kind, source), worker)
+    }
+
+    /// `pic`'s bytes are in the file at `path`: read and decoded on
+    /// `worker` (a still picture's file stays still). Whether it was taken.
+    pub fn offer_file(&mut self, pic: &Pic, path: PathBuf, worker: &mut Worker) -> bool {
+        self.offer_source(pic, Source::File(path), worker)
+    }
+
+    fn offer_source(&mut self, pic: &Pic, source: Source, worker: &mut Worker) -> bool {
         self.stamp += 1;
         if let Some(anim) = self.entries.get(pic)
             && matches!(anim.state, State::Still | State::Ready { .. } | State::Decoding { .. })
         {
             return false;
         }
-        worker.run(Job::Animation { pic: pic.clone(), kind, source: source.clone(), limit: self.limits.each });
+        worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each });
         let anim = self.entries.entry(pic.clone()).or_insert_with(|| Anim { state: State::Fetching, pixels: Pixels::new(), used: 0 });
-        anim.state = State::Decoding { kind, source };
+        anim.state = State::Decoding { source };
         anim.used = self.stamp;
         true
+    }
+
+    /// Whether `pic` is known here, in any state.
+    pub fn holds(&self, pic: &Pic) -> bool {
+        self.entries.contains_key(pic)
+    }
+
+    /// Whether a region shows `pic` as an animation now.
+    pub fn wanted(&self, pic: &Pic) -> bool {
+        self.in_view.values().flatten().any(|p| p == pic)
     }
 
     /// A strip for `pic` is wanted: whether to fetch its bytes (only the
@@ -257,14 +303,14 @@ impl Anims {
     /// drawn changed (then [`Anims::trim`] keeps the bounds).
     pub fn decoded(&mut self, pic: &Pic, result: Result<Decoded, Still>) -> bool {
         let Some(anim) = self.entries.get_mut(pic) else { return false };
-        let State::Decoding { kind, source } = std::mem::replace(&mut anim.state, State::Still) else { return false };
+        let State::Decoding { source } = std::mem::replace(&mut anim.state, State::Still) else { return false };
         match result {
             Ok(decoded) => {
                 let (w, h) = (decoded.width, decoded.height);
                 log::info!("an animation is ready: {} frames, {w}x{h}, {} KiB", decoded.frames.len(), decoded.bytes() >> 10);
                 anim.pixels.set(w, h, decoded.frames[0].0.clone());
                 self.bytes += decoded.bytes();
-                anim.state = State::Ready { kind, source, play: Play { decoded, at: 0, since: None } };
+                anim.state = State::Ready { source, play: Play { decoded, at: 0, since: None } };
                 true
             }
             Err(Still::OneFrame) => false,
@@ -307,10 +353,10 @@ impl Anims {
             let Some(anim) = self.entries.get_mut(pic) else { continue };
             anim.used = self.stamp;
             came |= !before.contains(pic) && matches!(anim.state, State::Ready { .. });
-            if let State::Idle { kind, source } = &anim.state {
-                let (kind, source) = (*kind, source.clone());
-                worker.run(Job::Animation { pic: pic.clone(), kind, source: source.clone(), limit: self.limits.each });
-                anim.state = State::Decoding { kind, source };
+            if let State::Idle { source } = &anim.state {
+                let source = source.clone();
+                worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each });
+                anim.state = State::Decoding { source };
             }
         }
         self.in_view.insert(region, pics);
@@ -391,9 +437,9 @@ impl Anims {
                 break;
             }
             let Some(anim) = self.entries.get_mut(pic).filter(|a| matches!(a.state, State::Ready { .. })) else { continue };
-            if let State::Ready { kind, source, play } = std::mem::replace(&mut anim.state, State::Still) {
+            if let State::Ready { source, play } = std::mem::replace(&mut anim.state, State::Still) {
                 self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
-                anim.state = State::Idle { kind, source };
+                anim.state = State::Idle { source };
             }
         }
         let mut forgotten = Vec::new();

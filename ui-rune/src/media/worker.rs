@@ -10,12 +10,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use rune::Waker;
 
 use super::Pic;
-use super::anim::{self, Decoded, Kind};
+use super::anim::{self, Decoded, Source};
 
 /// Work for the thread.
 pub enum Job {
     /// Every frame of an animation, at most `limit` bytes decoded.
-    Animation { pic: Pic, kind: Kind, source: Arc<[u8]>, limit: usize },
+    Animation { pic: Pic, source: Source, limit: usize },
     /// A picture's bytes as PNG, for Copy image (`full`: its full size).
     Png { oid: String, full: bool, bytes: Vec<u8> },
 }
@@ -119,7 +119,7 @@ impl Shared {
 
 fn work(job: Job) -> Done {
     match job {
-        Job::Animation { pic, kind, source, limit } => Done::Animation { pic, result: anim::decode(kind, &source, limit) },
+        Job::Animation { pic, source, limit } => Done::Animation { pic, result: anim::decode_source(&source, limit) },
         Job::Png { oid, full, bytes } => Done::Png { oid, full, result: to_png(&bytes) },
     }
 }

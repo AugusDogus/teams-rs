@@ -2,7 +2,7 @@
 //! flow draws them: a 20 pt square in the line, centred on it, the line's
 //! height unchanged, from the frame the markup names; several in a row
 //! each its own; a custom emoji's art by its name in the tenant's list,
-//! else from the GPUI app's cache; a message of
+//! else from the GPUI app's cache, playing when it is a GIF; a message of
 //! emoji alone at 40 pt on 40 pt lines; each in a blank room of its own
 //! size until its art comes (and for good when it can't be had), so nothing
 //! moves when it does; a line may end on either side of a picture; a
@@ -404,6 +404,135 @@ fn a_double_click_on_a_picture_takes_it_and_a_triple_its_paragraph() {
     };
     assert_eq!(copied(&mut rt, 2).as_deref(), Some("😆"));
     assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Priya Raman ❤\u{fe0f}"));
+}
+
+#[test]
+fn a_custom_emoji_that_is_a_gif_plays_in_its_line_without_laying_it_out_again() {
+    let mut rt = shown(emoji_shown());
+    rt.update(|s, _| s.ui.focused = true);
+    reveal(&mut rt, PRIYA);
+    let pic = Pic::CustomEmoji(FX_PARROT.to_owned());
+    assert!(rt.state.m.read().media.animation(&pic).is_none(), "a still picture stays still");
+    // Its art is a GIF (the service's `imgt2_anim`): gpui plays a picture
+    // with an id, as the GPUI app's inline flow gives each.
+    rt.update(|s, _| {
+        s.on_picture(&Pic::CustomEmoji(FX_PARROT.to_owned()), Ok(Some(art::animated_gif("fx-parrot", 40, 40, 6, 100))));
+    });
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    assert!(rt.state.m.read().media.animation(&pic).is_some(), "its frames in");
+    // Its room draws from the frames as they play, not the still.
+    {
+        let m = rt.state.m.read();
+        let art = teams_rune::html_view::Art { media: &m.media, custom: &m.emoji.custom };
+        let parrot = teams_rune::html_view::EmojiArt::Custom { name: "fx_parrot".to_owned(), file: "/fixtures/img/reaction-fx_parrot".to_owned() };
+        let id = |p: Option<rune::Pixels>| p.map(|p| format!("{p:?}").split(',').next().map(str::to_owned));
+        assert_eq!(id(art.pixels(&parrot)), id(m.media.animation(&pic)), "the animation's pixels");
+    }
+    let para = text_in(&rt, PRIYA, "b0.0").rect;
+    assert_eq!(sides(&pictures_in(&rt, para)), [(20.0, 20.0)], "drawn in its room");
+    let (commits, first) = (rt.stats.commits, rt.state.m.read().media.anims.frame(&pic));
+    let mut shaped = 0;
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+        shaped += rt.stats.shaped;
+    }
+    assert_ne!(rt.state.m.read().media.anims.frame(&pic), first, "it plays, 100 ms a frame");
+    assert_eq!((rt.stats.commits, shaped), (commits, 0), "its frames go to its pixels: nothing built, shaped or laid out again");
+    assert_eq!(sides(&pictures_in(&rt, text_in(&rt, PRIYA, "b0.0").rect)), [(20.0, 20.0)]);
+}
+
+/// The custom emoji [`long_transcript`] draws, a quarter of its rows each.
+fn anim_keys() -> Vec<String> {
+    (0..4).map(|k| format!("fx_anim_{k};0-fx-doc-anim-{k}")).collect()
+}
+
+/// The emoji chat holding `n` messages, each a line of text with an
+/// emoticon and a custom emoji (one of [`anim_keys`], a quarter of the rows
+/// each, in order).
+fn long_transcript(n: usize) -> Teams {
+    use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
+    let mut s = emoji_chat();
+    let keys = anim_keys();
+    let emoticons = keys.iter().map(|id| Emoticon { id: id.clone(), description: "Fixture animation".to_owned(), ..Default::default() }).collect();
+    s.m.write().emoji.set_custom(EmojiCatalog { categories: vec![EmojiCategory { id: "custom".to_owned(), title: "Custom".to_owned(), emoticons }] });
+    let party = teams_model::html::emoticon_asset_url("party", "20_f");
+    let messages: Vec<serde_json::Value> = (0..n)
+        .map(|i| {
+            let name = keys[i * keys.len() / n].split(';').next().unwrap_or_default().to_owned();
+            let html = format!(
+                r#"<p>Row {i} ships <span><img src="{party}" width="20" height="20" alt="🎉"></span> with <span><img src="file:///fixtures/img/reaction-{name}" width="20" height="20" alt=":{name}:"></span> today</p>"#
+            );
+            serde_json::json!({
+                "id": (1_800_000_000_000u64 + i as u64 * 60_000).to_string(),
+                "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": html,
+                "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
+                "from_me": false, "reactions": [], "images": [],
+            })
+        })
+        .collect();
+    let messages = serde_json::from_value(serde_json::Value::Array(messages)).unwrap_or_else(|e| panic!("the rows make messages: {e}"));
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
+        conv.history = teams_rune::History::Known(messages);
+    }
+    s.m.write().panes[0].rev += 1;
+    for (pic, bytes) in emoji_art(&["party"]) {
+        s.on_picture(&pic, Ok(Some(bytes)));
+    }
+    s
+}
+
+/// Frames for `n` sixtieths of a second: the mean and the longest, in ms.
+fn timed(rt: &mut Runtime<Teams>, n: usize) -> (f64, f64) {
+    let (mut sum, mut worst) = (0.0f64, 0.0f64);
+    for _ in 0..n {
+        let t = std::time::Instant::now();
+        rt.frame(1.0 / 60.0);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        sum += ms;
+        worst = worst.max(ms);
+    }
+    (sum / n as f64, worst)
+}
+
+#[test]
+fn a_long_transcript_plays_only_the_custom_emoji_in_view_and_lays_nothing_out_for_them() {
+    const ROWS: usize = 600;
+    let mut rt = shown(long_transcript(ROWS));
+    rt.update(|s, _| s.ui.focused = true);
+    settle(&mut rt);
+    let shown_rows = rt.state.ui.transcript.rows[Pane::Main.ix()].clone();
+    assert!(shown_rows.end == ROWS && shown_rows.len() < 40, "at the end, a screenful: {shown_rows:?}");
+    // Every custom emoji's art comes as a GIF; only the last quarter's rows
+    // are in view.
+    let keys = anim_keys();
+    rt.update(|s, _| {
+        for (i, key) in anim_keys().iter().enumerate() {
+            // Seven frames, so two seconds of them don't end on the first.
+            s.on_picture(&Pic::CustomEmoji(key.clone()), Ok(Some(art::animated_gif(&format!("fx-anim-{i}"), 40, 40, 7, 50))));
+        }
+    });
+    rt.state.m.read().media.wait_decoding();
+    settle(&mut rt);
+    let frame_of = |rt: &Runtime<Teams>, k: usize| rt.state.m.read().media.anims.frame(&Pic::CustomEmoji(keys[k].clone()));
+    assert!(frame_of(&rt, 3).is_some(), "the last quarter's plays");
+    for k in 0..3 {
+        assert_eq!(frame_of(&rt, k), None, "nothing decoded for the rows out of view ({k})");
+    }
+    let (commits, first) = (rt.stats.commits, frame_of(&rt, 3));
+    let (playing, playing_worst) = timed(&mut rt, 120);
+    assert_ne!(frame_of(&rt, 3), first, "it plays");
+    assert_eq!(rt.stats.commits, commits, "two seconds of frames with no commit");
+    // The same frames with the window unfocused, when nothing plays.
+    rt.update(|s, _| s.ui.focused = false);
+    settle(&mut rt);
+    let held = frame_of(&rt, 3);
+    let (still, still_worst) = timed(&mut rt, 120);
+    assert_eq!(frame_of(&rt, 3), held, "unfocused, it holds its frame");
+    eprintln!(
+        "long transcript: {ROWS} rows, {} in view ({shown_rows:?}); a frame while the custom emoji play {playing:.3} ms (longest {playing_worst:.3}), while they don't {still:.3} ms (longest {still_worst:.3}); commits while playing: 0",
+        shown_rows.len()
+    );
 }
 
 #[test]

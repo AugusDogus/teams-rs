@@ -150,6 +150,19 @@ impl Pic {
 /// only address an emoji frame is fetched from.
 pub const EMOJI_CDN: &str = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/";
 
+impl Pic {
+    /// A custom emoji's art, which may be animated: by its key, or the
+    /// GPUI app's cached file of one (`reaction-<key>`), as a message's
+    /// text names it.
+    pub fn is_custom_emoji(&self) -> bool {
+        match self {
+            Pic::CustomEmoji(_) => true,
+            Pic::Local(path) => path.rsplit('/').next().is_some_and(|f| f.starts_with("reaction-")),
+            _ => false,
+        }
+    }
+}
+
 /// A decoded picture, ready to draw. Equal (and hashed) by its content, so
 /// a memo whose version holds it redraws when the picture changes.
 #[derive(Clone)]
@@ -421,8 +434,11 @@ impl Media {
         };
         let failed = match result {
             Ok(Some(bytes)) => {
-                // A GIF or WebP from elsewhere plays once its frames are in.
-                if let (Pic::Remote(_), Some(kind)) = (pic, anim::Kind::sniff(&bytes)) {
+                // A GIF or WebP from elsewhere plays once its frames are in,
+                // as does a custom emoji's in a message's text in view.
+                if let Some(kind) = anim::Kind::sniff(&bytes)
+                    && (matches!(pic, Pic::Remote(_)) || (pic.is_custom_emoji() && self.anims.wanted(pic)))
+                {
                     self.anims.offer(pic, kind, bytes.as_slice().into(), &mut self.worker);
                 }
                 entry.slot = Slot::Decoding { image: self.cache.load(bytes), from: Origin::Service, stale };
@@ -613,8 +629,18 @@ impl Media {
     }
 
     /// The animations `region` shows now: those come into view wake the
-    /// window, which may be idle, for the poll to play them.
+    /// window, which may be idle, for the poll to play them. A custom
+    /// emoji's art is read from its file then, the first time it shows (a
+    /// GIF plays, as gpui plays a picture with an id; any other stays
+    /// still).
     pub fn show_animations(&mut self, region: Region, pics: Vec<Pic>) {
+        for pic in pics.iter().filter(|p| p.is_custom_emoji()) {
+            if !self.anims.holds(pic)
+                && let Some(path) = self.disk_path(pic).filter(|p| p.is_file())
+            {
+                self.anims.offer_file(pic, path, &mut self.worker);
+            }
+        }
         if self.anims.show(region, pics, &mut self.worker) {
             (self.wake)();
         }

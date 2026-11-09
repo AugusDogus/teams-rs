@@ -2,7 +2,7 @@
 //! them (`<img>` in a paragraph): each a square of the size the markup
 //! gives (20 pt, or 40 in a message of emoji alone) in the line, centred
 //! on it, from the frame the markup names (the CDN's 20 px frame, or the
-//! 40 px one for emoji alone).
+//! 40 px one for emoji alone); a custom emoji's art plays when it is a GIF.
 //! rune's `El::inline_icon` draws the picture before the emoji's
 //! character, which stays in the text, unseen and of no width, so a
 //! selection over the picture tints its room and copies the character (a
@@ -30,10 +30,12 @@ pub struct Art<'a> {
 }
 
 impl Art<'_> {
-    /// `art`'s still picture, once it has come.
+    /// What `art` is drawn from once it has come: its animation's frames
+    /// once they are in (a custom emoji that is a GIF), else its still
+    /// picture.
     pub fn pixels(&self, art: &EmojiArt) -> Option<Pixels> {
         let pic = pic_of(art, self.custom)?;
-        self.media.picture(&pic).map(|p| p.pixels().clone())
+        self.media.animation(&pic).or_else(|| self.media.picture(&pic).map(|p| p.pixels().clone()))
     }
 }
 

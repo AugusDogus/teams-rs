@@ -168,7 +168,7 @@ impl Teams {
         let messages = conv.messages();
         let rows = &self.ui.transcript.rows[pane.ix()];
         let shown = rows.start.min(messages.len())..rows.end.min(messages.len());
-        messages.get(shown).unwrap_or_default().iter().flat_map(message_animations).collect()
+        messages.get(shown).unwrap_or_default().iter().flat_map(|msg| message_animations(msg, &m.emoji.custom)).collect()
     }
 
     /// The poll's part: a pane's animations play while its transcript is
@@ -237,11 +237,15 @@ fn matte(c: teams_model::theme::Rgba) -> [u8; 3] {
 }
 
 /// What of a message row may animate: its pictures from elsewhere (a GIF
-/// or WebP, known once its bytes come) and a lone emoji's strip.
-pub fn message_animations(m: &MessageVm) -> Vec<Pic> {
+/// or WebP, known once its bytes come), a lone emoji's strip, and the
+/// custom emoji in its text (a GIF, known once its file is read), by
+/// their keys in the tenant's `custom` emoji.
+pub fn message_animations(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     let mut pics: Vec<Pic> = m.images.iter().filter(|im| im.url.is_some()).filter_map(Pic::of_image).collect();
     if let Some(key) = &m.standalone_emoji {
         pics.push(Pic::Emoji(key.clone()));
+    } else {
+        pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)).filter(Pic::is_custom_emoji));
     }
     pics
 }
