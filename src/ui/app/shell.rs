@@ -202,6 +202,15 @@ impl AppRoot {
         }
     }
 
+    /// Scroll the sidebar to a conversation's row when it is listed and
+    /// out of view (a row in sight stays where it is).
+    pub(super) fn reveal_in_sidebar(&self, id: &str) {
+        let row = self.sidebar_rows().iter().position(|r| matches!(r, SideRow::Conv(c) | SideRow::Channel(c) if c.id == id));
+        if let Some(ix) = row {
+            self.sidebar_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Nearest);
+        }
+    }
+
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
         self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id))
     }

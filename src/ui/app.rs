@@ -2623,6 +2623,8 @@ impl AppRoot {
         // opened while unread.
         chat!(self).unread_divider_after = self.find_chat(&id).filter(|c| c.unread).and_then(|c| c.read_until);
         self.set_chat_unread(&id, false);
+        // Its row comes into the sidebar's view, so the list says where you are.
+        self.reveal_in_sidebar(&id);
         chat!(self).selected = Some(id);
         chat!(self).selected_title = title;
         chat!(self).pending_prefill = Some(draft);
