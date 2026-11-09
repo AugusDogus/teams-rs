@@ -60,6 +60,11 @@ pub fn bundled(key: &str) -> Option<&'static [u8]> {
     BUNDLED.iter().find(|(k, _)| *k == key).map(|(_, png)| *png)
 }
 
+/// The classic six's bundled art, by their pictures.
+pub fn bundled_art() -> impl Iterator<Item = (Pic, &'static [u8])> {
+    BUNDLED.iter().map(|(key, png)| (Pic::Reaction((*key).to_owned()), *png))
+}
+
 /// The picture reaction `key` is drawn with: a custom emoji's own, else
 /// the Fluent art.
 pub fn reaction_pic(key: &str) -> Pic {

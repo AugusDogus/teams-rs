@@ -76,7 +76,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .grow(1.0)
         .min_h(0.0)
         .child(stage::view(s, call, room, pane.shown_width(), t))
-        .children(popovers::float(s, call, t));
+        .children(popovers::float(s, call));
     floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle).child(bar(s, call, t));
     let shell = SplitView::new(main)

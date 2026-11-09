@@ -237,7 +237,7 @@ fn grid_row(s: &Teams, i: usize) -> El {
             let mut r = row().h(PICKER_ROW).gap(2.0).items_center();
             for key in keys {
                 let on = mine.as_ref().is_some_and(|m| m.contains(key));
-                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(k.c.icon_muted) } else { face(key, 24.0, &s.m.read().emoji, &s.m.read().media, &t) };
+                let inner = if key == ADD_CUSTOM_EMOJI { icon(&icons::PLUS, 18.0).color(k.c.icon_muted) } else { face(key, 24.0, &s.m.read().emoji, &s.m.read().media) };
                 let kk = key.clone();
                 let cell = col().key(format!("emoji-{key}")).size(CELL, CELL).radius(k.radius.md).center();
                 let cell = if on { cell.fill(k.c.pressed) } else { cell };

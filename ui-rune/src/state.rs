@@ -272,7 +272,7 @@ impl Teams {
         let (sidebar, selected) = Sidebar::from_cache(&cache);
         let (prefs, prefs_file) = crate::prefs::Prefs::read(&cache);
         let ui = WinUi::fresh(&prefs, &cache);
-        let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT);
+        let media = crate::media::Media::quiet(cache.images_dir(), crate::media::Limits::DEFAULT).with_bundled(crate::reactions::bundled_art());
         let read_horizons = cache.load(crate::sync::READ_HORIZONS).unwrap_or_default();
         let compose = crate::composer::ComposeModel::from_cache(&cache);
         let emoji = crate::reactions::EmojiBook::from_cache(&cache);
@@ -337,7 +337,7 @@ impl Teams {
     /// This window drawn on screen: its pictures wake it as they decode
     /// (`wake`), and its clock follows the wall between frames.
     pub fn windowed(mut self, wake: rune::Waker) -> Teams {
-        self.m.write().media = crate::media::Media::new(wake.clone(), self.svc.cache.images_dir(), crate::media::Limits::DEFAULT);
+        self.m.write().media = crate::media::Media::new(wake.clone(), self.svc.cache.images_dir(), crate::media::Limits::DEFAULT).with_bundled(crate::reactions::bundled_art());
         self.ui.clock = crate::timers::Clock::wall();
         // The calendar on the system's clock, and the reminders' dev hook.
         self.ui.cal = crate::calendar::CalUi::system();

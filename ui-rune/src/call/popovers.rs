@@ -146,14 +146,14 @@ fn reactions(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let faces = CALL_REACTIONS.iter().map(|&name| {
         k.interactive(col().key(format!("call-react-{name}")).role("button").label(name).size(40.0, 40.0).radius(k.radius.md).center())
-            .child(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE, t))
+            .child(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE))
             .on_press(move |s: &mut Teams| s.react_on_call(name))
     });
     crate::reactions::popup::surface(t, row().key("call-reactions").padding(6.0).gap(4.0), k.radius.xl).children(faces)
 }
 
 /// The reaction we sent, large over the stage's corner while it floats.
-pub fn float(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
+pub fn float(s: &Teams, call: &ActiveCall) -> Option<El> {
     let (name, _) = call.reaction.as_ref()?;
     // It rises 12 points as it comes, with a fade (`chrome::rise`).
     Some(
@@ -161,6 +161,6 @@ pub fn float(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
             .key("call-reaction-float")
             .pin(Some(24.0), None, None, Some(24.0))
             .transition(chrome::rise())
-            .child(crate::call::faces::face(s, name, crate::call::faces::FLOAT_FACE, t)),
+            .child(crate::call::faces::face(s, name, crate::call::faces::FLOAT_FACE)),
     )
 }

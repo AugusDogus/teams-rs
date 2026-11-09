@@ -258,18 +258,19 @@ fn header(name: &str, time: &str, t: &Look) -> El {
 
 /// A message that is one emoji: its art in a 40 pt slot, playing once its
 /// strip has come (the GPUI app's animated art), the CDN's still frame
-/// until then, its character before either; the same size every way. The
-/// character stays over the art, unseen, for a selection to copy.
+/// until then, the slot blank before either and for good when neither can
+/// be had (the GPUI app's picture has no stand-in). The character stays in
+/// the slot, unseen, for a selection to copy.
 fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
     let face = teams_core::util::html_to_text(&m.html);
-    let glyph = text(face).key("e").font(BIG_EMOJI).selectable(true).selection_color(t.selection);
+    let glyph = text(face).key("e").font(BIG_EMOJI).color(Color::TRANSPARENT).selectable(true).selection_color(t.selection);
     let slot = col().size(40.0, 40.0).center();
     let pic = Pic::Emoji(key.to_owned());
     if let Some(frames) = media.animation(&pic) {
-        return slot.key("emoji-art").role("image").pixels(&frames).child(glyph.color(Color::TRANSPARENT));
+        return slot.key("emoji-art").role("image").pixels(&frames).child(glyph);
     }
     match media.picture(&pic) {
-        Some(art) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph.color(Color::TRANSPARENT)),
+        Some(art) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph),
         None => slot.child(glyph),
     }
 }

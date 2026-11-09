@@ -335,6 +335,24 @@ impl Media {
         }
     }
 
+    /// `pictures` in hand from the start, decoded now: the classic six
+    /// reactions' bundled art, which the GPUI app has from its start
+    /// (`load_reaction_images`), so a face of one is never blank. One
+    /// that doesn't decode is asked for as any other.
+    pub fn with_bundled(mut self, pictures: impl IntoIterator<Item = (Pic, &'static [u8])>) -> Media {
+        for (pic, bytes) in pictures {
+            let image = self.cache.load(bytes);
+            if let Err(e) = image.wait() {
+                log::warn!("bundled picture {pic:?} didn't decode: {e}");
+                continue;
+            }
+            let shown = Shown { bytes: decoded_bytes(&image), picture: Picture(image) };
+            self.bytes += shown.bytes;
+            self.entries.insert(pic, Entry { slot: Slot::Ready(shown), used: 0 });
+        }
+        self
+    }
+
     /// What wakes the window (a video's pictures wake it too).
     pub fn waker(&self) -> Waker {
         self.wake.clone()

@@ -11,7 +11,6 @@
 use rune::{El, SurfaceFit, el};
 use teams_model::call::CALL_REACTIONS;
 
-use crate::look::Look;
 use crate::media::{Pic, Region};
 use crate::state::Teams;
 
@@ -36,18 +35,23 @@ pub fn strip_url(name: &str, px: u32) -> String {
 
 /// Reaction `name`'s face, `size` points across: its strip playing once
 /// it is in, else still.
-pub fn face(s: &Teams, name: &str, size: f32, t: &Look) -> El {
+pub fn face(s: &Teams, name: &str, size: f32) -> El {
     let m = s.m.read();
     match m.media.animation(&pic(name, size)) {
         Some(frames) => el().role("image").label(name).size(size, size).pixels_fit(&frames, SurfaceFit::Fit),
-        None => crate::reactions::chips::face(name, size, &m.emoji, &m.media, t),
+        None => crate::reactions::chips::face(name, size, &m.emoji, &m.media),
     }
 }
 
 impl Teams {
     /// The React picker opened: every reaction's strips are wanted, for
-    /// its faces and for the float, once each.
+    /// its faces and for the float, once each, and the still face each is
+    /// until its strip plays (the classic six's bundled, as the GPUI app's
+    /// `reaction_face` has them from the start).
     pub fn want_call_reaction_faces(&mut self) {
+        for name in CALL_REACTIONS {
+            self.want_picture(&crate::reactions::reaction_pic(name));
+        }
         for size in [PICKER_FACE, FLOAT_FACE] {
             for name in CALL_REACTIONS {
                 let pic = pic(name, size);

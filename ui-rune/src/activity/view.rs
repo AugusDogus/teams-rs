@@ -104,7 +104,7 @@ fn activity_row(s: &Teams, i: usize) -> El {
     let known = s.known_names(Pane::Main);
     let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, (&reaction, art, s.m.read().emoji.rev), &age, picture.is_some(), (t.rev, known.len()));
     memo(key.clone(), version, || {
-        let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &s.m.read().emoji, &s.m.read().media, &t));
+        let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &s.m.read().emoji, &s.m.read().media));
         let line = row()
             .gap(6.0)
             .items_center()

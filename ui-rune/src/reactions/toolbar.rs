@@ -190,7 +190,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
         let cell = col().key(format!("bar-rx{i}")).role("button").label(key.clone()).size(BUTTON, BUTTON).radius(k.radius.md).center();
         let cell = if *mine { cell.fill(k.c.pressed) } else { cell };
-        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media, t)).on_press_tx(move |s: &mut Teams, tx| {
+        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media)).on_press_tx(move |s: &mut Teams, tx| {
             tx.instant();
             s.toggle_reaction(pane, &m, &kk, !on_now);
         }));

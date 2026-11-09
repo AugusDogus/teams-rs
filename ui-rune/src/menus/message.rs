@@ -124,7 +124,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let mut quick = row().key("msg-menu-reactions").gap(2.0).px(2.0).py(2.0);
     for key in s.m.read().emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
-        let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media, &t);
+        let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media);
         let cell = cell(&t, format!("msg-menu-react-{key}"), &key, face);
         let cell = if mine { cell.fill(k.c.pressed) } else { cell };
         let id = m.msg_id.clone();

@@ -310,6 +310,50 @@ fn the_art_of_emoji_in_text_is_asked_for_with_the_rows_pictures() {
     assert!(media.holds(&Pic::Local(SHIPIT_FILE.to_owned())), "the cached file of one the list lacks");
 }
 
+/// Tomas's lone emoji.
+const LONE: &str = "1761837300000";
+
+#[test]
+fn a_lone_emoji_and_a_reactions_face_are_blank_until_their_art_comes() {
+    let mut s = emoji_chat();
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
+        && let teams_rune::History::Known(messages) = &mut conv.history
+        && let Some(m) = messages.iter_mut().find(|m| m.id == LENA)
+    {
+        m.reactions.push(("fire".to_owned(), 2, false));
+    }
+    let mut rt = shown(s);
+    reveal(&mut rt, LONE);
+    // The GPUI app's 40 pt slot shows its picture or nothing, never the
+    // emoji font; the character stays in it, unseen, for a copy.
+    let lone = text_in(&rt, LONE, "e");
+    assert_eq!((lone.text.as_deref(), lone.text_color.map(|c| c.a)), (Some("😆"), Some(0.0)));
+    assert!(rt.find("emoji-art").is_none(), "no art yet");
+    // A reaction's face likewise (the GPUI app's `reaction_face`).
+    reveal(&mut rt, LENA);
+    let chip = element(&rt, &format!("rx-{LENA}-fire")).path;
+    let face = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{chip}/")) && e.text.as_deref() == Some("🔥")).unwrap_or_else(|| panic!("no face in {chip}"));
+    assert_eq!(face.text_color.map(|c| c.a), Some(0.0), "{face:?}");
+}
+
+#[test]
+fn the_reactions_a_message_offers_have_their_art_before_its_bar_or_menu_opens() {
+    // The GPUI app has the classic six's bundled pictures from the start,
+    // so its hover bar and menu never show a reaction blank.
+    let rt = shown(emoji_chat());
+    let (top, m) = (rt.state.m.read().emoji.top(), rt.state.m.read());
+    let bundled: Vec<&String> = top.iter().filter(|k| teams_rune::reactions::bundled(k).is_some()).collect();
+    assert!(!bundled.is_empty(), "{top:?}");
+    for key in bundled {
+        assert!(m.media.picture(&Pic::Reaction(key.clone())).is_some(), "{key}'s art in hand");
+    }
+    // In hand as the window's state is made, before any frame.
+    let s = testing::fixtures();
+    for key in ["like", "heart", "laugh", "surprised", "sad", "angry"] {
+        assert!(s.m.read().media.picture(&Pic::Reaction(key.to_owned())).is_some(), "{key}'s bundled art from the start");
+    }
+}
+
 thread_local! {
     /// The width [`run_view`] draws its paragraph at.
     static RUN_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(300.0) };

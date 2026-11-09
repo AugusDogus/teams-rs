@@ -44,11 +44,11 @@ pub struct PeopleHover {
 }
 
 /// Reaction `key`'s face at `size`: its art once it has come, the
-/// classic six's bundled; until then a Fluent reaction's character, a
-/// custom emoji's empty place (never its key), the same size either way.
-/// A Fluent reaction's character (the catalog's, `book`) stays under its
-/// art, unseen, as what the face says.
-pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media, t: &Look) -> El {
+/// classic six's bundled; until then an empty place the same size, as the
+/// GPUI app's `reaction_face` (never the emoji font, whose pictures aren't
+/// Teams', nor a custom emoji's key). A Fluent reaction's character (the
+/// catalog's, `book`) stays in it, unseen, as what the face says.
+pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
     let slot = col().size(size, size).center();
     let glyph = || text(book.glyph(key)).font(TextStyle::new(size * 0.94, 400.0).lh(size));
     match media.picture(&reaction_pic(key)) {
@@ -57,7 +57,7 @@ pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media, t: &Look) -> 
         }
         Some(art) => slot.role("image").label(key).pixels_fit(art.pixels(), SurfaceFit::Fit).child(glyph().color(Color::TRANSPARENT)),
         None if key.contains(';') => slot,
-        None => slot.child(glyph().color(t.text)),
+        None => slot.child(glyph().color(Color::TRANSPARENT)),
     }
 }
 
@@ -84,7 +84,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
             .border(1.0, if *mine { t.accent_edge } else { kit.c.border_base });
         let mut chip = kit
             .interactive(chip)
-            .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media, t)))
+            .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media)))
             .on_press_tx(move |s: &mut Teams, tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
@@ -180,7 +180,7 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let k = &t.kit;
     let mut list = col()
         .gap(1.0)
-        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media, t)).child(text(people.len().to_string()).font(k.ty.small).color(t.tertiary)));
+        .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media)).child(text(people.len().to_string()).font(k.ty.small).color(t.tertiary)));
     for (id, name) in &people {
         let picture = media.picture(&Pic::Avatar(id.clone()));
         list = list.child(

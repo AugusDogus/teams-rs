@@ -131,8 +131,10 @@ impl Teams {
     /// `pane`'s transcript shows rows `rows`: their senders' pictures,
     /// their pictures, a lone emoji's art (and its animated strip), the art
     /// of the emoji in their text, reactions' art and link previews'
-    /// pictures are wanted, for the rows around too; the animations of the
-    /// rows in view play while the transcript is drawn.
+    /// pictures are wanted, for the rows around too, and the art of the
+    /// reactions a message's hover bar and menu offer (the classic six's
+    /// bundled, which the GPUI app has from the start); the animations of
+    /// the rows in view play while the transcript is drawn.
     pub(crate) fn want_message_pictures(&mut self, pane: Pane, rows: Range<usize>) {
         self.ui.transcript.rows[pane.ix()] = rows.clone();
         let drawn = self.transcript_drawn(pane);
@@ -144,7 +146,8 @@ impl Teams {
             let messages = conv.messages();
             let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
             let near = messages.get(around).unwrap_or_default();
-            let pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
+            let mut pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
+            pics.extend(m.emoji.top().iter().map(|key| crate::reactions::reaction_pic(key)));
             let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
             (pics, strips)
         };
