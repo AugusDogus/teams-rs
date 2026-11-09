@@ -2053,18 +2053,27 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         (Some(s), None) => s.format("%-I:%M %p").to_string(),
         _ => String::new(),
     };
-    let place = if e.online && e.location.is_empty() { "Microsoft Teams".to_string() } else { e.location.clone() };
+    // A link for a place (a meeting's join URL pasted in) says less than
+    // its name: a Teams link is "Microsoft Teams", any other is left out.
+    let place = if (e.online && e.location.is_empty()) || e.location.contains("teams.microsoft.com") {
+        "Microsoft Teams".to_string()
+    } else if e.location.starts_with("http") {
+        String::new()
+    } else {
+        e.location.clone()
+    };
     // Rows as the card's height has room, read top down as the official
     // client and Google's do: the title alone (its start beside it), then
     // the time under it, then the place.
     let one_row = height < 40.0;
     let cramped = room == Room::Cramped;
-    // Side by side, a card is the title and its start: the title wraps to
-    // a second line where there's height, and the place and the
-    // organizer's picture are left to the flyout.
-    let wrap_title = cramped && !one_row && height >= 48.0 && !streamer;
+    // The title comes first: it wraps to a second line where there's
+    // height, the time and place take the rows left under it, and side by
+    // side a card is the title and its start alone, the place and the
+    // organizer's picture left to the flyout.
+    let wrap_title = !one_row && height >= 48.0 && !streamer;
     let shows_time = !one_row && (!wrap_title || height >= 56.0);
-    let shows_place = height >= 58.0 && !place.is_empty() && !cramped;
+    let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
     let grips_app = app.clone();
