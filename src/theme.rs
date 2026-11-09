@@ -729,7 +729,7 @@ impl Theme {
     /// linked passage reads as comfortably as the text around it (the
     /// bare accent is too dark to read at length on the dark canvas).
     pub fn link(&self) -> Hsla {
-        if self.is_dark { mix(self.accent, gpui::white(), 0.32) } else { mix(self.accent, gpui::black(), 0.12) }
+        if self.is_dark { mix(self.accent, gpui::white(), 0.42) } else { mix(self.accent, gpui::black(), 0.15) }
     }
 
     /// The frosted glass the composer is made of (T3 Code's composer's):
@@ -872,24 +872,26 @@ impl Theme {
         Self {
             is_dark: true,
             glass_opacity: 0.8,
-            canvas: rgb(0x1A1A1A).into(),
+            // Nearer black than charcoal, as T3 Code's dark is, so text and
+            // the raised surfaces stand off it.
+            canvas: rgb(0x151515).into(),
             sidebar: if cfg!(target_os = "macos") {
                 transparent_black()
             } else {
-                rgb(0x181818).into()
+                rgb(0x121212).into()
             },
             sidebar_item_background: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_row_hover: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.06),
-            sidebar_text: rgb(0xE2E2E2).into(),
-            sidebar_text_muted: rgb(0x7D7D7D).into(),
-            raised: rgb(0x232323).into(),
-            message: rgb(0x232323).into(),
-            message_text: rgb(0xE2E2E2).into(),
+            sidebar_text: rgb(0xEDEDED).into(),
+            sidebar_text_muted: rgb(0x969696).into(),
+            raised: rgb(0x222222).into(),
+            message: rgb(0x222222).into(),
+            message_text: rgb(0xEDEDED).into(),
             action: rgb(0x7F85F5).into(),
             on_action: rgb(0xFFFFFF).into(),
-            composer: rgb(0x212121).into(),
-            inset: rgb(0x151515).into(),
+            composer: rgb(0x1E1E1E).into(),
+            inset: rgb(0x101010).into(),
             overlay: hsla(220.0 / 360.0, 0.10, 0.90, 0.05),
             overlay_strong: hsla(220.0 / 360.0, 0.10, 0.90, 0.09),
 
@@ -897,16 +899,16 @@ impl Theme {
             border_strong: t3_borders(true).1,
             sidebar_border: t3_borders(true).0,
 
-            text: rgb(0xE2E2E2).into(),
-            text_secondary: rgb(0xA3A3A3).into(),
-            text_tertiary: rgb(0x999999).into(),
-            text_ghost: rgb(0x6B6B6B).into(),
+            text: rgb(0xEDEDED).into(),
+            text_secondary: rgb(0xB0B0B0).into(),
+            text_tertiary: rgb(0x969696).into(),
+            text_ghost: rgb(0x6E6E6E).into(),
 
             accent: rgb(0x7F85F5).into(),
 
             selection: hsla(211.0 / 360.0, 1.0, 0.50, 0.55),
-            code_bg: rgb(0x222222).into(),
-            code_text: rgb(0xE2E2E2).into(),
+            code_bg: rgb(0x1F1F1F).into(),
+            code_text: rgb(0xEDEDED).into(),
 
             inverse: rgb(0xE7E9EC).into(),
             on_inverse: rgb(0x17181C).into(),

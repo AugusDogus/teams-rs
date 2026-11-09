@@ -723,7 +723,7 @@ impl AppRoot {
                     app.update(cx, |this, cx| this.open_activity(ix, cx)).ok();
                 })
                 // Unread rows sit on a faint wash of the accent beside the dot.
-                .when(unread, |d| d.bg(t.accent.opacity(0.07)))
+                .when(unread, |d| d.bg(t.accent.opacity(0.11)))
                 .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                 .child(
                     div()
@@ -760,7 +760,7 @@ impl AppRoot {
                                         d.child(
                                             div()
                                                 .flex_none()
-                                                .max_w(px(220.))
+                                                .max_w(px(160.))
                                                 .h(px(18.))
                                                 .px(px(6.))
                                                 .rounded(px(5.))

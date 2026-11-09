@@ -523,6 +523,7 @@ impl AppRoot {
         let theme = Theme::current(cx);
         let page = self.settings_page.unwrap_or(SettingsPage::General);
         let content_scrolled = self.settings_scroll.offset().y < px(-1.);
+        let more_below = self.settings_scroll.offset().y > -self.settings_scroll.max_offset().y + px(1.);
         let body = match page {
             SettingsPage::General => self.render_general_settings(cx),
             SettingsPage::Appearance => self.render_appearance_settings(cx),
@@ -586,7 +587,19 @@ impl AppRoot {
                         .px(px(28.))
                         .child(inner),
                 )
-                .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar)),
+                .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar))
+                // A fade over the bottom edge while more is below.
+                .when(more_below, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(36.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
+                    )
+                }),
             )
     }
 
@@ -960,9 +973,9 @@ impl AppRoot {
                 .bg(theme.raised)
                 .child(
                     div()
-                        .h(px(112.))
+                        .h(px(100.))
                         .px(px(12.))
-                        .pt(px(10.))
+                        .pt(px(6.))
                         .flex()
                         .items_center()
                         .justify_center()

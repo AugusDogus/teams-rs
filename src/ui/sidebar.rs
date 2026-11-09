@@ -1207,6 +1207,7 @@ impl Render for SidebarView {
                     .flex_1()
                     .min_h_0()
                     .when(self.scroll.base_handle().offset().y < px(-1.), |d| d.border_t_1().border_color(t.sidebar_border))
+
                     .child(
                         // The scrollbar overlays the list's viewport, so the
                         // list must span the full sidebar width for the thumb
@@ -1232,7 +1233,20 @@ impl Render for SidebarView {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(self.scroll.base_handle()), &self.bar)),
+                    .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(self.scroll.base_handle()), &self.bar))
+                    // And a short shade under it, so the row it cuts reads as
+                    // scrolled under rather than cropped.
+                    .when(self.scroll.base_handle().offset().y < px(-1.), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(14.))
+                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.sidebar, 0.), gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 1.))),
+                        )
+                    }),
             )
             .children(self.render_activity_stack(cx))
             .child(self.render_footer(cx))

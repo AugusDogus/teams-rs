@@ -2107,11 +2107,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        )
-        // A one-line card keeps its start beside the title where it fits.
-        .when(one_row && room == Room::Wide, |d| {
-            d.child(div().flex_none().text_size(px(11.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
-        });
+        );
     let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
