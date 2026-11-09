@@ -348,7 +348,7 @@ impl SidebarView {
                     .into_any_element()
             }
             SideRow::Team { id, name, expanded, unread, muted } => {
-                let (bg, fg) = super::app::avatar_colors(&id);
+                let (bg, _) = super::app::avatar_colors(&id);
                 let (menu_id, menu_unread) = (id.clone(), unread);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
@@ -385,8 +385,11 @@ impl SidebarView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(bg)
-                            .text_color(fg)
+                            // A tint of the team's colour with the letters in
+                            // it, as T3 Code's project tiles: full-strength
+                            // squares had been the loudest thing in the list.
+                            .bg(gpui::Hsla { a: 0.22, ..bg })
+                            .text_color(crate::theme::mix(bg, gpui::white(), 0.45))
                             .text_size(px(10.))
                             .font_weight(FontWeight::BOLD)
                             .child(super::app::initials(&look.shown_name(&name))),

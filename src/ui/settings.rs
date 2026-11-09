@@ -983,7 +983,7 @@ impl AppRoot {
                         .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
                         .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
-                .child(div().h(px(36.)).px(px(12.)).pb(px(6.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
+                .child(div().h(px(32.)).px(px(12.)).pb(px(6.)).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
         for p in crate::theme::built_in_palettes() {

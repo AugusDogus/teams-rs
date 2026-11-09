@@ -1437,6 +1437,17 @@ impl AppRoot {
                             ),
                     )
                     .child(wheel_capture)
+                    // What scrolls up under the header fades out there
+                    // rather than being sliced by its edge.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(16.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
+                    )
                     .child(zone_recorder(&chat!(self).transcript_zone))
                     .child(crate::ui::scrollbar::vertical(&target, &chat!(self).transcript_bar))
                     // Under the lightbox the toast is drawn by the lightbox
@@ -1784,12 +1795,13 @@ impl AppRoot {
                                 .children(toolbar),
                         )
                         .when(!msg.reactions.is_empty(), |d| {
-                            // Overlap the badge onto the bubble's bottom edge,
-                            // like Teams, instead of floating detached below it.
+                            // Just under the bubble, the same for ours and
+                            // others': overlapping its edge, they had read as
+                            // part of one bubble and apart from another.
                             d.child(
                                 div()
-                                    .mt(px(-11.))
-                                    .pr(px(8.))
+                                    .mt(px(3.))
+                                    .pr(px(4.))
                                     .child(self.render_reactions(msg, t, cx)),
                             )
                         })
@@ -1977,8 +1989,8 @@ impl AppRoot {
                     .when(!msg.reactions.is_empty(), |d| {
                         d.child(
                             div()
-                                .mt(px(-11.))
-                                .ml(px(8.))
+                                .mt(px(3.))
+                                .ml(px(4.))
                                 .child(self.render_reactions(msg, t, cx)),
                         )
                     }),
