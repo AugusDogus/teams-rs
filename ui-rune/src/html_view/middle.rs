@@ -5,25 +5,56 @@
 //! (`runtime/input/pointer.rs` `link_down`), gives other buttons only to
 //! an element taking them (`El::pointer_buttons`) with no link lookup
 //! (`runtime/input/gesture.rs` `button_down`), and a `Link` has no
-//! geometry an app can read (`text/span.rs`). So the text takes the middle
-//! button itself (`on_press`, which leaves drag selection alone where
-//! `on_drag` would end it) and tells which link was pressed from where
-//! its glyphs are: a clear `TextHighlight` keyed over the whole text, over
-//! each link and over each link's first and last characters, whose boxes
-//! the view reads unscrolled (`memo::layout`; scrolling moves none of
-//! them); the pointer's place in the text comes from its moves over it
-//! (`on_pointer_move_any`, no view run). A link on one line is its box;
-//! one wrapped over lines runs from its first character to the line's
-//! end, over the lines between, and from the line's start to its last
+//! geometry an app can read (`text/span.rs`). The middle press is the
+//! transcript's, as the GPUI app's list takes it for autoscroll
+//! (`autoscroll::on_middle`; a text taking it, `on_press` or `on_drag`,
+//! would keep it from the list, and `on_drag` would end drag selection).
+//! The text tells which link the pointer is over from where its glyphs
+//! are: a clear `TextHighlight` keyed over the whole text, over each link
+//! and over each link's first and last characters, whose boxes the view
+//! reads unscrolled (`memo::layout`; scrolling moves none of them), and
+//! the pointer's place in the text from its moves over it
+//! (`on_pointer_move_local`, no view run), kept as the window's
+//! [`LinkUnder`]. A middle click there, released in autoscroll's dead
+//! zone on the same link, opens it. A link on one line is its box; one
+//! wrapped over lines runs from its first character to the line's end,
+//! over the lines between, and from the line's start to its last
 //! character.
 
-use std::cell::Cell;
 use std::ops::Range;
-use std::rc::Rc;
 
-use rune::{Color, El, PointerButton, TextHighlight};
+use rune::{Color, El, PointerEvent, TextHighlight, Tx};
 
-use crate::state::Teams;
+use crate::scrollbar::Surface;
+use crate::state::{Pane, Teams};
+
+/// The link of a message's text the pointer was last seen over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkUnder {
+    pane: Pane,
+    href: String,
+    /// Where the pointer was, in window points, and the transcript's
+    /// offset then: a press anywhere else, or after the list has moved
+    /// under a still pointer, is not on it.
+    at: (f32, f32),
+    offset: Option<f32>,
+}
+
+impl Teams {
+    /// The link of a message in `pane` under a press at `at` (window
+    /// points): the one the pointer was last seen over, if it is still
+    /// there with the list where it was.
+    pub(crate) fn link_under(&self, pane: Pane, at: (f32, f32)) -> Option<String> {
+        let l = self.ui.link_under.as_ref()?;
+        let near = |a: f32, b: f32| (a - b).abs() <= 0.5;
+        let offset = self.scroll_pos(Surface::Transcript(pane)).map(|p| p.offset[1]);
+        let still = match (l.offset, offset) {
+            (Some(a), Some(b)) => near(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        (l.pane == pane && near(l.at.0, at.0) && near(l.at.1, at.1) && still).then(|| l.href.clone())
+    }
+}
 
 /// Where a link's glyphs are, in its text's own points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,9 +88,10 @@ fn link_at(boxes: &[(LinkBox, String)], x: f32, y: f32) -> Option<&str> {
 }
 
 /// The text `e` (`len` bytes, its links `links` by their drawn ranges and
-/// targets) opening a link on a middle click, `tag` naming it uniquely in
-/// the window for its highlights' keys.
-pub fn opens_on_middle_click(e: El, tag: &str, len: usize, text: &str, links: &[(Range<usize>, String)]) -> El {
+/// targets), a message's in `pane`, saying which link the pointer is over
+/// for a middle click to open; `tag` names it uniquely in the window for
+/// its highlights' keys.
+pub fn opens_on_middle_click(e: El, pane: Pane, tag: &str, len: usize, text: &str, links: &[(Range<usize>, String)]) -> El {
     let whole = format!("ml:{tag}");
     let mut e = e.text_highlight(clear(0..len).key(whole.clone()));
     let mut boxes = Vec::new();
@@ -78,21 +110,12 @@ pub fn opens_on_middle_click(e: El, tag: &str, len: usize, text: &str, links: &[
             boxes.push((LinkBox { all: local(all), first: local(first), last: local(last) }, href.clone()));
         }
     }
-    let at = Rc::new(Cell::new(None::<(f32, f32)>));
-    let seen = at.clone();
-    e.on_pointer_move_any(move |p, tx| {
-        seen.set(Some((p.x, p.y)));
+    // Over this text the pointer is over no other's links, so a move here
+    // off its links says the pointer is over none.
+    e.on_pointer_move_local(move |s: &mut Teams, p: PointerEvent, tx: &mut Tx| {
+        let offset = s.scroll_pos(Surface::Transcript(pane)).map(|p| p.offset[1]);
+        s.ui.link_under = link_at(&boxes, p.x, p.y).map(|href| LinkUnder { pane, href: href.to_owned(), at: (p.window_x, p.window_y), offset });
         tx.live_only();
-    })
-    .pointer_buttons([PointerButton::Middle])
-    .on_press_tx(move |s: &mut Teams, tx| {
-        if tx.button() != PointerButton::Middle {
-            return;
-        }
-        if let Some(href) = at.get().and_then(|(x, y)| link_at(&boxes, x, y)) {
-            let href = href.to_owned();
-            s.open_link(&href, tx);
-        }
     })
 }
 

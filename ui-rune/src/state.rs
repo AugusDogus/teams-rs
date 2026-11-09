@@ -158,6 +158,9 @@ pub struct WinUi {
     /// while one runs.
     pub scrollbars: crate::scrollbar::Scrollbars,
     pub autoscroll: Option<crate::autoscroll::Session>,
+    /// The link of a message's text the pointer was last over, for a
+    /// middle click on it (`html_view::middle`).
+    pub link_under: Option<crate::html_view::LinkUnder>,
 }
 
 /// The sidebar's chat tree, and the rows its list draws from it.
@@ -513,6 +516,7 @@ impl WinUi {
             recordings: crate::recordings::RecordingsUi::of(cache),
             scrollbars: Default::default(),
             autoscroll: None,
+            link_under: None,
         }
     }
 }

@@ -361,7 +361,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     if let Some(LinkMenuOf::Message(pane, id)) = &cx.menu
         && has_links
     {
-        e = super::middle::opens_on_middle_click(e, &format!("{}:{id}:{key}", pane.key()), drawn.text.len(), &drawn.text, &targets);
+        e = super::middle::opens_on_middle_click(e, *pane, &format!("{}:{id}:{key}", pane.key()), drawn.text.len(), &drawn.text, &targets);
     }
     for link in links {
         e = e.link(link);

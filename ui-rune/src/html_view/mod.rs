@@ -8,6 +8,7 @@ pub mod parse;
 mod render;
 
 pub use emoji::Art;
+pub use middle::LinkUnder;
 pub use parse::{Block, EmojiArt, Inline, Mark, parse};
 pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block, plain, plain_emoji};
 

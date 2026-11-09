@@ -274,6 +274,15 @@ fn a_middle_click_on_a_messages_link_opens_it_and_nowhere_else_does() {
     assert!(!hits.is_empty(), "the link opened");
     assert!(hits.iter().all(|o| o.as_slice() == ["https://example.com/build/42".to_owned()]), "{hits:?}");
     assert!(hits.len() < opened.len() / 2, "and only over the link: {} of {}", hits.len(), opened.len());
+    // A click beside the link leaves the transcript's autoscroll on,
+    // sticky, as the GPUI app's list does, until the next press, which it
+    // takes; one ends what the sweep's last click left.
+    if rt.state.autoscrolling().is_some() {
+        rt.button_down(x, y, PointerButton::Middle);
+        rt.button_up(x, y, PointerButton::Middle);
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.autoscrolling().is_none());
     // A primary press on its words still selects them.
     let start = body.rect[0] + 2.0;
     rt.pointer_move(start, y);

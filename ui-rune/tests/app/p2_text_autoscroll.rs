@@ -112,3 +112,83 @@ fn a_middle_drag_scrolls_an_events_invitation_and_a_drag_over_it_still_selects()
     let selected = drag_select(&mut rt, "ev-dlg-body", "ev-body.", true);
     assert!(selected.is_some_and(|t| t.contains("Fixture agenda item")), "the invitation's text selects");
 }
+
+/// The x of a point along `y` from `from` to `to` that a primary click
+/// opens a link at (`on_link`), or opens none at.
+fn probe_link(rt: &mut Runtime<Teams>, (from, to): (f32, f32), y: f32, on_link: bool) -> Option<f32> {
+    let mut x = from;
+    while x < to {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+        let opened = !rt.take_url_requests().is_empty();
+        if opened == on_link {
+            return Some(x);
+        }
+        // Past the click slop, so no two pair into a double click.
+        x += 5.0;
+    }
+    None
+}
+
+#[test]
+fn a_middle_press_beside_a_messages_link_scrolls_and_a_click_on_the_link_opens_it() {
+    const MINE_LINK: &str = "1761577800000";
+    let mut rt = testing::runtime(testing::showcase());
+    let key = format!("m-{MINE_LINK}");
+    rt.update(move |_, tx| tx.scroll_into_view(key.clone()));
+    settle(&mut rt);
+    let surface = Surface::Transcript(Pane::Main);
+    let row = element(&rt, &format!("m-{MINE_LINK}")).path;
+    let body = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("b0.0")).map(|e| e.rect);
+    let Some([bx, by, bw, bh]) = body else { panic!("the message's text") };
+    let y = by + bh / 2.0;
+    let span = (bx + 2.0, bx + bw - 2.0);
+    let Some(on) = probe_link(&mut rt, span, y, true) else { panic!("no link in the text") };
+    let Some(off) = probe_link(&mut rt, span, y, false) else { panic!("no words beside the link") };
+
+    // A middle click on the link opens it and leaves no session.
+    rt.pointer_move(on, y);
+    rt.frame(FRAME);
+    rt.button_down(on, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    rt.button_up(on, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    assert_eq!(rt.take_url_requests(), ["https://example.com/build/42".to_owned()]);
+    assert!(rt.state.autoscrolling().is_none(), "a link's click starts no autoscroll");
+
+    // A middle click on its words beside the link opens nothing and stays
+    // on, sticky, as on the rest of the list; the next press ends it.
+    rt.pointer_move(off, y);
+    rt.frame(FRAME);
+    rt.button_down(off, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    assert!(rt.state.autoscrolling().is_some_and(|a| a.surface == surface), "the press beside the link anchors a session");
+    rt.button_up(off, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    assert!(rt.take_url_requests().is_empty());
+    assert!(rt.state.autoscrolling().is_some_and(|a| !a.held()), "a click stays on");
+    rt.button_down(off, y, PointerButton::Middle);
+    rt.button_up(off, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    assert!(rt.state.autoscrolling().is_none(), "the next press ends it");
+    assert!(rt.take_url_requests().is_empty());
+
+    // Held there and dragged, it scrolls the transcript.
+    let before = offset(&rt, surface);
+    rt.pointer_move(off, y);
+    rt.button_down(off, y, PointerButton::Middle);
+    rt.frame(FRAME);
+    for step in 1..=6 {
+        rt.pointer_move(off, y - 60.0 * step as f32 / 6.0);
+        rt.frame(FRAME);
+    }
+    for _ in 0..30 {
+        rt.frame(FRAME);
+    }
+    rt.button_up(off, y - 60.0, PointerButton::Middle);
+    rt.frame(FRAME);
+    assert!(offset(&rt, surface) - before < -40.0, "it scrolled up: {}", offset(&rt, surface) - before);
+    assert!(rt.state.autoscrolling().is_none(), "a drag, over on release");
+}
