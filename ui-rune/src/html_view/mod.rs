@@ -3,6 +3,7 @@
 //! ([`blocks`]), as the GPUI app's HTML renderer draws them.
 
 pub mod emoji;
+mod middle;
 pub mod parse;
 mod render;
 

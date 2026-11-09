@@ -5,14 +5,15 @@
 //! field lets the keyboard go, the press landing where it does; the names
 //! in the suggestion lists, New event's calendars, the event dialog's
 //! title and the Files path blurred in streamer mode; a picked person in
-//! the box drawn as the GPUI app's chip, their face and name.
+//! the box drawn as the GPUI app's chip, their face and name; a middle
+//! click on a message's link opening it.
 
-use rune::{ClipboardContent, ElementInfo, Key, Mods, Runtime};
+use rune::{ClipboardContent, ElementInfo, Key, Mods, PointerButton, Runtime};
 use teams_model::calendar::CalView;
 use teams_model::new_event::EventPicker;
 use teams_model::streamer::scramble;
 use teams_rune::cal_scenes as fx;
-use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, settle, tap};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, settle, showcase, tap};
 use teams_rune::{Pane, Teams};
 
 fn shown(state: Teams) -> Runtime<Teams> {
@@ -231,4 +232,42 @@ fn a_picked_person_is_a_chip_of_their_face_and_name_over_the_clear_pill() {
     let words = scramble("Sam Adeyemi");
     let label = under(&rt, "chip-0-0").into_iter().find(|e| e.text.as_deref() == Some(words.as_str())).unwrap_or_else(|| panic!("the scrambled name"));
     assert!(label.blur > 0.0, "blurred: {label:?}");
+}
+
+/// "Nice, merging it after the build passes.", its link on "the build".
+const MINE_LINK: &str = "1761577800000";
+
+#[test]
+fn a_middle_click_on_a_messages_link_opens_it_and_nowhere_else_does() {
+    let mut rt = shown(showcase());
+    let key = format!("m-{MINE_LINK}");
+    rt.update(move |_, tx| tx.scroll_into_view(key.clone()));
+    settle(&mut rt);
+    let row = element(&rt, &format!("m-{MINE_LINK}")).path;
+    let body = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("b0.0")).unwrap_or_else(|| panic!("the message's text"));
+    let y = body.rect[1] + body.rect[3] / 2.0;
+    let mut opened = Vec::new();
+    let mut x = body.rect[0] + 2.0;
+    while x < body.rect[0] + body.rect[2] {
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.button_down(x, y, PointerButton::Middle);
+        rt.button_up(x, y, PointerButton::Middle);
+        rt.frame(1.0 / 60.0);
+        opened.push(rt.take_url_requests());
+        x += 4.0;
+    }
+    let hits: Vec<_> = opened.iter().filter(|o| !o.is_empty()).collect();
+    assert!(!hits.is_empty(), "the link opened");
+    assert!(hits.iter().all(|o| o.as_slice() == ["https://example.com/build/42".to_owned()]), "{hits:?}");
+    assert!(hits.len() < opened.len() / 2, "and only over the link: {} of {}", hits.len(), opened.len());
+    // A primary press on its words still selects them.
+    let start = body.rect[0] + 2.0;
+    rt.pointer_move(start, y);
+    rt.pointer_down(start, y);
+    rt.pointer_move(start + 30.0, y);
+    rt.pointer_up(start + 30.0, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+    assert!(rt.selected_text().is_some_and(|s| !s.is_empty()), "a drag over the words selects them");
 }

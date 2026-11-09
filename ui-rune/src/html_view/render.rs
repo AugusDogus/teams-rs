@@ -306,12 +306,13 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
         return inline_words(inline, style, color, cx);
     }
     let key = cx.key();
-    marked(inline, 0..inline.text.len(), style, color, cx).key(key)
+    marked(inline, 0..inline.text.len(), style, color, cx, &key)
 }
 
 /// The text of `inline` within `window` (a byte range of it), its marks
-/// cut to it, selectable.
-fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx) -> El {
+/// cut to it, selectable, keyed `key`; in a message, a middle click on a
+/// link opens it (`middle.rs`).
+fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx, key: &str) -> El {
     let look = cx.look;
     let accent = look.accent_text;
     let src = &inline.text[window.clone()];
@@ -321,6 +322,8 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let mut spans = Vec::with_capacity(inline.marks.len() + drawn.spans.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
+    // Each link's drawn bytes and target, for a middle click.
+    let mut targets: Vec<(Range<usize>, String)> = Vec::new();
     for (range, mark) in &inline.marks {
         let (start, end) = (range.start.max(window.start), range.end.min(window.end));
         if start >= end {
@@ -342,6 +345,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
                 links.push(Link::new(start..end, href.clone()));
+                targets.push((start..end, href.clone()));
                 span.color(accent).underline(accent)
             }
             Mark::Mention(_) => span.color(accent),
@@ -353,7 +357,12 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     }
     spans.extend(drawn.spans.iter().cloned());
     let has_links = !links.is_empty();
-    let mut e = drawn.apply(rich(drawn.text.clone(), spans).font(style).color(color).strikes(strikes));
+    let mut e = drawn.apply(rich(drawn.text.clone(), spans).font(style).color(color).strikes(strikes)).key(key.to_owned());
+    if let Some(LinkMenuOf::Message(pane, id)) = &cx.menu
+        && has_links
+    {
+        e = super::middle::opens_on_middle_click(e, &format!("{}:{id}:{key}", pane.key()), drawn.text.len(), &drawn.text, &targets);
+    }
     for link in links {
         e = e.link(link);
     }
@@ -382,7 +391,7 @@ pub fn plain(text: &str, style: TextStyle, color: Color, key: &str, look: &Look,
         _ => Inline { text: text.to_owned(), marks: Vec::new() },
     };
     let cx = Ctx::new(look, color, key).emoji_art(art);
-    marked(&inline, 0..inline.text.len(), style, color, &cx).key(key)
+    marked(&inline, 0..inline.text.len(), style, color, &cx, key)
 }
 
 /// The emoji pictures [`plain`] draws `text` with, for the row to want.
@@ -412,12 +421,13 @@ fn inline_words(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -
     words(&inline.text, at..inline.text.len(), &mut pieces);
     let mut line = row().flex_wrap().min_w(0.0).shrink();
     for (n, (range, mention)) in pieces.into_iter().enumerate() {
+        let word = crate::streamer::word_key(&key, n);
         let piece = if mention {
-            cx.look.name(&inline.text[range]).font(style).color(cx.look.accent_text).selectable(true).selection_color(cx.look.selection)
+            cx.look.name(&inline.text[range]).font(style).color(cx.look.accent_text).selectable(true).selection_color(cx.look.selection).key(word)
         } else {
-            marked(inline, range, style, color, cx)
+            marked(inline, range, style, color, cx, &word)
         };
-        line = line.child(piece.key(crate::streamer::word_key(&key, n)));
+        line = line.child(piece);
     }
     line
 }
