@@ -921,29 +921,14 @@ impl AppRoot {
                 div()
                     .id(SharedString::from(key))
                     .relative()
-                    .size(px(64.))
-                    .p(px(4.))
-                    .rounded_full()
+                    .w(px(SWATCH_W + 8.))
+                    .h(px(SWATCH_H + 8.))
+                    .p(px(2.))
+                    .rounded(px(10.))
+                    .border_2()
+                    .border_color(if on { theme.accent } else { gpui::transparent_black() })
                     .cursor_pointer()
-                    .when(on, |d| d.border_2().border_color(theme.accent))
-                    .child(theme_orb(&t, dark, &theme))
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right(px(-2.))
-                                .bottom(px(-2.))
-                                .size(px(20.))
-                                .rounded_full()
-                                .bg(theme.raised)
-                                .border_1()
-                                .border_color(theme.border_strong)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(if dark { "moon" } else { "sun" }, 11., theme.text)),
-                        )
-                    })
+                    .child(theme_swatch(&t))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
             // Each orb names the appearance it's for, lit while it's the one
@@ -1001,12 +986,14 @@ impl AppRoot {
             let orb = div()
                 .id(SharedString::from(format!("orb-{}", t.id)))
                 .relative()
-                .size(px(64.))
-                .p(px(4.))
-                .rounded_full()
+                .w(px(SWATCH_W + 8.))
+                .h(px(SWATCH_H + 8.))
+                .p(px(2.))
+                .rounded(px(10.))
+                .border_2()
+                .border_color(if on { theme.accent } else { gpui::transparent_black() })
                 .cursor_pointer()
-                .when(on, |d| d.border_2().border_color(theme.accent))
-                .child(theme_orb(&Theme::from_palette(&t.colors, dark), dark, &theme))
+                .child(theme_swatch(&Theme::from_palette(&t.colors, dark)))
                 .when(on, |d| {
                     d.child(
                         div()
@@ -1495,91 +1482,49 @@ fn wireframe(t: &Theme, half: Option<bool>) -> AnyElement {
     }
 }
 
-/// A theme as an orb, T3 Code's preview circle: its canvas leaning toward
-/// white or black, an accent glow from one corner and a softer tint from
-/// the opposite one, as a radial gradient. gpui draws no gradients of that
-/// kind, so the orb is an image made once per palette and painted round.
-fn theme_orb(t: &Theme, dark: bool, ui: &Theme) -> AnyElement {
-    let image = orb_image(t, dark);
-    let ring = if dark { gpui::hsla(0., 0., 1., 0.14) } else { gpui::hsla(0., 0., 0., 0.10) };
-    let _ = ui;
-    div()
-        .size_full()
-        .relative()
-        .child(
-            gpui::canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let radius = bounds.size.width / 2.;
-                    let _ = window.paint_image(bounds, bounds, gpui::Corners::all(radius), image.clone(), 0, false);
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .child(div().absolute().inset_0().rounded_full().border_1().border_color(ring))
-        .into_any_element()
-}
+/// A palette's swatch: a piece of the interface in its colours (the
+/// sidebar with its selected row, text, a message, the accent), so a
+/// choice shows what the app will look like rather than a colour alone.
+const SWATCH_W: f32 = 96.;
+const SWATCH_H: f32 = 60.;
 
-/// The orb's pixels, from T3 Code's preview spec: the base is the canvas
-/// mixed a fifth of the way toward white (light) or black (dark); the
-/// accent glows from its corner, full at the centre, most of the way at
-/// 0.28 of the size and gone by 0.58; the action tint fades from the far
-/// corner over 0.55. Cached by the colours that make it.
-fn orb_image(t: &Theme, dark: bool) -> std::sync::Arc<gpui::RenderImage> {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    // By `(base, accent, dark)`.
-    type Orbs = HashMap<(u32, u32, bool), Arc<gpui::RenderImage>>;
-    static ORBS: OnceLock<Mutex<Orbs>> = OnceLock::new();
-    let key_of = |c: gpui::Hsla| {
-        let rgb = c.to_rgb();
-        ((rgb.r * 255.) as u32) << 16 | ((rgb.g * 255.) as u32) << 8 | (rgb.b * 255.) as u32
-    };
-    let key = (key_of(t.canvas), key_of(t.accent), dark);
-    let cache = ORBS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(img) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
-        return img;
-    }
-    const N: u32 = 112;
-    let target = if dark { gpui::black() } else { gpui::white() };
-    let base = crate::theme::mix(t.canvas, target, 0.2).to_rgb();
-    let accent = t.accent.to_rgb();
-    let (ax, ay, mid_opacity) = if dark { (0.28f32, 0.78f32, 0.62f32) } else { (0.72, 0.22, 0.72) };
-    let (bx, by) = if dark { (0.82f32, 0.18f32) } else { (0.18, 0.82) };
-    let mut pixels = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let (u, v) = ((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
-            // The accent glow's strength at this point.
-            let d = ((u - ax).powi(2) + (v - ay).powi(2)).sqrt() / 1.1;
-            let glow = if d <= 0.28 {
-                1.0 - (1.0 - mid_opacity) * (d / 0.28)
-            } else if d < 0.58 {
-                mid_opacity * (1.0 - (d - 0.28) / 0.30)
-            } else {
-                0.0
-            };
-            let d2 = ((u - bx).powi(2) + (v - by).powi(2)).sqrt() / 1.1;
-            let tint = if d2 < 0.55 { 0.45 * (1.0 - d2 / 0.55) } else { 0.0 };
-            let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
-            let mut r = lerp(base.r, accent.r, glow);
-            let mut g = lerp(base.g, accent.g, glow);
-            let mut b = lerp(base.b, accent.b, glow);
-            r = lerp(r, accent.r, tint);
-            g = lerp(g, accent.g, tint);
-            b = lerp(b, accent.b, tint);
-            // Round, with a soft edge.
-            let edge = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
-            let alpha = ((0.5 - edge) * N as f32).clamp(0.0, 1.0);
-            // BGRA, straight alpha, as gpui takes it.
-            pixels.extend_from_slice(&[(b * 255.) as u8, (g * 255.) as u8, (r * 255.) as u8, (alpha * 255.) as u8]);
-        }
-    }
-    let image = image::RgbaImage::from_raw(N, N, pixels).expect("the orb has its pixels");
-    let img = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image)]));
-    if let Ok(mut c) = cache.lock() {
-        c.insert(key, img.clone());
-    }
-    img
+fn theme_swatch(t: &Theme) -> AnyElement {
+    let line = |w: f32, color: gpui::Hsla| div().h(px(3.)).w(px(w)).rounded(px(2.)).bg(color);
+    div()
+        .w(px(SWATCH_W))
+        .h(px(SWATCH_H))
+        .flex()
+        .rounded(px(7.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(gpui::Hsla { a: 0.18, ..t.text })
+        .bg(t.canvas)
+        .child(
+            div()
+                .w(px(30.))
+                .h_full()
+                .bg(t.sidebar)
+                .px(px(4.))
+                .pt(px(7.))
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(div().h(px(8.)).rounded(px(2.)).bg(t.sidebar_item_background).px(px(2.)).flex().items_center().child(line(14., t.text)))
+                .child(line(16., t.text_tertiary))
+                .child(line(12., t.text_tertiary)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .px(px(6.))
+                .pt(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(div().w(px(40.)).h(px(12.)).rounded(px(3.)).bg(t.message).px(px(3.)).flex().items_center().child(line(28., t.text)))
+                .child(div().flex().justify_end().child(div().w(px(30.)).h(px(12.)).rounded(px(3.)).bg(t.accent)))
+                .child(line(34., t.text_secondary)),
+        )
+        .into_any_element()
 }
