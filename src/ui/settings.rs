@@ -802,7 +802,7 @@ impl AppRoot {
         let agent_rows: Vec<gpui::Div> = if !serving {
             vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
         } else if !self.mcp_serving() {
-            vec![note_row(theme, "The MCP server is not running in this copy of the app.")]
+            vec![note_row(theme, "Not serving here: this is a test copy of the app, which leaves the server to the copy you run. The switch above is that copy's setting.")]
         } else if agents.is_empty() {
             vec![note_row(theme, "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card here asks whether to let it in.")]
         } else {
