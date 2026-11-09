@@ -197,10 +197,11 @@ impl AppRoot {
         let msg = self.msg_at(&loc);
         let from_me = msg.map(|m| m.from_me).unwrap_or(false);
         let msg_text = msg.map(|m| self.message_copy_text(m)).unwrap_or_default();
-        let link = chat!(self)
-            .menu_link
-            .clone()
-            .or_else(|| msg.and_then(|m| crate::util::hrefs(&m.html).into_iter().next()));
+        // A link to the message itself, as the official client's Copy link
+        // gives; the link right-clicked on, if it was one, has its own row
+        // (a link anywhere else in the message is no answer to either).
+        let message_link = msg.map(|m| self.message_link_for(m));
+        let link = chat!(self).menu_link.clone();
         let row = |label: &str| menu::row(&t, SharedString::from(format!("msg-menu-{label}")), label.to_string());
         // Asked from inside this view's own update: the gaps are filled
         // here rather than by the registered filler, which reads the view.
@@ -315,8 +316,18 @@ impl AppRoot {
                 cx.notify();
             }),
         ));
-        if let Some(url) = link {
+        if let Some(url) = message_link {
             menu = menu.child(row("Copy link").on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.close_layer(overlay::Layer::MsgMenu, cx);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+                    cx.notify();
+                }),
+            ));
+        }
+        if let Some(url) = link {
+            menu = menu.child(row("Copy link address").on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
                     this.close_layer(overlay::Layer::MsgMenu, cx);
@@ -332,6 +343,35 @@ impl AppRoot {
             overlay::Layer::MsgMenu,
             cx,
         )
+    }
+
+    /// The link to `m` in the open conversation: a chat's, or a channel's
+    /// with its team and channel and the post it is in (a thread pane's
+    /// conversation is `<channel>;messageid=<post>`).
+    fn message_link_for(&self, m: &MessageVm) -> String {
+        let selected = chat!(self).selected.clone().unwrap_or_default();
+        let (conversation, post) = match selected.split_once(";messageid=") {
+            Some((channel, post)) => (channel.to_string(), Some(post.to_string())),
+            None => (selected, None),
+        };
+        let place = self.teams.iter().find_map(|team| team.channels.iter().find(|c| c.id == conversation).map(|channel| (team, channel)));
+        match place {
+            Some((team, channel)) if channel.group_id.is_some() => {
+                let parent = post.or_else(|| m.thread_root.clone()).unwrap_or_else(|| m.id.clone());
+                message_link(
+                    &conversation,
+                    &m.id,
+                    Some(&ChannelPlace {
+                        tenant_id: &self.tenant_id,
+                        group_id: channel.group_id.as_deref().unwrap_or_default(),
+                        team_name: &team.name,
+                        channel_name: &channel.title,
+                        parent_id: &parent,
+                    }),
+                )
+            }
+            _ => message_link(&conversation, &m.id, None),
+        }
     }
 
     /// See [`Look::name_el`].

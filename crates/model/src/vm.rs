@@ -698,6 +698,41 @@ pub fn channel_link(channel_id: &str, name: &str, group_id: &str, tenant_id: &st
     )
 }
 
+/// Where a channel message lives, for its link: the team and channel it is
+/// posted in and the post it answers (itself, for a post).
+pub struct ChannelPlace<'a> {
+    pub tenant_id: &'a str,
+    pub group_id: &'a str,
+    pub team_name: &'a str,
+    pub channel_name: &'a str,
+    pub parent_id: &'a str,
+}
+
+/// A link to a message, as the official client's "Copy link" makes it (as
+/// captured): a chat's names the chat, a channel's its team and channel
+/// and the post it is in.
+pub fn message_link(conversation_id: &str, message_id: &str, channel: Option<&ChannelPlace>) -> String {
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    match channel {
+        Some(c) => format!(
+            "https://teams.cloud.microsoft/l/message/{conversation_id}/{message_id}?tenantId={}&groupId={}&parentMessageId={}&teamName={}&channelName={}&createdTime={message_id}&ngc=true",
+            enc(c.tenant_id),
+            enc(c.group_id),
+            enc(c.parent_id),
+            enc(c.team_name),
+            enc(c.channel_name),
+        ),
+        None => format!("https://teams.microsoft.com/l/message/{conversation_id}/{message_id}?context=%7B%22contextType%22%3A%22chat%22%7D"),
+    }
+}
+
 /// The channel id inside a `/l/channel/<id>/<name>` link, from either of
 /// Teams' hosts.
 pub fn channel_from_link(url: &str) -> Option<String> {
@@ -888,6 +923,20 @@ mod link_tests {
         assert_eq!(channel_from_link(classic).as_deref(), Some("19:abc@thread.skype"));
         assert_eq!(channel_from_link("https://example.com/l/channel/19%3Aabc%40thread.tacv2/x"), None);
         assert_eq!(channel_from_link("https://teams.cloud.microsoft/l/meetup-join/19%3Aabc%40thread.v2/0"), None);
+    }
+
+    #[test]
+    fn a_message_link_is_the_official_clients() {
+        // As the official client's Copy link made them (captured).
+        assert_eq!(
+            message_link("19:01a8fc480f4367163d9b4d98ab84db71@thread.v2", "1765413124876", None),
+            "https://teams.microsoft.com/l/message/19:01a8fc480f4367163d9b4d98ab84db71@thread.v2/1765413124876?context=%7B%22contextType%22%3A%22chat%22%7D"
+        );
+        let place = ChannelPlace { tenant_id: "t", group_id: "g", team_name: "Ask Larkspur", channel_name: "Technical Development", parent_id: "1785952212465" };
+        assert_eq!(
+            message_link("19:JkKSV6jH6fg1ZE3EkmlVR8uMOrjTpKSGgMOyF0Az9vus@thread.tacv2", "1785952212465", Some(&place)),
+            "https://teams.cloud.microsoft/l/message/19:JkKSV6jH6fg1ZE3EkmlVR8uMOrjTpKSGgMOyF0Az9vus@thread.tacv2/1785952212465?tenantId=t&groupId=g&parentMessageId=1785952212465&teamName=Ask%20Larkspur&channelName=Technical%20Development&createdTime=1785952212465&ngc=true"
+        );
     }
 }
 
