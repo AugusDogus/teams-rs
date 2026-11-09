@@ -347,6 +347,7 @@ impl RustMedia {
         socket
             .set_read_timeout(Some(Duration::from_millis(20)))
             .context("socket read timeout")?;
+        set_receive_buffer(&socket);
         let local_addr = socket.local_addr().context("socket local addr")?;
 
         let mut rtc = new_rtc();
@@ -870,6 +871,26 @@ struct NetLoop {
     /// sends from the relayed address goes through it, and what it
     /// forwards comes in through it.
     relay: Option<crate::call::turn::Relay>,
+}
+
+/// The receive buffer asked for on the media socket.
+const MEDIA_RECEIVE_BUFFER: usize = 4 * 1024 * 1024;
+
+/// Give the media socket room for a burst: the kernel's default (208 KB
+/// on Linux) holds well under a second of a call with video, and when the
+/// network thread falls behind for longer, what arrives meanwhile is
+/// dropped (on 2026-11-09, thousands of datagrams through a call that went
+/// choppy). The kernel caps the size at `net.core.rmem_max`; what it gave
+/// is logged.
+fn set_receive_buffer(socket: &UdpSocket) {
+    let sock = socket2::SockRef::from(socket);
+    if let Err(e) = sock.set_recv_buffer_size(MEDIA_RECEIVE_BUFFER) {
+        log::warn!("media socket receive buffer of {} KB refused: {e}; keeping the system's default", MEDIA_RECEIVE_BUFFER / 1024);
+    }
+    match sock.recv_buffer_size() {
+        Ok(size) => log::info!("media socket receive buffer: {} KB (asked {} KB)", size / 1024, MEDIA_RECEIVE_BUFFER / 1024),
+        Err(e) => log::warn!("media socket receive buffer unknown: {e}"),
+    }
 }
 
 /// Access units the decode thread may have waiting: two seconds of a
@@ -2658,8 +2679,17 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
 }
 
 #[cfg(test)]
-mod video_decode_tests {
+mod receive_tests {
     use super::*;
+
+    #[test]
+    fn the_media_socket_gets_a_larger_receive_buffer_than_the_default() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("bound");
+        let default = socket2::SockRef::from(&socket).recv_buffer_size().expect("default size");
+        set_receive_buffer(&socket);
+        let size = socket2::SockRef::from(&socket).recv_buffer_size().expect("size");
+        assert!(size > default, "{size} B, the default {default} B");
+    }
 
     /// One 64×48 grey picture, encoded as the camera encodes.
     fn keyframe() -> Arc<[u8]> {

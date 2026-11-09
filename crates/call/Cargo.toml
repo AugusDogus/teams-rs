@@ -32,6 +32,8 @@ rand.workspace = true
 str0m.workspace = true
 # TURN for a relayed candidate (call::turn), driven over the media socket.
 turn-client-proto.workspace = true
+# A receive buffer for the media socket that holds a burst of video.
+socket2.workspace = true
 cpal.workspace = true
 # Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
 # decodes the AAC, rusty_h264-decoder the H.264 (its optional assembly

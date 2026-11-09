@@ -125,6 +125,8 @@ rand = "0.8"
 str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
 # TURN, sans-IO: a relay address of our own on the Teams media relay.
 turn-client-proto = "0.7.3"
+# The media socket's receive buffer (std's UdpSocket doesn't set one).
+socket2 = "0.6"
 cpal = "0.18"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
 rusty_h264-decoder = { version = "0.14", default-features = false, features = ["std", "global-alloc"] }
