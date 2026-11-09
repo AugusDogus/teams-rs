@@ -59,6 +59,24 @@ fn refusal_text(e: &store::LiveLockError) -> String {
     }
 }
 
+/// Whether this copy posts desktop notifications: `TEAMS_NO_NOTIFY=1`
+/// turns every one off (headless runs), a refused copy's included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Notices {
+    Shown,
+    Off,
+}
+
+impl Notices {
+    fn from_env() -> Self {
+        if std::env::var_os("TEAMS_NO_NOTIFY").is_some() {
+            Notices::Off
+        } else {
+            Notices::Shown
+        }
+    }
+}
+
 /// The desktop notification's title when another copy holds the live lock.
 const ALREADY_OPEN: &str = "Teams is already open in another copy";
 
@@ -104,12 +122,16 @@ fn already_open_body(holder: Option<&Holder>) -> String {
 
 /// A copy that isn't starting says why in its log and, when another copy
 /// holds the live lock, through `notify` (a summary and a body) on the
-/// desktop: started from a launcher, nothing else shows. Returns why, for
-/// the exit.
-fn refuse(e: &store::LiveLockError, notify: impl FnOnce(&str, &str) -> Result<()>) -> String {
+/// desktop unless `notices` are off: started from a launcher, nothing else
+/// shows. Returns why, for the exit.
+fn refuse(e: &store::LiveLockError, notices: Notices, notify: impl FnOnce(&str, &str) -> Result<()>) -> String {
     let refusal = refusal_text(e);
     log::error!("{refusal}");
     if let store::LiveLockError::Held { holder, .. } = e {
+        if notices == Notices::Off {
+            log::info!("no desktop notification saying another copy is open: TEAMS_NO_NOTIFY is set; the line above says why this copy exits");
+            return refusal;
+        }
         let holder = holder.map(Holder::of);
         if let Err(err) = notify(ALREADY_OPEN, &already_open_body(holder.as_ref())) {
             log::warn!("the desktop notification saying another copy is open wasn't shown: {err:#}. This copy exits all the same, having changed nothing; the line above says why");
@@ -134,10 +156,11 @@ fn main() -> Result<()> {
             crate::logging::init_appending();
             // Started from a launcher, the log is out of sight, so on Linux
             // the desktop says why too. Elsewhere the log is all.
+            let notices = Notices::from_env();
             #[cfg(target_os = "linux")]
-            let refusal = refuse(&e, |summary, body| crate::notify::post_without_window(summary, body, NOTICE_WAIT));
+            let refusal = refuse(&e, notices, |summary, body| crate::notify::post_without_window(summary, body, NOTICE_WAIT));
             #[cfg(not(target_os = "linux"))]
-            let refusal = refuse(&e, |_, _| Ok(()));
+            let refusal = refuse(&e, notices, |_, _| Ok(()));
             anyhow::bail!(refusal)
         }
     };
@@ -389,7 +412,7 @@ mod tests {
         let pid = std::process::id();
         let held = store::LiveLockError::Held { path: "/tmp/teams-invented/cache/live.lock".into(), waited: std::time::Duration::from_secs(10), holder: Some(pid) };
         let mut posted = Vec::new();
-        let refusal = refuse(&held, |summary, body| {
+        let refusal = refuse(&held, Notices::Shown, |summary, body| {
             posted.push((summary.to_string(), body.to_string()));
             Ok(())
         });
@@ -410,7 +433,7 @@ mod tests {
     fn a_failed_notification_still_refuses_and_an_unlockable_cache_posts_nothing() {
         let held = store::LiveLockError::Held { path: "/tmp/teams-invented/cache/live.lock".into(), waited: std::time::Duration::from_secs(10), holder: None };
         let mut asked = 0;
-        let refusal = refuse(&held, |_, _| {
+        let refusal = refuse(&held, Notices::Shown, |_, _| {
             asked += 1;
             anyhow::bail!("no notification service on this bus")
         });
@@ -419,11 +442,23 @@ mod tests {
 
         let io = store::LiveLockError::Io { path: "/tmp/teams-invented/cache/live.lock".into(), source: std::io::Error::from(std::io::ErrorKind::PermissionDenied) };
         let mut asked = 0;
-        let refusal = refuse(&io, |_, _| {
+        let refusal = refuse(&io, Notices::Shown, |_, _| {
             asked += 1;
             Ok(())
         });
         assert_eq!(asked, 0, "only another copy holding the lock is posted");
         assert!(refusal.starts_with("not starting: couldn't lock /tmp/teams-invented/cache/live.lock"), "{refusal}");
+    }
+
+    #[test]
+    fn a_copy_with_notifications_off_refuses_in_its_log_alone() {
+        let held = store::LiveLockError::Held { path: "/tmp/teams-invented/cache/live.lock".into(), waited: std::time::Duration::from_secs(10), holder: None };
+        let mut asked = 0;
+        let refusal = refuse(&held, Notices::Off, |_, _| {
+            asked += 1;
+            Ok(())
+        });
+        assert_eq!(asked, 0, "TEAMS_NO_NOTIFY=1 posts nothing to the desktop");
+        assert_eq!(refusal, refusal_text(&held));
     }
 }
