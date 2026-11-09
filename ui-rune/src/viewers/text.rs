@@ -53,8 +53,11 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(count, LINE_H, |_: &Teams, i| Cow::Owned(format!("l{i}")), line);
+    // Middle-click autoscroll, its lines a `text_column` so dragging still selects.
+    let rows = crate::autoscroll::text_column(rows);
+    let surface = crate::scrollbar::Surface::TextViewer;
     let list = col().key("text-viewer-lines").w_full().grow(1.0).min_h(0.0).py(6.0).scroll(ScrollSpec { stick_bottom: false }).selection_group(true).child(rows);
-    let list = crate::scrollbar::framed(s, crate::scrollbar::Surface::TextViewer, col().w_full().grow(1.0).min_h(0.0), list);
+    let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, list));
     let body = col()
         .w_full()
         .grow(1.0)

@@ -429,8 +429,11 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     // As tall as the invitation while the dialog is being sized; once it
     // is, the rest of its column under the details (CSS's `flex: 1 1
     // auto`: a full height that gives way), scrolling when that is less.
-    let body = card(col().key("ev-dlg-body").w_full().h_full().shrink().min_h(0.0)).clip_rounded(k.radius.lg).scroll(ScrollSpec { stick_bottom: false }).child(body);
-    let body = crate::scrollbar::framed(s, crate::scrollbar::Surface::EventBody, col().w_full().h_full().shrink().min_h(0.0), body);
+    // Middle-click autoscroll, the invitation a `text_column` so dragging
+    // still selects.
+    let surface = crate::scrollbar::Surface::EventBody;
+    let body = card(col().key("ev-dlg-body").w_full().h_full().shrink().min_h(0.0)).clip_rounded(k.radius.lg).scroll(ScrollSpec { stick_bottom: false }).child(crate::autoscroll::text_column(body));
+    let body = crate::scrollbar::framed(s, surface, col().w_full().h_full().shrink().min_h(0.0), crate::autoscroll::on_middle(s, surface, body));
 
     // Who is coming, by their answer.
     let mut tracking = col().w_full().padding(16.0).gap(10.0).child(text("Tracking").font(rune::TextStyle { size: 15.0, ..k.ty.ui_medium }.lh(20.0)).color(k.c.text_base));

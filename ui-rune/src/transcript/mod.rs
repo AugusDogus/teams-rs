@@ -148,6 +148,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 )
                 .virtual_rows_version(p.rev)
                 .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
+            let rows = crate::autoscroll::text_column(rows);
             let book = s.copy_book(pane);
             let list = col()
                 .key("transcript")
@@ -159,10 +160,10 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .selection_group(true)
                 .selection_copy(move |sel| copy::copy(&book, sel))
                 .child(rows);
-            // Its scrollbar over its right edge (no middle-click autoscroll:
-            // see `autoscroll.rs`).
+            // Its scrollbar over its right edge, and middle-click autoscroll
+            // (its rows a `text_column`, so dragging still selects).
             let surface = crate::scrollbar::Surface::Transcript(pane);
-            let list = crate::scrollbar::watch(s, surface, list);
+            let list = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, list));
             // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
             let mut area = col().w_full().grow(1.0).min_h(0.0).child(list).children(crate::scrollbar::track(s, surface));
             if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {

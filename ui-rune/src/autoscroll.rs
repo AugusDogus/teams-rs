@@ -14,10 +14,13 @@
 //! and the poll moves it each frame through `Tx::scroll_to_y`, a whole
 //! point at a time with the fraction kept, and never by more than 1.25
 //! typical frames' worth (a late frame delays, it doesn't jump). On lists
-//! of selectable text (the transcript, the text viewer) a middle press
-//! can't be taken: rune routes a primary press on selectable text to its
-//! nearest ancestor with a drag handler, which would end drag selection
-//! there (`runtime.rs` `primary_target`).
+//! of selectable text (the transcript, the text viewer, an event's
+//! invitation) the column inside the viewport is a [`text_column`]: rune
+//! routes a primary press on selectable text to its nearest ancestor with
+//! any primary handler (`runtime/input/hit.rs` `primary_target`), and the
+//! viewport's drag handler, which takes the middle button, would end drag
+//! selection there (`runtime/input/pointer.rs` `pointer_down`); the
+//! column's press handler, which isn't a drag, is met first.
 
 use std::time::Duration;
 
@@ -178,6 +181,14 @@ pub fn on_middle(s: &Teams, surface: Surface, viewport: El) -> El {
             Phase::Up => s.autoscroll_released(),
         }
     })
+}
+
+/// `column`, the selectable text just inside a viewport that takes middle
+/// presses ([`on_middle`]): a primary press on its text stops here (a press
+/// handler that does nothing and runs no view), short of the viewport's
+/// drag, so dragging over the text still selects it.
+pub fn text_column(column: El) -> El {
+    column.on_press_tx(|_: &mut Teams, tx: &mut Tx| tx.live_only())
 }
 
 /// The layer over the window while a session runs: its cursor, the
