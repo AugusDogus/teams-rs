@@ -16,6 +16,7 @@ const FIXTURES: &[(&str, &str)] = &[
     ("msg-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_showcase_thread_v2.json")),
     ("threads-19_fx_showcase_thread_v2.json", include_str!("../tests/fixtures/threads-19_fx_showcase_thread_v2.json")),
     ("msg-48_notes.json", include_str!("../tests/fixtures/msg-48_notes.json")),
+    ("msg-19_fx_emoji_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_emoji_thread_v2.json")),
     ("msg-19_fx_eng_incidents_thread_tacv2.json", include_str!("../tests/fixtures/msg-19_fx_eng_incidents_thread_tacv2.json")),
     ("threads-19_fx_eng_incidents_thread_tacv2.json", include_str!("../tests/fixtures/threads-19_fx_eng_incidents_thread_tacv2.json")),
     (
@@ -34,6 +35,17 @@ pub const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// reply, a forward, a subject with its replies, calls, a membership
 /// change, two days and where the unread ones begin.
 pub const SHOWCASE: &str = "19:fx-showcase@thread.v2";
+
+/// A chat that isn't in the sidebar, of emoji in text: a wrapped
+/// paragraph with emoji in its lines, after a link and at its end; three
+/// in a row, beside a mention, in bold and beside code; custom emoji, one
+/// the tenant's list lacks; one emoji alone and three alone; a paragraph
+/// spaced with them.
+pub const EMOJI_CHAT: &str = "19:fx-emoji@thread.v2";
+/// The emoji chat's custom emoji, as the tenant's list keys it.
+pub const FX_PARROT: &str = "fx_parrot;0-fx-doc-parrot";
+/// The emoticons the emoji chat's art is fed for (not its sparkle's).
+const EMOJI_KEYS: [&str; 8] = ["wave", "party", "smile", "like", "laugh", "heart", "fire", "rocket"];
 
 /// The user's own notes chat (`48:notes`), the one conversation an
 /// observer may change: the fixtures' has our reacted message with a link
@@ -87,6 +99,29 @@ pub fn palette() -> Teams {
     s.m.write().prefs.light_theme = Some("builtin:ocean:light".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s
+}
+
+/// [`EMOJI_CHAT`] open, signed in, the tenant's custom emoji its parrot.
+pub fn emoji_chat() -> Teams {
+    use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
+    let mut s = signed_in();
+    let parrot = Emoticon { id: FX_PARROT.to_owned(), description: "Fixture parrot".to_owned(), ..Default::default() };
+    s.m.write().emoji.set_custom(EmojiCatalog { categories: vec![EmojiCategory { id: "custom".to_owned(), title: "Custom".to_owned(), emoticons: vec![parrot] }] });
+    s.open(Pane::Main, EMOJI_CHAT, Some("Emoji".to_owned()));
+    s
+}
+
+/// [`emoji_chat`] with its people's pictures and its emoji's art come, a
+/// hue each (the sparkle's never comes; nor does the custom emoji the
+/// tenant's list lacks).
+pub fn emoji_shown() -> Teams {
+    use crate::fixture_art::{emoji_hued, landscape, portrait};
+    use crate::media::Pic;
+    let mut pictures: Vec<(Pic, Vec<u8>)> =
+        EMOJI_KEYS.iter().enumerate().map(|(i, k)| (Pic::Emoji((*k).to_owned()), emoji_hued(i as f32 / EMOJI_KEYS.len() as f32, 40))).collect();
+    pictures.push((Pic::CustomEmoji(FX_PARROT.to_owned()), landscape("fx-parrot", 40, 40)));
+    pictures.extend(["fx-lena", "fx-tomas", "fx-priya", "fx-sam"].map(|id| (Pic::Avatar(id.to_owned()), portrait(id, 64))));
+    with_pictures(emoji_chat(), pictures)
 }
 
 /// The fixtures' window with [`SHOWCASE`] open, read up to its
@@ -321,6 +356,9 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.jump_to_message(Pane::Main, "1761577200000");
     }),
     ("pictures", |s| *s = pictures()),
+    // Emoji in text drawn as their art, and before it comes.
+    ("emoji", |s| *s = emoji_shown()),
+    ("emoji-loading", |s| *s = emoji_chat()),
     // For a script to type into (tests/fixtures/scripts/composer.json).
     ("compose", |s| *s = compose()),
     ("composer", |s| *s = composer()),

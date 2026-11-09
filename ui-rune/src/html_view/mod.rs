@@ -2,10 +2,12 @@
 //! leaves, read into blocks ([`parse`]) and drawn as rune elements
 //! ([`blocks`]), as the GPUI app's HTML renderer draws them.
 
+pub mod emoji;
 pub mod parse;
 mod render;
 
-pub use parse::{Block, Inline, Mark, parse};
+pub use emoji::Art;
+pub use parse::{Block, EmojiArt, Inline, Mark, parse};
 pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block};
 
 /// A piece of message HTML drawn: its blocks, each text keyed

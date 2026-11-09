@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use teams_core::api::TeamsClient;
+use teams_core::api::models::Emoticon;
 use teams_model::{MessageVm, SideRow};
 
 use super::{Pic, Region, Want};
@@ -128,10 +129,10 @@ impl Teams {
     }
 
     /// `pane`'s transcript shows rows `rows`: their senders' pictures,
-    /// their pictures, a lone emoji's art (and its animated strip),
-    /// reactions' art and link previews' pictures are wanted, for the rows
-    /// around too; the animations of the rows in view play while the
-    /// transcript is drawn.
+    /// their pictures, a lone emoji's art (and its animated strip), the art
+    /// of the emoji in their text, reactions' art and link previews'
+    /// pictures are wanted, for the rows around too; the animations of the
+    /// rows in view play while the transcript is drawn.
     pub(crate) fn want_message_pictures(&mut self, pane: Pane, rows: Range<usize>) {
         self.ui.transcript.rows[pane.ix()] = rows.clone();
         let drawn = self.transcript_drawn(pane);
@@ -143,7 +144,7 @@ impl Teams {
             let messages = conv.messages();
             let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
             let near = messages.get(around).unwrap_or_default();
-            let pics: Vec<Pic> = near.iter().flat_map(message_pictures).collect();
+            let pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
             let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
             (pics, strips)
         };
@@ -245,8 +246,9 @@ pub fn message_animations(m: &MessageVm) -> Vec<Pic> {
     pics
 }
 
-/// The pictures a message row draws.
-pub fn message_pictures(m: &MessageVm) -> Vec<Pic> {
+/// The pictures a message row draws; a custom emoji's in its text by its
+/// key in the tenant's `custom` emoji.
+pub fn message_pictures(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     let mut pics = Vec::new();
     if !m.from_me
         && let Some(id) = &m.sender_id
@@ -256,6 +258,8 @@ pub fn message_pictures(m: &MessageVm) -> Vec<Pic> {
     pics.extend(m.images.iter().filter_map(Pic::of_image));
     if let Some(key) = &m.standalone_emoji {
         pics.push(Pic::Emoji(key.clone()));
+    } else {
+        pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));
     }
     pics.extend(m.reactions.iter().map(|(key, ..)| crate::reactions::reaction_pic(key)));
     pics.extend(m.links.iter().filter_map(|l| l.picture_url()).map(Pic::LinkThumb));

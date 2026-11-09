@@ -4,9 +4,11 @@
 //! newline in its paragraph, lists, quotes, headings, rules, tables (the
 //! first row the header), code blocks, and inline bold, italic, underline,
 //! strike, code, links, mentions and `<mark>`. An emoji picture is its
-//! Unicode `alt`. The markup comes from `teams_model::html::
-//! process_message_html`, so it is Teams' own, but nothing here assumes it
-//! is well formed: an unclosed or stray tag is closed or dropped.
+//! Unicode `alt` (a custom emoji's `:name:`) marked with whose art it is
+//! and its size, for the view to draw the picture in its place. The markup
+//! comes from `teams_model::html::process_message_html`, so it is Teams'
+//! own, but nothing here assumes it is well formed: an unclosed or stray
+//! tag is closed or dropped.
 
 use std::ops::Range;
 
@@ -44,6 +46,38 @@ pub enum Mark {
     Mention(String),
     /// `<mark>`: its colour as `0xRRGGBB` when the tag names one.
     Highlight(Option<u32>),
+    /// An emoji's picture, over the text it stands for (its character, or
+    /// a custom emoji's `:name:`): its art and its side in points (20 in a
+    /// line of text, 40 in a message of emoji alone).
+    Emoji(EmojiArt, f32),
+}
+
+/// Whose art an emoji picture is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EmojiArt {
+    /// A Teams emoticon, by its key (`smile`, `yes-tone2`).
+    Emoticon(String),
+    /// A tenant's custom emoji, by its name, and the file the GPUI app's
+    /// cache keeps its art in (the markup names it by that, not by its
+    /// key).
+    Custom { name: String, file: String },
+}
+
+/// What an `<img>` in a message's text is drawn as: an emoticon's
+/// picture (its CDN address names its key), a custom emoji's (the art the
+/// picker cached, its `alt` its `:name:`), else nothing but its `alt`.
+fn emoji_of(attrs: &[(String, String)], alt: &str) -> Option<Mark> {
+    let src = attr(attrs, "src")?;
+    let art = match src.split_once("/emoticons/") {
+        Some((_, after)) => EmojiArt::Emoticon(after.split('/').next().filter(|k| !k.is_empty())?.to_owned()),
+        None => {
+            let file = src.strip_prefix("file://")?;
+            let name = alt.strip_prefix(':')?.strip_suffix(':').filter(|n| !n.is_empty())?;
+            EmojiArt::Custom { name: name.to_owned(), file: file.to_owned() }
+        }
+    };
+    let size = attr(attrs, "width").and_then(|w| w.parse::<f32>().ok()).filter(|w| w.is_finite() && *w > 0.0).unwrap_or(20.0);
+    Some(Mark::Emoji(art, size))
 }
 
 /// The blocks of `html`.
@@ -54,6 +88,25 @@ pub fn parse(html: &str) -> Vec<Block> {
         out.node(node, &[]);
     }
     out.finish()
+}
+
+/// The art of each emoji picture in `html`, in order, each once: what a
+/// message's text draws, found without reading its blocks.
+pub fn emoji_in(html: &str) -> Vec<EmojiArt> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<img") {
+        let tag = &rest[at + 1..];
+        let Some(end) = tag.find('>') else { break };
+        let (_, attrs, _) = read_tag(&tag[..end]);
+        if let Some(Mark::Emoji(art, _)) = attr(&attrs, "alt").and_then(|alt| emoji_of(&attrs, alt))
+            && !out.contains(&art)
+        {
+            out.push(art);
+        }
+        rest = &tag[end..];
+    }
+    out
 }
 
 // ---- the tree ----
@@ -333,11 +386,13 @@ impl Para {
 }
 
 /// `marks` with each run of one mark over touching ranges (text nodes in
-/// a row under one `<b>`) made one range.
+/// a row under one `<b>`) made one range; emoji in a row stay a picture
+/// each.
 fn merge_marks(marks: &mut Vec<(Range<usize>, Mark)>) {
     let mut merged: Vec<(Range<usize>, Mark)> = Vec::with_capacity(marks.len());
     for (range, mark) in marks.drain(..) {
-        match merged.iter_mut().rev().find(|(r, m)| *m == mark && r.end >= range.start && r.start <= range.end) {
+        let emoji = matches!(mark, Mark::Emoji(..));
+        match merged.iter_mut().rev().find(|(r, m)| !emoji && *m == mark && r.end >= range.start && r.start <= range.end) {
             Some((r, _)) => {
                 r.start = r.start.min(range.start);
                 r.end = r.end.max(range.end);
@@ -385,14 +440,15 @@ impl Blocks {
         match name {
             "br" => self.para.push_break(),
             "img" => {
-                // An emoji picture reads as its character; another picture
-                // (a custom emoji's art) as its alt text.
+                // An emoji picture reads as its character, a custom emoji's
+                // as its `:name:`, each marked with its art; another picture
+                // as its alt text.
                 if let Some(alt) = attr(attrs, "alt").filter(|a| !a.is_empty()) {
                     let start = self.para.inline.text.len();
                     self.para.inline.text.push_str(alt);
                     let end = self.para.inline.text.len();
-                    for m in marks {
-                        self.para.inline.marks.push((start..end, m.clone()));
+                    for m in marks.iter().cloned().chain(emoji_of(attrs, alt)) {
+                        self.para.inline.marks.push((start..end, m));
                     }
                 }
             }
@@ -545,7 +601,12 @@ fn inline_of(children: &[Node], marks: &[Mark]) -> Inline {
                 "br" => para.push_break(),
                 "img" => {
                     if let Some(alt) = attr(attrs, "alt").filter(|a| !a.is_empty()) {
+                        let start = para.inline.text.len();
                         para.push_text(alt);
+                        let end = para.inline.text.len();
+                        if let Some(emoji) = emoji_of(attrs, alt).filter(|_| end > start) {
+                            para.inline.marks.push((start..end, emoji));
+                        }
                     }
                 }
                 _ => {
@@ -650,6 +711,26 @@ mod tests {
         assert!(inline.marks.contains(&(2..11, Mark::Bold)));
         assert!(inline.marks.contains(&(7..11, Mark::Italic)));
         assert!(inline.marks.contains(&(12..15, Mark::Mention("7".into()))));
+    }
+
+    #[test]
+    fn emoji_pictures_are_their_characters_marked_with_their_art() {
+        let cdn = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons";
+        let html = format!(
+            r#"<p><b>go</b> <span><img src="{cdn}/yes-tone2/default/20_f.png" width="20" height="20" alt="👍🏼"></span><span><img src="{cdn}/yes-tone2/default/20_f.png" width="20" height="20" alt="👍🏼"></span> <span><img src="file:///cache/img/reaction-fx_parrot_0_x" width="20" height="20" alt=":fx_parrot:"></span> <img src="https://x/a.png" alt="a picture"></p><h3>big <span><img src="{cdn}/laugh/default/40_f.png" width="40" height="40" alt="😆"></span></h3>"#
+        );
+        let blocks = parse(&html);
+        let Some(Block::Para(inline)) = blocks.first() else { panic!("{blocks:?}") };
+        assert_eq!(inline.text, "go 👍🏼👍🏼 :fx_parrot: a picture");
+        let thumbs = Mark::Emoji(EmojiArt::Emoticon("yes-tone2".into()), 20.0);
+        // Two alike in a row stay two pictures.
+        assert!(inline.marks.contains(&(3..11, thumbs.clone())) && inline.marks.contains(&(11..19, thumbs)), "{:?}", inline.marks);
+        let parrot = EmojiArt::Custom { name: "fx_parrot".into(), file: "/cache/img/reaction-fx_parrot_0_x".into() };
+        assert!(inline.marks.contains(&(20..31, Mark::Emoji(parrot.clone(), 20.0))));
+        assert_eq!(inline.marks.iter().filter(|(_, m)| matches!(m, Mark::Emoji(..))).count(), 3, "another picture is its alt alone");
+        let Some(Block::Heading(3, heading)) = blocks.get(1) else { panic!("{blocks:?}") };
+        assert_eq!(heading.marks, vec![(4..8, Mark::Emoji(EmojiArt::Emoticon("laugh".into()), 40.0))]);
+        assert_eq!(emoji_in(&html), vec![EmojiArt::Emoticon("yes-tone2".into()), parrot, EmojiArt::Emoticon("laugh".into())]);
     }
 
     #[test]

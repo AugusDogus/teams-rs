@@ -12,6 +12,7 @@ use std::ops::Range;
 use rune::{Color, El, Link, Span, TextStyle, col, el, rich, row, text};
 use teams_model::theme::Rgba;
 
+use super::emoji::{self, Art};
 use super::parse::{Block, Inline, Mark};
 use crate::look::Look;
 use crate::state::{Pane, Teams};
@@ -42,6 +43,9 @@ pub struct Ctx<'a> {
     /// Tables drawn so far, for their rows' keys.
     tables: usize,
     menu: Option<LinkMenuOf>,
+    /// Where emoji pictures come from; without it emoji are their
+    /// characters.
+    art: Option<Art<'a>>,
 }
 
 /// What a secondary press on a link opens.
@@ -59,7 +63,14 @@ pub const TABLE_ROW: &str = "tr:";
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None }
+    }
+
+    /// Emoji are drawn as their pictures, from `art`, once those have
+    /// come.
+    pub fn emoji_art(mut self, art: Art<'a>) -> Ctx<'a> {
+        self.art = Some(art);
+        self
     }
 
     /// A secondary press on a link opens message `id`'s menu in `pane`,
@@ -274,9 +285,9 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
 
 /// A run of text with its marks: bold, italic, underline and strike;
 /// inline code on the code surface; links underlined in the accent and
-/// pressable; mentions in the accent; `<mark>` behind its text. In
-/// streamer mode a run with a mention is drawn word by word instead
-/// ([`inline_words`]).
+/// pressable; mentions in the accent; `<mark>` behind its text; emoji as
+/// their pictures once those have come (`emoji`). In streamer mode a run
+/// with a mention is drawn word by word instead ([`inline_words`]).
 fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
     if cx.look.streamer && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Mention(_))) {
         return inline_words(inline, style, color, cx);
@@ -290,7 +301,11 @@ fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> E
 fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color, cx: &Ctx) -> El {
     let look = cx.look;
     let accent = look.accent_text;
-    let mut spans = Vec::with_capacity(inline.marks.len());
+    let src = &inline.text[window.clone()];
+    let in_window = emoji::in_window(&inline.marks, &window);
+    let drawn = emoji::draw(src, &in_window, |art| cx.art.and_then(|a| a.pixels(art)));
+    let (style, spaces) = emoji::style(src, &in_window, style);
+    let mut spans = Vec::with_capacity(inline.marks.len() + drawn.spans.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
     for (range, mark) in &inline.marks {
@@ -298,7 +313,8 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
         if start >= end {
             continue;
         }
-        let (start, end) = (start - window.start, end - window.start);
+        let drawn_at = drawn.range(start - window.start..end - window.start);
+        let (start, end) = (drawn_at.start, drawn_at.end);
         let span = Span::new(start, end);
         let span = match mark {
             Mark::Bold => span.weight(BOLD),
@@ -317,11 +333,21 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             }
             Mark::Mention(_) => span.color(accent),
             Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
+            // Drawn by `emoji::draw`, whose spans go last.
+            Mark::Emoji(..) => continue,
         };
         spans.push(span);
     }
+    // The spaces between a message's emoji alone keep the text's size.
+    if let Some(size) = spaces {
+        for (i, c) in src.char_indices().filter(|(_, c)| c.is_whitespace()) {
+            let r = drawn.range(i..i + c.len_utf8());
+            spans.push(Span::new(r.start, r.end).size(size));
+        }
+    }
+    spans.extend(drawn.spans.iter().cloned());
     let has_links = !links.is_empty();
-    let mut e = rich(inline.text[window].to_owned(), spans).font(style).color(color).strikes(strikes);
+    let mut e = drawn.apply(rich(drawn.text.clone(), spans).font(style).color(color).strikes(strikes));
     for link in links {
         e = e.link(link);
     }

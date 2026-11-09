@@ -86,7 +86,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     // had.
     let media = &model.media;
     // Each animated one's frames come once, then play by themselves.
-    let pictures: Vec<_> = message_pictures(m).iter().map(|p| (media.picture(p), media.missing(p), media.animation(p).is_some())).collect();
+    let pictures: Vec<_> = message_pictures(m, &model.emoji.custom).iter().map(|p| (media.picture(p), media.missing(p), media.animation(p).is_some())).collect();
     let flash = s.flash_of(pane, &m.id);
     // The names a quote's, a subject's or a membership line's text is
     // scanned for in streamer mode (none otherwise).
@@ -297,7 +297,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     }
     b = match &m.recording {
         Some(card) => b.child(crate::recap::card(m, card, media, known, t)),
-        None => b.child(body::body(pane, m, media, t, color)),
+        None => b.child(body::body(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color)),
     };
     // A video plays in its card; any other file has a card (a text
     // file's, a workbook's or a picture's showing it); one still going up

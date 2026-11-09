@@ -2,7 +2,7 @@
 //! fixtures in `tests/fixtures/html` parsed into block trees, and the
 //! trees drawn in a transcript (texts, markers, cells side by side).
 
-use teams_rune::html_view::{Block, Inline, Mark, parse};
+use teams_rune::html_view::{Block, EmojiArt, Inline, Mark, parse};
 use teams_rune::testing::{self, element, settle};
 use teams_rune::{History, Pane};
 
@@ -123,7 +123,10 @@ fn breaks_and_blank_lines_close_as_in_a_browser() {
 
 #[test]
 fn an_emoji_picture_reads_as_its_character() {
-    assert_eq!(parse(include_str!("../fixtures/html/emoji.html")), vec![para("hi 🙂 and :custom:")]);
+    // Marked with its art and size, for the view to draw the picture over
+    // it; a custom emoji whose art wasn't cached is its name as text.
+    let smile = Mark::Emoji(EmojiArt::Emoticon("smile".into()), 20.0);
+    assert_eq!(parse(include_str!("../fixtures/html/emoji.html")), vec![Block::Para(marked("hi 🙂 and :custom:", vec![(3..7, smile)]))]);
 }
 
 /// A window with one chat whose messages are the fixtures, open in the

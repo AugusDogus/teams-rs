@@ -10,7 +10,7 @@ use teams_model::copy::image_placeholder;
 use teams_model::html::split_pictures;
 use teams_model::{MessageVm, MsgImage};
 
-use crate::html_view::{self, Ctx};
+use crate::html_view::{self, Art, Ctx};
 use crate::look::Look;
 use crate::media::{Media, Pic};
 use crate::state::{Pane, Teams};
@@ -46,13 +46,14 @@ pub fn segments(html: &str) -> Vec<Segment> {
 /// apart), its texts keyed `b<n>.<k>` (a code block's `b<n>.0`), its
 /// pictures' labels `i<k>`. Pictures the text has no place for follow it.
 /// An image-only message has no text: its pictures are drawn bare, by the
-/// row.
-pub fn body(pane: Pane, m: &MessageVm, media: &Media, look: &Look, color: Color) -> El {
+/// row. Emoji in the text are their pictures from `art`, once come.
+pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color) -> El {
+    let media = art.media;
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];
     for (n, segment) in segments(&m.html).into_iter().enumerate() {
         let piece = match segment {
-            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id)),
+            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id).emoji_art(art)),
             Segment::Code { language, code } => html_view::code_block(language.as_deref(), &code, look, format!("b{n}.0")),
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {

@@ -47,8 +47,14 @@ pub fn landscape(seed: &str, w: u32, h: u32) -> Vec<u8> {
 
 /// A `size`-pixel emoji face on a clear ground.
 pub fn emoji(size: u32) -> Vec<u8> {
+    emoji_hued(0.13, size)
+}
+
+/// [`emoji`] in hue `hue` (0 to 1), so emoji told apart by key draw
+/// apart.
+pub fn emoji_hued(hue: f32, size: u32) -> Vec<u8> {
     let s = size as f32;
-    let face = Srgb::hsla(0.13, 0.95, 0.60, 1.0);
+    let face = Srgb::hsla(hue, 0.95, 0.60, 1.0);
     let ink = Srgb::hsla(0.08, 0.60, 0.25, 1.0);
     png(RgbaImage::from_fn(size, size, |x, y| {
         let (u, v) = ((x as f32 + 0.5) / s - 0.5, (y as f32 + 0.5) / s - 0.5);
