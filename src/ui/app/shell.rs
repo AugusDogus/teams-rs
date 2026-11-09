@@ -648,6 +648,24 @@ impl AppRoot {
                 _ => chat!(self).selected_title.clone().into_any_element(),
             },
         };
+        // A channel names its team before it, as the official client's
+        // header does, so a channel doesn't read as one more group chat.
+        let team = (self.view == AppView::Chat)
+            .then(|| chat!(self).selected.as_deref())
+            .flatten()
+            .and_then(|id| self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == id)))
+            .map(|team| team.name.clone());
+        let title: AnyElement = match team {
+            Some(team) => h_flex()
+                .min_w_0()
+                .gap(px(8.))
+                .items_center()
+                .child(div().flex_none().text_color(t.text_secondary).font_weight(FontWeight::NORMAL).child(team))
+                .child(div().flex_none().text_color(t.text_tertiary).font_weight(FontWeight::NORMAL).child("/"))
+                .child(div().min_w_0().child(title))
+                .into_any_element(),
+            None => title,
+        };
         h_flex()
             .h(px(44.))
             .px(px(16.))
