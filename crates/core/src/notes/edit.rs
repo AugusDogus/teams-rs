@@ -162,17 +162,51 @@ fn typed_lead(text: &str) -> Option<(usize, Value)> {
     None
 }
 
-/// The ops for an edit made in the display form, taking it from `shown`
-/// (the display of `doc` as it is) to `new`; applied to `doc` as made.
-/// `None` when nothing changed.
-pub fn display_edit(doc: &mut Doc, shown: &str, new: &str, who: &Attribution) -> Option<Value> {
-    let (_, lines) = display(doc);
+/// Where an edit made in the display form is, in characters: how much of
+/// the text before it stays in front of it, how much it took out and how
+/// much it put in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    pub prefix: usize,
+    pub removed: usize,
+    pub inserted: usize,
+}
+
+/// The edit taking `shown` to `new`, as near their ends as the texts
+/// allow; `caret` (characters into `new`), when known, ends what was put
+/// in, and so places an edit the texts alone can't: a line break typed at
+/// a line's end reads the same as one typed at the next line's start, but
+/// splits the paragraph before it (keeping its list) rather than the one
+/// after.
+pub fn change(shown: &str, new: &str, caret: Option<usize>) -> Change {
     let (o, n): (Vec<char>, Vec<char>) = (shown.chars().collect(), new.chars().collect());
     let prefix = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
     let max_suffix = o.len().min(n.len()) - prefix;
     let suffix = o.iter().rev().zip(n.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
-    let removed = o.len() - prefix - suffix;
-    let inserted: String = n[prefix..n.len() - suffix].iter().collect();
+    // Moved back to end at the caret, where what follows it still reads
+    // the same.
+    let shift = caret.map_or(0, |c| (n.len() - suffix).saturating_sub(c).min(prefix));
+    let (prefix, suffix) = match suffix + shift {
+        s if shift > 0 && s <= o.len() && s <= n.len() && o[o.len() - s..] == n[n.len() - s..] => (prefix - shift, s),
+        _ => (prefix, suffix),
+    };
+    Change { prefix, removed: o.len() - prefix - suffix, inserted: n.len() - prefix - suffix }
+}
+
+/// The ops for an edit made in the display form, taking it from `shown`
+/// (the display of `doc` as it is) to `new`; applied to `doc` as made.
+/// `None` when nothing changed.
+pub fn display_edit(doc: &mut Doc, shown: &str, new: &str, who: &Attribution) -> Option<Value> {
+    display_edit_at(doc, shown, new, None, who)
+}
+
+/// [`display_edit`], the edit placed by the editor's caret after it
+/// (`caret`, characters into `new`) where the texts alone can't place it
+/// ([`change`]).
+pub fn display_edit_at(doc: &mut Doc, shown: &str, new: &str, caret: Option<usize>, who: &Attribution) -> Option<Value> {
+    let (_, lines) = display(doc);
+    let Change { prefix, removed, inserted } = change(shown, new, caret);
+    let inserted: String = new.chars().skip(prefix).take(inserted).collect();
     if removed == 0 && inserted.is_empty() {
         return None;
     }
@@ -377,6 +411,24 @@ mod display_tests {
         assert_eq!(op["type"], 2);
         assert!(op["props"]["list!reference"].is_null());
         assert_eq!(d.paragraphs()[3].list_level, None);
+    }
+
+    #[test]
+    fn a_line_break_at_a_bullets_end_placed_by_the_caret_continues_the_list() {
+        let mut d = doc();
+        let (shown, _) = display(&d);
+        let at = shown.find("• APEX").map(|i| shown[..i].chars().count() + "• APEX".chars().count()).unwrap_or_default();
+        let new = shown.replacen("• APEX\n", "• APEX\n\n", 1);
+        // By the texts alone it is the next line's start, splitting the
+        // paragraph after: a plain line, as `display_edit` has it.
+        assert_eq!(change(&shown, &new, None), Change { prefix: at + 1, removed: 0, inserted: 1 });
+        assert_eq!(change(&shown, &new, Some(at + 1)), Change { prefix: at, removed: 0, inserted: 1 });
+        let op = display_edit_at(&mut d, &shown, &new, Some(at + 1), &who()).unwrap();
+        assert_eq!((op["pos1"].as_u64(), op["seg"]["props"]["list!reference"].as_str()), (Some(11), Some("0;list!a;0")));
+        let (shown, _) = display(&d);
+        assert!(shown.contains("• APEX\n• \n"), "{shown}");
+        // A caret that can't end the change leaves it as the texts say.
+        assert_eq!(change("abc", "abXc", Some(0)), Change { prefix: 2, removed: 0, inserted: 1 });
     }
 
     #[test]
