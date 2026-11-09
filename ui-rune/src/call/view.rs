@@ -90,6 +90,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         // surface sees it.
         .on_press(|s: &mut Teams| s.close_call_popover())
         .child(shell)
+        .children(side::edge(s))
 }
 
 /// What the shell takes across beside the stage: its frame on the

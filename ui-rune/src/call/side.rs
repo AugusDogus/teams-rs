@@ -4,7 +4,8 @@
 //! transcript and composer, so the main pane stays as it was), the
 //! people in the call, or the meeting's notes; one at a time, under a
 //! header with its close, in the call shell's inspector: its left edge
-//! drags it between teams-model's limits (`SidePanel::CallSide`), a double
+//! drags it between teams-model's limits (`SidePanel::CallSide`), never
+//! closing it (a strip of ours over the shell's grip, [`edge`]), a double
 //! click puts it back to the GPUI app's width, and the width is kept as a
 //! setting when the drag ends (`Teams::sync_call_pane`).
 //!
@@ -14,7 +15,9 @@
 //! stream (joining the page's session, which the others see) are the
 //! GPUI app's and not in this copy yet: the panel says it is read only.
 
-use rune::{El, col, el, row, text};
+use std::time::Duration;
+
+use rune::{Cursor, Drag, El, Phase, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::call::ActiveCall;
@@ -81,6 +84,61 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         .child(el().w_full().h(1.0).fill(t.kit.c.border_muted))
         .child(col().key("call-side-body").w_full().grow(1.0).min_h(0.0).child(body))
         .on_press(|_: &mut Teams| {})
+}
+
+/// Half the GPUI app's 8 point strip over the panel's edge, outside it.
+const EDGE_OUT: f32 = 4.0;
+/// rune-kit's inspector grip, inside the panel's edge.
+const KIT_GRIP: f32 = 6.0;
+
+/// The panel's edge as the GPUI app's (`resize.rs`: a strip over its left
+/// edge dragging it between 300 and 640 points, never closing it): ours
+/// over the shell's inspector grip and the GPUI app's strip outside it, so
+/// no press reaches the grip, which closes a pane dragged past half its
+/// narrowest. The width follows the drag in this window and is kept once
+/// it ends (`Teams::sync_call_pane`); a double click puts the GPUI app's
+/// width back. None while the panel is closed.
+pub(super) fn edge(s: &Teams) -> Option<El> {
+    if !s.ui.call_here.pane.is_open() {
+        return None;
+    }
+    let [x, y, _, h] = rune::memo::layout("inspector-pane")?;
+    Some(
+        el().key("call-side-resize")
+            .pin(Some(x - EDGE_OUT), Some(y), None, None)
+            .size(EDGE_OUT + KIT_GRIP, h)
+            .cursor(Cursor::ResizeColumn)
+            .on_drag(|s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
+                let here = &mut s.ui.call_here;
+                match d.phase {
+                    Phase::Down => {
+                        d.data = here.pane.width();
+                        here.edge_drag = true;
+                    }
+                    Phase::Move => {
+                        tx.instant();
+                        here.edge_drag = true;
+                        // Left widens it; `set_width` keeps it in its range.
+                        here.pane.set_width(d.data - d.dx);
+                    }
+                    Phase::Up => {
+                        if d.cancelled() {
+                            here.pane.set_width(d.data);
+                        }
+                        here.edge_drag = false;
+                        // The poll keeps the width it ended at.
+                        tx.wake_after(Duration::ZERO);
+                    }
+                }
+            })
+            .on_double_press(|s: &mut Teams| s.ui.call_here.pane.reset_width())
+            // A release lost to the window's losing focus ends the drag too.
+            .on_window_focus(|s: &mut Teams, focused, _| {
+                if !focused {
+                    s.ui.call_here.edge_drag = false;
+                }
+            }),
+    )
 }
 
 /// The meeting pane's transcript and composer, or that the call has no

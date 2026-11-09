@@ -42,6 +42,8 @@ pub struct Here {
     seen: (bool, f32),
     /// The pane's edge was being dragged at the last sync.
     resizing: bool,
+    /// Our strip over the pane's edge is being dragged (`side::edge`).
+    pub(crate) edge_drag: bool,
     /// Where the strip of tiles under a share is scrolled to and how far
     /// it can go, (x, max), as its `on_scroll_offset` last said (it can't
     /// reach the state) or its wheel last moved it.
@@ -52,7 +54,7 @@ impl Default for Here {
     fn default() -> Here {
         let (min, max) = SidePanel::CallSide.bounds();
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
-        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, strip: Rc::default() }
+        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false, strip: Rc::default() }
     }
 }
 
@@ -185,18 +187,18 @@ impl Teams {
     /// The side panel's pane and the model kept in step, in the poll and
     /// as a switch changes the panel: a change in the model (a switch, a
     /// call begun or ended, the other window) opens, closes or sizes the
-    /// pane; the pane's edge dragged widens the panel in this window alone
-    /// (`write_here`) and, the drag ended or a double click on it reset
-    /// it, the width is kept as a setting and the other window told; a
-    /// drag past half the narrowest closes the panel, as the kit's panes
-    /// do. Whether that changed what this window draws.
+    /// pane; the pane's edge dragged (`side::edge`, over the kit's grip)
+    /// widens the panel in this window alone (`write_here`) and, the drag
+    /// ended or a double click on it reset it, the width is kept as a
+    /// setting and the other window told; the drag stops at the narrowest,
+    /// as the GPUI app's. Whether that changed what this window draws.
     pub fn sync_call_pane(&mut self) -> bool {
         let model = {
             let m = self.m.read();
             (m.call.ui.side.is_some(), m.call.ui.panel_w)
         };
         let here = &mut self.ui.call_here;
-        let resizing = here.pane.is_resizing();
+        let resizing = here.pane.is_resizing() || here.edge_drag;
         let ended = here.resizing && !resizing;
         here.resizing = resizing;
         if model != here.seen {

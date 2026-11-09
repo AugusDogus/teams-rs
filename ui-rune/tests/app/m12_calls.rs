@@ -307,12 +307,17 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     }
     settle(&mut rt);
     assert_eq!((rt.state.m.read().call.ui.panel_w, rt.state.m.read().prefs.call_panel_w), (380.0, 380.0));
-    // Dragged past half the narrowest, it closes (rune-kit's panes do;
-    // the GPUI app's stopped at 300), the width it had on the way (the
-    // narrowest) kept for the next time.
+    // Dragged far past the narrowest, it stops there and stays open, as
+    // the GPUI app's (rune-kit's panes close past half their narrowest:
+    // the edge is a strip of ours over the kit's grip), that width kept
+    // for the next time.
     drag(&mut rt, "inspector-grip", 300.0);
-    assert_eq!(rt.state.m.read().call.ui.side, None, "closed by the drag");
+    assert_eq!(rt.state.m.read().call.ui.side, Some(CallSide::People), "still open");
     assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);
+    assert!((element(&rt, "call-side-participants").rect[2] - 300.0).abs() < 0.5, "as narrow as it goes");
+    tap(&mut rt, "call-people-count");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().call.ui.side, None, "its switch closes it");
     tap(&mut rt, "call-people-count");
     settle(&mut rt);
     assert!((element(&rt, "call-side-participants").rect[2] - 300.0).abs() < 0.5, "it opens as wide as it was");
