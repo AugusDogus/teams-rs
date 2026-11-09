@@ -168,7 +168,7 @@ impl Render for ComposerView {
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.65))
-                .child(icon(name, 17., color))
+                .child(icon(name, 18., color))
         };
         div()
             .w_full()
@@ -227,7 +227,7 @@ impl Render for ComposerView {
                                     .justify_between()
                                     .child(
                                         h_flex()
-                                            .gap(px(2.))
+                                            .gap(px(6.))
                                             .ml(px(-6.))
                                             // In a narrow panel (the meeting chat) the
                                             // hint gives way, not the buttons.
@@ -246,10 +246,20 @@ impl Render for ComposerView {
                                                     .cursor_pointer()
                                                     .hover(move |d| d.bg(hover_bg))
                                                     .active(|d| d.opacity(0.65))
-                                                    .text_size(px(11.))
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .text_color(t.text_secondary)
-                                                    .child("GIF")
+                                                    // The same weight as the icons beside it:
+                                                    // a small framed label, as an icon would be.
+                                                    .child(
+                                                        div()
+                                                            .px(px(3.))
+                                                            .rounded(px(3.))
+                                                            .border_1()
+                                                            .border_color(t.text_secondary)
+                                                            .text_size(px(9.5))
+                                                            .line_height(px(13.))
+                                                            .font_weight(gpui::FontWeight::BOLD)
+                                                            .text_color(t.text_secondary)
+                                                            .child("GIF"),
+                                                    )
                                                     .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
                                                         let pos = e.position();
                                                         this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));

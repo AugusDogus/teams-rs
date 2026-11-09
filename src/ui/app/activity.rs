@@ -802,7 +802,7 @@ impl AppRoot {
                                     }))
                                     .when(place_and_preview, |d| d.child(div().flex_none().text_color(t.text_ghost).child("·")))
                                     .when(!a.preview.is_empty(), |d| {
-                                        d.child(div().min_w_0().truncate().text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
+                                        d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(a.preview.clone()))
                                     }),
                             )
                         }),

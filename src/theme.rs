@@ -1017,7 +1017,9 @@ impl Theme {
             sidebar_text: color("sidebar-foreground", foreground),
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
             raised: card,
-            message: color("message-surface", mix(card, primary, if dark { 0.12 } else { 0.10 })),
+            // Your own bubble tinted clearly enough to tell from theirs at a
+            // glance, not by its side alone.
+            message: color("message-surface", mix(card, primary, if dark { 0.2 } else { 0.14 })),
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),
             on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),
