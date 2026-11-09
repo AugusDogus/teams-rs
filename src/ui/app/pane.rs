@@ -77,6 +77,9 @@ pub struct ChatPane {
     pub(super) reaction_picker: Option<(String, gpui::Point<Pixels>)>,
     pub(super) msg_menu: Option<(MsgLoc, gpui::Point<Pixels>)>,
     pub(super) menu_link: Option<String>,
+    /// What the composer says while empty, as last set (see
+    /// `sync_composer_placeholders`).
+    pub(super) placeholder: &'static str,
     pub(super) loading_messages_since: Option<std::time::Instant>,
     /// Message being replied to, shown as a chip over the composer.
     pub(super) composing_reply: Option<ReplyTo>,
@@ -160,6 +163,9 @@ pub struct ChatPane {
     pub(super) add_history: HistoryShare,
 }
 
+/// What a chat's composer says while empty.
+const COMPOSER_PLACEHOLDER: &str = "Type a message, press Enter";
+
 impl ChatPane {
     /// A pane with nothing open, its composer and thread input made and
     /// wired to the app (their events act on this pane).
@@ -167,7 +173,7 @@ impl ChatPane {
         let input = cx.new(|cx| {
             // A textarea that wraps and grows with the message (up to eight
             // lines); Enter sends, Shift+Enter breaks a line.
-            TextareaState::new(window, cx).placeholder("Type a message, press Enter").auto_grow(1, 8).submit_on_enter(true)
+            TextareaState::new(window, cx).placeholder(COMPOSER_PLACEHOLDER).auto_grow(1, 8).submit_on_enter(true)
         });
         let composer = {
             let app = cx.entity().downgrade();
@@ -235,6 +241,7 @@ impl ChatPane {
             reaction_picker: None,
             msg_menu: None,
             menu_link: None,
+            placeholder: COMPOSER_PLACEHOLDER,
             loading_messages_since: None,
             composing_reply: None,
             pending_images: Vec::new(),
@@ -324,6 +331,23 @@ impl AppRoot {
 
     pub(in crate::ui) fn chat_at(&self, pane: Pane) -> &ChatPane {
         &self.panes[pane as usize]
+    }
+
+    /// Each composer says where its message goes while it's empty: a new
+    /// post in a channel, a reply in a thread, a message anywhere else.
+    pub(super) fn sync_composer_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+            let chat = &self.panes[pane as usize];
+            let wanted = match (pane, chat.selected.as_deref()) {
+                (Pane::Thread, _) => "Reply",
+                (_, Some(id)) if teams_model::is_channel(id) => "Start a new post",
+                _ => COMPOSER_PLACEHOLDER,
+            };
+            if chat.placeholder != wanted {
+                self.panes[pane as usize].placeholder = wanted;
+                self.panes[pane as usize].input.update(cx, |input, cx| input.set_placeholder(wanted, window, cx));
+            }
+        }
     }
 
     /// Whether `pane` is drawn in this window right now. A pane's zones

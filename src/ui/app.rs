@@ -3205,6 +3205,7 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.org_focus_pending) && self.org_modal.is_some() {
             window.focus(&self.org_focus, cx);
         }
+        self.sync_composer_placeholders(window, cx);
         // Settings float over the app, under the dialogs they open.
         let settings = self.settings_page.is_some().then(|| self.render_settings(window, cx));
         let content = div()

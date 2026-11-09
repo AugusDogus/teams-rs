@@ -1850,6 +1850,8 @@ impl AppRoot {
         // header, as the official client groups them.
         let run = self.run_at(ix);
         let continued = run != Run::Starts;
+        // A channel's post: its replies make the foot of its card.
+        let post_footer = self.render_thread_pill(msg, &t, cx);
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -1936,8 +1938,10 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                .map(|d| if msg.html.contains("<li") { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
+                                                .map(|d| if msg.html.contains("<li") || post_footer.is_some() { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
                                                 .rounded(px(12.))
+                                                // A channel post is a card, its replies attached below.
+                                                .when(post_footer.is_some(), |d| d.rounded_b(px(0.)).border_1().border_b_0().border_color(t.border))
                                                 // A recording card frames itself; no bubble around it.
                                                 .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
                                                 .text_size(px(14.))
@@ -1952,6 +1956,20 @@ impl AppRoot {
                                                 .into_any_element()
                                         })
                                     })
+                                    // The post's replies, the foot of its card.
+                                    .children(post_footer.map(|pill| {
+                                        div()
+                                            .w(px(560.))
+                                            .max_w_full()
+                                            .mt(px(-6.))
+                                            .px(px(4.))
+                                            .pb(px(4.))
+                                            .bg(t.raised)
+                                            .border_1()
+                                            .border_color(t.border)
+                                            .rounded_b(px(12.))
+                                            .child(pill)
+                                    }))
                                     .children(bare_images),
                             )
                             .children(toolbar),
@@ -1963,8 +1981,7 @@ impl AppRoot {
                                 .ml(px(8.))
                                 .child(self.render_reactions(msg, t, cx)),
                         )
-                    })
-                    .children(self.render_thread_pill(msg, &t, cx)),
+                    }),
             )
             .into_any_element()
     }
