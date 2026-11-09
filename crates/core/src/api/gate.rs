@@ -71,6 +71,21 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// Leave to submit ops to a Loop page's op stream (`crate::notes::socket`
+/// sends none without it, and connects for reading only): made only by
+/// `TeamsClient::loop_write`, once this gate has passed the change, so an
+/// observer's notes are followed live and never written.
+#[derive(Clone, Debug)]
+pub struct LoopWrite {
+    _granted: (),
+}
+
+impl LoopWrite {
+    pub(super) fn granted() -> LoopWrite {
+        LoopWrite { _granted: () }
+    }
+}
+
 /// Requests sent with POST that change nothing: lookups, searches, token
 /// exchanges, subscriptions to our own push channel. Each is a function
 /// in the api sources; the test below fails on a name that isn't one, or

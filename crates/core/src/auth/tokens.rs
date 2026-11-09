@@ -47,6 +47,9 @@ pub struct TokenManager {
     http: reqwest::Client,
     inner: Mutex<Inner>,
     rotation: Rotation,
+    /// A token handed out for every resource, the token endpoint never
+    /// asked ([`TokenManager::fixed`]).
+    fixed: Option<String>,
 }
 
 impl TokenManager {
@@ -68,6 +71,13 @@ impl TokenManager {
         Self::with_rotation(session, Rotation::InMemory)
     }
 
+    /// A manager that hands out `token` for every resource and never asks
+    /// the token endpoint, so nothing is minted or rotated: for a client
+    /// whose requests all go to a stub on this machine (tests).
+    pub fn fixed(session: Session, token: impl Into<String>) -> Self {
+        Self { fixed: Some(token.into()), ..Self::with_rotation(session, Rotation::InMemory) }
+    }
+
     fn with_rotation(session: Session, rotation: Rotation) -> Self {
         Self {
             http: reqwest::Client::new(),
@@ -76,6 +86,7 @@ impl TokenManager {
                 cache: HashMap::new(),
             }),
             rotation,
+            fixed: None,
         }
     }
 
@@ -97,6 +108,9 @@ impl TokenManager {
     /// Return a valid access token for `resource` (one of the `RES_*` scopes),
     /// refreshing it if the cached one is missing or within 60s of expiry.
     pub async fn token(&self, resource: &str) -> Result<String> {
+        if let Some(token) = &self.fixed {
+            return Ok(token.clone());
+        }
         let mut inner = self.inner.lock().await;
 
         if let Some(cached) = inner.cache.get(resource) {

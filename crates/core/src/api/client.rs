@@ -108,6 +108,19 @@ pub struct TeamsClient {
     /// Whether this client may change what the service holds (see
     /// [`crate::api::gate`]).
     mode: Mode,
+    /// Where the meeting notes' services are.
+    notes_at: NotesAt,
+}
+
+/// Where a client reaches the meeting notes' services: the collab
+/// service's meeting contents, a Loop page's op stream and its socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotesAt {
+    /// The service's own hosts, over TLS.
+    Service,
+    /// A stub on this machine's loopback at this port, over plain HTTP
+    /// and WebSocket (tests, which never reach the service).
+    Loopback(u16),
 }
 
 /// The SharePoint host a file link is on (`x.sharepoint.com`, or a
@@ -147,10 +160,16 @@ pub struct LoopSnapshot {
 #[derive(Debug, Clone)]
 pub struct LoopSession {
     pub socket_host: String,
+    /// Where the socket connects (`wss://<socket_host>/socket.io/…`).
+    pub socket_url: String,
     pub document_id: String,
     pub tenant_id: String,
     pub token: String,
     pub epoch: Option<String>,
+    /// Whether the joining client may write the page: its leave, or the
+    /// gate's refusal (an observer's), when the socket follows the page
+    /// for reading only.
+    pub write: std::result::Result<crate::api::LoopWrite, Refused>,
 }
 
 /// A Loop page as a drive item: where its Fluid container is served from.
@@ -216,7 +235,21 @@ impl TeamsClient {
             classic_channels: Arc::new(std::sync::Mutex::new(crate::store::load(CLASSIC_CHANNELS_FILE).unwrap_or_default())),
             owa_session: uuid::Uuid::new_v4(),
             mode,
+            notes_at: NotesAt::Service,
         }
+    }
+
+    /// This client with the meeting notes' services (the collab service's
+    /// meeting contents, a Loop page's op stream and its socket) on a stub
+    /// at `127.0.0.1:port`, over plain HTTP and WebSocket: for tests, which
+    /// never reach the service. Every other request the client makes goes
+    /// to the stub as its proxy, which refuses it, so nothing the client
+    /// asks leaves this machine.
+    pub fn with_notes_stub(mut self, port: u16) -> Result<Self> {
+        let stub = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).context("the notes stub as the client's proxy")?.no_proxy(reqwest::NoProxy::from_string("127.0.0.1"));
+        self.http = reqwest::Client::builder().proxy(stub).build().context("building the client for the notes stub")?;
+        self.notes_at = NotesAt::Loopback(port);
+        Ok(self)
     }
 
     /// Whether this client may change what the service holds.
@@ -229,6 +262,11 @@ impl TeamsClient {
     /// goes when the mode permits `change`, and is otherwise logged and
     /// refused with a [`Refused`].
     pub(crate) fn write_guard(&self, what: &'static str, change: Change<'_>) -> Result<()> {
+        self.gate(what, change).map_err(Into::into)
+    }
+
+    /// [`Self::write_guard`]'s judgement, its refusal as itself.
+    fn gate(&self, what: &'static str, change: Change<'_>) -> std::result::Result<(), Refused> {
         if self.mode.permits(change) {
             return Ok(());
         }
@@ -238,7 +276,38 @@ impl TeamsClient {
         };
         let refused = Refused { what, conv };
         log::warn!("write gate: {refused}");
-        Err(refused.into())
+        Err(refused)
+    }
+
+    /// Leave to edit a Loop page through its op stream, which submits no
+    /// op without it ([`crate::notes::socket`]): the write gate's, so an
+    /// observer is refused before anything is typed or sent.
+    pub fn loop_write(&self) -> std::result::Result<crate::api::LoopWrite, Refused> {
+        self.gate("editing the meeting's notes", Change::Other).map(|()| crate::api::LoopWrite::granted())
+    }
+
+    /// Where the collab service's meeting contents are asked.
+    fn collab_base(&self) -> String {
+        match self.notes_at {
+            NotesAt::Service => consts::API_BASE.to_string(),
+            NotesAt::Loopback(port) => format!("http://127.0.0.1:{port}"),
+        }
+    }
+
+    /// Where a Loop page's op stream on `host` is asked.
+    fn op_stream_base(&self, host: &str) -> String {
+        match self.notes_at {
+            NotesAt::Service => format!("https://{host}"),
+            NotesAt::Loopback(port) => format!("http://127.0.0.1:{port}"),
+        }
+    }
+
+    /// Where a joined session's socket on `host` connects.
+    fn notes_socket_url(&self, host: &str) -> String {
+        match self.notes_at {
+            NotesAt::Service => format!("wss://{host}/socket.io/?EIO=4&transport=websocket"),
+            NotesAt::Loopback(port) => format!("ws://127.0.0.1:{port}/socket.io/?EIO=4&transport=websocket"),
+        }
     }
 
     fn note_classic_channel(&self, channel_id: &str) {
@@ -2886,7 +2955,7 @@ impl TeamsClient {
         let tenant = self.tokens.tenant_id().await;
         let url = format!(
             "{}/api/mcps/us/contents/?threadId={}&iCalUid={}&organizerId={}&{}",
-            consts::API_BASE,
+            self.collab_base(),
             urlencode(thread_id),
             urlencode(ical_uid),
             urlencode(&format!("{organizer_id}@{tenant}")),
@@ -2990,7 +3059,7 @@ impl TeamsClient {
             "--{boundary}\r\nX-CLP-Compliant-App: true\r\n{extra}Authorization: Bearer {token}\r\nX-HTTP-Method-Override: {method}\r\nprefer: manualredirect\r\nsl: {}\r\n_post: 1\r\n\r\n--{boundary}--",
             file.share_link.split('?').next().unwrap_or(&file.share_link)
         );
-        let url = format!("https://{}/_api/v2.1/drives/{}/items/{}/opStream/{path}", file.host, file.drive_id, file.item_id);
+        let url = format!("{}/_api/v2.1/drives/{}/items/{}/opStream/{path}", self.op_stream_base(&file.host), file.drive_id, file.item_id);
         trace_request("POST", &url);
         let resp = self
             .http
@@ -3012,7 +3081,8 @@ impl TeamsClient {
     /// Join the container's session for its live op stream (captured
     /// 2026-09-22): the socket host, the document and tenant the socket is
     /// told, and the token it takes (the session's own, or the storage
-    /// token when the session gives none, as the web client's driver does).
+    /// token when the session gives none, as the web client's driver does),
+    /// with the gate's leave to write the page or its refusal.
     pub async fn loop_join_session(&self, file: &LoopFile, epoch: Option<&str>) -> Result<LoopSession> {
         let mut extra = vec!["Content-Type: application/json".to_string(), "Prefer: FluidRemoveCheckAccess".to_string()];
         if let Some(epoch) = epoch {
@@ -3030,12 +3100,15 @@ impl TeamsClient {
             Some(t) => t,
             None => self.tokens.token(consts::RES_PUSHCHANNEL).await?,
         };
+        let socket_host = socket.trim_start_matches("https://").trim_end_matches("/fluid").trim_end_matches('/').to_string();
         Ok(LoopSession {
-            socket_host: socket.trim_start_matches("https://").trim_end_matches("/fluid").trim_end_matches('/').to_string(),
+            socket_url: self.notes_socket_url(&socket_host),
+            socket_host,
             document_id: s("id").context("session without a document id")?,
             tenant_id: s("runtimeTenantId").unwrap_or_default(),
             token,
             epoch: epoch.map(String::from),
+            write: self.loop_write(),
         })
     }
 
