@@ -69,8 +69,8 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
     let mut r = row().gap(4.0);
     for (key, count, mine) in &m.reactions {
         let (msg, k, was_mine) = (m.id.clone(), key.clone(), *mine);
-        // On the Kit's first layer, ours edged in its focus colour, lit
-        // under the pointer as the kit's rows.
+        // On the Kit's first layer, ours edged in the accent (the GPUI
+        // app's), lit under the pointer as the kit's rows.
         let chip = row()
             .key(chip_key(&m.id, key))
             .role("button")
@@ -81,7 +81,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
             .py(1.0)
             .radius(10.0)
             .fill(kit.c.layer_01)
-            .border(1.0, if *mine { kit.c.border_focus } else { kit.c.border_base });
+            .border(1.0, if *mine { t.accent_edge } else { kit.c.border_base });
         let mut chip = kit
             .interactive(chip)
             .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media, t)))

@@ -586,3 +586,47 @@ fn the_sidebars_title_starts_where_the_kits_title_bar_row_clears_the_lights() {
         }
     }
 }
+
+/// The colours of the edges drawn round the element keyed `key`, as
+/// premultiplied sRGB (the window blends in sRGB).
+fn edges(rt: &Runtime<Teams>, key: &str) -> Vec<[f32; 4]> {
+    let r = element(rt, key).rect;
+    rt.instances.iter().filter(|i| i.border[3] > 0.0 && i.params[0] > 0.0 && i.rect.iter().zip(r).all(|(a, b)| (a - b).abs() < 1.0)).map(|i| i.border).collect()
+}
+
+fn edged_in(edges: &[[f32; 4]], c: Color) -> bool {
+    let want = c.premul_srgb(1.0);
+    edges.iter().any(|e| e.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01))
+}
+
+/// What is ours or in focus without being focused is edged in the accent,
+/// as the GPUI app edges it (`t.accent`), never in a palette's focus ring:
+/// our reaction chip and the org view's person. Under T3 Chat's dark the
+/// two differ (crimson #a3004c, pink #db2777); OpenCode edges them in its
+/// `border_focus`, as it always has.
+#[test]
+fn our_reaction_chip_and_the_org_views_person_are_edged_in_the_accent_not_the_focus_ring() {
+    let org = testing::scenes().iter().find(|(n, _)| *n == "org").map(|(_, f)| *f).unwrap_or_else(|| panic!("no org scene"));
+    for (prefs_json, dark) in [(r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark"}"#, true), (r#"{"theme":"Light","light_theme":"builtin:t3-chat:light"}"#, false), ("{}", true), ("{}", false)] {
+        let mut s = testing::notes();
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let t = Look::current();
+        let want = if prefs_json == "{}" { rune_theme_opencode::kit(dark).c.border_focus } else { t.accent };
+        let case = format!("{prefs_json} dark={dark}");
+        if prefs_json.contains("t3-chat:dark") {
+            assert_ne!(t.accent, t.kit.c.border_focus, "{case}: T3 Chat's dark rings apart from its accent");
+        }
+        let chip = edges(&rt, "rx-1761750000000-like");
+        assert!(edged_in(&chip, want), "{case}: our 👍 chip in the accent: {chip:?}");
+
+        let mut s = testing::fixtures();
+        org(&mut s);
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let card = edges(&rt, "org-card-fx-lena");
+        assert!(edged_in(&card, want), "{case}: the org view's person in the accent: {card:?}");
+    }
+}

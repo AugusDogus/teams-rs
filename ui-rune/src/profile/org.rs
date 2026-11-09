@@ -342,7 +342,7 @@ fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
         .child(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 52.0, t))
         .child(lines)
         .children((p.reports > 0).then(|| row().self_end().gap(4.0).items_center().child(icon(&crate::icons::USERS, 13.0).color(t.tertiary)).child(text(p.reports.to_string()).font(LINE).color(t.tertiary))));
-    let card = col().key(format!("org-card-{}", p.id)).w(CARD_W).px(16.0).py(12.0).gap(10.0).radius(t.kit.radius.lg).border(1.0, if focus { t.kit.c.border_focus } else { t.border }).fill(t.canvas).child(top);
+    let card = col().key(format!("org-card-{}", p.id)).w(CARD_W).px(16.0).py(12.0).gap(10.0).radius(t.kit.radius.lg).border(1.0, if focus { t.accent_edge } else { t.border }).fill(t.canvas).child(top);
     if focus {
         let view_profile = Button::new("View profile").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(&t.kit).key("org-view-profile").self_start();
         card.child(el().w_full().h(1.0).fill(t.border)).child(view_profile)

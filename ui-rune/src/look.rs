@@ -48,6 +48,11 @@ pub struct Look {
     /// The accent as ink, for text on the canvas (OpenCode's lighter
     /// `text_accent` in the dark); a palette's own accent otherwise.
     pub accent_text: Color,
+    /// The accent as a one-point edge on what is ours or in focus but not
+    /// focused (our reaction chips, the org view's person; the GPUI app's
+    /// `t.accent` there): OpenCode's `border_focus`, as it has always
+    /// drawn them; a palette's accent, never its focus ring.
+    pub accent_edge: Color,
     /// The open chat's row (`sidebar_row_active`).
     pub row_active: Color,
     /// Every hairline (`border`).
@@ -266,6 +271,7 @@ impl Look {
             ghost: c.icon_faint,
             accent: c.bg_accent,
             accent_text: c.text_accent,
+            accent_edge: c.border_focus,
             row_active: c.pressed,
             border: c.border_base,
             row_hover: c.hover,
@@ -344,6 +350,7 @@ impl Look {
             ghost: color(t.text_ghost),
             accent: color(t.accent),
             accent_text: color(t.accent),
+            accent_edge: color(t.accent),
             row_active: color(t.sidebar_row_active),
             border: color(t.border),
             row_hover: color(t.sidebar_row_hover),
