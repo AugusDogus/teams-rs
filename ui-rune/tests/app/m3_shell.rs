@@ -476,3 +476,53 @@ fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     assert_eq!(under.iter().filter(|e| e.role == "icon").count(), 1, "the bell-off mark");
     assert!(!under.iter().any(|e| e.rect[2] == 7.0 && e.rect[3] == 7.0), "no unread dot");
 }
+
+/// The paint laid exactly over the element keyed `key` (its own ground, a
+/// ring inside its edge), as `(fill alpha, border alpha, border width)`,
+/// none of them nothing.
+fn drawn_over(rt: &Runtime<Teams>, key: &str) -> Vec<(f32, f32, f32)> {
+    let r = element(rt, key).rect;
+    rt.instances
+        .iter()
+        .filter(|i| i.rect.iter().zip(r).all(|(a, b)| (a - b).abs() < 0.5))
+        .map(|i| (i.fill[3], i.border[3], i.params[0]))
+        .filter(|&(fill, border, _)| fill > 0.0 || border > 0.0)
+        .collect()
+}
+
+/// The search is a row as T3 Code's sidebar draws it (its
+/// `SidebarThreadHeader`): no ground of its own at rest, the sidebar rows'
+/// hover wash under the pointer, and that wash while it has the keyboard,
+/// with the kit's focus colour at 70% as a one-point ring inside its edge.
+#[test]
+fn the_filter_has_no_ground_at_rest_and_the_rows_ground_while_focused() {
+    for (prefs_json, system_dark) in [("{}", true), ("{}", false), (r#"{"light_theme":"builtin:t3-chat:light"}"#, false), (r#"{"dark_theme":"builtin:t3-chat:dark"}"#, true)] {
+        let mut s = fixtures();
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, system_dark);
+        settle(&mut rt);
+        let t = Look::current();
+        let case = format!("{prefs_json} dark={system_dark}");
+        let rest = element(&rt, "act-search");
+        assert_eq!(rest.fill, Color::TRANSPARENT, "{case}: no ground at rest");
+        assert_eq!(element(&rt, "sidebar-filter").fill, Color::TRANSPARENT, "{case}: nor the field's own");
+        assert!(drawn_over(&rt, "act-search").is_empty(), "{case}: nothing drawn under it: {:?}", drawn_over(&rt, "act-search"));
+
+        let [x, y, w, h] = rest.rect;
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        settle(&mut rt);
+        assert!(element(&rt, "act-search").hover > 0.99, "{case}: it lights under the pointer");
+        assert_eq!(drawn_over(&rt, "act-search").len(), 1, "{case}: on the rows' wash, no ring: {:?}", drawn_over(&rt, "act-search"));
+        rt.pointer_move(2.0, 2.0);
+        settle(&mut rt);
+
+        press(&mut rt, Key::Command('e'), CTRL);
+        settle(&mut rt);
+        assert!(filter_focused(&rt), "{case}");
+        assert_eq!(element(&rt, "act-search").fill, t.kit.c.hover, "{case}: the sidebar rows' hover ground while focused");
+        let rings: Vec<_> = drawn_over(&rt, "act-search").into_iter().filter(|&(fill, _, _)| fill == 0.0).collect();
+        assert_eq!(rings.len(), 1, "{case}: one ring: {rings:?}");
+        let (_, alpha, width) = rings[0];
+        assert!((alpha - t.kit.c.border_focus.a * 0.7).abs() < 0.01 && width == 1.0, "{case}: the focus colour at 70%, one point wide: {rings:?}");
+    }
+}

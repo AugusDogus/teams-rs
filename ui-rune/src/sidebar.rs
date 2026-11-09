@@ -1,16 +1,17 @@
 //! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`), inside
 //! rune-kit's `SplitView` pane: the pane's title-bar row holds "Teams" and
 //! the loader while the chat list loads ([`header`], beside the kit's
-//! toggle); under it ([`view`]) the filter field (a kit `TextInput`) with
-//! New chat beside it, the Calendar row with the Activity bell (its dot
-//! when anything is unread or a meeting's reminder rings), the calendar's
-//! month under it while the calendar shows, Recordings (kit `SidebarRow`s),
-//! the list of chats and teams ([`crate::sidebar_rows`], ours), the stack
-//! of meetings due and unread activity (`crate::activity::stack`), and the
-//! footer (Settings and my avatar, which opens my presence's menu). New
-//! chat opens the palette on people; Settings opens the settings page
-//! (`crate::settings`). The buttons are the kit's, each with its tooltip
-//! and shortcut (`shortcuts.rs`).
+//! toggle); under it ([`view`]) the filter (a kit `TextInput` drawn as T3
+//! Code's search row) with New chat beside it, the Calendar row with the
+//! Activity bell (its dot when anything is unread or a meeting's reminder
+//! rings), the calendar's month under it while the calendar shows,
+//! Recordings (kit `SidebarRow`s), the list of chats and teams
+//! ([`crate::sidebar_rows`], ours), the stack of meetings due and unread
+//! activity (`crate::activity::stack`), and the footer (Settings and my
+//! avatar, which opens my presence's menu). New chat opens the palette on
+//! people; Settings opens the settings page (`crate::settings`). The
+//! buttons are the kit's, each with its tooltip and shortcut
+//! (`shortcuts.rs`).
 
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::shell::SidebarRow;
@@ -94,22 +95,26 @@ pub fn icon_button(glyph: &'static rune::Icon, label: &str, act: Option<Act>, on
     }
 }
 
-/// The filter field (deadbolt's search: a plain kit field on a quiet
-/// ground, Ctrl+E at its end while it is empty and unfocused, the clear
-/// button while it filters), and New chat. The field keeps its keys: Up
-/// and Down walk the matches, Enter opens one, Escape clears then leaves,
-/// Alt+Up and Alt+Down walk the chats (`Teams::filter_key`); a secondary
-/// press is the text field's menu.
+/// The filter, drawn as T3 Code draws its sidebar's search
+/// (`SidebarThreadHeader`): a row, not a box. No ground at rest; under the
+/// pointer the wash the sidebar's rows take, and that wash while it has
+/// the keyboard, with the kit's focus colour at 70% as a one-point ring
+/// inside its edge. Its glyph and words line up with the nav rows under
+/// it; Ctrl+E sits at its end while it is empty and unfocused, the kit's
+/// clear while it filters; New chat beside it. The field keeps its keys:
+/// Up and Down walk the matches, Enter opens one, Escape clears then
+/// leaves, Alt+Up and Alt+Down walk the chats (`Teams::filter_key`); a
+/// secondary press is the text field's menu.
 fn filter_row(s: &Teams, t: &Look) -> El {
     let shell = &s.ui.shell;
     let k = &t.kit;
     let mut field = TextInput::new(&shell.filter)
         .placeholder("Search")
         .width(None)
-        .height(30.0)
+        .height(32.0)
         .plain()
         .leading_icon(k.glyph.search)
-        .leading_icon_size(14.0)
+        .leading_icon_size(16.0)
         .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
         .on_change(|s: &mut Teams, _| s.filter_changed())
         .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
@@ -120,13 +125,28 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         field = field.trailing(Keybind::new(shortcuts::keys(Act::Filter)).build(k));
     }
     let field = field
-        .build(k)
+        .build(&field_kit(t))
         .key("sidebar-filter")
         .label("Search chats")
         .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
-    let search = el().key("act-search").grow(1.0).min_w(0.0).radius(8.0).fill(if k.dark { k.c.layer_01 } else { k.c.layer_02 }).child(field);
+    let search = el().key("act-search").grow(1.0).min_w(0.0).radius(k.radius.md).child(field);
+    // The ground is one colour whether hovered, focused or both.
+    let search = if shell.filter.focused { search.fill(k.c.hover).outline(1.0, -1.0, k.alpha(k.c.border_focus, 0.7)) } else { search.hover(k.c.hover) };
     let new_chat = icon_button(&icons::SQUARE_PEN, "New chat", Some(Act::NewChat), false).on_press(|s: &mut Teams| s.open_new_chat()).build(k).key("act-new");
     row().w_full().pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
+}
+
+/// The kit the filter's field is drawn with, in the sidebar's inks as
+/// T3 Code's `SidebarInput` and search row take them: its words the
+/// sidebar's text, its placeholder the sidebar's muted text, and its
+/// glyphs (the search glass, the clear) T3 Code's `--sidebar-icon-color`,
+/// that muted text 85% over the sidebar's ground (the window blends in
+/// sRGB, as CSS's `color-mix(in srgb, ..)` does).
+fn field_kit(t: &Look) -> rune_kit::Kit {
+    let mut k = t.kit.clone();
+    (k.c.text_base, k.c.text_faint) = (t.sidebar_text, t.sidebar_muted);
+    k.c.icon_muted = t.sidebar_muted.alpha(t.sidebar_muted.a * 0.85);
+    k
 }
 
 /// A nav row (the kit's `SidebarRow`): an icon and a label, selected while
