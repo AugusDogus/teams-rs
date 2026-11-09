@@ -31,6 +31,16 @@ impl SettingsCamera {
     pub(crate) fn go_threaded(&mut self, wake: rune::Waker) {
         self.feed.go_threaded(wake);
     }
+
+    /// Its picture's pump.
+    pub(crate) fn feed(&self) -> &video::Feed {
+        &self.feed
+    }
+
+    /// Its pump, the camera let go (the app quitting, `quit.rs`).
+    pub(crate) fn into_feed(self) -> video::Feed {
+        self.feed
+    }
 }
 
 /// Why the preview can't start now, if it can't.

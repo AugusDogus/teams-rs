@@ -333,21 +333,22 @@ pub struct Feed {
 enum Running {
     /// Headless: [`Feed::step`] pushes.
     ByHand(Pump),
-    /// On its own thread until dropped.
-    Thread { stop: Arc<AtomicBool> },
+    /// On its own thread until dropped (or [`Feed::stop`], which joins it).
+    Thread { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<()>> },
 }
 
 impl Feed {
     /// A pump for `source`: on a thread when there is a `wake` to tell
     /// the window with.
     pub fn start(source: Arc<dyn FrameFeed>, wake: Option<rune::Waker>) -> Feed {
+        crate::quit::note_video();
         let pump = Pump::new(wake.clone());
         let board = pump.board();
         let run = match wake {
             Some(_) => {
                 let stop = Arc::new(AtomicBool::new(false));
                 match pump.spawn(Arc::downgrade(&source), stop.clone()) {
-                    Some(_) => Running::Thread { stop },
+                    Some(thread) => Running::Thread { stop, thread: Some(thread) },
                     None => Running::ByHand(Pump::new(None)),
                 }
             }
@@ -368,8 +369,8 @@ impl Feed {
         }
         pump.wake = Some(wake);
         let stop = Arc::new(AtomicBool::new(false));
-        if pump.spawn(Arc::downgrade(&self.source), stop.clone()).is_some() {
-            self.run = Running::Thread { stop };
+        if let Some(thread) = pump.spawn(Arc::downgrade(&self.source), stop.clone()) {
+            self.run = Running::Thread { stop, thread: Some(thread) };
         }
     }
 
@@ -391,9 +392,24 @@ impl Feed {
     }
 }
 
+impl Feed {
+    /// Stop the pump and wait for its thread to end, so nothing is pushed
+    /// to the surfaces after (the app quitting, `quit.rs`).
+    pub fn stop(mut self) {
+        if let Running::Thread { stop, thread } = &mut self.run {
+            stop.store(true, Ordering::Relaxed);
+            if let Some(thread) = thread.take()
+                && thread.join().is_err()
+            {
+                log::warn!("video: the pump's thread panicked as it stopped");
+            }
+        }
+    }
+}
+
 impl Drop for Feed {
     fn drop(&mut self) {
-        if let Running::Thread { stop } = &self.run {
+        if let Running::Thread { stop, .. } = &self.run {
             stop.store(true, Ordering::Relaxed);
         }
     }

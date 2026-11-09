@@ -153,6 +153,7 @@ impl std::fmt::Debug for VideoPlayer {
 
 impl VideoPlayer {
     pub fn new(source: Source, title: String, poster: Option<Pic>, inline: bool) -> VideoPlayer {
+        crate::quit::note_video();
         VideoPlayer {
             source,
             title,

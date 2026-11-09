@@ -50,6 +50,7 @@ pub mod people;
 mod plain_field;
 mod prefs;
 pub mod profile;
+pub mod quit;
 pub mod reactions;
 pub mod rec_scenes;
 pub mod recap;
@@ -305,8 +306,17 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
 fn app() -> rune::App<Teams> {
-    let mut app = rune::App::new(app_spec()).keep_running().on_close(windows::main_closed).on_focus(|s, focused, _| s.on_focus(focused));
-    let meeting = rune::App::new(meeting_spec_with(&chosen_fonts())).windowless().on_close(windows::meeting_closed).on_focus(|s, focused, _| s.on_focus(focused));
+    // The quit's stop of every video surface, in each window.
+    let mut app = rune::App::new(app_spec())
+        .keep_running()
+        .on_close(windows::main_closed)
+        .on_focus(|s, focused, _| s.on_focus(focused))
+        .on_quit(quit::on_quit);
+    let meeting = rune::App::new(meeting_spec_with(&chosen_fonts()))
+        .windowless()
+        .on_close(windows::meeting_closed)
+        .on_focus(|s, focused, _| s.on_focus(focused))
+        .on_quit(quit::on_quit);
     let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
     windows::made(app.handle(), meeting);
     app
@@ -321,7 +331,11 @@ pub fn run(mode: Mode) -> Result<(), String> {
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());
     match mode {
-        Mode::Offline => app.init(move || boot().windowed(wake)).try_run(),
+        Mode::Offline => {
+            let result = app.init(move || boot().windowed(wake)).try_run();
+            quit::settle();
+            result
+        }
         Mode::Observer { session, live_refused } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // Its tokens kept in memory: session.json is never written.
@@ -405,6 +419,8 @@ fn run_online(
             call::live::start(&handle);
         })
         .try_run();
+    // The video let go at quit done on the GPU before anything else ends.
+    quit::settle();
     // A call up when the window closed was left with it: the service is
     // told before the runtime goes. The camera background's model must
     // not be mid-inference as the process exits (it tears the GPU driver
