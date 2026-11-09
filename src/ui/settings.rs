@@ -697,7 +697,7 @@ impl AppRoot {
     /// background with a preview of it, and recording.
     fn render_calls_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
-        let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(260.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
+        let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(210.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
         let devices = card(
             theme,
             vec![

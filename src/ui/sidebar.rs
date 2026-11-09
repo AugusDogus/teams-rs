@@ -1065,6 +1065,7 @@ impl Render for SidebarView {
             current.filter(|(_, at)| *at < top - 1.).map(|(label, _)| label)
         };
         let has_pinned = pinned_section.is_some();
+        let more_below = scroll_handle.offset().y > -scroll_handle.max_offset().y + px(1.);
         v_flex()
             .w(px(w))
             .h_full()
@@ -1282,8 +1283,20 @@ impl Render for SidebarView {
                                 .top(px(if has_pinned { 28. } else { 0. }))
                                 .left_0()
                                 .right_0()
-                                .h(px(14.))
-                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.sidebar, 0.), gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 1.))),
+                                .h(px(22.))
+                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.sidebar, 0.35), gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 1.))),
+                        )
+                    })
+                    // The same at the bottom, over the footer, while rows go on.
+                    .when(more_below, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(22.))
+                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 0.), gpui::linear_color_stop(t.sidebar, 0.65))),
                         )
                     }),
             )

@@ -670,12 +670,12 @@ impl AppRoot {
         let glyph: AnyElement = match &a.kind {
             ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 11., gpui::white()).into_any_element(),
             ActivityKind::Reply => crate::ui::icons::icon("reply", 11., gpui::white()).into_any_element(),
-            ActivityKind::Reaction { .. } => crate::ui::icons::icon("smile-plus", 11., t.text).into_any_element(),
+            ActivityKind::Reaction { .. } => crate::ui::icons::icon("smile-plus", 11., gpui::white()).into_any_element(),
             ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 11., gpui::white()).into_any_element(),
             ActivityKind::Other(_) => return None,
         };
         let fill = match &a.kind {
-            ActivityKind::Reaction { .. } => t.raised,
+            ActivityKind::Reaction { .. } => crate::theme::mix(t.raised, t.accent, 0.55),
             ActivityKind::App { .. } => t.success,
             _ => t.accent,
         };

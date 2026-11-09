@@ -2097,7 +2097,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
         );
-    let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
+    let detail = |text: String| div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -2147,11 +2147,15 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
+            // An answer still owed (tentative, or none yet) is marked by a
+            // "?" before the time, as well as by the dashed outline.
+            let owed = !answered && !e.cancelled;
             d.child(
                 h_flex()
                     .w_full()
                     .gap(px(4.))
                     .items_center()
+                    .when(owed, |r| r.child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(hue).child("?")))
                     .child(detail(range).flex_1())
                     .children(avatar),
             )

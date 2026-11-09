@@ -871,7 +871,7 @@ impl AppRoot {
                     h_flex()
                         .ml(px(16.))
                         .gap(px(4.))
-                        .child(tab("activity-tab-feed", count(self.activity_unread(), "Activity"), activity::ActivityTab::Feed))
+                        .child(tab("activity-tab-feed", count(self.activity_unread(), "All"), activity::ActivityTab::Feed))
                         .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread chats"), activity::ActivityTab::Unread))
                         .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )

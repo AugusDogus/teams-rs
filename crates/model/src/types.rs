@@ -299,8 +299,9 @@ pub struct SidebarSnapshot {
 
 pub fn initials(title: &str) -> String {
     let mut out = String::new();
-    for word in title.split_whitespace().take(2) {
-        if let Some(c) = word.chars().next() {
+    // Words, not punctuation: "Development - Larkspur Golden" is "DA", not "D-".
+    for word in title.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).take(2) {
+        if let Some(c) = word.chars().find(|c| c.is_alphanumeric()) {
             out.push(c.to_ascii_uppercase());
         }
     }
@@ -323,4 +324,17 @@ pub fn avatar_hue(seed: &str) -> f32 {
 /// A channel's conversation id (a team's or a channel's thread).
 pub fn is_channel(conv_id: &str) -> bool {
     conv_id.ends_with("@thread.tacv2") || conv_id.ends_with("@thread.skype")
+}
+
+#[cfg(test)]
+mod initials_tests {
+    use super::*;
+
+    #[test]
+    fn initials_come_from_words_not_punctuation() {
+        assert_eq!(initials("Development - Larkspur Golden Triangle"), "DA");
+        assert_eq!(initials("Ask Larkspur"), "AA");
+        assert_eq!(initials("(Old) Pricing"), "OP");
+        assert_eq!(initials("- -"), "#");
+    }
 }
