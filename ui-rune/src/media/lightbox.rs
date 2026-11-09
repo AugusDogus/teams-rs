@@ -324,14 +324,14 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     Some(backdrop.children(crate::notice::view(s, 12.0)))
 }
 
-/// A picture's menu, while open: Copy image, ours on the Kit's tokens
-/// (`chrome::menu`) at the click, kept inside the window, placed and
-/// moving as every menu of ours (`menus::popover`).
+/// A picture's menu, while open: Copy image, rune_kit's Menu
+/// (`menus::kit_menu`, keyed `image`: its surface `image-menu`) at the
+/// click, kept inside the window.
 pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let open = s.ui.layers.image_menu.as_ref()?;
     let t = Look::current();
     let viewed = open.of.clone();
-    let copy = crate::chrome::menu_item(&t, "image-menu-copy", Some(t.kit.glyph.copy), "Copy image").on_press_tx(move |s: &mut Teams, tx| {
+    let copy = rune_kit::MenuItem::new("Copy image").icon(t.kit.glyph.copy).on_select_tx(move |s: &mut Teams, tx: &mut rune::Tx| {
         tx.instant();
         s.close_layer(Layer::ImageMenu);
         s.copy_viewed(&viewed);
@@ -340,6 +340,5 @@ pub fn menu_view(s: &Teams, size: [f32; 2]) -> Option<El> {
     const H: f32 = 32.0;
     let x = open.at.0.min(size[0] - W - 8.0).max(8.0);
     let y = open.at.1.min(size[1] - H - 8.0).max(8.0);
-    let menu = crate::chrome::menu(&t).min_w(W).child(copy);
-    Some(crate::menus::popover("image-menu", crate::menus::Place::At(x, y), menu, None, |s: &mut Teams| s.close_layer(Layer::ImageMenu)))
+    Some(crate::menus::kit_menu("image", crate::menus::Place::At(x, y), |s: &mut Teams| s.close_layer(Layer::ImageMenu), |menu| menu.min_width(W).item(copy)))
 }

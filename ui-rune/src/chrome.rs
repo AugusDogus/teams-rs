@@ -12,7 +12,9 @@
 //!   kit's overlay entrance, which rune-kit keeps crate-private.
 //! - [`menu`], [`menu_item`], [`menu_row`], [`menu_check`],
 //!   [`menu_separator`] and [`menu_heading`]: a menu as rune_kit::Menu
-//!   draws its rows.
+//!   draws its rows, for the menus the kit's can't be (`docs/app.md`'s
+//!   Rune gaps); [`kit_menu_surface`] for a kit Menu's surface over the
+//!   window.
 //! - [`Dialog`]: a dialog as rune_kit::Dialog draws one, closed by the
 //!   close it is given (each overlay clears its own state).
 //! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
@@ -122,6 +124,20 @@ pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>,
 /// kept while not.
 pub fn menu_check(t: &Look, on: bool) -> El {
     el().size(16.0, 16.0).center().child(icon(t.kit.glyph.check_small, 14.0).color(t.kit.c.icon_base).opacity(if on { 1.0 } else { 0.0 }))
+}
+
+/// A kit `Menu`'s surface over the window (`menus::kit_menu`): a press on
+/// it (its padding, a disabled item) is its own, not the backdrop's
+/// under it; and while glass is on, the glass's fill, outline and blur,
+/// as [`floating`] gives our surfaces (the Kit has no glass token), its
+/// shadow the kit's floating elevation.
+pub fn kit_menu_surface(t: &Look, surface: El) -> El {
+    let surface = surface.on_press(|_: &mut Teams| {});
+    if !t.glass {
+        return surface;
+    }
+    let glass = t.theme.glass_surface();
+    surface.fill(look::color(glass.surface)).border(1.0, look::color(glass.outline)).backdrop_blur(glass.blur)
 }
 
 /// The line between a menu's groups.

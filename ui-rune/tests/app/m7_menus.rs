@@ -323,11 +323,11 @@ fn a_secondary_press_on_a_link_opens_the_messages_menu_which_copies_that_link() 
     // calendar's event dialog).
     rt.update(|s, _| s.open_link_menu("https://example.com/build/42", (300.0, 300.0)));
     settle(&mut rt);
-    tap(&mut rt, "link-menu-copy");
+    testing::tap_label(&mut rt, "menuitem", "Copy link");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"));
     rt.update(|s, _| s.open_link_menu("https://example.com/build/42", (300.0, 300.0)));
     settle(&mut rt);
-    tap(&mut rt, "link-menu-open");
+    testing::tap_label(&mut rt, "menuitem", "Open link");
     assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()]);
     rt.update(|s, _| s.open_link_menu("mention:0", (300.0, 300.0)));
     assert!(rt.state.ui.layers.link_menu.is_none(), "a mention is no link");

@@ -49,6 +49,7 @@ mod m9_activity;
 mod m9_files;
 mod m9_sidebar_drag;
 mod m9_threads;
+mod menu_keys;
 mod motion_shell;
 mod overlays_conversation;
 mod p1_gaps;

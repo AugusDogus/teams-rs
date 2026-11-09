@@ -9,7 +9,7 @@
 
 use rune::{Key, Mods, Runtime};
 use teams_model::AppView;
-use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, press, settle, tap, tap_label};
 use teams_rune::menus::field::Field;
 use teams_rune::{Pane, Role, Teams};
 
@@ -320,28 +320,28 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     assert!(rt.find("field-menu").is_some(), "at the pointer");
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("field-menu")).filter_map(|e| e.text).collect();
     assert_eq!(labels, ["Cut", "Copy", "Paste", "Select All"], "gpui-component's menu, a separator before Select All");
-    tap(&mut rt, "field-copy");
+    tap_label(&mut rt, "menuitem", "Copy");
     assert!(rt.find("field-menu").is_none(), "closed at once");
     // The row's key reaches the field once the menu has gone.
     settle(&mut rt);
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
 
     right_click(&mut rt, "composer-input");
-    tap(&mut rt, "field-cut");
+    tap_label(&mut rt, "menuitem", "Cut");
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).edit.text, "hello ");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
 
     // With nothing selected, Cut and Copy do nothing.
     right_click(&mut rt, "composer-input");
-    tap(&mut rt, "field-copy");
+    tap_label(&mut rt, "menuitem", "Copy");
     assert!(rt.find("field-menu").is_some(), "a dim row keeps the menu");
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
     assert!(rt.find("field-menu").is_none(), "Escape closes it");
 
     right_click(&mut rt, "composer-input");
-    tap(&mut rt, "field-select-all");
+    tap_label(&mut rt, "menuitem", "Select All");
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello ");
 
@@ -349,7 +349,7 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     clipboard.set_text("Mira");
     let rows = testing::keys(&rt, "c-").len();
     right_click(&mut rt, "sidebar-filter");
-    tap(&mut rt, "field-paste");
+    tap_label(&mut rt, "menuitem", "Paste");
     settle(&mut rt);
     assert_eq!(rt.state.ui.shell.filter.text, "Mira");
     assert!(rt.find(&format!("c-{MIRA}")).is_some() && testing::keys(&rt, "c-").len() < rows, "the list filtered");
@@ -371,7 +371,7 @@ fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
     assert!(rt.state.composer(Pane::Main).edit.focused, "the composer has the keyboard");
     clipboard.set_text("Mi\n");
     right_click(&mut rt, "sidebar-filter");
-    tap(&mut rt, "field-paste");
+    tap_label(&mut rt, "menuitem", "Paste");
     settle(&mut rt);
     assert_eq!(rt.state.ui.shell.filter.text, "Mi", "pasted as the field takes a paste");
     assert!(rt.state.ui.shell.filter.focused && !rt.state.composer(Pane::Main).edit.focused, "the filter has the keyboard");
@@ -387,7 +387,7 @@ fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
     rt.update(|s, _| s.composer_mut(Pane::Main).edit.replace_text("hello"));
     settle(&mut rt);
     right_click(&mut rt, "composer-input");
-    tap(&mut rt, "field-select-all");
+    tap_label(&mut rt, "menuitem", "Select All");
     settle(&mut rt);
     assert!(rt.state.composer(Pane::Main).edit.focused && !rt.state.ui.shell.filter.focused, "the composer has the keyboard");
     assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello");

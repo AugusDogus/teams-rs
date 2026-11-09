@@ -3,11 +3,13 @@
 //! message's and a link's (`message`), an open group's members
 //! (`members`), my presence's and its duration (`presence`), and the
 //! dialogs they open (`dialogs`), and a text field's menu (`field`, no
-//! layer). They stay ours on rune-kit's tokens (the user's decision of
-//! 2026-10-30, deadbolt's way), drawn as the kit draws its own
-//! (`crate::chrome`'s menu rows and `Dialog`, placed by [`popover`]); each
-//! is a stand-in in `docs/app.md`'s Rune gaps. Their writes go through
-//! the gate in `crate::notice`.
+//! layer). A plain list is rune_kit's Menu ([`kit_menu`]: the link's and
+//! the field's here, and the picture's), as Anomaly's hex app has its
+//! plain lists (the user's decision of 2026-11-08); the rest stay ours on
+//! rune-kit's tokens, drawn as the kit draws its own (`crate::chrome`'s
+//! menu rows, placed by [`popover`]), each a stand-in in `docs/app.md`'s
+//! Rune gaps. Dialogs are `chrome::Dialog`. Their writes go through the
+//! gate in `crate::notice`.
 
 pub mod dialogs;
 pub mod field;
@@ -16,8 +18,8 @@ pub mod message;
 pub mod presence;
 pub mod sidebar;
 
-use rune::{Drag, El, Phase, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
-use rune_kit::Placement;
+use rune::{Align, Drag, El, Phase, Side, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
+use rune_kit::{Menu, Placement};
 
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
 pub use members::MembersMenu;
@@ -80,21 +82,17 @@ pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
     }
 }
 
-/// A menu over the window, placed as rune_kit::Menu places one
-/// (`rune_kit::popover::anchored`; the menu itself a stand-in: the kit's
-/// rows take no app key and no custom content, its submenus open only
-/// from state and its scrim closes on a primary press only, gaps G1 to
-/// G5): `panel` (keyed `key`) placed by `place`, `extra` (its open
-/// submenu, anchored to a row inside it) after it, over a transparent
-/// backdrop. Escape and a press of either button off them call `close`,
-/// which clears the menu's own state ([`Teams::dismiss_top_layer`] for a
-/// layer); the press closes it on its way down, as the GPUI app's backdrop
-/// does. Like the kit's, it is there on the next frame with no entrance
-/// and fades out over 0.25 s, after a row's choice too unless the row
-/// commits with `Tx::instant` (the sidebar's rows do); above or below its
-/// anchor it is at most as tall as the window leaves it.
-pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
-    let mut backdrop = col()
+/// The transparent backdrop under a menu over the window, keyed
+/// `KEY-backdrop`: a modal, so what is under it takes no input and the
+/// keyboard goes into the menu as it opens (to its checked row, else its
+/// first: rune focuses an opening modal's first stop) and back where it
+/// was as it closes. Escape and a press of either button off the menu
+/// call `close`, which clears the menu's own state
+/// ([`Teams::dismiss_top_layer`] for a layer); the press closes it on its
+/// way down, as the GPUI app's backdrop does (a kit Menu's own scrim
+/// closes on a primary press only, G4).
+fn backdrop(key: &str, close: fn(&mut Teams)) -> El {
+    col()
         .key(format!("{key}-backdrop"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         // The panel leaves with it: the backdrop's exit is the panel's.
@@ -107,7 +105,21 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
                 close(s);
             }
         })
-        .on_secondary_press(move |s: &mut Teams, _, _| close(s));
+        .on_secondary_press(move |s: &mut Teams, _, _| close(s))
+}
+
+/// A menu of ours over the window (for one the kit's Menu can't be: a
+/// custom row, G5, or a submenu that comes out under the pointer, G3),
+/// placed as rune_kit::Menu places one (`rune_kit::popover::anchored`):
+/// `panel` (keyed `key`, a [`crate::chrome::menu`]) placed by
+/// `place`, `extra` (its open submenu, anchored to a row inside it) after
+/// it, over [`backdrop`]. Like the kit's, it is there on the next frame
+/// with no entrance and fades out over 0.25 s, after a row's choice too
+/// unless the row commits with `Tx::instant` (the sidebar's rows do);
+/// above or below its anchor it is at most as tall as the window leaves
+/// it.
+pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
+    let mut backdrop = backdrop(key, close);
     let (anchor, placement, gap) = match place {
         Place::At(x, y) => {
             let point = format!("{key}-point");
@@ -118,6 +130,68 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
     };
     let k = &crate::look::Look::current().kit;
     backdrop.child(rune_kit::popover::anchored(k, panel.key(key), &anchor, placement, gap)).children(extra)
+}
+
+/// rune_kit's Menu over the window, keyed `key` (its surface `KEY-menu`,
+/// its items `KEY-itemN` by place, G1: tests reach them by their role and
+/// label), with the entries `entries` gives it, placed by `place`, over
+/// [`backdrop`] (closed by `close`, as our menus are) rather than the
+/// kit's own scrim, so a secondary press off it closes it too, on the
+/// press's way down. The kit's surface, items, check marks, danger ink,
+/// keyboard (a `menu` focus group of focusable items, opening on the
+/// checked one), placement and fade are its own; its surface takes the
+/// glass while glass is on and keeps its presses
+/// ([`crate::chrome::kit_menu_surface`]). A menu hung from an element
+/// (`Place::By`) is hung from it as the kit hangs a menu from its trigger
+/// (`El::anchored_fit` beside it, flipping where it doesn't fit); the
+/// trigger the kit hands back (an empty row: no trigger is given it) isn't
+/// drawn.
+pub fn kit_menu(key: &str, place: Place, close: fn(&mut Teams), entries: impl FnOnce(Menu) -> Menu) -> El {
+    let t = crate::look::Look::current();
+    let menu = entries(Menu::new(key)).open(true);
+    let menu = match place {
+        Place::At(x, y) => menu.at(x, y),
+        Place::By { .. } => menu,
+    };
+    // The kit puts its surface into the layer last, after the point a
+    // menu at a point hangs from; there is no scrim (no `on_close`) and
+    // no submenu.
+    let mut layer = Vec::new();
+    let _trigger = menu.build(&t.kit, &mut layer);
+    let Some(surface) = layer.pop() else {
+        log::warn!(
+            "the {key} menu: rune_kit::Menu::build put no surface in its layer, so only its backdrop is drawn (Escape or a press closes it); \
+             rune-kit has changed what it builds, so check menus::kit_menu against it"
+        );
+        return backdrop(&format!("{key}-menu"), close);
+    };
+    let surface = match place {
+        Place::At(..) => surface,
+        Place::By { key: anchor, placement, gap } => hang(surface, &anchor, placement, gap),
+    };
+    backdrop(&format!("{key}-menu"), close).children(layer).child(crate::chrome::kit_menu_surface(&t, surface))
+}
+
+/// `surface` beside the element keyed `anchor`, `gap` points off, where
+/// `placement` puts it, as rune-kit places a menu beside its trigger:
+/// above or below it at most as tall as the window leaves it, beside it
+/// flipping only.
+fn hang(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
+    let (side, align) = match placement {
+        Placement::Top => (Side::Top, Align::Center),
+        Placement::TopStart => (Side::Top, Align::Start),
+        Placement::TopEnd => (Side::Top, Align::End),
+        Placement::Bottom => (Side::Bottom, Align::Center),
+        Placement::BottomStart => (Side::Bottom, Align::Start),
+        Placement::BottomEnd => (Side::Bottom, Align::End),
+        Placement::Left => (Side::Left, Align::Center),
+        Placement::Right => (Side::Right, Align::Center),
+        Placement::RightStart => (Side::Right, Align::Start),
+    };
+    match side {
+        Side::Top | Side::Bottom => surface.anchored_fit(anchor, side, align, gap),
+        Side::Left | Side::Right => surface.anchored(anchor, side, align, gap),
+    }
 }
 
 /// A submenu `panel` (keyed `key`) out of the right edge of the row keyed

@@ -1,11 +1,13 @@
 //! A text field's menu at the pointer, as gpui-component's input has it
 //! (`input.rs`'s context menu): Cut, Copy, Paste, a separator, Select All,
 //! for the composer's box, the search palette's field and the sidebar's
-//! filter. rune's own popup menu is macOS-only, so it is drawn as the
-//! window's menus are (`chrome`'s rows on `menus::popover`). It isn't one of the
-//! GPUI app's layers (gpui-component draws it natively there): it floats
-//! over everything, and Escape or a press off it closes it, the focus
-//! going back to its field. A row gives its field the keyboard and sends
+//! filter. rune's own popup menu is macOS-only, so it is rune_kit's Menu
+//! (`menus::kit_menu`), as gpui-component draws its own off macOS. It
+//! isn't one of the GPUI app's layers: it floats over everything and has
+//! the keyboard while open, as gpui-component's (Up and Down walk it,
+//! Enter or Space chooses, so Shift+F10 then Down and Enter pastes), and
+//! Escape or a press off it closes it, the focus going back to its
+//! field. A row gives its field the keyboard and sends
 //! it the key that row stands for (`Tx::send_key`, as an app-drawn Edit
 //! menu does), so the field cuts, copies, pastes and selects all as its
 //! own keys do: the composer's paste with its pictures, files and links.
@@ -15,9 +17,8 @@
 //! clipboard holds until it is read.
 
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx};
+use rune_kit::MenuItem;
 
-use crate::chrome;
-use crate::look::Look;
 use crate::menus::Place;
 use crate::state::{Pane, Teams};
 
@@ -117,28 +118,24 @@ impl EditKey {
     }
 }
 
-/// The menu, while open.
+/// The menu, while open: rune_kit's Menu (`menus::kit_menu`), keyed
+/// `field` (its surface `field-menu`).
 pub fn view(s: &Teams) -> Option<El> {
     let m = s.ui.menus.field_menu?;
-    let t = Look::current();
     let field = m.field;
     let selected = s.field_selection(field).is_some();
     // A row acts and the menu goes at once; one with nothing to act on
-    // (Cut and Copy with nothing selected) is drawn dim and does nothing.
-    let act = |key: &str, label: &str, enabled: bool, edit: EditKey| -> El {
-        if !enabled {
-            // Dimmed as the kit dims a disabled item, lit by nothing.
-            let words = rune::text(label.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base);
-            return rune::row().key(key).role("menuitem").label(label.to_owned()).h(28.0).pl(12.0).pr(6.0).center_y().child(words).dim(0.5);
-        }
-        chrome::menu_item(&t, key, None, label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.field_edit_key(field, edit, tx))
+    // (Cut and Copy with nothing selected) is the kit's disabled item:
+    // dimmed, out of the keyboard's reach, doing nothing.
+    let act = |label: &str, enabled: bool, edit: EditKey| {
+        MenuItem::new(label).disabled(!enabled).on_select_tx(move |s: &mut Teams, tx: &mut Tx| s.field_edit_key(field, edit, tx))
     };
-    let panel = chrome::menu(&t)
-        .min_w(160.0)
-        .child(act("field-cut", "Cut", selected, EditKey::Cut))
-        .child(act("field-copy", "Copy", selected, EditKey::Copy))
-        .child(act("field-paste", "Paste", true, EditKey::Paste))
-        .child(chrome::menu_separator(&t))
-        .child(act("field-select-all", "Select All", true, EditKey::SelectAll));
-    Some(super::popover("field-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::close_field_menu))
+    Some(super::kit_menu("field", Place::At(m.at.0, m.at.1), Teams::close_field_menu, |menu| {
+        menu.min_width(160.0)
+            .item(act("Cut", selected, EditKey::Cut))
+            .item(act("Copy", selected, EditKey::Copy))
+            .item(act("Paste", true, EditKey::Paste))
+            .separator()
+            .item(act("Select All", true, EditKey::SelectAll))
+    }))
 }

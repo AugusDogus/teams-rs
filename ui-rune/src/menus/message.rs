@@ -13,6 +13,7 @@
 //! to.
 
 use rune::{El, Tx, col, icon, row, text};
+use rune_kit::MenuItem;
 use teams_model::MessageVm;
 
 use crate::chrome;
@@ -198,24 +199,23 @@ fn cell(t: &Look, key: String, label: &str, face: El) -> El {
     k.interactive(col().key(key).role("menuitem").label(label.to_owned()).size(28.0, 28.0).radius(4.0).center()).child(face)
 }
 
-/// A link's menu, at the press that opened it.
+/// A link's menu, at the press that opened it: rune_kit's Menu
+/// (`menus::kit_menu`), keyed `link` (its surface `link-menu`).
 pub fn link_view(m: &LinkMenu) -> El {
     let t = Look::current();
     let open = m.url.clone();
     let copy = m.url.clone();
-    let panel = chrome::menu(&t)
-        .min_w(150.0)
-        // To the browser, whatever the link is, as the GPUI app's menu
-        // hands it over (`cx.open_url`).
-        .child(chrome::menu_item(&t, "link-menu-open", Some(&crate::icons::GLOBE), "Open link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            s.close_layer(Layer::LinkMenu);
-            if let Err(e) = tx.open_url(&open) {
-                log::info!("a link from its menu wasn't opened: {e}");
-            }
-        }))
-        .child(chrome::menu_item(&t, "link-menu-copy", Some(t.kit.glyph.copy), "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            s.close_layer(Layer::LinkMenu);
-            tx.copy(copy.clone());
-        }));
-    super::popover("link-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::dismiss_top_layer)
+    // To the browser, whatever the link is, as the GPUI app's menu hands
+    // it over (`cx.open_url`).
+    let open = MenuItem::new("Open link").icon(&crate::icons::GLOBE).on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+        s.close_layer(Layer::LinkMenu);
+        if let Err(e) = tx.open_url(&open) {
+            log::info!("a link from its menu wasn't opened: {e}");
+        }
+    });
+    let copy = MenuItem::new("Copy link").icon(t.kit.glyph.copy).on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+        s.close_layer(Layer::LinkMenu);
+        tx.copy(copy.clone());
+    });
+    super::kit_menu("link", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| menu.min_width(150.0).item(open).item(copy))
 }

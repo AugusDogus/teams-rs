@@ -156,7 +156,7 @@ fn the_invitations_links_have_the_link_menu_whose_open_goes_to_the_browser() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::LinkMenu));
     let _ = rt.take_url_requests();
-    tap(&mut rt, "link-menu-open");
+    testing::tap_label(&mut rt, "menuitem", "Open link");
     settle(&mut rt);
     assert_eq!(rt.take_url_requests(), ["https://example.com/agenda"]);
     assert!(rt.state.ui.layers.link_menu.is_none());
@@ -169,7 +169,7 @@ fn the_link_menus_open_hands_even_a_meeting_link_to_the_browser() {
     rt.update(|s, _| s.open_link_menu(meeting, (400.0, 300.0)));
     settle(&mut rt);
     let _ = rt.take_url_requests();
-    tap(&mut rt, "link-menu-open");
+    testing::tap_label(&mut rt, "menuitem", "Open link");
     settle(&mut rt);
     assert_eq!(rt.take_url_requests(), [meeting], "the browser, as the GPUI app's menu");
     assert!(!rt.state.call_shown(), "no pre-join screen");

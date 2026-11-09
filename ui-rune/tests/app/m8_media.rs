@@ -257,7 +257,7 @@ fn copy_image_puts_the_picture_on_the_clipboard_from_its_menu() {
     rt.secondary_up(x, y);
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::ImageMenu), "a right click opens its menu over the lightbox");
-    tap(&mut rt, "image-menu-copy");
+    testing::tap_label(&mut rt, "menuitem", "Copy image");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::Lightbox), "the menu closes");
     assert!(rt.state.notice_text().is_some_and(|t| t.contains("offline")), "offline with nothing cached, it says why: {:?}", rt.state.notice_text());
