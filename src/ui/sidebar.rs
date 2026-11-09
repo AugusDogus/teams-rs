@@ -608,16 +608,18 @@ impl SidebarView {
             .into_any_element()
     }
 
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The avatar that opens the presence menu, with its presence dot.
+    fn render_me(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let look = &self.data.look;
         let me = self.data.my_id.clone();
         let avatar = look.avatar_el(&look.shown_name(&self.data.my_name), &me, Some(&me), 24.);
         let dot = super::app::presence_color(self.data.my_availability.as_deref(), &t);
-        let avatar = div()
+        div()
             .id("me-avatar")
             .relative()
             .size(px(24.))
+            .flex_none()
             .cursor_pointer()
             .child(avatar)
             .child(
@@ -629,7 +631,7 @@ impl SidebarView {
                     .rounded_full()
                     .bg(dot)
                     .border_2()
-                    .border_color(t.canvas),
+                    .border_color(t.sidebar),
             )
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -637,14 +639,20 @@ impl SidebarView {
                     let pos = e.position;
                     this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
                 }),
-            );
+            )
+    }
+
+    /// The footer as T3 Code's: the other places to go, as glyphs in a row
+    /// at the left (settings, the calendar, recordings), each lit while
+    /// its view is open, and no rule over them.
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::current(cx);
+        let tone = |on: bool| if on { t.text } else { t.text_tertiary };
         h_flex()
             .h(px(44.))
             .px(px(12.))
             .items_center()
-            .gap(px(4.))
-            .border_t_1()
-            .border_color(t.sidebar_border)
+            .gap(px(6.))
             .child(
                 glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary), false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -652,8 +660,14 @@ impl SidebarView {
                     }),
                 ),
             )
-            .child(div().flex_1())
-            .child(avatar)
+            .child(
+                glyph_button("act-calendar", Icon::new(IconName::Calendar).size(px(16.)).text_color(tone(self.data.calendar_active)), self.data.calendar_active, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
+            )
+            .child(
+                glyph_button("act-recordings", svg_icon("video", 16., tone(self.data.recordings_active)), self.data.recordings_active, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
+            )
     }
 
     /// Unread activity as a stack of cards above the footer, the way Fluid
@@ -1000,10 +1014,11 @@ impl Render for SidebarView {
                             .when(self.data.loading, |d| {
                                 d.child(div().ml(px(8.)).child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                             }),
-                    ),
+                    )
+                    .child(self.render_me(cx)),
             )
-            // Search, with "New chat" as a glyph beside it: one row, like
-            // T3 Code's sidebar header.
+            // Search, with the activity bell and "New chat" as glyphs at its
+            // end: one row, like T3 Code's sidebar header.
             .child(
                 h_flex()
                     .px(px(10.))
@@ -1042,64 +1057,19 @@ impl Render for SidebarView {
                             }),
                     )
                     .child(
+                        glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(if self.data.activity_active { t.text } else { t.text_secondary }), self.data.activity_active, &t)
+                            // The dot the launcher's icon carries, on the bell.
+                            .when(self.data.activity_badge, |b| {
+                                b.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_1().border_color(t.sidebar))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
+                    )
+                    .child(
                         glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     ),
             )
-            // Calendar, with the activity bell at the row's end, under the
-            // pencil (where T3 Code keeps its add-project button).
-            .child(
-                h_flex().px(px(10.)).pb(px(4.)).gap(px(4.)).items_center().child(
-                    div()
-                        .id("act-calendar")
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(30.))
-                        .px(px(8.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .when(self.data.calendar_active, |e| e.bg(t.sidebar_item_background))
-                        .hover(|e| e.bg(t.sidebar_item_background))
-                        .active(|e| e.opacity(0.7))
-                        .child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary))
-                        .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Calendar"))
-                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
-                )
-                .child(
-                    glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(t.text_secondary), self.data.activity_active, &t)
-                        // The dot the launcher's icon carries, on the bell.
-                        .when(self.data.activity_badge, |b| {
-                            b.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_1().border_color(t.sidebar))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
-                ),
-            )
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
-            // Recordings, under the calendar: the calls kept on this computer.
-            .child(
-                h_flex().px(px(10.)).pb(px(4.)).child(
-                    div()
-                        .id("act-recordings")
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(30.))
-                        .px(px(8.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .when(self.data.recordings_active, |e| e.bg(t.sidebar_item_background))
-                        .hover(|e| e.bg(t.sidebar_item_background))
-                        .active(|e| e.opacity(0.7))
-                        .child(svg_icon("video", 15., t.text_secondary))
-                        .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Recordings"))
-                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
-                ),
-            )
             // Virtualized chat / teams list.
             .child(
                 div()
