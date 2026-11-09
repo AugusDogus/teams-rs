@@ -134,8 +134,9 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                 let line = chrome::menu_row(&t, format!("ev-cal-{}", c.id))
                     .role("menuitemcheckbox")
                     .checked(on)
-                    .label(t.shown(&c.name).into_owned())
-                    .child(t.name(&c.name).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
+                    // Words, in streamer mode too, as the GPUI app's list.
+                    .label(c.name.clone())
+                    .child(text(c.name.clone()).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
                     .on_press(move |s: &mut Teams| {
                         s.edit_draft(|d| d.calendar = pick.clone());
                         s.close_event_picker();

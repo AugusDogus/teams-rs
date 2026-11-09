@@ -160,15 +160,6 @@ fn blurred(rt: &Runtime<Teams>, key: &str, name: &str) {
     assert!(e.blur > 0.0, "{name} under {key} blurred: {e:?}");
 }
 
-/// The element keyed `key`'s label drawn under it, blurred: a name a kit
-/// control's label holds, scrambled for assistive technology.
-fn blurred_label(rt: &Runtime<Teams>, key: &str) {
-    let label = element(rt, key).label.unwrap_or_else(|| panic!("{key} has no label"));
-    let drawn = under(rt, key);
-    let e = drawn.iter().find(|e| e.text.as_deref() == Some(label.as_str())).unwrap_or_else(|| panic!("{label:?} isn't drawn under {key}: {drawn:?}"));
-    assert!(e.blur > 0.0, "{label:?} under {key} blurred: {e:?}");
-}
-
 /// The scene `name` drawn in streamer mode.
 fn streamed(name: &str, then: impl FnOnce(&mut Teams)) -> Runtime<Teams> {
     let (_, scene) = testing::scenes().iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no {name} scene"));
@@ -191,10 +182,8 @@ fn streamer_mode_blurs_the_names_kit_labels_held() {
     blurred(&rt, &format!("{}-content", teams_rune::composer::mentions_key(Pane::Main)), "Lena Hoffmann");
     let rt = streamed("new-event-suggest", |_| {});
     blurred(&rt, "ev-sug-content", "Lena Hoffmann");
-    // New event's calendar, on its button and in its list.
-    let rt = streamed("new-event", |s| s.open_event_picker(EventPicker::Calendar, "ev-calendar"));
-    blurred_label(&rt, "ev-calendar");
-    blurred(&rt, "event-picker", "Fixture Holidays");
+    // (New event's calendar is drawn in the clear, as the GPUI app's:
+    // `p6_input`.)
     // The event dialog's title: its subject.
     let rt = streamed("event-modal", |_| {});
     let subject = rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.subject.clone()).unwrap_or_default();

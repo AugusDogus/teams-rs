@@ -52,7 +52,9 @@ impl Suggestion {
             label: t.shown(name).into_owned(),
             face,
             name: t.name(name).font(k.ty.ui_compact).color(k.c.text_base).shrink().truncate().a11y_hidden(),
-            detail: detail.map(|d| t.name(d).font(k.ty.ui_compact).color(k.c.text_weak).grow(1.0).shrink().truncate().a11y_hidden()),
+            // An address as words, in streamer mode too, as the GPUI app's
+            // attendee suggestions draw it.
+            detail: detail.map(|d| rune::text(d.to_owned()).font(k.ty.ui_compact).color(k.c.text_weak).grow(1.0).shrink().truncate().a11y_hidden()),
         }
     }
 }

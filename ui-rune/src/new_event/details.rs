@@ -48,31 +48,13 @@ pub fn switch(t: &Look, key: &str, label: &str, on: bool, act: fn(&mut NewEventD
 /// A button opening a picker under it: a kit button with its glyph
 /// and its label, a chevron after the label, or with its glyph alone
 /// (`label` none) named `name`; pressed in while its picker is open.
+/// The calendar's button draws its name and owner's address as words,
+/// in streamer mode too, as the GPUI app draws `calendar_name`.
 pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, label: Option<String>, name: &str, which: EventPicker, t: &Look) -> El {
-    picker_button(s, key, glyph, label.map(Words::Plain), name, which, t)
-}
-
-/// [`menu_button`] whose label is a name (the calendar's): blurred in
-/// streamer mode, as the GPUI app draws a name.
-pub fn name_menu_button(s: &Teams, key: &str, label: &str, name: &str, which: EventPicker, t: &Look) -> El {
-    picker_button(s, key, None, Some(Words::Name(label.to_owned())), name, which, t)
-}
-
-/// A picker button's label.
-enum Words {
-    Plain(String),
-    /// A name, blurred in streamer mode.
-    Name(String),
-}
-
-fn picker_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, label: Option<Words>, name: &str, which: EventPicker, t: &Look) -> El {
     let open = s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, at)| *w == which && at == key);
     let built = match label {
-        Some(words) => {
-            let (read, drawn) = match words {
-                Words::Plain(l) => (l.clone(), text(l)),
-                Words::Name(n) => (t.shown(&n).into_owned(), t.name(&n)),
-            };
+        Some(read) => {
+            let drawn = text(read.clone());
             let mut b = Button::new(read).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Large).help(name).expanded(open);
             if let Some(g) = glyph {
                 b = b.icon(g);
@@ -261,7 +243,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .gap(14.0)
         .items_center()
         .child(col().w(20.0).items_center().child(el().size(10.0, 10.0).radius(5.0).fill(t.accent)))
-        .child(name_menu_button(s, "ev-calendar", &calendar_name, "Calendar", EventPicker::Calendar, t));
+        .child(menu_button(s, "ev-calendar", None, Some(calendar_name), "Calendar", EventPicker::Calendar, t));
 
     let title = line(
         &icons::PENCIL,
