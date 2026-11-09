@@ -88,6 +88,9 @@ pub struct SettingsUi {
     /// The font families fontconfig lists, read when Appearance first
     /// shows.
     pub fonts: Option<Vec<String>>,
+    /// The family lists this window last asked rune to draw in
+    /// (`Teams::follow_fonts`).
+    pub fonts_drawn: Option<(String, String)>,
     /// Who teams-client's MCP server has let in, read when Agents shows.
     pub agents: Agents,
     /// The Add theme dialog's Open VSX field, and what it found (kept
@@ -478,8 +481,8 @@ impl Teams {
         self.prefs_changed();
     }
 
-    /// The interface font (`None`: Inter), drawn from this copy's next
-    /// start: it reads its fonts once.
+    /// The interface font (`None`: Inter), drawn at once
+    /// (`Teams::follow_fonts`).
     pub fn set_ui_font(&mut self, family: Option<String>) {
         if self.m.read().prefs.ui_font != family {
             self.m.write().prefs.ui_font = family;

@@ -1,20 +1,19 @@
 //! The fonts: OpenCode's Inter and IBM Plex Mono (`rune_theme_opencode::
 //! FONTS`, as hokum and deadbolt register them), with the UI font and the
 //! code font chosen in the settings (the GPUI app's `ui_font` and
-//! `mono_font` in the prefs.json both apps share) in front of them when
-//! they are installed, and Noto Color Emoji after each. rune takes an
-//! app's fonts as bytes, so a chosen family's files are read once and
-//! kept for the life of the process; a font changed in the settings shows
-//! on the next start. A family with no files fontconfig can find draws in
-//! the default behind it.
+//! `mono_font` in the prefs.json both apps share) in front of them, and
+//! Noto Color Emoji after each. rune finds an installed family by its name
+//! (through fontconfig on Linux, rune 99c123d); a chosen family that isn't
+//! installed is passed over for the next in the list. A font chosen in the
+//! settings draws at once, in every window (`Tx::set_font_families`, from
+//! the poll: [`Teams::follow_fonts`]).
 
 use std::sync::OnceLock;
 
-/// The most files of one family read (a family with every width and
-/// weight as files of its own has a few dozen).
-const MOST_FILES: usize = 40;
-/// A file larger than this isn't read (a CJK collection, not a UI font).
-const LARGEST: u64 = 32 * 1024 * 1024;
+use rune::Tx;
+
+use crate::state::Teams;
+
 /// The UI's and code's fonts when none is chosen: OpenCode's.
 pub const DEFAULT_UI: &str = rune_theme_opencode::FAMILIES.0;
 pub const DEFAULT_MONO: &str = rune_theme_opencode::FAMILIES.1;
@@ -42,57 +41,65 @@ impl Chosen {
     pub fn mono_family(&self) -> Option<&str> {
         self.mono.as_deref().map(str::trim).filter(|f| !f.is_empty())
     }
+
+    /// The sans and mono family lists (CSS lists, as `AppSpec::families`
+    /// and `Tx::set_font_families` take them): the chosen family, then
+    /// the default, then the colour emoji, which rune's own fallbacks put
+    /// after DejaVu Sans (bare emoji such as 😂 or ☕ would draw in
+    /// monochrome).
+    pub fn families(&self) -> (String, String) {
+        (list(self.ui_family(), DEFAULT_UI), list(self.mono_family(), DEFAULT_MONO))
+    }
 }
 
-/// The font files and the sans and mono family lists for `AppSpec`.
-pub struct UiFont {
-    pub files: &'static [&'static [u8]],
-    pub families: (&'static str, &'static str),
-}
-
-/// The fonts, found once for the process: the first call's choice holds.
-pub fn ui_font(chosen: &Chosen) -> &'static UiFont {
-    static FONT: OnceLock<UiFont> = OnceLock::new();
-    FONT.get_or_init(|| find(chosen, family_files))
-}
-
-/// The family list for a chosen family found in `files`: it, then the
-/// default, then the colour emoji, which rune's own fallbacks put after
-/// DejaVu Sans (bare emoji such as 😂 or ☕ would draw in monochrome).
-/// The files read for it go to `paths`.
-fn families(chosen: Option<&str>, default: &str, what: &str, files: fn(&str) -> Option<Vec<String>>, paths: &mut Vec<String>) -> String {
-    let found = chosen.filter(|family| match files(family) {
-        Some(more) => {
-            paths.extend(more);
-            true
-        }
-        None => {
-            log::info!("{what} font: {family}, chosen in the settings, isn't installed; drawing with {default}");
-            false
-        }
-    });
-    match found {
+/// `chosen` in front of `default` and the colour emoji.
+fn list(chosen: Option<&str>, default: &str) -> String {
+    match chosen.and_then(quoted) {
         Some(family) => format!("{family}, {default}, Noto Color Emoji"),
         None => format!("{default}, Noto Color Emoji"),
     }
 }
 
-fn find(chosen: &Chosen, files: fn(&str) -> Option<Vec<String>>) -> UiFont {
-    let mut paths = Vec::new();
-    let sans = families(chosen.ui_family(), DEFAULT_UI, "ui", files, &mut paths);
-    let mono = families(chosen.mono_family(), DEFAULT_MONO, "code", files, &mut paths);
-    paths.sort();
-    paths.dedup();
-    let mut read: Vec<&'static [u8]> = rune_theme_opencode::FONTS.to_vec();
-    read.extend(paths.iter().filter_map(|p| match std::fs::read(p) {
-        Ok(bytes) => Some(&*Box::leak(bytes.into_boxed_slice())),
-        Err(e) => {
-            log::warn!("font: {p} unread: {e}");
-            None
+/// `family` as one name of a CSS family list: quoted, so a comma in it, or
+/// a name such as `monospace`, is the family's own (the list has no
+/// escapes); `None` for a name holding both kinds of quote, which no list
+/// can name, and which is left out.
+fn quoted(family: &str) -> Option<String> {
+    if !family.contains('"') {
+        Some(format!("\"{family}\""))
+    } else if !family.contains('\'') {
+        Some(format!("'{family}'"))
+    } else {
+        log::info!("font: {family:?}, chosen in the settings, has both kinds of quote in its name, so it can't be named; drawing with the default");
+        None
+    }
+}
+
+/// The family lists the windows start in (`AppSpec::families`, which
+/// lives as long as the process): the first call's choice holds, and a
+/// later one is applied by [`Teams::follow_fonts`].
+pub fn launch_families(chosen: &Chosen) -> (&'static str, &'static str) {
+    static LAUNCH: OnceLock<(String, String)> = OnceLock::new();
+    let (sans, mono) = LAUNCH.get_or_init(|| chosen.families());
+    (sans, mono)
+}
+
+impl Teams {
+    /// From the poll: the fonts the settings choose, drawn at once in
+    /// every window (rune switches them all from the next frame, and
+    /// windows opened later start in them) whenever they differ from what
+    /// this window last asked for. The prefs aren't touched (an observer's
+    /// choice lives in its window alone, as every setting's does). Whether
+    /// it asked.
+    pub fn follow_fonts(&mut self, tx: &mut Tx) -> bool {
+        let want = Chosen::of(&self.m.read().prefs).families();
+        if self.ui.settings.fonts_drawn.as_ref() == Some(&want) {
+            return false;
         }
-    }));
-    log::info!("fonts: {sans}; code: {mono} ({} files)", read.len());
-    UiFont { files: Box::leak(read.into_boxed_slice()), families: (Box::leak(sans.into_boxed_str()), Box::leak(mono.into_boxed_str())) }
+        tx.set_font_families(want.0.clone(), want.1.clone());
+        self.ui.settings.fonts_drawn = Some(want);
+        true
+    }
 }
 
 /// The font families fontconfig lists, sorted without regard to case, for
@@ -110,34 +117,6 @@ pub fn installed_families() -> Vec<String> {
     names
 }
 
-/// The readable files of the installed family `family` (at most
-/// [`MOST_FILES`], none over [`LARGEST`]); `None` when it has none.
-fn family_files(family: &str) -> Option<Vec<String>> {
-    let out = std::process::Command::new("fc-list").args([pattern(family).as_str(), "file"]).output().ok()?;
-    let mut paths: Vec<String> = String::from_utf8(out.stdout)
-        .ok()?
-        .lines()
-        .filter_map(|line| line.trim().strip_suffix(':').map(str::to_owned))
-        .collect();
-    paths.sort();
-    paths.dedup();
-    let paths: Vec<String> = paths.into_iter().take(MOST_FILES).filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= LARGEST)).collect();
-    (!paths.is_empty()).then_some(paths)
-}
-
-/// A fontconfig pattern naming the family `family` alone, its pattern
-/// characters escaped.
-fn pattern(family: &str) -> String {
-    let mut out = String::from(":family=");
-    for c in family.chars() {
-        if matches!(c, '\\' | '-' | ':' | ',' | '=') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,19 +128,21 @@ mod tests {
         assert_eq!(Chosen { mono: Some("Fixture Mono".into()), ..Chosen::default() }.mono_family(), Some("Fixture Mono"));
         let prefs: crate::prefs::Prefs = serde_json::from_str(r#"{"ui_font":"Fixture Sans","mono_font":"Fixture Mono"}"#).unwrap_or_default();
         assert_eq!(Chosen::of(&prefs), Chosen { ui: Some("Fixture Sans".into()), mono: Some("Fixture Mono".into()) });
-        // Installed, a chosen family goes in front of the default and the
-        // colour emoji; not installed, the default stands alone.
-        let only_fixture_sans = |family: &str| (family == "Fixture Sans").then(Vec::new);
-        let found = find(&Chosen::of(&prefs), only_fixture_sans);
-        assert_eq!(found.families, ("Fixture Sans, Inter, Noto Color Emoji", "IBM Plex Mono, Noto Color Emoji"));
-        assert_eq!(found.files.len(), rune_theme_opencode::FONTS.len(), "OpenCode's three faces, and the fixture's none");
-        let none = find(&Chosen::default(), |_| None);
-        assert_eq!(none.families, ("Inter, Noto Color Emoji", "IBM Plex Mono, Noto Color Emoji"));
+        // A chosen family goes in front of the default and the colour
+        // emoji (rune passes over one that isn't installed); none chosen,
+        // the default stands alone.
+        let both = Chosen::of(&prefs).families();
+        assert_eq!(both, ("\"Fixture Sans\", Inter, Noto Color Emoji".to_owned(), "\"Fixture Mono\", IBM Plex Mono, Noto Color Emoji".to_owned()));
+        assert_eq!(Chosen::default().families(), ("Inter, Noto Color Emoji".to_owned(), "IBM Plex Mono, Noto Color Emoji".to_owned()));
     }
 
     #[test]
-    fn a_family_is_named_alone_with_its_pattern_characters_escaped() {
-        assert_eq!(pattern("DejaVu Sans Mono"), ":family=DejaVu Sans Mono");
-        assert_eq!(pattern("Fira Code:Retina, x-1"), ":family=Fira Code\\:Retina\\, x\\-1");
+    fn a_family_is_named_alone_whatever_its_name_holds() {
+        // A comma or a generic name in a family's name is the family's own.
+        assert_eq!(list(Some("Fira Code, Retina"), DEFAULT_MONO), "\"Fira Code, Retina\", IBM Plex Mono, Noto Color Emoji");
+        assert_eq!(list(Some("monospace"), DEFAULT_MONO), "\"monospace\", IBM Plex Mono, Noto Color Emoji");
+        assert_eq!(list(Some("Say \"Hi\""), DEFAULT_UI), "'Say \"Hi\"', Inter, Noto Color Emoji");
+        // Both kinds of quote: no list can name it, and the default stands.
+        assert_eq!(list(Some("It's \"odd\""), DEFAULT_UI), "Inter, Noto Color Emoji");
     }
 }

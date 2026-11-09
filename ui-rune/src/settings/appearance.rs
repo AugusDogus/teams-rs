@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, Combobox, ComboboxOption, ControlSize, Ico
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
 use super::Dial;
-use super::view::{card, heading, note_row, section, setting_row, slider, toggle_row};
+use super::view::{card, heading, section, setting_row, slider, toggle_row};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -135,7 +135,6 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
             vec![
                 setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
                 setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
-                note_row(t, "fonts-note", "This copy reads its fonts when it starts, so a font chosen here draws from its next start."),
             ],
         ))
 }

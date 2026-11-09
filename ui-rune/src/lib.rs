@@ -211,11 +211,10 @@ fn chosen_fonts() -> fonts::Chosen {
 }
 
 fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
-    let font = fonts::ui_font(chosen);
     rune::AppSpec {
         scenes: scenes::SCENES,
-        fonts: font.files,
-        families: font.families,
+        fonts: rune_theme_opencode::FONTS,
+        families: fonts::launch_families(chosen),
         min_size: Some(shell::MIN_SIZE),
         on_key: Some(shell::on_key),
         poll: Some(poll),
@@ -234,11 +233,10 @@ pub fn meeting_spec() -> rune::AppSpec<Teams> {
 }
 
 fn meeting_spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
-    let font = fonts::ui_font(chosen);
     rune::AppSpec {
         scenes: call::scenes::MEETING_SCENES,
-        fonts: font.files,
-        families: font.families,
+        fonts: rune_theme_opencode::FONTS,
+        families: fonts::launch_families(chosen),
         min_size: Some((640.0, 440.0)),
         on_key: Some(call::window::on_key),
         poll: Some(poll),
@@ -294,6 +292,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.breathe(tx);
     s.autoscroll_poll(now, tx);
     changed |= s.scrollbars_poll(now, tx);
+    changed |= s.follow_fonts(tx);
     s.after_poll(changed, tx);
     s.ui.timers.wake(now, tx);
     changed || heard

@@ -29,6 +29,36 @@ fn texts(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
     rt.elements().into_iter().filter(|e| e.key.as_deref() == Some(key)).filter_map(|e| e.text).collect()
 }
 
+/// rune's text measuring on this thread kept to its own families while
+/// the guard lives, so a font a test chooses in the settings (which every
+/// window on the thread draws in at once) moves no other test's measures.
+fn own_fonts() -> rune::text::FamiliesGuard {
+    rune::text::with_families("Inter, Noto Color Emoji", "IBM Plex Mono, Noto Color Emoji")
+}
+
+/// A font chosen in the settings draws at once, the interface's and the
+/// code's alike, and none chosen goes back to OpenCode's.
+#[test]
+fn a_font_chosen_in_the_settings_draws_at_once() {
+    let _fonts = own_fonts();
+    let mut rt = review(testing::fixtures());
+    let fonts = |rt: &Runtime<Teams>| (rt.font_families().0.to_owned(), rt.font_families().1.to_owned());
+    let opencode = ("Inter, Noto Color Emoji".to_owned(), "IBM Plex Mono, Noto Color Emoji".to_owned());
+    assert_eq!(fonts(&rt), opencode, "OpenCode's, none chosen");
+    rt.update(|s, _| s.set_ui_font(Some("Fixture Sans".into())));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(fonts(&rt).0, "\"Fixture Sans\", Inter, Noto Color Emoji", "the interface's, on the next frame");
+    rt.update(|s, _| s.set_mono_font(Some("Fixture Mono".into())));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(fonts(&rt).1, "\"Fixture Mono\", IBM Plex Mono, Noto Color Emoji", "the code's");
+    rt.update(|s, _| {
+        s.set_ui_font(None);
+        s.set_mono_font(None);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(fonts(&rt), opencode, "back to OpenCode's");
+}
+
 /// `c` as drawn, back in sRGB.
 fn srgb(c: Color) -> [f32; 4] {
     let e = rune::color::srgb_encode;
@@ -145,6 +175,8 @@ fn drag_rail(rt: &mut Runtime<Teams>, key: &str, fraction: f32) {
 
 #[test]
 fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
+    // The fonts this test switches stay its own thread's measure's.
+    let _fonts = own_fonts();
     let mut s = testing::fixtures();
     s.m.write().prefs.mic_device = Some(teams_rune::PreferredDevice { id: "fx-mic".into(), name: "Fixture Desk Microphone".into() });
     if let Cache::Fixtures(files) = &mut s.svc.cache {
@@ -179,8 +211,8 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert_eq!(texts(&rt, "contrast-value").len(), 0, "the value is the label's text");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("100%")), "contrast at its default");
     assert!(rt.find("contrast-reset").is_none(), "no reset at the default");
-    // The interface font's picker lists what fontconfig has; a pick is the
-    // font for the next start.
+    // The interface font's picker lists what fontconfig has; a pick draws
+    // at once.
     tap_shown(&mut rt, "ui-font-value-trigger");
     let fonts = keys(&rt, "ui-font-option-");
     assert!(fonts.len() >= 2, "Inter (the default) and the fonts installed: {fonts:?}");
@@ -190,6 +222,9 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     let installed = rt.state.ui.settings.fonts.clone().unwrap_or_default();
     assert_eq!(rt.state.m.read().prefs.ui_font.as_ref(), installed.first(), "the first font installed, picked");
     assert!(!rt.state.ui.settings.ui_font.open, "the list closed");
+    settle(&mut rt);
+    let first = installed.first().map(|f| format!("\"{f}\", ")).unwrap_or_default();
+    assert!(rt.font_families().0.starts_with(&first) && rt.font_families().0.ends_with("Inter, Noto Color Emoji"), "drawn in it now, in front of Inter: {:?}", rt.font_families());
 
     tap(&mut rt, "settings-tab-calls");
     assert!(rt.find("mic-select-trigger").is_some() && rt.find("speaker-select-trigger").is_some() && rt.find("record-calls-toggle").is_some());
@@ -260,6 +295,8 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
 
 #[test]
 fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
+    // The fonts this test switches stay its own thread's measure's.
+    let _fonts = own_fonts();
     let dir = Dir::new("observer", Some(GPUI_PREFS));
     let before = dir.snapshot();
     let theme_file = dir.0.with_extension("theme.json");
@@ -290,6 +327,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
         s.on_theme_file_picked(Ok(Some(theme_file.clone())));
     });
     rt.frame(1.0 / 60.0);
+    assert_eq!(rt.font_families().0, "\"Fixture Sans\", Inter, Noto Color Emoji", "the font chosen draws in the window at once");
     assert_eq!(rt.state.m.read().prefs.imported_themes.len(), 1, "the theme imported, in the window");
     let id = rt.state.m.read().prefs.imported_themes[0].id.clone();
     tap_shown(&mut rt, &format!("rm-{id}"));
@@ -352,6 +390,8 @@ fn the_live_copy_saves_each_change_keeping_the_fields_it_doesnt_know() {
 /// GPUI app reads as its own palette.
 #[test]
 fn the_live_copy_writes_every_theme_field_back_as_the_gpui_app_wrote_it() {
+    // The fonts this test switches stay its own thread's measure's.
+    let _fonts = own_fonts();
     let mut file: serde_json::Value = serde_json::from_slice(GPUI_PREFS).unwrap_or_default();
     file["theme"] = "Dark".into();
     file["light_theme"] = "builtin:ocean:light".into();
