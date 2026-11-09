@@ -150,6 +150,10 @@ Each stand-in names what rune-kit lacks and the upstream ask. At every bump this
 | `TextInput`'s focus ring | Can't be quietened (G21) | |
 | `PlainField` (`plain_field.rs`: the sidebar's filter, the palette's field), the kit's plain `TextInput` built from its parts and tokens with our field menu on its editor | `TextInput` puts no handler on its editor, and since rune 77641c8 (taken at the 07c369b bump) a field with no `on_secondary_press` of its own opens rune's menu, which wins over an ancestor's and shows nothing on Linux (no native pop-up menus there) | `TextInput::on_secondary_press`, or a drawn field menu off macOS and Windows |
 
+Retired after the 07c369b bump, rune's own now:
+
+- build.rs's SVG flattening (what an element inherits written onto it, polylines and polygons as paths, translations summed, any other transform refused): rune's icon reader draws groups, inheritance, transforms, polylines and polygons (196832d). build.rs keeps the viewBox apart, writes the attributes rune reads in double quotes, every paint as `currentColor` and the `<svg>` as a group filling in `currentColor` where it sets no fill (SVG's black, which rune leaves to an element without a stroke); every icon's coverage at 16, 24 and 32 px is the same before and after.
+
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports.
 
 ## Rune bumps

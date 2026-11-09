@@ -3,16 +3,19 @@
 //! draws), each a `rune::Icon` in `$OUT_DIR/icons.rs` (`icons::NAME` and
 //! `icons::component::NAME`).
 //!
-//! rune's icon reader takes each element on its own: `path`, `rect`,
-//! `circle`, `ellipse` and `line`, with the fill, stroke and caps written on
-//! the element. These files set those on the `<svg>` or a `<g>` and use
-//! `polyline` and `polygon`, so each element is written out with what it
-//! inherits and those two become paths. The GPUI app draws every SVG as a
-//! mask in its element's colour, where rune draws an icon that names a
-//! colour of its own (`#000`) in that colour, so each paint is written as
-//! `currentColor` (or `none`). A transform other than translations that
-//! cancel out, a viewBox that isn't a square from 0 0, or an element rune
-//! can't draw stops the build, naming the file.
+//! rune's icon reader draws the SVG as it is (groups and what their
+//! elements inherit from them, transforms, polylines and polygons, since
+//! rune 196832d), so each file's elements are written out nearly as they
+//! are, the `<svg>` a group of its paint. What it still needs: the viewBox
+//! side apart from the body (a square from 0 0); attributes in double
+//! quotes, as it reads them; and every paint as `currentColor` (or
+//! `none`), since it draws an icon whose body names a colour of its own
+//! (`#000`) in that colour (rune 2d6a38e), where the GPUI app draws every
+//! SVG as a mask in its element's colour. SVG fills in black what sets no
+//! fill, where rune fills only an element without a stroke, so a file
+//! whose `<svg>` sets none fills in `currentColor` from it. A `<rect>`
+//! whose `ry` isn't its `rx`, or an element rune doesn't draw, stops the
+//! build, naming the file.
 //!
 //! With the `calls` feature, ONNX Runtime's Dawn (which teams-call's camera
 //! matting loads, and so every binary linking teams-call) is copied beside
@@ -25,10 +28,12 @@ use std::path::{Path, PathBuf};
 #[path = "../build/ort_dylibs.rs"]
 mod ort_dylibs;
 
-/// What an element inherits from the `<svg>` and `<g>`s around it.
-const INHERITED: [&str; 8] = ["fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity"];
-/// The geometry each element keeps.
-const GEOMETRY: [&str; 13] = ["d", "x", "y", "width", "height", "rx", "cx", "cy", "r", "x1", "y1", "x2", "y2"];
+/// What rune's reader takes from a group (the `<svg>` among them): the
+/// paint its elements inherit, and what places or fades it whole.
+const GROUP: [&str; 11] =
+    ["fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity", "opacity", "transform", "display"];
+/// What it takes from an element: the group's, and its geometry.
+const GEOMETRY: [&str; 15] = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points"];
 
 fn main() {
     // With calls, teams-call's camera matting links ONNX Runtime, whose
@@ -83,13 +88,22 @@ fn module(dir: &Path, indent: &str) -> String {
 
 /// An SVG's square viewBox side and its elements as rune draws them.
 fn convert(svg: &str) -> Result<(f32, String), String> {
-    let mut stack: Vec<(Vec<(String, String)>, (f32, f32))> = Vec::new();
+    /// What an open tag was written as.
+    enum Open {
+        /// Its closing tag, written in turn.
+        Written(&'static str),
+        /// Nothing (a title or a description).
+        Quiet,
+        /// Nothing, and nothing inside it either (defs).
+        Hidden,
+    }
     let mut view = None;
     let mut body = String::new();
+    let mut open: Vec<Open> = Vec::new();
     for tag in tags(svg)? {
-        if let Some(name) = tag.strip_prefix('/') {
-            if matches!(name.trim(), "svg" | "g") {
-                stack.pop();
+        if tag.starts_with('/') {
+            if let Some(Open::Written(close)) = open.pop() {
+                let _ = write!(body, "</{close}>");
             }
             continue;
         }
@@ -102,103 +116,69 @@ fn convert(svg: &str) -> Result<(f32, String), String> {
             Some((n, rest)) => (n, attributes(rest)?),
             None => (tag, Vec::new()),
         };
-        let (inherited, shift) = stack.last().cloned().unwrap_or_default();
-        let get = |key: &str| attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
-        let own_shift = translation(get("transform"))?;
-        let shift = (shift.0 + own_shift.0, shift.1 + own_shift.1);
-        let mut merged = inherited.clone();
-        for (k, v) in &attrs {
-            if INHERITED.contains(&k.as_str()) {
-                merged.retain(|(m, _)| m != k);
-                merged.push((k.clone(), v.clone()));
+        if open.iter().any(|o| matches!(o, Open::Hidden)) {
+            if !self_closing {
+                open.push(Open::Hidden);
             }
+            continue;
         }
-        match name {
+        if let Some((k, _)) = attrs.iter().find(|(_, v)| v.contains('"')) {
+            return Err(format!("its {k} holds a double quote, which rune's reader ends a value at"));
+        }
+        let get = |key: &str| attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        let shape = |name: &str| ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"].into_iter().find(|s| *s == name);
+        let written = match name {
             "svg" => {
                 let numbers: Vec<f32> = get("viewBox").unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect();
                 match numbers[..] {
                     [x, y, w, h] if x == 0. && y == 0. && w == h && w > 0. => view = Some(w),
                     _ => return Err(format!("the viewBox must be a square from 0 0, not {:?}", get("viewBox"))),
                 }
-                if !self_closing {
-                    stack.push((merged, shift));
-                }
+                // SVG's initial fill, which rune's reader leaves to an
+                // element without a stroke.
+                let fill = get("fill").is_none().then_some(("fill", "currentColor"));
+                body.push_str(&element("g", &attrs, &GROUP, fill, self_closing));
+                Open::Written("g")
             }
             "g" => {
-                if !self_closing {
-                    stack.push((merged, shift));
-                }
+                body.push_str(&element("g", &attrs, &GROUP, None, self_closing));
+                Open::Written("g")
             }
-            "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
-                if shift != (0., 0.) {
-                    return Err(format!("a <{name}> is moved by {shift:?}, which rune's icons can't draw"));
+            "title" | "desc" => Open::Quiet,
+            "defs" => Open::Hidden,
+            other => {
+                let Some(shape) = shape(other) else { return Err(format!("<{other}> isn't something rune's icons draw")) };
+                if shape == "rect" && get("ry").is_some_and(|ry| Some(ry) != get("rx")) {
+                    return Err("a <rect> with ry unlike its rx, which rune's icons draw with rx alone".to_owned());
                 }
-                body.push_str(&element(name, &attrs, &merged)?);
+                let keys: Vec<&str> = GROUP.iter().chain(&GEOMETRY).copied().collect();
+                body.push_str(&element(shape, &attrs, &keys, None, self_closing));
+                Open::Written(shape)
             }
-            "title" | "desc" | "defs" => {}
-            other => return Err(format!("<{other}> isn't something rune's icons draw")),
+        };
+        if !self_closing {
+            open.push(written);
         }
     }
     let view = view.ok_or("no <svg> element")?;
     Ok((view, body))
 }
 
-/// One element with everything it inherits written on it; a polyline or
-/// polygon as a path.
-fn element(name: &str, attrs: &[(String, String)], inherited: &[(String, String)]) -> Result<String, String> {
-    let get = |key: &str| attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
-    let mut out = String::new();
-    match name {
-        "polyline" | "polygon" => {
-            let numbers: Vec<&str> = get("points").unwrap_or_default().split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).collect();
-            if numbers.len() < 4 || numbers.len() % 2 != 0 {
-                return Err(format!("a <{name}> with points {:?}", get("points")));
-            }
-            let pairs: Vec<String> = numbers.chunks(2).map(|p| format!("{} {}", p[0], p[1])).collect();
-            let close = if name == "polygon" { "Z" } else { "" };
-            let _ = write!(out, "<path d=\"M{}{close}\"", pairs.join(" L"));
-        }
-        _ => {
-            if attrs.iter().any(|(k, _)| k == "ry") && get("ry") != get("rx") && name == "rect" {
-                return Err("a <rect> with ry unlike its rx, which rune's icons draw with rx alone".to_owned());
-            }
-            let _ = write!(out, "<{name}");
-            for key in GEOMETRY.iter().chain(name.eq("ellipse").then_some(&"ry")) {
-                if let Some(v) = get(key) {
-                    let _ = write!(out, " {key}=\"{v}\"");
-                }
-            }
-        }
+/// `<name ...>` with the attributes of `attrs` rune reads (`keys`), in
+/// double quotes, each paint but `none` as `currentColor`, and `extra`
+/// after them.
+fn element(name: &str, attrs: &[(String, String)], keys: &[&str], extra: Option<(&str, &str)>, self_closing: bool) -> String {
+    let mut out = format!("<{name}");
+    for (k, v) in attrs.iter().filter(|(k, _)| keys.contains(&k.as_str())) {
+        // Drawn in the element's colour, as a mask: any paint but none.
+        let v = if matches!(k.as_str(), "fill" | "stroke") && v != "none" { "currentColor" } else { v.as_str() };
+        let _ = write!(out, " {k}=\"{v}\"");
     }
-    let presentation = |key: &str| attrs.iter().chain(inherited).find(|(k, _)| k == key).map(|(_, v)| v.as_str());
-    // Drawn in the element's colour, as a mask: any paint but none.
-    let paint = |v: &str| if v == "none" { "none" } else { "currentColor" };
-    // SVG fills in black when nothing says otherwise; rune's reader fills
-    // only an element without a stroke, so the fill is always written.
-    let _ = write!(out, " fill=\"{}\"", presentation("fill").map_or("currentColor", paint));
-    for key in INHERITED.iter().filter(|k| **k != "fill") {
-        if let Some(v) = presentation(key) {
-            let v = if *key == "stroke" { paint(v) } else { v };
-            let _ = write!(out, " {key}=\"{v}\"");
-        }
+    if let Some((k, v)) = extra {
+        let _ = write!(out, " {k}=\"{v}\"");
     }
-    if let Some(v) = get("opacity") {
-        let _ = write!(out, " opacity=\"{v}\"");
-    }
-    out.push_str("/>");
-    Ok(out)
-}
-
-/// `translate(x[, y])`, or none; any other transform is an error.
-fn translation(transform: Option<&str>) -> Result<(f32, f32), String> {
-    let Some(t) = transform.map(str::trim).filter(|t| !t.is_empty()) else { return Ok((0., 0.)) };
-    let inner = t.strip_prefix("translate(").and_then(|r| r.strip_suffix(')')).ok_or_else(|| format!("the transform {t:?} isn't a translation"))?;
-    let n: Vec<f32> = inner.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
-    match n[..] {
-        [x] => Ok((x, 0.)),
-        [x, y] => Ok((x, y)),
-        _ => Err(format!("the transform {t:?} doesn't read")),
-    }
+    out.push_str(if self_closing { "/>" } else { ">" });
+    out
 }
 
 /// The text of every tag, between its `<` and `>`, with comments dropped.
