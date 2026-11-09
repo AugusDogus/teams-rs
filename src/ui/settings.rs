@@ -946,6 +946,21 @@ impl AppRoot {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
+            // Each orb names the appearance it's for, lit while it's the one
+            // in use there.
+            let captioned = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
+                div().flex().flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(orb)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+                            .text_color(if on { theme.text } else { theme.text_tertiary })
+                            .child(if dark { "Dark" } else { "Light" }),
+                    )
+            };
             div()
                 .min_w_0()
                 .rounded(px(12.))
@@ -954,15 +969,15 @@ impl AppRoot {
                 .bg(theme.raised)
                 .child(
                     div()
-                        .h(px(96.))
+                        .h(px(112.))
                         .px(px(12.))
-                        .pt(px(8.))
+                        .pt(px(10.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(12.))
-                        .child(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx))
-                        .child(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx)),
+                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
+                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
                 .child(div().h(px(36.)).px(px(12.)).pb(px(6.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
         };
