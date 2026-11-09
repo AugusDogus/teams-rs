@@ -622,7 +622,7 @@ impl SidebarView {
                         chat.last_time
                             .as_deref()
                             .and_then(rel_time)
-                            .map(|age| div().text_size(px(11.)).text_color(t.text_tertiary).child(age)),
+                            .map(|age| div().text_size(px(12.)).text_color(t.text_tertiary).child(age)),
                     ),
             )
             .into_any_element()
@@ -664,7 +664,7 @@ impl SidebarView {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(26.))
+                .h(px(24.))
                 .rounded(px(6.))
                 .flex()
                 .items_center()
@@ -683,7 +683,7 @@ impl SidebarView {
         Some(
             div()
                 .px(px(10.))
-                .pb(px(6.))
+                .pb(px(4.))
                 .child(
                     h_flex()
                         .p(px(2.))
@@ -859,7 +859,7 @@ impl SidebarView {
                                     d.child(div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_tertiary).child(card.preview.clone()))
                                 }),
                         )
-                        .when(!hovered && !meeting, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age)))),
+                        .when(!hovered && !meeting, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(age)))),
                 )
                 // A meeting's Join and Snooze, beside its Dismiss.
                 .when(hovered && open && meeting, |d| {
@@ -1017,7 +1017,7 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
 fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
-        .h(px(30.))
+        .h(px(28.))
         .px(px(8.))
         .gap(px(9.))
         .rounded(px(7.))
@@ -1058,7 +1058,7 @@ impl Render for SidebarView {
             .border_color(t.sidebar_border)
             .child(
                 h_flex()
-                    .h(px(44.))
+                    .h(px(40.))
                     .px(px(12.))
                     .items_center()
                     .gap(px(8.))
@@ -1119,7 +1119,7 @@ impl Render for SidebarView {
             .child(
                 h_flex()
                     .px(px(10.))
-                    .pb(px(6.))
+                    .pb(px(2.))
                     .gap(px(4.))
                     .items_center()
                     .child(
@@ -1127,7 +1127,7 @@ impl Render for SidebarView {
                             .id("act-search")
                             .flex_1()
                             .min_w_0()
-                            .h(px(30.))
+                            .h(px(28.))
                             .px(px(8.))
                             .rounded(px(7.))
                             .flex()
@@ -1158,7 +1158,7 @@ impl Render for SidebarView {
             .child(
                 v_flex()
                     .px(px(10.))
-                    .pb(px(6.))
+                    .pb(px(4.))
                     .gap(px(1.))
                     .child(
                         nav_row("open-activity", Icon::new(IconName::Bell).size(px(15.)).into_any_element(), "Activity", self.data.activity_active, &t)

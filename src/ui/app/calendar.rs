@@ -1342,9 +1342,10 @@ impl AppRoot {
                 .timer(Duration::from_millis(40))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // 7 AM near the top; offsets grow negative as content scrolls up.
+                // 7 AM near the top, its label (centred on its line) whole;
+                // offsets grow negative as content scrolls up.
                 this.cal_scroll
-                    .set_offset(gpui::point(px(0.), px(-7.0 * HOUR_H)));
+                    .set_offset(gpui::point(px(0.), px(-(7.0 * HOUR_H - 10.))));
                 cx.notify();
             });
         })
@@ -2093,9 +2094,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        // The reply mark, smaller where room is short; side by side it
-        // leads the time line instead, the title keeping the lane's width.
-        .when(!cramped, |d| d.child(rsvp_mark(e, hue, t, if one_row { 10. } else { 13. })))
+        // The reply mark where a card has room for it; a tight card is its
+        // title and time, the reply in the flyout.
+        .when(!cramped && !one_row, |d| d.child(rsvp_mark(e, hue, t, 13.)))
         .child(
             div()
                 .flex_1()
@@ -2109,9 +2110,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         )
         // A one-line card keeps its start beside the title where it fits.
         .when(one_row && room == Room::Wide, |d| {
-            d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
+            d.child(div().flex_none().text_size(px(11.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
         });
-    let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
+    let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -2162,7 +2163,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                     .w_full()
                     .gap(px(4.))
                     .items_center()
-                    .when(cramped, |r| r.child(rsvp_mark(e, hue, t, 10.)))
                     .child(detail(range).flex_1())
                     .children(avatar),
             )

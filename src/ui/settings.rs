@@ -144,7 +144,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 /// A section's title over its card: 16 px semibold, in line with the
 /// rows' text (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(28.)).mb(px(10.)).px(px(16.)).text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(22.)).mb(px(8.)).px(px(16.)).text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
@@ -421,11 +421,16 @@ impl AppRoot {
             self.refresh_device_selects(window, cx);
         }
         let search_focused = self.settings_search.read(cx).focus_handle(cx).is_focused(window);
+        // Inset the same on every side (filling the backdrop's padded box
+        // had left it flush with the window's top).
         let panel = div()
             .id("settings-panel")
-            .size_full()
+            .absolute()
+            .top(px(28.))
+            .bottom(px(28.))
+            .left(px(28.))
+            .right(px(28.))
             .flex()
-            .relative()
             .rounded(px(12.))
             .border_1()
             .border_color(theme.border_strong)

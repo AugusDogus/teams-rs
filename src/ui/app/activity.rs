@@ -651,7 +651,7 @@ impl AppRoot {
                                 d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(chat.preview.clone()))
                             }),
                     )
-                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age))),
+                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(age))),
             );
         }
         v_flex()
@@ -754,17 +754,33 @@ impl AppRoot {
                                     .max_w(px(640.))
                                     .gap(px(6.))
                                     .text_size(px(12.))
+                                    // Where, as a label of its own; then what was
+                                    // said, brighter while it's unread.
                                     .when_some(place, |d, place| {
-                                        d.child(div().flex_none().max_w(px(240.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(place))
-                                            .when(!a.preview.is_empty(), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("·")))
+                                        d.child(
+                                            div()
+                                                .flex_none()
+                                                .max_w(px(220.))
+                                                .h(px(18.))
+                                                .px(px(6.))
+                                                .rounded(px(5.))
+                                                .bg(t.overlay)
+                                                .flex()
+                                                .items_center()
+                                                .text_size(px(11.5))
+                                                .text_color(t.text_secondary)
+                                                .child(div().truncate().child(place)),
+                                        )
                                     })
-                                    .when(!a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(a.preview.clone()))),
+                                    .when(!a.preview.is_empty(), |d| {
+                                        d.child(div().min_w_0().truncate().text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
+                                    }),
                             )
                         }),
                 )
                 // The time in a column of its own, so every row's text ends
                 // in the same place.
-                .child(div().w(px(32.)).flex_none().text_right().text_size(px(11.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
+                .child(div().w(px(34.)).flex_none().text_right().text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
         )
         .into_any_element()
     }
