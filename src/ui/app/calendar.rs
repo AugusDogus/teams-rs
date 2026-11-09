@@ -2058,7 +2058,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // client and Google's do: the title alone (its start beside it), then
     // the time under it, then the place.
     let one_row = height < 40.0;
-    let shows_place = height >= 58.0 && !place.is_empty();
+    let cramped = room == Room::Cramped;
+    // Side by side, a card is the title and its start: the title wraps to
+    // a second line where there's height, and the place and the
+    // organizer's picture are left to the flyout.
+    let wrap_title = cramped && !one_row && height >= 48.0 && !streamer;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0);
+    let shows_place = height >= 58.0 && !place.is_empty() && !cramped;
+    let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();
@@ -2066,7 +2073,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let group = SharedString::from(format!("evb-{}", e.id));
     // Side by side, the title takes the lane's whole width: the reply mark
     // shows in the flyout, and its room had left titles a word or less.
-    let cramped = room == Room::Cramped;
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2076,7 +2082,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             div()
                 .flex_1()
                 .min_w_0()
-                .map(|d| clip_name(d, streamer))
+                .map(|d| if wrap_title { d.line_clamp(2) } else { clip_name(d, streamer) })
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)
@@ -2131,7 +2137,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The calendar's colour down the card's leading edge.
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
-        .when(!one_row, |d| d.child(h_flex().w_full().gap(px(4.)).child(detail(range).flex_1()).children(avatar)))
+        .when(shows_time, |d| d.child(h_flex().w_full().gap(px(4.)).child(detail(range).flex_1()).children(avatar)))
         .when(shows_place, |d| d.child(detail(place)))
         .when_some(ours, |d, col| {
             // Grips along the top and bottom edges: a press on one starts
