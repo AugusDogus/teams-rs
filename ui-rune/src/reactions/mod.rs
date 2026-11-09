@@ -101,6 +101,9 @@ pub struct EmojiBook {
     pub usage: HashMap<String, u32>,
     /// A catalog key's Unicode.
     pub unicode: HashMap<String, String>,
+    /// The catalog's glyphs, for the composer to find in its text and draw
+    /// as their pictures.
+    pub glyphs: crate::composer::EmojiGlyphs,
     /// Bumped by every change, so what is drawn from it is made again.
     pub rev: u64,
 }
@@ -124,6 +127,7 @@ impl EmojiBook {
             recent: Vec::new(),
             usage: cache.load("reaction-usage.json").unwrap_or_default(),
             unicode: HashMap::new(),
+            glyphs: crate::composer::EmojiGlyphs::default(),
             rev: 0,
         };
         match cache.load::<EmojiCatalog>("emoji-catalog.json").filter(|c| !c.categories.is_empty()) {
@@ -138,6 +142,7 @@ impl EmojiBook {
 
     pub fn set_catalog(&mut self, catalog: EmojiCatalog, from: CatalogFrom) {
         self.unicode = catalog.categories.iter().flat_map(|c| &c.emoticons).filter_map(|e| Some((e.id.clone(), e.unicode.clone()?))).collect();
+        self.glyphs = crate::composer::EmojiGlyphs::new(&catalog.categories);
         self.catalog = catalog.categories;
         self.catalog_from = from;
         self.rev += 1;

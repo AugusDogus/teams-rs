@@ -277,6 +277,7 @@ pub fn on_key(s: &mut Teams, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
+    crate::composer::note_scale(cx.env().scale);
     if s.ui.shell.reduced_motion {
         cx.reduced_motion(true);
     }

@@ -10,7 +10,7 @@
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
-use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, auto_grow, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, PopupItem, PopupList};
 use teams_core::util::{MarkupStyle, markup_spans};
 
@@ -143,7 +143,8 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             field = field.strike(start, end, None);
         }
     }
-    let text_area = col().w_full().min_h(70.0).child(auto_grow(field, 1, 8));
+    // Grown with its text, its emoji drawn as their pictures (`art.rs`).
+    let text_area = col().w_full().min_h(70.0).child(super::art::grow(s, pane, field, FIELD, t.text, (1, 8)));
     let text_area = if sending { text_area.inert() } else { text_area };
     let can_send = c.sending.is_none() && c.has_content();
     // The kit's buttons, kept from the keyboard: a press on one leaves the

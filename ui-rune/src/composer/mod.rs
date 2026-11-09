@@ -3,9 +3,9 @@
 //! each pane's transcript whose text is the markdown it sends. Enter
 //! sends, Shift+Enter breaks the line; the box grows with its text. With
 //! the GPUI app's `composer_rich_text` on, its markdown is styled as it
-//! will look (the markers stay as typed) and each picked person's `@name`
-//! and each staged picture's `[image N]` is drawn as a chip; off, it is
-//! plain text. An `@` opens the mention picker; emoji come from the emoji
+//! will look (the markers stay as typed), each picked person's `@name`
+//! and each staged picture's `[image N]` is drawn as a chip and each emoji
+//! as Teams' picture (`art.rs`); off, it is plain text. An `@` opens the mention picker; emoji come from the emoji
 //! button's grid; a pasted or attached picture or file is staged beside
 //! the box. Up in an empty box edits our last message.
 //!
@@ -18,6 +18,7 @@
 //! An observer's client refuses every write but those to the notes chat:
 //! the box says so, and a send it refuses leaves the text where it was.
 
+mod art;
 mod emoji;
 mod keys;
 mod picker;
@@ -36,7 +37,8 @@ use teams_model::drafts::Drafts;
 use teams_model::html::EmojiPicks;
 use teams_model::send::Outgoing;
 
-pub use emoji::EmojiTable;
+pub use art::{BoxEmoji, note_scale};
+pub use emoji::{EmojiGlyphs, EmojiTable};
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
 pub use stage::{Staged, StagedFile, StagedImage, StagedName};
@@ -246,7 +248,7 @@ impl Teams {
     /// The chips in `pane`'s box, from its text: each picked person's
     /// `@name` and each staged picture's token as a pill (`mention:<mri>`,
     /// `image:<n>`), in a rich box; none in a plain one. A custom emoji's
-    /// `:name:` stays text, as in the GPUI app.
+    /// `:name:` stays text, as in the GPUI app. Its emoji's art is wanted.
     pub fn restyle_composer(&mut self, pane: Pane) {
         let rich = self.composer_rich();
         let c = &mut self.ui.composer[pane.ix()];
@@ -263,6 +265,7 @@ impl Teams {
         if c.edit.marks() != marks.as_slice() {
             c.edit.set_marks(marks);
         }
+        self.want_box_art(pane);
     }
 
     /// `pane`'s conversation is being left: its text goes to the drafts

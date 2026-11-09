@@ -66,6 +66,7 @@ mod p3_hover_press;
 mod p3_inline_emoji;
 mod p3_matting;
 mod p3_scroll;
+mod p4_composer_emoji;
 mod wiring_calls;
 mod wiring_motion;
 mod wiring;

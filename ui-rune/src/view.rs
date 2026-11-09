@@ -29,6 +29,7 @@ pub(crate) const PANE_PAD: f32 = 10.0;
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
     let t = Look::install(&s.m.read().prefs, cx.system_dark());
+    crate::composer::note_scale(cx.env().scale);
     // Motion reduced on request (`TEAMS_REDUCED_MOTION`), as the desktop
     // can ask; animations stand still while it is.
     if s.ui.shell.reduced_motion {

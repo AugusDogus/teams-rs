@@ -225,6 +225,8 @@ pub enum Region {
     /// The composer's picker rows' art, and its staged pictures.
     Picker(Pane),
     Staged(Pane),
+    /// The art of the emoji in the composer's text.
+    Composer(Pane),
     /// The emoji picker's grid.
     EmojiPicker,
     /// The GIF picker's grid.
@@ -641,6 +643,20 @@ impl Media {
     pub fn cached_bytes(&self, pic: &Pic) -> Option<Vec<u8>> {
         let path = self.dir.as_ref()?.join(teams_core::store::conv_key(&pic.cache_name()?));
         std::fs::read(path).ok()
+    }
+
+    /// The GIF the GPUI app keeps of emoji `key`'s animation, made on a
+    /// dark canvas or a light one (`keep::emoji_animation_name`), read now:
+    /// a few kilobytes, once per emoji.
+    pub fn kept_emoji_animation(&self, key: &str, dark: bool) -> Option<Vec<u8>> {
+        let name = keep::emoji_animation_name(key, dark);
+        let bytes = std::fs::read(self.dir.as_ref()?.join(teams_core::store::conv_key(&name))).ok()?;
+        (anim::Kind::sniff(&bytes) == Some(anim::Kind::Gif)).then_some(bytes)
+    }
+
+    /// `pic`'s animation from the GIF the GPUI app keeps of it.
+    pub fn offer_kept_animation(&mut self, pic: &Pic, gif: Vec<u8>) {
+        self.anims.offer(pic, anim::Kind::Gif, gif.into(), &mut self.worker);
     }
 
     /// A strip's bytes for `pic` (a lone emoji's animation) came, or not.

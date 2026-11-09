@@ -266,6 +266,27 @@ pub fn composer() -> Teams {
     s
 }
 
+/// [`compose`] with emoji in its box drawn as their art (a hue each, the
+/// sparkle's never come), wrapping past the box's edge, the caret before
+/// the rocket or, `selected`, all of it selected.
+fn composer_emoji(s: &mut Teams, selected: bool) {
+    use crate::fixture_art::emoji_hued;
+    use crate::media::Pic;
+    // A like's still is "yes"'s frame, as the GPUI app draws it.
+    let keys = ["launch", "laugh", "heart", "hi", "yes"];
+    *s = with_pictures(compose(), keys.iter().enumerate().map(|(i, k)| (Pic::Emoji((*k).to_owned()), emoji_hued(i as f32 / keys.len() as f32, 40))).collect());
+    let text = "Shipped 🚀 thanks all 😆😆 the **demo** went well ❤\u{fe0f} and ❤ 👋 ✨ and a line long enough to wrap past the box's edge, with one more at its end 👍";
+    let c = s.composer_mut(Pane::Main);
+    c.set_text(text);
+    if selected {
+        c.edit.anchor = 0;
+    } else {
+        c.edit.set_caret(text.find('🚀').unwrap_or(0));
+    }
+    s.focus_composer(Pane::Main);
+    s.restyle_composer(Pane::Main);
+}
+
 /// [`compose`] with a message and its file on their way, the file 40%
 /// up.
 pub fn upload(s: &mut Teams) {
@@ -427,6 +448,10 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // For a script to type into (tests/fixtures/scripts/composer.json).
     ("compose", |s| *s = compose()),
     ("composer", |s| *s = composer()),
+    // Emoji in the box drawn as their art, the caret before one; and the
+    // box's text selected, the pictures over the selection.
+    ("composer-emoji", |s| composer_emoji(s, false)),
+    ("composer-emoji-selected", |s| composer_emoji(s, true)),
     // The mention picker open over the box on "@"; the plain box beside.
     ("composer-picker", |s| {
         *s = composer();

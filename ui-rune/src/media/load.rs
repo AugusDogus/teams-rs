@@ -155,11 +155,8 @@ impl Teams {
             self.want_picture(pic);
         }
         self.m.write().media.show(Region::Transcript(pane), pics);
-        for pic in strips {
-            let wanted = self.m.write().media.anims.want_strip(&pic);
-            if wanted {
-                self.fetch_strip(pic);
-            }
+        for pic in &strips {
+            self.want_strip(pic);
         }
         self.m.write().media.show_animations(Region::Transcript(pane), playing);
     }
@@ -195,12 +192,30 @@ impl Teams {
             }
             let playing = if drawn { self.transcript_animations(pane) } else { Vec::new() };
             self.m.write().media.show_animations(Region::Transcript(pane), playing);
+            // The box under it plays with it.
+            self.show_box_animations(pane);
             changed = true;
         }
         changed
     }
 
-    /// Fetch a lone emoji's animated strip (the CDN's `40_anim_f`, public);
+    /// An emoji's animation is wanted (a lone emoji's, one's in the
+    /// composer), asked for the first time only: the GIF the GPUI app keeps
+    /// of it, as its `fetch_emoji_anim` reads it first, else its strip.
+    pub(crate) fn want_strip(&mut self, pic: &Pic) {
+        let Pic::Emoji(key) = pic else { return };
+        if !self.m.write().media.anims.want_strip(pic) {
+            return;
+        }
+        let dark = crate::look::Look::current().theme.is_dark;
+        let kept = self.m.read().media.kept_emoji_animation(key, dark);
+        match kept {
+            Some(gif) => self.m.write().media.offer_kept_animation(pic, gif),
+            None => self.fetch_strip(pic.clone()),
+        }
+    }
+
+    /// Fetch an emoji's animated strip (the CDN's `40_anim_f`, public);
     /// offline nothing goes out, and it stays still. The live copy keeps
     /// it as the GPUI app does, a GIF on the canvas, made off this thread.
     fn fetch_strip(&mut self, pic: Pic) {

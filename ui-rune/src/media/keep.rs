@@ -176,6 +176,27 @@ mod tests {
     }
 
     #[test]
+    fn the_gpui_apps_kept_animation_plays_before_any_strip_is_asked_for() {
+        let dir = std::env::temp_dir().join(format!("teams-rune-kept-anim-{}", std::process::id()));
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join(teams_core::store::conv_key("emojianim-laugh-d")), crate::fixture_art::animated_gif("laugh", 40, 40, 4, 40)))
+            .and_then(|_| std::fs::write(dir.join(teams_core::store::conv_key("emojianim-fire-d")), b"not a gif"));
+        assert!(written.is_ok(), "{written:?}");
+        let media = crate::media::Media::quiet(Some(dir.clone()), crate::media::Limits::DEFAULT);
+        assert!(media.kept_emoji_animation("laugh", true).is_some(), "the dark canvas's");
+        assert!(media.kept_emoji_animation("laugh", false).is_none(), "none kept for a light one");
+        assert!(media.kept_emoji_animation("fire", true).is_none(), "only a GIF");
+        let mut s = crate::testing::fixtures();
+        s.m.write().media = media;
+        let pic = crate::media::Pic::Emoji("laugh".to_owned());
+        s.want_strip(&pic);
+        s.m.read().media.wait_decoding();
+        s.take_decoded_pictures();
+        assert!(s.m.read().media.animation(&pic).is_some(), "its frames from the kept GIF, offline");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_strip_becomes_the_gpui_apps_gif_on_its_canvas() {
         let mut strip = image::RgbaImage::new(4, 12);
         strip.put_pixel(0, 4, image::Rgba([10, 20, 30, 255]));
