@@ -201,11 +201,12 @@ mod wayland {
     }
 
     fn picture() -> Pasted {
-        let mimes = paste::get_mime_types_ordered(ClipboardType::Regular, Seat::Unspecified).map_err(|e| e.to_string());
-        let mimes = match mimes {
+        let mimes = match paste::get_mime_types_ordered(ClipboardType::Regular, Seat::Unspecified) {
             Ok(mimes) => mimes,
-            // An empty clipboard, or none offered: nothing of ours.
-            Err(_) => return Ok(None),
+            Err(e) if nothing_offered(&e) => return Ok(None),
+            // No data-control protocol, no connection: said, so the log
+            // tells why a picture rune can't read didn't paste.
+            Err(e) => return Err(format!("the clipboard's types weren't read over Wayland's data-control protocol ({e})")),
         };
         let offer = choose(&mimes);
         let Offer::Picture(mime, ext) = offer else { return Ok(None) };
@@ -215,6 +216,13 @@ mod wayland {
         let (reader, _) = paste::get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Specific(mime)).map_err(|e| e.to_string())?;
         let bytes = crate::file_drop::read_all(reader, READ_TIMEOUT, MOST_BYTES)?;
         Ok((!bytes.is_empty()).then_some((bytes, ext)))
+    }
+
+    /// Whether `e` says the clipboard has nothing to offer (it is empty,
+    /// there is no seat, nothing is offered), rather than that it couldn't
+    /// be asked.
+    pub(super) fn nothing_offered(e: &paste::Error) -> bool {
+        matches!(e, paste::Error::ClipboardEmpty | paste::Error::NoSeats | paste::Error::NoMimeType)
     }
 
     /// Put `bytes` on the clipboard as `mime`, on a thread of its own (the
@@ -245,6 +253,15 @@ mod tests {
         assert_eq!(choose(&offered(&["text/uri-list"])), Offer::Nothing);
         assert!(ours(Offer::Picture("image/gif", "gif")) && ours(Offer::Picture("image/webp", "webp")));
         assert!(!ours(Offer::Picture("image/png", "png")) && !ours(Offer::Text) && !ours(Offer::Nothing), "rune's read keeps those");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_empty_clipboard_is_nothing_but_a_missing_protocol_is_an_error() {
+        use wl_clipboard_rs::paste::Error;
+        assert!(wayland::nothing_offered(&Error::ClipboardEmpty) && wayland::nothing_offered(&Error::NoSeats) && wayland::nothing_offered(&Error::NoMimeType));
+        assert!(!wayland::nothing_offered(&Error::MissingProtocol { name: "zwlr_data_control_manager_v1", version: 1 }), "said, not taken for an empty clipboard");
+        assert!(!wayland::nothing_offered(&Error::SeatNotFound));
     }
 
     #[test]
