@@ -286,8 +286,8 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
 /// A run of text with its marks: bold, italic, underline and strike;
 /// inline code on the code surface; links underlined in the accent and
 /// pressable; mentions in the accent; `<mark>` behind its text; emoji as
-/// their pictures once those have come (`emoji`). In streamer mode a run
-/// with a mention is drawn word by word instead ([`inline_words`]).
+/// their pictures (`emoji`). In streamer mode a run with a mention is
+/// drawn word by word instead ([`inline_words`]).
 fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
     if cx.look.streamer && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Mention(_))) {
         return inline_words(inline, style, color, cx);
@@ -302,9 +302,10 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let look = cx.look;
     let accent = look.accent_text;
     let src = &inline.text[window.clone()];
-    let in_window = emoji::in_window(&inline.marks, &window);
+    // Without a place to have their art from, emoji are their characters.
+    let in_window = if cx.art.is_some() { emoji::in_window(&inline.marks, &window) } else { Vec::new() };
     let drawn = emoji::draw(src, &in_window, |art| cx.art.and_then(|a| a.pixels(art)));
-    let (style, spaces) = emoji::style(src, &in_window, style);
+    let style = emoji::style(&in_window, style);
     let mut spans = Vec::with_capacity(inline.marks.len() + drawn.spans.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();
@@ -337,13 +338,6 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             Mark::Emoji(..) => continue,
         };
         spans.push(span);
-    }
-    // The spaces between a message's emoji alone keep the text's size.
-    if let Some(size) = spaces {
-        for (i, c) in src.char_indices().filter(|(_, c)| c.is_whitespace()) {
-            let r = drawn.range(i..i + c.len_utf8());
-            spans.push(Span::new(r.start, r.end).size(size));
-        }
     }
     spans.extend(drawn.spans.iter().cloned());
     let has_links = !links.is_empty();

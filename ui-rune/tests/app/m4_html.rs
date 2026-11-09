@@ -123,9 +123,11 @@ fn breaks_and_blank_lines_close_as_in_a_browser() {
 
 #[test]
 fn an_emoji_picture_reads_as_its_character() {
-    // Marked with its art and size, for the view to draw the picture over
-    // it; a custom emoji whose art wasn't cached is its name as text.
-    let smile = Mark::Emoji(EmojiArt::Emoticon("smile".into()), 20.0);
+    // Marked with its art (the frame its markup names) and size, for the
+    // view to draw the picture over it; a custom emoji whose art wasn't
+    // cached is its name as text.
+    let frame = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/smile/default/20_f.png";
+    let smile = Mark::Emoji(EmojiArt::Emoticon(frame.into()), 20.0);
     assert_eq!(parse(include_str!("../fixtures/html/emoji.html")), vec![Block::Para(marked("hi 🙂 and :custom:", vec![(3..7, smile)]))]);
 }
 

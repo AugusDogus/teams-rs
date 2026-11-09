@@ -55,7 +55,9 @@ pub enum Mark {
 /// Whose art an emoji picture is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EmojiArt {
-    /// A Teams emoticon, by its key (`smile`, `yes-tone2`).
+    /// A Teams emoticon, by the CDN frame its markup names: the 20 px one
+    /// in a line of text, the 40 px one in a message of emoji alone, a
+    /// tone's own (`…/emoticons/yes/default/20_f_s3.png`).
     Emoticon(String),
     /// A tenant's custom emoji, by its name, and the file the GPUI app's
     /// cache keeps its art in (the markup names it by that, not by its
@@ -69,7 +71,10 @@ pub enum EmojiArt {
 fn emoji_of(attrs: &[(String, String)], alt: &str) -> Option<Mark> {
     let src = attr(attrs, "src")?;
     let art = match src.split_once("/emoticons/") {
-        Some((_, after)) => EmojiArt::Emoticon(after.split('/').next().filter(|k| !k.is_empty())?.to_owned()),
+        Some((_, after)) => {
+            after.split('/').next().filter(|k| !k.is_empty())?;
+            EmojiArt::Emoticon(src.to_owned())
+        }
         None => {
             let file = src.strip_prefix("file://")?;
             let name = alt.strip_prefix(':')?.strip_suffix(':').filter(|n| !n.is_empty())?;
@@ -717,20 +722,21 @@ mod tests {
     fn emoji_pictures_are_their_characters_marked_with_their_art() {
         let cdn = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons";
         let html = format!(
-            r#"<p><b>go</b> <span><img src="{cdn}/yes-tone2/default/20_f.png" width="20" height="20" alt="👍🏼"></span><span><img src="{cdn}/yes-tone2/default/20_f.png" width="20" height="20" alt="👍🏼"></span> <span><img src="file:///cache/img/reaction-fx_parrot_0_x" width="20" height="20" alt=":fx_parrot:"></span> <img src="https://x/a.png" alt="a picture"></p><h3>big <span><img src="{cdn}/laugh/default/40_f.png" width="40" height="40" alt="😆"></span></h3>"#
+            r#"<p><b>go</b> <span><img src="{cdn}/yes/default/20_f_s3.png" width="20" height="20" alt="👍🏼"></span><span><img src="{cdn}/yes/default/20_f_s3.png" width="20" height="20" alt="👍🏼"></span> <span><img src="file:///cache/img/reaction-fx_parrot_0_x" width="20" height="20" alt=":fx_parrot:"></span> <img src="https://x/a.png" alt="a picture"></p><h3>big <span><img src="{cdn}/laugh/default/40_f.png" width="40" height="40" alt="😆"></span></h3>"#
         );
         let blocks = parse(&html);
         let Some(Block::Para(inline)) = blocks.first() else { panic!("{blocks:?}") };
         assert_eq!(inline.text, "go 👍🏼👍🏼 :fx_parrot: a picture");
-        let thumbs = Mark::Emoji(EmojiArt::Emoticon("yes-tone2".into()), 20.0);
+        let thumbs = Mark::Emoji(EmojiArt::Emoticon(format!("{cdn}/yes/default/20_f_s3.png")), 20.0);
         // Two alike in a row stay two pictures.
         assert!(inline.marks.contains(&(3..11, thumbs.clone())) && inline.marks.contains(&(11..19, thumbs)), "{:?}", inline.marks);
         let parrot = EmojiArt::Custom { name: "fx_parrot".into(), file: "/cache/img/reaction-fx_parrot_0_x".into() };
         assert!(inline.marks.contains(&(20..31, Mark::Emoji(parrot.clone(), 20.0))));
         assert_eq!(inline.marks.iter().filter(|(_, m)| matches!(m, Mark::Emoji(..))).count(), 3, "another picture is its alt alone");
         let Some(Block::Heading(3, heading)) = blocks.get(1) else { panic!("{blocks:?}") };
-        assert_eq!(heading.marks, vec![(4..8, Mark::Emoji(EmojiArt::Emoticon("laugh".into()), 40.0))]);
-        assert_eq!(emoji_in(&html), vec![EmojiArt::Emoticon("yes-tone2".into()), parrot, EmojiArt::Emoticon("laugh".into())]);
+        let laugh = EmojiArt::Emoticon(format!("{cdn}/laugh/default/40_f.png"));
+        assert_eq!(heading.marks, vec![(4..8, Mark::Emoji(laugh.clone(), 40.0))]);
+        assert_eq!(emoji_in(&html), vec![EmojiArt::Emoticon(format!("{cdn}/yes/default/20_f_s3.png")), parrot, laugh]);
     }
 
     #[test]

@@ -280,7 +280,11 @@ async fn fetch(client: &TeamsClient, pic: &Pic) -> anyhow::Result<Option<Vec<u8>
         // (a local path, another scheme) is followed.
         Pic::Remote(url) if url.starts_with("https://") => client.fetch_public(url).await.map(Some),
         Pic::Remote(_) => Ok(None),
-        Pic::Emoji(key) => client.fetch_public(&teams_model::html::emoticon_asset_url(key, "40_f")).await.map(Some),
+        // The lone emoji's still, as the GPUI app's: its reaction's art.
+        Pic::Emoji(key) => client.fetch_public(&teams_model::emoji::emoticon_art_url(key)).await.map(Some),
+        // Only Teams' own CDN: a message names it.
+        Pic::EmojiFrame(url) if url.starts_with(super::EMOJI_CDN) => client.fetch_public(url).await.map(Some),
+        Pic::EmojiFrame(_) => Ok(None),
         Pic::CustomEmoji(key) => match key.split_once(';') {
             Some((_, document)) => client.fetch_custom_emoji_image(document).await,
             None => Ok(None),

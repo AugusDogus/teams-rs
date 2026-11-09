@@ -115,13 +115,29 @@ pub fn emoji_chat() -> Teams {
 /// hue each (the sparkle's never comes; nor does the custom emoji the
 /// tenant's list lacks).
 pub fn emoji_shown() -> Teams {
-    use crate::fixture_art::{emoji_hued, landscape, portrait};
+    use crate::fixture_art::{landscape, portrait};
     use crate::media::Pic;
-    let mut pictures: Vec<(Pic, Vec<u8>)> =
-        EMOJI_KEYS.iter().enumerate().map(|(i, k)| (Pic::Emoji((*k).to_owned()), emoji_hued(i as f32 / EMOJI_KEYS.len() as f32, 40))).collect();
+    let mut pictures = emoji_art(&EMOJI_KEYS);
     pictures.push((Pic::CustomEmoji(FX_PARROT.to_owned()), landscape("fx-parrot", 40, 40)));
     pictures.extend(["fx-lena", "fx-tomas", "fx-priya", "fx-sam"].map(|id| (Pic::Avatar(id.to_owned()), portrait(id, 64))));
     with_pictures(emoji_chat(), pictures)
+}
+
+/// The art of emoticons `keys`, a hue each, as the CDN has it: the 20 px
+/// frame a line of text draws, the 40 px one emoji alone draw, and the
+/// lone emoji's still (its reaction's).
+pub fn emoji_art(keys: &[&str]) -> Vec<(crate::media::Pic, Vec<u8>)> {
+    use crate::fixture_art::emoji_hued;
+    use crate::media::Pic;
+    use teams_model::html::emoticon_asset_url;
+    let mut out = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        let hue = i as f32 / keys.len() as f32;
+        out.push((Pic::EmojiFrame(emoticon_asset_url(key, "20_f")), emoji_hued(hue, 20)));
+        out.push((Pic::EmojiFrame(emoticon_asset_url(key, "40_f")), emoji_hued(hue, 40)));
+        out.push((Pic::Emoji((*key).to_owned()), emoji_hued(hue, 40)));
+    }
+    out
 }
 
 /// The fixtures' window with [`SHOWCASE`] open, read up to its

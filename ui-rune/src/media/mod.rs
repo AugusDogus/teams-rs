@@ -55,8 +55,15 @@ pub enum Pic {
     FullMessage(String),
     /// A picture hosted elsewhere (a Giphy GIF), by its URL.
     Remote(String),
-    /// A Teams emoji's art (the CDN's still 40 px frame), by its key.
+    /// A lone emoji's art, by its key: the CDN's still 40 px frame the
+    /// GPUI app draws until the strip plays (its reaction's,
+    /// `teams_model::emoji::emoticon_art_url`), and the strip's key.
     Emoji(String),
+    /// A Teams emoji's frame in a message's text, by the address its
+    /// markup names (`process_message_html`'s: the 20 px frame in a line of
+    /// text, the 40 px one in a message of emoji alone, a tone's own), as
+    /// the GPUI app's inline flow loads it.
+    EmojiFrame(String),
     /// A tenant's custom emoji's art, by its key (`<name>;<document id>`).
     CustomEmoji(String),
     /// A Fluent reaction's art (the CDN's still 40 px frame of the
@@ -107,7 +114,8 @@ impl Pic {
             Pic::CallReaction(name, px) => Some(format!("callreact-{name}@{px}_anim_f")),
             // The GPUI app keeps a recording's thumbnail as a message's.
             Pic::RecordingThumb(oid) => Some(format!("msgimg-{oid}")),
-            Pic::Remote(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => None,
+            // gpui keeps an inline frame in memory only.
+            Pic::Remote(_) | Pic::EmojiFrame(_) | Pic::LinkThumb(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => None,
         }
     }
 
@@ -132,10 +140,15 @@ impl Pic {
             Pic::Avatar(_) | Pic::FullMessage(_) | Pic::CustomEmoji(_) | Pic::VideoPoster(_) | Pic::Local(_) | Pic::SharedFile(_) => true,
             // An address this copy doesn't follow (see `load::fetch`).
             Pic::Remote(url) => !url.starts_with("https://"),
+            Pic::EmojiFrame(url) => !url.starts_with(EMOJI_CDN),
             Pic::Message(_) | Pic::Emoji(_) | Pic::Reaction(_) | Pic::LinkThumb(_) | Pic::RecordingThumb(_) | Pic::CallReaction(..) => false,
         }
     }
 }
+
+/// Where Teams' emoji art is (`teams_model::html::emoticon_asset_url`): the
+/// only address an emoji frame is fetched from.
+pub const EMOJI_CDN: &str = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/";
 
 /// A decoded picture, ready to draw. Equal (and hashed) by its content, so
 /// a memo whose version holds it redraws when the picture changes.
@@ -359,11 +372,7 @@ impl Media {
             // A file on this computer is looked for again, below.
             self.entries.remove(pic);
         }
-        let cached = match pic {
-            Pic::Local(path) => Some(PathBuf::from(path)),
-            _ => self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name))),
-        };
-        let on_disk = cached.and_then(|path| Some((std::fs::metadata(&path).ok().filter(|m| m.is_file())?, path)));
+        let on_disk = self.disk_path(pic).and_then(|path| Some((std::fs::metadata(&path).ok().filter(|m| m.is_file())?, path)));
         let slot = match on_disk {
             Some((meta, path)) => {
                 let age = meta.modified().ok().and_then(|t| t.elapsed().ok());
@@ -383,6 +392,15 @@ impl Media {
         let fetch = matches!(slot, Slot::Fetching { .. });
         self.entries.insert(pic.clone(), Entry { slot, used: self.stamp });
         if fetch { Want::Fetch } else { Want::Nothing }
+    }
+
+    /// Where `pic` is on this computer, if anywhere: its own path, or the
+    /// GPUI app's cached copy.
+    fn disk_path(&self, pic: &Pic) -> Option<PathBuf> {
+        match pic {
+            Pic::Local(path) => Some(PathBuf::from(path)),
+            _ => self.dir.as_ref().zip(pic.cache_name()).map(|(dir, name)| dir.join(teams_core::store::conv_key(&name))),
+        }
     }
 
     /// The service answered for `pic` at `now`: bytes go to the decoder;

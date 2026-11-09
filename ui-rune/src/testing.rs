@@ -17,7 +17,7 @@ pub use crate::panel_scenes::{
 pub use crate::cal_scenes as calendar;
 pub use crate::call::scenes as calls;
 pub use crate::scenes::{
-    DESIGN_REVIEW, EMOJI_CHAT, FX_PARROT, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_chat, emoji_picker, emoji_shown, fixture_gifs, fixtures, lightbox, no_cache, notes,
+    DESIGN_REVIEW, EMOJI_CHAT, FX_PARROT, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_art, emoji_chat, emoji_picker, emoji_shown, fixture_gifs, fixtures, lightbox, no_cache, notes,
     notes_shown, pictures, reacted, showcase,
 };
 
@@ -66,9 +66,18 @@ pub fn meeting_scenes() -> &'static [(&'static str, fn(&mut Teams))] {
     crate::call::scenes::MEETING_SCENES
 }
 
+/// [`runtime`] at `scale` device pixels a point (2 on a HiDPI screen).
+pub fn runtime_scaled(state: Teams, scale: f32) -> Runtime<Teams> {
+    runtime_full(state, crate::spec().size, true, scale)
+}
+
 fn runtime_at(state: Teams, size: (f32, f32), system_dark: bool) -> Runtime<Teams> {
+    runtime_full(state, size, system_dark, 1.0)
+}
+
+fn runtime_full(state: Teams, size: (f32, f32), system_dark: bool, scale: f32) -> Runtime<Teams> {
     let spec = crate::spec();
-    let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, 1.0), TextSystem::new(spec.fonts, spec.families));
+    let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, scale), TextSystem::new(spec.fonts, spec.families));
     rt.poll = spec.poll;
     rt.on_key = spec.on_key;
     rt.set_srgb_blend(true);

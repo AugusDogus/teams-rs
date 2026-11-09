@@ -1,16 +1,18 @@
 //! Emoji in a message's text drawn as their art, as the GPUI app's inline
 //! flow draws them: a 20 pt square in the line, centred on it, the line's
-//! height unchanged; several in a row each its own; a custom emoji's art by
-//! its name in the tenant's list, else from the GPUI app's cache; a message
-//! of emoji alone at 40 pt on 40 pt lines; each its character until its art
-//! comes (or when it can't be had), the line keeping its height when it
-//! does; a selection tints the pictures and copies their characters. The
-//! fixtures' emoji chat (`testing::emoji_chat`), offline, its art fed in by
-//! hand.
+//! height unchanged, from the frame the markup names; several in a row
+//! each its own; a custom emoji's art by its name in the tenant's list,
+//! else from the GPUI app's cache; a message of
+//! emoji alone at 40 pt on 40 pt lines; each in a blank room of its own
+//! size until its art comes (and for good when it can't be had), so nothing
+//! moves when it does; a line may end on either side of a picture; a
+//! selection tints the pictures and copies their characters, and a double
+//! or triple click on one takes it or its paragraph. The fixtures' emoji
+//! chat (`testing::emoji_chat`), offline, its art fed in by hand.
 
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use teams_rune::html_view::TEXT;
-use teams_rune::testing::{self, FX_PARROT, art, element, emoji_chat, emoji_shown, settle};
+use teams_rune::testing::{self, FX_PARROT, art, element, emoji_art, emoji_chat, emoji_shown, settle};
 use teams_rune::{Pane, Pic, Teams};
 
 /// Lena's wrapped paragraph: emoji in its lines, one after a link, one
@@ -38,6 +40,8 @@ const KEYS: [&str; 8] = ["wave", "party", "smile", "like", "laugh", "heart", "fi
 const IMAGE: f32 = 7.0;
 /// rune's plain rect paint (`render::KIND_RECT`), a selection's among them.
 const RECT: f32 = 0.0;
+/// rune's text glyph paint (`render::KIND_GLYPH`).
+const GLYPH: f32 = 2.0;
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -92,8 +96,8 @@ fn sides(pictures: &[(usize, [f32; 4])]) -> Vec<(f32, f32)> {
 /// The emoji chat's art come: every emoticon's but the sparkle's.
 fn feed_art(rt: &mut Runtime<Teams>) {
     rt.update(|s, _| {
-        for (i, key) in KEYS.iter().enumerate() {
-            s.on_picture(&Pic::Emoji((*key).to_owned()), Ok(Some(art::emoji_hued(i as f32 / 8.0, 40))));
+        for (pic, bytes) in emoji_art(&KEYS) {
+            s.on_picture(&pic, Ok(Some(bytes)));
         }
         s.on_picture(&Pic::CustomEmoji(FX_PARROT.to_owned()), Ok(Some(art::landscape("fx-parrot", 40, 40))));
     });
@@ -209,29 +213,53 @@ fn emoji_in_one_word_are_each_their_own_picture() {
     assert!(para.text.as_deref().is_some_and(|t| t.contains('✨')), "{para:?}");
 }
 
+/// The text glyphs painted inside `r`, by where each is: what moves when
+/// a paragraph reflows.
+fn glyphs_in(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<[f32; 4]> {
+    rt.instances.iter().filter(|i| i.params[1] == GLYPH && inside(r, centre(i.rect))).map(|i| i.rect).collect()
+}
+
+/// `text` without the unseen helpers the pictures are drawn with.
+fn unhelped(text: &str) -> String {
+    text.chars().filter(|c| !matches!(c, '\u{2060}' | '\u{200A}' | '\u{200B}')).collect()
+}
+
 #[test]
-fn an_emoji_is_its_character_until_its_art_comes_and_its_line_keeps_its_height() {
+fn an_emoji_has_its_room_from_the_start_and_nothing_moves_when_its_art_comes() {
     let mut rt = shown(emoji_chat());
     reveal(&mut rt, AGENDA);
     let before = text_in(&rt, AGENDA, "b0.0");
+    // A blank room, as the GPUI app's picture before it loads: nothing
+    // painted there, not even the character in the emoji font.
     assert!(pictures_in(&rt, before.rect).is_empty(), "no art yet");
-    assert_eq!(before.text.as_deref(), Some("Agenda 🙂 item one, item two 👍 item three, then the demo 🎉 and questions ❤\u{fe0f} and lunch 🔥 after it, back by two 👋"));
+    let glyphs = glyphs_in(&rt, before.rect);
+    let drawn = |r: [f32; 4]| rt.instances.iter().filter(|i| i.params[1] == IMAGE && i.rect[2] > 1.0 && inside(r, centre(i.rect))).count();
+    assert_eq!(drawn(before.rect), 0, "no emoji font glyph in the rooms");
+    assert_eq!(
+        before.text.as_deref().map(unhelped).as_deref(),
+        Some("Agenda 🙂 item one, item two 👍 item three, then the demo 🎉 and questions ❤\u{fe0f} and lunch 🔥 after it, back by two 👋")
+    );
     let alone = text_in(&rt, ALONE, "b0.0").rect;
+    let priya_before = text_in(&rt, PRIYA, "b0.0");
+    let priya_glyphs = glyphs_in(&rt, priya_before.rect);
     feed_art(&mut rt);
     rt.update(|s, _| {
-        s.on_picture(&Pic::Emoji("sparkles".to_owned()), Err(anyhow::anyhow!("the CDN refused it")));
+        s.on_picture(&Pic::EmojiFrame(teams_model::html::emoticon_asset_url("sparkles", "20_f")), Err(anyhow::anyhow!("the CDN refused it")));
     });
     settle(&mut rt);
     let after = text_in(&rt, AGENDA, "b0.0");
     assert_eq!(sides(&pictures_in(&rt, after.rect)), [(20.0, 20.0); 6]);
-    assert!((after.rect[3] - before.rect[3]).abs() < 0.5, "the same lines: {:?} then {:?}", before.rect, after.rect);
-    // A message of emoji alone keeps its 40 pt line: its characters waited
-    // at the large emoji's size.
+    // Every letter where it was: the art only filled the rooms.
+    assert_eq!(after.rect, before.rect, "the same box");
+    assert_eq!(glyphs_in(&rt, after.rect), glyphs, "the same letters in the same places");
+    // A message of emoji alone has its 40 pt line from the start.
     assert!((alone[3] - 40.0).abs() < 0.5 && (text_in(&rt, ALONE, "b0.0").rect[3] - 40.0).abs() < 0.5, "{alone:?}");
-    // One whose art couldn't be had stays its character.
+    // One whose art couldn't be had keeps its blank room for good: nothing
+    // around it moved.
     let priya = text_in(&rt, PRIYA, "b0.0");
     assert!(priya.text.as_deref().is_some_and(|t| t.contains('✨')), "{priya:?}");
     assert_eq!(pictures_in(&rt, priya.rect).len(), 1, "the parrot's art alone");
+    assert_eq!((priya.rect, glyphs_in(&rt, priya.rect)), (priya_before.rect, priya_glyphs));
 }
 
 #[test]
@@ -272,9 +300,128 @@ fn emoji_alone_are_forty_points_on_one_forty_point_line() {
 fn the_art_of_emoji_in_text_is_asked_for_with_the_rows_pictures() {
     let rt = shown(emoji_chat());
     let media = &rt.state.m.read().media;
-    for key in ["wave", "party", "laugh", "heart", "sparkles"] {
-        assert!(media.holds(&Pic::Emoji(key.to_owned())), "{key}'s art asked for");
+    // The frame each picture's markup names: the 20 px one in a line, the
+    // 40 px one for emoji alone.
+    for (key, frame) in [("wave", "20_f"), ("party", "20_f"), ("laugh", "20_f"), ("heart", "20_f"), ("sparkles", "20_f"), ("heart", "40_f"), ("like", "40_f")] {
+        assert!(media.holds(&Pic::EmojiFrame(teams_model::html::emoticon_asset_url(key, frame))), "{key}'s {frame} asked for");
     }
+    assert!(!media.holds(&Pic::Emoji("wave".to_owned())), "not the lone emoji's art");
     assert!(media.holds(&Pic::CustomEmoji(FX_PARROT.to_owned())), "the parrot's, by its key");
     assert!(media.holds(&Pic::Local(SHIPIT_FILE.to_owned())), "the cached file of one the list lacks");
+}
+
+thread_local! {
+    /// The width [`run_view`] draws its paragraph at.
+    static RUN_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(300.0) };
+}
+
+/// Ten parties, each straight before "Congrats" and straight after the
+/// word before it: a line can only end beside a picture.
+fn run_html() -> String {
+    let party = format!(r#"<span><img src="{}" width="20" height="20" alt="🎉"></span>"#, teams_model::html::emoticon_asset_url("party", "20_f"));
+    format!("<p>{}</p>", format!("{party}Congrats").repeat(10))
+}
+
+/// [`run_html`] drawn as a message's text, [`RUN_WIDTH`] wide.
+fn run_view(s: &Teams, _: &mut rune::Cx<Teams>) -> rune::El {
+    let look = teams_rune::look::Look::current();
+    let m = s.m.read();
+    let art = teams_rune::html_view::Art { media: &m.media, custom: &m.emoji.custom };
+    let mut cx = teams_rune::html_view::Ctx::new(&look, look.text, "run").emoji_art(art);
+    rune::col().child(rune::col().w(RUN_WIDTH.with(|w| w.get())).child(teams_rune::html_view::piece(&run_html(), &mut cx)))
+}
+
+#[test]
+fn a_line_may_end_between_a_picture_and_the_letters_beside_it() {
+    // The GPUI app's flow fills a line with words and pictures, each a
+    // token of its own: a line may end after a picture with letters
+    // straight after it, and before one straight after letters.
+    let mut seen = Vec::new();
+    for width in [180.0, 210.0, 240.0, 270.0, 300.0] {
+        RUN_WIDTH.with(|w| w.set(width));
+        let mut s = testing::fixtures();
+        for (pic, bytes) in emoji_art(&["party"]) {
+            s.on_picture(&pic, Ok(Some(bytes)));
+        }
+        s.m.read().media.wait_decoding();
+        s.take_decoded_pictures();
+        let mut rt = testing::runtime_of(s, run_view);
+        settle(&mut rt);
+        let para = element(&rt, "run.0").rect;
+        let line = TEXT.line_px();
+        // Each line's pieces left to right, each a picture or a letter.
+        let mut lines: Vec<Vec<(f32, bool)>> = vec![Vec::new(); ((para[3] / line).round() as usize).max(1)];
+        for i in rt.instances.iter().filter(|i| inside(para, centre(i.rect))) {
+            let picture = i.params[1] == IMAGE && i.rect[2] >= 19.5;
+            if !picture && i.params[1] != GLYPH {
+                continue;
+            }
+            assert!(i.rect[0] + i.rect[2] <= para[0] + para[2] + 1.0, "nothing past {width} pt: {:?} in {para:?}", i.rect);
+            let n = (((centre(i.rect).1 - para[1]) / line).floor().max(0.0) as usize).min(lines.len() - 1);
+            lines[n].push((i.rect[0], picture));
+        }
+        assert!(lines.len() > 2 && lines.iter().filter(|l| l.iter().any(|p| p.1)).count() > 2, "pictures over several lines at {width} pt");
+        for l in &mut lines {
+            l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        for pair in lines.windows(2) {
+            if let (Some(end), Some(start)) = (pair[0].last(), pair[1].first()) {
+                seen.push((end.1, start.1));
+            }
+        }
+    }
+    assert!(seen.contains(&(true, false)), "a line ending with a picture, the letters straight after it on the next: {seen:?}");
+    assert!(seen.contains(&(false, true)), "a line ending with letters, the picture straight after them on the next: {seen:?}");
+}
+
+#[test]
+fn a_double_click_on_a_picture_takes_it_and_a_triple_its_paragraph() {
+    let mut s = emoji_shown();
+    s.jump_to_message(Pane::Main, TOMAS);
+    let mut rt = shown(s);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let para = text_in(&rt, TOMAS, "b0.0").rect;
+    let pictures = pictures_in(&rt, para);
+    // The second of the three laughs, as the GPUI app takes a picture as
+    // the word it is, and a triple click the whole paragraph.
+    let (x, y) = centre(pictures[1].1);
+    let copied = |rt: &mut Runtime<Teams>, clicks: usize| {
+        rt.pointer_move(x, y);
+        for _ in 0..clicks {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+        rt.frame(1.0 / 60.0);
+        let text = clipboard.text().map(|t| t.to_string());
+        // Past the multi-click time before the next.
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        text
+    };
+    assert_eq!(copied(&mut rt, 2).as_deref(), Some("😆"));
+    assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Priya Raman ❤\u{fe0f}"));
+}
+
+#[test]
+fn at_scale_two_a_picture_is_twice_the_pixels_on_the_same_lines() {
+    let mut s = emoji_shown();
+    s.jump_to_message(Pane::Main, LENA);
+    let mut rt = testing::runtime_scaled(s, 2.0);
+    settle(&mut rt);
+    let para = text_in(&rt, LENA, "b0.0").rect;
+    let line = TEXT.line_px();
+    // Element rects are in points, paint in device pixels.
+    let device = [para[0] * 2.0, para[1] * 2.0, para[2] * 2.0, para[3] * 2.0];
+    let pictures = pictures_in(&rt, device);
+    assert_eq!(sides(&pictures), [(40.0, 40.0); 4], "the 20 px frame drawn 40 px square, as gpui draws it: {pictures:?}");
+    for (_, p) in &pictures {
+        let (_, cy) = centre(*p);
+        let n = ((cy - device[1]) / (line * 2.0)).floor();
+        let mid = device[1] + (n + 0.5) * line * 2.0;
+        assert!((cy - mid).abs() <= 2.0, "centred on its line ({n}): {cy} against {mid}");
+    }
 }
