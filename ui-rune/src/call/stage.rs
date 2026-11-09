@@ -10,9 +10,9 @@
 //! drag panning and a double click toggling the fit and twice it, and the
 //! tiles go to a strip of small ones under it. The tiles narrow to fit
 //! the stage beside the side panel, and a strip that still can't fit
-//! scrolls sideways.
+//! scrolls sideways, a mouse wheel's turn too.
 
-use rune::{Color, Cursor, Drag, El, Live, Phase, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, Drag, El, Live, Phase, ScrollPos, SurfaceFit, Tx, WheelEvent, col, el, icon, row, text};
 use teams_model::call::{TILE_GAP, TileLayout, letterbox, share_stage, stage_w};
 
 use crate::call::video::{Board, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE, SlotVideo};
@@ -99,9 +99,26 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
     let rows = layout.rows(tiles.len());
     let mut tiles = tiles.into_iter();
     let grid = col().key("call-grid").gap(TILE_GAP).items_center().children(rows.into_iter().map(|n| row().gap(TILE_GAP).children(tiles.by_ref().take(n).map(|tile| tile_el(s, tile, &layout, t)))));
-    // The strip as wide as the stage, its row centred in it while it fits.
-    let tiles = if stage.is_some() { col().key("call-strip").w_full().scroll_x().child(grid) } else { grid };
+    let tiles = if stage.is_some() { strip(s, grid) } else { grid };
     col_.child(tiles)
+}
+
+/// The strip under a share, as wide as the stage, its row centred in it
+/// while it fits and scrolling sideways once it can't. A mouse wheel's
+/// turn scrolls it too, as the GPUI app's strip, which scrolls on x alone
+/// and so takes the wheel's y: rune gives a mostly vertical delta to a
+/// vertical viewport, of which the stage has none, so the strip takes
+/// those; mostly sideways ones (Shift's, a trackpad's) it leaves to the
+/// viewport and its momentum.
+fn strip(s: &Teams, grid: El) -> El {
+    let seen = s.ui.call_here.strip.clone();
+    col()
+        .key("call-strip")
+        .w_full()
+        .scroll_x()
+        .on_scroll_offset(move |at: ScrollPos| seen.set((at.offset[0], at.max[0])))
+        .on_wheel(|s: &mut Teams, e: WheelEvent, tx: &mut Tx| s.strip_wheel(&e, tx))
+        .child(grid)
 }
 
 /// One tile, as the GPUI app's `call_tile`.
@@ -206,6 +223,20 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
 }
 
 impl Teams {
+    /// A wheel over the strip: a mostly vertical delta moves it sideways,
+    /// down the wheel on towards its end. Whether it was taken.
+    fn strip_wheel(&mut self, e: &WheelEvent, tx: &mut Tx) -> bool {
+        let (x, max) = self.ui.call_here.strip.get();
+        if e.dy.abs() <= e.dx.abs() || max <= 0.0 {
+            return false;
+        }
+        let to = (x - e.dy).clamp(0.0, max);
+        // Noted now, so a second turn before the next frame adds to it.
+        self.ui.call_here.strip.set((to, max));
+        tx.scroll_to_x("call-strip", to);
+        true
+    }
+
     /// A drag on the shared screen's stage: it pans while zoomed; a press
     /// notes where it landed in the stage, for a double click. The stage
     /// is drawn only where the call is, so the other window isn't told.

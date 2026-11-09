@@ -104,3 +104,36 @@ fn a_strip_that_fits_stays_centred_and_one_that_cant_scrolls_sideways() {
     assert!(tiles(&rt)[0][0] < left - 0.5, "the first gone left");
     assert!(!rt.state.m.read().call.ui.share_view.zoomed(), "the share isn't zoomed by the strip's scroll");
 }
+
+#[test]
+fn a_mouse_wheel_scrolls_a_strip_that_cant_fit_sideways() {
+    // The GPUI app's strip scrolls on x alone, so a plain wheel's turn
+    // moves it sideways, without Shift: down the wheel on to the last
+    // tile, up back to the first.
+    let (mut s, call) = calls::call_of(9);
+    calls::share_from(&mut s, &call);
+    let mut rt = shown(s, (800.0, 760.0));
+    let (left, right) = inside(&rt);
+    let strip = element(&rt, "call-strip").rect;
+    let last_key = keys(&rt, "call-tile-").into_iter().filter(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).last().unwrap_or_default();
+    assert!(element(&rt, &last_key).visible[2] < element(&rt, &last_key).rect[2] - 0.5, "the last tile starts cut off");
+    let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
+    rt.pointer_move(x, y);
+    // Two notches a frame: the second adds to the first.
+    for _ in 0..4 {
+        rt.wheel_event(WheelEvent::new(0.0, -40.0).at(x, y));
+        rt.wheel_event(WheelEvent::new(0.0, -40.0).at(x, y));
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let last = element(&rt, &last_key);
+    assert!(last.rect[0] + last.rect[2] <= right + 0.5 && (last.visible[2] - last.rect[2]).abs() < 0.5, "scrolled to the last, whole: {:?}", last.rect);
+    assert!(tiles(&rt)[0][0] < left - 0.5, "the first gone left");
+    assert!(!rt.state.m.read().call.ui.share_view.zoomed(), "the share isn't zoomed by the strip's wheel");
+    for _ in 0..8 {
+        rt.wheel_event(WheelEvent::new(0.0, 40.0).at(x, y));
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!((tiles(&rt)[0][0] - left).abs() < 0.5, "back at the first: {:?}", tiles(&rt)[0]);
+}

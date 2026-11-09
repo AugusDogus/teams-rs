@@ -12,6 +12,8 @@
 //! tick runs there, its video wakes that window, and the meeting chat's
 //! box is that window's (its text kept in the drafts as the call moves).
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use rune::{Cx, El, col};
@@ -40,13 +42,17 @@ pub struct Here {
     seen: (bool, f32),
     /// The pane's edge was being dragged at the last sync.
     resizing: bool,
+    /// Where the strip of tiles under a share is scrolled to and how far
+    /// it can go, (x, max), as its `on_scroll_offset` last said (it can't
+    /// reach the state) or its wheel last moved it.
+    pub strip: Rc<Cell<(f32, f32)>>,
 }
 
 impl Default for Here {
     fn default() -> Here {
         let (min, max) = SidePanel::CallSide.bounds();
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
-        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false }
+        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, strip: Rc::default() }
     }
 }
 
