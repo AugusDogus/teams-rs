@@ -638,6 +638,11 @@ impl Teams {
                 feed.step();
             }
         }
+        // The camera menu's private look, headless (on its own thread in a
+        // window).
+        if let Some(controls::CallPopover::Camera(Some(controls::VideoPanel::Private(Some((_, feed)))))) = m.call.ui.popover.as_mut() {
+            changed |= feed.step();
+        }
         let due = std::mem::take(&mut m.call.sounds_due);
         drop(g);
         for sound in due {

@@ -86,12 +86,22 @@ fn the_bars_menus_hang_over_their_pills_where_the_gpui_app_puts_them() {
     let mut rt = shown(s);
     let mic = rect(&rt, "call-mic-pill");
     let share = rect(&rt, "call-share-pill");
-    for (kind, key, x0, from) in [("devices", "call-devices", 0.0, mic), ("camera", "call-camera-menu", 76.0, mic), ("video", "call-video-panel", 40.0, mic), ("reactions", "call-reactions", -40.0, share)] {
-        rt.update(move |s, _| s.toggle_call_popover(kind));
+    // The camera's menu with its preview shown hangs from over the
+    // camera's button, as the GPUI app's did the preview alone.
+    for (kind, preview, key, x0, from) in
+        [("devices", false, "call-devices", 0.0, mic), ("camera", false, "call-camera-menu", 76.0, mic), ("camera", true, "call-camera-menu", 40.0, mic), ("reactions", false, "call-reactions", -40.0, share)]
+    {
+        rt.update(move |s, _| {
+            s.toggle_call_popover(kind);
+            if preview {
+                s.toggle_camera_preview();
+            }
+        });
         settle(&mut rt);
+        assert_eq!(rt.find("call-video-panel").is_some(), preview, "{kind}: the preview shown as asked");
         let r = rect(&rt, key);
-        assert!((r[0] - (from[0] + x0)).abs() < 1.0, "{kind}: from {} along its pill, at {} (pill {})", x0, r[0], from[0]);
-        assert!((r[1] + r[3] - (from[1] - 8.0)).abs() < 1.0, "{kind}: 8 points over its pill");
+        assert!((r[0] - (from[0] + x0)).abs() < 1.0, "{kind} (preview {preview}): from {} along its pill, at {} (pill {})", x0, r[0], from[0]);
+        assert!((r[1] + r[3] - (from[1] - 8.0)).abs() < 1.0, "{kind} (preview {preview}): 8 points over its pill");
         rt.update(|s, _| s.close_call_popover());
         settle(&mut rt);
     }
@@ -122,9 +132,8 @@ fn choose_a_picture_asks_the_file_picker_and_takes_the_one_picked() {
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.camera_background, Background::Image(picture.clone()));
     assert!(call.asked().contains(&Asked::Background(Background::Image(picture))), "the call's camera told");
-    // The list names it by its file.
-    rt.update(|s, _| s.toggle_call_popover("camera"));
-    settle(&mut rt);
+    // The menu stays open, and its list names it by its file.
+    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu stays open across the pick");
     let names: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(names.iter().any(|n| n == "beach.png"), "{names:?}");
     // A pick cancelled changes nothing.
@@ -290,8 +299,11 @@ fn the_calls_filled_buttons_answer_the_pointer_and_the_press() {
     shows_hover(&mut rt, "call-react");
     shows_press(&mut rt, "call-react-applause");
     assert!(rt.state.m.read().call.call.is_some(), "still in the call");
-    // The camera panel's switch.
-    rt.update(|s, _| s.toggle_call_popover("video"));
+    // The camera preview's switch, in the camera's menu.
+    rt.update(|s, _| {
+        s.toggle_call_popover("camera");
+        s.toggle_camera_preview();
+    });
     settle(&mut rt);
     shows_hover(&mut rt, "call-video-switch");
 

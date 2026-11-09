@@ -503,6 +503,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("call-people", crate::call::scenes::call_people),
     ("call-chat", crate::call::scenes::call_chat),
     ("call-devices", crate::call::scenes::call_devices),
+    ("call-camera", crate::call::scenes::call_camera),
     ("call-reactions", crate::call::scenes::call_reactions),
     ("call-incoming", crate::call::scenes::call_incoming),
     ("call-video", crate::call::scenes::call_video),

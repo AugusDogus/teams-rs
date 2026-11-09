@@ -77,6 +77,13 @@ pub fn prejoin() -> (Teams, Arc<FakeDialer>) {
 
 /// In a call with `n` people.
 pub fn call_of(n: usize) -> (Teams, Arc<FakeCall>) {
+    let (s, _, call) = joined(n);
+    (s, call)
+}
+
+/// In a call with `n` people, and the stand-in it was joined through
+/// (which opens the camera's previews).
+pub fn joined(n: usize) -> (Teams, Arc<FakeDialer>, Arc<FakeCall>) {
     let (mut s, dialer) = calling(n);
     s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
     s.join_from_prejoin();
@@ -86,7 +93,16 @@ pub fn call_of(n: usize) -> (Teams, Arc<FakeCall>) {
         c.thread = Some(MEETING_THREAD.to_owned());
     });
     s.tick_call();
-    (s, call)
+    (s, dialer, call)
+}
+
+/// A synthetic picture for the camera preview `dialer` opened last, as
+/// a camera would give it.
+pub fn feed_last_camera_preview(dialer: &FakeDialer) {
+    let Some(look) = dialer.camera_previews.lock().ok().and_then(|p| p.last().cloned()) else { return };
+    if let Ok(mut frames) = look.frames.lock() {
+        frames.push((LOCAL_PREVIEW, Frame { width: 640, height: 360, seq: 1, pixels: TestPattern::draw(0, 1, 640, 360) }));
+    }
 }
 
 /// A screen shared by the first other person, 1600 by 900.
@@ -214,6 +230,17 @@ pub fn call_chat(s: &mut Teams) {
 pub fn call_devices(s: &mut Teams) {
     let (mut t, _) = call_of(2);
     t.toggle_call_popover("devices");
+    *s = t;
+}
+
+/// The camera's menu with its preview shown: the camera off, a private
+/// look through the stand-in camera, fed a synthetic picture.
+pub fn call_camera(s: &mut Teams) {
+    let (mut t, dialer, _) = joined(2);
+    t.toggle_call_popover("camera");
+    t.toggle_camera_preview();
+    feed_last_camera_preview(&dialer);
+    t.tick_call();
     *s = t;
 }
 

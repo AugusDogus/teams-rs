@@ -2,21 +2,22 @@
 //! `render_camera_menu`, `render_video_panel`, `render_call_reactions`):
 //! each over its pill, one at a time, a press on the surface off it
 //! closing it. The microphone's lists the microphones and speakers (the
-//! one in use ticked); the camera's the backgrounds and "Preview camera";
-//! the preview shows what the call sends, or with the camera off a
-//! private look nobody else sees, and turns the camera on or off; the
-//! reactions are the call's five faces.
+//! one in use ticked); the camera's the backgrounds and "Preview camera",
+//! staying open as a background is picked; the preview, at the camera
+//! menu's top while shown, shows what the call sends, or with the camera
+//! off a private look nobody else sees, and turns the camera on or off;
+//! the reactions are the call's five faces.
 //! Each hangs 8 points over its pill from where the GPUI app offsets it
 //! along the pill (calls.rs's `popover` offsets): the devices from the
-//! microphone's pill's left edge, the camera's menu 76 points in, the
-//! picture 40 in (over the camera's button), the reactions 40 before the
-//! share pill; the panels carry Tailwind's shadow-lg.
+//! microphone's pill's left edge, the camera's menu 76 points in, or 40
+//! (over the camera's button) with its preview, the reactions 40 before
+//! the share pill; the reactions carry Tailwind's shadow-lg.
 
 use rune::{Align, Color, Effect, El, Side, Spring, SpringPair, SurfaceFit, Transition, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::call::CALL_REACTIONS;
 
-use crate::call::controls::CallPopover;
+use crate::call::controls::{CallPopover, VideoPanel};
 use crate::call::link::{Device, Devices};
 use crate::call::video::LOCAL_PREVIEW;
 use crate::call::{ActiveCall, DevicePicker};
@@ -26,7 +27,7 @@ use crate::look::{self, Look};
 use crate::state::Teams;
 
 /// The points along the pills (their keys, and how far along) the
-/// camera's menu, its picture and the reactions hang from.
+/// camera's menu, the menu with its preview and the reactions hang from.
 pub const CAMERA_AT: (&str, f32) = ("call-pop-camera", 76.0);
 pub const VIDEO_AT: (&str, f32) = ("call-pop-video", 40.0);
 pub const REACTIONS_AT: (&str, f32) = ("call-pop-reactions", -40.0);
@@ -44,9 +45,11 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
         // The menus as a kit Menu shows (a stand-in: G1 to G5): no
         // entrance, a fade out.
         CallPopover::Devices(devices) => devices_menu(call, devices, t).anchored_fit("call-mic-pill", Side::Top, Align::Start, 8.0).transition(menu_fade()).motion(k.motion.overlay),
-        CallPopover::Camera => camera_menu(s, t).anchored_fit(CAMERA_AT.0, Side::Top, Align::Start, 8.0).transition(menu_fade()).motion(k.motion.overlay),
-        // The panels on the kit's raised surface, with its entrance.
-        CallPopover::Video(preview) => chrome::raised_in(k, video_panel(s, call, preview.as_ref().map(|(_, feed)| feed), t), VIDEO_AT.0, Side::Top, Align::Start, 8.0),
+        CallPopover::Camera(panel) => {
+            let at = if panel.is_some() { VIDEO_AT.0 } else { CAMERA_AT.0 };
+            camera_menu(s, call, panel.as_ref(), t).anchored_fit(at, Side::Top, Align::Start, 8.0).transition(menu_fade()).motion(k.motion.overlay)
+        }
+        // The panel on the kit's raised surface, with its entrance.
         CallPopover::Reactions => chrome::raised_in(k, reactions(s, t), REACTIONS_AT.0, Side::Top, Align::Start, 8.0),
     };
     // A press on it is its own, not the surface's under it.
@@ -86,8 +89,10 @@ fn devices_menu(call: &ActiveCall, devices: &Devices, t: &Look) -> El {
         .child(section(DevicePicker::Speaker, "Speaker", &devices.outputs, call.speaker.as_deref()))
 }
 
-/// The camera's menu: the backgrounds, and the preview.
-fn camera_menu(s: &Teams, t: &Look) -> El {
+/// The camera's menu: the preview while it is shown, the backgrounds,
+/// and the preview's switch. Picking a background keeps it open, so the
+/// change can be watched and another tried.
+fn camera_menu(s: &Teams, call: &ActiveCall, panel: Option<&VideoPanel>, t: &Look) -> El {
     let current = s.camera_background();
     let selected = current.entry_id();
     let mut list: Vec<(Option<String>, String)> = vec![(None, "None".to_owned())];
@@ -97,19 +102,26 @@ fn camera_menu(s: &Teams, t: &Look) -> El {
         let key = format!("call-video-bg-{}", id.clone().unwrap_or_default());
         choice(key, name, chosen, t).on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| s.choose_background_entry(id.clone(), tx))
     });
-    let preview = chrome::menu_item(t, "call-video-preview", Some(&icons::VIDEO), "Preview camera").on_press(|s: &mut Teams| s.toggle_call_popover("video"));
-    chrome::menu(t).key("call-camera-menu").w(260.0).child(chrome::menu_heading(t, "Background")).children(rows).child(chrome::menu_separator(t)).child(preview)
+    let (glyph, words) = if panel.is_some() { (&icons::VIDEO_OFF, "Hide preview") } else { (&icons::VIDEO, "Preview camera") };
+    let switch = chrome::menu_item(t, "call-video-preview", Some(glyph), words).on_press(|s: &mut Teams| s.toggle_camera_preview());
+    chrome::menu(t)
+        .key("call-camera-menu")
+        .w(if panel.is_some() { 360.0 } else { 260.0 })
+        .children(panel.map(|p| video_panel(s, call, p, t)))
+        .child(chrome::menu_heading(t, "Background"))
+        .children(rows)
+        .child(chrome::menu_separator(t))
+        .child(switch)
 }
 
-/// The camera's picture: what the call sends, or the private look; the
-/// camera's switch under it.
-fn video_panel(s: &Teams, call: &ActiveCall, preview: Option<&crate::call::video::Feed>, t: &Look) -> El {
+/// The camera's picture at the top of its menu: what the call sends, or
+/// the private look; the camera's switch under it.
+fn video_panel(s: &Teams, call: &ActiveCall, panel: &VideoPanel, t: &Look) -> El {
     let k = &t.kit;
     let sending = call.camera;
-    let surface = if sending {
-        s.m.read().call.ui.video.slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone())
-    } else {
-        preview.and_then(|feed| feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone()))
+    let surface = match panel {
+        VideoPanel::Sending => s.m.read().call.ui.video.slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone()),
+        VideoPanel::Private(look) => look.as_ref().and_then(|(_, feed)| feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone())),
     };
     let mut picture = col().key("call-video-picture").w_full().h(195.0).radius(k.radius.md).fill(k.c.bg_deep).clip_rounded(k.radius.md).center();
     picture = match surface {
@@ -126,7 +138,7 @@ fn video_panel(s: &Teams, call: &ActiveCall, preview: Option<&crate::call::video
         .control_size(ControlSize::Large)
         .on_press(|s: &mut Teams| s.toggle_camera())
         .build(k);
-    crate::reactions::popup::surface(t, col().key("call-video-panel").w(360.0).padding(6.0).gap(6.0), k.radius.lg).child(picture).child(chrome::keeps_focus(switch.key("call-video-switch").w_full()))
+    col().key("call-video-panel").padding(4.0).gap(6.0).child(picture).child(chrome::keeps_focus(switch.key("call-video-switch").w_full()))
 }
 
 /// The reactions: the faces in a row over the button, each lit under the

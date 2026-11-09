@@ -185,7 +185,7 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .child(chevron(k, "call-mic-more", "Audio devices", open("devices"), |s: &mut Teams| s.toggle_call_popover("devices")))
         .child(el().w(6.0))
         .child(button(k, "call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, Some('o'), false, |s: &mut Teams| s.toggle_camera()))
-        .child(chevron(k, "call-video-more", "Camera options", open("camera") || open("video"), |s: &mut Teams| s.toggle_call_popover("camera")))
+        .child(chevron(k, "call-video-more", "Camera options", open("camera"), |s: &mut Teams| s.toggle_call_popover("camera")))
         .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
         .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
     let sharing = call.sharing;

@@ -377,12 +377,14 @@ impl CallLink for FakeCall {
 }
 
 /// A pre-join preview that hears and sees nothing unless told: the
-/// device it opened, and its level and frames as a test sets them.
+/// device it opened, its level and frames as a test sets them, and the
+/// backgrounds put on it since.
 #[derive(Default)]
 pub struct FakePreview {
     pub device: Option<String>,
     pub level: Mutex<(f32, bool)>,
     pub frames: Mutex<Vec<(usize, Frame)>>,
+    pub backgrounds: Mutex<Vec<Background>>,
 }
 
 impl FrameFeed for FakePreview {
@@ -401,7 +403,11 @@ impl MicLook for FakePreview {
 }
 
 impl Preview for FakePreview {
-    fn set_background(&self, _: Background) {}
+    fn set_background(&self, background: Background) {
+        if let Ok(mut b) = self.backgrounds.lock() {
+            b.push(background);
+        }
+    }
 }
 
 /// Joins that connect to a [`FakeCall`]: the devices it lists, the calls

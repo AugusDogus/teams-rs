@@ -57,11 +57,10 @@ pub enum CallPopover {
     /// The microphone's chevron: the microphones and speakers, as listed
     /// when it opened.
     Devices(Devices),
-    /// The camera's chevron: the backgrounds, and the preview.
-    Camera,
-    /// The camera's picture over the bar: what the call sends, or with the
-    /// camera off a private look through it nobody else sees.
-    Video(Option<(Arc<dyn Preview>, video::Feed)>),
+    /// The camera's chevron: the camera's preview at its top while it is
+    /// shown, the backgrounds, and the preview's switch. It stays open as
+    /// a background is picked, so the change can be watched.
+    Camera(Option<VideoPanel>),
     /// The reactions.
     Reactions,
 }
@@ -70,11 +69,19 @@ impl CallPopover {
     pub fn kind(&self) -> &'static str {
         match self {
             CallPopover::Devices(_) => "devices",
-            CallPopover::Camera => "camera",
-            CallPopover::Video(_) => "video",
+            CallPopover::Camera(_) => "camera",
             CallPopover::Reactions => "reactions",
         }
     }
+}
+
+/// What the preview in the camera's menu shows.
+pub enum VideoPanel {
+    /// What the call sends: the camera is on.
+    Sending,
+    /// With the camera off, a private look through it nobody else sees
+    /// (none when the dialer opened none).
+    Private(Option<(Arc<dyn Preview>, video::Feed)>),
 }
 
 impl Teams {
@@ -90,7 +97,7 @@ impl Teams {
         call.link.set_muted(call.muted);
     }
 
-    /// Turn the camera on or off. The preview over the bar, when open,
+    /// Turn the camera on or off. The camera menu's preview, when shown,
     /// follows it: the private look gives the camera up before the call
     /// opens it, and takes it back when the camera goes off.
     pub fn toggle_camera(&mut self) {
@@ -101,20 +108,41 @@ impl Teams {
             call.camera = !call.camera;
             call.camera
         };
-        if matches!(self.m.read().call.ui.popover, Some(CallPopover::Video(_))) {
-            self.m.write().call.ui.popover = Some(CallPopover::Video(None));
+        let shown = self.camera_preview_shown();
+        if shown {
+            self.m.write().call.ui.popover = Some(CallPopover::Camera(Some(VideoPanel::Sending)));
         }
         if let Some(link) = self.link() {
             link.set_camera(on.then_some(background));
         }
-        if !on {
-            let old = self.m.write().call.ui.popover.take();
-            let next = match old {
-                Some(CallPopover::Video(_)) => Some(CallPopover::Video(self.panel_preview())),
-                other => other,
-            };
-            self.m.write().call.ui.popover = next;
+        if shown && !on {
+            let private = self.panel_preview();
+            self.m.write().call.ui.popover = Some(CallPopover::Camera(Some(VideoPanel::Private(private))));
         }
+    }
+
+    /// Whether the camera menu is open with its preview shown.
+    fn camera_preview_shown(&self) -> bool {
+        matches!(self.m.read().call.ui.popover, Some(CallPopover::Camera(Some(_))))
+    }
+
+    /// Show or hide the preview at the top of the open camera menu (its
+    /// "Preview camera"), the menu staying open either way: what the call
+    /// sends, or with the camera off a private look through it, to see how
+    /// you look and what is behind you before anyone else does.
+    pub fn toggle_camera_preview(&mut self) {
+        if !matches!(self.m.read().call.ui.popover, Some(CallPopover::Camera(_))) {
+            return;
+        }
+        let Some(sending) = self.m.read().call.call.as_ref().map(|c| c.camera) else { return };
+        let next = if self.camera_preview_shown() {
+            None
+        } else if sending {
+            Some(VideoPanel::Sending)
+        } else {
+            Some(VideoPanel::Private(self.panel_preview()))
+        };
+        self.m.write().call.ui.popover = Some(CallPopover::Camera(next));
     }
 
     /// A private look through the camera, under the chosen background.
@@ -158,12 +186,8 @@ impl Teams {
         }
         self.m.write().call.ui.popover = match which {
             "devices" => Some(CallPopover::Devices(self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
-            "camera" => Some(CallPopover::Camera),
+            "camera" => Some(CallPopover::Camera(None)),
             "reactions" => Some(CallPopover::Reactions),
-            "video" => {
-                let sending = self.m.read().call.call.as_ref().is_some_and(|c| c.camera);
-                Some(CallPopover::Video(if sending { None } else { self.panel_preview() }))
-            }
             _ => None,
         };
         // The reactions' faces, animated (their strips wanted as it opens).
@@ -210,21 +234,20 @@ impl Teams {
     /// none, blur, the picture in use, or "Choose a picture…", which opens
     /// the desktop's file picker for one file and takes the picture picked
     /// (the GPUI app's `pick_background_image`). It is kept as a setting
-    /// and put on the camera wherever it runs. The camera's matting
-    /// weights, when missing, are fetched first under their terms (the
-    /// matting setup dialog, `backgrounds.rs`).
+    /// and put on the camera wherever it runs. The camera's menu stays
+    /// open. The camera's matting weights, when missing, are fetched
+    /// first under their terms (the matting setup dialog,
+    /// `backgrounds.rs`).
     pub fn choose_background_entry(&mut self, id: Option<String>, tx: &mut Tx) {
         if id.as_deref() != Some("pick") {
             return self.set_background_entry(id);
         }
-        self.m.write().call.ui.popover = None;
         let options = FileDialogOptions { title: "Choose".into(), ..Default::default() };
         tx.open_file(options, |s: &mut Teams, result, _| s.on_background_picked(result));
     }
 
     /// A background entry other than "Choose a picture…" picked.
     pub fn set_background_entry(&mut self, id: Option<String>) {
-        self.m.write().call.ui.popover = None;
         if let Some(background) = Background::from_entry(id.as_deref()) {
             self.set_camera_background(background);
         }
@@ -244,7 +267,7 @@ impl Teams {
     }
 
     /// Keep `background` and put it on the camera wherever it runs: the
-    /// pre-join preview, the call's preview, the call. A blur or a picture
+    /// pre-join preview, the camera menu's, the call. A blur or a picture
     /// whose model's packs are missing offers them first (the matting
     /// setup dialog), and goes on once they are in.
     pub fn set_camera_background(&mut self, background: Background) {
@@ -262,7 +285,7 @@ impl Teams {
                 preview.set_background(background.clone());
             }
         }
-        if let Some(CallPopover::Video(Some((preview, _)))) = &self.m.read().call.ui.popover {
+        if let Some(CallPopover::Camera(Some(VideoPanel::Private(Some((preview, _)))))) = &self.m.read().call.ui.popover {
             preview.set_background(background.clone());
         }
         if let Some(link) = self.link() {
