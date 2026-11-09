@@ -9023,6 +9023,8 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "wayland-client",
+ "wayland-protocols",
  "zbus",
  "zip 2.4.2",
 ]
