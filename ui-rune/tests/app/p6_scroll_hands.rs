@@ -2,7 +2,8 @@
 //! `SmoothScroll` gives way to any move it didn't make (`scroll.rs`
 //! `tick`): another chat opened mid-coast lands at its newest message and
 //! stays there, jump to latest reaches the end, Page Down pages and stops
-//! the glide, and Alt+Down's row is revealed in a gliding sidebar.
+//! the glide, a jump to a message puts its row under the list's top, and
+//! Alt+Down's row is revealed in a gliding sidebar.
 
 use rune::{GesturePhase, Key, Mods, Runtime, WheelEvent};
 use teams_rune::scrollbar::Surface;
@@ -139,6 +140,24 @@ fn page_down_mid_glide_pages_and_stops_the_glide() {
 }
 
 #[test]
+fn a_jump_to_a_message_mid_glide_puts_its_row_under_the_top() {
+    let mut rt = two_chats(3, 160, 40);
+    let at = over(&mut rt, "transcript");
+    // Up a few notches, gliding.
+    for _ in 0..4 {
+        rt.wheel_event(WheelEvent::new(0.0, 40.0).at(at.0, at.1).precise(false));
+    }
+    frames(&mut rt, 3);
+    assert!(coasting(&mut rt, TRANSCRIPT), "gliding");
+    let target = format!("{}", 1_700_000_000_000u64 + 60);
+    rt.update(move |s, _| s.jump_to_message(Pane::Main, &target));
+    frames(&mut rt, 30);
+    let viewport = element(&rt, "transcript").rect;
+    let row = element(&rt, &format!("m-{}", 1_700_000_000_000u64 + 60)).rect;
+    assert!((row[1] - viewport[1] - teams_rune::JUMP_CONTEXT).abs() < 1.0, "48 pt under the top: {row:?} in {viewport:?}");
+}
+
+#[test]
 fn alt_down_reveals_the_next_chat_in_a_gliding_sidebar() {
     let mut rt = testing::runtime(testing::sidebar_of(300));
     rt.update(|s, tx| s.select(Pane::Main, &chat_id(0), tx));
@@ -156,4 +175,17 @@ fn alt_down_reveals_the_next_chat_in_a_gliding_sidebar() {
     let list = element(&rt, "sidebar").rect;
     let row = element(&rt, &format!("c-{}", chat_id(1))).rect;
     assert!(row[1] >= list[1] - 0.5 && row[1] + row[3] <= list[1] + list[3] + 0.5, "the row in view: {row:?} in {list:?}");
+}
+
+#[test]
+fn a_jump_to_a_message_far_up_a_long_chat_lands_it() {
+    // Its row isn't mounted (the list is virtual): it is revealed within
+    // the pane first, then placed.
+    let mut rt = two_chats(3, 160, 40);
+    let target = format!("{}", 1_700_000_000_000u64 + 20);
+    rt.update(move |s, _| s.jump_to_message(Pane::Main, &target));
+    frames(&mut rt, 10);
+    let viewport = element(&rt, "transcript").rect;
+    let row = element(&rt, &format!("m-{}", 1_700_000_000_000u64 + 20)).rect;
+    assert!((row[1] - viewport[1] - teams_rune::JUMP_CONTEXT).abs() < 1.0, "48 pt under the top: {row:?} in {viewport:?}");
 }
