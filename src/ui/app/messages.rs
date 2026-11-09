@@ -854,22 +854,24 @@ impl AppRoot {
                 && msg_at > after
                 && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
         });
-        let divider = |label: String, color: gpui::Hsla| {
+        let divider = |label: String, color: gpui::Hsla, rule: gpui::Hsla| {
             h_flex()
                 .w_full()
                 .max_w(px(MAX_W))
                 .items_center()
                 .gap(px(10.))
                 .pt(px(14.))
-                .child(div().flex_1().h(px(1.)).bg(color))
+                .child(div().flex_1().h(px(1.)).bg(rule))
                 .child(div().text_size(px(12.)).text_color(color).child(label))
-                .child(div().flex_1().h(px(1.)).bg(color))
+                .child(div().flex_1().h(px(1.)).bg(rule))
         };
         v_flex()
             .w_full()
             .items_center()
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary)))
-            .when(unread_line, |col| col.child(divider("New messages".into(), t.accent)))
+            // A day's rules in the faint border tone, its label carrying it;
+            // the new-messages line keeps its colour throughout.
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, t.border)))
+            .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
     }

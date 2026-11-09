@@ -168,7 +168,7 @@ impl Render for ComposerView {
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.65))
-                .child(icon(name, 16., color))
+                .child(icon(name, 17., color))
         };
         div()
             .w_full()

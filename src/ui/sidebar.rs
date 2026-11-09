@@ -420,7 +420,7 @@ impl SidebarView {
                 )
                 .w_full()
                 .h(px(30.))
-                .pl(px(30.))
+                .pl(px(22.))
                 .pr(px(8.))
                 .gap(px(6.))
                 .rounded(px(7.))
@@ -444,7 +444,10 @@ impl SidebarView {
                         .min_w_0()
                         .map(|d| look.name_clip(d))
                         .text_size(px(13.))
-                        .text_color(if chat.unread && !chat.muted { t.sidebar_text } else { t.text_secondary })
+                        // The channel you're in reads as bright as an unread
+                        // one, a step heavier than the rest.
+                        .text_color(if is_sel || (chat.unread && !chat.muted) { t.sidebar_text } else { t.text_secondary })
+                        .when(is_sel && !(chat.unread && !chat.muted), |d| d.font_weight(FontWeight::MEDIUM))
                         .when(chat.unread && !chat.muted, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(look.chat_title_el(chat)),
                 )
