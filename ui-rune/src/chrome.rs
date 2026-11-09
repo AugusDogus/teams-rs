@@ -139,8 +139,14 @@ pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>,
 /// highlight row gives way to a focused field), and focusable, with the
 /// Kit's focus ring inside its edge when the keyboard reaches it.
 pub fn bar_menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
-    let row = t.kit.interactive(menu_row_shape(key)).focusable(true).focus_ring(1.0, -1.0, t.kit.c.border_focus);
-    labelled(t, row, glyph, label.into())
+    labelled(t, bar_menu_row(t, key), glyph, label.into())
+}
+
+/// [`bar_menu_item`]'s row with nothing in it yet, also for a menu whose
+/// own text field has the keyboard (presence's while its status message
+/// is typed). Handlers go on it.
+pub fn bar_menu_row(t: &Look, key: impl Into<String>) -> El {
+    t.kit.interactive(menu_row_shape(key)).focusable(true).focus_ring(1.0, -1.0, t.kit.c.border_focus)
 }
 
 /// `row` labelled `label`, its words in the kit's compact type after

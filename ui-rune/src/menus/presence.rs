@@ -221,7 +221,8 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
                 .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_muted).truncate()),
         );
     let mut panel = chrome::menu(&t).w(260.0).child(header).child(chrome::menu_separator(&t));
-    let status = chrome::menu_row(&t, "presence-status")
+    let rows = Rows::of(m);
+    let status = rows.row(&t, "presence-status")
         .label(crate::people::label(availability))
         .child(label(&t, crate::people::label(availability)).grow(1.0))
         .child(dot(crate::people::color(availability, &t)))
@@ -256,20 +257,20 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             panel = panel.child(plain(chrome::menu_item(&t, "presence-note-clear", None, "Clear status message")).on_press(|s: &mut Teams| s.clear_status_message()));
         }
     }
-    let place = chrome::menu_row(&t, "presence-location")
+    let place = rows.row(&t, "presence-location")
         .label("Work location")
         .child(label(&t, "Work location").grow(1.0))
         .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(k.ty.ui_compact).color(k.c.text_muted))
         .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(chrome::menu_separator(&t));
     // A row to be careful with in the danger ink, as a kit danger item.
-    let sign_out = chrome::menu_row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
+    let sign_out = rows.row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
     panel = panel.child(plain(sign_out).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
 
     let sub = m.sub.map(|which| {
         let (row, panel) = match which {
-            PresenceSub::Status => ("presence-status", status_submenu(&t, availability)),
-            PresenceSub::Location => ("presence-location", location_submenu(&t, location.as_deref())),
+            PresenceSub::Status => ("presence-status", status_submenu(&t, rows, availability)),
+            PresenceSub::Location => ("presence-location", location_submenu(&t, rows, location.as_deref())),
         };
         super::submenu("presence-submenu", row, panel, m.reach, Teams::close_presence_submenu, Teams::dismiss_top_layer)
     });
@@ -290,6 +291,52 @@ fn dot(color: rune::Color) -> El {
 /// The kit's mark for a row a submenu hangs off.
 fn caret(t: &Look) -> El {
     icon(t.kit.glyph.caret_right, 16.0).color(t.kit.c.text_faint)
+}
+
+/// How the menu's rows light. A kit `MenuItem`'s one highlight follows
+/// the pointer only while no text field has the keyboard (rune gives a
+/// highlight row no focus from the pointer then), so while the status
+/// message is typed in its field the rows, and a submenu's, take the hover
+/// wash under the pointer as the call bar's do (`chrome::bar_menu_row`),
+/// the field keeping the keyboard, as the GPUI app's rows light whatever
+/// has it.
+#[derive(Clone, Copy)]
+enum Rows {
+    /// The kit's highlight, for the pointer and the keyboard alike.
+    Highlight,
+    /// The hover wash, while the status message is typed.
+    Typing,
+}
+
+impl Rows {
+    fn of(m: &PresenceMenu) -> Rows {
+        if m.editing { Rows::Typing } else { Rows::Highlight }
+    }
+
+    /// A row keyed `key` with nothing in it yet.
+    fn row(self, t: &Look, key: impl Into<String>) -> El {
+        match self {
+            Rows::Highlight => chrome::menu_row(t, key),
+            Rows::Typing => chrome::bar_menu_row(t, key),
+        }
+    }
+
+    /// A row with its words.
+    fn item(self, t: &Look, key: impl Into<String>, words: &str) -> El {
+        match self {
+            Rows::Highlight => chrome::menu_item(t, key, None, words),
+            Rows::Typing => chrome::bar_menu_item(t, key, None, words),
+        }
+    }
+
+    /// `row` held lit while its submenu is out: the wash as its fill, and
+    /// none over it to double it.
+    fn held(self, t: &Look, row: El) -> El {
+        match self {
+            Rows::Highlight => chrome::menu_row_held(t, row),
+            Rows::Typing => row.fill(t.kit.c.hover).hover(rune::Color::TRANSPARENT),
+        }
+    }
 }
 
 /// A plain row: hovering it puts the submenu away.
@@ -332,35 +379,35 @@ fn sub_row(t: &Look, m: &PresenceMenu, which: PresenceSub, row: El) -> El {
         })
         .on_key(move |s: &mut Teams, ev, tx| super::submenu_row_key(ev, tx, || s.show_presence_submenu(which, Reach::Keys, false)))
         .on_press(move |s: &mut Teams| s.show_presence_submenu(which, Reach::Pointer, true));
-    if m.sub == Some(which) { chrome::menu_row_held(t, row) } else { row }
+    if m.sub == Some(which) { Rows::of(m).held(t, row) } else { row }
 }
 
 /// The statuses, the current one ticked; Duration and Reset status.
-fn status_submenu(t: &Look, availability: Option<&str>) -> El {
+fn status_submenu(t: &Look, rows: Rows, availability: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(220.0);
     for (key, words) in AVAILABILITIES {
-        let row = chrome::menu_choice(t, chrome::menu_item(t, format!("presence-choice-{key}"), None, words).child(dot(crate::people::color(Some(key), t))), availability == Some(key));
+        let row = chrome::menu_choice(t, rows.item(t, format!("presence-choice-{key}"), words).child(dot(crate::people::color(Some(key), t))), availability == Some(key));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_availability(key, PresenceDuration::UntilReset)));
     }
     // "Duration" opens the dialog on the current status.
     let drafted = AVAILABILITIES.iter().map(|(key, _)| *key).find(|key| availability == Some(*key)).unwrap_or("Busy");
     sub.child(chrome::menu_separator(t))
-        .child(chrome::menu_item(t, "presence-duration", None, "Duration").on_press(move |s: &mut Teams| {
+        .child(rows.item(t, "presence-duration", "Duration").on_press(move |s: &mut Teams| {
             s.close_layer(Layer::PresenceMenu);
             s.ui.layers.duration_dialog = Some(DurationDraft { availability: drafted, reset_after: PresenceDuration::Minutes(30) });
         }))
-        .child(chrome::menu_item(t, "presence-reset", None, "Reset status").on_press(|s: &mut Teams| s.reset_my_availability()))
+        .child(rows.item(t, "presence-reset", "Reset status").on_press(|s: &mut Teams| s.reset_my_availability()))
 }
 
 /// The office or remote, the current one ticked; and clearing it.
-fn location_submenu(t: &Look, location: Option<&str>) -> El {
+fn location_submenu(t: &Look, rows: Rows, location: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(180.0);
     for (code, words) in [(1u8, "Office"), (2u8, "Remote")] {
-        let row = chrome::menu_choice(t, chrome::menu_item(t, format!("presence-location-{code}"), None, words), location == Some(words));
+        let row = chrome::menu_choice(t, rows.item(t, format!("presence-location-{code}"), words), location == Some(words));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_work_location(code)));
     }
     if location.is_some() {
-        sub = sub.child(chrome::menu_separator(t)).child(chrome::menu_item(t, "presence-location-clear", None, "Clear work location").on_press(|s: &mut Teams| s.set_my_work_location(0)));
+        sub = sub.child(chrome::menu_separator(t)).child(rows.item(t, "presence-location-clear", "Clear work location").on_press(|s: &mut Teams| s.set_my_work_location(0)));
     }
     sub
 }

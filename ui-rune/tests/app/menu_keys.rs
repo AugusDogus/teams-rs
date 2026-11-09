@@ -452,6 +452,37 @@ fn my_presences_status_is_set_from_the_keyboard() {
     assert_eq!(notice(&rt), Held::Offline.notice("Setting your status"));
 }
 
+/// While the status message is typed its field has the keyboard, and
+/// rune gives a highlight row no focus from the pointer then; the menu's
+/// rows, and a submenu's, light under the pointer all the same, as the
+/// GPUI app's do, the field keeping the keyboard.
+#[test]
+fn my_presences_rows_light_under_the_pointer_while_its_status_message_is_typed() {
+    let mut rt = shown(chat());
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    tap(&mut rt, "presence-note");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.presence_menu.as_ref().map(|m| m.editing), Some(true));
+    assert!(rt.state.ui.menus.status_note.focused, "the field has the keyboard");
+    let over = |rt: &mut Runtime<Teams>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(x, y);
+        settle(rt);
+    };
+    over(&mut rt, "presence-sign-out");
+    assert!(element(&rt, "presence-sign-out").hover > 0.0, "Sign out lit under the pointer");
+    assert!(rt.state.ui.menus.status_note.focused, "the field keeps the keyboard");
+    // The status row brings its submenu out and is held lit while it is.
+    over(&mut rt, "presence-status");
+    assert_eq!(rt.state.ui.layers.presence_menu.as_ref().and_then(|m| m.sub), Some(teams_rune::PresenceSub::Status));
+    assert_eq!(element(&rt, "presence-status").fill, Look::current().kit.c.hover, "held lit");
+    assert!(rt.state.ui.menus.status_note.focused, "the field keeps the keyboard");
+    over(&mut rt, "presence-choice-Busy");
+    assert!(element(&rt, "presence-choice-Busy").hover > 0.0, "a status lit under the pointer");
+    assert!(rt.state.ui.menus.status_note.focused, "the field keeps the keyboard");
+}
+
 #[test]
 fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
     let mut rt = shown(chat());
