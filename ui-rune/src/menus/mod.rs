@@ -6,8 +6,9 @@
 //! layer). A plain list is rune_kit's Menu ([`kit_menu`]: the link's and
 //! the field's here, and the picture's, a reminder's Snooze, the
 //! calendar's and New event's lists), as Anomaly's hex app has its plain
-//! lists (the user's decision of 2026-11-08); the rest stay ours on
-//! rune-kit's tokens, drawn as the kit draws its own (`crate::chrome`'s
+//! lists (the user's decision of 2026-11-08); a menu with a row of its
+//! own or a submenu that comes out under the pointer stays ours on
+//! rune-kit's tokens, drawn and keyed as the kit's (`crate::chrome`'s
 //! menu rows, placed by [`popover`]), each a stand-in in `docs/app.md`'s
 //! Rune gaps. Dialogs are `chrome::Dialog`. Their writes go through the
 //! gate in `crate::notice`.
@@ -19,7 +20,7 @@ pub mod message;
 pub mod presence;
 pub mod sidebar;
 
-use rune::{Align, Drag, El, Phase, Side, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
+use rune::{Align, Drag, El, Key, KeyEvent, Mods, Phase, Side, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
 use rune_kit::{Menu, Placement};
 
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
@@ -110,9 +111,10 @@ fn backdrop(key: &str, close: fn(&mut Teams)) -> El {
 }
 
 /// A menu of ours over the window (for one the kit's Menu can't be: a
-/// custom row, G5, or a submenu that comes out under the pointer, G3),
-/// placed as rune_kit::Menu places one (`rune_kit::popover::anchored`):
-/// `panel` (keyed `key`, a [`crate::chrome::menu`]) placed by
+/// custom row, G5, or a submenu that comes out under the pointer or on
+/// Right, G3), placed as rune_kit::Menu places one
+/// (`rune_kit::popover::anchored`): `panel` (keyed `key`, a
+/// [`crate::chrome::menu`] taking the keyboard as the kit's) placed by
 /// `place`, `extra` (its open submenu, anchored to a row inside it) after
 /// it, over [`backdrop`]. Like the kit's, it is there on the next frame
 /// with no entrance and fades out over 0.25 s, after a row's choice too
@@ -195,10 +197,47 @@ fn hang(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
     }
 }
 
+/// How a submenu of ours came out: under the pointer, going as the
+/// pointer reaches another row, or from the keyboard (Right, Enter or
+/// Space on its row), holding the keyboard until Left or Escape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    #[default]
+    Pointer,
+    Keys,
+}
+
 /// A submenu `panel` (keyed `key`) out of the right edge of the row keyed
-/// `row`, its top on the row's, as the kit hangs one.
-pub fn submenu(key: &str, row: &str, panel: El) -> El {
+/// `row`, its top on the row's, as the kit hangs one. Out from the
+/// keyboard (`reach`), it has the keyboard: a modal over its menu, so
+/// rune moves the focus into it (to its checked row, else its first) and
+/// back to `row` as it goes; Left puts it away (`back`), and Escape or a
+/// press off it closes the whole menu (`close`), as gpui-component's
+/// submenus close with their menu.
+pub fn submenu(key: &str, row: &str, panel: El, reach: Reach, back: fn(&mut Teams), close: fn(&mut Teams)) -> El {
+    let panel = match reach {
+        Reach::Pointer => panel,
+        Reach::Keys => panel.modal(true, close).on_key(move |s: &mut Teams, ev: &KeyEvent, tx: &mut Tx| {
+            let left = ev.key == Key::Left && ev.mods == Mods::default();
+            if left && !tx.key_repeat() {
+                back(s);
+            }
+            left
+        }),
+    };
     rune_kit::popover::anchored(&crate::look::Look::current().kit, panel.key(key), row, Placement::RightStart, 0.0)
+}
+
+/// What a row a submenu hangs off does with a key: Right, as
+/// gpui-component's menus have it, and Enter and Space, which press any
+/// other row, bring its submenu out with the keyboard in it (`open`);
+/// other keys go on.
+pub fn submenu_row_key(ev: &KeyEvent, tx: &Tx, open: impl FnOnce()) -> bool {
+    let opens = ev.mods == Mods::default() && (matches!(&ev.key, Key::Right | Key::Enter) || ev.key == Key::Text(" ".into()));
+    if opens && !tx.key_repeat() {
+        open();
+    }
+    opens
 }
 
 /// The kit menu's motion: whole on its first frame, gone over 0.25 s.

@@ -50,10 +50,10 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
 /// One of New event's pickers that stays ours (its times, its switches,
 /// its month of days; the calendar's other menus are rune_kit's Menu,
 /// `menus::kit_menu`): `panel`, keyed `key`, hanging under the control
-/// keyed `below`, placed and moving as every menu of ours
-/// (`menus::popover`: Escape and a press of either button off it close it
-/// with `close`; there the next frame, no entrance, a quarter second's
-/// fade on the way out).
+/// keyed `below`, placed, moving and taking the keyboard as every menu of
+/// ours (`menus::popover`: Escape and a press of either button off it
+/// close it with `close`; there the next frame, no entrance, a quarter
+/// second's fade on the way out).
 pub(crate) fn menu_layer(key: &str, below: &str, panel: El, close: fn(&mut Teams)) -> El {
     let place = crate::menus::Place::By { key: below.to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
     // A press on the panel itself (its padding) is its own.

@@ -33,14 +33,16 @@ fn item(label: String, on: bool, act: impl Fn(&mut NewEventDraft<String>) + 'sta
 
 /// A row of ours that flips one of the draft's switches, the picker
 /// staying open (hokum's whole-row toggle: the row and its kit switch
-/// alike).
+/// alike). The row is what the keyboard reaches (Space or Enter flips
+/// it); the switch in it takes the pointer only, so Up and Down don't
+/// stop on it as well.
 fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft<String>)) -> El {
     let k = &t.kit;
     chrome::menu_row(t, key)
         .label(label.to_owned())
         .h(32.0)
         .child(text(label.to_owned()).font(k.ty.ui_compact).color(k.c.text_base).grow(1.0).shrink())
-        .child(switch(t, &format!("{key}-switch"), label, on, act))
+        .child(switch(t, &format!("{key}-switch"), label, on, act).focusable(false))
         .on_press(move |s: &mut Teams| s.edit_draft(act))
 }
 
@@ -49,7 +51,8 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
 /// series repeats, the calendar) are rune_kit's Menu (`menus::kit_menu`,
 /// keyed `event-picker`); the time lists (a 280 point list scrolling,
 /// which a kit Menu has no height for), the switches (rows of their own,
-/// G5) and the month of days stay ours (`calendar::menu_layer`).
+/// G5) and the month of days stay ours (`calendar::menu_layer`), taking
+/// the keyboard as the kit's.
 pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, anchor: &str) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -71,13 +74,10 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             let mut list = col().w_full();
             for (time, label) in ne::time_steps(which, draft.start.time()) {
                 let on = time == current;
-                list = list.child(
-                    chrome::menu_row(&t, format!("ev-time-{}", time.format("%H%M")))
-                        .label(label.clone())
-                        .child(text(label).font(k.ty.ui_compact.features("'tnum' 1")).color(k.c.text_base).grow(1.0).shrink())
-                        .child(chrome::menu_check(&t, on))
-                        .on_press(move |s: &mut Teams| s.set_event_time(which, time)),
-                );
+                let row = chrome::menu_row(&t, format!("ev-time-{}", time.format("%H%M")))
+                    .label(label.clone())
+                    .child(text(label).font(k.ty.ui_compact.features("'tnum' 1")).color(k.c.text_base).grow(1.0).shrink());
+                list = list.child(chrome::menu_choice(&t, row, on).on_press(move |s: &mut Teams| s.set_event_time(which, time)));
             }
             chrome::menu(&t).w(220.0).child(col().key("ev-time-scroll").w_full().h(280.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
         }
@@ -168,7 +168,10 @@ fn dates(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, t: &Look)
     for l in WEEKDAY_LETTERS {
         letters = letters.child(col().w(34.0).h(22.0).center().child(text(l).font(k.ty.small).color(k.c.text_faint)));
     }
-    let mut grid = col().gap(2.0).child(letters);
+    // The days a `grid` focus group: the arrows walk them a day at a
+    // time, stopping at the month's ends, Home and End go to its first and
+    // last, Enter or Space picks one.
+    let mut grid = col().key("ev-days").role("grid").focus_group().gap(2.0).child(letters);
     let days: Vec<_> = cal::month_cells(month).collect();
     let day_font = k.ty.ui.features("'tnum' 1");
     for week in days.chunks(7) {
@@ -184,12 +187,18 @@ fn dates(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, t: &Look)
             };
             let mut cell = col()
                 .key(format!("ev-day-{day}"))
+                .role("gridcell")
+                .label(day.format("%A, %B %-d").to_string())
                 .size(34.0, 30.0)
                 .radius(k.radius.md)
                 .center()
+                .focusable(true)
+                .focus_highlight(k.c.hover)
                 .child(text(day.day().to_string()).font(day_font).color(color))
                 .on_press(move |s: &mut Teams| s.set_event_day(which, day));
-            cell = if is_selected { cell.fill(t.accent) } else { k.interactive(cell) };
+            // The chosen day is where the keyboard starts, before the
+            // month's arrows.
+            cell = if is_selected { cell.fill(t.accent).focus_selected(true).tab_index(1) } else { cell };
             if day == today && !is_selected {
                 cell = cell.border(1.0, t.accent);
             }

@@ -11,10 +11,11 @@
 //!   `rune_kit::popover::raised`); [`raised_in`] places one with the
 //!   kit's overlay entrance, which rune-kit keeps crate-private.
 //! - [`menu`], [`menu_item`], [`menu_row`], [`menu_check`],
-//!   [`menu_separator`] and [`menu_heading`]: a menu as rune_kit::Menu
-//!   draws its rows, for the menus the kit's can't be (`docs/app.md`'s
-//!   Rune gaps); [`kit_menu_surface`] for a kit Menu's surface over the
-//!   window.
+//!   [`menu_choice`], [`menu_separator`] and [`menu_heading`]: a menu as
+//!   rune_kit::Menu draws its rows and takes the keyboard, for the menus
+//!   the kit's can't be (`docs/app.md`'s Rune gaps); [`bar_menu_item`]
+//!   for the call bar's, which aren't modal; [`kit_menu_surface`] for a
+//!   kit Menu's surface over the window.
 //! - [`Dialog`]: a dialog as rune_kit::Dialog draws one, closed by the
 //!   close it is given (each overlay clears its own state).
 //! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
@@ -95,27 +96,58 @@ pub fn raised_in(k: &Kit, content: El, anchor: &str, side: Side, align: Align, g
     placed.transition(Transition::scale_anchor(0.96, anchor_origin(side, align))).token_motion(k.motion.overlay)
 }
 
-/// A menu's panel (rune_kit::Menu's surface, a stand-in for it: G1 to G5)
-/// on [`floating`]: 2 points around its rows, 6 round. A press on it is
-/// its own, not what is under it.
+/// A menu's panel (rune_kit::Menu's surface, a stand-in for it where the
+/// kit's can't serve: G3, G5) on [`floating`]: 2 points around its rows,
+/// 6 round, and as the kit's a `menu` focus group, so Up and Down (Home
+/// and End) walk its focusable rows, wrapping, Enter and Space press the
+/// one in reach and typing a row's first letters reaches it. A press on
+/// it is its own, not what is under it.
 pub fn menu(t: &Look) -> El {
-    floating(t, col().role("menu").padding(2.0).radius(6.0).items_stretch()).on_press(|_: &mut Teams| {})
+    floating(t, col().role("menu").focus_group().padding(2.0).radius(6.0).items_stretch()).on_press(|_: &mut Teams| {})
+}
+
+/// A menu row's shape, unlit.
+fn menu_row_shape(key: impl Into<String>) -> El {
+    row().key(key).role("menuitem").h(28.0).pl(12.0).pr(6.0).gap(8.0).radius(4.0).center_y()
 }
 
 /// A menu row keyed `key` with nothing in it yet, for one of other things
-/// (a face and a name, a dot and two lines): 28 points, lit under the
-/// pointer and while pressed as the kit's rows are. Handlers go on it.
+/// (a face and a name, a dot and two lines): 28 points, focusable and lit
+/// as a kit `MenuItem` is, by one highlight in the Kit's hover wash for
+/// the pointer and the keyboard alike (`El::focus_highlight`: the pointer
+/// over it gives it the focus, unless a text field has it). Handlers go
+/// on it.
 pub fn menu_row(t: &Look, key: impl Into<String>) -> El {
-    t.kit.interactive(row().key(key).role("menuitem").h(28.0).pl(12.0).pr(6.0).gap(8.0).radius(4.0).center_y())
+    menu_row_shape(key).focusable(true).focus_highlight(t.kit.c.hover)
+}
+
+/// `row` held lit, as a kit `MenuItem` whose submenu is out is: the
+/// hover wash as its fill, and no highlight over it to double it.
+pub fn menu_row_held(t: &Look, row: El) -> El {
+    row.fill(t.kit.c.hover).focus_highlight(Color::TRANSPARENT)
 }
 
 /// A menu row with its label (and an icon before it), as a kit
 /// `MenuItem`: the label in the kit's compact type.
 pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
+    labelled(t, menu_row(t, key), glyph, label.into())
+}
+
+/// A row of a menu that isn't modal (the call bar's, `call::popovers`),
+/// which must leave the keyboard where it is: lit under the pointer and
+/// while pressed as the kit's rows are, whatever has the keyboard (a
+/// highlight row gives way to a focused field), and focusable, with the
+/// Kit's focus ring inside its edge when the keyboard reaches it.
+pub fn bar_menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
+    let row = t.kit.interactive(menu_row_shape(key)).focusable(true).focus_ring(1.0, -1.0, t.kit.c.border_focus);
+    labelled(t, row, glyph, label.into())
+}
+
+/// `row` labelled `label`, its words in the kit's compact type after
+/// `glyph`, if it has one.
+fn labelled(t: &Look, row: El, glyph: Option<&'static Icon>, label: String) -> El {
     let k = &t.kit;
-    let label = label.into();
-    menu_row(t, key)
-        .label(label.clone())
+    row.label(label.clone())
         .children(glyph.map(|g| icon(g, 14.0).color(k.c.icon_base)))
         .child(text(label).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
 }
@@ -124,6 +156,13 @@ pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>,
 /// kept while not.
 pub fn menu_check(t: &Look, on: bool) -> El {
     el().size(16.0, 16.0).center().child(icon(t.kit.glyph.check_small, 14.0).color(t.kit.c.icon_base).opacity(if on { 1.0 } else { 0.0 }))
+}
+
+/// `row` as a choice among its menu's, ticked while `on` (the kit's check
+/// at its end), the menu opening on it from the keyboard while it is, as
+/// a kit `MenuItem` that is checked (NSPopUpButton).
+pub fn menu_choice(t: &Look, row: El, on: bool) -> El {
+    row.child(menu_check(t, on)).focus_selected(on)
 }
 
 /// A kit `Menu`'s surface over the window (`menus::kit_menu`): a press on

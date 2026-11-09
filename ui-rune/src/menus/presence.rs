@@ -14,7 +14,7 @@ use teams_core::api::Change;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menus::Place;
+use crate::menus::{Place, Reach};
 use crate::notice::Held;
 use crate::state::Teams;
 
@@ -55,6 +55,8 @@ pub enum PresenceSub {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PresenceMenu {
     pub sub: Option<PresenceSub>,
+    /// How the submenu out came out: from the keyboard, it has it.
+    pub reach: Reach,
     /// The status message is being typed (`MenusUi.status_note`).
     pub editing: bool,
 }
@@ -247,6 +249,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
             if let Some(m) = s.presence_menu_mut() {
                 m.editing = true;
                 m.sub = None;
+                m.reach = Reach::Pointer;
             }
         }));
         if !note.is_empty() {
@@ -259,14 +262,16 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
         .child(text(location.clone().unwrap_or_else(|| "Not set".to_owned())).font(k.ty.ui_compact).color(k.c.text_muted))
         .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(chrome::menu_separator(&t));
-    // A row to be careful with keeps the danger ink: our menus can, the
-    // kit's can't (gap G2).
+    // A row to be careful with in the danger ink, as a kit danger item.
     let sign_out = chrome::menu_row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
     panel = panel.child(plain(sign_out).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
 
-    let sub = m.sub.map(|which| match which {
-        PresenceSub::Status => super::submenu("presence-submenu", "presence-status", status_submenu(&t, availability)),
-        PresenceSub::Location => super::submenu("presence-submenu", "presence-location", location_submenu(&t, location.as_deref())),
+    let sub = m.sub.map(|which| {
+        let (row, panel) = match which {
+            PresenceSub::Status => ("presence-status", status_submenu(&t, availability)),
+            PresenceSub::Location => ("presence-location", location_submenu(&t, location.as_deref())),
+        };
+        super::submenu("presence-submenu", row, panel, m.reach, Teams::close_presence_submenu, Teams::dismiss_top_layer)
     });
     let at = Place::By { key: "me-avatar".to_owned(), placement: rune_kit::Placement::TopStart, gap: 6.0 };
     super::popover("presence-menu", at, panel, sub, Teams::dismiss_top_layer)
@@ -290,34 +295,51 @@ fn caret(t: &Look) -> El {
 /// A plain row: hovering it puts the submenu away.
 fn plain(row: El) -> El {
     row.on_hover_change(|s: &mut Teams, hovered, _| {
-        if hovered && let Some(m) = s.presence_menu_mut() {
-            m.sub = None;
+        if hovered {
+            s.close_presence_submenu();
         }
     })
 }
 
+impl Teams {
+    /// The submenu out put away (Left in it, the pointer on a plain row).
+    fn close_presence_submenu(&mut self) {
+        if let Some(m) = self.presence_menu_mut() {
+            m.sub = None;
+            m.reach = Reach::Pointer;
+        }
+    }
+
+    /// `which` out: under the pointer (`toggle`: a press puts it away
+    /// again), or from the keyboard, with the keyboard in it.
+    fn show_presence_submenu(&mut self, which: PresenceSub, reach: Reach, toggle: bool) {
+        if let Some(m) = self.presence_menu_mut() {
+            m.sub = if toggle && m.sub == Some(which) { None } else { Some(which) };
+            m.reach = reach;
+        }
+    }
+}
+
 /// A row a submenu hangs off: lit while it is out, opened by a hover or a
-/// press.
+/// press, or with the keyboard in it by Right, Enter or Space.
 fn sub_row(t: &Look, m: &PresenceMenu, which: PresenceSub, row: El) -> El {
     let row = row
+        .expanded(m.sub == Some(which))
         .on_hover_change(move |s: &mut Teams, hovered, _| {
-            if hovered && let Some(m) = s.presence_menu_mut() {
-                m.sub = Some(which);
+            if hovered {
+                s.show_presence_submenu(which, Reach::Pointer, false);
             }
         })
-        .on_press(move |s: &mut Teams| {
-            if let Some(m) = s.presence_menu_mut() {
-                m.sub = if m.sub == Some(which) { None } else { Some(which) };
-            }
-        });
-    if m.sub == Some(which) { row.fill(t.kit.c.hover) } else { row }
+        .on_key(move |s: &mut Teams, ev, tx| super::submenu_row_key(ev, tx, || s.show_presence_submenu(which, Reach::Keys, false)))
+        .on_press(move |s: &mut Teams| s.show_presence_submenu(which, Reach::Pointer, true));
+    if m.sub == Some(which) { chrome::menu_row_held(t, row) } else { row }
 }
 
 /// The statuses, the current one ticked; Duration and Reset status.
 fn status_submenu(t: &Look, availability: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(220.0);
     for (key, words) in AVAILABILITIES {
-        let row = chrome::menu_item(t, format!("presence-choice-{key}"), None, words).child(dot(crate::people::color(Some(key), t))).child(chrome::menu_check(t, availability == Some(key)));
+        let row = chrome::menu_choice(t, chrome::menu_item(t, format!("presence-choice-{key}"), None, words).child(dot(crate::people::color(Some(key), t))), availability == Some(key));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_availability(key, PresenceDuration::UntilReset)));
     }
     // "Duration" opens the dialog on the current status.
@@ -334,7 +356,7 @@ fn status_submenu(t: &Look, availability: Option<&str>) -> El {
 fn location_submenu(t: &Look, location: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(180.0);
     for (code, words) in [(1u8, "Office"), (2u8, "Remote")] {
-        let row = chrome::menu_item(t, format!("presence-location-{code}"), None, words).child(chrome::menu_check(t, location == Some(words)));
+        let row = chrome::menu_choice(t, chrome::menu_item(t, format!("presence-location-{code}"), None, words), location == Some(words));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_work_location(code)));
     }
     if location.is_some() {

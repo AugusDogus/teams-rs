@@ -1,20 +1,24 @@
-//! The menus that are rune_kit's Menu (a text field's, a link's, a
-//! picture's, a reminder's Snooze, an event's, the Calendars menu, New
-//! event's lists) from the keyboard, over the invented fixtures, offline.
-//! Each is a `menu` focus group of focusable items, as gpui-component's
-//! menus are in the GPUI app: the keyboard goes into one as it opens (its
-//! checked item, else its first), Up and Down walk it, wrapping, Enter or
-//! Space chooses, Escape closes it with the keyboard back where it was.
-//! Items are reached by their role and label (a kit item's key is its
-//! place, G1).
+//! Every menu from the keyboard, over the invented fixtures, offline. The
+//! plain lists are rune_kit's Menu (a text field's, a link's, a picture's,
+//! a reminder's Snooze, an event's, the Calendars menu, New event's
+//! lists); the rest are ours (a message's, a sidebar row's, my presence's,
+//! a group's members, New event's times, switches and days, the call
+//! bar's). Each is a `menu` focus group of focusable rows, as
+//! gpui-component's menus are in the GPUI app: the keyboard goes into one
+//! as it opens (its checked row, else its first), Up and Down walk it,
+//! wrapping, Enter or Space chooses, Escape closes it with the keyboard
+//! back where it was, and Right and Left bring a submenu out and put it
+//! away. Items are reached by their role and label (a kit item's key is
+//! its place, G1).
 
 use rune::{ElementInfo, Key, Mods, Runtime};
 use teams_model::calendar::CalView;
 use teams_model::new_event::EventPicker;
+use teams_rune::composer::Context;
 use teams_rune::testing::{self, DESIGN_REVIEW, calendar as fx, element, find_label, fixture_me, fixtures, settle, showcase, tap};
 use teams_rune::look::Look;
 use teams_rune::menus::field::Field;
-use teams_rune::{Layer, Pane, Teams};
+use teams_rune::{Held, Layer, Pane, Teams};
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -69,6 +73,21 @@ fn press_off(rt: &mut Runtime<Teams>) {
     rt.pointer_down(4.0, 750.0);
     rt.pointer_up(4.0, 750.0);
     settle(rt);
+}
+
+/// Down until the row labelled `label` is lit, at most `n` times.
+fn down_to(rt: &mut Runtime<Teams>, label: &str, n: usize) {
+    for _ in 0..n {
+        if lit(rt).as_deref() == Some(label) {
+            return;
+        }
+        key(rt, Key::Down);
+    }
+    assert_eq!(lit(rt).as_deref(), Some(label), "Down never reached {label}");
+}
+
+fn notice(rt: &Runtime<Teams>) -> String {
+    element(rt, "notice-text").text.unwrap_or_default()
 }
 
 #[test]
@@ -266,6 +285,48 @@ fn new_events_lists_open_on_the_choice_in_force() {
     assert!(rt.state.new_event_draft().is_some_and(|d| d.picker.is_none()), "the picker closed");
 }
 
+#[test]
+fn new_events_times_switches_and_days_take_the_keyboard() {
+    let mut rt = shown(fx::shown(CalView::WorkWeek));
+    rt.update(|s, _| s.open_new_event());
+    settle(&mut rt);
+    // The start's times: on the start, then the half hour after it.
+    let start = rt.state.new_event_draft().map(|d| d.start).expect("the form");
+    rt.update(|s, _| s.open_event_picker(EventPicker::StartTime, "ev-when"));
+    settle(&mut rt);
+    let on = focused(&rt).and_then(|e| e.key).expect("a time has the keyboard");
+    assert_eq!(on, format!("ev-time-{}", start.format("%H%M")), "the start's own");
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    let moved = rt.state.new_event_draft().map(|d| d.start).expect("the form");
+    assert_eq!(moved - start, chrono::Duration::minutes(30));
+
+    // The attendance switches: a row flips with Space, the picker open
+    // still, and the switch in it is no stop of its own.
+    rt.update(|s, _| s.open_event_picker(EventPicker::Attendance, "ev-attendance"));
+    settle(&mut rt);
+    assert_eq!(focused_label(&rt).as_deref(), Some("Optional attendees"));
+    let optional = rt.state.new_event_draft().is_some_and(|d| d.show_optional);
+    assert_eq!(lit(&rt).as_deref(), Some("Optional attendees"), "lit at once, the keyboard having moved");
+    space(&mut rt);
+    assert_eq!(rt.state.new_event_draft().map(|d| d.show_optional), Some(!optional));
+    assert!(rt.state.new_event_draft().is_some_and(|d| d.picker.is_some()), "open still");
+    key(&mut rt, Key::Down);
+    assert_eq!(lit(&rt).as_deref(), Some("Request responses"), "the next row, not the switch");
+    key(&mut rt, Key::Escape);
+
+    // The days: on the start's, Right to the next, Enter picks it.
+    rt.update(|s, _| s.open_event_picker(EventPicker::StartDate, "ev-preview-day"));
+    settle(&mut rt);
+    let day = start.date();
+    assert_eq!(focused(&rt).and_then(|e| e.key), Some(format!("ev-day-{day}")));
+    key(&mut rt, Key::Right);
+    key(&mut rt, Key::Enter);
+    let picked = rt.state.new_event_draft().map(|d| d.start.date()).expect("the form");
+    assert_eq!(picked, day + chrono::Duration::days(1));
+}
+
 /// rune-kit's Menu closes on a primary press off it only (its scrim, G4);
 /// ours, the GPUI app's way, on a press of either button, on its way down.
 #[test]
@@ -310,4 +371,152 @@ fn every_kit_menu_closes_on_a_press_of_either_button_off_it_and_on_escape() {
         rt.update(|s, _| s.close_layer(Layer::NewEventForm));
         settle(&mut rt);
     }
+}
+
+#[test]
+fn a_messages_menu_walks_its_faces_then_its_rows_and_gives_the_keyboard_back() {
+    let mut rt = shown(showcase());
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    settle(&mut rt);
+    const MINE_LINK: &str = "1761577800000";
+    let k = format!("m-{MINE_LINK}");
+    rt.update(move |_, tx| tx.scroll_into_view(k.clone()));
+    settle(&mut rt);
+    let row = element(&rt, &format!("m-{MINE_LINK}")).path;
+    let body = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("b0.0")).expect("its text").rect;
+    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    assert!(rt.state.ui.layers.msg_menu.is_some());
+    // The keyboard on its first face; Down walks the faces, More
+    // reactions, then the rows.
+    let first = focused(&rt).and_then(|e| e.key).expect("the keyboard in the menu");
+    assert!(first.starts_with("msg-menu-react-"), "{first}");
+    down_to(&mut rt, "Reply", 12);
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+    assert!(matches!(&rt.state.composer(Pane::Main).context, Context::Reply(r) if r.id == MINE_LINK), "replying");
+
+    secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    assert!(!rt.state.composer(Pane::Main).edit.focused);
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the composer has the keyboard back");
+}
+
+#[test]
+fn a_sidebar_rows_submenu_comes_out_on_right_and_goes_on_left() {
+    let mut rt = shown(chat());
+    let (x, y) = rt.find(&format!("c-{DESIGN_REVIEW}")).expect("the row");
+    secondary(&mut rt, x, y);
+    assert_eq!(focused_label(&rt).as_deref(), Some("Move to section"));
+    key(&mut rt, Key::Down);
+    assert_eq!(lit(&rt).as_deref(), Some("Move to section"));
+    key(&mut rt, Key::Right);
+    let menu = rt.state.ui.layers.sidebar_menu.clone().expect("the menu");
+    assert_eq!(menu.open, Some(teams_rune::SubMenu::Sections), "out");
+    assert_eq!(lit(&rt).as_deref(), Some("Pinned"), "the keyboard in it, on the chat's own section");
+    key(&mut rt, Key::Down);
+    assert_ne!(lit(&rt).as_deref(), Some("Pinned"), "Down walks the submenu");
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().and_then(|m| m.open), None, "Left puts it away");
+    assert_eq!(lit(&rt).as_deref(), Some("Move to section"), "the keyboard back on its row");
+    // Enter brings it out too; Escape closes the whole menu.
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().and_then(|m| m.open), Some(teams_rune::SubMenu::Sections));
+    assert_eq!(lit(&rt).as_deref(), Some("Pinned"));
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.ui.layers.top(), None, "Escape closes the menu");
+
+    // A plain row: Down to Mark as unread, Enter. Held offline.
+    secondary(&mut rt, x, y);
+    down_to(&mut rt, "Mute", 6);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(notice(&rt), Held::Offline.notice("Muting a chat"));
+}
+
+#[test]
+fn my_presences_status_is_set_from_the_keyboard() {
+    let mut rt = shown(chat());
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.presence_menu.is_some());
+    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("presence-status"));
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.ui.layers.presence_menu.as_ref().and_then(|m| m.sub), Some(teams_rune::PresenceSub::Status));
+    assert!(focused(&rt).and_then(|e| e.key).is_some_and(|k| k.starts_with("presence-choice-")), "the keyboard in the statuses");
+    down_to(&mut rt, "Busy", 8);
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.ui.layers.presence_menu.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Setting your status"));
+}
+
+#[test]
+fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
+    let mut rt = shown(chat());
+    tap(&mut rt, "members-count");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.members_menu.is_some());
+    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("member-fx-me"));
+    down_to(&mut rt, "Sam Adeyemi", 6);
+    assert!(rt.find("member-remove-fx-sam").is_none());
+    // Enter on a member shows their remove button, the next stop down.
+    key(&mut rt, Key::Enter);
+    assert!(rt.find("member-remove-fx-sam").is_some());
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("member-remove-fx-sam"));
+    assert!(focused(&rt).is_some_and(|e| e.focus_visible));
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.ui.layers.members_menu.is_none());
+    assert_eq!(notice(&rt), Held::Offline.notice("Removing someone from a chat"));
+    // Leave asks twice, from the keyboard too.
+    tap(&mut rt, "members-count");
+    settle(&mut rt);
+    down_to(&mut rt, "Leave", 10);
+    key(&mut rt, Key::Enter);
+    assert_eq!(lit(&rt).as_deref(), Some("Leave the chat? Click again"));
+    key(&mut rt, Key::Enter);
+    assert_eq!(notice(&rt), Held::Offline.notice("Leaving a chat"));
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn the_call_bars_device_menu_takes_the_keyboard_once_reached_and_leaves_it_else() {
+    let (s, call) = testing::calls::call_of(2);
+    let mut rt = shown(s);
+    tap(&mut rt, "call-mic-more");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), Some("devices"));
+    let menu = element(&rt, "call-devices").path;
+    // Not a modal: nothing has the keyboard for it, and a row is lit under
+    // the pointer without taking it.
+    assert!(focused(&rt).is_none_or(|e| !e.path.starts_with(&menu)));
+    let (x, y) = rt.find("call-dev-Microphone-fx-usb-mic").expect("a microphone");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(element(&rt, "call-dev-Microphone-fx-usb-mic").hover > 0.0, "lit under the pointer");
+    assert!(focused(&rt).is_none_or(|e| !e.path.starts_with(&menu)), "the pointer takes no keyboard");
+    // Tab reaches its rows; Down walks them; Enter chooses.
+    let mut reached = false;
+    for _ in 0..80 {
+        key(&mut rt, Key::Tab);
+        if focused(&rt).is_some_and(|e| e.path.starts_with(&format!("{menu}/"))) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the menu");
+    assert!(focused(&rt).is_some_and(|e| e.focus_visible), "its ring shows");
+    let first = focused(&rt).and_then(|e| e.key);
+    key(&mut rt, Key::Down);
+    assert_ne!(focused(&rt).and_then(|e| e.key), first, "Down walks it");
+    for _ in 0..8 {
+        if focused(&rt).and_then(|e| e.key).as_deref() == Some("call-dev-Microphone-fx-usb-mic") {
+            break;
+        }
+        key(&mut rt, Key::Down);
+    }
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.call_popover(), None);
+    assert_eq!(call.asked().last(), Some(&teams_rune::call::link::Asked::Devices(Some("fx-usb-mic".into()), None)));
 }

@@ -111,7 +111,7 @@ impl Teams {
 
 /// The message's menu, at the press that opened it: ours on the Kit's
 /// tokens (`chrome::menu`), as rune-kit's Menu has no row of reactions
-/// (gap G5) and no red row (G2).
+/// (gap G5), taking the keyboard as the kit's does.
 pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -162,7 +162,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             s.start_edit(pane, &id);
         }));
         let id = m.msg_id.clone();
-        // In the danger ink, as the GPUI app's: our menus keep it.
+        // In the danger ink, as the GPUI app's and a kit danger item's.
         let delete = chrome::menu_row(&t, "msg-menu-delete").label("Delete message").child(text("Delete message").font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink());
         panel = panel.child(delete.on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
@@ -192,11 +192,11 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     super::popover("msg-menu", m.place.clone(), panel, None, Teams::dismiss_top_layer)
 }
 
-/// A 28 pt cell of the reactions row, labelled `label`, lit under the
-/// pointer as the menu's rows.
+/// A 28 pt cell of the reactions row, labelled `label`, lit and reached
+/// as the menu's rows are: an item of the menu's focus group, so Down
+/// from the menu's top walks the faces and then the rows.
 fn cell(t: &Look, key: String, label: &str, face: El) -> El {
-    let k = &t.kit;
-    k.interactive(col().key(key).role("menuitem").label(label.to_owned()).size(28.0, 28.0).radius(4.0).center()).child(face)
+    col().key(key).role("menuitem").label(label.to_owned()).size(28.0, 28.0).radius(4.0).center().focusable(true).focus_highlight(t.kit.c.hover).child(face)
 }
 
 /// A link's menu, at the press that opened it: rune_kit's Menu

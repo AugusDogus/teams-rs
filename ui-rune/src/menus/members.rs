@@ -207,16 +207,25 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             .child(t.name(name).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink().grow(1.0))
             .child(el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, &t)));
         if removable {
-            let hover_id = id.clone();
-            member = member.on_hover_change(move |s: &mut Teams, h, _| {
-                if let Some(m) = s.ui.layers.members_menu.as_mut() {
-                    if h {
-                        m.hovered = Some(hover_id.clone());
-                    } else if m.hovered.as_deref() == Some(hover_id.as_str()) {
-                        m.hovered = None;
+            let (hover_id, press_id) = (id.clone(), id.clone());
+            member = member
+                .on_hover_change(move |s: &mut Teams, h, _| {
+                    if let Some(m) = s.ui.layers.members_menu.as_mut() {
+                        if h {
+                            m.hovered = Some(hover_id.clone());
+                        } else if m.hovered.as_deref() == Some(hover_id.as_str()) {
+                            m.hovered = None;
+                        }
                     }
-                }
-            });
+                })
+                // From the keyboard (Enter or Space on the row), its
+                // remove button shows as under the pointer, the next stop
+                // down.
+                .on_press(move |s: &mut Teams| {
+                    if let Some(m) = s.ui.layers.members_menu.as_mut() {
+                        m.hovered = Some(press_id.clone());
+                    }
+                });
         }
         if removable && hovered {
             let (conv, who) = (m.conv.clone(), id.clone());
@@ -227,7 +236,10 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
                 .help("Remove from the chat")
                 .on_press(move |s: &mut Teams| s.remove_member(&conv, &who))
                 .build(&t.kit);
-            member = member.child(remove.key(format!("member-remove-{id}")));
+            // An item of the menu's group draws no focus ring of its own
+            // (rune leaves a menu's to its highlight): the Kit's, inside
+            // its edge, while the keyboard is on it.
+            member = member.child(remove.key(format!("member-remove-{id}")).focus_ring(1.0, -1.0, t.kit.c.border_focus));
         }
         rows = rows.child(member);
     }

@@ -36,7 +36,10 @@ pub const REACTIONS_AT: (&str, f32) = ("call-pop-reactions", -40.0);
 /// floating layer. Not a modal: the bar under it still takes presses (a
 /// press on Mute mutes), a press elsewhere on the surface closes it, and
 /// Escape does (`Teams::call_key`), each through
-/// [`Teams::close_call_popover`].
+/// [`Teams::close_call_popover`]. Its rows are a `menu` focus group, as
+/// our other menus' (`chrome::menu`): once the keyboard is on one (Tab
+/// reaches it; the bar's buttons are out of the Tab order), Up and Down
+/// walk them and Enter or Space chooses.
 pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let model = s.m.read();
     let popover = model.call.ui.popover.as_ref()?;
@@ -57,9 +60,11 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
 }
 
 /// A row of a list: its name, ticked at its end when chosen, as a kit
-/// MenuItem.
+/// MenuItem; a row of a menu that isn't modal (`chrome::bar_menu_item`:
+/// lit under the pointer, focusable with a ring), so the call's chat box
+/// keeps the keyboard while the pointer is over it.
 fn choice(key: String, name: String, chosen: bool, t: &Look) -> El {
-    chrome::menu_item(t, key, None, name).child(chrome::menu_check(t, chosen))
+    chrome::menu_choice(t, chrome::bar_menu_item(t, key, None, name), chosen)
 }
 
 /// The microphone's menu: the microphones and the speakers.
@@ -97,7 +102,7 @@ fn camera_menu(s: &Teams, call: &ActiveCall, panel: Option<&VideoPanel>, t: &Loo
         choice(key, name, chosen, t).on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| s.choose_background_entry(id.clone(), tx))
     });
     let (glyph, words) = if panel.is_some() { (&icons::VIDEO_OFF, "Hide preview") } else { (&icons::VIDEO, "Preview camera") };
-    let switch = chrome::menu_item(t, "call-video-preview", Some(glyph), words).on_press(|s: &mut Teams| s.toggle_camera_preview());
+    let switch = chrome::bar_menu_item(t, "call-video-preview", Some(glyph), words).on_press(|s: &mut Teams| s.toggle_camera_preview());
     chrome::menu(t)
         .key("call-camera-menu")
         .w(if panel.is_some() { 360.0 } else { 260.0 })

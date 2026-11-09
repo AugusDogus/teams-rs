@@ -76,13 +76,13 @@ pub fn presence_menu(s: &mut Teams) {
     *s = base();
     s.m.write().people.my_note = Some("Heads down on the spacing tokens".to_owned());
     s.m.write().people.my_location = Some("Remote".to_owned());
-    s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), editing: false });
+    s.ui.layers.presence_menu = Some(PresenceMenu { sub: Some(PresenceSub::Status), ..PresenceMenu::default() });
 }
 
 /// The presence menu writing a status message, its field empty.
 pub fn presence_status(s: &mut Teams) {
     *s = base();
-    s.ui.layers.presence_menu = Some(PresenceMenu { sub: None, editing: true });
+    s.ui.layers.presence_menu = Some(PresenceMenu { editing: true, ..PresenceMenu::default() });
     s.ui.menus.status_note = rune::TextEdit::new("");
     s.ui.menus.status_note.focused = true;
 }

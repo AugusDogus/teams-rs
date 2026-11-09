@@ -18,7 +18,7 @@ use teams_model::vm::channel_link;
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
-use crate::menus::Place;
+use crate::menus::{Place, Reach};
 use crate::prefs::Prefs;
 use crate::state::Teams;
 
@@ -83,6 +83,8 @@ pub struct SidebarMenu {
     pub muted: bool,
     /// The submenu out, if one is.
     pub open: Option<SubMenu>,
+    /// How it came out: from the keyboard, it has the keyboard.
+    pub reach: Reach,
     /// Where the press landed, in window points.
     pub at: (f32, f32),
 }
@@ -95,7 +97,7 @@ impl Teams {
             MenuTarget::Team => self.team_muted_here(id),
             MenuTarget::Chat | MenuTarget::Channel => self.is_muted(id),
         };
-        self.ui.layers.sidebar_menu = Some(SidebarMenu { id: id.to_owned(), target, unread, section, muted, open: None, at });
+        self.ui.layers.sidebar_menu = Some(SidebarMenu { id: id.to_owned(), target, unread, section, muted, open: None, reach: Reach::Pointer, at });
     }
 
     /// Muted by the service, or here (a channel's own mute or its team's).
@@ -116,12 +118,24 @@ impl Teams {
     fn close_submenu(&mut self) {
         if let Some(m) = self.ui.layers.sidebar_menu.as_mut() {
             m.open = None;
+            m.reach = Reach::Pointer;
         }
     }
 
+    /// The pointer over `which`'s row brings it out (`toggle`: a press on
+    /// the row puts it away again).
     fn show_submenu(&mut self, which: SubMenu, toggle: bool) {
         if let Some(m) = self.ui.layers.sidebar_menu.as_mut() {
             m.open = if toggle && m.open == Some(which) { None } else { Some(which) };
+            m.reach = Reach::Pointer;
+        }
+    }
+
+    /// Right, Enter or Space on `which`'s row: out, with the keyboard.
+    fn show_submenu_keys(&mut self, which: SubMenu) {
+        if let Some(m) = self.ui.layers.sidebar_menu.as_mut() {
+            m.open = Some(which);
+            m.reach = Reach::Keys;
         }
     }
 
@@ -368,10 +382,13 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
             }
         }
     }
-    let sub = m.open.map(|which| match which {
-        SubMenu::Sections => super::submenu("sidebar-submenu", "sidebar-menu-sections", sections_submenu(&t, m, &sections)),
-        SubMenu::Mute => super::submenu("sidebar-submenu", "sidebar-menu-mute", mute_submenu(&t, m)),
-        SubMenu::Notify => super::submenu("sidebar-submenu", "sidebar-menu-notify", notify_submenu(s, &t, m)),
+    let sub = m.open.map(|which| {
+        let (row, panel) = match which {
+            SubMenu::Sections => ("sidebar-menu-sections", sections_submenu(&t, m, &sections)),
+            SubMenu::Mute => ("sidebar-menu-mute", mute_submenu(&t, m)),
+            SubMenu::Notify => ("sidebar-menu-notify", notify_submenu(s, &t, m)),
+        };
+        super::submenu("sidebar-submenu", row, panel, m.reach, Teams::close_submenu, Teams::dismiss_top_layer)
     });
     super::popover("sidebar-menu", Place::At(m.at.0, m.at.1), panel, sub, Teams::dismiss_top_layer)
 }
@@ -401,10 +418,11 @@ fn caret(t: &Look) -> El {
 }
 
 /// A row a submenu hangs off: lit while it is out, opened by a hover or a
-/// press.
+/// press, or with the keyboard in it by Right, Enter or Space.
 fn sub_row(t: &Look, m: &SidebarMenu, which: SubMenu, key: &str, name: &str, label: El) -> El {
     let row = chrome::menu_row(t, key)
         .label(name.to_owned())
+        .expanded(m.open == Some(which))
         .child(label.grow(1.0))
         .child(caret(t))
         .on_hover_change(move |s: &mut Teams, hovered, _| {
@@ -412,8 +430,9 @@ fn sub_row(t: &Look, m: &SidebarMenu, which: SubMenu, key: &str, name: &str, lab
                 s.show_submenu(which, false);
             }
         })
+        .on_key(move |s: &mut Teams, ev, tx| super::submenu_row_key(ev, tx, || s.show_submenu_keys(which)))
         .on_press(move |s: &mut Teams| s.show_submenu(which, true));
-    if m.open == Some(which) { row.fill(t.kit.c.hover) } else { row }
+    if m.open == Some(which) { chrome::menu_row_held(t, row) } else { row }
 }
 
 /// "Move to section": the sections, the chat's ticked, a new one, and out
@@ -423,7 +442,7 @@ fn sections_submenu(t: &Look, m: &SidebarMenu, sections: &[(String, String)]) ->
     for (sid, name) in sections {
         let on = m.section.as_deref() == Some(sid.as_str());
         let (id, sid) = (m.id.clone(), sid.clone());
-        let row = chrome::menu_item(t, format!("sidebar-section-{sid}"), None, name.clone()).child(chrome::menu_check(t, on));
+        let row = chrome::menu_choice(t, chrome::menu_item(t, format!("sidebar-section-{sid}"), None, name.clone()), on);
         sub = sub.child(row.on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::SidebarMenu);
@@ -477,7 +496,7 @@ fn notify_submenu(s: &Teams, t: &Look, m: &SidebarMenu) -> El {
     let choice = |key: String, words: &str, sub: Option<String>, on: bool| {
         let two = sub.is_some();
         let lines = col().grow(1.0).shrink().min_w(0.0).child(label(t, words)).children(sub.map(|sub| note(t, sub)));
-        let row = chrome::menu_row(t, key).label(words.to_owned()).child(lines).child(chrome::menu_check(t, on));
+        let row = chrome::menu_choice(t, chrome::menu_row(t, key).label(words.to_owned()).child(lines), on);
         if two { row.h(40.0) } else { row }
     };
     let (id, target) = (m.id.clone(), m.target);

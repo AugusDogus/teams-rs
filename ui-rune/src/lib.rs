@@ -98,7 +98,7 @@ pub use gifs::{GifPicker, GifUi};
 pub use layers::{Layer, Layers, NotYet, PickerFor, ReactionPicker, VideoPlayer};
 pub use media::lightbox::{ImageMenu, Lightbox, Viewed};
 pub use media::{Limits, Media, Pic, Picture, Region};
-pub use menus::Place;
+pub use menus::{Place, Reach};
 pub use menus::{
     AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
     RenameDialog, SidebarMenu, SubMenu,
