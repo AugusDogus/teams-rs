@@ -473,6 +473,22 @@ impl AppRoot {
         }
     }
 
+    /// A feed row's first line in parts: the event in a word or two, and
+    /// where it happened (none in a 1:1 chat, where the actor is the chat,
+    /// or when the event names it), so the row can set them apart.
+    fn activity_line(&self, a: &ActivityVm) -> (String, Option<String>) {
+        let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
+        let place = (!one_on_one).then(|| self.activity_place(a));
+        match &a.kind {
+            ActivityKind::Mention { subtype } if subtype == "channel" || subtype == "team" => (format!("mentioned {}", self.activity_place(a)), None),
+            ActivityKind::Mention { subtype } if subtype == "everyone" => ("mentioned everyone".into(), place),
+            ActivityKind::Mention { .. } => ("mentioned you".into(), place),
+            ActivityKind::Reaction { .. } => ("reacted".into(), place),
+            ActivityKind::Reply => ("replied".into(), place),
+            ActivityKind::App { .. } | ActivityKind::Other(_) => (self.activity_verb(a).0, None),
+        }
+    }
+
     /// Where an activity happened, as the row words it.
     fn activity_place(&self, a: &ActivityVm) -> String {
         if let Some(chat) = self.find_chat(&a.thread_id) {
@@ -687,7 +703,9 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         // A reaction's face is on the avatar's badge.
-        let (verb, _) = self.activity_verb(a);
+        let (verb, place) = self.activity_line(a);
+        // What's addressed to you reads a step above what isn't.
+        let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         div().h(px(ACTIVITY_ROW_H)).px(px(8.)).py(px(2.)).child(
@@ -724,8 +742,9 @@ impl AppRoot {
                                 .gap(px(6.))
                                 .items_center()
                                 .min_w_0()
-                                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
-                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb)),
+                                .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                .child(div().flex_none().text_size(px(13.)).text_color(if to_you { t.text } else { t.text_secondary }).child(verb))
+                                .children(place.map(|place| div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(format!("in {place}")))),
                         )
                         .when(!a.preview.is_empty(), |d| {
                             d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(a.preview.clone()))
