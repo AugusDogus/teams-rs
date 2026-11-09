@@ -48,7 +48,7 @@ pub fn segments(html: &str) -> Vec<Segment> {
 /// pictures' labels `i<k>`. Pictures the text has no place for follow it.
 /// An image-only message has no text: its pictures are drawn bare, by the
 /// row. Emoji in the text are their pictures from `art`, once come.
-pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color) -> El {
+pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String]) -> El {
     let media = art.media;
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];
@@ -59,7 +59,7 @@ pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color) -> E
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {
                     placed[k] = true;
-                    picture(im, k, m.images.len(), media, look)
+                    picture(im, k, m.images.len(), media, look, lit)
                 }
                 None => continue,
             },
@@ -67,16 +67,16 @@ pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color) -> E
         c = c.child(piece);
     }
     for (k, im) in m.images.iter().enumerate().filter(|(k, _)| !placed[*k]) {
-        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look)));
+        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look, lit)));
     }
     c
 }
 
 /// The pictures of an image-only message, bare.
-pub fn bare_pictures(m: &MessageVm, media: &Media, look: &Look) -> El {
+pub fn bare_pictures(m: &MessageVm, media: &Media, look: &Look, lit: &[String]) -> El {
     let mut c = col().gap(6.0);
     for (k, im) in m.images.iter().enumerate() {
-        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look)));
+        c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look, lit)));
     }
     c
 }
@@ -102,7 +102,9 @@ const PICTURE_MAX: (f32, f32) = (380.0, 320.0);
 /// message's own picture opens in the lightbox when pressed, and its menu
 /// (Copy image) on a right click; one hosted elsewhere plays once its
 /// frames are in when it is a GIF, or says so when it couldn't be had.
-fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) -> El {
+/// While a selection reaches it (`lit` holds its label's key) it is lit
+/// whole, as the GPUI app's stand-in is.
+fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look, lit: &[String]) -> El {
     let pic = Pic::of_image(im);
     let loaded = pic.as_ref().and_then(|p| media.picture(p));
     let fit = |(w, h): (f32, f32)| {
@@ -112,10 +114,12 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) ->
     let declared = im.w.zip(im.h).filter(|(w, h)| *w > 0.0 && *h > 0.0);
     let own = loaded.as_ref().map(|p| p.size()).filter(|(w, h)| *w > 0.0 && *h > 0.0);
     let (w, h) = declared.or(own).map(fit).unwrap_or((PICTURE_MAX.0, 240.0));
-    let label = text(image_placeholder(k, count)).key(format!("i{k}")).font(SMALL).selectable(true).selection_color(look.selection);
+    let key = format!("i{k}");
+    let on = lit.contains(&key);
+    let label = text(image_placeholder(k, count)).key(key).font(SMALL).selectable(true).selection_color(super::stand_in::band(on, look));
     let frame = col().key(format!("pic{k}")).w(w).h(h).mt(4.0).radius(8.0).fill(look.sidebar_item).center();
     let frames = pic.as_ref().and_then(|p| media.animation(p));
-    match (loaded, pic) {
+    let piece = match (loaded, pic) {
         (Some(picture), pic) => {
             let pixels = frames.unwrap_or_else(|| picture.pixels().clone());
             let shown = frame.role("image").pixels_fit(&pixels, SurfaceFit::Fit).child(label.color(Color::TRANSPARENT));
@@ -138,7 +142,8 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look) ->
         // A blank box until it comes, as the GPUI app's; the label is
         // there, unseen, for a selection.
         (None, _) => frame.child(label.color(Color::TRANSPARENT)),
-    }
+    };
+    super::stand_in::lit(piece, on, look)
 }
 
 /// What piece `n` of `m` copies as within a selection spanning messages:

@@ -123,6 +123,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             m.files.iter().filter(|_| m.pending).map(|f| s.upload_progress(pane, &m.id, &f.name).map(|p| (p * 100.0) as u32)).collect::<Vec<_>>(),
             // A list of who reacted closed a moment ago: its chips' rest.
             !m.reactions.is_empty() && s.people_list_instant(),
+            // Its pictures, lone emoji or card a selection lights.
+            s.lit_stand_ins(pane, &m.id),
         ),
     );
     memo(key, version, || {
@@ -156,10 +158,11 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // column and what holds the bubble are given widths, so it takes 560
     // pt, or the column's width when that is narrower.
     let mut wide = false;
+    let lit = s.lit_stand_ins(pane, &m.id);
     if image_only(m) {
-        content = content.child(body::bare_pictures(m, media, t));
+        content = content.child(body::bare_pictures(m, media, t, &lit));
     } else if let Some(key) = &m.standalone_emoji {
-        content = content.child(lone_emoji(m, key, media, t));
+        content = content.child(lone_emoji(m, key, media, t, lit.iter().any(|k| k == "e")));
     } else {
         wide = crate::html_view::wide(&m.html);
         content = content.child(bubble(s, pane, m, wide, flash, known, t));
@@ -260,19 +263,19 @@ fn header(name: &str, time: &str, t: &Look) -> El {
 /// strip has come (the GPUI app's animated art), the CDN's still frame
 /// until then, the slot blank before either and for good when neither can
 /// be had (the GPUI app's picture has no stand-in). The character stays in
-/// the slot, unseen, for a selection to copy.
-fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
+/// the slot, unseen, for a selection to copy; while one reaches it (`lit`)
+/// the slot is lit whole, as the GPUI app's stand-in is.
+fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> El {
     let face = teams_core::util::html_to_text(&m.html);
-    let glyph = text(face).key("e").font(BIG_EMOJI).color(Color::TRANSPARENT).selectable(true).selection_color(t.selection);
+    let glyph = text(face).key("e").font(BIG_EMOJI).color(Color::TRANSPARENT).selectable(true).selection_color(super::stand_in::band(lit, t));
     let slot = col().size(40.0, 40.0).center();
     let pic = Pic::Emoji(key.to_owned());
-    if let Some(frames) = media.animation(&pic) {
-        return slot.key("emoji-art").role("image").pixels(&frames).child(glyph);
-    }
-    match media.picture(&pic) {
-        Some(art) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph),
-        None => slot.child(glyph),
-    }
+    let slot = match (media.animation(&pic), media.picture(&pic)) {
+        (Some(frames), _) => slot.key("emoji-art").role("image").pixels(&frames).child(glyph),
+        (None, Some(art)) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph),
+        (None, None) => slot.child(glyph),
+    };
+    super::stand_in::lit(slot, lit, t)
 }
 
 /// The bubble: the quoted reply, the subject, the body, files, link
@@ -281,6 +284,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look) -> El {
 /// 560.
 fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look) -> El {
     let media = &s.m.read().media;
+    let lit = s.lit_stand_ins(pane, &m.id);
     let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
     // Unkeyed, so its texts' key paths stay the row's (`m-<id>/b0.0`).
     let mut b = col().radius(t.kit.radius.lg).max_w(BUBBLE_W);
@@ -297,8 +301,11 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         b = b.child(parts::subject(subject, known, t));
     }
     b = match &m.recording {
-        Some(card) => b.child(crate::recap::card(m, card, media, known, t)),
-        None => b.child(body::body(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color)),
+        Some(card) => {
+            let on = lit.iter().any(|k| k == "r");
+            b.child(super::stand_in::lit(crate::recap::card(m, card, media, known, t, super::stand_in::band(on, t)), on, t))
+        }
+        None => b.child(body::body(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, &lit)),
     };
     // A video plays in its card; any other file has a card (a text
     // file's, a workbook's or a picture's showing it); one still going up

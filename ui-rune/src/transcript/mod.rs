@@ -17,6 +17,7 @@ mod links;
 mod parts;
 mod receipts;
 mod row;
+mod stand_in;
 mod typing;
 
 use std::borrow::Cow;
@@ -58,6 +59,9 @@ pub struct TranscriptUi {
     pub playing: [bool; Pane::COUNT],
     /// By [`Pane`]: what a copy reads, as of the messages' revision.
     books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+    /// By [`Pane`]: the pictures, lone emoji and recording cards its
+    /// selection reaches (`stand_in`).
+    pub stand_ins: [stand_in::Lit; Pane::COUNT],
 }
 
 /// What a copy book was made from.
@@ -159,6 +163,12 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .selection_group(true)
                 .selection_copy(move |sel| copy::copy(&book, sel))
+                // The stand-ins it reaches, lit whole as the GPUI app's.
+                .on_selection_change(move |s: &mut Teams, change, tx| {
+                    if !s.light_stand_ins(pane, change.selection().map(stand_in::reached).unwrap_or_default()) {
+                        tx.live_only();
+                    }
+                })
                 .child(rows);
             // Its scrollbar over its right edge, and middle-click autoscroll
             // (its rows a `text_column`, so dragging still selects).

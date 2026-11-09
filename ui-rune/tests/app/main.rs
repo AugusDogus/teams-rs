@@ -59,6 +59,7 @@ mod p2_composer;
 mod p2_custom_emoji;
 mod p2_keep;
 mod p2_scroll_feel;
+mod p2_select;
 mod p2_text_autoscroll;
 mod p2_transcript;
 mod p3_calendar;

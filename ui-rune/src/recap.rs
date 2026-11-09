@@ -169,8 +169,10 @@ pub fn speaker(s: &Teams, name: &str, size: f32) -> El {
 /// `render_recording_card`). Its title is the line a copy of the message
 /// reads (`r`), the `known` names in it drawn as names in streamer mode.
 /// View recap and Transcript are kit Buttons; the thumbnail is lit under
-/// the pointer as the kit's rows are; each opens the recap.
-pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String], t: &Look) -> El {
+/// the pointer as the kit's rows are; each opens the recap. Its title's
+/// selection is drawn in `title_band` (none while the card is lit whole,
+/// `transcript::stand_in`).
+pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String], t: &Look, title_band: Color) -> El {
     let k = &t.kit;
     let when = match &card.duration {
         Some(d) => format!("{} · {d}", m.time),
@@ -201,7 +203,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
                 .shrink()
                 .min_w(0.0)
                 .gap(2.0)
-                .child(t.with_names(known, &card.title, TITLE, t.text, Some("r")))
+                .child(t.with_names(known, &card.title, TITLE, t.text, Some("r")).selection_color(title_band))
                 .child(text(when).font(look::META).color(t.tertiary)),
         )
         .child(recap);

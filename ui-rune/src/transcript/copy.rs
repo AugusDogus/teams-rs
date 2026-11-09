@@ -94,7 +94,7 @@ fn part_of(key: &str) -> Option<Part> {
 }
 
 /// The message a text's path runs through: its row is keyed `m-<id>`.
-fn message_of(path: &str) -> Option<&str> {
+pub(super) fn message_of(path: &str) -> Option<&str> {
     path.split('/').find_map(|seg| seg.strip_prefix("m-"))
 }
 
