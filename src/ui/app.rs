@@ -3115,30 +3115,6 @@ impl Render for AppRoot {
         if let Some(themes) = self.theme_install_pending.take() {
             self.install_themes(themes, window, cx);
         }
-        if self.settings_page.is_some() {
-            let settings = self.render_settings(window, cx);
-            let page = div()
-                .size_full()
-                .relative()
-                // The sidebar's edge is dragged here as in the chat view.
-                .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                    if e.pressed_button != Some(gpui::MouseButton::Left) {
-                        this.panel_resize_ended(cx);
-                    }
-                    this.panel_resize_moved(f32::from(e.position.x), cx);
-                }))
-                .capture_any_mouse_up(cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
-                    if e.button == gpui::MouseButton::Left {
-                        this.panel_resize_ended(cx);
-                    }
-                }))
-                .child(settings)
-                .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
-                .children(self.render_new_custom_emoji_dialog(cx));
-            let root = self.with_frame_hud(self.with_autoscroll(page, cx), window);
-            self.note_render_time(render_started);
-            return super::chrome::window_frame(root.into_any_element(), window, cx);
-        }
         let t = Theme::current(cx);
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
@@ -3217,6 +3193,8 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.org_focus_pending) && self.org_modal.is_some() {
             window.focus(&self.org_focus, cx);
         }
+        // Settings float over the app, under the dialogs they open.
+        let settings = self.settings_page.is_some().then(|| self.render_settings(window, cx));
         let content = div()
             .size_full()
             .relative()
@@ -3493,6 +3471,7 @@ impl Render for AppRoot {
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))
+            .children(settings)
             .when(self.add_theme_open, |d| d.child(self.render_add_theme_dialog(cx)))
             .children(self.render_new_custom_emoji_dialog(cx))
             .when_some(self.new_event.clone(), |d, draft| d.child(self.render_new_event(draft, window, cx)))

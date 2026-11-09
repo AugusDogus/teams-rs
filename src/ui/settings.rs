@@ -2,6 +2,7 @@
 //! with a sidebar (back, search, pages) and a content column of raised cards.
 
 use gpui::prelude::FluentBuilder as _;
+use gpui::Focusable as _;
 use gpui::{
     div, px, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
@@ -9,9 +10,8 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::select::{Select, SelectState};
 use gpui_component::slider::{Slider, SliderState};
-use gpui_component::InteractiveElementExt as _;
 
-use super::app::{AppRoot, CloseAction, PreferredDevice, DEVICE_DEFAULT};
+use super::app::{AppRoot, PreferredDevice, DEVICE_DEFAULT};
 use crate::call::media::AudioDevice;
 use super::icons::icon;
 use super::app::overlay::{Layer, Overlay};
@@ -27,6 +27,8 @@ pub(in crate::ui) enum ThemeSearch {
 }
 
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
+/// The width of the pages' column down the panel's left.
+const SETTINGS_NAV_WIDTH: f32 = 220.0;
 
 /// A page of the settings sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,33 +109,19 @@ fn toggle_switch<E: 'static>(
         }))
 }
 
-/// A card row: title + description on the left, a control on the right.
+/// A card row as T3 Code's settings draw one: a 14 px title over a 12 px
+/// muted description on the left, the control on the right.
 fn setting_row(theme: Theme, title: &'static str, description: &'static str, control: AnyElement) -> gpui::Div {
-    div()
-        .w_full()
-        .min_h(px(60.))
-        .px(px(20.))
-        .py(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(24.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-                .child(div().mt(px(5.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(description)),
-        )
-        .child(control)
+    agent_row(theme, title.to_string(), description.to_string(), control)
 }
 
 /// A card row whose words are made at render time (an agent's name).
 fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
     div()
         .w_full()
-        .min_h(px(60.))
-        .px(px(20.))
-        .py(px(12.))
+        .min_h(px(56.))
+        .px(px(16.))
+        .py(px(11.))
         .flex()
         .items_center()
         .gap(px(24.))
@@ -141,25 +129,31 @@ fn agent_row(theme: Theme, title: String, description: String, control: AnyEleme
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-                .child(div().mt(px(5.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(description)),
+                .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
+                .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(theme.text_secondary).child(description)),
         )
         .child(control)
 }
 
 /// A card row that only says something.
 fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
-    div().w_full().px(px(20.)).py(px(16.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(text)
+    div().w_full().px(px(16.)).py(px(14.)).text_size(px(12.)).line_height(px(17.)).text_color(theme.text_secondary).child(text)
 }
 
-/// A raised card of rows separated by hairlines.
+/// A section's title over its card: 16 px semibold, in line with the
+/// rows' text (T3 Code's `SettingsSection`).
+fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
+    div().mt(px(28.)).mb(px(10.)).px(px(16.)).text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+}
+
+/// A bordered card of rows separated by hairlines.
 fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
-    let mut c = div().mt(px(15.)).w_full().flex().flex_col().rounded(px(13.)).overflow_hidden().bg(theme.raised);
+    let mut c = div().w_full().flex().flex_col().rounded(px(12.)).border_1().border_color(theme.border).overflow_hidden().bg(theme.raised);
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         c = c.child(row);
         if i + 1 < n {
-            c = c.child(div().mx(px(20.)).h(px(1.)).bg(theme.border));
+            c = c.child(div().h(px(1.)).bg(theme.border));
         }
     }
     c
@@ -284,7 +278,7 @@ impl AppRoot {
     /// The rows under the palettes: contrast and glass, panel motion, and
     /// the fonts.
     fn render_interface_settings(&mut self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let label = |text: &'static str| section_title(theme, text);
         let contrast = self.slider_control(
             "contrast",
             &self.contrast_slider,
@@ -412,143 +406,114 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_page = None;
-        self.transcript_returned(cx);
-        cx.notify();
-    }
-
     fn settings_search_query(&self, cx: &App) -> String {
         self.settings_search.read(cx).value().trim().to_lowercase()
     }
 
+    /// Settings as T3 Code shows them: a panel floating over the dimmed
+    /// app, its pages listed down the left under a search field, the open
+    /// page's breadcrumb and a close button along the top. A click outside
+    /// or Escape closes it, as any dialog.
     pub(super) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         if !self.settings_devices_fresh {
             self.refresh_device_selects(window, cx);
         }
-        div()
+        let search_focused = self.settings_search.read(cx).focus_handle(cx).is_focused(window);
+        let panel = div()
+            .id("settings-panel")
             .size_full()
             .flex()
             .relative()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme.border_strong)
+            .overflow_hidden()
             .bg(theme.canvas)
-            .child(super::grain::grain())
             .text_color(theme.text)
-            .child(self.render_settings_sidebar(cx))
-            .child(self.render_settings_content(window, cx))
-            .into_any_element()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // `/` goes to the search field, as T3 Code's settings take it.
+            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "/" && !search_focused && !e.keystroke.modifiers.modified() {
+                    this.settings_search.update(cx, |s, cx| s.focus(window, cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.render_settings_sidebar(search_focused, cx))
+            .child(self.render_settings_content(cx));
+        Overlay::modal("settings").render(panel.into_any_element(), Layer::Settings, cx)
     }
 
-    fn render_settings_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
         let theme = Theme::current(cx);
         let current = self.settings_page.unwrap_or(SettingsPage::General);
         let query = self.settings_search_query(cx);
-        let mut navigation = div().flex().flex_col().gap(px(3.));
+        let mut navigation = div().flex().flex_col().gap(px(2.));
         for (page, label, icon_name) in visible_pages(&query) {
             let selected = current == page;
             navigation = navigation.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", label.to_lowercase())))
-                    .h(px(36.))
-                    .px(px(11.))
+                    .h(px(32.))
+                    .px(px(10.))
                     .rounded(px(8.))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(px(13.5))
                     .text_color(if selected { theme.text } else { theme.text_secondary })
                     .when(selected, |e| e.bg(theme.sidebar_item_background))
                     .hover(|e| e.bg(theme.sidebar_item_background))
                     .active(|e| e.opacity(0.7))
-                    .child(icon(icon_name, 15., if selected { theme.text_secondary } else { theme.text_tertiary }))
+                    .child(icon(icon_name, 15., if selected { theme.text } else { theme.text_tertiary }))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_settings(page, cx))),
             );
         }
-        // The one sidebar width, dragged at its edge like the chat sidebar's.
         div()
-            .w(px(self.prefs.sidebar_w))
+            .w(px(SETTINGS_NAV_WIDTH))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
-            .relative()
-            .bg(theme.sidebar)
-            .child(self.resize_handle(super::app::resize::SidePanel::Sidebar, cx))
-            .child(super::grain::grain())
-            .child(self.settings_drag_region("settings-sidebar-titlebar", cx).h(px(12.)))
+            .border_r_1()
+            .border_color(theme.border)
             .child(
-                div().px(px(12.)).pt(px(8.)).child(
+                div().px(px(10.)).pt(px(10.)).child(
                     div()
-                        .h(px(32.))
-                        .px(px(9.))
+                        .h(px(34.))
+                        .px(px(10.))
                         .rounded(px(8.))
-                        .border_1()
-                        .border_color(theme.border_strong)
-                        .bg(theme.inset)
+                        .when(search_focused, |d| d.bg(theme.inset))
                         .flex()
                         .items_center()
-                        .gap(px(7.))
-                        .child(icon("search", 13., theme.text_tertiary))
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.settings_search).appearance(false))),
+                        .gap(px(8.))
+                        .child(icon("search", 14., theme.text_tertiary))
+                        .child(div().flex_1().min_w_0().child(Input::new(&self.settings_search).appearance(false)))
+                        .when(!search_focused, |d| {
+                            d.child(
+                                div()
+                                    .px(px(6.))
+                                    .h(px(18.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(theme.border_strong)
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.))
+                                    .text_color(theme.text_tertiary)
+                                    .child("/"),
+                            )
+                        }),
                 ),
             )
-            .child(div().h(px(18.)))
-            .child(div().px(px(12.)).child(navigation))
-            .child(div().flex_1())
-            // The Back row sits in the footer, as T3 Code's settings sidebar
-            // has it, its arrow where the sidebar's gear sits so a stray
-            // click on Settings is undone without moving the mouse.
-            .child(
-                // No rule over it: T3 Code's sidebar footer has none.
-                div()
-                    .h(px(44.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("settings-back")
-                            .flex_1()
-                            .h(px(32.))
-                            .px(px(9.))
-                            .rounded(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .cursor_pointer()
-                            .text_size(px(13.))
-                            .text_color(theme.text_secondary)
-                            .hover(|e| e.bg(theme.overlay))
-                            .active(|e| e.opacity(0.7))
-                            .child(icon("arrow-left", 15., theme.text_tertiary))
-                            .child("Back")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                    ),
-            )
+            .child(div().h(px(6.)))
+            .child(div().px(px(10.)).child(navigation))
     }
 
-    /// A titlebar strip the window can be dragged by (double-click zooms).
-    fn settings_drag_region(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .flex_none()
-            .on_double_click(cx.listener(|_, _, window, cx| {
-                window.zoom_window();
-                cx.notify();
-            }))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = true))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.titlebar_move_armed = false))
-            .on_mouse_move(cx.listener(|this, _, window, cx| {
-                if this.titlebar_move_armed {
-                    this.titlebar_move_armed = false;
-                    AppRoot::begin_window_move(window, cx);
-                }
-            }))
-    }
-
-    fn render_settings_content(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_settings_content(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = Theme::current(cx);
         let page = self.settings_page.unwrap_or(SettingsPage::General);
         let content_scrolled = self.settings_scroll.offset().y < px(-1.);
@@ -558,31 +523,47 @@ impl AppRoot {
             SettingsPage::Calls => self.render_calls_settings(cx),
             SettingsPage::Agents => self.render_agents_settings(cx),
         };
-        let inner = div()
-            .w_full()
-            .max_w(px(SETTINGS_CONTENT_MAX_WIDTH))
-            .mx_auto()
-            .child(div().pt(px(2.)).flex_none().text_size(px(18.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(page.label()))
-            .child(body);
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().child(body);
+        let close_hover = theme.overlay;
+        let header = div()
+            .h(px(52.))
+            .flex_none()
+            .px(px(20.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .when(content_scrolled, |e| e.border_b_1().border_color(theme.border))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(px(14.))
+                    .child(div().text_color(theme.text_secondary).child("Settings"))
+                    .child(div().text_color(theme.text_tertiary).child("/"))
+                    .child(div().text_color(theme.text).child(page.label())),
+            )
+            .child(
+                div()
+                    .id("settings-close")
+                    .size(px(28.))
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(close_hover))
+                    .active(|d| d.opacity(0.7))
+                    .child(icon("x", 15., theme.text_secondary))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_layer(Layer::Settings, cx))),
+            );
         div()
             .flex_1()
             .h_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.sidebar_border)
-            .bg(theme.canvas)
-            .child(
-                self.settings_drag_region("settings-content-titlebar", cx)
-                    .h(px(48.))
-                    .pr(px(12.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(super::app::window_controls_with(window, CloseAction::Window, cx))
-                    .when(content_scrolled, |e| e.border_b_1().border_color(theme.border)),
-            )
+            .child(header)
             .child(
                 div().flex_1().min_h_0().relative().child(
                     div()
@@ -595,8 +576,8 @@ impl AppRoot {
                             cx.notify();
                         }))
                         .map(|d| self.autoscroll_on_middle_click(d, &super::scroll_target::ScrollTarget::from(&self.settings_scroll), cx))
-                        .pb(px(48.))
-                        .px(px(32.))
+                        .pb(px(40.))
+                        .px(px(28.))
                         .child(inner),
                 )
                 .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar)),
@@ -650,66 +631,47 @@ impl AppRoot {
             this.note_toggle("composer-rich-text-toggle");
             this.toggle_composer_rich_text_pref(cx)
         });
-        let general = card(
+        // Grouped as T3 Code groups its General page, each row's copy on
+        // one line where it fits.
+        let notifications = card(
             theme,
             vec![
-                setting_row(
-                    theme,
-                    "Open meetings in a separate window",
-                    "Meetings and calls get their own window, so the chat stays where it is. Off, they show over the main window.",
-                    meeting_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Read receipts",
-                    "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
-                    receipts_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Notifications",
-                    "A desktop notification for each new message that isn't in the chat you're looking at; click it to jump there. Muted chats and Do not disturb stay quiet.",
-                    notifications_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Meeting reminders",
-                    "A desktop notification when a meeting's reminder comes due, with Join (to the pre-join screen) and Dismiss. Do not disturb stays quiet.",
-                    reminders_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Notification sound",
-                    "Play Teams' notification sound along with the notification.",
-                    sound_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Keep this computer active",
-                    "Tell Teams you're at this computer even when it has sat idle, so notifications keep coming here instead of to your phone. Off, the phone takes over after five minutes without input, as with the official client.",
-                    always_active_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Rich text composer",
-                    "Show formatting as you type, as Discord's box does: **bold**, *italic*, __underline__, ~~strikethrough~~, `code` and links take their look in the box, the markers staying as typed. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+S wrap the selection. Off, the box is plain text.",
-                    rich_text_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Anonymise file names",
-                    "Attachments go out under a made-up name (their extension kept), so what a file is called on this machine stays here. The mask on a staged attachment makes an exception.",
-                    anonymise_toggle.into_any_element(),
-                ),
-                setting_row(
-                    theme,
-                    "Streamer mode",
-                    "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
-                    streamer_toggle.into_any_element(),
-                ),
+                setting_row(theme, "Notifications", "A desktop notification for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
+                setting_row(theme, "Notification sound", "Play Teams' notification sound with each notification.", sound_toggle.into_any_element()),
+                setting_row(theme, "Meeting reminders", "A notification when a meeting's reminder comes due, with Join and Dismiss.", reminders_toggle.into_any_element()),
+                setting_row(theme, "Keep this computer active", "Notifications stay here when the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
             ],
         );
-        div().flex().flex_col().child(general).into_any_element()
+        let messages = card(
+            theme,
+            vec![
+                setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type. Ctrl+B, Ctrl+I and Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
+            ],
+        );
+        let meetings = card(
+            theme,
+            vec![setting_row(theme, "Open meetings in a separate window", "Meetings and calls get their own window. Off, they show over the main window.", meeting_toggle.into_any_element())],
+        );
+        let privacy = card(
+            theme,
+            vec![
+                setting_row(theme, "Anonymise file names", "Attachments go out under a made-up name, keeping the extension.", anonymise_toggle.into_any_element()),
+                setting_row(theme, "Streamer mode", "Blur names and show initials for pictures, so a stream or recording doesn't show who you talk to.", streamer_toggle.into_any_element()),
+            ],
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(section_title(theme, "Notifications"))
+            .child(notifications)
+            .child(section_title(theme, "Messages"))
+            .child(messages)
+            .child(section_title(theme, "Meetings"))
+            .child(meetings)
+            .child(section_title(theme, "Privacy"))
+            .child(privacy)
+            .into_any_element()
     }
 
     /// Calls: the devices a meeting or call starts on, the camera's
@@ -720,8 +682,8 @@ impl AppRoot {
         let devices = card(
             theme,
             vec![
-                setting_row(theme, "Microphone", "What a meeting or call starts on. The pre-join screen can still change it for that one call.", device_select(&self.mic_select)),
-                setting_row(theme, "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", device_select(&self.speaker_select)),
+                setting_row(theme, "Microphone", "What meetings and calls start on. The pre-join screen can change it for one call.", device_select(&self.mic_select)),
+                setting_row(theme, "Speaker", "Where meetings and calls play. The pre-join screen can change it too.", device_select(&self.speaker_select)),
             ],
         );
         let camera = self.render_camera_settings(theme, cx);
@@ -730,17 +692,17 @@ impl AppRoot {
             this.note_toggle("record-calls-toggle");
             this.toggle_record_calls_pref(cx)
         });
-        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let label = |text: &'static str| section_title(theme, text);
         let recording = card(
             theme,
             vec![setting_row(
                 theme,
                 "Record calls on this computer",
-                "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
+                "Saves each call's audio, shared screen and speakers under ~/.local/share/teams-client/recordings, and transcribes it here when it ends. Nobody in the call is told. The first use fetches a 487 MB speech model.",
                 record_toggle.into_any_element(),
             )],
         );
-        div().flex().flex_col().child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()
+        div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()
     }
 
     /// The camera card: the background, chosen as pills, and a preview
@@ -793,7 +755,7 @@ impl AppRoot {
                 d.cursor_pointer().hover(move |d| d.bg(theme.overlay_strong)).on_click(cx.listener(|this, _, _, cx| this.toggle_settings_camera(cx)))
             });
         let mut rows = vec![
-            setting_row(theme, "Background", "What is behind you on camera in a meeting or call: blurred, or a picture in its place. The pre-join screen and the call's camera menu change the same choice.", choices.into_any_element()),
+            setting_row(theme, "Background", "Blur what is behind you on camera, or put a picture there. The pre-join screen and the call's camera menu share this choice.", choices.into_any_element()),
             setting_row(
                 theme,
                 "Preview",
@@ -830,7 +792,7 @@ impl AppRoot {
     /// let in.
     fn render_agents_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
-        let label = |text: &'static str| div().mt(px(26.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let label = |text: &'static str| section_title(theme, text);
         let serving = self.prefs.mcp_server;
         let server_toggle = toggle_switch("mcp-server-toggle", serving, self.toggle_just_flipped("mcp-server-toggle"), theme, cx, |this, _, cx| {
             this.note_toggle("mcp-server-toggle");
@@ -872,11 +834,11 @@ impl AppRoot {
             vec![setting_row(
                 theme,
                 "MCP server",
-                "While this app runs it serves MCP at http://127.0.0.1:7325/mcp, read-only: chats, channels, the calendar and mail. An agent signs in once; a card in the app asks whether to let it in. Off, nothing listens.",
+                "Serves your chats, channels, calendar and mail to agents at http://127.0.0.1:7325/mcp while the app runs. Each agent asks once, in a card here.",
                 server_toggle.into_any_element(),
             )],
         );
-        div().flex().flex_col().child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
+        div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
     }
 
     /// Appearance, laid out as T3 Code's theme settings (adapted through
@@ -1080,7 +1042,7 @@ impl AppRoot {
             library = library.child(row);
         }
 
-        let label = |text: &'static str| div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_secondary).child(text);
+        let label = |text: &'static str| section_title(theme, text).mt(px(0.)).mb(px(0.));
         div()
             .mt(px(15.))
             .flex()

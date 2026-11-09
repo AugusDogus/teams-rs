@@ -232,11 +232,13 @@ pub(in crate::ui) enum Layer {
     AddThemeDialog,
     OrgModal,
     MattingSetup,
+    /// The settings panel, under every dialog it can open.
+    Settings,
 }
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 28] = [
+    const STACK: [Layer; 29] = [
         Layer::MattingSetup,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
@@ -265,6 +267,7 @@ impl Layer {
         Layer::EventMenu,
         Layer::EventFlyout,
         Layer::EventModal,
+        Layer::Settings,
     ];
 }
 
@@ -299,6 +302,7 @@ impl AppRoot {
             Layer::NewEventForm => self.new_event.is_some(),
             Layer::OrgModal => self.org_modal.is_some(),
             Layer::MattingSetup => self.matting_setup.is_some(),
+            Layer::Settings => self.settings_page.is_some(),
         }
     }
 
@@ -374,6 +378,10 @@ impl AppRoot {
             Layer::AddThemeDialog => self.add_theme_open = false,
             Layer::EventModal => self.event_modal = None,
             Layer::MattingSetup => self.close_matting_setup(),
+            Layer::Settings => {
+                self.settings_page = None;
+                self.transcript_returned(cx);
+            }
         }
         cx.notify();
     }
