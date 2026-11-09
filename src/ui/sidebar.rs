@@ -200,7 +200,8 @@ impl SidebarView {
     fn render_mini_month(&self, m: MiniMonth, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use chrono::Datelike as _;
         let hover_bg = t.overlay;
-        let cell_w = (self.width - 24.) / 7.;
+        // Inset as the rows above are, its title under their icons.
+        let cell_w = (self.width - 36.) / 7.;
         let header = h_flex()
             .h(px(26.))
             .items_center()
@@ -259,7 +260,7 @@ impl SidebarView {
             }
             grid = grid.child(week);
         }
-        v_flex().px(px(12.)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
+        v_flex().px(px(18.)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
     }
 
     /// The key of the section row `ix` sits under, if any.
@@ -454,7 +455,9 @@ impl SidebarView {
                 )
                 .w_full()
                 .h(px(30.))
-                .pl(px(22.))
+                // Inside its team: the glyph under the team's tile, the
+                // name past the team's.
+                .pl(px(40.))
                 .pr(px(8.))
                 .gap(px(6.))
                 .rounded(px(7.))

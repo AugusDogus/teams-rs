@@ -1059,6 +1059,8 @@ impl AppRoot {
                     )
                 })
             })
+            // The window's own controls set apart from the view's.
+            .when(!cfg!(target_os = "macos"), |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(10.)).bg(t.border)))
             .child(window_controls(window, cx))
     }
 }
