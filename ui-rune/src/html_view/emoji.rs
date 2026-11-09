@@ -59,9 +59,11 @@ pub fn pic_of(art: &EmojiArt, custom: &[Emoticon]) -> Option<Pic> {
 /// The emoji's character drawn at no width, so the picture takes its
 /// place: a size above zero, which every layout takes.
 const NO_WIDTH: f32 = 0.01;
-/// Kept after an emoji's character in the text's own size, unseen and not
-/// copied: the word after an inline icon is what the icon is centred on,
-/// and the emoji's character alone, at no width, has no height.
+/// Kept after an emoji's character, unseen and not copied: the word after
+/// an inline icon is what the icon is centred on, and the emoji's
+/// character alone, at no width, has no height. In the text's own size,
+/// or after a picture taller than the text's line in the size whose line
+/// is the picture's ([`lift`]), so that line alone grows to it.
 const CENTRE: &str = "\u{2060}";
 /// After an emoji with no whitespace after it: a hair space, which ends
 /// the word an inline icon keeps to (rune draws nothing for a second icon
@@ -75,6 +77,16 @@ const BEFORE: &str = "\u{200B}";
 /// Whether a line may already end after `c`, or an icon's word ends there.
 fn spacing(c: char) -> bool {
     matches!(c, ' ' | '\n' | '\t')
+}
+
+/// The size [`CENTRE`] takes after a picture `side` points tall in text
+/// drawn in `base`, when the picture is taller than the text's line: an
+/// inline icon takes no height in its line, and rune gives a span of its
+/// own size a line that size times the text's line over its size (rune
+/// 07c369b `text.rs` 747), so this one's line is the picture's height.
+/// The GPUI app's flow grows each line to its own pictures, no other.
+fn lift(side: f32, base: TextStyle) -> Option<f32> {
+    (side > base.line_px() && base.line_px() > 0.0).then(|| side * base.size / base.line_px())
 }
 
 /// A run's text as drawn with its emoji pictures: the text (its helpers
@@ -117,12 +129,13 @@ impl Drawn {
     }
 }
 
-/// `text` with the pictures of `emoji` (ranges of it, in order, apart),
-/// each from `pixels` once its art has come: each character at no width
-/// and unseen, the picture before it, [`CENTRE`] after it, and the
+/// `text`, drawn in `base`, with the pictures of `emoji` (ranges of it,
+/// in order, apart), each from `pixels` once its art has come: each
+/// character at no width and unseen, the picture before it, [`CENTRE`]
+/// after it (which grows a picture's line to it, [`lift`]), and the
 /// helpers that let a line end on either side of it ([`BEFORE`],
 /// [`AFTER`]).
-pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], pixels: impl Fn(&EmojiArt) -> Option<Pixels>) -> Drawn {
+pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], base: TextStyle, pixels: impl Fn(&EmojiArt) -> Option<Pixels>) -> Drawn {
     /// `text[from..to]` drawn as it is: where each boundary after `from`
     /// went (`from`'s own is set).
     fn plain(text: &str, out: &mut String, starts: &mut [usize], ends: &mut [usize], from: usize, to: usize) {
@@ -175,7 +188,7 @@ pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], pixels: impl F
         let icon_at = out.len();
         plain(text, &mut out, &mut starts, &mut ends, r.start, r.end);
         spans.push(Span::new(icon_at, out.len()).size(NO_WIDTH).color(Color::TRANSPARENT));
-        hidden(CENTRE, None, &mut out, &mut spans, &mut uncopied);
+        hidden(CENTRE, lift(*size, base), &mut out, &mut spans, &mut uncopied);
         if text[r.end..].chars().next().is_some_and(|c| !spacing(c)) {
             hidden(AFTER, Some(NO_WIDTH), &mut out, &mut spans, &mut uncopied);
             parted = Some(r.end);
@@ -188,16 +201,6 @@ pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], pixels: impl F
     }
     plain(text, &mut out, &mut starts, &mut ends, at, text.len());
     Drawn { text: out, starts, ends, spans, icons, uncopied }
-}
-
-/// The style `text` is drawn in with its `emoji`: `base`, its lines as
-/// tall as its tallest picture (the GPUI app's flow grows a line to its
-/// pictures: a message of emoji alone has 40 pt lines).
-pub fn style(emoji: &[(Range<usize>, &EmojiArt, f32)], base: TextStyle) -> TextStyle {
-    match emoji.iter().map(|e| e.2).reduce(f32::max) {
-        Some(tallest) if tallest > base.line_px() => base.lh(tallest),
-        _ => base,
-    }
 }
 
 /// The emoji marks of `marks` within `window`, made ranges of the window.
@@ -216,6 +219,9 @@ pub fn in_window<'a>(marks: &'a [(Range<usize>, Mark)], window: &Range<usize>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message's text: 14 on 22.6.
+    const BASE: TextStyle = TextStyle::new(14.0, 400.0).lh(22.6);
 
     /// An emoticon's 20 px frame, by its key.
     fn emoticon(key: &str) -> EmojiArt {
@@ -240,7 +246,7 @@ mod tests {
     #[test]
     fn a_picture_goes_before_its_character_which_is_kept_and_copied() {
         let (art, text) = (smile(), "hi 🙂 ok");
-        let d = draw(text, &[(3..7, &art, 20.0)], art_but(""));
+        let d = draw(text, &[(3..7, &art, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "hi 🙂\u{2060} ok");
         assert_eq!(rooms(&d), [(3, 20.0)]);
         // The character at no width and unseen; the helper unseen and not
@@ -258,7 +264,7 @@ mod tests {
     fn emoji_in_a_row_are_kept_apart_each_its_own_picture() {
         let art = smile();
         let text = "🙂🙂";
-        let d = draw(text, &[(0..4, &art, 20.0), (4..8, &art, 20.0)], art_but(""));
+        let d = draw(text, &[(0..4, &art, 20.0), (4..8, &art, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "🙂\u{2060}\u{200A}\u{200B}🙂\u{2060}");
         assert_eq!(rooms(&d), [(0, 20.0), (13, 20.0)]);
         assert_eq!(d.uncopied, [4..13, 17..20]);
@@ -290,7 +296,7 @@ mod tests {
         let (smile, like, sparkles) = (smile(), emoticon("like"), emoticon("sparkles"));
         // A letter between them: each picture keeps to its own character,
         // the letter apart from both by no width that isn't copied.
-        let d = draw("🙂a🙂", &[(0..4, &smile, 20.0), (5..9, &smile, 20.0)], art_but(""));
+        let d = draw("🙂a🙂", &[(0..4, &smile, 20.0), (5..9, &smile, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "🙂\u{2060}\u{200A}\u{200B}a\u{200B}🙂\u{2060}");
         assert_eq!(kept(&d), [0, 17]);
         assert!(d.spans.iter().any(|s| (s.start, s.end) == (14, 17) && s.size == Some(NO_WIDTH)), "{:?}", d.spans);
@@ -299,12 +305,12 @@ mod tests {
         // second's.
         assert_eq!((d.range(4..5), d.range(0..5), d.range(5..9)), (13..14, 0..14, 17..21));
         // A skin tone left as its character after each.
-        let d = draw("👍🏼👍🏼", &[(0..4, &like, 20.0), (8..12, &like, 20.0)], art_but(""));
+        let d = draw("👍🏼👍🏼", &[(0..4, &like, 20.0), (8..12, &like, 20.0)], BASE, art_but(""));
         assert_eq!(kept(&d).len(), 2, "{:?}", d.text);
         assert_eq!(copied(&d), "👍🏼👍🏼");
         // In a row, the middle one without its art: a blank room of its
         // own between them.
-        let d = draw("🙂✨🙂", &[(0..4, &smile, 20.0), (4..7, &sparkles, 20.0), (7..11, &smile, 20.0)], art_but("sparkles"));
+        let d = draw("🙂✨🙂", &[(0..4, &smile, 20.0), (4..7, &sparkles, 20.0), (7..11, &smile, 20.0)], BASE, art_but("sparkles"));
         assert_eq!(kept(&d).len(), 3, "{:?}", d.text);
         assert_eq!(d.icons.iter().map(|(_, p, _)| p.is_some()).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(copied(&d), "🙂✨🙂");
@@ -316,14 +322,14 @@ mod tests {
         // "🎉Congrats🎉!": a break may come before "Congrats", before the
         // second picture, and before the "!" (a picture is a word of its
         // own in the GPUI app's flow).
-        let d = draw("🎉Congrats🎉!", &[(0..4, &party, 20.0), (12..16, &party, 20.0)], art_but(""));
+        let d = draw("🎉Congrats🎉!", &[(0..4, &party, 20.0), (12..16, &party, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "🎉\u{2060}\u{200A}\u{200B}Congrats\u{200B}🎉\u{2060}\u{200A}\u{200B}!");
         assert_eq!(copied(&d), "🎉Congrats🎉!");
         // Beside spaces and at the ends nothing is added: a line may end
         // there already.
-        let d = draw("a 🎉 b", &[(2..6, &party, 20.0)], art_but(""));
+        let d = draw("a 🎉 b", &[(2..6, &party, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "a 🎉\u{2060} b");
-        let d = draw("🎉", &[(0..4, &party, 20.0)], art_but(""));
+        let d = draw("🎉", &[(0..4, &party, 20.0)], BASE, art_but(""));
         assert_eq!(d.text, "🎉\u{2060}");
     }
 
@@ -332,8 +338,8 @@ mod tests {
         let (smile, sparkles) = (smile(), emoticon("sparkles"));
         let text = "a 🙂 ✨ b";
         let marks = [(2..6, &smile, 20.0), (7..10, &sparkles, 20.0)];
-        let waiting = draw(text, &marks, |_| None);
-        let come = draw(text, &marks, art_but("sparkles"));
+        let waiting = draw(text, &marks, BASE, |_| None);
+        let come = draw(text, &marks, BASE, art_but("sparkles"));
         // The same text, rooms, spans and helpers either way: the art only
         // fills a room, so nothing moves when it comes.
         assert_eq!((waiting.text.as_str(), rooms(&waiting), &waiting.spans, &waiting.uncopied), (come.text.as_str(), rooms(&come), &come.spans, &come.uncopied));
@@ -343,16 +349,32 @@ mod tests {
         assert_eq!(come.icons.iter().map(|(_, p, _)| p.is_some()).collect::<Vec<_>>(), [true, false]);
     }
 
+    /// The line each picture's [`CENTRE`] gives its own line in text of
+    /// `base` (rune's: a span's size times the text's line over its
+    /// size), or `None` where it leaves the text's line as it is.
+    fn lines_of(d: &Drawn, base: TextStyle) -> Vec<Option<f32>> {
+        d.spans.iter().filter(|s| d.text.get(s.start as usize..s.end as usize) == Some(CENTRE)).map(|s| s.size.map(|size| size * base.line_px() / base.size)).collect()
+    }
+
     #[test]
     fn a_line_is_as_tall_as_its_tallest_picture() {
         let art = smile();
-        let base = TextStyle::new(14.0, 400.0).lh(22.6);
-        // Emoji alone (40 pt pictures): 40 pt lines, the text's own size.
-        let alone = style(&[(0..4, &art, 40.0), (5..9, &art, 40.0)], base);
-        assert_eq!((alone.size, alone.line_px()), (14.0, 40.0));
+        // Emoji alone (40 pt pictures): the lines they are on 40 pt, the
+        // text's own size, and no other line: the text's style is the
+        // paragraph's, its line 22.6.
+        let alone = draw("🙂🙂\n\n🙂", &[(0..4, &art, 40.0), (4..8, &art, 40.0), (10..14, &art, 40.0)], BASE, art_but(""));
+        let lines = lines_of(&alone, BASE);
+        assert_eq!(lines.len(), 3, "{:?}", alone.spans);
+        assert!(lines.iter().all(|l| l.is_some_and(|l| (l - 40.0).abs() < 1e-3)), "{lines:?}");
+        // Only the helpers are sized: the blank line between has nothing
+        // but the text's own size.
+        assert!(alone.spans.iter().filter(|s| s.size.is_some_and(|z| z > NO_WIDTH)).all(|s| alone.text.get(s.start as usize..s.end as usize) == Some(CENTRE)));
         // A 20 pt picture in a line of text leaves it as it is.
-        let inline = style(&[(3..7, &art, 20.0)], base);
-        assert_eq!((inline.size, inline.line_px()), (14.0, 22.6));
-        assert_eq!(style(&[], base).line_px(), 22.6);
+        let inline = draw("hi 🙂 ok", &[(3..7, &art, 20.0)], BASE, art_but(""));
+        assert_eq!(lines_of(&inline, BASE), [None]);
+        // In a quote's 12 on 18 text it grows its own line to 20 pt.
+        let quote = TextStyle::new(12.0, 400.0).lh(18.0);
+        let lines = lines_of(&draw("hi 🙂 ok", &[(3..7, &art, 20.0)], quote, art_but("")), quote);
+        assert!(matches!(lines.as_slice(), [Some(l)] if (l - 20.0).abs() < 1e-3), "{lines:?}");
     }
 }

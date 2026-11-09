@@ -123,6 +123,53 @@ pub fn emoji_shown() -> Teams {
     with_pictures(emoji_chat(), pictures)
 }
 
+/// The reply [`emoji_lines`] adds, quoting a long message with an emoji.
+pub const EMOJI_LINES_QUOTE: &str = "1761838800000";
+/// The emoji alone [`emoji_lines`] adds, over two lines with a blank one
+/// between.
+pub const EMOJI_LINES_ALONE: &str = "1761839100000";
+/// What [`EMOJI_LINES_QUOTE`] quotes: long enough to wrap, the flamingo
+/// in its middle.
+pub const EMOJI_LINES_QUOTED: &str =
+    "The release notes go out once the last checks pass: we post them in the channel 🦩 then tell everyone the build is out, the docs are current and the next review round starts on Monday";
+
+/// [`emoji_shown`] and two messages more, each line of their text as tall
+/// as what is on it, as the GPUI app's flow measures a line: Lena's reply
+/// quoting a long message of Tomas's with a flamingo in it (its 12 on 18
+/// lines, the flamingo's 20 pt), and Sam's emoji alone over two lines with
+/// a blank one between (40 pt lines, the blank one the text's). The
+/// flamingo is in the process's emoji table, as the catalog puts it there,
+/// for a quote's text to draw it (`emoji_to_fluent`).
+pub fn emoji_lines() -> Teams {
+    use teams_model::html::emoticon_asset_url;
+    teams_model::html::set_emoji_table(vec![("🦩".to_owned(), "flamingo".to_owned(), "Flamingo".to_owned())]);
+    let party = format!(r#"<span><img src="{}" width="40" height="40" alt="🎉"></span>"#, emoticon_asset_url("party", "40_f"));
+    let added = serde_json::json!([
+        {
+            "id": EMOJI_LINES_QUOTE, "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": "<p>Agreed, ship it</p>",
+            "time": "Oct 30, 10:35 AM", "iso": "2025-10-30T15:35:00.000Z", "from_me": false, "reactions": [], "images": [],
+            "reply": {"author": "Tomas Varga", "author_id": "fx-tomas", "preview": EMOJI_LINES_QUOTED}
+        },
+        {
+            "id": EMOJI_LINES_ALONE, "sender": "Sam Adeyemi", "sender_id": "fx-sam", "html": format!("<p>{party}{party}<br><br>{party}</p>"),
+            "time": "Oct 30, 10:40 AM", "iso": "2025-10-30T15:40:00.000Z", "from_me": false, "reactions": [], "images": []
+        }
+    ]);
+    let mut s = emoji_shown();
+    match serde_json::from_value::<Vec<teams_model::MessageVm>>(added) {
+        Ok(added) => {
+            if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
+                && let crate::state::History::Known(messages) = &mut conv.history
+            {
+                messages.extend(added);
+            }
+            s.m.write().panes[Pane::Main.ix()].rev += 1;
+        }
+        Err(e) => log::warn!("the emoji-lines scene's messages didn't parse: {e}"),
+    }
+    with_pictures(s, vec![(crate::media::Pic::EmojiFrame(emoticon_asset_url("flamingo", "20_f")), crate::fixture_art::emoji_hued(0.9, 20))])
+}
+
 /// The art of emoticons `keys`, a hue each, as the CDN has it: the 20 px
 /// frame a line of text draws, the 40 px one emoji alone draw, and the
 /// lone emoji's still (its reaction's).
@@ -375,6 +422,8 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // Emoji in text drawn as their art, and before it comes.
     ("emoji", |s| *s = emoji_shown()),
     ("emoji-loading", |s| *s = emoji_chat()),
+    // Lines as tall as what is on them: a quote's, emoji alone's.
+    ("emoji-lines", |s| *s = emoji_lines()),
     // For a script to type into (tests/fixtures/scripts/composer.json).
     ("compose", |s| *s = compose()),
     ("composer", |s| *s = composer()),

@@ -304,8 +304,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let src = &inline.text[window.clone()];
     // Without a place to have their art from, emoji are their characters.
     let in_window = if cx.art.is_some() { emoji::in_window(&inline.marks, &window) } else { Vec::new() };
-    let drawn = emoji::draw(src, &in_window, |art| cx.art.and_then(|a| a.pixels(art)));
-    let style = emoji::style(&in_window, style);
+    let drawn = emoji::draw(src, &in_window, style, |art| cx.art.and_then(|a| a.pixels(art)));
     let mut spans = Vec::with_capacity(inline.marks.len() + drawn.spans.len());
     let mut strikes = Vec::new();
     let mut links = Vec::new();

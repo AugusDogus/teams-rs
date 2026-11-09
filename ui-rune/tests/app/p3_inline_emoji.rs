@@ -643,3 +643,55 @@ fn a_quoted_replys_emoji_are_pictures_outside_streamer_mode() {
     assert!(words.iter().any(|w| w.text.as_deref().is_some_and(|t| t.contains('🦩'))), "{words:?}");
     assert_eq!(words.iter().map(|w| pictures_in(&rt, w.rect).len()).sum::<usize>(), 0);
 }
+
+/// Where the lines of text inside `r` are: the middle of each run of
+/// glyphs on one line, top to bottom (glyphs whose middles are within a
+/// third of `line` of each other are one line's).
+fn line_middles(rt: &Runtime<Teams>, r: [f32; 4], line: f32) -> Vec<f32> {
+    let mut ys: Vec<f32> = glyphs_in(rt, r).iter().map(|g| centre(*g).1).collect();
+    ys.sort_by(f32::total_cmp);
+    let mut lines: Vec<Vec<f32>> = Vec::new();
+    for y in ys {
+        match lines.last_mut() {
+            Some(l) if y - l[0] < line / 3.0 => l.push(y),
+            _ => lines.push(vec![y]),
+        }
+    }
+    lines.iter().map(|l| l.iter().sum::<f32>() / l.len() as f32).collect()
+}
+
+#[test]
+fn only_the_lines_holding_a_taller_picture_grow_to_it() {
+    // The GPUI app's flow measures each line on its own: the text's line
+    // height, or its tallest picture's where that is taller.
+    let mut rt = shown(testing::emoji_lines());
+    reveal(&mut rt, testing::EMOJI_LINES_QUOTE);
+    // A quote's 12 on 18 text: the flamingo's line alone 20 pt.
+    let quote = text_in(&rt, testing::EMOJI_LINES_QUOTE, "q");
+    let pictures = pictures_in(&rt, quote.rect);
+    assert_eq!(sides(&pictures), [(20.0, 20.0)], "the flamingo: {pictures:?} in {quote:?}");
+    let lines = line_middles(&rt, quote.rect, 18.0);
+    assert!(lines.len() >= 3, "a quote of several lines: {lines:?} in {quote:?}");
+    let want = (lines.len() - 1) as f32 * 18.0 + 20.0;
+    assert!((quote.rect[3] - want).abs() < 0.75, "{} lines, one of them 20 pt: {want} pt tall, not {}: {quote:?}", lines.len(), quote.rect[3]);
+    // The flamingo fills its line; the lines on no picture's are 18 apart.
+    let (_, flamingo) = pictures[0];
+    let on = lines.iter().position(|y| (y - centre(flamingo).1).abs() < 6.0).unwrap_or_else(|| panic!("the flamingo's line in {lines:?}: {flamingo:?}"));
+    for (n, pair) in lines.windows(2).enumerate() {
+        // Half of each line apart, the text a little low in a taller one.
+        let (pitch, within) = if n + 1 == on || n == on { (19.0, 1.3) } else { (18.0, 0.9) };
+        assert!((pair[1] - pair[0] - pitch).abs() < within, "lines {n} and {} {pitch} apart: {lines:?}", n + 1);
+    }
+
+    // Emoji alone over two lines with a blank one between: 40 pt lines
+    // for the pictures, the text's own for the blank one.
+    reveal(&mut rt, testing::EMOJI_LINES_ALONE);
+    let alone = text_in(&rt, testing::EMOJI_LINES_ALONE, "b0.0").rect;
+    let pictures = pictures_in(&rt, alone);
+    assert_eq!(sides(&pictures), [(40.0, 40.0); 3], "{pictures:?}");
+    let want = 40.0 + TEXT.line_px() + 40.0;
+    assert!((alone[3] - want).abs() < 0.75, "{want} pt tall, not {}: {alone:?}", alone[3]);
+    for (n, top) in [(0, alone[1]), (1, alone[1]), (2, alone[1] + 40.0 + TEXT.line_px())] {
+        assert!((pictures[n].1[1] - top).abs() <= 1.0, "picture {n} fills its line: {:?} in {alone:?}", pictures[n].1);
+    }
+}
