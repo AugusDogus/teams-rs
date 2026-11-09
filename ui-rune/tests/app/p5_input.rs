@@ -2,11 +2,14 @@
 //! text field's Paste dimmed while the clipboard holds nothing; the
 //! Calendars menu and New event's pickers opening as the press goes
 //! down, at the press; New event's attendee suggestions put away as their
-//! field lets the keyboard go, the press landing where it does.
+//! field lets the keyboard go, the press landing where it does; the names
+//! in the suggestion lists, New event's calendars, the event dialog's
+//! title and the Files path blurred in streamer mode.
 
 use rune::{ClipboardContent, Key, Mods, Runtime};
 use teams_model::calendar::CalView;
 use teams_model::new_event::EventPicker;
+use teams_model::streamer::scramble;
 use teams_rune::cal_scenes as fx;
 use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, settle, tap};
 use teams_rune::{Pane, Teams};
@@ -126,4 +129,62 @@ fn the_attendee_suggestions_go_as_their_field_lets_the_keyboard_go_the_press_lan
     settle(&mut rt);
     assert!(rt.state.ui.new_event.title.focused, "the press reached the title");
     assert!(rt.state.ui.layers.event_picker.is_none() && rt.find("ev-sug-option-fx-lena").is_none(), "the suggestions went");
+}
+
+/// Every element drawn under the one keyed `key`.
+fn under(rt: &Runtime<Teams>, key: &str) -> Vec<rune::ElementInfo> {
+    let path = format!("{}/", element(rt, key).path);
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&path) || e.path == path.trim_end_matches('/')).collect()
+}
+
+/// The element under `key` drawing `name` scrambled: it must be blurred.
+fn blurred(rt: &Runtime<Teams>, key: &str, name: &str) {
+    let words = scramble(name);
+    let drawn = under(rt, key);
+    let e = drawn.iter().find(|e| e.text.as_deref().is_some_and(|t| t.contains(words.as_str()))).unwrap_or_else(|| panic!("{name} isn't drawn scrambled under {key}: {drawn:?}"));
+    assert!(e.blur > 0.0, "{name} under {key} blurred: {e:?}");
+}
+
+/// The element keyed `key`'s label drawn under it, blurred: a name a kit
+/// control's label holds, scrambled for assistive technology.
+fn blurred_label(rt: &Runtime<Teams>, key: &str) {
+    let label = element(rt, key).label.unwrap_or_else(|| panic!("{key} has no label"));
+    let drawn = under(rt, key);
+    let e = drawn.iter().find(|e| e.text.as_deref() == Some(label.as_str())).unwrap_or_else(|| panic!("{label:?} isn't drawn under {key}: {drawn:?}"));
+    assert!(e.blur > 0.0, "{label:?} under {key} blurred: {e:?}");
+}
+
+/// The scene `name` drawn in streamer mode.
+fn streamed(name: &str, then: impl FnOnce(&mut Teams)) -> Runtime<Teams> {
+    let (_, scene) = testing::scenes().iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no {name} scene"));
+    let mut s = testing::fixtures();
+    scene(&mut s);
+    then(&mut s);
+    s.m.write().prefs.streamer_mode = true;
+    let mut rt = testing::runtime(s);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+#[test]
+fn streamer_mode_blurs_the_names_kit_labels_held() {
+    // The mention list and the attendee suggestions (the GPUI app's
+    // `name_el` in each row).
+    let rt = streamed("composer-picker", |_| {});
+    blurred(&rt, &format!("{}-content", teams_rune::composer::mentions_key(Pane::Main)), "Lena Hoffmann");
+    let rt = streamed("new-event-suggest", |_| {});
+    blurred(&rt, "ev-sug-content", "Lena Hoffmann");
+    // New event's calendar, on its button and in its list.
+    let rt = streamed("new-event", |s| s.open_event_picker(EventPicker::Calendar, "ev-calendar"));
+    blurred_label(&rt, "ev-calendar");
+    blurred(&rt, "event-picker", "Fixture Holidays");
+    // The event dialog's title: its subject.
+    let rt = streamed("event-modal", |_| {});
+    let subject = rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.subject.clone()).unwrap_or_default();
+    blurred(&rt, "dialog-title", &subject);
+    // The Files path's channel, a button once a folder is open in it.
+    let rt = streamed("files-folder", |_| {});
+    blurred(&rt, "files-crumb-0", "Incidents");
 }

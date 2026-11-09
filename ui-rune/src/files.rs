@@ -179,10 +179,15 @@ pub fn view(s: &Teams, t: &Look) -> El {
             let label = if depth == 0 { t.name(&folder.name) } else { text(&folder.name) };
             row().key(key).px(6.0).child(label.font(k.ty.ui_medium).color(k.c.text_base))
         } else {
-            // A kit button's label is text: the channel's name scrambled in
-            // streamer mode, not blurred (G16).
-            let label = if depth == 0 { t.shown(&folder.name).into_owned() } else { folder.name.clone() };
-            Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
+            // The first is the channel, a title: blurred in streamer mode,
+            // drawn in the kit button's type and ink (`label_with`).
+            let button = if depth == 0 {
+                let (shown, blur) = (t.shown(&folder.name).into_owned(), t.name_blur());
+                Button::new(shown.clone()).label_with(move |font, ink| rune::text(shown).blur(blur).font(font).color(ink))
+            } else {
+                Button::new(folder.name.clone())
+            };
+            button.variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.open_files_folder(depth + 1, None)).build(k).key(key)
         });
     }
     let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(k.ty.ui).color(color).wrap().w_full());

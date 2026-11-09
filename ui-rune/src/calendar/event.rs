@@ -329,7 +329,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
 }
 
 /// The full dialog, as `chrome::Dialog` draws one: its title the event's
-/// (scrambled in streamer mode: a dialog's title is text, G16), the
+/// (its subject blurred in streamer mode, `Dialog::title_with`), the
 /// answers and the meeting's buttons kit buttons, the details, the
 /// invitation and who is coming in cards on the Kit's tokens under them,
 /// at most 720 points tall, the invitation scrolling in its card.
@@ -488,6 +488,15 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
 
     let suffix = if e.series { " - Event instance - Calendar" } else { " - Event - Calendar" };
     let title = format!("{}{suffix}", t.shown(&e.subject));
+    // The subject blurred in streamer mode, as the GPUI app's title bar
+    // draws it (`name_el(&e.subject)` before the rest).
+    let (subject, blur) = (t.shown(&e.subject).into_owned(), t.name_blur());
+    let heading = move |font: rune::TextStyle, ink: rune::Color| -> El {
+        if blur == 0.0 {
+            return text(format!("{subject}{suffix}")).font(font).color(ink);
+        }
+        row().min_w(0.0).child(text(subject).blur(blur).font(font).color(ink).shrink().truncate()).child(text(suffix).font(font).color(ink))
+    };
     let rule = || el().w_full().h(1.0).fill(k.c.border_muted);
     // As tall as the taller of its columns, until the cap: the dialog
     // takes the height of what it holds, as the GPUI app's. The cap is the
@@ -496,7 +505,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     let cap = (height - 48.0).min(720.0) - DIALOG_HEADER;
     let content = row().w_full().shrink().min_h(0.0).items_start().gap(12.0).padding(12.0).child(col().grow(1.0).min_w(0.0).h_full().gap(12.0).child(details).child(body)).child(tracking);
     let inner = col().w_full().max_h(cap).clip_rounded(0.0).child(rule()).child(toolbar).child(rule()).child(content);
-    Dialog::new("event", title, Teams::dismiss_top_layer).width(960.0).child(inner).build(&t)
+    Dialog::new("event", title, Teams::dismiss_top_layer).title_with(heading).width(960.0).child(inner).build(&t)
 }
 
 /// The height `chrome::Dialog`'s header takes over a body when the title

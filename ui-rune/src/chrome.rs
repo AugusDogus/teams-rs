@@ -206,6 +206,9 @@ pub fn menu_heading(t: &Look, label: impl Into<String>) -> El {
 pub struct Dialog {
     key: String,
     title: String,
+    /// The title drawn by the caller in the title's type and ink (a name
+    /// in it blurred in streamer mode); `title` stays its words.
+    title_with: Option<Box<dyn FnOnce(rune::TextStyle, Color) -> El>>,
     description: Option<String>,
     width: f32,
     close: fn(&mut Teams),
@@ -217,7 +220,16 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
-        Dialog { key: key.into(), title: title.into(), description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
+        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
+    }
+
+    /// Draw the title with `f`, given the type and ink it would be set in
+    /// (as rune_kit's `Button::label_with`): a title with a name in it,
+    /// blurred in streamer mode, which a kit Dialog's String title can't
+    /// be (G16). The title given to [`Dialog::new`] stays its label.
+    pub fn title_with(mut self, f: impl FnOnce(rune::TextStyle, Color) -> El + 'static) -> Dialog {
+        self.title_with = Some(Box::new(f));
+        self
     }
 
     /// Keys the panel takes before the control focused in it does (rune
@@ -270,7 +282,11 @@ impl Dialog {
         let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(close).build(k);
         let dismiss = dismiss.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0);
         let title_font = if self.description.is_some() { rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0) } else { k.ty.ui_medium.lh(16.0) };
-        let mut title = col().grow(1.0).gap(4.0).child(text(self.title.clone()).key("dialog-title").font(title_font).color(k.c.text_base));
+        let words = match self.title_with {
+            Some(f) => f(title_font, k.c.text_base),
+            None => text(self.title.clone()).font(title_font).color(k.c.text_base),
+        };
+        let mut title = col().grow(1.0).gap(4.0).child(words.key("dialog-title"));
         if let Some(d) = self.description {
             title = title.child(text(d).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
         }

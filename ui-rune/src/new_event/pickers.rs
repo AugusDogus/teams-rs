@@ -116,11 +116,14 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             let start = draft.start.date();
             return kit(items(Repeat::ALL.into_iter().map(|r| item(r.label(start), draft.repeat == r, move |d| d.repeat = r)).collect()), 240.0);
         }
+        // Ours, as the Calendars menu is: a calendar's name is a name,
+        // blurred in streamer mode, which a kit item's label can't be
+        // (G16); its rows the kit's, the menu opening on the one chosen.
         EventPicker::Calendar => {
             let cals = &s.m.read().calendar.calendars;
-            let mut entries: Vec<MenuEntry> = Vec::new();
+            let mut panel = chrome::menu(&t).min_w(280.0);
             if cals.is_empty() {
-                entries.push(MenuEntry::Label("Loading calendars…".to_owned()));
+                panel = panel.child(chrome::menu_heading(&t, "Loading calendars…"));
             }
             for c in cals {
                 let on = match &draft.calendar {
@@ -128,9 +131,18 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                     None => c.is_default_calendar,
                 };
                 let pick = (!c.is_default_calendar).then(|| c.id.clone());
-                entries.push(MenuEntry::item(item(t.shown(&c.name).into_owned(), on, move |d| d.calendar = pick.clone())));
+                let line = chrome::menu_row(&t, format!("ev-cal-{}", c.id))
+                    .role("menuitemcheckbox")
+                    .checked(on)
+                    .label(t.shown(&c.name).into_owned())
+                    .child(t.name(&c.name).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
+                    .on_press(move |s: &mut Teams| {
+                        s.edit_draft(|d| d.calendar = pick.clone());
+                        s.close_event_picker();
+                    });
+                panel = panel.child(chrome::menu_choice(&t, line, on));
             }
-            return kit(entries, 280.0);
+            panel
         }
         EventPicker::Attendance => chrome::menu(&t)
             .w(250.0)
