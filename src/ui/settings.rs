@@ -552,9 +552,11 @@ impl AppRoot {
                     .items_center()
                     .gap(px(10.))
                     .text_size(px(14.))
-                    .child(div().text_color(theme.text_secondary).child("Settings"))
-                    .child(div().text_color(theme.text_tertiary).child("/"))
-                    .child(div().text_color(theme.text).child(page.label())),
+                    .child(div().text_color(theme.text_tertiary).child("Settings"))
+                    .child(div().text_color(theme.text_ghost).child("/"))
+                    // The page's name, the header's title: above its section
+                    // headings in size.
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(page.label())),
             )
             .child(
                 div()
@@ -955,6 +957,25 @@ impl AppRoot {
                     .border_color(if on { theme.accent } else { gpui::transparent_black() })
                     .cursor_pointer()
                     .child(theme_swatch(&t))
+                    // The one in use says so with a check, not the outline
+                    // alone.
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-4.))
+                                .top(px(-4.))
+                                .size(px(18.))
+                                .rounded_full()
+                                .bg(theme.accent)
+                                .border_2()
+                                .border_color(theme.raised)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("check", 10., gpui::white())),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
             // Each orb names the appearance it's for, lit while it's the one
@@ -1121,8 +1142,9 @@ impl AppRoot {
                                 .on_click(cx.listener(|this, _, _, cx| this.open_add_theme(cx))),
                         ),
                     )
-                    .child(library)
-                    .child(div().text_size(px(12.)).text_color(theme.text_tertiary).child("Choose a light and dark palette independently. System follows your device.")),
+                    // How to read the grid, before it.
+                    .child(div().mt(px(-4.)).px(px(16.)).text_size(px(12.)).text_color(theme.text_tertiary).child("Pick one palette for Light and one for Dark; they needn't be the same theme."))
+                    .child(library),
             )
             .children(self.render_interface_settings(theme, cx))
             .into_any_element()

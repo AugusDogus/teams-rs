@@ -2163,14 +2163,23 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
-            // An answer still owed shows in the card's outline alone: a
-            // word for it doesn't fit beside the time in a week's column.
+            // How you answered, compactly after the time: a check once
+            // accepted, a hollow ring while an answer is owed (nothing on
+            // your own meetings, which ask none).
+            let mark = match e.response.as_deref() {
+                _ if e.cancelled => None,
+                Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
+                Some("Organizer") => None,
+                _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
+            };
             d.child(
                 h_flex()
                     .w_full()
                     .gap(px(4.))
                     .items_center()
-                    .child(detail(range).flex_1())
+                    .child(detail(range))
+                    .children(mark)
+                    .child(div().flex_1())
                     .children(avatar),
             )
         })
