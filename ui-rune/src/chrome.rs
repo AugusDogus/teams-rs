@@ -281,7 +281,8 @@ pub enum Tone {
 /// keys it and gives it its press.
 pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, tone: Tone) -> El {
     // Both from the state colours' `fg` (OpenCode's v2 pair, a salmon red
-    // and a soft green in the dark): its success `icon` is the legacy neon.
+    // and a soft green in the dark; its success `icon` is the legacy neon),
+    // which a palette sets to its `destructive` and T3 Code's emerald.
     let fill = match tone {
         Tone::Danger => k.c.danger.fg,
         Tone::Success => k.c.success.fg,

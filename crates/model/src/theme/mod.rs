@@ -137,10 +137,21 @@ pub struct Theme {
 
     pub warning: Rgba,
     pub success: Rgba,
+    /// What a success control is filled with (a call's Accept, an agent's
+    /// Allow): the palette's [`Self::success`] for the app's own; for a
+    /// T3 Code palette or an imported theme, T3 Code's [`T3_SUCCESS`].
+    pub success_fill: Rgba,
     pub favorite: Rgba,
     pub danger: Rgba,
     pub danger_soft: Rgba,
 }
+
+/// T3 Code's success green, its `--success` (Tailwind's emerald-500, as
+/// its HTML renderer writes it out), alike in light and dark: T3 Code
+/// keeps success apart from its themes, a palette's or an imported one's
+/// ("Success, info, provider, and channel identity colors remain
+/// independent", `apps/web/src/index.css`), where its red is the theme's.
+pub const T3_SUCCESS: Rgba = Rgba::hex(0x10b981);
 
 /// The interface settings that shape every palette (Settings >
 /// Appearance > Interface): T3 Code's contrast and glass opacity.
@@ -242,6 +253,7 @@ impl Theme {
 
             warning: Rgba::hex(0xE0B36A),
             success: Rgba::hex(0x62C987),
+            success_fill: Rgba::hex(0x62C987),
             favorite: Rgba::hex(0xEAB308),
             danger: Rgba::hex(0xE2726A),
             danger_soft: Rgba::hsla(4.0 / 360.0, 0.55, 0.63, 0.10),
@@ -289,6 +301,7 @@ impl Theme {
 
             warning: Rgba::hex(0xA66B20),
             success: Rgba::hex(0x2F8F52),
+            success_fill: Rgba::hex(0x2F8F52),
             favorite: Rgba::hex(0xCA8A04),
             danger: Rgba::hex(0xC64A42),
             danger_soft: Rgba::hsla(4.0 / 360.0, 0.55, 0.52, 0.10),
@@ -350,6 +363,7 @@ impl Theme {
             on_inverse: background,
             warning: color("warning", base.warning),
             success: base.success,
+            success_fill: T3_SUCCESS,
             favorite: base.favorite,
             danger: destructive,
             danger_soft: color("error-surface", destructive.with_alpha(0.10)),

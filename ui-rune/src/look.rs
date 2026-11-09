@@ -175,6 +175,7 @@ pub fn theme_of_kit(k: &Kit) -> model::Theme {
         on_inverse: r(c.text_inverse),
         warning: r(c.warning.fg),
         success: r(c.success.fg),
+        success_fill: r(c.success.fg),
         favorite: r(rune_theme_opencode::scale("amber", k.dark, 9)),
         danger: r(c.danger.fg),
         danger_soft: r(c.danger.bg),
@@ -413,7 +414,10 @@ impl Look {
         (c.hover, c.surface_hover, c.pressed) = (self.overlay, self.overlay, self.overlay_strong);
         let state = |fg: Color, bg: Color| StateColors { bg, fg, border: fg, icon: fg };
         c.danger = state(self.danger, self.danger_soft);
-        c.success = state(self.success, self.success.alpha(0.10));
+        // Filled as T3 Code fills success, whatever the palette (its red is
+        // the palette's `destructive`, its green its own emerald).
+        let success = color(t.success_fill);
+        c.success = state(success, success.alpha(0.10));
         c.warning = state(self.warning, self.warning.alpha(0.10));
         kit
     }

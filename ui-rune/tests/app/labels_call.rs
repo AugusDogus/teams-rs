@@ -144,3 +144,55 @@ fn the_bars_menus_close_by_their_own_close_on_escape_and_a_press_off_them() {
     settle(&mut rt);
     assert_ne!(rt.state.m.read().call.call.as_ref().is_some_and(|c| c.muted), muted, "Mute pressed under the open menu");
 }
+
+/// The call's filled buttons follow the theme: Leave and Decline in its
+/// red (OpenCode's salmon, a palette's `destructive`), Accept in its green
+/// (OpenCode's own; under a T3 Code palette or an imported theme, T3
+/// Code's `--success`, #10b981, which it fills with whatever the theme),
+/// their words in
+/// whichever of black and white reads on the fill.
+#[test]
+fn the_calls_red_and_green_follow_the_theme() {
+    use teams_model::theme::{self as model, ThemePreference};
+    let imported: serde_json::Value = serde_json::from_str(include_str!("../fixtures/themes/imported.json")).unwrap_or_default();
+    let imported: Vec<model::ImportedTheme> = serde_json::from_value(imported["imported_themes"].clone()).unwrap_or_default();
+    for (choice, dark) in [
+        (None, true),
+        (None, false),
+        (Some("builtin:t3-chat:dark"), true),
+        (Some("builtin:t3-chat:light"), false),
+        (Some("builtin:ocean:dark"), true),
+        (Some("imported:fixture-dusk-dark"), true),
+        (Some("imported:fixture-dusk-light"), false),
+    ] {
+        let case = format!("{choice:?} dark {dark}");
+        let (mut s, _) = calls::ringing();
+        {
+            let mut m = s.m.write();
+            m.prefs.theme = if dark { ThemePreference::Dark } else { ThemePreference::Light };
+            m.prefs.dark_theme = choice.filter(|_| dark).map(str::to_owned);
+            m.prefs.light_theme = choice.filter(|_| !dark).map(str::to_owned);
+            m.prefs.imported_themes = imported.clone();
+        }
+        let rt = shown(s);
+        let (red, green) = match choice {
+            None => {
+                let oc = rune_theme_opencode::kit(dark);
+                (oc.c.danger.fg, oc.c.success.fg)
+            }
+            Some(id) => {
+                let theme = teams_rune::look::palette_of(Some(id), dark, &imported).unwrap_or_else(|| panic!("{case}: no palette"));
+                (teams_rune::look::color(theme.danger), teams_rune::look::color(model::Rgba::hex(0x10b981)))
+            }
+        };
+        let decline = element(&rt, "incoming-decline");
+        let accept = element(&rt, "incoming-accept");
+        assert_eq!(decline.fill, red, "{case}: Decline in the theme's red");
+        assert_eq!(accept.fill, green, "{case}: Accept in its green");
+        for (button, label) in [(&accept, "Accept"), (&decline, "Decline")] {
+            let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", button.path)) && e.text.as_deref() == Some(label));
+            let ink = words.and_then(|e| e.text_color).unwrap_or_else(|| panic!("{case}: {label}'s words"));
+            assert!(testing::contrast(ink, button.fill) >= 4.5, "{case}: {label}'s words at {:.2}:1", testing::contrast(ink, button.fill));
+        }
+    }
+}

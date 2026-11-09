@@ -168,3 +168,24 @@ fn opencode_names_no_palette_here_and_draws_the_apps_own() {
         assert_eq!(theme_for(Some(OPENCODE), dark), own);
     }
 }
+
+/// A success control is filled as T3 Code fills one: with its emerald under
+/// every one of its palettes and every imported theme, light or dark (T3
+/// Code keeps success apart from its themes); the app's own palettes fill
+/// with their own green. The green the GPUI app writes in (`success`)
+/// stays as it was.
+#[test]
+fn success_fills_with_t3_codes_emerald_under_its_palettes_and_imported_themes() {
+    assert_eq!(T3_SUCCESS.to_hex(), "#10b981ff");
+    for dark in [true, false] {
+        let own = if dark { Theme::dark() } else { Theme::light() };
+        assert_eq!(own.success_fill, own.success, "the app's own palette, dark {dark}");
+        for p in built_in_palettes() {
+            let t = Theme::from_palette(p.colors(dark), dark);
+            assert_eq!(t.success_fill, T3_SUCCESS, "{} dark {dark}", p.id);
+            assert_eq!(t.success, own.success, "{}'s written green, dark {dark}", p.id);
+        }
+        let imported = Theme::from_palette(&[("background".to_string(), "#20242c".to_string())].into_iter().collect(), dark);
+        assert_eq!(imported.success_fill, T3_SUCCESS, "an imported theme, dark {dark}");
+    }
+}
