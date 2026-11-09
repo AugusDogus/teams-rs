@@ -7,7 +7,9 @@
 //! - **net**: owns the `Rtc` and the UDP socket, and is the only thing that
 //!   mutates the engine (str0m's single-mutation invariant). Sends encoded mic
 //!   frames it receives over a channel, decodes incoming Opus into the
-//!   playback ring.
+//!   playback ring, and hands incoming H.264 to the **video decode** thread
+//!   (a picture takes far longer to decode than a packet to read, and while
+//!   nothing reads the socket its buffer fills and datagrams are dropped).
 //! - **capture**: cpal input callback pushes raw samples to the **encode**
 //!   thread, which downmixes/resamples to 48 kHz mono, denoises (RNNoise),
 //!   Opus-encodes (mono VoIP/SILK wideband, FEC, DTX) and forwards packets to
@@ -870,6 +872,78 @@ struct NetLoop {
     relay: Option<crate::call::turn::Relay>,
 }
 
+/// Access units the decode thread may have waiting: two seconds of a
+/// 30 fps stream.
+const DECODE_QUEUE: usize = 60;
+
+/// A received H.264 access unit, for the decode thread.
+struct AccessUnit {
+    mid: Mid,
+    /// The Teams slot it came on.
+    slot: usize,
+    /// Where its picture goes in [`VideoState::frames`].
+    key: usize,
+    data: Arc<[u8]>,
+}
+
+/// Decode received video on a thread of its own, so the network thread
+/// does nothing slower than a packet's work between reads: a screen
+/// share's keyframe takes tens of milliseconds to decode, and the socket's
+/// buffer holds about that much of a call. Pictures go into `video` (and
+/// the share's access units to the recording); a stream that fails to
+/// decode comes back on the returned receiver, for the network thread to
+/// ask a keyframe of. The thread ends with the sender.
+fn spawn_video_decoder(
+    video: Arc<Mutex<VideoState>>,
+    recorder: Option<crate::call::record::Recorder>,
+    share_slot: usize,
+) -> std::io::Result<(mpsc::SyncSender<AccessUnit>, mpsc::Receiver<Mid>)> {
+    let (tx, rx) = mpsc::sync_channel::<AccessUnit>(DECODE_QUEUE);
+    let (keyframe_tx, keyframe_rx) = mpsc::channel();
+    std::thread::Builder::new().name("teams-video-decode".into()).spawn(move || {
+        let mut decoders: std::collections::HashMap<Mid, openh264::decoder::Decoder> = Default::default();
+        let mut video_seq: u64 = 0;
+        let mut rgba_buf: Vec<u8> = Vec::new();
+        for AccessUnit { mid, slot, key, data } in rx {
+            let dec = match decoders.entry(mid) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(v) => match openh264::decoder::Decoder::new() {
+                    Ok(dec) => v.insert(dec),
+                    Err(e) => {
+                        log::warn!("h264 decoder: {e}");
+                        continue;
+                    }
+                },
+            };
+            match dec.decode(&data) {
+                Ok(Some(yuv)) => {
+                    use openh264::formats::YUVSource as _;
+                    let (w, h) = yuv.dimensions();
+                    rgba_buf.resize(w * h * 4, 0);
+                    yuv.write_rgba8(&mut rgba_buf);
+                    // RGBA → BGRA in place.
+                    for px in rgba_buf.as_chunks_mut::<4>().0 {
+                        px.swap(0, 2);
+                    }
+                    video_seq += 1;
+                    if let (Some(r), true) = (&recorder, slot == share_slot) {
+                        r.share(w as u32, h as u32, &data);
+                    }
+                    if let Ok(mut v) = video.lock() {
+                        v.frames.insert(key, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq });
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::debug!("h264 decode (slot {slot}): {e}; requesting keyframe");
+                    let _ = keyframe_tx.send(mid);
+                }
+            }
+        }
+    })?;
+    Ok((tx, keyframe_rx))
+}
+
 fn net_loop(n: NetLoop) {
     let NetLoop {
         mut rtc,
@@ -897,7 +971,16 @@ fn net_loop(n: NetLoop) {
     // Teams slot (1-based) for a video mid; the last section is the share.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
     let share_slot = video_mids.len();
-    let mut decoders: std::collections::HashMap<Mid, openh264::decoder::Decoder> = Default::default();
+    let (decode_tx, keyframe_rx) = match spawn_video_decoder(video.clone(), recorder.clone(), share_slot) {
+        Ok((tx, rx)) => (Some(tx), Some(rx)),
+        Err(e) => {
+            log::warn!("spawning the video decode thread: {e}; received video is not shown");
+            (None, None)
+        }
+    };
+    // Mids whose access units the decode thread had no room for: a keyframe
+    // is asked for once, when it falls behind.
+    let mut decode_behind: std::collections::HashSet<Mid> = Default::default();
     let mut video_writes: u64 = 0;
     let mut video_rx_units: u64 = 0;
     let mut known_ssrcs: std::collections::HashSet<u32> = Default::default();
@@ -914,8 +997,6 @@ fn net_loop(n: NetLoop) {
     // once a second what we can take.
     let mut video_rx_ssrcs: std::collections::HashSet<u32> = Default::default();
     let mut last_remb = Instant::now();
-    let mut video_seq: u64 = 0;
-    let mut rgba_buf: Vec<u8> = Vec::new();
     let local_addr = match socket.local_addr() {
         Ok(a) => a,
         Err(e) => {
@@ -1013,44 +1094,22 @@ fn net_loop(n: NetLoop) {
                         if video_rx_units % 60 == 1 {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
                         }
-                        let dec = match decoders.entry(d.mid) {
-                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                            std::collections::hash_map::Entry::Vacant(v) => match openh264::decoder::Decoder::new() {
-                                Ok(dec) => v.insert(dec),
-                                Err(e) => {
-                                    log::warn!("h264 decoder: {e}");
-                                    continue;
-                                }
-                            },
-                        };
-                        match dec.decode(&d.data) {
-                            Ok(Some(yuv)) => {
-                                use openh264::formats::YUVSource as _;
-                                let (w, h) = yuv.dimensions();
-                                rgba_buf.resize(w * h * 4, 0);
-                                yuv.write_rgba8(&mut rgba_buf);
-                                // RGBA → BGRA in place.
-                                for px in rgba_buf.as_chunks_mut::<4>().0 {
-                                    px.swap(0, 2);
-                                }
-                                video_seq += 1;
-                                if let (Some(r), true) = (&recorder, slot == share_slot) {
-                                    r.share(w as u32, h as u32, &d.data);
-                                }
-                                if let Ok(mut v) = video.lock() {
-                                    v.frames.insert(
-                                        key,
-                                        VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq },
-                                    );
+                        let Some(tx) = &decode_tx else { continue };
+                        match tx.try_send(AccessUnit { mid: d.mid, slot, key, data: d.data }) {
+                            Ok(()) => {
+                                decode_behind.remove(&d.mid);
+                            }
+                            // Dropped: the pictures after it don't decode
+                            // cleanly until the next keyframe.
+                            Err(mpsc::TrySendError::Full(_)) => {
+                                if decode_behind.insert(d.mid) {
+                                    log::info!("video decode behind on slot {slot}: dropping access units, keyframe requested");
+                                    if let Some(mut w) = rtc.writer(d.mid) {
+                                        let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
+                                    }
                                 }
                             }
-                            Ok(None) => {}
-                            Err(e) => {
-                                log::debug!("h264 decode (slot {slot}): {e}; requesting keyframe");
-                                if let Some(mut w) = rtc.writer(d.mid) {
-                                    let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
-                                }
-                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => {}
                         }
                     }
                     Event::MediaData(d) => {
@@ -1309,6 +1368,13 @@ fn net_loop(n: NetLoop) {
             }
             if video_writes % 60 == 1 {
                 log::info!("video: {video_writes} access units written (pt {pt:?})");
+            }
+            deadline = drain(&mut rtc, &mut decoder, &mut pcm);
+        }
+        // Streams the decode thread couldn't decode: a keyframe for each.
+        while let Some(m) = keyframe_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if let Some(mut w) = rtc.writer(m) {
+                let _ = w.request_keyframe(None, KeyframeRequestKind::Pli);
             }
             deadline = drain(&mut rtc, &mut decoder, &mut pcm);
         }
@@ -2588,6 +2654,38 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         } else {
             dev.default_output_config().context("output config")
         },
+    }
+}
+
+#[cfg(test)]
+mod video_decode_tests {
+    use super::*;
+
+    /// One 64×48 grey picture, encoded as the camera encodes.
+    fn keyframe() -> Arc<[u8]> {
+        use openh264::encoder::{Encoder, EncoderConfig, Profile, UsageType};
+        use openh264::formats::{RgbSliceU8, YUVBuffer};
+        let cfg = EncoderConfig::new().usage_type(UsageType::CameraVideoRealTime).profile(Profile::Baseline);
+        let mut enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg).expect("h264 encoder");
+        let rgb = vec![128u8; 64 * 48 * 3];
+        let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (64, 48)));
+        enc.encode(&yuv).expect("encoded").to_vec().into()
+    }
+
+    #[test]
+    fn a_received_picture_is_decoded_off_the_network_thread_and_a_broken_one_asks_a_keyframe() {
+        let video: Arc<Mutex<VideoState>> = Default::default();
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 7).expect("decode thread");
+        let camera = Mid::from("1");
+        tx.send(AccessUnit { mid: camera, slot: 1, key: 1, data: keyframe() }).expect("queued");
+        let broken = Mid::from("2");
+        tx.send(AccessUnit { mid: broken, slot: 2, key: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
+        assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)).ok(), Some(broken));
+        let frame = video.lock().ok().and_then(|v| v.frames.get(&1).map(|f| (f.width, f.height)));
+        assert_eq!(frame, Some((64, 48)));
+        // The thread ends with its sender, and with it the requests.
+        drop(tx);
+        assert!(keyframes.recv_timeout(Duration::from_secs(5)).is_err());
     }
 }
 
