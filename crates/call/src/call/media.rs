@@ -469,6 +469,7 @@ impl RustMedia {
             std::thread::Builder::new()
                 .name("teams-media-net".into())
                 .spawn(move || {
+                    run_real_time("teams-media-net");
                     net_loop(NetLoop {
                         rtc,
                         socket,
@@ -871,6 +872,27 @@ struct NetLoop {
     /// sends from the relayed address goes through it, and what it
     /// forwards comes in through it.
     relay: Option<crate::call::turn::Relay>,
+}
+
+/// Put the calling thread at real-time priority, as Firefox puts its audio
+/// threads (Mozilla's audio_thread_priority: rtkit on Linux, a time
+/// constraint policy on macOS), so whatever else keeps the processors busy
+/// (a build, a game server) can't keep a call's audio and packets waiting:
+/// on 2026-11-09 a call went choppy under such load, its socket
+/// overflowing. For the network thread, which must never be busy long
+/// (received video is decoded elsewhere), and the mic's encode thread.
+///
+/// The budget asked for is rtkit's whole allowance (200 ms of CPU without
+/// blocking): the crate sets the process's soft RLIMIT_RTTIME to it, and
+/// past a soft limit below the hard one the kernel sends SIGXCPU, which
+/// ends the process. A thread over the hard limit is killed either way,
+/// rtkit's condition for granting the priority. The thread keeps it until
+/// it ends; without rtkit (or its permission) it runs at normal priority.
+fn run_real_time(thread: &str) {
+    match audio_thread_priority::promote_current_thread_to_real_time(SAMPLE_RATE / 5, SAMPLE_RATE) {
+        Ok(_) => log::info!("{thread}: real-time priority"),
+        Err(e) => log::warn!("{thread}: real-time priority refused ({e}); it runs at normal priority, so other load can delay it"),
+    }
 }
 
 /// The receive buffer asked for on the media socket.
@@ -1710,6 +1732,7 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
+                run_real_time("teams-media-encode");
                 if let Err(e) = encode_loop(raw_rx, rate, channels, shared, apm) {
                     log::warn!("encode loop ended: {e:#}");
                 }
@@ -2681,6 +2704,25 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
 #[cfg(test)]
 mod receive_tests {
     use super::*;
+
+    /// Needs rtkit on the system bus, which a build container lacks: run on
+    /// the desktop with `--ignored`.
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "linux")]
+    fn a_media_thread_is_granted_real_time_priority() {
+        let policy = std::thread::spawn(|| {
+            run_real_time("test");
+            // /proc's stat: the policy is the 41st field, counted past the
+            // parenthesised name.
+            let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("stat");
+            stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(38).map(str::to_string))
+        })
+        .join()
+        .expect("thread");
+        // SCHED_FIFO or SCHED_RR.
+        assert!(matches!(policy.as_deref(), Some("1") | Some("2")), "policy {policy:?}");
+    }
 
     #[test]
     fn the_media_socket_gets_a_larger_receive_buffer_than_the_default() {

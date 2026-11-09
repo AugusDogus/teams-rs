@@ -34,6 +34,8 @@ str0m.workspace = true
 turn-client-proto.workspace = true
 # A receive buffer for the media socket that holds a burst of video.
 socket2.workspace = true
+# The network and encode threads at real-time priority while in a call.
+audio_thread_priority.workspace = true
 cpal.workspace = true
 # Video playback of shared files, pure Rust: symphonia demuxes the MP4 and
 # decodes the AAC, rusty_h264-decoder the H.264 (its optional assembly

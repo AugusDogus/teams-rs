@@ -127,6 +127,9 @@ str0m = { version = "0.23", default-features = false, features = ["openssl", "ve
 turn-client-proto = "0.7.3"
 # The media socket's receive buffer (std's UdpSocket doesn't set one).
 socket2 = "0.6"
+# Real-time priority for a call's media threads (rtkit on Linux), as
+# Firefox gives its audio threads.
+audio_thread_priority = "0.38"
 cpal = "0.18"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
 rusty_h264-decoder = { version = "0.14", default-features = false, features = ["std", "global-alloc"] }
