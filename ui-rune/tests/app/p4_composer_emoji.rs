@@ -4,10 +4,10 @@
 //! it first) keeps its character, laid out and edited as text and drawn
 //! clear, its picture over it, as wide as its advance and centred on its
 //! line, in the frame each edit shows, after a wrap and while the box
-//! scrolls; over the selection and under the caret; animated in view;
-//! Backspace takes an emoji whole, copy and send give its character; a
-//! plain box draws characters. Offline on the fixtures, the art fed in by
-//! hand.
+//! scrolls; over the selection and under the caret, a person's card open
+//! or not; a clear gap until its art comes; animated in view; Backspace
+//! takes an emoji whole, copy and send give its character; a plain box
+//! draws characters. Offline on the fixtures, the art fed in by hand.
 
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle};
@@ -293,10 +293,13 @@ fn a_plain_box_draws_the_characters() {
 }
 
 #[test]
-fn an_emoji_without_its_art_is_its_character_until_the_art_comes() {
+fn an_emoji_without_its_art_is_a_clear_gap_until_the_art_comes() {
     let mut rt = boxed("fire 🔥");
+    // The GPUI app's box draws the character clear whether or not its
+    // art is had, and its picture, still loading, as nothing.
     assert!(pictures(&rt).is_empty());
-    assert!(glyph_alphas(&rt).iter().all(|a| *a > 0.0));
+    let alphas = glyph_alphas(&rt);
+    assert!(!alphas.is_empty() && alphas.iter().all(|a| *a == 0.0), "the character clear before its art: {alphas:?}");
     assert!(rt.state.m.read().media.holds(&Pic::Emoji("fire".to_owned())), "its art asked for");
     rt.update(|s, _| {
         s.on_picture(&Pic::Emoji("fire".to_owned()), Ok(Some(art::emoji(40))));
@@ -308,6 +311,44 @@ fn an_emoji_without_its_art_is_its_character_until_the_art_comes() {
     settle(&mut rt);
     assert_eq!(pictures(&rt).len(), 1);
     assert_over_their_characters(&rt, "once its art came");
+    assert!(glyph_alphas(&rt).iter().all(|a| *a == 0.0), "the character still clear under it");
+}
+
+/// The opaque rects (rune's caret, its copy) painted with their corner at
+/// `r`'s, in paint order.
+fn rects_at(rt: &Runtime<Teams>, r: [f32; 4]) -> Vec<usize> {
+    rt.instances.iter().enumerate().filter(|(_, i)| i.params[1] == RECT && i.fill[3] > 0.0 && (i.rect[0] - r[0]).abs() < 0.6 && (i.rect[1] - r[1]).abs() < 0.6).map(|(n, _)| n).collect()
+}
+
+#[test]
+fn a_persons_card_over_the_window_leaves_the_caret_over_the_picture() {
+    let mut rt = boxed("hi 😆 there");
+    caret_to(&mut rt, 3);
+    let copy = element(&rt, "emoji-caret").rect;
+    // Opened as a rest on an avatar opens it: no modal, the box keeps the
+    // keyboard and rune keeps drawing its caret.
+    rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(teams_rune::Layer::ProfileCard));
+    assert!(rt.find("profile-card").is_some(), "the card is drawn");
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the box keeps the keyboard");
+    let pic = pictures(&rt)[0];
+    let picture = rt.instances.iter().position(|i| i.params[1] == IMAGE && i.fill[3] > 0.0 && (i.rect[0] - pic[0]).abs() < 0.6 && (i.rect[1] - pic[1]).abs() < 0.6);
+    let carets = rects_at(&rt, copy);
+    assert!(
+        matches!((picture, carets.as_slice()), (Some(p), [own, .., again]) if *own < p && p < *again),
+        "rune's caret under the picture and its copy over it: picture {picture:?}, carets {carets:?}"
+    );
+    // A modal (a message's menu) takes the keyboard: rune draws no caret
+    // in the box behind it, nor is its copy drawn.
+    rt.update(|s, _| {
+        s.close_layer(teams_rune::Layer::ProfileCard);
+        s.open_msg_menu(Pane::Main, "1793184720027", (760.0, 380.0), None);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(teams_rune::Layer::MsgMenu));
+    assert!(rt.find("emoji-caret").is_none(), "no copy behind a modal");
+    assert!(rects_at(&rt, copy).is_empty(), "nor rune's caret");
 }
 
 #[test]

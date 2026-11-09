@@ -452,6 +452,12 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // box's text selected, the pictures over the selection.
     ("composer-emoji", |s| composer_emoji(s, false)),
     ("composer-emoji-selected", |s| composer_emoji(s, true)),
+    // A person's card open over it (no modal): the caret still over the
+    // rocket.
+    ("composer-emoji-card", |s| {
+        composer_emoji(s, false);
+        s.open_profile("fx-lena", "Lena Hoffmann", "chat-title");
+    }),
     // The mention picker open over the box on "@"; the plain box beside.
     ("composer-picker", |s| {
         *s = composer();

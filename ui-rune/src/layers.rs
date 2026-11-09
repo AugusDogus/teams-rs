@@ -173,6 +173,12 @@ impl Layers {
         Layer::top(|l| self.is_open(l))
     }
 
+    /// Whether an open layer is drawn as a rune modal (`El::modal`), which
+    /// holds the keyboard and makes the window under it inert.
+    pub fn modal_open(&self) -> bool {
+        Layer::STACK.into_iter().any(|l| self.is_open(l) && is_modal(l))
+    }
+
     /// Empty `layer`'s slot. What goes with it outside the slot goes in
     /// [`Teams::close_layer`], which every dismissal ends in.
     fn close(&mut self, layer: Layer) {
@@ -214,6 +220,45 @@ impl Layers {
     }
 }
 
+/// Whether `layer` is drawn as a rune modal: a menu over its backdrop
+/// (`menus::popover`, `menus::kit_menu`), a dialog (`chrome::Dialog`), the
+/// lightbox, the event's flyout, the recap. A person's card
+/// (`chrome::raised_in`) and the emoji and GIF pickers
+/// (`reactions::popup::picker_backdrop`) aren't: the window under them
+/// keeps its keyboard and its caret.
+fn is_modal(layer: Layer) -> bool {
+    match layer {
+        Layer::ProfileCard | Layer::ReactionPicker | Layer::GifPicker => false,
+        Layer::MsgMenu
+        | Layer::SidebarMenu
+        | Layer::LinkMenu
+        | Layer::PresenceMenu
+        | Layer::DurationDialog
+        | Layer::MembersMenu
+        | Layer::OrgModal
+        | Layer::RenameDialog
+        | Layer::AddMemberDialog
+        | Layer::NewSectionDialog
+        | Layer::Lightbox
+        | Layer::ImageMenu
+        | Layer::TextViewer
+        | Layer::SheetViewer
+        | Layer::CalendarsMenu
+        | Layer::EventFlyout
+        | Layer::EventModal
+        | Layer::EventMenu
+        | Layer::NewEventForm
+        // Open only over the new event's form, a dialog.
+        | Layer::EventPicker
+        | Layer::SnoozeMenu
+        | Layer::AddThemeDialog
+        | Layer::MattingSetup
+        // Over the window only (`is_open`); inline it isn't a layer.
+        | Layer::VideoPlayer
+        | Layer::Recap => true,
+    }
+}
+
 impl Teams {
     /// Close `layer` and whatever lives only while it is open (the GPUI
     /// app's `close_layer`). Every dismissal path ends here: Escape, a
@@ -243,6 +288,14 @@ impl Teams {
             Layer::Recap => self.ui.recaps.search.focused = false,
             _ => {}
         }
+    }
+
+    /// Whether a rune modal is open over this window: a modal layer, or
+    /// the palette, a text field's menu or the new custom emoji's dialog,
+    /// which aren't layers. rune draws no caret in a field behind one
+    /// (`runtime/paint/build.rs`: `can_focus`, `runtime/input/focus.rs`).
+    pub fn modal_open(&self) -> bool {
+        self.ui.layers.modal_open() || self.search_open() || self.ui.menus.field_menu.is_some() || self.ui.reacts.new_emoji.is_some()
     }
 
     /// Close the topmost layer, if one is open: what a layer drawn as a

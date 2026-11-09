@@ -7,7 +7,8 @@
 //! it its picture, animated once its strip is had (still until then): a
 //! square as wide as the character's advance and at most the line's height,
 //! centred in the character's box of the line. An emoji whose art hasn't
-//! come shows its character.
+//! come is a clear gap until it does, as the GPUI app's picture draws
+//! nothing while it loads (an `img` with no loading or fallback element).
 //!
 //! rune draws nothing over a field's text but the field's own selection,
 //! glyphs and caret, in one node (`runtime/paint/content.rs`), and takes no
@@ -79,35 +80,30 @@ fn glyph_key(pane: Pane, n: usize) -> String {
 
 /// `field` (`pane`'s box) in its viewport, as `rune::auto_grow` makes one:
 /// `lines.0` lines tall at least, growing with its text to `lines.1`, then
-/// scrolling with the caret kept in view; and over each of its emoji with
-/// art, the picture. `style` is the field's text, `caret` its caret's
-/// colour.
+/// scrolling with the caret kept in view; and each of its emoji drawn
+/// clear, its picture over it once its art is had. `style` is the field's
+/// text, `caret` its caret's colour.
 pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Color, lines: (usize, usize)) -> El {
     let line = style.line_px();
     let media = &s.m.read().media;
-    let drawn: Vec<(BoxEmoji, rune::Pixels)> = s
-        .box_emoji(pane)
-        .into_iter()
-        .filter_map(|e| {
-            let pixels = media.animation(&e.animation()).or_else(|| media.picture(&e.still()).map(|p| p.pixels().clone()))?;
-            Some((e, pixels))
-        })
-        .collect();
+    let found = s.box_emoji(pane);
     let mut field = field;
-    for (n, (e, _)) in drawn.iter().enumerate() {
+    for (n, e) in found.iter().enumerate() {
         field = field.text_highlight(TextHighlight::new(e.range.clone(), Color::TRANSPARENT).color(Color::TRANSPARENT).pad(0.0).key(glyph_key(pane, n)));
     }
     let layer = layer_key(pane);
     let origin = rune::memo::layout(&layer);
     let caret_at = caret_index(s, pane);
     let mut over = Vec::new();
-    for (n, (e, pixels)) in drawn.iter().enumerate() {
+    for (n, e) in found.iter().enumerate() {
+        // No art yet: the clear character's slot stays empty.
+        let Some(pixels) = media.animation(&e.animation()).or_else(|| media.picture(&e.still()).map(|p| p.pixels().clone())) else { continue };
         let (Some(o), Some(r)) = (origin, rune::memo::layout(&glyph_key(pane, n))) else { continue };
         // The character's box: its advance across, its line down.
         let row = ((r[1] + r[3] / 2.0 - o[1]) / line).floor().max(0.0);
         let (x, top) = (r[0] - o[0], row * line);
         let side = r[2].min(line);
-        over.push(el().key(format!("emoji-{n}")).pin(Some(x + (r[2] - side) / 2.0), Some(top + (line - side) / 2.0), None, None).size(side, side).pixels(pixels).inert());
+        over.push(el().key(format!("emoji-{n}")).pin(Some(x + (r[2] - side) / 2.0), Some(top + (line - side) / 2.0), None, None).size(side, side).pixels(&pixels).inert());
         if caret_at == Some(e.range.start) {
             // rune's caret, as `input_caret` draws it: snapped to the
             // pixel, 1.5 pt wide rounded to whole pixels, the middle 80%
@@ -122,13 +118,16 @@ pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Co
     col().key("scroll").w_full().shrink().min_h(min as f32 * line).max_h(max as f32 * line).scroll(ScrollSpec { stick_bottom: false }).child(content)
 }
 
-/// Where `pane`'s field draws its caret, in the text it lays out, while it
-/// draws one: it has the keyboard, takes typing (not while a send goes)
-/// and nothing over the window holds the keyboard.
+/// Where `pane`'s field draws its caret, in the text it lays out, while
+/// rune draws one there (`runtime/paint/build.rs`: a focused field it lets
+/// take focus, `runtime/input/focus.rs` `can_focus`): it has the keyboard,
+/// takes typing (not while a send goes) and no modal is open over it. A
+/// layer that isn't one (a person's card, the emoji grid) leaves rune's
+/// caret drawn, so its copy too.
 fn caret_index(s: &Teams, pane: Pane) -> Option<usize> {
     let c = s.composer(pane);
     let e = &c.edit;
-    if !e.focused || c.sending.is_some() || s.ui.layers.top().is_some() || s.search_open() {
+    if !e.focused || c.sending.is_some() || s.modal_open() {
         return None;
     }
     let (start, _) = e.range();
