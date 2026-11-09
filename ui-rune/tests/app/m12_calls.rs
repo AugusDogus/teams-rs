@@ -298,7 +298,8 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     drag(&mut rt, "inspector-grip", 400.0);
     assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);
     assert_eq!(rt.state.m.read().call.ui.side, Some(CallSide::People), "still open");
-    // A double click on the edge puts the GPUI app's width back, kept too.
+    // A double click on the edge leaves the width as it is: the GPUI
+    // app's strip (`resize.rs` `resize_handle`) has only its press.
     let (x, y) = rt.find("inspector-grip").unwrap_or_else(|| panic!("no edge"));
     rt.pointer_move(x, y);
     for _ in 0..2 {
@@ -306,7 +307,8 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
         rt.pointer_up(x, y);
     }
     settle(&mut rt);
-    assert_eq!((rt.state.m.read().call.ui.panel_w, rt.state.m.read().prefs.call_panel_w), (380.0, 380.0));
+    assert_eq!((rt.state.m.read().call.ui.panel_w, rt.state.m.read().prefs.call_panel_w), (300.0, 300.0), "no reset on a double click");
+    assert!((element(&rt, "call-side-participants").rect[2] - 300.0).abs() < 0.5);
     // Dragged far past the narrowest, it stops there and stays open, as
     // the GPUI app's (rune-kit's panes close past half their narrowest:
     // the edge is a strip of ours over the kit's grip), that width kept

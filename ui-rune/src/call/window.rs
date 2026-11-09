@@ -32,7 +32,7 @@ pub struct Here {
     /// chat's box).
     pub taken: bool,
     /// The side panel as this window's shell holds it (the inspector's
-    /// `PaneState`: the kit's edge drag and double click write to it), in
+    /// `PaneState`: the edge's drag writes to it), in
     /// step with the model's `call.ui.side` and `panel_w`
     /// ([`Teams::sync_call_pane`]): each window has its own, as rune-kit
     /// reaches it through a `fn(&mut Teams) -> &mut PaneState`, which
@@ -191,8 +191,7 @@ impl Teams {
     /// call begun or ended, the other window) opens, closes or sizes the
     /// pane; the pane's edge dragged (`side::edge`, over the kit's grip)
     /// widens the panel in this window alone (`write_here`) and, the drag
-    /// ended or a double click on it reset it, the width is kept as a
-    /// setting and the other window told; the drag stops at the narrowest,
+    /// ended, the width is kept as a setting and the other window told; the drag stops at the narrowest,
     /// as the GPUI app's. Whether that changed what this window draws.
     pub fn sync_call_pane(&mut self) -> bool {
         let model = {

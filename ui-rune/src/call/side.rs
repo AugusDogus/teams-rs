@@ -5,9 +5,8 @@
 //! people in the call, or the meeting's notes; one at a time, under a
 //! header with its close, in the call shell's inspector: its left edge
 //! drags it between teams-model's limits (`SidePanel::CallSide`), never
-//! closing it (a strip of ours over the shell's grip, [`edge`]), a double
-//! click puts it back to the GPUI app's width, and the width is kept as a
-//! setting when the drag ends (`Teams::sync_call_pane`).
+//! closing it (a strip of ours over the shell's grip, [`edge`]), and the
+//! width is kept as a setting when the drag ends (`Teams::sync_call_pane`).
 //!
 //! The notes are the meeting's Loop page, read, followed live and edited
 //! in place (`call::notes`); the header says "read only" while the
@@ -78,8 +77,8 @@ const KIT_GRIP: f32 = 6.0;
 /// over the shell's inspector grip and the GPUI app's strip outside it, so
 /// no press reaches the grip, which closes a pane dragged past half its
 /// narrowest. The width follows the drag in this window and is kept once
-/// it ends (`Teams::sync_call_pane`); a double click puts the GPUI app's
-/// width back. None while the panel is closed.
+/// it ends (`Teams::sync_call_pane`); a double click does nothing, as the
+/// GPUI app's strip has only its press. None while the panel is closed.
 pub(super) fn edge(s: &Teams) -> Option<El> {
     if !s.ui.call_here.pane.is_open() {
         return None;
@@ -113,7 +112,6 @@ pub(super) fn edge(s: &Teams) -> Option<El> {
                     }
                 }
             })
-            .on_double_press(|s: &mut Teams| s.ui.call_here.pane.reset_width())
             // A release lost to the window's losing focus ends the drag too.
             .on_window_focus(|s: &mut Teams, focused, _| {
                 if !focused {
