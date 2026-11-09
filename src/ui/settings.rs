@@ -530,7 +530,9 @@ impl AppRoot {
             SettingsPage::Calls => self.render_calls_settings(cx),
             SettingsPage::Agents => self.render_agents_settings(cx),
         };
-        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().child(body);
+        // The first section's heading sits closer under the header than
+        // one section does under another.
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-12.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
             .h(px(52.))
@@ -596,8 +598,8 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(16.))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
+                            .h(px(44.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 0.9))),
                     )
                 }),
             )

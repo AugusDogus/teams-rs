@@ -570,17 +570,39 @@ impl AppRoot {
                 .child(if self.loading_activity { "Loading activity…" } else { "Nothing here yet: mentions, reactions and replies to you will show up here." })
                 .into_any_element();
         }
-        // Virtualized: only the rows in view are built each frame, and each
-        // is a fixed height.
-        let app = cx.entity();
-        let weak = app.downgrade();
-        let list = gpui::uniform_list("activity-list", self.activity.len(), move |range, _window, cx| {
-            let this = app.read(cx);
-            range.map(|ix| this.render_activity_row(ix, &t, &weak)).collect::<Vec<_>>()
+        // Virtualized: only the rows in view are built each frame, under
+        // a heading for each stretch of days.
+        let items = std::rc::Rc::new(feed_items(&self.activity));
+        let sizes: std::rc::Rc<Vec<gpui::Size<Pixels>>> = std::rc::Rc::new(
+            items
+                .iter()
+                .map(|item| gpui::size(px(1.), px(match item { FeedItem::Heading(_) => ACTIVITY_HEADING_H, FeedItem::Row(_) => ACTIVITY_ROW_H })))
+                .collect(),
+        );
+        let weak = cx.entity().downgrade();
+        let list = gpui_component::v_virtual_list(cx.entity(), "activity-list", sizes, move |this, range, _window, cx| {
+            let t = Theme::current(cx);
+            range
+                .filter_map(|i| items.get(i))
+                .map(|item| match item {
+                    FeedItem::Heading(label) => div()
+                        .h(px(ACTIVITY_HEADING_H))
+                        .px(px(18.))
+                        .pt(px(10.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_tertiary)
+                        .child(*label)
+                        .into_any_element(),
+                    FeedItem::Row(ix) => this.render_activity_row(*ix, &t, &weak),
+                })
+                .collect::<Vec<_>>()
         })
         .track_scroll(&self.activity_scroll)
         .size_full();
-        let target = uniform_target(&self.activity_scroll);
+        let target = ScrollTarget::from(self.activity_scroll.base_handle());
         v_flex()
             .size_full()
             .children(self.render_followed_section(&t, cx))
@@ -592,7 +614,7 @@ impl AppRoot {
                     .min_h_0()
                     .py(px(6.))
                     .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
-                        this.activity_smooth.on_wheel(&uniform_target(&this.activity_scroll), e, window.viewport_size(), true);
+                        this.activity_smooth.on_wheel(&ScrollTarget::from(this.activity_scroll.base_handle()), e, window.viewport_size(), true);
                         cx.notify();
                     }))
                     .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
@@ -776,6 +798,39 @@ impl AppRoot {
 
 /// A feed row's height, the same for every row so the list can be virtualized.
 const ACTIVITY_ROW_H: f32 = 56.;
+/// A day heading's height in the feed.
+const ACTIVITY_HEADING_H: f32 = 34.;
+
+/// What the feed lists: a heading over each stretch of days, then the rows
+/// (by their index in the feed) under it.
+#[derive(Debug, PartialEq)]
+enum FeedItem {
+    Heading(&'static str),
+    Row(usize),
+}
+
+/// The feed's rows, newest first, under "Today", "Yesterday" and
+/// "Earlier" (a heading only where it has rows).
+fn feed_items(feed: &[ActivityVm]) -> Vec<FeedItem> {
+    let today = chrono::Local::now().date_naive();
+    let yesterday = today.pred_opt().unwrap_or(today);
+    let mut items = Vec::with_capacity(feed.len() + 3);
+    let mut last = None;
+    for (ix, a) in feed.iter().enumerate() {
+        let day = chrono::DateTime::from_timestamp_millis(a.when_ms).map(|t| t.with_timezone(&chrono::Local).date_naive());
+        let heading = match day {
+            Some(d) if d >= today => "Today",
+            Some(d) if d == yesterday => "Yesterday",
+            _ => "Earlier",
+        };
+        if last != Some(heading) {
+            items.push(FeedItem::Heading(heading));
+            last = Some(heading);
+        }
+        items.push(FeedItem::Row(ix));
+    }
+    items
+}
 
 #[cfg(test)]
 mod activity_tests {
@@ -787,6 +842,42 @@ mod activity_tests {
             properties: Some(serde_json::json!({ "activity": activity })),
             ..Message::default()
         }
+    }
+
+    /// The feed's rows under one heading per stretch of days, newest first.
+    #[test]
+    fn feed_rows_are_grouped_under_today_yesterday_and_earlier() {
+        let now = chrono::Utc::now();
+        let at = |ago: chrono::Duration| {
+            let when = (now - ago).with_timezone(&chrono::Local);
+            // Noon of that local day, so the test is the same at any hour.
+            let noon = when.date_naive().and_hms_opt(12, 0, 0).and_then(|n| n.and_local_timezone(chrono::Local).single()).unwrap_or(when);
+            feed_message(
+                &noon.timestamp_millis().to_string(),
+                serde_json::json!({
+                    "activityType": "reply", "activityTimestamp": noon.to_rfc3339(),
+                    "sourceThreadId": "19:a@thread.v2", "sourceMessageId": "1", "sourceUserImDisplayName": "K"
+                }),
+            )
+        };
+        let rows = build_activity_list(vec![
+            at(chrono::Duration::days(9)),
+            at(chrono::Duration::days(0)),
+            at(chrono::Duration::days(1)),
+            at(chrono::Duration::days(3)),
+        ]);
+        assert_eq!(
+            feed_items(&rows),
+            vec![
+                FeedItem::Heading("Today"),
+                FeedItem::Row(0),
+                FeedItem::Heading("Yesterday"),
+                FeedItem::Row(1),
+                FeedItem::Heading("Earlier"),
+                FeedItem::Row(2),
+                FeedItem::Row(3),
+            ]
+        );
     }
 
     /// Rows as captured on 2026-09-01: a mention in a group chat and a

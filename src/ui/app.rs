@@ -1043,7 +1043,7 @@ pub struct AppRoot {
     mention_rows: HashMap<(String, String), MentionRow>,
     /// The feed's list: eased wheel scrolling, a scrollbar and
     /// middle-click autoscroll like the other long lists.
-    activity_scroll: gpui::UniformListScrollHandle,
+    activity_scroll: VirtualListScrollHandle,
     activity_smooth: SmoothScroll,
     activity_bar: std::rc::Rc<ScrollbarState>,
     /// The event dialog's two scrolling regions (the invitation's body and
@@ -2174,7 +2174,7 @@ impl AppRoot {
             loading_activity: false,
             activity_tab: activity::ActivityTab::Feed,
             mention_rows: HashMap::new(),
-            activity_scroll: gpui::UniformListScrollHandle::new(),
+            activity_scroll: VirtualListScrollHandle::new(),
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),
             event_body_scroll: ScrollHandle::new(),
@@ -3118,7 +3118,7 @@ impl Render for AppRoot {
             | self.event_preview_smooth.tick(&ScrollTarget::from(&self.event_preview_scroll))
             | self.viewer_smooth.tick(&uniform_target(&self.viewer_scroll))
             | self.emoji_smooth.tick(&uniform_target(&self.emoji_scroll))
-            | self.activity_smooth.tick(&uniform_target(&self.activity_scroll))
+            | self.activity_smooth.tick(&ScrollTarget::from(self.activity_scroll.base_handle()))
             | self.gif_smooth.tick(&uniform_target(&self.gif_scroll));
         if animating {
             window.request_animation_frame();

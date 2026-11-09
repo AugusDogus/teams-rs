@@ -1447,7 +1447,7 @@ impl AppRoot {
                 (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
                 _ => msg.time.clone(),
             };
-            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting"))
+            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting ended"))
                 .child(div().child(span))
                 .when_some(event.duration_secs, |r, secs| {
                     r.child(div().text_color(t.text_tertiary).child("·")).child(div().font_weight(FontWeight::SEMIBOLD).child(short_duration(secs)))

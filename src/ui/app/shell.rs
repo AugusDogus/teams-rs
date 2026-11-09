@@ -233,17 +233,32 @@ impl AppRoot {
         if view <= 0. {
             return;
         }
-        let top: f32 = rows[..ix].iter().map(crate::ui::sidebar::row_height).sum();
-        let bottom = top + crate::ui::sidebar::row_height(&rows[ix]);
+        let heights: Vec<f32> = rows.iter().map(crate::ui::sidebar::row_height).collect();
+        let top: f32 = heights[..ix].iter().sum();
+        let bottom = top + heights[ix];
         let shown = -f32::from(handle.offset().y);
-        let to = if top < shown {
-            Some(top)
-        } else if bottom > shown + view {
-            Some(bottom - view)
-        } else {
-            None
-        };
-        if let Some(y) = to {
+        // Clear of the edges (where the list fades and the pinned heading
+        // sits), or else moved to a third of the way down, starting on a
+        // row so none is cut at the top.
+        let margin = 32.;
+        if top < shown + margin || bottom > shown + view - margin {
+            let total: f32 = heights.iter().sum();
+            let want = (top - view / 3.).clamp(0., (total - view).max(0.));
+            let mut y = 0.;
+            let mut first = 0;
+            for h in &heights {
+                if y + h > want {
+                    break;
+                }
+                y += h;
+                first += 1;
+            }
+            // Under a section's pinned heading, which covers the end of
+            // the row above instead.
+            let pinned = !matches!(rows.get(first), Some(SideRow::Section { .. })) && rows[..first].iter().any(|r| matches!(r, SideRow::Section { .. }));
+            if pinned {
+                y = (y - crate::ui::sidebar::PINNED_HEADING_H).max(0.);
+            }
             handle.set_offset(gpui::point(px(0.), px(-y)));
         }
         self.sidebar_reveal_pending = None;

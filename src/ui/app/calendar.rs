@@ -2118,6 +2118,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .py(px(if one_row { 2. } else { 4. }))
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
+        // What has ended steps back, as the sidebar's agenda dims it.
+        .when(!active && e.end.is_some_and(|end| end < chrono::Local::now()), |d| d.opacity(0.6))
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.
@@ -2147,15 +2149,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
-            // An answer still owed (tentative, or none yet) is marked by a
-            // "?" before the time, as well as by the dashed outline.
-            let owed = !answered && !e.cancelled;
+            // An answer still owed shows in the dashed outline alone: a
+            // word for it doesn't fit beside the time in a week's column.
             d.child(
                 h_flex()
                     .w_full()
                     .gap(px(4.))
                     .items_center()
-                    .when(owed, |r| r.child(div().flex_none().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(hue).child("?")))
                     .child(detail(range).flex_1())
                     .children(avatar),
             )

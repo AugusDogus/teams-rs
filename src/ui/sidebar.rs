@@ -1097,6 +1097,9 @@ fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: b
         .child(label)
 }
 
+/// The height of the section heading pinned over a scrolled list.
+pub(crate) const PINNED_HEADING_H: f32 = 28.;
+
 impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
@@ -1129,7 +1132,6 @@ impl Render for SidebarView {
             }
             current.filter(|(_, at)| *at < top - 1.).map(|(label, _)| label)
         };
-        let has_pinned = pinned_section.is_some();
         let more_below = scroll_handle.offset().y > -scroll_handle.max_offset().y + px(1.);
         v_flex()
             .w(px(w))
@@ -1329,12 +1331,14 @@ impl Render for SidebarView {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(28.))
+                            .h(px(PINNED_HEADING_H))
                             .px(px(18.))
                             .flex()
                             .items_center()
                             .gap(px(4.))
                             .bg(t.sidebar)
+                            .border_b_1()
+                            .border_color(t.sidebar_border)
                             .occlude()
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
@@ -1342,20 +1346,7 @@ impl Render for SidebarView {
                             .child(Icon::new(IconName::ChevronDown).size(px(12.)).text_color(t.text_ghost))
                             .child(label)
                     }))
-                    // And a short shade under it, so the row it cuts reads as
-                    // scrolled under rather than cropped.
-                    .when(self.scroll.base_handle().offset().y < px(-1.), |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(if has_pinned { 28. } else { 0. }))
-                                .left_0()
-                                .right_0()
-                                .h(px(22.))
-                                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.sidebar, 0.35), gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 1.))),
-                        )
-                    })
-                    // The same at the bottom, over the footer, while rows go on.
+                    // A short shade at the bottom, over the footer, while rows go on.
                     .when(more_below, |d| {
                         d.child(
                             div()
