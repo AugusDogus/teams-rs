@@ -13,8 +13,9 @@
 //!
 //! Memory is bounded in entries and in decoded bytes: past either bound,
 //! the pictures used longest ago go, except those in view now
-//! ([`Media::show`]). One request per picture is ever on its way, and one
-//! that failed is asked for again only after [`RETRY_AFTER`].
+//! ([`Media::show`]) and the bundled art ([`Media::with_bundled`]). One
+//! request per picture is ever on its way, and one that failed is asked
+//! for again only after [`RETRY_AFTER`].
 
 pub mod anim;
 pub mod keep;
@@ -268,6 +269,8 @@ pub struct Media {
     copies: Vec<Copied>,
     /// Where what the live copy fetches is kept (`keep.rs`).
     pub keep: keep::Keeper,
+    /// The bundled pictures, decoded from the start and never let go.
+    bundled: HashSet<Pic>,
 }
 
 struct Entry {
@@ -332,13 +335,15 @@ impl Media {
             reduced_motion: Cell::new(false),
             copies: Vec::new(),
             keep: keep::Keeper::Store,
+            bundled: HashSet::new(),
         }
     }
 
-    /// `pictures` in hand from the start, decoded now: the classic six
-    /// reactions' bundled art, which the GPUI app has from its start
-    /// (`load_reaction_images`), so a face of one is never blank. One
-    /// that doesn't decode is asked for as any other.
+    /// `pictures` in hand from the start, decoded now and kept whatever
+    /// the bounds: the classic six reactions' bundled art, which the GPUI
+    /// app has from its start for its whole life (`load_reaction_images`),
+    /// so a face of one is never blank. One that doesn't decode is asked
+    /// for as any other.
     pub fn with_bundled(mut self, pictures: impl IntoIterator<Item = (Pic, &'static [u8])>) -> Media {
         for (pic, bytes) in pictures {
             let image = self.cache.load(bytes);
@@ -348,6 +353,7 @@ impl Media {
             }
             let shown = Shown { bytes: decoded_bytes(&image), picture: Picture(image) };
             self.bytes += shown.bytes;
+            self.bundled.insert(pic.clone());
             self.entries.insert(pic, Entry { slot: Slot::Ready(shown), used: 0 });
         }
         self
@@ -558,8 +564,9 @@ impl Media {
     }
 
     /// Past either bound, let the pictures used longest ago go (not those
-    /// in view, nor those on their way): the candidates found and ordered
-    /// once, then let go oldest first until both bounds hold.
+    /// in view, those on their way, nor the bundled ones): the candidates
+    /// found and ordered once, then let go oldest first until both bounds
+    /// hold.
     fn trim(&mut self) {
         let over = |m: &Media| m.entries.len() > m.limits.entries || m.bytes > m.limits.bytes;
         if !over(self) {
@@ -569,7 +576,7 @@ impl Media {
         let mut candidates: Vec<(u64, Pic)> = self
             .entries
             .iter()
-            .filter(|(pic, e)| matches!(e.slot, Slot::Ready(_) | Slot::Missing { .. }) && !shown.contains(pic))
+            .filter(|(pic, e)| matches!(e.slot, Slot::Ready(_) | Slot::Missing { .. }) && !shown.contains(pic) && !self.bundled.contains(*pic))
             .map(|(pic, e)| (e.used, pic.clone()))
             .collect();
         candidates.sort_unstable_by_key(|(used, _)| *used);

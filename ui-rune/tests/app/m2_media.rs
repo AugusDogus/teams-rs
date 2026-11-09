@@ -171,6 +171,29 @@ fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those
 }
 
 #[test]
+fn past_its_bounds_the_store_keeps_the_classic_six_bundled_faces_drawn() {
+    // The GPUI app holds the bundled faces for its whole life
+    // (`load_reaction_images`), so a face of one is never blank: none may
+    // go, however long ago it was last drawn.
+    let mut s = signed_in(no_cache());
+    let six: Vec<Pic> = teams_rune::reactions::bundled_art().map(|(pic, _)| pic).collect();
+    assert_eq!(six.len(), 6);
+    s.m.write().media = Media::quiet(None, Limits { entries: six.len() + 2, bytes: usize::MAX }).with_bundled(teams_rune::reactions::bundled_art());
+    let mut rt = shown(s);
+    let avatar = |n: usize| Pic::Avatar(format!("fx-gone-{n}"));
+    for n in 0..5 {
+        arrives(&mut rt, avatar(n), art::portrait(&format!("fx-gone-{n}"), 64));
+    }
+    let media = &rt.state.m.read().media;
+    for pic in &six {
+        assert!(media.picture(pic).is_some(), "{pic:?} drawn, never asked for again");
+        assert!(!media.pending(pic));
+    }
+    assert_eq!(media.len(), six.len() + 2, "still bounded");
+    assert!(media.holds(&avatar(3)) && media.holds(&avatar(4)) && !media.holds(&avatar(0)), "the oldest of the rest went");
+}
+
+#[test]
 fn a_messages_picture_fills_the_box_kept_for_it_and_opens_in_the_lightbox() {
     let mut rt = shown(showcase());
     let row = format!("m-{MIRA_PICTURE}");
