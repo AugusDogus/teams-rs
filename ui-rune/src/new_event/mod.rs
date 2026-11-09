@@ -64,10 +64,6 @@ pub struct NewEventUi {
     /// where the picker opens (the GPUI app's `open_event_picker(which,
     /// e.position)`); none when the keyboard opened it, under its control.
     pub picker_at: Option<(f32, f32)>,
-    /// Where the pointer is over Event and Series (a kit segmented
-    /// control, whose pick says nothing of a press): Series's Repeat list
-    /// opens there.
-    pub series_pointer: Option<(f32, f32)>,
 }
 
 /// The key of the day preview's scrolling body.

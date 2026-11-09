@@ -1,9 +1,11 @@
 //! Input as the GPUI app takes it, past `p5_input`: a suggestion list's
 //! row picked as the press on it goes down, the pointer over a row only
-//! lighting it.
+//! lighting it; and New event's Series opening how it repeats as the press
+//! goes down.
 
 use rune::{Key, Mods, Runtime};
 use teams_model::calendar::CalView;
+use teams_model::new_event::EventPicker;
 use teams_rune::cal_scenes as fx;
 use teams_rune::testing::{self, DESIGN_REVIEW, element, settle};
 use teams_rune::{Pane, PickerItem, Teams};
@@ -99,4 +101,28 @@ fn an_attendee_suggestion_is_invited_as_the_press_goes_down() {
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert_eq!(invited(&rt), Some(1), "once");
+}
+
+#[test]
+fn series_opens_how_it_repeats_as_the_press_goes_down_at_the_press() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.open_new_event();
+    let mut rt = shown(s);
+    let [bx, by, bw, bh] = element(&rt, "ev-series").rect;
+    let (px, py) = (bx + bw - 12.0, by + bh / 2.0 + 3.0);
+    rt.pointer_move(px, py);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(px, py);
+    settle(&mut rt);
+    let open = |rt: &Runtime<Teams>| rt.state.new_event_draft().and_then(|d| d.picker.as_ref().map(|p| p.0));
+    assert_eq!(open(&rt), Some(EventPicker::Repeat), "open before the release");
+    let [mx, my, mw, mh] = element(&rt, "event-picker-menu").rect;
+    assert!(((mx - px).abs() < 1.0 || (mx + mw - px).abs() < 1.0) && ((my - py).abs() < 1.0 || (my + mh - py).abs() < 1.0), "at the press: {mx},{my}");
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert_eq!(open(&rt), Some(EventPicker::Repeat), "the release changes nothing");
+    // Event, as the GPUI app's, on the click.
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(open(&rt), None);
 }

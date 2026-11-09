@@ -4,7 +4,7 @@
 
 use chrono::Duration;
 use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -143,38 +143,78 @@ pub fn standing_label(standing: Standing, unknown: &'static str, t: &Look) -> (&
     }
 }
 
+/// Event or Series as the kit's segmented control draws its segments
+/// (rune-kit 07c369b `segmented.rs`, equal segments as wide as the widest
+/// label, the raised indicator sliding between them), keyed `ev-series`:
+/// Event picked as a press on it ends, as the GPUI app's `on_click`;
+/// Series opening how it repeats as the press on it goes down, at the
+/// press, as the GPUI app's `on_mouse_down` (`open_event_picker(Repeat,
+/// e.position)`), under the control from the keyboard (Space, or the
+/// arrows reaching it). The kit's control picks on the release only.
+fn kind_control(series: bool, t: &Look) -> El {
+    let k = &t.kit;
+    let c = &k.c;
+    let font = rune::TextStyle { line_height: 13.0, ..k.ty.ui };
+    let selected = usize::from(series);
+    let indicator = el()
+        .key("indicator")
+        .h(28.0)
+        .radius(6.0)
+        .fill(c.bg_base)
+        .box_shadow(rune::Shadow { spread: 0.5, color: c.border_strong, ..Default::default() })
+        .token_motion(k.motion.control)
+        .a11y_hidden()
+        .grid_cell(selected);
+    let segment = |i: usize, label: &str| {
+        let on = selected == i;
+        let mut words = text(label.to_owned()).key("label").font(font).color(if on { c.text_base } else { c.text_muted }).truncate().a11y_hidden();
+        if !on {
+            words = words.group_color(c.text_base);
+        }
+        let seg = row()
+            .key(format!("segment{i}"))
+            .role("radio")
+            .focusable(true)
+            .focus_selected(on)
+            .focus_ring(2.0, 1.0, c.border_focus)
+            .label(label.to_owned())
+            .position_in_set(i + 1, 2)
+            .grow(1.0)
+            .shrink()
+            .h(28.0)
+            .px(12.0)
+            .center()
+            .radius(6.0)
+            .grid_cell(i)
+            .child(words);
+        if on { seg } else { k.interactive(seg) }
+    };
+    let event = segment(0, "Event").on_press(|s: &mut Teams| s.edit_draft(|d| d.repeat = Repeat::Never));
+    let open = |s: &mut Teams, at: Option<(f32, f32)>| s.open_event_picker_at(EventPicker::Repeat, "ev-series", at);
+    let is_open = |s: &Teams| s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, _)| *w == EventPicker::Repeat);
+    let series_seg = crate::menus::opens_on_press_down(segment(1, "Series"), open, is_open);
+    row()
+        .key("ev-series")
+        .role("radiogroup")
+        .focus_group()
+        .h(28.0)
+        .center_y()
+        .radius(6.0)
+        .fill(c.layer_01)
+        .box_shadow(rune::Shadow { spread: 0.5, color: c.border_base, ..Default::default() })
+        .equal_columns(2)
+        .child(indicator)
+        .child(event)
+        .child(series_seg)
+}
+
 /// The Details view.
 fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let k = &t.kit;
     let draft = &form.draft;
     let series = draft.repeat != Repeat::Never;
     let rule = || el().w(1.0).h(20.0).fill(k.c.border_muted);
-    // Event or Series, a kit segmented control: Series opens how it
-    // repeats at the pointer that picked it (the GPUI app's opens at the
-    // press), under the control from the keyboard. The pointer's place
-    // over it is noted as it moves, with no view run.
-    let kind = SegmentedControl::new(&["Event", "Series"], Some(usize::from(series)))
-        .fit()
-        .on_pick(|s: &mut Teams, i: usize, _: &mut Tx| {
-            if i == 0 {
-                s.edit_draft(|d| d.repeat = Repeat::Never);
-            } else {
-                let at = s.ui.new_event.series_pointer;
-                s.open_event_picker_at(EventPicker::Repeat, "ev-series", at);
-            }
-        })
-        .build(k)
-        .key("ev-series")
-        .on_pointer_move_local(|s: &mut Teams, p, tx| {
-            s.ui.new_event.series_pointer = Some((p.window_x, p.window_y));
-            tx.live_only();
-        })
-        .on_hover_change(|s: &mut Teams, inside, tx| {
-            if !inside {
-                s.ui.new_event.series_pointer = None;
-            }
-            tx.live_only();
-        });
+    let kind = kind_control(series, t);
     let toolbar = row()
         .w_full()
         .px(16.0)
