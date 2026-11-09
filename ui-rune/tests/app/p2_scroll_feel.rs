@@ -117,6 +117,7 @@ fn a_notch_at_the_end_does_nothing_and_the_glide_stops_at_the_end() {
     // (The rows measured on the way down move the end a little.)
     let end = rt.state.scroll_pos(Surface::Sidebar).map_or(0.0, |p| p.max[1]);
     assert!(end - down[0] < 120.0, "less than a notch left: {end} from {}", down[0]);
+    assert!(down[1] > down[0] && down[1] < end, "it glides there, not at once: {down:?}");
     assert_eq!(down.last().copied(), Some(end), "it glides to the end and no further: {down:?}");
     assert!(down.windows(2).all(|w| w[1] >= w[0]), "{down:?}");
 }
