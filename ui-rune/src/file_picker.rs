@@ -149,10 +149,24 @@ pub mod portal {
     /// Ask for files on the session bus, on a thread of its own; `answer`
     /// runs there with what came back.
     pub fn open(request: Request, answer: impl FnOnce(Picked) + Send + 'static) {
-        let spawned = std::thread::Builder::new().name("teams-rune-file-picker".into()).spawn(move || {
+        open_with(request, answer, |work| std::thread::Builder::new().name("teams-rune-file-picker".into()).spawn(work).map(drop));
+    }
+
+    /// [`open`] on what `spawn` starts `work` on. When it doesn't start,
+    /// `answer` hears so here (Attach's toast, Import theme's message)
+    /// rather than never.
+    pub fn open_with(request: Request, answer: impl FnOnce(Picked) + Send + 'static, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) {
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(Some(answer)));
+        let once = answer.clone();
+        let reply = move |picked: Picked| {
+            if let Some(answer) = once.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                answer(picked);
+            }
+        };
+        let spawned = spawn(Box::new(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(r) => r,
-                Err(e) => return answer(Err(FileDialogError(format!("the file picker's runtime didn't start: {e}")))),
+                Err(e) => return reply(Err(FileDialogError(format!("the file picker's runtime didn't start: {e}")))),
             };
             let picked = runtime.block_on(async move {
                 let conn = tokio::time::timeout(RPC_TIMEOUT, Connection::session()).await.map_err(|_| unavailable())?.map_err(|_| unavailable())?;
@@ -160,10 +174,13 @@ pub mod portal {
                 let _ = conn.close().await;
                 picked
             });
-            answer(picked)
-        });
+            reply(picked)
+        }));
         if let Err(e) = spawned {
             log::warn!("the file picker's thread didn't start: {e}");
+            if let Some(answer) = answer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                answer(Err(FileDialogError(format!("the file picker's thread didn't start: {e}"))));
+            }
         }
     }
 
@@ -230,6 +247,16 @@ mod tests {
     use zbus::{OwnedObjectPath, OwnedVariant, Variant, interface};
 
     use super::portal::{self, Request};
+
+    #[test]
+    fn a_picker_whose_thread_doesnt_start_answers_with_why() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let request = Request::files("Open", String::new());
+        portal::open_with(request, move |picked| tx.send(picked).unwrap_or_default(), |_| Err(std::io::Error::other("no threads left")));
+        let Ok(Err(e)) = rx.try_recv() else { panic!("answered at once with the failure") };
+        assert!(e.0.contains("thread didn't start") && e.0.contains("no threads left"), "{}", e.0);
+        assert!(rx.try_recv().is_err(), "once");
+    }
 
     #[test]
     fn the_request_asks_for_several_files_as_the_gpui_apps_does() {
