@@ -110,6 +110,19 @@ fn the_calendars_menu_and_new_events_pickers_open_as_the_press_goes_down_at_the_
     testing::press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
 
+    // Series, a kit segmented control: its Repeat list where it was pressed.
+    let [bx, by, bw, bh] = element(&rt, "ev-series").rect;
+    let (px, py) = (bx + bw - 12.0, by + bh / 2.0 + 3.0);
+    rt.pointer_move(px, py);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().and_then(|d| d.picker.as_ref().map(|p| p.0)), Some(EventPicker::Repeat));
+    assert!(hangs_from(&rt, "event-picker-menu", px, py), "at the press: {:?}", element(&rt, "event-picker-menu").rect);
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+
     // From the keyboard: under its control.
     rt.update(|s, _| s.open_event_picker(EventPicker::ShowAs, "ev-showas"));
     settle(&mut rt);

@@ -150,18 +150,31 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let series = draft.repeat != Repeat::Never;
     let rule = || el().w(1.0).h(20.0).fill(k.c.border_muted);
     // Event or Series, a kit segmented control: Series opens how it
-    // repeats, under the control.
+    // repeats at the pointer that picked it (the GPUI app's opens at the
+    // press), under the control from the keyboard. The pointer's place
+    // over it is noted as it moves, with no view run.
     let kind = SegmentedControl::new(&["Event", "Series"], Some(usize::from(series)))
         .fit()
         .on_pick(|s: &mut Teams, i: usize, _: &mut Tx| {
             if i == 0 {
                 s.edit_draft(|d| d.repeat = Repeat::Never);
             } else {
-                s.open_event_picker(EventPicker::Repeat, "ev-series");
+                let at = s.ui.new_event.series_pointer;
+                s.open_event_picker_at(EventPicker::Repeat, "ev-series", at);
             }
         })
         .build(k)
-        .key("ev-series");
+        .key("ev-series")
+        .on_pointer_move_local(|s: &mut Teams, p, tx| {
+            s.ui.new_event.series_pointer = Some((p.window_x, p.window_y));
+            tx.live_only();
+        })
+        .on_hover_change(|s: &mut Teams, inside, tx| {
+            if !inside {
+                s.ui.new_event.series_pointer = None;
+            }
+            tx.live_only();
+        });
     let toolbar = row()
         .w_full()
         .px(16.0)
