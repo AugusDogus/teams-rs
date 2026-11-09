@@ -47,8 +47,9 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
     rune::TextStyle::new(size, weight).lh(size * 1.618_034)
 }
 
-/// One of New event's pickers that stays ours (its times, its switches,
-/// its month of days; the calendar's other menus are rune_kit's Menu,
+/// One of the calendar's menus that stays ours (the Calendars menu, its
+/// names blurred in streamer mode; New event's times, its switches, its
+/// month of days; the calendar's other menus are rune_kit's Menu,
 /// `menus::kit_menu`): `panel`, keyed `key`, hanging under the control
 /// keyed `below`, placed, moving and taking the keyboard as every menu of
 /// ours (`menus::popover`: Escape and a press of either button off it

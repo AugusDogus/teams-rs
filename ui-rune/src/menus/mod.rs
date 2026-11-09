@@ -4,10 +4,11 @@
 //! (`members`), my presence's and its duration (`presence`), and the
 //! dialogs they open (`dialogs`), and a text field's menu (`field`, no
 //! layer). A plain list is rune_kit's Menu ([`kit_menu`]: the link's and
-//! the field's here, and the picture's, a reminder's Snooze, the
-//! calendar's and New event's lists), as Anomaly's hex app has its plain
-//! lists (the user's decision of 2026-11-08); a menu with a row of its
-//! own or a submenu that comes out under the pointer stays ours on
+//! the field's here, and the picture's, a reminder's Snooze, an event's
+//! and New event's lists), as Anomaly's hex app has its plain lists (the
+//! user's decision of 2026-11-08); a menu with a row of its own, a name
+//! blurred in streamer mode (the Calendars menu) or a submenu that comes
+//! out under the pointer stays ours on
 //! rune-kit's tokens, drawn and keyed as the kit's (`crate::chrome`'s
 //! menu rows, placed by [`popover`]), each a stand-in in `docs/app.md`'s
 //! Rune gaps. Dialogs are `chrome::Dialog`. Their writes go through the

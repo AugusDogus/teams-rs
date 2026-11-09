@@ -1,9 +1,9 @@
 //! Every menu from the keyboard, over the invented fixtures, offline. The
 //! plain lists are rune_kit's Menu (a text field's, a link's, a picture's,
-//! a reminder's Snooze, an event's, the Calendars menu, New event's
-//! lists); the rest are ours (a message's, a sidebar row's, my presence's,
-//! a group's members, New event's times, switches and days, the call
-//! bar's). Each is a `menu` focus group of focusable rows, as
+//! a reminder's Snooze, an event's, New event's lists); the rest are ours
+//! (a message's, a sidebar row's, my presence's, a group's members, the
+//! Calendars menu, New event's times, switches and days, the call bar's).
+//! Each is a `menu` focus group of focusable rows, as
 //! gpui-component's menus are in the GPUI app: the keyboard goes into one
 //! as it opens (its checked row, else its first), Up and Down walk it,
 //! wrapping, Enter or Space chooses, Escape closes it with the keyboard
@@ -329,6 +329,7 @@ fn new_events_times_switches_and_days_take_the_keyboard() {
 
 /// rune-kit's Menu closes on a primary press off it only (its scrim, G4);
 /// ours, the GPUI app's way, on a press of either button, on its way down.
+/// (The Calendars menu, ours on the same backdrop, with them.)
 #[test]
 fn every_kit_menu_closes_on_a_press_of_either_button_off_it_and_on_escape() {
     type Open = fn(&mut Teams);

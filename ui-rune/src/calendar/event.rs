@@ -11,13 +11,13 @@
 //! the meeting's link is never handed to the browser.
 
 use rune::{Align, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, MenuItem};
 use teams_core::api::Change;
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
 use teams_model::vm::{response_group, response_label};
 
-use super::ts;
+use super::{menu_layer, ts};
 use crate::avatar;
 use crate::chrome::{self, Dialog};
 use crate::icons;
@@ -504,31 +504,40 @@ pub fn menu_view(m: &EventMenu) -> El {
     menus::kit_menu("event", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| menu.min_width(180.0).item(open).separator().item(remove))
 }
 
-/// The Calendars menu: rune_kit's Menu (`menus::kit_menu`, keyed
-/// `calendars`: its surface `calendars-menu`) under its button, an item
-/// per calendar with its owner under its name and the kit's check at its
-/// end while it shows, ticked and unticked in place; the default one
-/// always shows, a disabled item that can't be unticked. The names are
-/// the kit's text, scrambled in streamer mode (G16).
+/// The Calendars menu, ours on the Kit's floating surface
+/// (`chrome::menu`, keyed `calendars-menu`, under its button by
+/// `menu_layer`) rather than the kit's Menu: a calendar's name and its
+/// owner's are names, blurred in streamer mode as the GPUI app draws
+/// them, and a kit item's label and description are Strings (G16). A
+/// checkbox row per calendar (`cal-pick-ID`), its owner under its name,
+/// the kit menu's tick at its end while it shows, ticked and unticked in
+/// place with the keyboard staying on it; the default one always shows,
+/// in the faint ink, and is no control.
 pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
-    let items: Vec<MenuItem> = s
-        .m
-        .read()
-        .calendar
-        .calendars
-        .iter()
-        .map(|c| {
-            let shown = cal::calendar_shown(c, &s.m.read().prefs.shown_calendars);
-            let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
-            let mut item = MenuItem::new(t.shown(&c.name).into_owned()).checked(shown).disabled(c.is_default_calendar);
-            if !owner.is_empty() && owner != c.name {
-                item = item.description(t.shown(&owner).into_owned());
-            }
+    let k = &t.kit;
+    let model = s.m.read();
+    let mut panel = chrome::menu(&t).min_w(240.0);
+    for c in &model.calendar.calendars {
+        let shown = cal::calendar_shown(c, &model.prefs.shown_calendars);
+        let owner = c.owner.as_ref().map(|o| o.name.as_str()).unwrap_or_default();
+        let two = !owner.is_empty() && owner != c.name;
+        let ink = if c.is_default_calendar { k.c.text_faint } else { k.c.text_base };
+        let mut names = col().grow(1.0).min_w(0.0).shrink().child(t.name(&c.name).font(k.ty.ui_compact).color(ink).truncate());
+        if two {
+            names = names.child(t.name(owner).font(k.ty.small).color(k.c.text_faint).truncate());
+        }
+        let key = format!("cal-pick-{}", c.id);
+        let line = if c.is_default_calendar {
+            // Not a control: always ticked, out of the keyboard's reach,
+            // never lit.
+            chrome::menu_row(&t, key).disabled(true)
+        } else {
             let id = c.id.clone();
-            item.on_select(move |s: &mut Teams| s.toggle_calendar(&id))
-        })
-        .collect();
-    let below = Place::By { key: "cal-list".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
-    menus::kit_menu("calendars", below, Teams::dismiss_top_layer, |menu| items.into_iter().fold(menu.min_width(240.0), Menu::item))
+            chrome::menu_row(&t, key).on_press(move |s: &mut Teams| s.toggle_calendar(&id))
+        };
+        let line = line.role("menuitemcheckbox").checked(shown).label(t.shown(&c.name).into_owned()).h(if two { 40.0 } else { 28.0 }).child(names);
+        panel = panel.child(chrome::menu_choice(&t, line, shown));
+    }
+    menu_layer("calendars-menu", "cal-list", panel, Teams::dismiss_top_layer)
 }

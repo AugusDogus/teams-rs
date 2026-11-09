@@ -117,6 +117,24 @@ fn names_are_blurred_and_pictures_blurred_inside_their_frames() {
 }
 
 #[test]
+fn the_calendars_menu_blurs_each_calendars_name_and_its_owners() {
+    // The GPUI app draws both through `name_el`: an owner is a person.
+    let (_, scene) = testing::scenes().iter().find(|(n, _)| *n == "calendars-menu").unwrap_or_else(|| panic!("no calendars-menu scene"));
+    let mut s = testing::fixtures();
+    scene(&mut s);
+    s.m.write().prefs.streamer_mode = true;
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    let menu = format!("{}/", element(&rt, "calendars-menu").path);
+    let drawn: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&menu)).collect();
+    for name in ["Calendar", "Alex Fixture", "Fixture Engineering", "Fixture Holidays"] {
+        let words = scramble(name);
+        let e = drawn.iter().find(|e| e.text.as_deref() == Some(words.as_str())).unwrap_or_else(|| panic!("{name} isn't drawn scrambled in the menu"));
+        assert!(e.blur > 0.0, "{name} blurred: {e:?}");
+    }
+}
+
+#[test]
 fn the_typing_line_draws_first_names_as_names() {
     // A first name alone isn't among the known names, so the line draws
     // each typist apart, scrambled and blurred.
