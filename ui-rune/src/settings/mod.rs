@@ -17,6 +17,7 @@
 mod add_theme;
 pub(crate) mod agents;
 mod appearance;
+mod camera;
 pub mod scenes;
 mod view;
 
@@ -28,6 +29,7 @@ use teams_model::theme::ThemePreference;
 
 pub use add_theme::{AddThemeDialog, ThemeSearch, view as add_theme_view};
 pub use agents::{Agent, Agents};
+pub use camera::{CameraHeld, SettingsCamera};
 pub use view::page;
 
 use crate::prefs::{Prefs, PrefsFile};
@@ -92,6 +94,10 @@ pub struct SettingsUi {
     /// between openings, as the GPUI app keeps them).
     pub theme_search: TextEdit,
     pub vsx: ThemeSearch,
+    /// Calls' camera preview, while it runs, and whether its background
+    /// list is open.
+    pub camera: Option<SettingsCamera>,
+    pub background_open: bool,
 }
 
 /// A preference that is on or off, with the switch Settings draws for it
@@ -287,12 +293,17 @@ impl Teams {
     }
 
     /// Show `page` (a press on its tab): what it lists is read as it
-    /// shows, the fonts once, teams-client's agents each time.
+    /// shows, the fonts once, teams-client's agents each time. The camera
+    /// preview stops with Calls.
     pub fn show_settings_page(&mut self, page: SettingsPage) {
         let ui = &mut self.ui.settings;
         ui.page = Some(page);
         ui.ui_font.close();
         ui.mono_font.close();
+        ui.background_open = false;
+        if page != SettingsPage::Calls {
+            ui.camera = None;
+        }
         match page {
             SettingsPage::Appearance if ui.fonts.is_none() => ui.fonts = Some(crate::fonts::installed_families()),
             SettingsPage::Agents => ui.agents = agents::read(&self.svc.cache),
@@ -311,7 +322,8 @@ impl Teams {
     }
 
     /// The settings closed under something else that shows (a view's
-    /// button, a shortcut's view), their fields letting the keyboard go.
+    /// button, a shortcut's view), their fields letting the keyboard go
+    /// and the camera preview stopping.
     pub fn leave_settings(&mut self) {
         let ui = &mut self.ui.settings;
         ui.page = None;
@@ -319,6 +331,8 @@ impl Teams {
         ui.theme_search.focused = false;
         ui.ui_font.close();
         ui.mono_font.close();
+        ui.background_open = false;
+        ui.camera = None;
     }
 
     pub fn settings_open(&self) -> bool {

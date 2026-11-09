@@ -1,16 +1,18 @@
 //! The camera, as the GPUI app's 0b4e495 and 00acaad have it: the call's
 //! camera menu stays open across background picks, with the preview at
-//! its top, over the stand-in dialer that opens no camera
-//! (`call::link::FakeDialer`).
+//! its top; Settings > Calls chooses the background and previews the
+//! camera, started only when asked, stopped as the page goes or a call
+//! wants the camera, and never in an observer. Over the stand-in dialer
+//! that opens no camera (`call::link::FakeDialer`).
 
 use std::sync::Arc;
 
 use rune::Runtime;
 use teams_model::call::Background;
-use teams_rune::Teams;
 use teams_rune::call::link::{Asked, FakeDialer, FakePreview};
-use teams_rune::testing::calls;
-use teams_rune::testing::{self, element, settle, tap};
+use teams_rune::testing::calls::{self, MEETING_URL};
+use teams_rune::testing::{self, element, settle, tap, tap_label};
+use teams_rune::{SettingsPage, Teams};
 
 fn shown(s: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(s);
@@ -20,6 +22,16 @@ fn shown(s: Teams) -> Runtime<Teams> {
 
 fn camera_previews(d: &FakeDialer) -> Vec<Arc<FakePreview>> {
     d.camera_previews.lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+/// The camera preview `d` opened last.
+fn last_look(d: &FakeDialer) -> Arc<FakePreview> {
+    camera_previews(d).last().cloned().unwrap_or_else(|| panic!("no camera preview opened"))
+}
+
+/// What the element keyed `key` is labelled.
+fn label(rt: &Runtime<Teams>, key: &str) -> String {
+    element(rt, key).label.unwrap_or_default()
 }
 
 /// Whether something besides the dialer's list and this test holds `p`.
@@ -98,4 +110,123 @@ fn the_camera_menu_stays_open_across_background_picks_with_the_preview_inside_it
     settle(&mut rt);
     assert_eq!(rt.state.call_popover(), Some("camera"));
     assert!(rt.find("call-video-panel").is_none(), "reopened without the preview");
+}
+
+#[test]
+fn settings_previews_the_camera_when_asked_and_lets_it_go_with_the_page() {
+    let (mut s, dialer) = calls::calling(2);
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    // The page shows without opening the camera (it turns its light on).
+    assert!(camera_previews(&dialer).is_empty(), "the page alone opens no camera");
+    assert!(rt.find("settings-camera-picture").is_none());
+    assert_eq!(label(&rt, "settings-camera-preview"), "Preview camera");
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    let look = last_look(&dialer);
+    assert!(held(&look), "the preview runs");
+    assert_eq!(look.device, None, "through the first camera");
+    assert_eq!(label(&rt, "settings-camera-preview"), "Stop preview");
+    assert!(rt.find("settings-camera-starting").is_some(), "a word until the camera's first picture");
+    // Its first picture comes.
+    calls::feed_last_camera_preview(&dialer);
+    settle(&mut rt);
+    assert!(rt.find("settings-camera-video").is_some(), "the camera's picture");
+    assert!(rt.find("settings-camera-starting").is_none());
+    // A background chosen here goes on it, as it runs.
+    tap(&mut rt, "settings-bg-select-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "Blur");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur);
+    assert_eq!(look.backgrounds.lock().map(|b| b.clone()).unwrap_or_default(), vec![Background::Blur], "the preview took it");
+    assert!(held(&look) && camera_previews(&dialer).len() == 1, "the same preview, not reopened");
+    // Stop preview lets the camera go.
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    assert!(!held(&look), "stopped");
+    assert!(rt.find("settings-camera-picture").is_none());
+
+    // Another page stops it, and coming back doesn't start it again.
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    let look = last_look(&dialer);
+    assert!(held(&look));
+    tap(&mut rt, "settings-tab-general");
+    settle(&mut rt);
+    assert!(!held(&look), "another page let the camera go");
+    tap(&mut rt, "settings-tab-calls");
+    settle(&mut rt);
+    assert_eq!(camera_previews(&dialer).len(), 2, "not started again by the page");
+    assert!(rt.find("settings-camera-picture").is_none());
+    // Back closes the settings, and the preview with them.
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    let look = last_look(&dialer);
+    assert!(held(&look));
+    tap(&mut rt, "settings-back");
+    settle(&mut rt);
+    assert!(!held(&look), "Back let the camera go");
+}
+
+#[test]
+fn a_call_or_the_prejoin_screen_takes_the_camera_from_settings_preview() {
+    let (mut s, dialer) = calls::calling(2);
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    let look = last_look(&dialer);
+    assert!(held(&look));
+    // A Join opens the pre-join screen, which may open the camera: the
+    // preview gives it up first.
+    rt.update(|s, _| s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned())));
+    assert!(!held(&look), "the pre-join screen took the camera");
+    // Back on the page with the screen up (or a call), the preview can't
+    // start, and the page says why.
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Calls));
+    settle(&mut rt);
+    let row = element(&rt, "row-camera-preview").path;
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w == "A call has the camera now: its camera menu has a preview."), "{words:?}");
+    rt.update(|s, _| s.toggle_settings_camera());
+    settle(&mut rt);
+    assert_eq!(camera_previews(&dialer).len(), 1, "nothing opened while the pre-join screen is up");
+    assert!(!rt.state.settings_camera_on());
+    // Once it closes, the preview may start again; a call joined after
+    // stops it (the poll's check, as the GPUI app's tick).
+    rt.update(|s, _| s.cancel_prejoin());
+    rt.update(|s, _| s.toggle_settings_camera());
+    settle(&mut rt);
+    let look = last_look(&dialer);
+    assert!(held(&look), "allowed again");
+    rt.update(|s, _| {
+        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None));
+        s.accept_incoming();
+    });
+    settle(&mut rt);
+    assert!(rt.state.m.read().call.call.is_some(), "in a call");
+    assert!(!held(&look), "the call took the camera");
+    assert!(!rt.state.settings_camera_on());
+}
+
+#[test]
+fn an_observer_never_opens_the_camera_from_settings() {
+    // An observer beside teams-client, a stand-in dialer in place: the
+    // page shows the choice, and the preview never starts.
+    let (with_dialer, dialer) = calls::calling(2);
+    let (mut s, _runtime) = testing::as_observer(with_dialer);
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    assert!(rt.find("settings-bg-select-trigger").is_some(), "the background still shows");
+    tap(&mut rt, "settings-camera-preview");
+    settle(&mut rt);
+    rt.update(|s, _| s.toggle_settings_camera());
+    settle(&mut rt);
+    assert!(camera_previews(&dialer).is_empty() && dialer.previews().is_empty(), "no camera opened");
+    assert!(!rt.state.settings_camera_on());
+    assert!(rt.find("settings-camera-picture").is_none());
+    let row = element(&rt, "row-camera-preview").path;
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w.starts_with("This copy joins no calls beside teams-client")), "{words:?}");
 }

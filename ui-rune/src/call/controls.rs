@@ -108,6 +108,8 @@ impl Teams {
             call.camera = !call.camera;
             call.camera
         };
+        // The call takes the camera from Settings' preview.
+        self.stop_settings_camera();
         let shown = self.camera_preview_shown();
         if shown {
             self.m.write().call.ui.popover = Some(CallPopover::Camera(Some(VideoPanel::Sending)));
@@ -267,9 +269,9 @@ impl Teams {
     }
 
     /// Keep `background` and put it on the camera wherever it runs: the
-    /// pre-join preview, the camera menu's, the call. A blur or a picture
-    /// whose model's packs are missing offers them first (the matting
-    /// setup dialog), and goes on once they are in.
+    /// pre-join preview, the camera menu's, Settings', the call. A blur or
+    /// a picture whose model's packs are missing offers them first (the
+    /// matting setup dialog), and goes on once they are in.
     pub fn set_camera_background(&mut self, background: Background) {
         if background != Background::Off
             && let Some(plan) = self.matting_plan()
@@ -288,6 +290,7 @@ impl Teams {
         if let Some(CallPopover::Camera(Some(VideoPanel::Private(Some((preview, _)))))) = &self.m.read().call.ui.popover {
             preview.set_background(background.clone());
         }
+        self.settings_camera_background(&background);
         if let Some(link) = self.link() {
             link.set_background(background);
         }

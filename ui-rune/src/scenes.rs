@@ -467,6 +467,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("settings-general", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::General)),
     ("settings-appearance", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Appearance)),
     ("settings-calls", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Calls)),
+    ("settings-calls-preview", crate::settings::scenes::calls_preview),
     ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
     ("add-theme", crate::settings::scenes::add_theme),
     // A shared text file's and workbook's cards, and each open (`viewers`).

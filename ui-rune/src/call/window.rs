@@ -76,6 +76,33 @@ impl CallWake {
 }
 
 impl Teams {
+    /// The window's wake (`AppSpec::setup`): the call's video wakes this
+    /// window while the call is drawn here, and a feed already running (a
+    /// scene's, Settings' preview) goes on on its own thread.
+    pub fn call_setup(&mut self, wake: rune::Waker) {
+        self.ui.wake = Some(wake.clone());
+        if let Some(camera) = self.ui.settings.camera.as_mut() {
+            camera.go_threaded(wake.clone());
+        }
+        let me = self.m.win();
+        let mut g = self.m.write();
+        let m = &mut *g;
+        if m.call.home == me {
+            m.call.wake_to.set(wake);
+        }
+        if m.call.wake.is_some() {
+            return;
+        }
+        let waker = m.call.wake_to.waker();
+        if let Some(feed) = m.call.call.as_mut().and_then(|c| c.video.as_mut()) {
+            feed.go_threaded(waker.clone());
+        }
+        if let Some(feed) = m.call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
+            feed.go_threaded(waker.clone());
+        }
+        m.call.wake = Some(waker);
+    }
+
     /// The call's surface (or its pre-join screen) is drawn in this window.
     pub fn call_drawn_here(&self) -> bool {
         self.call_shown() && self.m.read().call.home == self.m.win()

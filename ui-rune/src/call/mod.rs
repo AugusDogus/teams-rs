@@ -312,6 +312,9 @@ impl Teams {
         if self.m.read().call.call.is_some() {
             return; // already in a call
         }
+        // The pre-join screen may open the camera: Settings' preview
+        // gives it up first.
+        self.stop_settings_camera();
         let background = self.camera_background();
         let mut g = self.m.write();
         let m = &mut *g;
@@ -724,30 +727,6 @@ impl Teams {
         }
         self.m.write_here().call.ui.video = board;
         true
-    }
-
-    /// The window's wake (`AppSpec::setup`): the call's video wakes this
-    /// window while the call is drawn here, and a feed already running (a
-    /// scene's) goes on on its own thread.
-    pub fn call_setup(&mut self, wake: rune::Waker) {
-        self.ui.wake = Some(wake.clone());
-        let me = self.m.win();
-        let mut g = self.m.write();
-        let m = &mut *g;
-        if m.call.home == me {
-            m.call.wake_to.set(wake);
-        }
-        if m.call.wake.is_some() {
-            return;
-        }
-        let waker = m.call.wake_to.waker();
-        if let Some(feed) = m.call.call.as_mut().and_then(|c| c.video.as_mut()) {
-            feed.go_threaded(waker.clone());
-        }
-        if let Some(feed) = m.call.prejoin.as_mut().and_then(|p| p.video.as_mut()) {
-            feed.go_threaded(waker.clone());
-        }
-        m.call.wake = Some(waker);
     }
 }
 

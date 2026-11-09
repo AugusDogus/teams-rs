@@ -282,6 +282,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
         s.update_badge();
         changed |= s.sync_live_meeting();
         s.sidebar_poll(tx);
+        changed |= s.settings_camera_poll();
     }
     changed |= s.video_poll(tx);
     if main {

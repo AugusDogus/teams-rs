@@ -1,9 +1,13 @@
-//! Scenes of the settings (`--scene settings-<page>`, `add-theme`), over
-//! the synthetic fixtures signed in, each page as a press on its tab
-//! opens it: an imported theme of invented colours among the palettes,
-//! invented devices chosen, two invented agents let in. `--theme light`
+//! Scenes of the settings (`--scene settings-<page>`, `add-theme`,
+//! `settings-calls-preview`), over the synthetic fixtures signed in, each
+//! page as a press on its tab opens it: an imported theme of invented
+//! colours among the palettes, invented devices chosen, two invented
+//! agents let in, a stand-in camera's synthetic picture. `--theme light`
 //! draws them in the light appearance.
 
+use std::sync::Arc;
+
+use crate::call::link::FakeDialer;
 use crate::services::Cache;
 use crate::state::Teams;
 
@@ -41,6 +45,20 @@ pub fn base() -> Teams {
 pub fn page(s: &mut Teams, page: SettingsPage) {
     *s = base();
     s.open_settings_at(page);
+}
+
+/// Calls with the camera's preview on, through a stand-in camera giving
+/// a synthetic picture, in a window judged as the live copy (which opens
+/// the camera).
+pub fn calls_preview(s: &mut Teams) {
+    page(s, SettingsPage::Calls);
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    let dialer = Arc::new(FakeDialer { devices: crate::call::scenes::fixture_devices(), ..FakeDialer::default() });
+    s.m.write().call.dialer = Some(Box::new(dialer.clone()));
+    s.list_call_devices();
+    s.toggle_settings_camera();
+    crate::call::scenes::feed_last_camera_preview(&dialer);
+    s.settings_camera_poll();
 }
 
 /// The Add theme dialog over Appearance, Open VSX having answered a

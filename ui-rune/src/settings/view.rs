@@ -353,7 +353,8 @@ fn general(s: &Teams, t: &Look) -> El {
     )
 }
 
-/// Calls: the devices a meeting or call starts on, and recording.
+/// Calls: the devices a meeting or call starts on, the camera's
+/// background with a preview of it (`camera.rs`), and recording.
 fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     // Where this window joins calls, what is plugged in, chosen here
     // (`call/devices.rs`); elsewhere the choice teams-client saved shows,
@@ -379,7 +380,8 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         "Record calls on this computer",
         "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
     );
-    col().w_full().gap(20.0).child(card(t, rows)).child(section(t, "Recording", vec![recording]))
+    let camera = super::camera::view(s, t, floating);
+    col().w_full().gap(20.0).child(card(t, rows)).child(camera).child(section(t, "Recording", vec![recording]))
 }
 
 /// Agents: teams-client's MCP server, and who it has let in.
