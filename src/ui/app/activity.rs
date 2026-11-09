@@ -725,6 +725,7 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
+        let place_and_preview = place.is_some() && !a.preview.is_empty();
         // The reaction itself, in the sentence where it means something.
         let face = match &a.kind {
             ActivityKind::Reaction { key } => Some(self.reaction_face(&reaction_key(key), 16.)),
@@ -768,9 +769,9 @@ impl AppRoot {
                         .min_w_0()
                         .max_w(px(680.))
                         .gap(px(2.))
-                        // Who, what, and where, as one sentence: unread in full
-                        // weight, read a step back; where it happened takes the
-                        // width left (a one-to-one chat needs no naming).
+                        // Two lines: who and what first; where it happened,
+                        // then what was said, under it, the place a step
+                        // brighter than the words.
                         .child(
                             h_flex()
                                 .gap(px(5.))
@@ -780,26 +781,30 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .flex_none()
-                                        // Who, always the line's anchor; unread in full
-                                        // colour, read a step back.
+                                        // Who: unread in full colour, read a step back.
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(if unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
                                 .child(div().flex_none().text_color(if unread || to_you { t.text } else { t.text_secondary }).child(verb))
-                                .children(face)
-                                // Where, a step brighter than the "in" before it:
-                                // it's what tells two rows from one person apart.
-                                .children(place.map(|place| {
-                                    h_flex()
-                                        .min_w_0()
-                                        .gap(px(4.))
-                                        .child(div().flex_none().text_color(t.text_ghost).child("in"))
-                                        .child(div().min_w_0().truncate().text_color(t.text_secondary).child(place))
-                                })),
+                                .children(face),
                         )
-                        .when(!a.preview.is_empty(), |d| {
-                            d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
+                        .when(place.is_some() || !a.preview.is_empty(), |d| {
+                            d.child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(5.))
+                                    .text_size(px(12.5))
+                                    .children(place.map(|place| {
+                                        let mut chars = place.chars();
+                                        let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+                                        div().flex_none().max_w(px(260.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(place)
+                                    }))
+                                    .when(place_and_preview, |d| d.child(div().flex_none().text_color(t.text_ghost).child("·")))
+                                    .when(!a.preview.is_empty(), |d| {
+                                        d.child(div().min_w_0().truncate().text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
+                                    }),
+                            )
                         }),
                 )
                 // The time in a column of its own, so every row's text ends

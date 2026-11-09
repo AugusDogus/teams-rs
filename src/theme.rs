@@ -882,7 +882,7 @@ impl Theme {
             },
             sidebar_item_background: hsla(0.0, 0.0, 0.941, 0.06),
             sidebar_row_hover: hsla(0.0, 0.0, 0.941, 0.06),
-            sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.06),
+            sidebar_row_active: hsla(0.0, 0.0, 0.941, 0.10),
             sidebar_text: rgb(0xEDEDED).into(),
             sidebar_text_muted: rgb(0x969696).into(),
             raised: rgb(0x222222).into(),
@@ -935,7 +935,7 @@ impl Theme {
             },
             sidebar_item_background: hsla(0.0, 0.0, 0.078, 0.06),
             sidebar_row_hover: hsla(0.0, 0.0, 0.078, 0.06),
-            sidebar_row_active: hsla(0.0, 0.0, 0.078, 0.06),
+            sidebar_row_active: hsla(0.0, 0.0, 0.078, 0.09),
             sidebar_text: rgb(0x242424).into(),
             sidebar_text_muted: rgb(0x858585).into(),
             raised: rgb(0xECECEC).into(),
@@ -994,7 +994,7 @@ impl Theme {
         let card = {
             let card = color("card", base.raised);
             let lift = if dark { card.l - background.l } else { background.l - card.l };
-            if dark && lift < 0.06 { mix(background, foreground, 0.08) } else { card }
+            if dark && lift < 0.05 { mix(background, foreground, 0.055) } else { card }
         };
         let primary = color("primary", base.accent);
         let sidebar = color("sidebar", base.sidebar);
@@ -1011,7 +1011,9 @@ impl Theme {
             sidebar,
             sidebar_item_background: sidebar_accent,
             sidebar_row_hover: color("sidebar-row-hover", sidebar_accent),
-            sidebar_row_active: color("sidebar-row-active", sidebar_accent),
+            // The selected row a clear step above a hover's wash, unless the
+            // palette names its own.
+            sidebar_row_active: color("sidebar-row-active", wash(0.10)),
             sidebar_text: color("sidebar-foreground", foreground),
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
             raised: card,

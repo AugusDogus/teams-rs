@@ -708,7 +708,22 @@ impl AppRoot {
     /// background with a preview of it, and recording.
     fn render_calls_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
-        let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| div().w(px(210.)).child(Select::new(state).menu_max_h(px(320.))).into_any_element();
+        // Framed as a control, not a value: our own outline, the picker's
+        // chevron inside it.
+        let device_select = |state: &Entity<SelectState<Vec<SharedString>>>| {
+            div()
+                .w(px(210.))
+                .h(px(32.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border_strong)
+                .bg(theme.inset)
+                .child(div().flex_1().min_w_0().child(Select::new(state).appearance(false).menu_max_h(px(320.))))
+                .into_any_element()
+        };
         let devices = card(
             theme,
             vec![

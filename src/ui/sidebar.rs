@@ -463,7 +463,11 @@ impl SidebarView {
                 .rounded(px(7.))
                 .items_center()
                 .cursor_pointer()
-                .when(is_sel, |d| d.bg(t.sidebar_row_active))
+                .when(is_sel, |d| {
+                // Where you are: a stronger wash than a hover's, and the
+                // accent down the row's leading edge.
+                d.relative().bg(t.sidebar_row_active).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_r(px(2.)).bg(t.accent))
+            })
                 .hover(|d| d.bg(t.sidebar_row_hover))
                 .active(|e| e.opacity(0.7))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -549,7 +553,11 @@ impl SidebarView {
             .rounded(px(7.))
             .items_center()
             .cursor_pointer()
-            .when(is_sel, |d| d.bg(t.sidebar_row_active))
+            .when(is_sel, |d| {
+                // Where you are: a stronger wash than a hover's, and the
+                // accent down the row's leading edge.
+                d.relative().bg(t.sidebar_row_active).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_r(px(2.)).bg(t.accent))
+            })
             .hover(|d| d.bg(t.sidebar_row_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let (id, title) = (id.clone(), title.clone());
