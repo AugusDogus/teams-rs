@@ -5,9 +5,10 @@
 //! clear, its picture over it, as wide as its advance and centred on its
 //! line, in the frame each edit shows, after a wrap and while the box
 //! scrolls; over the selection and under the caret, a person's card open
-//! or not; a clear gap until its art comes; animated in view; Backspace
-//! takes an emoji whole, copy and send give its character; a plain box
-//! draws characters. Offline on the fixtures, the art fed in by hand.
+//! or not; a clear gap until its art comes, which a new catalog asks for
+//! with no edit; animated in view; Backspace takes an emoji whole, copy
+//! and send give its character; a plain box draws characters. Offline on
+//! the fixtures, the art fed in by hand.
 
 use rune::{Ime, Key, KeyEvent, Mods, Runtime};
 use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle};
@@ -349,6 +350,35 @@ fn a_persons_card_over_the_window_leaves_the_caret_over_the_picture() {
     assert_eq!(rt.state.ui.layers.top(), Some(teams_rune::Layer::MsgMenu));
     assert!(rt.find("emoji-caret").is_none(), "no copy behind a modal");
     assert!(rects_at(&rt, copy).is_empty(), "nor rune's caret");
+}
+
+#[test]
+fn the_services_catalog_draws_the_box_emoji_it_names_without_an_edit() {
+    let mut rt = boxed("Ship it 🚀");
+    assert_eq!(rt.state.box_emoji(Pane::Main).into_iter().map(|e| e.key).collect::<Vec<_>>(), ["launch"]);
+    // The service's catalog names the rocket afresh.
+    let catalog: teams_core::api::models::EmojiCatalog = serde_json::from_value(serde_json::json!({
+        "categories": [{ "id": "objects", "title": "Objects", "emoticons": [{ "id": "rocketship", "unicode": "🚀", "shortcuts": ["(rocketship)"] }] }]
+    }))
+    .unwrap_or_else(|e| panic!("catalog: {e}"));
+    rt.update(|s, _| {
+        s.on_emoji_catalog(Ok(catalog));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.box_emoji(Pane::Main).into_iter().map(|e| e.key).collect::<Vec<_>>(), ["rocketship"]);
+    let pic = Pic::Emoji("rocketship".to_owned());
+    assert!(rt.state.m.read().media.holds(&pic), "its still asked for with nothing typed");
+    assert!(!rt.state.m.write().media.anims.want_strip(&pic), "and its strip");
+    rt.update(|s, _| {
+        s.on_picture(&pic, Ok(Some(art::emoji(40))));
+    });
+    rt.state.m.read().media.wait_decoding();
+    rt.update(|s, _| {
+        s.take_decoded_pictures();
+    });
+    settle(&mut rt);
+    assert_eq!(pictures(&rt).len(), 1);
+    assert_over_their_characters(&rt, "drawn under the new catalog's key");
 }
 
 #[test]

@@ -320,6 +320,12 @@ impl Teams {
             Ok(c) if !c.categories.is_empty() => {
                 self.keep_json("emoji-catalog.json", &c);
                 self.m.write().emoji.set_catalog(c, CatalogFrom::Service);
+                // The boxes' emoji as the new catalog finds them, their art
+                // wanted with no edit (the GPUI app's box asks for it as it
+                // next draws).
+                for pane in Pane::ALL {
+                    self.want_box_art(pane);
+                }
                 true
             }
             Ok(_) => {
