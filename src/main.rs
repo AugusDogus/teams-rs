@@ -32,7 +32,7 @@ gpui::actions!(teams_client, [Quit]);
 enum Instance {
     /// The one live copy: it writes the cache, drafts and session it
     /// shares with any other, and holds the live lock until it ends.
-    Live { _lock: store::LiveLock },
+    Live { lock: store::LiveLock },
     /// A copy for testing beside the live one (`TEAMS_NO_PERSIST=1`): it
     /// writes none of them (`store::persists`), so it takes no lock: it
     /// saves no rotated refresh token, doesn't sign out, doesn't sign in,
@@ -47,12 +47,18 @@ fn this_instance() -> std::result::Result<Instance, String> {
         return Ok(Instance::Test);
     }
     match store::live_lock(std::time::Duration::from_secs(10)) {
-        Ok(lock) => Ok(Instance::Live { _lock: lock }),
+        Ok(lock) => Ok(Instance::Live { lock }),
         Err(e @ store::LiveLockError::Held { .. }) => Err(format!(
             "not starting: {e}. Only one live copy of Teams may run, since two would write the same cache, drafts and session under each other; nothing was changed. Quit the other copy (or let it finish quitting) and start this one again; a copy for testing beside it runs with TEAMS_NO_PERSIST=1"
         )),
         Err(e) => Err(format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again")),
     }
+}
+
+/// What the live copy logs once it has the live lock: where the lock is
+/// and which process holds it, so its log shows which copy is live.
+fn holding_line(lock: &store::LiveLock) -> String {
+    format!("the live copy: process {} holds the live lock at {}", std::process::id(), lock.path().display())
 }
 
 fn main() -> Result<()> {
@@ -67,8 +73,11 @@ fn main() -> Result<()> {
             anyhow::bail!(refusal)
         }
     };
-    match instance {
-        Instance::Live { .. } => crate::logging::init(),
+    match &instance {
+        Instance::Live { lock } => {
+            crate::logging::init();
+            log::info!("{}", holding_line(lock));
+        }
         Instance::Test => crate::logging::init_at("teams-test.log", crate::logging::GPUI_TARGETS),
     }
 
@@ -257,5 +266,26 @@ fn ensure_desktop_entry() {
         {
             log::warn!("couldn't install the app icon at {}: {e}", icon.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_live_copy_logs_the_lock_it_holds_and_its_pid() {
+        let root = std::env::temp_dir().join(format!("teams-client-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        store::set_dirs(root.join("cache"), root.join("data")).expect("only this test sets the store's directories");
+        let lock = store::live_lock(std::time::Duration::ZERO).expect("only this test takes the live lock");
+        let pid = std::process::id().to_string();
+        assert_eq!(std::fs::read_to_string(lock.path()).ok().as_deref().map(str::trim), Some(pid.as_str()), "the lock file names this process");
+
+        let line = holding_line(&lock);
+        assert!(line.contains(&format!("process {pid} ")), "{line}");
+        assert!(line.contains(&root.join("cache/live.lock").display().to_string()), "{line}");
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
