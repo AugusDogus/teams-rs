@@ -212,3 +212,28 @@ fn the_days_preview_and_the_answer_badges_read_on_their_state_colours() {
         assert!(drawn >= 2, "the preview's words and at least one badge's glyph: {drawn}");
     }
 }
+
+/// The views' green is the Kit's one success: under a T3 Code palette or
+/// an imported theme T3 Code's emerald (`--success`, #10b981, which it
+/// draws words and fills in under every theme), the day's preview of an
+/// event no one clashes with included; OpenCode's own green otherwise.
+#[test]
+fn the_views_green_is_the_kits_one_success() {
+    use teams_rune::look::{self, Look};
+    let make = testing::scenes().iter().find(|(n, _)| *n == "new-event-picker").map(|(_, f)| *f).unwrap_or_else(|| panic!("no new-event-picker scene"));
+    let imported = include_str!("../fixtures/themes/imported.json");
+    let t3 = include_str!("../fixtures/themes/t3-chat.json");
+    for (prefs_json, dark) in [(t3, true), (t3, false), (imported, true), (imported, false), ("{}", true), ("{}", false)] {
+        let mut s = testing::fixtures();
+        make(&mut s);
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let t = Look::current();
+        let case = format!("{prefs_json} dark={dark}");
+        let want = if prefs_json == "{}" { rune_theme_opencode::kit(dark).c.success.fg } else { look::color(teams_model::theme::T3_SUCCESS) };
+        assert_eq!((t.success, t.kit.c.success.fg), (want, want), "{case}: one green");
+        let preview = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("ev-preview-event")).unwrap_or_else(|| panic!("{case}: the day's preview"));
+        assert_eq!(preview.fill, want.alpha(0.85), "{case}: the preview in it");
+    }
+}

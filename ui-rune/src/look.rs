@@ -370,7 +370,10 @@ impl Look {
             inverse: color(t.inverse),
             on_inverse: color(t.on_inverse),
             warning: color(t.warning),
-            success: color(t.success),
+            // T3 Code's one emerald for every success, words and fills
+            // alike (`--success`, which no theme of its sets), as the
+            // Kit's (`make_kit`).
+            success: color(t.success_fill),
             favorite: color(t.favorite),
             danger: color(t.danger),
             danger_soft: color(t.danger_soft),
