@@ -31,6 +31,25 @@ pub const PICTURES: [(&str, &str); 4] = [("image/png", "png"), ("image/jpeg", "j
 /// (`ALLOWED_TEXT_MIME_TYPES`): one offered, the text is what pastes.
 pub const TEXT: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
+/// Which of a clipboard's text and picture gpui reads, when it offers
+/// both: on Wayland its text, its picture only when it has none
+/// (gpui_linux `wayland/clipboard.rs` `read_text(..).or_else(|| ..
+/// read_image(..))`); on X11 its picture ("image formats first, as they
+/// are more specific", `x11/clipboard.rs` `get_any`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    TextFirst,
+    PictureFirst,
+}
+
+impl Order {
+    /// This session's: Wayland's when the window is on Wayland, else
+    /// X11's (and headless, rune's read as it is).
+    pub fn of_session() -> Order {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()) { Order::TextFirst } else { Order::PictureFirst }
+    }
+}
+
 /// What the GPUI app pastes from a clipboard offering these types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {

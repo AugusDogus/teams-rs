@@ -214,13 +214,22 @@ impl Teams {
     /// `paste_into_composer`): a URL over selected text makes it a link,
     /// copied HTML with markup comes in as markdown, a picture is staged
     /// at the caret, and files are staged; plain text is the editor's.
-    /// Whether it was taken.
+    /// A clipboard with text and a picture (cells copied from a sheet)
+    /// pastes as gpui reads it, which rune's read (both at once) doesn't
+    /// say: its text on Wayland, its picture on X11
+    /// ([`crate::clipboard_image::Order`]). Whether it was taken.
     pub fn paste_into_composer(&mut self, pane: Pane, content: &ClipboardContent) -> bool {
+        self.paste_into_composer_as(pane, content, crate::clipboard_image::Order::of_session())
+    }
+
+    /// [`Teams::paste_into_composer`], the clipboard read in `order`.
+    pub fn paste_into_composer_as(&mut self, pane: Pane, content: &ClipboardContent, order: crate::clipboard_image::Order) -> bool {
         if self.open_id(pane).is_none() {
             return false;
         }
         let c = self.composer_mut(pane);
-        if content.image().is_none() && content.files().is_empty() {
+        let text_first = order == crate::clipboard_image::Order::TextFirst && !content.text().is_empty();
+        if content.files().is_empty() && (content.image().is_none() || text_first) {
             let selected = c.edit.selected().to_owned();
             if let Some(link) = link_over_selection(&selected, content.text()) {
                 c.edit.insert(&link);

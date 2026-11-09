@@ -40,3 +40,28 @@ fn a_pasted_picture_keeps_its_own_format_and_its_formats_name() {
     });
     assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1);
 }
+
+#[test]
+fn a_clipboard_of_text_and_a_picture_pastes_as_gpui_reads_it() {
+    // Cells copied from a sheet: text/plain and image/png. On Wayland gpui
+    // reads the text first and the picture only when there is none, so the
+    // GPUI app's box takes the text and stages nothing; on X11 it reads
+    // the picture first.
+    use teams_rune::clipboard_image::Order;
+    let mut rt = composing();
+    let picture = rune::ClipboardImage::from_png(teams_rune::fixture_art::landscape("fx-cells", 8, 4)).unwrap_or_else(|| panic!("a png"));
+    let both = rune::ClipboardContent::new("A1\tB1").with_image(picture.clone());
+    let taken = rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Main, &both, Order::TextFirst));
+    settle(&mut rt);
+    assert!(!taken, "the text left to the box");
+    assert!(rt.state.composer(Pane::Main).staged.images.is_empty(), "on Wayland no picture staged");
+    let both = rune::ClipboardContent::new("A1\tB1").with_image(picture.clone());
+    let taken = rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Main, &both, Order::PictureFirst));
+    settle(&mut rt);
+    assert!(taken && rt.state.composer(Pane::Main).staged.images.len() == 1, "on X11 the picture");
+    // A picture alone stages either way.
+    let alone = rune::ClipboardContent::new("").with_image(picture);
+    rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Main, &alone, Order::TextFirst));
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 2);
+}
