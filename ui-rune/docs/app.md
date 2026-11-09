@@ -153,7 +153,7 @@ Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayl
 
 ## Rune bumps
 
-At 8ea2c07 (from 27e9745, 156 commits; `rune`, `rune-kit`, and `rune-theme-opencode` added at the same rev in the theme commit): nothing to adapt in the source, and every still renders the same pixels but three kinds the CHANGELOG's dev entries name: a link's underline ends on a whole device pixel, one pixel further at the link's end (underlines on whole device pixels: pictures, showcase, showcase-top, streamer, reactions, event-modal, streamer-event); the disabled device pickers in Settings > Calls fade as CSS opacity does, their shadow no longer showing through (settings-calls, at most 8/255); a dozen pixels of the who-reacted list's frosted backdrop (reactions). One test changed: a chat moved to the top of Recent is read where it draws once it has slid there (reordered rows slide from where they were drawn). Adopted there: `Spring::NONE` and `Transition::none` (theme commit). Also new at this rev: Linux windows read the desktop's colour scheme over the XDG portal, so a windowed run on a private bus starts a portal there (give `dbus-run-session` the test display, `DISPLAY=:98`, and send its output to a file); debug builds warn on stderr about slow patterns (`RUNE_PERF_WARN=0`), none seen in the tests.
+At 8ea2c07 (from 27e9745, 156 commits; `rune`, `rune-kit`, and `rune-theme-opencode` added at the same rev in the theme commit): nothing to adapt in the source, and every still renders the same pixels but three kinds the CHANGELOG's dev entries name: a link's underline ends on a whole device pixel, one pixel further at the link's end (underlines on whole device pixels: pictures, showcase, showcase-top, streamer, reactions, event-modal, streamer-event); the disabled device pickers in Settings > Calls fade as CSS opacity does, their shadow no longer showing through (settings-calls, at most 8/255); a dozen pixels of the who-reacted list's frosted backdrop (reactions). One test changed: a chat moved to the top of Recent is read where it draws once it has slid there (reordered rows slide from where they were drawn). Adopted there: `Spring::NONE` and `Transition::none` (theme commit). Also new at this rev: Linux windows read the desktop's colour scheme over the XDG portal, so a windowed run on a bus that can start services starts a portal there; on 2026-11-08 one started that way, on a private bus but the user's `XDG_RUNTIME_DIR`, and the user's document portal exited with it. `scripts/rune-xshot.sh` therefore runs itself on a bus of its own that activates nothing (no service directories) under a runtime directory of its own (`/tmp/rune-xshot-N/run`), and refuses the user's bus or runtime directory; debug builds warn on stderr about slow patterns (`RUNE_PERF_WARN=0`), none seen in the tests.
 
 ## Run, test and snapshot
 
@@ -182,10 +182,10 @@ scripts/rune-snap.sh --remote out.png --scene chat --theme light   # one still
 
 A set's own noise, which differs between two runs of the same binary: a staged picture's made-up name (`composer`, `composer-plain`), a failed send's clock time (`composer-failed`, `upload`) and a playing video's frame (`call-video`). The reference sets are `kit-review` (OpenCode), `kit-review-t3` (T3 Chat) and `kit-review-imported` (the invented imported theme), taken after the review fixes of 2026-10-30; `kit-z*` are the same scenes once the kit look was first whole, and `post-theme*` before its components and stand-ins.
 
-A window on the desktop, offline on the real cache and only on your own display and private bus:
+A window on the desktop, offline on the real cache, only on your own display, on the script's own private bus (it starts one with `dbus-run-session --config-file`, listing no service directories, so nothing is activated) and runtime directory:
 
 ```sh
-env -u WAYLAND_DISPLAY DISPLAY=:98 dbus-run-session -- env RUNE_XDISPLAY=:98 scripts/rune-xshot.sh /tmp/x/shot.png 8 >/tmp/x/run.log 2>&1
+env -u WAYLAND_DISPLAY RUNE_XDISPLAY=:98 scripts/rune-xshot.sh /tmp/x/shot.png 8 >/tmp/x/run.log 2>&1
 ```
 
 Every process that could touch the shared files runs with `TEAMS_NO_PERSIST=1` (the scripts set it); networked runs take `/tmp/teams-live-run.lock` (rune-xshot does).

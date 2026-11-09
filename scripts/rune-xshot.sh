@@ -23,11 +23,18 @@
 #                             syscalls (%file) written there
 # The app runs with WAYLAND_DISPLAY unset (winit and rune's GPU pick would
 # otherwise reach the user's session) and TEAMS_NO_PERSIST=1, under the
-# live-run lock the networked test instances share.
-# Requires: Xvfb, ffmpeg, flock (and xdotool for RUNE_XDO, strace for
-# RUNE_STRACE).
+# live-run lock the networked test instances share. The script runs itself
+# again on a session bus of its own that activates nothing (no service
+# directories) and a runtime directory of its own, /tmp/rune-xshot-N/run:
+# rune reads the colour scheme over the XDG portal, and a bus that could
+# start one, on the user's XDG_RUNTIME_DIR, took the user's document portal
+# down (2026-11-08). It refuses to go on with the user's bus or runtime
+# directory.
+# Requires: Xvfb, ffmpeg, flock, dbus-run-session (and xdotool for
+# RUNE_XDO, strace for RUNE_STRACE).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ARGS=("$@")
 DPY="${RUNE_XDISPLAY:-:98}"
 GEOM="1280x820"
 OUT=/tmp/rune-xshot/shot.png
@@ -54,6 +61,39 @@ fi
 # The last run's logs on this display, Xvfb's and the app's.
 LOGS="/tmp/rune-xshot-$N"
 mkdir -p "$LOGS"
+
+# Again on the private bus, under the private runtime directory.
+if [ -z "${RUNE_XSHOT_BUS:-}" ]; then
+  RUN="$LOGS/run"
+  mkdir -p "$RUN/bus" && chmod 700 "$RUN" "$RUN/bus" || { echo "rune-xshot: can't make the runtime directory $RUN" >&2; exit 1; }
+  cat >"$LOGS/bus.conf" <<CONF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:path=$RUN/bus/socket</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+CONF
+  exec env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_RUNTIME_DIR="$RUN" RUNE_XSHOT_BUS=1 \
+    dbus-run-session --config-file="$LOGS/bus.conf" -- "$0" "${ARGS[@]}"
+fi
+case "${DBUS_SESSION_BUS_ADDRESS:-}" in
+  ''|*"/run/user/"*)
+    echo "rune-xshot: not on a private bus (DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unset}); run it without RUNE_XSHOT_BUS so it starts its own" >&2
+    exit 1 ;;
+esac
+case "${XDG_RUNTIME_DIR:-}" in
+  ''|/run/user/*)
+    echo "rune-xshot: not on a private runtime directory (XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}); run it without RUNE_XSHOT_BUS so it makes its own" >&2
+    exit 1 ;;
+esac
 XVFB=""
 APP=""
 stop() {
