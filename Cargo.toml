@@ -68,6 +68,10 @@ symphonia.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
 # The launcher icon's unread badge (a LauncherEntry signal on the session bus).
 zbus.workspace = true
+# The idle time on compositors with no D-Bus idle monitor (COSMIC, wlroots),
+# through ext-idle-notify; the versions gpui already links.
+wayland-client = "0.31.11"
+wayland-protocols = { version = "0.32.9", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
