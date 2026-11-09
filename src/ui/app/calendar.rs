@@ -836,7 +836,7 @@ impl AppRoot {
             .child(row(
                 "check",
                 div()
-                    .text_color(if resp_ok { t.accent } else { t.text_secondary })
+                    .text_color(if resp_ok { t.link() } else { t.text_secondary })
                     .child(resp)
                     .into_any_element(),
             ));
@@ -951,7 +951,7 @@ impl AppRoot {
                     .border_1()
                     .border_color(t.border)
                     .text_size(px(13.))
-                    .text_color(if resp_ok { t.accent } else { t.text_secondary })
+                    .text_color(if resp_ok { t.link() } else { t.text_secondary })
                     .when(resp_ok, |d| d.child(icon("check", 13., t.accent)))
                     .child(resp),
             );
@@ -976,7 +976,7 @@ impl AppRoot {
                         .border_1()
                         .border_color(if current { t.accent } else { t.border })
                         .text_size(px(13.))
-                        .text_color(if current { t.accent } else { t.text_secondary })
+                        .text_color(if current { t.link() } else { t.text_secondary })
                         .when(pending, |d| d.opacity(0.5))
                         .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
                         .when(current, |d| d.child(icon("check", 13., t.accent)))
@@ -1100,7 +1100,7 @@ impl AppRoot {
                 body = body.child(
                     div()
                         .id("ev-dlg-join-link")
-                        .text_color(t.accent)
+                        .text_color(t.link())
                         .underline()
                         .cursor_pointer()
                         .child("Join the meeting now")
@@ -1424,7 +1424,7 @@ impl AppRoot {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(if is_today { t.accent } else { t.text_tertiary })
+                            .text_color(if is_today { t.link() } else { t.text_tertiary })
                             .when(is_today, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(day.format("%a").to_string()),
                     )

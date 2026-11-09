@@ -179,7 +179,7 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .id(SharedString::from(format!("licence-{url}")))
-                                        .text_color(theme.accent)
+                                        .text_color(theme.link())
                                         .cursor_pointer()
                                         .hover(|d| d.underline())
                                         .child("Read the licence")

@@ -366,7 +366,7 @@ impl AppRoot {
                         .items_baseline()
                         .cursor_pointer()
                         .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&name)))
-                        .child(div().text_size(px(11.)).text_color(if current == Some(n) { t.accent } else { t.text_ghost }).hover(|d| d.text_color(t.accent)).child(cue.start.clone()))
+                        .child(div().text_size(px(11.)).text_color(if current == Some(n) { t.link() } else { t.text_ghost }).hover(|d| d.text_color(t.link())).child(cue.start.clone()))
                         .when_some(ms, |d, ms| d.on_click(cx.listener(move |this, _, _, cx| this.play_recording_from(ms, cx))));
                     list = list.child(
                         h_flex()

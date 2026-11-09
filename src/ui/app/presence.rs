@@ -346,7 +346,7 @@ impl AppRoot {
                 .cursor_pointer()
                 .border_1()
                 .border_color(if on { t.accent } else { t.border })
-                .when(on, |d| d.text_color(t.accent))
+                .when(on, |d| d.text_color(t.link()))
                 .hover(move |d| d.bg(hover_bg))
                 .child(label.to_string())
         };

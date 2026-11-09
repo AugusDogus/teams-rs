@@ -2011,7 +2011,7 @@ impl AppRoot {
             .text_size(px(11.5))
             .text_color(t.text_tertiary)
             .when(thread.is_some(), |d| {
-                d.cursor_pointer().hover(|d| d.text_color(t.accent)).on_click(cx.listener(
+                d.cursor_pointer().hover(|d| d.text_color(t.link())).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if let Some(tid) = thread.clone() {
                             this.jump_to_message(tid, target.clone(), name2.clone(), cx);

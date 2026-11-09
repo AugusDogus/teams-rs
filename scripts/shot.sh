@@ -23,7 +23,10 @@ GEOM="1280x820"
 OUT="${1:-/tmp/teams_shot.png}"
 WAIT="${2:-13}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/target/debug/teams-client"
+# TEAMS_SHOT_BIN picks another build: a debug build made on another machine
+# (scripts/remote-build.sh) reads gpui-component's icons from where it was
+# built, so those icons come out blank here; a release build embeds them.
+BIN="${TEAMS_SHOT_BIN:-$ROOT/target/debug/teams-client}"
 
 [ -x "$BIN" ] || { echo "missing $BIN — run: cargo build" >&2; exit 1; }
 

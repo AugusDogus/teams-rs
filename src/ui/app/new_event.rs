@@ -1466,7 +1466,7 @@ impl AppRoot {
                     .items_center()
                     .relative()
                     .child(icon("circle-plus", 14., t.accent))
-                    .child(div().w(px(230.)).text_size(px(13.)).text_color(t.accent).child(Input::new(input).appearance(false)))
+                    .child(div().w(px(230.)).text_size(px(13.)).text_color(t.link()).child(Input::new(input).appearance(false)))
                     .child(zone_recorder(zone))
                     .into_any_element(),
                 None,
@@ -1525,7 +1525,7 @@ impl AppRoot {
                     .border_l_1()
                     .border_color(t.border)
                     .text_size(px(13.))
-                    .text_color(if day_ix == 0 { t.accent } else { t.text })
+                    .text_color(if day_ix == 0 { t.link() } else { t.text })
                     .child(d.format("%A, %B %-d, %Y").to_string()),
             );
             for h in SCHEDULE_FIRST_HOUR..SCHEDULE_LAST_HOUR {
@@ -1717,7 +1717,7 @@ impl AppRoot {
                 .items_center()
                 .rounded(px(6.))
                 .text_size(px(13.))
-                .text_color(if on { t.accent } else { t.text })
+                .text_color(if on { t.link() } else { t.text })
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .child(div().w(px(14.)).children(on.then(|| icon("check", 12., t.accent))))
@@ -1848,7 +1848,7 @@ impl AppRoot {
                             .py(px(5.))
                             .rounded(px(6.))
                             .text_size(px(13.))
-                            .text_color(if on { t.accent } else { t.text })
+                            .text_color(if on { t.link() } else { t.text })
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
                             .child(label)
@@ -1900,7 +1900,7 @@ impl AppRoot {
                                     .items_center()
                                     .rounded(px(6.))
                                     .text_size(px(13.))
-                                    .text_color(if on { t.accent } else { t.text })
+                                    .text_color(if on { t.link() } else { t.text })
                                     .cursor_pointer()
                                     .hover(move |d| d.bg(hover_bg))
                                     .child(div().w(px(14.)).children(on.then(|| icon("check", 12., t.accent))))

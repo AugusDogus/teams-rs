@@ -188,7 +188,7 @@ impl AppRoot {
                             .border_1()
                             .border_color(if following { t.accent } else { t.border })
                             .text_size(px(12.))
-                            .text_color(if following { t.accent } else { t.text_secondary })
+                            .text_color(if following { t.link() } else { t.text_secondary })
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
                             .child(if following { "Following" } else { "Follow" })

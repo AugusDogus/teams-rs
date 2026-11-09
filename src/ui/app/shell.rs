@@ -694,7 +694,7 @@ impl AppRoot {
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
-                        .text_color(t.accent)
+                        .text_color(t.link())
                         .cursor_pointer()
                         .hover(move |d| d.bg(hover_bg))
                         .active(|d| d.opacity(0.65))
@@ -909,9 +909,9 @@ impl AppRoot {
                         .items_center()
                         .text_size(px(12.5))
                         .cursor_pointer()
-                        .when(selected, |d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .when(selected, |d| d.bg(t.overlay_strong).text_color(t.text).font_weight(FontWeight::MEDIUM))
                         .when(!selected, |d| d.text_color(t.text_secondary))
-                        .hover(|d| d.bg(t.sidebar_item_background))
+                        .hover(|d| d.bg(t.overlay))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.activity_tab = which;
@@ -994,7 +994,7 @@ impl AppRoot {
                                 .items_center()
                                 .text_size(px(12.))
                                 .cursor_pointer()
-                                .when(on, |d| d.bg(t.sidebar_item_background).text_color(t.text).shadow_sm())
+                                .when(on, |d| d.bg(t.overlay_strong).text_color(t.text).shadow_sm())
                                 .when(!on, |d| d.text_color(t.text_secondary).hover(|d| d.text_color(t.text)))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {

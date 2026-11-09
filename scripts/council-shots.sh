@@ -6,7 +6,8 @@
 #   scripts/council-shots.sh <out dir> [scene ...]    # default: every scene
 #
 # Scenes are named in SCENES below; a review compares the same names across
-# rounds. Requires a debug build (target/debug/teams-client).
+# rounds. Uses the release build (target/release/teams-client), which embeds
+# every icon; a remotely built debug build draws some of them blank.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: council-shots.sh <out dir> [scene ...]}"
@@ -48,7 +49,7 @@ for scene in "${SCENES[@]}"; do
   frame="$OUT/.$name-full.png"
   # The pointer on an empty stretch of the header, so nothing shows a hover
   # state (one warped off the window leaves the last hover drawn).
-  if env "${envs[@]}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=1080,50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
+  if env "${envs[@]}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=1080,50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
     # The 1100x760 window, centred in the 1280x820 framebuffer.
     ffmpeg -loglevel error -y -i "$frame" -vf crop=1100:760:90:30 "$OUT/$name.png" && rm -f "$frame"
     echo "$name"

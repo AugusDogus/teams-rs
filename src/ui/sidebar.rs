@@ -356,7 +356,7 @@ impl SidebarView {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .text_size(px(13.))
-                    .text_color(t.accent)
+                    .text_color(t.link())
                     .hover(|d| d.bg(t.sidebar_item_background))
                     .active(|e| e.opacity(0.7))
                     .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.show_more_recent(cx))))
@@ -715,7 +715,9 @@ impl SidebarView {
                 .text_size(px(12.5))
                 .cursor_pointer()
                 .text_color(if lit { t.text } else { t.text_secondary })
-                .when(lit, |d| d.bg(t.sidebar_item_background).font_weight(FontWeight::MEDIUM).shadow_sm())
+                // A neutral wash over the track's: a palette's sidebar tint
+                // can be darker than the track and read as unlit.
+                .when(lit, |d| d.bg(t.overlay_strong).font_weight(FontWeight::MEDIUM).shadow_sm())
                 .hover(|d| d.text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -757,7 +759,7 @@ impl SidebarView {
                 .hover(|d| d.bg(t.sidebar_item_background))
                 .when(item.past, |d| d.opacity(0.55))
                 .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
-                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.accent } else { t.text_tertiary }).child(item.when))
+                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.link() } else { t.text_tertiary }).child(item.when))
                 .child(
                     div()
                         .flex_1()
