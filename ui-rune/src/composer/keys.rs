@@ -30,6 +30,9 @@ impl Teams {
     /// A key in `pane`'s focused box, before its editor: whether it was
     /// taken.
     pub fn composer_key(&mut self, pane: Pane, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if crate::menus::field::sent_paste(ev, tx) {
+            return true;
+        }
         if self.picker_current(pane) && self.picker_key(pane, ev) {
             tx.instant();
             return true;

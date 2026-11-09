@@ -320,11 +320,14 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("field-menu")).filter_map(|e| e.text).collect();
     assert_eq!(labels, ["Cut", "Copy", "Paste", "Select All"], "gpui-component's menu, a separator before Select All");
     tap(&mut rt, "field-copy");
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
     assert!(rt.find("field-menu").is_none(), "closed at once");
+    // The row's key reaches the field once the menu has gone.
+    settle(&mut rt);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
 
     right_click(&mut rt, "composer-input");
     tap(&mut rt, "field-cut");
+    settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).edit.text, "hello ");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("world"));
 
@@ -338,6 +341,7 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
 
     right_click(&mut rt, "composer-input");
     tap(&mut rt, "field-select-all");
+    settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello ");
 
     // Paste into the sidebar's filter, which filters as typing would.
@@ -348,4 +352,42 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.shell.filter.text, "Mira");
     assert!(rt.find(&format!("c-{MIRA}")).is_some() && testing::keys(&rt, "c-").len() < rows, "the list filtered");
+}
+
+/// A choice from a field's menu is that field's own key (Ctrl+V, Ctrl+A,
+/// sent to it as rune's `Tx::send_key` sends a key), so the field has the
+/// keyboard after it, as after typing the key: the filter, its menu
+/// opened while the composer had the keyboard, takes what is typed next,
+/// and a paste drops the clipboard's line breaks as typing one into it
+/// would.
+#[test]
+fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the composer has the keyboard");
+    clipboard.set_text("Mi\n");
+    right_click(&mut rt, "sidebar-filter");
+    tap(&mut rt, "field-paste");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.shell.filter.text, "Mi", "pasted as the field takes a paste");
+    assert!(rt.state.ui.shell.filter.focused && !rt.state.composer(Pane::Main).edit.focused, "the filter has the keyboard");
+    for c in ["r", "a"] {
+        press(&mut rt, Key::Text(c.into()), Mods::default());
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.shell.filter.text, "Mira", "typing goes on in it");
+    assert!(rt.find(&format!("c-{MIRA}")).is_some());
+
+    // Select All from the composer's menu, with the filter focused: the
+    // composer has the keyboard, its text all selected.
+    rt.update(|s, _| s.composer_mut(Pane::Main).edit.replace_text("hello"));
+    settle(&mut rt);
+    right_click(&mut rt, "composer-input");
+    tap(&mut rt, "field-select-all");
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).edit.focused && !rt.state.ui.shell.filter.focused, "the composer has the keyboard");
+    assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello");
 }

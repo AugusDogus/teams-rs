@@ -264,6 +264,9 @@ impl Teams {
     /// back the last person picked for a group or steps back to the root,
     /// Escape goes up the window's chain.
     pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if crate::menus::field::sent_paste(ev, tx) {
+            return true;
+        }
         let n = self.palette_groups().iter().map(|g| g.items.len()).sum::<usize>();
         let p = &mut self.ui.palette;
         match ev.key {

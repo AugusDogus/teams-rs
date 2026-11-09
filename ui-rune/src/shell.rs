@@ -234,6 +234,9 @@ impl Teams {
     /// the filter, then leaves the field; Up and Down walk the matches;
     /// Alt+Up and Alt+Down walk the chats as anywhere else.
     pub fn filter_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if crate::menus::field::sent_paste(ev, tx) {
+            return true;
+        }
         if let Some(next) = adjacent_key(ev) {
             self.select_adjacent(next, tx);
             return true;

@@ -5,9 +5,16 @@
 //! window's menus are (`chrome`'s rows on `menus::popover`). It isn't one of the
 //! GPUI app's layers (gpui-component draws it natively there): it floats
 //! over everything, and Escape or a press off it closes it, the focus
-//! going back to its field.
+//! going back to its field. A row gives its field the keyboard and sends
+//! it the key that row stands for (`Tx::send_key`, as an app-drawn Edit
+//! menu does), so the field cuts, copies, pastes and selects all as its
+//! own keys do: the composer's paste with its pictures, files and links.
+//! rune's fields take Ctrl+X, Ctrl+C and Ctrl+A themselves; a sent Ctrl+V
+//! they leave to the field's key hook, which asks rune to paste
+//! ([`sent_paste`]). Paste is never dimmed: rune can't say what the
+//! clipboard holds until it is read.
 
-use rune::{ClipboardContent, El, Tx, TextEdit};
+use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::chrome;
 use crate::look::Look;
@@ -50,15 +57,6 @@ impl Teams {
         }
     }
 
-    /// What `field` does when its text changes, as when typed into.
-    fn field_changed(&mut self, field: Field, tx: &mut Tx) {
-        match field {
-            Field::Composer(pane) => self.composer_changed(pane),
-            Field::Palette => self.palette_changed(tx),
-            Field::Filter => self.filter_changed(),
-        }
-    }
-
     /// The selection, if there is one: what Cut and Copy take.
     fn field_selection(&self, field: Field) -> Option<String> {
         let edit = match field {
@@ -69,47 +67,53 @@ impl Teams {
         Some(edit.selected().to_owned()).filter(|s| !s.is_empty())
     }
 
-    /// Cut: the selection copied, and taken out of the field.
-    pub fn field_cut(&mut self, field: Field, tx: &mut Tx) {
-        let Some(selected) = self.field_selection(field) else { return };
-        tx.copy(selected);
-        self.field_edit(field).insert("");
-        self.field_changed(field, tx);
+    /// A row of the menu chosen: the menu goes at once, `field` has the
+    /// keyboard again (a request outside the closing menu wins over the
+    /// focus it would hand back), and the key the row stands for reaches
+    /// it once this handler is done.
+    pub fn field_edit_key(&mut self, field: Field, edit: EditKey, tx: &mut Tx) {
+        tx.instant();
+        self.close_field_menu();
+        self.field_edit(field).focused = true;
+        tx.send_key(edit.key_event());
     }
+}
 
-    /// Copy: the selection copied.
-    pub fn field_copy(&mut self, field: Field, tx: &mut Tx) {
-        if let Some(selected) = self.field_selection(field) {
-            tx.copy(selected);
-        }
+/// Whether `ev` is the menu's Paste reaching `field`'s own key hook, and
+/// if so a paste into it asked for. rune hands a typed Ctrl+V (⌘V) to the
+/// clipboard before any key handler sees it and its fields leave the key
+/// alone, so one arriving here was sent (`Tx::send_key`), after the field
+/// had the keyboard back: rune pastes into the focused field
+/// (`Tx::request_paste`), as for a typed one.
+pub fn sent_paste(ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let sent = *ev == EditKey::Paste.key_event();
+    if sent {
+        tx.request_paste();
     }
+    sent
+}
 
-    /// Paste: what the clipboard holds, over the selection, once it is
-    /// read (the composer's own paste first: pictures, files, a link over
-    /// the selection, formatted text).
-    pub fn field_paste(&mut self, field: Field, tx: &mut Tx) {
-        tx.read_clipboard(move |s: &mut Teams, content: &ClipboardContent, tx| s.paste_into_field(field, content, tx));
-    }
+/// What a row of the menu does, as the key that does it in a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKey {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
 
-    /// `content` pasted into `field`.
-    pub fn paste_into_field(&mut self, field: Field, content: &ClipboardContent, tx: &mut Tx) {
-        if let Field::Composer(pane) = field
-            && self.paste_into_composer(pane, content)
-        {
-            return;
-        }
-        if content.text().is_empty() {
-            return;
-        }
-        let _ = self.field_edit(field).paste(content.text());
-        self.field_changed(field, tx);
-    }
-
-    /// Select All: the field's whole text selected.
-    pub fn field_select_all(&mut self, field: Field) {
-        let edit = self.field_edit(field);
-        let end = edit.text.len();
-        edit.set_selection(0, end);
+impl EditKey {
+    /// Its key with the platform's shortcut modifier (Ctrl, ⌘ on macOS),
+    /// as rune hands a typed one to a field.
+    pub fn key_event(self) -> KeyEvent {
+        let c = match self {
+            EditKey::Cut => 'x',
+            EditKey::Copy => 'c',
+            EditKey::Paste => 'v',
+            EditKey::SelectAll => 'a',
+        };
+        let mac = cfg!(target_os = "macos");
+        KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: !mac, logo: mac, ..Mods::default() } }
     }
 }
 
@@ -121,24 +125,20 @@ pub fn view(s: &Teams) -> Option<El> {
     let selected = s.field_selection(field).is_some();
     // A row acts and the menu goes at once; one with nothing to act on
     // (Cut and Copy with nothing selected) is drawn dim and does nothing.
-    let act = |key: &str, label: &str, enabled: bool, f: fn(&mut Teams, Field, &mut Tx)| -> El {
+    let act = |key: &str, label: &str, enabled: bool, edit: EditKey| -> El {
         if !enabled {
             // Dimmed as the kit dims a disabled item, lit by nothing.
             let words = rune::text(label.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base);
             return rune::row().key(key).role("menuitem").label(label.to_owned()).h(28.0).pl(12.0).pr(6.0).center_y().child(words).dim(0.5);
         }
-        chrome::menu_item(&t, key, None, label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-            tx.instant();
-            s.close_field_menu();
-            f(s, field, tx);
-        })
+        chrome::menu_item(&t, key, None, label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.field_edit_key(field, edit, tx))
     };
     let panel = chrome::menu(&t)
         .min_w(160.0)
-        .child(act("field-cut", "Cut", selected, Teams::field_cut))
-        .child(act("field-copy", "Copy", selected, Teams::field_copy))
-        .child(act("field-paste", "Paste", true, Teams::field_paste))
+        .child(act("field-cut", "Cut", selected, EditKey::Cut))
+        .child(act("field-copy", "Copy", selected, EditKey::Copy))
+        .child(act("field-paste", "Paste", true, EditKey::Paste))
         .child(chrome::menu_separator(&t))
-        .child(act("field-select-all", "Select All", true, |s, field, _| s.field_select_all(field)));
+        .child(act("field-select-all", "Select All", true, EditKey::SelectAll));
     Some(super::popover("field-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::close_field_menu))
 }
