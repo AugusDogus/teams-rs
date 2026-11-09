@@ -794,15 +794,21 @@ impl AppRoot {
         let theme = Theme::current(cx);
         let label = |text: &'static str| section_title(theme, text);
         let serving = self.prefs.mcp_server;
-        let server_toggle = toggle_switch("mcp-server-toggle", serving, self.toggle_just_flipped("mcp-server-toggle"), theme, cx, |this, _, cx| {
-            this.note_toggle("mcp-server-toggle");
-            this.toggle_mcp_server_pref(cx)
-        });
+        // A test copy never serves: its switch shows the setting of the copy
+        // you run, and is left alone.
+        let here = AppRoot::mcp_allowed_here();
+        let server_toggle = toggle_switch("mcp-server-toggle", serving, self.toggle_just_flipped("mcp-server-toggle"), theme, cx, move |this, _, cx| {
+            if here {
+                this.note_toggle("mcp-server-toggle");
+                this.toggle_mcp_server_pref(cx)
+            }
+        })
+        .when(!here, |d| d.opacity(0.45).cursor_default());
         let agents = self.linked_agents();
-        let agent_rows: Vec<gpui::Div> = if !serving {
+        let agent_rows: Vec<gpui::Div> = if !here {
+            vec![note_row(theme, "Agents connect to the copy of the app you run.")]
+        } else if !serving {
             vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
-        } else if !self.mcp_serving() {
-            vec![note_row(theme, "Not serving here: this is a test copy of the app, which leaves the server to the copy you run. The switch above is that copy's setting.")]
         } else if agents.is_empty() {
             vec![note_row(theme, "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card here asks whether to let it in.")]
         } else {
@@ -829,15 +835,14 @@ impl AppRoot {
                 })
                 .collect()
         };
-        let server = card(
-            theme,
-            vec![setting_row(
-                theme,
-                "MCP server",
-                "Serves your chats, channels, calendar and mail to agents at http://127.0.0.1:7325/mcp while the app runs. Each agent asks once, in a card here.",
-                server_toggle.into_any_element(),
-            )],
-        );
+        let status: &'static str = if !here {
+            "Not serving: this is a test copy of the app. The switch shows the setting of the copy you run."
+        } else if self.mcp_serving() {
+            "Serving at http://127.0.0.1:7325/mcp: your chats, channels, calendar and mail. Each agent asks once, in a card here."
+        } else {
+            "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
+        };
+        let server = card(theme, vec![setting_row(theme, "MCP server", status, server_toggle.into_any_element())]);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
     }
 
