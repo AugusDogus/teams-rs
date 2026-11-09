@@ -608,7 +608,7 @@ impl SidebarView {
             .into_any_element()
     }
 
-    /// The avatar that opens the presence menu, with its presence dot.
+    /// Your picture with its presence dot.
     fn render_me(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let look = &self.data.look;
@@ -616,11 +616,9 @@ impl SidebarView {
         let avatar = look.avatar_el(&look.shown_name(&self.data.my_name), &me, Some(&me), 24.);
         let dot = super::app::presence_color(self.data.my_availability.as_deref(), &t);
         div()
-            .id("me-avatar")
             .relative()
             .size(px(24.))
             .flex_none()
-            .cursor_pointer()
             .child(avatar)
             .child(
                 div()
@@ -633,40 +631,46 @@ impl SidebarView {
                     .border_2()
                     .border_color(t.sidebar),
             )
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    let pos = e.position;
-                    this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
-                }),
-            )
     }
 
-    /// The footer as T3 Code's: the other places to go, as glyphs in a row
-    /// at the left (settings, the calendar, recordings), each lit while
-    /// its view is open, and no rule over them.
+    /// The footer: you (your picture and name, which open the presence
+    /// menu) and Settings beside you, together in one place.
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
-        let tone = |on: bool| if on { t.text } else { t.text_tertiary };
+        let name = self.data.look.shown_name(&self.data.my_name);
         h_flex()
-            .h(px(44.))
-            .px(px(12.))
+            .h(px(48.))
+            .px(px(10.))
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .child(
-                glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_tertiary), false, &t).on_click(
+                h_flex()
+                    .id("me-row")
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(34.))
+                    .px(px(6.))
+                    .gap(px(9.))
+                    .rounded(px(7.))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(|e| e.bg(t.sidebar_item_background))
+                    .child(self.render_me(cx))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text).child(name))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            let pos = e.position;
+                            this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
+                        }),
+                    ),
+            )
+            .child(
+                glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary), false, &t).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx))
                     }),
                 ),
-            )
-            .child(
-                glyph_button("act-calendar", Icon::new(IconName::Calendar).size(px(16.)).text_color(tone(self.data.calendar_active)), self.data.calendar_active, &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
-            )
-            .child(
-                glyph_button("act-recordings", svg_icon("video", 16., tone(self.data.recordings_active)), self.data.recordings_active, &t)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
             )
     }
 
@@ -931,6 +935,26 @@ fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &T
         .child(glyph)
 }
 
+/// A place in the sidebar's list (Activity, Calendar, Recordings): its
+/// icon and name, lit while it is open.
+fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .h(px(30.))
+        .px(px(8.))
+        .gap(px(9.))
+        .rounded(px(7.))
+        .items_center()
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(if selected { t.text } else { t.text_secondary })
+        .when(selected, |e| e.bg(t.sidebar_item_background))
+        .hover(|e| e.bg(t.sidebar_item_background))
+        .active(|e| e.opacity(0.7))
+        .child(div().flex_none().text_color(if selected { t.text } else { t.text_secondary }).child(glyph))
+        .child(label)
+}
+
 impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
@@ -1015,10 +1039,12 @@ impl Render for SidebarView {
                                 d.child(div().ml(px(8.)).child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                             }),
                     )
-                    .child(self.render_me(cx)),
+                    .child(
+                        glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
+                    ),
             )
-            // Search, with the activity bell and "New chat" as glyphs at its
-            // end: one row, like T3 Code's sidebar header.
+            // Search, the width of the sidebar.
             .child(
                 h_flex()
                     .px(px(10.))
@@ -1056,17 +1082,26 @@ impl Render for SidebarView {
                                 )
                             }),
                     )
+            )
+            // The places besides the chats, as one list of labelled rows.
+            .child(
+                v_flex()
+                    .px(px(10.))
+                    .pb(px(6.))
+                    .gap(px(1.))
                     .child(
-                        glyph_button("open-activity", Icon::new(IconName::Bell).size(px(16.)).text_color(if self.data.activity_active { t.text } else { t.text_secondary }), self.data.activity_active, &t)
-                            // The dot the launcher's icon carries, on the bell.
-                            .when(self.data.activity_badge, |b| {
-                                b.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_1().border_color(t.sidebar))
-                            })
+                        nav_row("open-activity", Icon::new(IconName::Bell).size(px(15.)).into_any_element(), "Activity", self.data.activity_active, &t)
+                            // The dot the launcher's icon carries.
+                            .when(self.data.activity_badge, |r| r.child(div().ml_auto().size(px(7.)).rounded_full().bg(t.accent)))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
                     )
                     .child(
-                        glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
+                        nav_row("act-calendar", Icon::new(IconName::Calendar).size(px(15.)).into_any_element(), "Calendar", self.data.calendar_active, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
+                    )
+                    .child(
+                        nav_row("act-recordings", svg_icon("video", 15., t.text_secondary).into_any_element(), "Recordings", self.data.recordings_active, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
                     ),
             )
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
