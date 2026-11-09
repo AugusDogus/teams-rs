@@ -474,11 +474,11 @@ impl AppRoot {
     }
 
     /// A feed row's first line in parts: the event in a word or two, and
-    /// where it happened (none in a 1:1 chat, where the actor is the chat,
-    /// or when the event names it), so the row can set them apart.
+    /// where it happened ("your chat" in a 1:1, whose title is the actor's
+    /// name; none when the event names it), so every row says where.
     fn activity_line(&self, a: &ActivityVm) -> (String, Option<String>) {
         let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
-        let place = (!one_on_one).then(|| self.activity_place(a));
+        let place = Some(if one_on_one { "your chat".to_string() } else { self.activity_place(a) });
         match &a.kind {
             ActivityKind::Mention { subtype } if subtype == "channel" || subtype == "team" => (format!("mentioned {}", self.activity_place(a)), None),
             ActivityKind::Mention { subtype } if subtype == "everyone" => ("mentioned everyone".into(), place),
@@ -689,18 +689,18 @@ impl AppRoot {
     /// (a mention's @, a reply's arrow, the reaction itself, an app's
     /// calendar), so the kinds read apart before their sentences do.
     fn activity_badge(&self, a: &ActivityVm, t: &Theme) -> Option<AnyElement> {
-        let glyph: AnyElement = match &a.kind {
-            ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 11., gpui::white()).into_any_element(),
-            ActivityKind::Reply => crate::ui::icons::icon("reply", 11., gpui::white()).into_any_element(),
-            ActivityKind::Reaction { .. } => crate::ui::icons::icon("smile-plus", 11., gpui::white()).into_any_element(),
-            ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 11., gpui::white()).into_any_element(),
+        // A mention asks something of you, so it alone is in the accent;
+        // the rest on a quiet disc. A meeting notice's avatar is the
+        // meeting itself, which needs no badge.
+        let (name, fill, ink) = match &a.kind {
+            ActivityKind::Mention { .. } => ("at-sign", t.accent, gpui::white()),
+            ActivityKind::Reply => ("reply", t.raised, t.text_secondary),
+            ActivityKind::Reaction { .. } => ("smile-plus", t.raised, t.text_secondary),
+            ActivityKind::App { .. } if a.meeting.is_some() => return None,
+            ActivityKind::App { .. } => ("calendar", t.raised, t.text_secondary),
             ActivityKind::Other(_) => return None,
         };
-        let fill = match &a.kind {
-            ActivityKind::Reaction { .. } => crate::theme::mix(t.raised, t.accent, 0.55),
-            ActivityKind::App { .. } => t.success,
-            _ => t.accent,
-        };
+        let glyph = crate::ui::icons::icon(name, 11., ink).into_any_element();
         Some(
             div()
                 .absolute()
@@ -755,7 +755,11 @@ impl AppRoot {
                     div()
                         .relative()
                         .flex_none()
-                        .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
+                        .child(if a.meeting.is_some() {
+                            crate::ui::look::meeting_disc(36.)
+                        } else {
+                            self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.)
+                        })
                         .children(self.activity_badge(a, t)),
                 )
                 .child(

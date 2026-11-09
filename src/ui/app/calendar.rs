@@ -1342,19 +1342,24 @@ impl AppRoot {
                 .timer(Duration::from_millis(40))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // 7 AM near the top, its label (centred on its line) whole,
-                // or, later in the day, now nearer a third of the way down;
-                // offsets grow negative as content scrolls up.
+                // The working day whole, from 7 AM (its label, centred on
+                // its line, whole) or else 8, wherever now is in it; past
+                // it, now a third of the way down, the view ending by 8 PM.
+                // Offsets grow negative as content scrolls up.
                 use chrono::Timelike as _;
                 let now = chrono::Local::now();
                 let (first, last) = this.cal_range();
                 let today_shown = (first..last).contains(&now.date_naive());
-                let now_h = if today_shown { now.hour() as f32 + now.minute() as f32 / 60. } else { 0. };
+                let now_h = now.hour() as f32 + now.minute() as f32 / 60.;
                 let view_h = f32::from(this.cal_scroll.bounds().size.height) / HOUR_H;
-                // No later than a view ending at 8 PM: the evening's empty
-                // hours are no use to look at.
-                let top_h = (now_h - view_h / 3.).clamp(7.0, (20.0 - view_h).max(7.0));
-                let top = if top_h > 7.0 { top_h * HOUR_H } else { 7.0 * HOUR_H - 10. };
+                let fits = |from: f32| !today_shown || now_h < from + view_h - 0.5;
+                let top = if fits(7.0) {
+                    7.0 * HOUR_H - 10.
+                } else if fits(8.0) {
+                    8.0 * HOUR_H - 10.
+                } else {
+                    (now_h - view_h / 3.).clamp(8.0, (20.0 - view_h).max(8.0)) * HOUR_H
+                };
                 this.cal_scroll.set_offset(gpui::point(px(0.), px(-top)));
                 cx.notify();
             });
@@ -2080,7 +2085,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let wrap_title = !one_row && height >= 48.0 && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
-    let shows_time = !one_row && (!wrap_title || height >= 56.0);
+    // Side by side, the card's width goes to its title, a third line
+    // where the time would be (the flyout has the time).
+    let shows_time = !one_row && !cramped && (!wrap_title || height >= 56.0);
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
@@ -2100,7 +2107,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             div()
                 .flex_1()
                 .min_w_0()
-                .map(|d| if wrap_title { d.line_clamp(2).text_ellipsis() } else { clip_name(d, streamer) })
+                .map(|d| if wrap_title { d.line_clamp(if cramped && height >= 56.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text)

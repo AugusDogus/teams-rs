@@ -367,14 +367,18 @@ impl AppRoot {
                     .ml(px(10.))
                     .gap(px(6.))
                     .items_center()
-                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(t.text_tertiary)
-                            .child(availability_label(availability.as_deref())),
-                    )
+                    // Their presence when the service gives one; nothing in
+                    // its place when it doesn't (no "Unknown" as if a state).
+                    .when(availability_label(availability.as_deref()) != "Unknown", |d| {
+                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(t.text_tertiary)
+                                    .child(availability_label(availability.as_deref())),
+                            )
+                    })
                     .child(div().flex_1().min_w(px(12.)))
                     // Call them: a direct audio call, through the pre-join
                     // screen like a meeting.
@@ -924,7 +928,7 @@ impl AppRoot {
                         .ml(px(16.))
                         .gap(px(4.))
                         .child(tab("activity-tab-feed", count(self.activity_unread(), "All"), activity::ActivityTab::Feed))
-                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread chats"), activity::ActivityTab::Unread))
+                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread))
                         .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )
             })

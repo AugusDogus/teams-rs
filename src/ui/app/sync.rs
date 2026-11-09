@@ -486,6 +486,11 @@ impl AppRoot {
         }
         self.panes[Pane::Main as usize].selected = snap.selected;
         self.panes[Pane::Main as usize].selected_title = snap.selected_title;
+        // The sidebar shows the list the restored conversation is in (a
+        // channel's with the teams), its row brought into view.
+        if let Some(id) = self.panes[Pane::Main as usize].selected.clone() {
+            self.reveal_in_sidebar(&id);
+        }
         // Its draft back into the composer, as opening it would put it.
         self.panes[Pane::Main as usize].pending_prefill = self.panes[Pane::Main as usize].selected.as_ref().and_then(|id| self.drafts.get(id).cloned());
         if let Some(id) = &self.panes[Pane::Main as usize].selected {
