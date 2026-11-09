@@ -126,6 +126,8 @@ impl AppRoot {
             // the stack (a snoozed one is out of sight, so out of the dot).
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
             activity_count: self.activity_unread(),
+            part: self.sidebar_part,
+            has_teams: !self.teams.is_empty(),
             // Meetings about to start, which can't wait for a look at
             // Activity; the rest of the activity is there, the bell's dot
             // saying when it's new.
@@ -211,6 +213,9 @@ impl AppRoot {
     /// Bring a conversation's sidebar row into view when it is out of view
     /// (a row in sight stays where it is): now, or once the list has it.
     pub(super) fn reveal_in_sidebar(&mut self, id: &str) {
+        // A channel (or a thread in one) shows with the teams.
+        let base = id.split(";messageid=").next().unwrap_or(id);
+        self.sidebar_part = if teams_model::is_channel(base) { crate::ui::sidebar::SidebarPart::Teams } else { crate::ui::sidebar::SidebarPart::Chats };
         self.sidebar_reveal_pending = Some(id.to_string());
         self.reveal_pending_in_sidebar(&self.sidebar_rows());
     }
@@ -243,8 +248,28 @@ impl AppRoot {
         self.sidebar_reveal_pending = None;
     }
 
+    /// The sidebar list's rows: the part shown (the chats, or the teams
+    /// and their channels), or every match while filtering.
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
-        self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id))
+        let rows = self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id));
+        if self.sidebar_filter_active() {
+            return rows;
+        }
+        let Some(teams) = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams")) else { return rows };
+        let mut rows = rows;
+        match self.sidebar_part {
+            crate::ui::sidebar::SidebarPart::Chats => {
+                rows.truncate(teams);
+                rows
+            }
+            crate::ui::sidebar::SidebarPart::Teams => rows.split_off(teams + 1),
+        }
+    }
+
+    /// Show a part of the sidebar's list, from the top.
+    pub(in crate::ui) fn show_sidebar_part(&mut self, part: crate::ui::sidebar::SidebarPart, cx: &mut Context<Self>) {
+        self.sidebar_part = part;
+        cx.notify();
     }
 
     /// Beside the chat's title: a person's presence, or a group's member

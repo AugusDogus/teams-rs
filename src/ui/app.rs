@@ -799,6 +799,8 @@ pub struct AppRoot {
     /// A conversation whose sidebar row is to be brought into view once
     /// it is listed (opened before the list had it: a channel at startup).
     sidebar_reveal_pending: Option<String>,
+    /// The part of the sidebar's list shown (Chats or Teams).
+    pub(super) sidebar_part: crate::ui::sidebar::SidebarPart,
     cal_scroll: ScrollHandle,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     sidebar_smooth: SmoothScroll,
@@ -1728,6 +1730,8 @@ impl AppRoot {
                 activity_active: false,
                 activity_badge: false,
                 activity_count: 0,
+                part: Default::default(),
+                has_teams: false,
                 recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),
@@ -2043,6 +2047,7 @@ impl AppRoot {
             sidebar,
             sidebar_offset_seen: px(0.),
             sidebar_reveal_pending: None,
+            sidebar_part: Default::default(),
             cal_scroll: ScrollHandle::new(),
             settings_bar: ScrollbarState::new(),
             sidebar_smooth: SmoothScroll::default(),

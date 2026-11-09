@@ -29,6 +29,15 @@ use crate::util::PreviewIcon;
 
 pub const SIDEBAR_W: f32 = 280.;
 
+/// Which part of the list the sidebar shows: the chats, or the teams and
+/// their channels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SidebarPart {
+    #[default]
+    Chats,
+    Teams,
+}
+
 /// Everything the sidebar draws from.
 #[derive(Clone, PartialEq)]
 pub struct SidebarData {
@@ -46,6 +55,9 @@ pub struct SidebarData {
     /// Unread activity (mentions, replies, reactions, notices): the count
     /// on the Activity row, where the notices that had been cards are.
     pub activity_count: usize,
+    /// The part of the list shown, and whether there are teams to switch to.
+    pub part: SidebarPart,
+    pub has_teams: bool,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -641,16 +653,14 @@ impl SidebarView {
             )
     }
 
-    /// Chats | Teams: brings either part of the list into view, lit for
-    /// the part that's in view now, so a channel is a click away rather
-    /// than past every chat. None without teams.
+    /// Chats | Teams: which part of the list shows, so a channel is a
+    /// click away rather than past every chat. None without teams.
     fn render_section_switch(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let teams_ix = self.data.rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams"))?;
-        let teams_top: f32 = self.data.rows[..teams_ix].iter().map(row_height).sum();
-        // Teams once its heading is in the upper half of the list.
-        let handle = self.scroll.base_handle();
-        let in_teams = -f32::from(handle.offset().y) + f32::from(handle.bounds().size.height) / 2. >= teams_top;
-        let pill = |id: &'static str, label: &'static str, lit: bool, to: usize, cx: &mut Context<Self>| {
+        if !self.data.has_teams {
+            return None;
+        }
+        let pill = |id: &'static str, label: &'static str, part: SidebarPart, cx: &mut Context<Self>| {
+            let lit = self.data.part == part;
             div()
                 .id(id)
                 .flex_1()
@@ -666,8 +676,8 @@ impl SidebarView {
                 .hover(|d| d.text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.scroll.scroll_to_item(to, gpui::ScrollStrategy::Top);
-                    cx.notify();
+                    this.scroll.base_handle().set_offset(gpui::point(px(0.), px(0.)));
+                    this.with_app(cx, move |app, cx| app.show_sidebar_part(part, cx));
                 }))
         };
         Some(
@@ -681,8 +691,8 @@ impl SidebarView {
                         .rounded(px(8.))
                         .border_1()
                         .border_color(t.border)
-                        .child(pill("section-chats", "Chats", !in_teams, 0, cx))
-                        .child(pill("section-teams", "Teams", in_teams, teams_ix, cx)),
+                        .child(pill("section-chats", "Chats", SidebarPart::Chats, cx))
+                        .child(pill("section-teams", "Teams", SidebarPart::Teams, cx)),
                 )
                 .into_any_element(),
         )
@@ -1185,8 +1195,10 @@ impl Render for SidebarView {
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
                     ),
             )
-            .children(self.render_section_switch(&t, cx))
+            // In the calendar its month sits right under the places; the
+            // list's switch belongs to the chats.
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+            .when(self.data.mini_month.is_none(), |d| d.children(self.render_section_switch(&t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls
             // so a row cut by the places above it ends at an edge.
             .child(
