@@ -44,8 +44,6 @@ pub struct Suggestions {
     /// For the optional attendees' field.
     pub optional: bool,
     pub people: Vec<Person>,
-    /// The one under the pointer, lit (the kit popup list's active row).
-    pub active: Option<usize>,
 }
 
 /// The form's fields and lookups, which outlive it.
@@ -179,7 +177,7 @@ impl Teams {
         let Some(draft) = self.new_event_draft() else { return false };
         let picked: Vec<&str> = draft.invited().map(|p| p.object_id.as_str()).collect();
         let people: Vec<Person> = people.into_iter().filter(|p| !picked.contains(&p.object_id.as_str())).take(ne::SUGGESTIONS).collect();
-        self.ui.layers.event_picker = (!people.is_empty()).then_some(Suggestions { optional, people, active: None });
+        self.ui.layers.event_picker = (!people.is_empty()).then_some(Suggestions { optional, people });
         true
     }
 

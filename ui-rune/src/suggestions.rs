@@ -11,9 +11,12 @@
 //! a message is pressed); and the kit's row label is text, which streamer
 //! mode can only scramble, where the GPUI app blurs a name
 //! (`Look::name_el`). Neither list takes the keyboard: the field keeps
-//! it, and each row keeps the field focused when pressed.
+//! it, and each row keeps the field focused when pressed. A row is picked
+//! as the press on it goes down (the GPUI app's `on_mouse_down`), and the
+//! pointer over one only lights it (`menu::item`'s `hover`): the row the
+//! keyboard chose stays the one Enter puts in.
 
-use rune::{Align, Color, El, GrowthSpec, ScrollSpec, Side, Transition, Tx, col, row};
+use rune::{Align, Color, Drag, El, GrowthSpec, Phase, ScrollSpec, Side, Transition, Tx, col, row};
 
 use crate::look::Look;
 use crate::state::Teams;
@@ -65,27 +68,19 @@ pub struct Hang<'a> {
 }
 
 /// The list keyed `key` (its surface `KEY-content`, its rows
-/// `KEY-option-ID`) beside `hang.anchor`: `items`, the `active` one lit,
-/// the pointer over a row making it the active one (`on_active`), a press
-/// on one choosing it (`on_choose`); `label` names the list for assistive
-/// technology. Nothing under it: a press off it goes where it lands.
-pub fn list(
-    key: &str,
-    hang: Hang,
-    label: &str,
-    items: Vec<Suggestion>,
-    active: Option<usize>,
-    on_active: impl Fn(&mut Teams, usize) + Clone + 'static,
-    on_choose: impl Fn(&mut Teams, &str, &mut Tx) + Clone + 'static,
-    t: &Look,
-) -> El {
+/// `KEY-option-ID`) beside `hang.anchor`: `items`, the `active` one (the
+/// keyboard's) lit, the one under the pointer lit too, a press on one
+/// choosing it as it goes down (`on_choose`); `label` names the list for
+/// assistive technology. Nothing under it: a press off it goes where it
+/// lands.
+pub fn list(key: &str, hang: Hang, label: &str, items: Vec<Suggestion>, active: Option<usize>, on_choose: impl Fn(&mut Teams, &str, &mut Tx) + Clone + 'static, t: &Look) -> El {
     let k = &t.kit;
     let n = items.len();
     let mut rows = col().key("rows").w_full().growth(GrowthSpec::default()).virtualize(ROW_H).reveal_selected(true);
     for (i, item) in items.into_iter().enumerate() {
         let is_active = active == Some(i);
-        let (pick, hover) = (on_choose.clone(), on_active.clone());
-        let id = item.id.clone();
+        let (pick, press) = (on_choose.clone(), on_choose.clone());
+        let (id, pressed) = (item.id.clone(), item.id.clone());
         let name = if item.detail.is_some() { item.name } else { item.name.grow(1.0) };
         let line = row()
             .key(format!("{key}-option-{}", item.id))
@@ -100,12 +95,22 @@ pub fn list(
             .center_y()
             .radius(4.0)
             .transition(Transition::opacity())
+            // The keyboard's row in the hover wash; any other in it while
+            // the pointer is over it, as the GPUI app's (the same wash, not
+            // laid twice).
             .fill(if is_active { k.c.hover } else { Color::TRANSPARENT })
+            .hover(if is_active { Color::TRANSPARENT } else { k.c.hover })
             .child(item.face)
             .child(name)
             .children(item.detail)
-            .on_hover(move |s: &mut Teams| hover(s, i))
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| pick(s, &id, tx));
+            .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
+                if d.phase == Phase::Down {
+                    pick(s, &pressed, tx);
+                }
+            })
+            // Assistive technology's press; a pointer's has picked already
+            // and closed the list, so it does nothing.
+            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| press(s, &id, tx));
         rows = rows.child(line);
     }
     let viewport = col()

@@ -445,7 +445,7 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
         tx.instant();
         s.pick_mention(pane, id);
     };
-    floating.push(crate::suggestions::list(&mentions_key(pane), hang, "People to mention", items, Some(picker.selected), move |s: &mut Teams, ix| s.choose_mention(pane, ix), choose, t));
+    floating.push(crate::suggestions::list(&mentions_key(pane), hang, "People to mention", items, Some(picker.selected), choose, t));
 }
 
 /// `pane`'s drop zone while files are dragged over it (the GPUI app's

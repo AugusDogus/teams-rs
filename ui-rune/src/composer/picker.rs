@@ -190,16 +190,6 @@ impl Teams {
         false
     }
 
-    /// The pointer over the mention list's `ix`th row: it is the chosen
-    /// one, as Up and Down choose.
-    pub fn choose_mention(&mut self, pane: Pane, ix: usize) {
-        if let Some(p) = &mut self.composer_mut(pane).picker
-            && ix < p.items.len()
-        {
-            p.selected = ix;
-        }
-    }
-
     /// A press on the mention list's row for person `id`: put in.
     pub fn pick_mention(&mut self, pane: Pane, id: &str) {
         let ix = self.composer(pane).picker.as_ref().and_then(|p| p.items.iter().position(|item| matches!(item, PickerItem::Person { id: who, .. } if who == id)));

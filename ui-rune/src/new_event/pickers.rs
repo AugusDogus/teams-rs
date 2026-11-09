@@ -260,16 +260,16 @@ pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
         (true, _) => "ev-opt-field",
     };
     let hang = Hang { anchor, side: Side::Bottom, align: Align::Start, gap: 4.0, width: 360.0 };
-    let active = |s: &mut Teams, i: usize| {
-        if let Some(sug) = s.ui.layers.event_picker.as_mut() {
-            sug.active = Some(i);
-        }
-    };
     let choose = move |s: &mut Teams, id: &str, _: &mut Tx| {
+        // Once: the press's way down took it and closed the list.
+        if s.ui.layers.event_picker.is_none() {
+            return;
+        }
         if let Some(p) = people.iter().find(|p| p.object_id == id) {
             s.add_event_attendee(p.clone(), optional);
         }
     };
-    // No backdrop: the form under it takes presses as ever.
-    layer.child(crate::suggestions::list("ev-sug", hang, "Suggested people", items, sug.active, active, choose, &t))
+    // No backdrop: the form under it takes presses as ever. No row lit
+    // but the pointer's, as the GPUI app's hover card.
+    layer.child(crate::suggestions::list("ev-sug", hang, "Suggested people", items, None, choose, &t))
 }
