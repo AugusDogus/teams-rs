@@ -60,7 +60,11 @@ impl AppRoot {
     /// `TeamsClient::register_presence_endpoint`). Re-sent periodically and
     /// when our activity changes; without it the account sits at Away.
     pub(super) fn register_presence_endpoint(&mut self, activity: &'static str, cx: &mut Context<Self>) {
-        if self.endpoint_id.is_empty() {
+        // A test copy (TEAMS_NO_PERSIST) registers none: each run's endpoint
+        // id is new, they outlive the run, and enough of them fill the
+        // account's endpoint limit, leaving the real app's refused (403
+        // "Endpoint limit exceeded") and the account Away.
+        if self.endpoint_id.is_empty() || !crate::store::persists() {
             return;
         }
         let client = self.client.clone();
