@@ -820,7 +820,10 @@ impl AppRoot {
                         .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )
             })
-            .when(self.view == AppView::Activity && self.activity_tab == activity::ActivityTab::Feed && self.activity_unread() > 0, |bar| {
+            // Mark all as read stays where it is, saying so when there is
+            // nothing left to mark.
+            .when(self.view == AppView::Activity && self.activity_tab == activity::ActivityTab::Feed, |bar| {
+                let unread = self.activity_unread() > 0;
                 bar.child(div().flex_1()).child(
                     div()
                         .id("activity-mark-read")
@@ -829,12 +832,16 @@ impl AppRoot {
                         .rounded(px(7.))
                         .flex()
                         .items_center()
+                        .gap(px(6.))
                         .text_size(px(12.))
-                        .text_color(t.text_secondary)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay).text_color(t.text))
-                        .child("Mark all as read")
-                        .on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx))),
+                        .text_color(if unread { t.text_secondary } else { t.text_tertiary })
+                        .child(icon("check", 13., if unread { t.text_secondary } else { t.text_tertiary }))
+                        .child(if unread { "Mark all as read" } else { "All caught up" })
+                        .when(unread, |d| {
+                            d.cursor_pointer()
+                                .hover(|d| d.bg(t.overlay).text_color(t.text))
+                                .on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))
+                        }),
                 )
             })
             .when(self.view == AppView::Calendar, |bar| {
