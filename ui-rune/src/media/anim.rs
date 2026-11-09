@@ -4,8 +4,10 @@
 //! emoji's CDN strip (`40_anim_f`, square frames stacked, 40 ms each), and
 //! a custom emoji in a message's text whose art is a GIF (gpui plays the
 //! inline flow's pictures, which have ids, as any). Each is decoded whole
-//! on the pictures' worker (`worker.rs`), every frame scaled to fit
-//! [`FRAME_BOX`], then played on the poll clock through one rune `Pixels`
+//! on the pictures' worker (`worker.rs`) at its own size, as gpui decodes
+//! it, unless that passes the box it is drawn in at the window's scale
+//! ([`frame_box`]: [`FRAME_BOX`] points), then played on the poll clock
+//! through one rune `Pixels`
 //! (the streaming path: no mip levels, one atlas slot while the size
 //! holds, only the windows showing it woken): a frame is set when its time
 //! comes, and the poll asks for a wake at the next. Only those in
@@ -21,6 +23,7 @@
 //! their bytes (past it, those used longest ago and not in view are
 //! forgotten whole, with their still picture, and fetched again if wanted).
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,9 +33,38 @@ use rune::Pixels;
 use super::{Pic, Region};
 use super::worker::{Job, Worker};
 
-/// The box an animation's frames are scaled to fit (its largest picture in
-/// the transcript is 380 by 320 points).
+/// The box an animation's frames are scaled to fit, in points (its largest
+/// picture in the transcript is 380 by 320): pixels at scale 1, and twice
+/// as many each way on a window drawn at 2x ([`frame_box`]).
 pub const FRAME_BOX: u32 = 480;
+/// The largest scale the box grows by, so a frame stays a few megabytes.
+const MOST_SCALE: f32 = 4.0;
+
+thread_local! {
+    /// The largest scale a window has been drawn at, as its view last
+    /// noted it (`note_scale`): the windows draw on this thread.
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// A window's view is drawn at `scale` device pixels a point: animations
+/// decoded from now on fit a box that much larger.
+pub fn note_scale(scale: f32) {
+    if scale.is_finite() && scale > SCALE.with(Cell::get) {
+        SCALE.with(|s| s.set(scale.min(MOST_SCALE)));
+    }
+}
+
+/// The box, in pixels, an animation's frames fit at `scale`: [`FRAME_BOX`]
+/// points, never less than [`FRAME_BOX`] pixels.
+pub fn frame_box(scale: f32) -> u32 {
+    let scale = if scale.is_finite() { scale.clamp(1.0, MOST_SCALE) } else { 1.0 };
+    (FRAME_BOX as f32 * scale).round() as u32
+}
+
+/// The box for the scale the windows are drawn at now.
+fn window_box() -> u32 {
+    frame_box(SCALE.with(Cell::get))
+}
 /// The shortest a frame shows: a zero delay steps a frame a repaint in
 /// gpui, about this at 60 Hz.
 pub const MIN_DELAY: f64 = 1.0 / 60.0;
@@ -87,18 +119,28 @@ pub enum Source {
     File(PathBuf),
 }
 
-/// `source`'s frames, as [`decode`] gives them; a file that isn't a GIF or
-/// WebP is a still picture.
-pub fn decode_source(source: &Source, limit: usize) -> Result<Decoded, Still> {
-    match source {
-        Source::Bytes(kind, bytes) => decode(*kind, bytes, limit),
+/// `source`'s frames fitted to `frame_box`, as [`decode`] gives them; a
+/// file that isn't a GIF or WebP is a still picture. Frames that pass
+/// `limit` at a box larger than [`FRAME_BOX`] are decoded again at
+/// [`FRAME_BOX`], so a long animation plays (softer) rather than standing
+/// still.
+pub fn decode_source(source: &Source, limit: usize, frame_box: u32) -> Result<Decoded, Still> {
+    let at = |frame_box| match source {
+        Source::Bytes(kind, bytes) => decode(*kind, bytes, limit, frame_box),
         Source::File(path) => {
             let bytes = std::fs::read(path).map_err(|e| Still::Failed(format!("{} wasn't read: {e}", path.display())))?;
             match Kind::sniff(&bytes) {
-                Some(kind) => decode(kind, &bytes, limit),
+                Some(kind) => decode(kind, &bytes, limit, frame_box),
                 None => Err(Still::OneFrame),
             }
         }
+    };
+    match at(frame_box) {
+        Err(Still::TooBig { bytes, .. }) if frame_box > FRAME_BOX => {
+            log::info!("an animation's frames at {frame_box} px passed {limit} bytes ({bytes} so far): decoded again at {FRAME_BOX} px");
+            at(FRAME_BOX)
+        }
+        decoded => decoded,
     }
 }
 
@@ -110,6 +152,10 @@ pub struct Decoded {
     /// Straight-alpha RGBA, `width * height` pixels each, with how long
     /// each shows in seconds.
     pub frames: Vec<(Vec<u8>, f64)>,
+    /// The box it was fitted to, and whether that made it smaller than its
+    /// own size: a window drawn at a larger scale decodes it again.
+    pub frame_box: u32,
+    pub cut: bool,
 }
 
 impl Decoded {
@@ -128,10 +174,10 @@ pub enum Still {
     Failed(String),
 }
 
-/// Every frame of `bytes`, as `kind`, each scaled to fit [`FRAME_BOX`]; or
-/// why it is drawn still. Stops decoding as soon as the frames pass
-/// `limit` bytes.
-pub fn decode(kind: Kind, bytes: &[u8], limit: usize) -> Result<Decoded, Still> {
+/// Every frame of `bytes`, as `kind`, each at its own size unless that
+/// passes `frame_box` pixels, then scaled to fit it; or why it is drawn
+/// still. Stops decoding as soon as the frames pass `limit` bytes.
+pub fn decode(kind: Kind, bytes: &[u8], limit: usize, frame_box: u32) -> Result<Decoded, Still> {
     use image::AnimationDecoder;
     let failed = |what: &str, e: image::ImageError| Still::Failed(format!("{what}: {e}"));
     let cursor = std::io::Cursor::new(bytes);
@@ -146,13 +192,15 @@ pub fn decode(kind: Kind, bytes: &[u8], limit: usize) -> Result<Decoded, Still> 
         }
         Kind::Strip => return strip(bytes, limit),
     };
-    let mut out = Decoded { width: 0, height: 0, frames: Vec::new() };
+    let mut out = Decoded { width: 0, height: 0, frames: Vec::new(), frame_box, cut: false };
     let mut held = 0;
     for frame in frames {
         let frame = frame.map_err(|e| failed("a frame didn't decode", e))?;
         let (numer, denom) = frame.delay().numer_denom_ms();
         let delay = (f64::from(numer) / f64::from(denom.max(1)) / 1000.0).max(MIN_DELAY);
-        let rgba = fit(frame.into_buffer());
+        let buffer = frame.into_buffer();
+        out.cut |= buffer.width() > frame_box || buffer.height() > frame_box;
+        let rgba = fit(buffer, frame_box);
         held += rgba.as_raw().len();
         if held > limit {
             return Err(Still::TooBig { bytes: held, limit });
@@ -182,16 +230,16 @@ fn strip(bytes: &[u8], limit: usize) -> Result<Decoded, Still> {
         return Err(Still::OneFrame);
     }
     let frames = (0..count).map(|i| (image::imageops::crop_imm(&image, 0, i * w, w, w).to_image().into_raw(), STRIP_DELAY)).collect();
-    Ok(Decoded { width: w, height: w, frames })
+    Ok(Decoded { width: w, height: w, frames, frame_box: u32::MAX, cut: false })
 }
 
-/// `frame` scaled down to fit [`FRAME_BOX`], when it doesn't.
-fn fit(frame: image::RgbaImage) -> image::RgbaImage {
+/// `frame` scaled down to fit `frame_box`, when it doesn't.
+fn fit(frame: image::RgbaImage, frame_box: u32) -> image::RgbaImage {
     let (w, h) = frame.dimensions();
-    if w <= FRAME_BOX && h <= FRAME_BOX {
+    if w <= frame_box && h <= frame_box {
         return frame;
     }
-    let k = (FRAME_BOX as f32 / w as f32).min(FRAME_BOX as f32 / h as f32);
+    let k = (frame_box as f32 / w as f32).min(frame_box as f32 / h as f32);
     let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
     image::imageops::resize(&frame, nw, nh, image::imageops::FilterType::Triangle)
 }
@@ -262,7 +310,7 @@ impl Anims {
         {
             return false;
         }
-        worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each });
+        worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each, frame_box: window_box() });
         let anim = self.entries.entry(pic.clone()).or_insert_with(|| Anim { state: State::Fetching, pixels: Pixels::new(), used: 0 });
         anim.state = State::Decoding { source };
         anim.used = self.stamp;
@@ -343,19 +391,29 @@ impl Anims {
     }
 
     /// The animations `region` shows now, in place of those it showed: an
-    /// idle one among them is decoded again. Whether one came into view
-    /// (to wake a window that isn't drawing).
+    /// idle one among them is decoded again, as is one cut to a box smaller
+    /// than a window drawn at a larger scale since wants. Whether one came
+    /// into view (to wake a window that isn't drawing).
     pub fn show(&mut self, region: Region, pics: Vec<Pic>, worker: &mut Worker) -> bool {
         self.stamp += 1;
         let before: HashSet<Pic> = self.in_view.values().flatten().cloned().collect();
+        let frame_box = window_box();
         let mut came = false;
         for pic in &pics {
             let Some(anim) = self.entries.get_mut(pic) else { continue };
             anim.used = self.stamp;
             came |= !before.contains(pic) && matches!(anim.state, State::Ready { .. });
+            if let State::Ready { play, .. } = &anim.state
+                && play.decoded.cut
+                && play.decoded.frame_box < frame_box
+                && let State::Ready { source, play } = std::mem::replace(&mut anim.state, State::Still)
+            {
+                self.bytes = self.bytes.saturating_sub(play.decoded.bytes());
+                anim.state = State::Idle { source };
+            }
             if let State::Idle { source } = &anim.state {
                 let source = source.clone();
-                worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each });
+                worker.run(Job::Animation { pic: pic.clone(), source: source.clone(), limit: self.limits.each, frame_box });
                 anim.state = State::Decoding { source };
             }
         }
@@ -478,28 +536,81 @@ mod tests {
     fn a_gif_decodes_every_frame_with_its_delay_and_a_strip_its_squares() {
         let gif = animated_gif("t", 32, 16, 3, 70);
         assert_eq!(Kind::sniff(&gif), Some(Kind::Gif));
-        let d = decode(Kind::Gif, &gif, usize::MAX).expect("frames");
+        let d = decode(Kind::Gif, &gif, usize::MAX, FRAME_BOX).expect("frames");
         assert_eq!((d.width, d.height, d.frames.len()), (32, 16, 3));
         assert!(d.frames.iter().all(|(rgba, delay)| rgba.len() == 32 * 16 * 4 && (*delay - 0.07).abs() < 1e-9));
         assert_ne!(d.frames[0].0, d.frames[1].0, "each frame differs");
-        let strip = decode(Kind::Strip, &emoji_strip(20, 5), usize::MAX).expect("strip");
+        let strip = decode(Kind::Strip, &emoji_strip(20, 5), usize::MAX, FRAME_BOX).expect("strip");
         assert_eq!((strip.width, strip.height, strip.frames.len()), (20, 20, 5));
         assert!(strip.frames.iter().all(|(_, delay)| *delay == STRIP_DELAY));
     }
 
     #[test]
     fn what_cant_play_is_drawn_still() {
-        assert_eq!(decode(Kind::Gif, &animated_gif("t", 8, 8, 1, 50), usize::MAX).err(), Some(Still::OneFrame));
-        let too_big = decode(Kind::Gif, &animated_gif("t", 64, 64, 4, 50), 64 * 64 * 4 * 2);
+        assert_eq!(decode(Kind::Gif, &animated_gif("t", 8, 8, 1, 50), usize::MAX, FRAME_BOX).err(), Some(Still::OneFrame));
+        let too_big = decode(Kind::Gif, &animated_gif("t", 64, 64, 4, 50), 64 * 64 * 4 * 2, FRAME_BOX);
         assert!(matches!(too_big, Err(Still::TooBig { .. })), "{too_big:?}");
-        assert!(matches!(decode(Kind::Gif, b"GIF89a broken", usize::MAX), Err(Still::Failed(_))));
+        assert!(matches!(decode(Kind::Gif, b"GIF89a broken", usize::MAX, FRAME_BOX), Err(Still::Failed(_))));
         assert_eq!(Kind::sniff(&landscape("t", 4, 4)), None, "a PNG isn't animated");
     }
 
     #[test]
     fn a_large_gif_is_scaled_to_fit_the_box() {
-        let d = decode(Kind::Gif, &animated_gif("t", 960, 240, 2, 50), usize::MAX).expect("frames");
+        let d = decode(Kind::Gif, &animated_gif("t", 960, 240, 2, 50), usize::MAX, FRAME_BOX).expect("frames");
         assert_eq!((d.width, d.height), (FRAME_BOX, FRAME_BOX / 4));
+        assert!(d.cut);
+    }
+
+    #[test]
+    fn on_a_2x_window_a_gif_keeps_its_own_size_up_to_twice_the_box() {
+        // 760 by 640: a 380 by 320 point picture's own pixels at 2x.
+        let gif = animated_gif("t", 760, 640, 2, 50);
+        let at_1x = decode(Kind::Gif, &gif, usize::MAX, frame_box(1.0)).expect("frames");
+        assert_eq!((at_1x.width, at_1x.height), (480, 404), "fitted to 480 px at 1x");
+        let at_2x = decode(Kind::Gif, &gif, usize::MAX, frame_box(2.0)).expect("frames");
+        assert_eq!((at_2x.width, at_2x.height), (760, 640), "its own size at 2x, as gpui decodes it");
+        assert!(!at_2x.cut);
+        let wide = decode(Kind::Gif, &animated_gif("t", 2400, 600, 2, 50), usize::MAX, frame_box(2.0)).expect("frames");
+        assert_eq!((wide.width, wide.height), (960, 240), "never past the box at the window's scale");
+        assert_eq!(frame_box(0.5), FRAME_BOX, "never under the box at 1x");
+        assert_eq!(frame_box(f32::NAN), FRAME_BOX);
+        assert_eq!(frame_box(9.0), FRAME_BOX * 4, "capped for memory");
+    }
+
+    #[test]
+    fn frames_too_big_at_the_windows_scale_are_decoded_at_the_box_instead() {
+        let gif: Arc<[u8]> = animated_gif("t", 960, 960, 3, 50).into();
+        // Room for three frames at 480 px, not at 960.
+        let limit = 480 * 480 * 4 * 3;
+        let d = decode_source(&Source::Bytes(Kind::Gif, gif), limit, frame_box(2.0)).expect("frames at the box");
+        assert_eq!((d.width, d.height, d.frames.len()), (FRAME_BOX, FRAME_BOX, 3));
+    }
+
+    #[test]
+    fn a_window_drawn_at_a_larger_scale_decodes_a_cut_animation_again() {
+        let mut worker = Worker::new(std::sync::Arc::new(|| {}));
+        let mut anims = Anims::new(Limits::DEFAULT);
+        let pic = Pic::Remote("https://media.example.com/big.gif".into());
+        let take = |anims: &mut Anims, worker: &mut Worker| {
+            worker.wait();
+            for done in worker.take_done() {
+                if let super::super::worker::Done::Animation { pic, result } = done {
+                    anims.decoded(&pic, result);
+                }
+            }
+        };
+        anims.offer(&pic, Kind::Gif, animated_gif("t", 760, 640, 2, 50).into(), &mut worker);
+        take(&mut anims, &mut worker);
+        assert_eq!(anims.pixels(&pic).map(|p| p.size()), Some((480, 404)), "the box at 1x");
+        anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        assert!(!anims.decoding(&pic), "nothing to do at the same scale");
+        note_scale(2.0);
+        anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        assert!(anims.decoding(&pic), "decoded again for the 2x window");
+        take(&mut anims, &mut worker);
+        assert_eq!(anims.pixels(&pic).map(|p| p.size()), Some((760, 640)), "its own size");
+        anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
+        assert!(!anims.decoding(&pic), "not cut: nothing more to do");
     }
 
     #[test]

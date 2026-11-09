@@ -14,8 +14,9 @@ use super::anim::{self, Decoded, Source};
 
 /// Work for the thread.
 pub enum Job {
-    /// Every frame of an animation, at most `limit` bytes decoded.
-    Animation { pic: Pic, source: Source, limit: usize },
+    /// Every frame of an animation, at most `limit` bytes decoded, each
+    /// fitted to `frame_box` pixels (`anim::frame_box`).
+    Animation { pic: Pic, source: Source, limit: usize, frame_box: u32 },
     /// A picture's bytes as PNG, for Copy image (`full`: its full size).
     Png { oid: String, full: bool, bytes: Vec<u8> },
 }
@@ -119,7 +120,7 @@ impl Shared {
 
 fn work(job: Job) -> Done {
     match job {
-        Job::Animation { pic, source, limit } => Done::Animation { pic, result: anim::decode_source(&source, limit) },
+        Job::Animation { pic, source, limit, frame_box } => Done::Animation { pic, result: anim::decode_source(&source, limit, frame_box) },
         Job::Png { oid, full, bytes } => Done::Png { oid, full, result: to_png(&bytes) },
     }
 }
