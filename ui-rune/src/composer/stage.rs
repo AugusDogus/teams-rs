@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{ClipboardContent, FileDialogOptions, FileDialogResult, Tx};
+use rune::{ClipboardContent, FileDialogResult, Tx};
 use teams_core::util::{anonymised_file_name, image_token, renumber_image_tokens};
 use teams_model::composer::{html_has_markup, link_over_selection};
 
@@ -246,20 +246,25 @@ impl Teams {
         true
     }
 
-    /// The attach button: the file picker, its pick staged like a paste.
+    /// The attach button: the file picker, several files at once (the GPUI
+    /// app's `pick_files_to_send`), its pick staged like a paste.
     pub fn attach(&mut self, pane: Pane, tx: &mut Tx) {
         if self.open_id(pane).is_none() {
             return;
         }
-        let options = FileDialogOptions { title: "Attach".into(), ..Default::default() };
-        tx.open_file(options, move |s: &mut Teams, result, _| s.on_attach_picked(pane, result));
+        self.pick_files("Attach", tx, move |s: &mut Teams, picked, _| s.on_attach_files_picked(pane, picked));
     }
 
-    /// The file picker's answer.
+    /// The file picker's answer, one file (rune's own picker's).
     pub fn on_attach_picked(&mut self, pane: Pane, result: FileDialogResult) {
-        match result {
-            Ok(Some(path)) => self.stage_files(pane, &[path]),
-            Ok(None) => {}
+        self.on_attach_files_picked(pane, result.map(|path| path.into_iter().collect()));
+    }
+
+    /// The file picker's answer: every file picked staged, in order.
+    pub fn on_attach_files_picked(&mut self, pane: Pane, picked: crate::file_picker::Picked) {
+        match picked {
+            Ok(paths) if paths.is_empty() => {}
+            Ok(paths) => self.stage_files(pane, &paths),
             Err(e) => {
                 log::warn!("attach: the file picker didn't open: {e}");
                 self.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."));

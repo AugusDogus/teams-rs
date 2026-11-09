@@ -1,12 +1,13 @@
 //! The Add theme dialog, as the GPUI app's (`render_add_theme_dialog` and
-//! what it calls in `src/ui/settings.rs`): a VS Code theme file brought
-//! in, one file a pick (rune's picker takes one; the GPUI app's up to 40),
-//! or an extension found on Open VSX with every theme it ships, read by
+//! what it calls in `src/ui/settings.rs`): VS Code theme files brought
+//! in, up to 40 a pick as the GPUI app's (`file_picker`, the desktop's
+//! picker asked for several), or an extension found on Open VSX with
+//! every theme it ships, read by
 //! `teams_model::theme::vscode` as the GPUI app reads them. Added themes
 //! go with the preferences, kept as they are (`Teams::prefs_keep`), and the
 //! first of each appearance is taken for it, so System can use both.
 
-use rune::{El, FileDialogOptions, FileDialogResult, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, FileDialogResult, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
@@ -23,6 +24,8 @@ use crate::state::Teams;
 const MOST_THEMES: usize = 100;
 /// A theme file's largest (`themes_from_file` refuses more, once read).
 const LARGEST_FILE: u64 = 1024 * 1024;
+/// The most theme files one pick brings in (the GPUI app's).
+const MOST_FILES: usize = 40;
 
 /// The dialog while open.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,7 +58,8 @@ impl Teams {
         self.ui.layers.add_theme_dialog.as_mut()
     }
 
-    /// "Import VS Code theme": the file picker, its pick read as a theme.
+    /// "Import VS Code theme": the file picker, several files at once (the
+    /// GPUI app's `import_theme_files`), each read as a theme.
     pub fn import_theme_file(&mut self, tx: &mut Tx) {
         let Some(d) = self.add_theme_dialog() else { return };
         if d.importing {
@@ -63,30 +67,43 @@ impl Teams {
         }
         d.importing = true;
         d.message = None;
-        let options = FileDialogOptions { title: "Import".into(), ..Default::default() };
-        tx.open_file(options, |s: &mut Teams, result, _| s.on_theme_file_picked(result));
+        self.pick_files("Import", tx, |s: &mut Teams, picked, _| s.on_theme_files_picked(picked));
     }
 
-    /// The picker's answer: the file read, at most 1 MB, and its theme
-    /// added; or why not, the saved themes unchanged.
+    /// The picker's answer, one file (rune's own picker's).
     pub fn on_theme_file_picked(&mut self, result: FileDialogResult) {
+        self.on_theme_files_picked(result.map(|path| path.into_iter().collect()));
+    }
+
+    /// The picker's answer: up to 40 files, each read, at most 1 MB, and
+    /// every theme added at once; or why not, the first that failed named
+    /// and the saved themes unchanged.
+    pub fn on_theme_files_picked(&mut self, picked: crate::file_picker::Picked) {
         if let Some(d) = self.add_theme_dialog() {
             d.importing = false;
         }
-        let path = match result {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
+        let paths = match picked {
+            Ok(paths) if paths.is_empty() => return,
+            Ok(paths) => paths,
             Err(e) => return self.theme_message(Err(format!("The file picker didn't open ({e}), so nothing was imported. Your saved themes are unchanged."))),
         };
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("theme.json").to_owned();
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > LARGEST_FILE) {
-            return self.theme_message(Err("Theme files must be smaller than 1 MB. Export just the color theme and try again.".into()));
+        if paths.len() > MOST_FILES {
+            return self.theme_message(Err(format!("Import up to {MOST_FILES} theme files at a time.")));
         }
-        let theme = std::fs::read_to_string(&path)
-            .map_err(|_| format!("{name} could not be read. Select the file again. Your saved themes are unchanged."))
-            .and_then(|text| themes_from_file(&text, &name).map_err(|e| format!("{name}: {e}")));
-        match theme {
-            Ok(theme) => self.install_themes(vec![theme]),
+        let themes: Result<Vec<ImportedTheme>, String> = paths
+            .iter()
+            .map(|path| {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("theme.json").to_owned();
+                if std::fs::metadata(path).is_ok_and(|m| m.len() > LARGEST_FILE) {
+                    return Err("Theme files must be smaller than 1 MB. Export just the color theme and try again.".to_owned());
+                }
+                std::fs::read_to_string(path)
+                    .map_err(|_| format!("{name} could not be read. Select the file again. Your saved themes are unchanged."))
+                    .and_then(|text| themes_from_file(&text, &name).map_err(|e| format!("{name}: {e}")))
+            })
+            .collect();
+        match themes {
+            Ok(themes) => self.install_themes(themes),
             Err(e) => self.theme_message(Err(e)),
         }
     }

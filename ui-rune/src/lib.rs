@@ -24,6 +24,7 @@ pub mod composer;
 pub mod desktop;
 mod downloads;
 mod escape;
+pub mod file_picker;
 pub mod files;
 pub mod fixture_art;
 mod fling;
@@ -41,6 +42,7 @@ pub mod mcp;
 pub mod menus;
 pub mod mode;
 pub mod motion;
+mod native_window;
 pub mod new_event;
 mod notice;
 mod overlay_scenes;
@@ -306,16 +308,19 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
 fn app() -> rune::App<Teams> {
-    // The quit's stop of every video surface, in each window.
+    // Each window's native side as rune makes it (its file picker's
+    // parent), and the quit's stop of every video surface.
     let mut app = rune::App::new(app_spec())
         .keep_running()
         .on_close(windows::main_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
+        .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
     let meeting = rune::App::new(meeting_spec_with(&chosen_fonts()))
         .windowless()
         .on_close(windows::meeting_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
+        .on_window(|handle| native_window::made(host::Win::Meeting, handle))
         .on_quit(quit::on_quit);
     let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
     windows::made(app.handle(), meeting);

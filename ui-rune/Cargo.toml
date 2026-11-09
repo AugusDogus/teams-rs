@@ -53,6 +53,12 @@ uuid = { version = "1", features = ["v4"] }
 # (libwebgpu_dawn.so, 12 MB) beside it to ship.
 teams-call = { path = "../crates/call", optional = true }
 
+# The desktop portal's file chooser asked for several files
+# (`file_picker`), over the zbus rune's picker uses, which the lockfile has
+# through rune already.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+
 [[test]]
 name = "app"
 path = "tests/app/main.rs"
@@ -67,6 +73,11 @@ calls = ["dep:teams-call"]
 [dev-dependencies]
 base64 = "0.22"
 sha2 = "0.10"
+
+# A stand-in FileChooser portal served over a socket pair, for the
+# picker's test (never the desktop's portal).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
 
 # A workspace of its own, which the root one excludes: rune's dependencies
 # and gpui's never share a Cargo.lock or a target/.

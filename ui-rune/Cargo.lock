@@ -6424,6 +6424,7 @@ dependencies = [
  "teams-model",
  "tokio",
  "uuid",
+ "zbus 6.2.0",
 ]
 
 [[package]]
