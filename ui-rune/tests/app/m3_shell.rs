@@ -554,3 +554,35 @@ fn the_focus_ring_follows_the_palettes_ring() {
         }
     }
 }
+
+/// "Teams" over the sidebar's title-bar row starts where the kit's row
+/// clears its leading edge (`sidebar-titlebar-clear`), as the kit's own
+/// header slot did until rune e332e48: past the traffic lights on macOS
+/// (their room faked here, 67 points, as `Cx::chrome_insets` reports it
+/// there), at the pane's padding elsewhere, and past the toggle as the
+/// pane folds.
+#[test]
+fn the_sidebars_title_starts_where_the_kits_title_bar_row_clears_the_lights() {
+    for leading in [67.0, 0.0] {
+        let mut rt = testing::runtime(fixtures());
+        let mut insets = rune::ChromeInsets::default();
+        insets.leading = leading;
+        rt.set_chrome_insets(insets);
+        settle(&mut rt);
+        for state in ["open", "folded"] {
+            if state == "folded" {
+                tap(&mut rt, "sidebar-toggle");
+                settle(&mut rt);
+            }
+            let clear = element(&rt, "sidebar-titlebar-clear").rect;
+            let header = element(&rt, "sidebar-header");
+            let r = header.rect;
+            assert!((r[0] - (clear[0] + clear[2])).abs() < 0.5, "leading {leading}, {state}: the title starts where the row's clearance ends: {r:?} after {clear:?}");
+            if state == "open" && leading > 0.0 {
+                let under = format!("{}/", header.path);
+                let words = rt.elements().into_iter().find(|e| e.path.starts_with(&under) && e.text.as_deref() == Some("Teams")).map(|e| e.rect).unwrap_or_else(|| panic!("the title"));
+                assert!(words[0] >= leading + 8.0, "leading {leading}: \"Teams\" clear of the lights: {words:?}");
+            }
+        }
+    }
+}

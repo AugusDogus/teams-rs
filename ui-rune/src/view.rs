@@ -97,19 +97,22 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();
+    // The traffic lights' room on macOS; 0 elsewhere, where the system
+    // frame is above the window (`Cx::titlebar_inset` reports a headless
+    // window's traffic lights there). The sidebar's header clears it as
+    // the kit's band does.
+    let inset = cx.chrome_insets().leading;
     // The pane sits on the Kit's deep ground, the frame around the card
     // with it (OpenCode's; a palette's sidebar, `look::Look::palette`).
     let split = SplitView::new(main)
-        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, &t))
+        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, inset, &t))
         .toolbar(topbar::view(s, &t, &mut bar_floating))
         .toolbar_in_panel()
         .frame_inset(FRAME)
         .sidebar_padding(PANE_PAD, PANE_PAD)
+        // `sidebar::header_left` follows its defaults.
         .sidebar_toggle(SidebarToggle::new().in_header())
-        // The traffic lights' room on macOS; 0 elsewhere, where the
-        // system frame is above the window (`Cx::titlebar_inset` reports
-        // a headless window's traffic lights there).
-        .titlebar_inset(cx.chrome_insets().leading)
+        .titlebar_inset(inset)
         .reduced_motion(cx.is_reduced_motion())
         .build(&t.kit);
     let under = covered || settings.is_some();

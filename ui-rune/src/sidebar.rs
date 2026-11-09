@@ -28,18 +28,44 @@ use crate::state::Teams;
 
 /// The kit toggle's side in the pane's title-bar row (`SidebarToggle`'s
 /// Regular size), and the room left before it.
-const TOGGLE_ROOM: f32 = 24.0 + 8.0;
+const TOGGLE_SIDE: f32 = 24.0;
+const TOGGLE_ROOM: f32 = TOGGLE_SIDE + 8.0;
+/// `SidebarToggle::new()`'s room past the traffic lights, its distance
+/// from the window's edge where there are none, and its gap before what
+/// follows it while the pane is folded.
+const PAST_LIGHTS: f32 = 8.0;
+const TOGGLE_EDGE: f32 = 12.0;
+const TOGGLE_GAP: f32 = 8.0;
+
+/// Where [`header`] starts in the pane's body, `inset` the traffic
+/// lights' room (`Cx::chrome_insets().leading`): past what `SplitView`'s
+/// title-bar row clears at its leading edge (its `sidebar-titlebar-clear`,
+/// less the pane's padding), as the kit's header slot sat until rune
+/// e332e48. Open, that is the traffic lights and 8 past them on macOS and
+/// nothing elsewhere; folding, the toggle too, which moves there.
+fn header_left(inset: f32, open: bool) -> f32 {
+    let lights = if inset > 0.0 { inset + PAST_LIGHTS } else { TOGGLE_EDGE };
+    let clear = if !open {
+        lights + TOGGLE_SIDE + TOGGLE_GAP
+    } else if inset > 0.0 {
+        inset + PAST_LIGHTS
+    } else {
+        0.0
+    };
+    (clear - crate::view::PANE_PAD).max(0.0)
+}
 
 /// What sits in the pane's title-bar row, beside the kit's toggle: "Teams",
 /// and the GPUI app's 13 pt spinner (the kit's loader) while the chat
 /// list loads. `SplitView` has no slot there, so it is laid over that row
 /// from the pane's body, which starts under it (it costs the list no row
-/// of chats, critique 5), fading and clipped with the pane as it folds;
-/// inert, so a press on it drags the window as the row does.
-fn header(s: &Teams, t: &Look) -> El {
+/// of chats, critique 5), clear of the traffic lights ([`header_left`]),
+/// fading and clipped with the pane as it folds; inert, so a press on it
+/// drags the window as the row does.
+fn header(s: &Teams, inset: f32, t: &Look) -> El {
     row()
         .key("sidebar-header")
-        .pin(Some(0.0), Some(-TOOLBAR_HEIGHT), Some(TOGGLE_ROOM), None)
+        .pin(Some(header_left(inset, s.ui.shell.pane.is_open())), Some(-TOOLBAR_HEIGHT), Some(TOGGLE_ROOM), None)
         .h(TOOLBAR_HEIGHT)
         .pl(8.0)
         .gap(8.0)
@@ -59,8 +85,9 @@ pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
 }
 
 /// The pane's body, under its title-bar row, with [`header`] over that
-/// row: keyed `sidebar-slot`, on the sidebar's ground.
-pub fn view(s: &Teams, t: &Look) -> El {
+/// row: keyed `sidebar-slot`, on the sidebar's ground; `inset` the
+/// traffic lights' room, as `SplitView::titlebar_inset` is given it.
+pub fn view(s: &Teams, inset: f32, t: &Look) -> El {
     // Offline with nothing cached there is nothing to wait for, so the
     // note says why the list is empty; online the list stays empty under
     // the header's loader until `/updates` fills it, as the GPUI app's.
@@ -93,7 +120,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(body)
         .children(crate::activity::stack(s, t))
         .child(footer(s, t))
-        .child(header(s, t))
+        .child(header(s, inset, t))
 }
 
 /// A kit icon button: ghost and muted, 24 points, labelled, its tooltip
