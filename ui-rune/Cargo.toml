@@ -36,8 +36,10 @@ chrono = "0.4"
 futures = "0.3"
 # rune's image decoder (ImageCache) reads PNG and JPEG; with GIF and WebP
 # on as well (one `image` for both crates), it reads a GIF's first frame
-# and WebP too. PNG also encodes the scenes' and tests' synthetic pictures.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# and WebP too, and BMP, TIFF, ICO and PNM, the rest of what gpui pastes
+# (`clipboard_image::PICTURES`), for a pasted picture's preview. PNG also
+# encodes the scenes' and tests' synthetic pictures.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "pnm"] }
 log = "0.4"
 # The TLS crypto provider the process installs before any request: ring,
 # as the GPUI app pins it.

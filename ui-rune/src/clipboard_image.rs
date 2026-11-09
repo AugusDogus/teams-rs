@@ -1,8 +1,8 @@
 //! Pictures through the clipboard in their own format, as the GPUI app
 //! moves them: a paste keeps a picture's bytes and names it for its
 //! format (main `src/ui/app/composer.rs` 1134-1149, `image.<extension>`),
-//! reading the first format offered in its order (PNG, JPEG, WebP, GIF)
-//! when no text is offered (gpui_linux's Wayland `Clipboard::read`), and
+//! reading the first format offered in its order ([`PICTURES`]) when no
+//! text is offered (gpui_linux's Wayland `Clipboard::read`), and
 //! Copy image offers the picture in its own MIME type
 //! (`patches/zed-wayland-clipboard-image.patch`).
 //!
@@ -23,9 +23,22 @@
 use crate::state::{Pane, Teams};
 
 /// The pictures a paste takes as they are, in the GPUI app's order
-/// (`ImageFormat::iter`), each with its MIME type and the extension it is
-/// staged under (`ImageFormat::extension`). rune decodes these four.
-pub const PICTURES: [(&str, &str); 4] = [("image/png", "png"), ("image/jpeg", "jpg"), ("image/webp", "webp"), ("image/gif", "gif")];
+/// (`ImageFormat::iter` at zed 37faef8, `gpui/src/platform.rs` 3261-3299),
+/// each with its MIME type and the extension it is staged under
+/// (`ImageFormat::extension`). The staged picture keeps its bytes; its
+/// preview is rune's `ImageCache` (SVG rasterized, the rest through the
+/// `image` crate, its BMP, TIFF, ICO and PNM codecs on in `Cargo.toml`).
+pub const PICTURES: [(&str, &str); 9] = [
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/webp", "webp"),
+    ("image/gif", "gif"),
+    ("image/svg+xml", "svg"),
+    ("image/bmp", "bmp"),
+    ("image/tiff", "tiff"),
+    ("image/ico", "ico"),
+    ("image/x-portable-anymap", "pnm"),
+];
 
 /// The text types the GPUI app reads a clipboard's text from
 /// (`ALLOWED_TEXT_MIME_TYPES`): one offered, the text is what pastes.
@@ -251,6 +264,9 @@ mod tests {
         assert_eq!(choose(&offered(&["text/html", "image/gif"])), Offer::Picture("image/gif", "gif"), "HTML alone is no text");
         assert_eq!(choose(&offered(&["image/jpeg"])), Offer::Picture("image/jpeg", "jpg"));
         assert_eq!(choose(&offered(&["text/uri-list"])), Offer::Nothing);
+        assert_eq!(choose(&offered(&["image/bmp"])), Offer::Picture("image/bmp", "bmp"), "a BMP alone, as gpui reads it");
+        assert_eq!(choose(&offered(&["image/tiff", "image/svg+xml"])), Offer::Picture("image/svg+xml", "svg"), "SVG before TIFF");
+        assert_eq!(choose(&offered(&["image/ico"])), Offer::Picture("image/ico", "ico"));
         assert!(ours(Offer::Picture("image/gif", "gif")) && ours(Offer::Picture("image/webp", "webp")));
         assert!(!ours(Offer::Picture("image/png", "png")) && !ours(Offer::Text) && !ours(Offer::Nothing), "rune's read keeps those");
     }
