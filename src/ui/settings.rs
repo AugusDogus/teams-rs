@@ -448,7 +448,9 @@ impl AppRoot {
             }))
             .child(self.render_settings_sidebar(search_focused, cx))
             .child(self.render_settings_content(cx));
-        Overlay::modal("settings").render(panel.into_any_element(), Layer::Settings, cx)
+        // A darker backdrop than a dialog's: the panel covers nearly all of
+        // the window, and the app showing at its edges is only clutter.
+        Overlay::modal("settings").dim(0.6).render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {

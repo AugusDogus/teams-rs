@@ -694,10 +694,10 @@ impl AppRoot {
         // meeting itself, which needs no badge.
         let (name, fill, ink) = match &a.kind {
             ActivityKind::Mention { .. } => ("at-sign", t.accent, gpui::white()),
-            ActivityKind::Reply => ("reply", t.raised, t.text_secondary),
-            ActivityKind::Reaction { .. } => ("smile-plus", t.raised, t.text_secondary),
+            ActivityKind::Reply => ("reply", crate::theme::mix(t.raised, t.text, 0.22), t.text),
+            ActivityKind::Reaction { .. } => ("smile-plus", crate::theme::mix(t.raised, t.text, 0.22), t.text),
             ActivityKind::App { .. } if a.meeting.is_some() => return None,
-            ActivityKind::App { .. } => ("calendar", t.raised, t.text_secondary),
+            ActivityKind::App { .. } => ("calendar", crate::theme::mix(t.raised, t.text, 0.22), t.text),
             ActivityKind::Other(_) => return None,
         };
         let glyph = crate::ui::icons::icon(name, 11., ink).into_any_element();

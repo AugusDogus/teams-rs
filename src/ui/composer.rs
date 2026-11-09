@@ -282,7 +282,7 @@ impl Render for ComposerView {
                                             }),
                                     )
                                     // T3 Code's send: a filled round button
-                                    // at the right, dimmed with nothing to send.
+                                    // at the right, neutral with nothing to send.
                                     .child(
                                         div()
                                             .id("composer-send")
@@ -294,16 +294,16 @@ impl Render for ComposerView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .bg(t.action)
-                                            .text_color(t.on_action)
                                             .map(|d| {
                                                 if can_send {
-                                                    d.cursor_pointer().hover(|d| d.opacity(0.9)).active(|d| d.opacity(0.75))
+                                                    d.bg(t.action).cursor_pointer().hover(|d| d.opacity(0.9)).active(|d| d.opacity(0.75))
                                                 } else {
-                                                    d.opacity(0.3).cursor_default()
+                                                    // Nothing to send: a neutral disc, as
+                                                    // T3 Code's, not a dimmed accent.
+                                                    d.bg(t.overlay_strong).cursor_default()
                                                 }
                                             })
-                                            .child(icon("send", 14., t.on_action))
+                                            .child(icon("send", 14., if can_send { t.on_action } else { t.text_ghost }))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if can_send {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));

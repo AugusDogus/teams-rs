@@ -1447,13 +1447,15 @@ impl AppRoot {
                 (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
                 _ => msg.time.clone(),
             };
-            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting ended"))
+            // A line about the chat, not a person in it: quieter than a
+            // sender's name, its duration the one thing in weight.
+            row.child(div().child("Meeting ended"))
                 .child(div().child(span))
                 .when_some(event.duration_secs, |r, secs| {
-                    r.child(div().text_color(t.text_tertiary).child("·")).child(div().font_weight(FontWeight::SEMIBOLD).child(short_duration(secs)))
+                    r.child(div().text_color(t.text_tertiary).child("·")).child(div().font_weight(FontWeight::MEDIUM).child(short_duration(secs)))
                 })
         } else {
-            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting started"))
+            row.child(div().child("Meeting started"))
                 .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
         };
         row.into_any_element()

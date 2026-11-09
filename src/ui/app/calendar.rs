@@ -1425,7 +1425,8 @@ impl AppRoot {
                     .items_center()
                     .py_2()
                     .gap(px(1.))
-                    .when(is_today, |d| d.bg(t.accent.opacity(TODAY_TINT * 2.)).child(div().absolute().top_0().left_0().right_0().h(px(3.)).bg(t.accent)))
+                    // Today is its date's filled circle (and the now line),
+                    // no tint or bar besides: the events keep the colour.
                     .child(
                         div()
                             .text_size(px(11.))
@@ -1492,11 +1493,10 @@ impl AppRoot {
             let lanes = if folded { ALLDAY_MAX_LANES } else { all_lanes };
             let more_row = if folded { ALLDAY_ROW_H } else { 0. };
             let mut band = div().relative().flex_1().min_w_0().h(px(lanes as f32 * ALLDAY_ROW_H + more_row + 4.));
-            // Column dividers, under the bars, today's column tinted.
+            // Column dividers, under the bars.
             let mut dividers = h_flex().absolute().inset_0();
-            for i in 0..days {
-                let is_today = start + Duration::days(i) == today;
-                dividers = dividers.child(div().flex_1().h_full().border_r_1().border_color(t.border).when(is_today, |d| d.bg(t.accent.opacity(TODAY_TINT))));
+            for _ in 0..days {
+                dividers = dividers.child(div().flex_1().h_full().border_r_1().border_color(t.border));
             }
             band = band.child(dividers);
             for (lane, (c0, c1, before, after, e)) in placed {
@@ -1676,9 +1676,6 @@ impl AppRoot {
                 );
             if let Some(zone) = self.cal_col_zones.get(col_ix) {
                 col = col.child(zone_recorder(zone));
-            }
-            if is_today {
-                col = col.bg(t.accent.opacity(TODAY_TINT));
             }
             // Outside the working day, hatched: before and after its
             // hours, and all of a day not worked.
@@ -1921,9 +1918,6 @@ impl AppRoot {
     }
 }
 
-/// How strongly today's column is tinted in the accent (its header cell
-/// twice this).
-const TODAY_TINT: f32 = 0.07;
 
 /// Format a 0..24 hour as a compact 12-hour label, e.g. `9 AM`, `12 PM`.
 fn format_hour(h: u32) -> String {
@@ -2054,7 +2048,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Opaque, the canvas tinted with the hue, so what is under a card (the
     // now line, a gridline) doesn't show through it.
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
-    let fill = if e.cancelled { t.canvas } else { crate::theme::mix(t.canvas, hue, if active { 0.32 } else { 0.18 }) };
+    // A neutral raised card, the calendar's colour in its leading bar
+    // alone, so a week of events isn't one colour.
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.22) } else { t.raised };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2124,12 +2120,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .cursor_pointer()
         .rounded(px(5.))
         .bg(fill)
-        .hover(|d| d.bg(crate::theme::mix(t.canvas, hue, if e.cancelled { 0.08 } else { 0.26 })))
+        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.14 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
-        // How you've answered, on the card at any size, as Outlook and
-        // Google draw it: accepted (or yours) filled; tentative or not yet
-        // answered, the card unfilled inside its calendar's outline.
-        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(hue.opacity(0.45)))
+        // How you've answered, on the card at any size: accepted (or yours)
+        // a raised card; tentative or not yet answered, unfilled inside a
+        // hairline, its bar faint.
+        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(t.border_strong))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))
@@ -2162,8 +2158,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        // The calendar's colour down the card's leading edge.
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
+        // The calendar's colour down the card's leading edge: full once
+        // answered, faint while an answer is owed (or it's cancelled).
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
             // An answer still owed shows in the card's outline alone: a

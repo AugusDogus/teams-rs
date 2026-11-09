@@ -256,9 +256,10 @@ impl AppRoot {
                 .py(px(1.))
                 .rounded(px(10.))
                 .cursor_pointer()
-                .bg(t.raised)
+                // Yours tinted rather than ringed: a ring reads as focus.
+                .bg(if *mine { crate::theme::mix(t.raised, t.accent, 0.28) } else { t.raised })
                 .border_1()
-                .border_color(if *mine { t.accent } else { t.border })
+                .border_color(t.border)
                 .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 15.))
                 .when(*count > 1, |d| {
                     d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(count.to_string()))
