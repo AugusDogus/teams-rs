@@ -2033,14 +2033,15 @@ enum Run {
     /// It follows within five minutes: under the run's header, no header
     /// of its own.
     Continues,
-    /// It follows later the same day: under the run's avatar and name,
-    /// its own time on a quiet line.
+    /// It follows within a quarter of an hour: under the run's avatar and
+    /// name, its own time on a quiet line. Past that the sender is named
+    /// again.
     ContinuesLater,
 }
 
 /// Where `msg` stands after `prev`: in `prev`'s run when it's from the same
-/// person, the same day, with nothing between them (a meeting's line, the
-/// new-messages line past `unread_after`).
+/// person within a quarter of an hour, with nothing between them (a
+/// meeting's line, the new-messages line past `unread_after`).
 fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
     if msg.from_me || prev.from_me || prev.event || msg.event || msg.sender.is_none() || prev.sender != msg.sender {
         return Run::Starts;
@@ -2051,7 +2052,14 @@ fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
     let at = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
     match (at(prev.iso), at(msg.iso)) {
         (Some(a), Some(b)) if a.date_naive() == b.date_naive() && b >= a => {
-            if b - a <= chrono::Duration::minutes(5) { Run::Continues } else { Run::ContinuesLater }
+            let gap = b - a;
+            if gap <= chrono::Duration::minutes(5) {
+                Run::Continues
+            } else if gap <= chrono::Duration::minutes(15) {
+                Run::ContinuesLater
+            } else {
+                Run::Starts
+            }
         }
         _ => Run::Starts,
     }
@@ -2066,10 +2074,11 @@ mod run_tests {
     }
 
     #[test]
-    fn a_senders_messages_that_day_go_under_one_header_with_later_ones_timed() {
+    fn a_senders_messages_go_under_one_header_for_a_quarter_hour_with_later_ones_timed() {
         let first = point("julian", "2026-11-06T17:18:00-06:00", 1);
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:21:00-06:00", 2), None), Run::Continues);
-        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), Run::ContinuesLater, "17 minutes on keeps the run, with its time");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:30:00-06:00", 2), None), Run::ContinuesLater, "12 minutes on keeps the run, with its time");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), Run::Starts, "17 minutes on names the sender again");
         assert_eq!(run_of(&first, &point("julian", "2026-11-07T09:00:00-06:00", 2), None), Run::Starts, "the next day starts a new run");
         assert_eq!(run_of(&first, &point("dan", "2026-11-06T17:19:00-06:00", 2), None), Run::Starts, "someone else starts a new run");
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), Run::Starts, "the new-messages line starts a new run");

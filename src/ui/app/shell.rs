@@ -849,8 +849,8 @@ impl AppRoot {
                         .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Alerts"), activity::ActivityTab::Alerts)),
                 )
             })
-            // Mark all as read stays where it is, saying so when there is
-            // nothing left to mark.
+            // Mark all as read stays where it is, dimmed while there is
+            // nothing to mark.
             .when(self.view == AppView::Activity && self.activity_tab == activity::ActivityTab::Feed, |bar| {
                 let unread = self.activity_unread() > 0;
                 bar.child(div().flex_1()).child(
@@ -865,7 +865,7 @@ impl AppRoot {
                         .text_size(px(12.))
                         .text_color(if unread { t.text_secondary } else { t.text_tertiary })
                         .child(icon("check", 13., if unread { t.text_secondary } else { t.text_tertiary }))
-                        .child(if unread { "Mark all as read" } else { "All caught up" })
+                        .child("Mark all as read")
                         .when(unread, |d| {
                             d.cursor_pointer()
                                 .hover(|d| d.bg(t.overlay).text_color(t.text))
