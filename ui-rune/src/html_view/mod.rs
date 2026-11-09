@@ -8,7 +8,7 @@ mod render;
 
 pub use emoji::Art;
 pub use parse::{Block, EmojiArt, Inline, Mark, parse};
-pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block};
+pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block, plain, plain_emoji};
 
 /// A piece of message HTML drawn: its blocks, each text keyed
 /// `<prefix>.<n>`.

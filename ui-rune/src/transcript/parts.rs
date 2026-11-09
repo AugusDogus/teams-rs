@@ -33,9 +33,11 @@ const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 
 /// The quoted message a reply answers: its author and a preview of up to
 /// 200 characters, on the inset ground with the accent down its left. The
-/// preview is the message's quote text (`q`); in streamer mode the
-/// `known` names in it are drawn as names.
-pub fn reply_card(reply: &ReplyContext, known: &[String], look: &Look) -> El {
+/// preview is the message's quote text (`q`), its emoji Teams' pictures
+/// from `art` as in the GPUI app; in streamer mode the `known` names in it
+/// are drawn as names (and its emoji as characters, as the GPUI app's
+/// `text_with_names`).
+pub fn reply_card(reply: &ReplyContext, known: &[String], art: crate::html_view::Art, look: &Look) -> El {
     let mut preview: String = reply.preview.chars().take(200).collect();
     if preview.len() < reply.preview.len() {
         preview.push('…');
@@ -58,7 +60,11 @@ pub fn reply_card(reply: &ReplyContext, known: &[String], look: &Look) -> El {
                 .py(5.0)
                 .gap(1.0)
                 .child(look.name(&reply.author).font(QUOTE_NAME).color(look.secondary))
-                .child(look.with_names(known, &preview, QUOTE_TEXT, look.secondary, Some("q"))),
+                .child(if look.streamer {
+                    look.with_names(known, &preview, QUOTE_TEXT, look.secondary, Some("q"))
+                } else {
+                    crate::html_view::plain(&preview, QUOTE_TEXT, look.secondary, "q", look, art)
+                }),
         )
 }
 

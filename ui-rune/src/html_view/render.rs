@@ -359,6 +359,25 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     e.selectable(true).selection_color(look.selection)
 }
 
+/// Plain `text` (a quoted reply's preview) as the GPUI app's
+/// `quoted_text_el` draws it: the emoji its emoji table knows as their
+/// pictures (`emoji_to_fluent`), the rest its words, in `style` and
+/// `color`, keyed `key`, selectable.
+pub fn plain(text: &str, style: TextStyle, color: Color, key: &str, look: &Look, art: Art) -> El {
+    let html = teams_model::html::emoji_to_fluent(&teams_model::html::escape_text(text));
+    let inline = match super::parse(&html).into_iter().next() {
+        Some(Block::Para(inline)) => inline,
+        _ => Inline { text: text.to_owned(), marks: Vec::new() },
+    };
+    let cx = Ctx::new(look, color, key).emoji_art(art);
+    marked(&inline, 0..inline.text.len(), style, color, &cx).key(key)
+}
+
+/// The emoji pictures [`plain`] draws `text` with, for the row to want.
+pub fn plain_emoji(text: &str) -> Vec<super::EmojiArt> {
+    super::parse::emoji_in(&teams_model::html::emoji_to_fluent(&teams_model::html::escape_text(text)))
+}
+
 /// A run with mentions in streamer mode, as the GPUI app's
 /// `redact_mentions` draws it: each mention its scrambled name, blurred,
 /// in the run's flow, which wraps word by word around it. The words keep

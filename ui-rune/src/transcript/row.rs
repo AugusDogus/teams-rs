@@ -291,7 +291,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         b = b.fill(fill).px(12.0).py(8.0);
     }
     if let Some(reply) = &m.reply {
-        b = b.child(parts::reply_card(reply, known, t));
+        b = b.child(parts::reply_card(reply, known, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t));
     }
     if let Some(subject) = &m.subject {
         b = b.child(parts::subject(subject, known, t));

@@ -268,6 +268,9 @@ pub fn message_pictures(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     } else {
         pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));
     }
+    if let Some(reply) = &m.reply {
+        pics.extend(crate::html_view::plain_emoji(&reply.preview).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));
+    }
     pics.extend(m.reactions.iter().map(|(key, ..)| crate::reactions::reaction_pic(key)));
     pics.extend(m.links.iter().filter_map(|l| l.picture_url()).map(Pic::LinkThumb));
     pics.extend(m.files.iter().filter(|f| crate::video::is_video(&f.ext) && !f.url.is_empty()).map(|f| Pic::VideoPoster(f.url.clone())));

@@ -598,3 +598,48 @@ fn at_scale_two_a_picture_is_twice_the_pixels_on_the_same_lines() {
         assert!((cy - mid).abs() <= 2.0, "centred on its line ({n}): {cy} against {mid}");
     }
 }
+
+#[test]
+fn a_quoted_replys_emoji_are_pictures_outside_streamer_mode() {
+    // The GPUI app draws a quote's preview through `emoji_to_fluent`, whose
+    // table the emoji catalog fills. A flamingo stands for the catalog
+    // here, an emoji no other test draws: the table is the process's.
+    teams_model::html::set_emoji_table(vec![("🦩".to_owned(), "flamingo".to_owned(), "Flamingo".to_owned())]);
+    const QUOTING: &str = "1761838500000";
+    let mut s = emoji_chat();
+    let quoting = serde_json::json!({
+        "id": QUOTING, "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": "<p>Agreed</p>",
+        "time": "Oct 30, 4:15 PM", "iso": "2025-10-30T16:15:00.000Z", "from_me": false, "reactions": [], "images": [],
+        "reply": {"author": "Tomas Varga", "author_id": "fx-tomas", "preview": "Ready 🦩 to ship"}
+    });
+    let quoting: teams_model::MessageVm = serde_json::from_value(quoting).unwrap_or_else(|e| panic!("a message: {e}"));
+    if let Some(conv) = s.m.write().panes[0].conv.as_mut()
+        && let teams_rune::History::Known(messages) = &mut conv.history
+    {
+        messages.push(quoting);
+    }
+    s.m.write().panes[0].rev += 1;
+    let flamingo = Pic::EmojiFrame(teams_model::html::emoticon_asset_url("flamingo", "20_f"));
+    let mut rt = shown(s);
+    reveal(&mut rt, QUOTING);
+    assert!(rt.state.m.read().media.holds(&flamingo), "its art wanted with the row's");
+    rt.update(|s, _| {
+        s.on_picture(&Pic::EmojiFrame(teams_model::html::emoticon_asset_url("flamingo", "20_f")), Ok(Some(art::emoji_hued(0.9, 20))));
+    });
+    rt.state.m.read().media.wait_decoding();
+    rt.update(|s, _| {
+        s.take_decoded_pictures();
+    });
+    settle(&mut rt);
+    let quote = text_in(&rt, QUOTING, "q");
+    assert_eq!(quote.text.as_deref().map(unhelped).as_deref(), Some("Ready 🦩 to ship"));
+    assert_eq!(sides(&pictures_in(&rt, quote.rect)), [(20.0, 20.0)], "the flamingo's picture in the quote");
+    // In streamer mode the quote is drawn word by word with its names
+    // smudged, its emoji characters, as the GPUI app's `text_with_names`.
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    settle(&mut rt);
+    let row = element(&rt, &format!("m-{QUOTING}")).path;
+    let words: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref().is_some_and(|k| k.starts_with("q~"))).collect();
+    assert!(words.iter().any(|w| w.text.as_deref().is_some_and(|t| t.contains('🦩'))), "{words:?}");
+    assert_eq!(words.iter().map(|w| pictures_in(&rt, w.rect).len()).sum::<usize>(), 0);
+}
