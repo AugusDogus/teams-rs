@@ -35,6 +35,7 @@ pub mod link;
 #[cfg(feature = "calls")]
 pub mod live;
 pub mod meeting;
+pub mod notes;
 pub mod people;
 pub mod popovers;
 pub mod prejoin;

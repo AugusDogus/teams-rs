@@ -48,13 +48,15 @@ pub struct Here {
     /// it can go, (x, max), as its `on_scroll_offset` last said (it can't
     /// reach the state) or its wheel last moved it.
     pub strip: Rc<Cell<(f32, f32)>>,
+    /// The meeting notes' editor in this window (`call::notes`).
+    pub notes: crate::call::notes::NotesEditor,
 }
 
 impl Default for Here {
     fn default() -> Here {
         let (min, max) = SidePanel::CallSide.bounds();
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
-        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false, strip: Rc::default() }
+        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false, strip: Rc::default(), notes: Default::default() }
     }
 }
 

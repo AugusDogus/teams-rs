@@ -81,6 +81,11 @@ calls = ["dep:teams-call"]
 [dev-dependencies]
 base64 = "0.22"
 sha2 = "0.10"
+# The meeting notes' stub (tests/app/notes_stub.rs): its HTTP and its
+# socket.io socket on loopback, as teams-core's client meets them (both
+# are teams-core's already, so the lockfile gains no crate).
+tokio = { version = "1", features = ["net", "io-util", "macros"] }
+tokio-tungstenite = "0.24"
 
 # A stand-in FileChooser portal served over a socket pair, for the
 # picker's test (never the desktop's portal).

@@ -1,0 +1,31 @@
+["submitOp", "fx-client", [[{
+  "contents": {
+    "type": "component",
+    "contents": {
+      "address": "fx-canvas",
+      "contents": {
+        "content": {
+          "address": "text",
+          "contents": {
+            "pos1": 84,
+            "seg": {
+              "marker": {"refType": 1},
+              "props": {
+                "markerId": "<uuid>",
+                "attribution": {"id": "fx-me@fixture.example", "name": "Alex Fixture", "timestamp": "<minute>", "email": "alex@fixture.example", "oid": "fx-me", "dataSource": 0},
+                "nodeType": "Paragraph",
+                "list!reference": "0;list!fx-agenda;0"
+              }
+            },
+            "type": 0
+          }
+        },
+        "type": "op"
+      }
+    }
+  },
+  "metadata": {"batchId": "<uuid>_[1]"},
+  "referenceSequenceNumber": 7,
+  "type": "op",
+  "clientSequenceNumber": 1
+}]]]

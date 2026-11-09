@@ -35,6 +35,8 @@ pub enum Field {
     Palette,
     /// The sidebar's filter.
     Filter,
+    /// The meeting notes' editor beside a call (`call::notes`).
+    CallNotes,
 }
 
 /// The menu while open: whose, where the press was (window points), and
@@ -84,6 +86,7 @@ impl Teams {
             Field::Composer(pane) => &mut self.composer_mut(pane).edit,
             Field::Palette => &mut self.ui.palette.field,
             Field::Filter => &mut self.ui.shell.filter,
+            Field::CallNotes => &mut self.ui.call_here.notes.edit,
         }
     }
 
@@ -93,6 +96,7 @@ impl Teams {
             Field::Composer(pane) => &self.composer(pane).edit,
             Field::Palette => &self.ui.palette.field,
             Field::Filter => &self.ui.shell.filter,
+            Field::CallNotes => &self.ui.call_here.notes.edit,
         };
         Some(edit.selected().to_owned()).filter(|s| !s.is_empty())
     }

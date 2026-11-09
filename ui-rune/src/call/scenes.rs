@@ -227,6 +227,55 @@ pub fn call_chat(s: &mut Teams) {
     *s = t;
 }
 
+/// The meeting's notes beside the stage, as read and followed: `who`
+/// writing (a connection that may), or none (an observer's, the gate
+/// having refused its edits).
+fn with_notes(t: &mut Teams, who: Option<teams_core::notes::edit::Attribution>) {
+    t.toggle_call_side(CallSide::Notes);
+    t.show_call_notes(crate::call::notes::CallNotes::shown(MEETING_THREAD.to_owned(), fixture_notes_doc(), who));
+}
+
+/// The fixtures' writer of the notes: us.
+pub fn fixture_writer() -> teams_core::notes::edit::Attribution {
+    teams_core::notes::edit::Attribution { id: "fx-me@fixture.example".into(), name: "Alex Fixture".into(), email: "alex@fixture.example".into(), oid: "fx-me".into() }
+}
+
+/// A meeting's notes page as its snapshot's text chunk has it: headings,
+/// bullets at two levels and a plain paragraph.
+pub fn fixture_notes_chunk() -> serde_json::Value {
+    let p = |props: serde_json::Value| serde_json::json!({"marker": {"refType": 1}, "props": props});
+    let heading = |n: u8| p(serde_json::json!({"nodeType": "Paragraph", "style!reference": format!("Heading {n}")}));
+    let bullet = |level: u8| p(serde_json::json!({"nodeType": "Paragraph", "list!reference": format!("{level};list!fx-agenda;0")}));
+    let plain = p(serde_json::json!({"nodeType": "Paragraph"}));
+    serde_json::json!({"segmentTexts": [
+        "Agenda", heading(1),
+        "Design review of the onboarding flow", bullet(0),
+        "Copy for the empty states", bullet(1),
+        "Release timing", bullet(0),
+        "Mira shares the updated mocks by Thursday.", plain,
+        "Action items", heading(2),
+        "Lena drafts the release note", bullet(0),
+    ]})
+}
+
+/// [`fixture_notes_chunk`] as the page's text.
+pub fn fixture_notes_doc() -> teams_core::notes::Doc {
+    teams_core::notes::Doc::from_chunk(&fixture_notes_chunk()).unwrap_or_default()
+}
+
+pub fn call_notes(s: &mut Teams) {
+    let (mut t, _) = call_of(3);
+    with_notes(&mut t, Some(fixture_writer()));
+    *s = t;
+}
+
+/// The notes in an observer beside teams-client: read only, and why.
+pub fn call_notes_observer(s: &mut Teams) {
+    let (mut t, _) = call_of(3);
+    with_notes(&mut t, None);
+    *s = t;
+}
+
 pub fn call_devices(s: &mut Teams) {
     let (mut t, _) = call_of(2);
     t.toggle_call_popover("devices");
@@ -283,7 +332,8 @@ pub fn call_background(s: &mut Teams) {
 
 /// The meeting window's scenes (`--window meeting --scene NAME`): each a
 /// call in the meeting window, drawn in its own state.
-pub const MEETING_SCENES: &[(&str, fn(&mut Teams))] = &[("meeting-prejoin", meeting_prejoin), ("meeting-call", meeting_call), ("meeting-chat", meeting_chat)];
+pub const MEETING_SCENES: &[(&str, fn(&mut Teams))] =
+    &[("meeting-prejoin", meeting_prejoin), ("meeting-call", meeting_call), ("meeting-chat", meeting_chat), ("meeting-notes", meeting_notes)];
 
 /// `s`, a window of an app with a meeting window, where the calls it
 /// joins open.
@@ -336,6 +386,13 @@ fn meeting_chat(s: &mut Teams) {
     let (_, mut meeting, call) = call_apart(3);
     call.with(|c| c.thread = Some(crate::scenes::DESIGN_REVIEW.to_owned()));
     meeting.toggle_call_side(CallSide::Chat);
+    *s = meeting;
+}
+
+/// The meeting's notes beside the stage in the meeting window.
+fn meeting_notes(s: &mut Teams) {
+    let (_, mut meeting, _) = call_apart(3);
+    with_notes(&mut meeting, Some(fixture_writer()));
     *s = meeting;
 }
 

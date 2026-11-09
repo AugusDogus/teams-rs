@@ -35,7 +35,7 @@ pub struct CallUi {
     /// The video's sources as the window last copied them.
     pub video: Board,
     /// The meeting's notes, once asked for.
-    pub notes: Option<crate::call::side::CallNotes>,
+    pub notes: Option<crate::call::notes::CallNotes>,
 }
 
 impl Default for CallUi {

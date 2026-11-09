@@ -6424,6 +6424,7 @@ dependencies = [
  "teams-mcp",
  "teams-model",
  "tokio",
+ "tokio-tungstenite",
  "uuid",
  "wayland-backend",
  "wayland-client",

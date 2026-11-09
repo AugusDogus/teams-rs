@@ -239,6 +239,14 @@ pub fn online_as(state: Teams, role: crate::services::Role) -> (Teams, tokio::ru
     (state.online(fixture_me(), online), runtime)
 }
 
+/// `state` online as `role` through `client` on `rt` (a runtime the test
+/// drives), signed in as the fixtures' user: for tests whose client
+/// reaches only a stub on this machine (`TeamsClient::with_notes_stub`).
+pub fn online_with(state: Teams, client: teams_core::api::TeamsClient, role: crate::services::Role, rt: tokio::runtime::Handle) -> Teams {
+    let app = rune::App::new(crate::spec()).handle();
+    state.online(fixture_me(), crate::services::Online::new(app, rt, std::sync::Arc::new(client), role))
+}
+
 /// Press `key` with `mods` held, and the frame after it.
 pub fn press(rt: &mut Runtime<Teams>, key: rune::Key, mods: rune::Mods) {
     rt.key(rune::KeyEvent { key, mods });

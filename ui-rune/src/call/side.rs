@@ -9,11 +9,9 @@
 //! click puts it back to the GPUI app's width, and the width is kept as a
 //! setting when the drag ends (`Teams::sync_call_pane`).
 //!
-//! The notes are the meeting's Loop page, read through teams-core's
-//! `notes` (its link from the meeting's chat, the container, its latest
-//! snapshot) and shown as its text. Typing into it and the page's live op
-//! stream (joining the page's session, which the others see) are the
-//! GPUI app's and not in this copy yet: the panel says it is read only.
+//! The notes are the meeting's Loop page, read, followed live and edited
+//! in place (`call::notes`); the header says "read only" while the
+//! connection can't write, as the GPUI app's does.
 
 use std::time::Duration;
 
@@ -22,27 +20,11 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 use crate::call::ActiveCall;
 use crate::call::controls::CallSide;
+use crate::call::notes::NotesState;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
 
 const NOTE: rune::TextStyle = look::NOTE;
-
-/// The meeting's notes, as read for the call's thread.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CallNotes {
-    pub thread: String,
-    pub state: NotesState,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NotesState {
-    Loading,
-    /// The meeting has no notes page.
-    Absent,
-    /// The page's text, a paragraph a line.
-    Ready(String),
-    Failed(String),
-}
 
 /// The panel `which` beside the stage.
 /// Kit overlays it builds go into `floating`.
@@ -52,7 +34,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         CallSide::People => ("Participants", "call-people-close"),
         CallSide::Notes => ("Notes", "call-notes-close"),
     };
-    let read_only = which == CallSide::Notes && s.m.read().call.ui.notes.as_ref().is_some_and(|n| matches!(n.state, NotesState::Ready(_)));
+    let read_only = which == CallSide::Notes && s.m.read().call.ui.notes.as_ref().is_some_and(|n| matches!(n.state, NotesState::Ready(_)) && !n.writable);
     let k = &t.kit;
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).label(format!("Close {}", title.to_lowercase())).help("Close");
     let close = close.on_press(move |s: &mut Teams| s.toggle_call_side(which)).build(k).key(close_key);
@@ -70,7 +52,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
     let body = match which {
         CallSide::Chat => chat(s, t, floating),
         CallSide::People => crate::call::people::view(s, call, t),
-        CallSide::Notes => notes(s, t),
+        CallSide::Notes => crate::call::notes::view(s, t),
     };
     // The shell's inspector holds it (its width, its edge's drag and its
     // spring are the kit's): the header over the body, on the window's
@@ -150,20 +132,6 @@ fn chat(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     }
 }
 
-fn notes(s: &Teams, t: &Look) -> El {
-    let note = |msg: String| col().px(14.0).py(12.0).child(text(msg).key("call-notes-note").font(NOTE).color(t.secondary).wrap().w_full());
-    match s.m.read().call.ui.notes.as_ref().map(|n| &n.state) {
-        None | Some(NotesState::Loading) => note("Loading notes…".to_owned()),
-        Some(NotesState::Absent) => note("This meeting has no notes.".to_owned()),
-        Some(NotesState::Failed(e)) => note(format!("Couldn't load the notes: {e}")),
-        Some(NotesState::Ready(page)) => {
-            let lines = page.lines().map(|l| text(l.to_owned()).font(NOTE).color(t.text).wrap().w_full().selectable(true));
-            let page = col().key("call-notes-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).px(14.0).py(10.0).gap(4.0).children(lines);
-            crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::CallNotes), page)
-        }
-    }
-}
-
 impl Teams {
     /// The meeting pane on the call's chat, when the call knows it (a
     /// meeting's thread may only be known once the call is; the tick opens
@@ -226,51 +194,5 @@ impl Teams {
         if let Some(call) = self.m.write().call.call.as_mut() {
             call.chat_unseen += 1;
         }
-    }
-
-    /// Read the meeting's notes page, unless already read for this thread.
-    pub fn load_call_notes(&mut self) {
-        let Some(thread) = self.call_chat_conv() else { return };
-        if self.m.read().call.ui.notes.as_ref().is_some_and(|n| n.thread == thread) {
-            return;
-        }
-        let found = self.m.read().sidebar.find(&thread).map(|c| (c.meeting_ical_uid.clone(), c.meeting_organizer_id.clone()));
-        let (Some(ical), Some(organizer)) = found.unwrap_or_default() else {
-            // The chat list from before the uid was kept lacks it until
-            // the next sync; nothing was looked up, so say that.
-            let state = NotesState::Failed("the meeting's calendar id isn't known yet; it comes with the next chat sync".into());
-            self.m.write().call.ui.notes = Some(CallNotes { thread, state });
-            return;
-        };
-        self.m.write().call.ui.notes = Some(CallNotes { thread: thread.clone(), state: NotesState::Loading });
-        let (for_thread, offline) = (thread.clone(), thread.clone());
-        let asked = self.svc.spawn(
-            move |client| async move {
-                let Some(link) = client.find_meeting_notes_link(&thread, &ical, &organizer).await? else { return Ok(None) };
-                let file = client.loop_file(&link).await?;
-                let snapshot = client.loop_snapshot(&file).await?;
-                let text = teams_core::notes::text_from_snapshot(&snapshot.bytes)?;
-                Ok(Some(teams_core::notes::edit::display(&text.doc).0))
-            },
-            move |s: &mut Teams, result: anyhow::Result<Option<String>>, _| s.on_call_notes(&for_thread, result),
-        );
-        if !asked {
-            self.m.write().call.ui.notes = Some(CallNotes { thread: offline, state: NotesState::Failed("this window is offline".into()) });
-        }
-    }
-
-    /// The meeting's notes page as read, for `thread`.
-    pub fn on_call_notes(&mut self, thread: &str, result: anyhow::Result<Option<String>>) -> bool {
-        let mut g = self.m.write();
-        let Some(notes) = g.call.ui.notes.as_mut().filter(|n| n.thread == thread) else { return false };
-        notes.state = match result {
-            Ok(Some(page)) => NotesState::Ready(page),
-            Ok(None) => NotesState::Absent,
-            Err(e) => {
-                log::warn!("reading the meeting's notes: {e:#}");
-                NotesState::Failed(crate::status::short(&e))
-            }
-        };
-        true
     }
 }
