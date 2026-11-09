@@ -423,14 +423,14 @@ impl AppRoot {
         let search_focused = self.settings_search.read(cx).focus_handle(cx).is_focused(window);
         // Inset the same on every side (filling the backdrop's padded box
         // had left it flush with the window's top), far enough in that it
-        // reads as a layer over the app, as T3 Code's settings do.
+        // reads as a layer over the app, the backdrop all but hiding it.
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(44.))
-            .bottom(px(44.))
-            .left(px(56.))
-            .right(px(56.))
+            .top(px(28.))
+            .bottom(px(28.))
+            .left(px(32.))
+            .right(px(32.))
             .flex()
             .rounded(px(12.))
             .border_1()
@@ -451,7 +451,7 @@ impl AppRoot {
             .child(self.render_settings_content(cx));
         // A darker backdrop than a dialog's: the panel covers nearly all of
         // the window, and the app showing at its edges is only clutter.
-        Overlay::modal("settings").dim(0.72).render(panel.into_any_element(), Layer::Settings, cx)
+        Overlay::modal("settings").dim(0.85).render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {

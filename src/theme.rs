@@ -988,7 +988,14 @@ impl Theme {
         let color = |key: &str, fallback: Hsla| c.get(key).and_then(|h| hex_color(h)).unwrap_or(fallback);
         let background = color("background", base.canvas);
         let foreground = color("foreground", base.text);
-        let card = color("card", base.raised);
+        // A card a clear step off the canvas: a palette whose card all but
+        // matches its background (a tinted dark one) lets bubbles, posts
+        // and the canvas run together.
+        let card = {
+            let card = color("card", base.raised);
+            let lift = if dark { card.l - background.l } else { background.l - card.l };
+            if dark && lift < 0.06 { mix(background, foreground, 0.08) } else { card }
+        };
         let primary = color("primary", base.accent);
         let sidebar = color("sidebar", base.sidebar);
         let sidebar_accent = color("sidebar-accent", base.sidebar_item_background);

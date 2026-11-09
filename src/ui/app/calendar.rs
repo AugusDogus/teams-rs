@@ -2095,16 +2095,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        // A one-line card leads with its start, compact, then the title.
-        .when(one_row && !cramped, |d| {
-            d.child(div().flex_none().text_size(px(11.)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
-        })
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .map(|d| if wrap_title { d.line_clamp(if cramped && height >= 56.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
-                .text_size(px(11.5))
+                .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))

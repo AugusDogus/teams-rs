@@ -760,9 +760,9 @@ impl SidebarView {
                 .items_center()
                 .cursor_pointer()
                 .hover(|d| d.bg(t.sidebar_item_background))
-                .when(item.past, |d| d.opacity(0.55))
+                .when(item.past, |d| d.opacity(0.75))
                 .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
-                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.link() } else { t.text_tertiary }).child(item.when))
+                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when))
                 .child(
                     div()
                         .flex_1()

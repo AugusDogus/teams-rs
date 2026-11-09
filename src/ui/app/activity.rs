@@ -700,7 +700,7 @@ impl AppRoot {
             ActivityKind::App { .. } => ("calendar", crate::theme::mix(t.raised, t.text, 0.22), t.text),
             ActivityKind::Other(_) => return None,
         };
-        let glyph = crate::ui::icons::icon(name, 11., ink).into_any_element();
+        let glyph = crate::ui::icons::icon(name, 12., ink).into_any_element();
         Some(
             div()
                 .absolute()
@@ -788,7 +788,15 @@ impl AppRoot {
                                 )
                                 .child(div().flex_none().text_color(if unread || to_you { t.text } else { t.text_secondary }).child(verb))
                                 .children(face)
-                                .children(place.map(|place| div().min_w_0().truncate().text_color(t.text_tertiary).child(format!("in {place}")))),
+                                // Where, a step brighter than the "in" before it:
+                                // it's what tells two rows from one person apart.
+                                .children(place.map(|place| {
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap(px(4.))
+                                        .child(div().flex_none().text_color(t.text_ghost).child("in"))
+                                        .child(div().min_w_0().truncate().text_color(t.text_secondary).child(place))
+                                })),
                         )
                         .when(!a.preview.is_empty(), |d| {
                             d.child(div().min_w_0().truncate().text_size(px(12.5)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(a.preview.clone()))
