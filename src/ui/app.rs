@@ -796,6 +796,9 @@ pub struct AppRoot {
     /// The sidebar list offset as of the last render, to refresh the view
     /// when a wheel animation or autoscroll moves it.
     sidebar_offset_seen: Pixels,
+    /// A conversation whose sidebar row is to be brought into view once
+    /// it is listed (opened before the list had it: a channel at startup).
+    sidebar_reveal_pending: Option<String>,
     cal_scroll: ScrollHandle,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     sidebar_smooth: SmoothScroll,
@@ -2039,6 +2042,7 @@ impl AppRoot {
             emoji_bar: ScrollbarState::new(),
             sidebar,
             sidebar_offset_seen: px(0.),
+            sidebar_reveal_pending: None,
             cal_scroll: ScrollHandle::new(),
             settings_bar: ScrollbarState::new(),
             sidebar_smooth: SmoothScroll::default(),

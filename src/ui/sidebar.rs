@@ -641,6 +641,53 @@ impl SidebarView {
             )
     }
 
+    /// Chats | Teams: brings either part of the list into view, lit for
+    /// the part that's in view now, so a channel is a click away rather
+    /// than past every chat. None without teams.
+    fn render_section_switch(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let teams_ix = self.data.rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams"))?;
+        let teams_top: f32 = self.data.rows[..teams_ix].iter().map(row_height).sum();
+        // Teams once its heading is in the upper half of the list.
+        let handle = self.scroll.base_handle();
+        let in_teams = -f32::from(handle.offset().y) + f32::from(handle.bounds().size.height) / 2. >= teams_top;
+        let pill = |id: &'static str, label: &'static str, lit: bool, to: usize, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(26.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .text_color(if lit { t.text } else { t.text_secondary })
+                .when(lit, |d| d.bg(t.sidebar_item_background).font_weight(FontWeight::MEDIUM))
+                .hover(|d| d.text_color(t.text))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.scroll.scroll_to_item(to, gpui::ScrollStrategy::Top);
+                    cx.notify();
+                }))
+        };
+        Some(
+            div()
+                .px(px(10.))
+                .pb(px(6.))
+                .child(
+                    h_flex()
+                        .p(px(2.))
+                        .gap(px(2.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(t.border)
+                        .child(pill("section-chats", "Chats", !in_teams, 0, cx))
+                        .child(pill("section-teams", "Teams", in_teams, teams_ix, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The footer: you (your picture and name, which open the presence
     /// menu) and Settings beside you, together in one place.
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -943,6 +990,18 @@ fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &T
         .child(glyph)
 }
 
+/// A list row's height, by kind: the virtual list's sizes, and where a
+/// row sits for scrolling to it.
+pub(crate) fn row_height(row: &SideRow) -> f32 {
+    match row {
+        SideRow::Section { .. } => 30.,
+        SideRow::Conv(_) => 52.,
+        SideRow::Team { .. } => 38.,
+        SideRow::Channel(_) => 32.,
+        SideRow::ShowMore { .. } => 34.,
+    }
+}
+
 /// A place in the sidebar's list (Activity, Calendar, Recordings): its
 /// icon and name, lit while it is open.
 fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -972,13 +1031,7 @@ impl Render for SidebarView {
             self.data
                 .rows
                 .iter()
-                .map(|r| match r {
-                    SideRow::Section { .. } => size(px(w), px(30.)),
-                    SideRow::Conv(_) => size(px(w), px(52.)),
-                    SideRow::Team { .. } => size(px(w), px(38.)),
-                    SideRow::Channel(_) => size(px(w), px(32.)),
-                    SideRow::ShowMore { .. } => size(px(w), px(34.)),
-                })
+                .map(|r| size(px(w), px(row_height(r))))
                 .collect(),
         );
 
@@ -1132,6 +1185,7 @@ impl Render for SidebarView {
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
                     ),
             )
+            .children(self.render_section_switch(&t, cx))
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls
             // so a row cut by the places above it ends at an edge.

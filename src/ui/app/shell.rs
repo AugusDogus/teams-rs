@@ -37,6 +37,9 @@ impl AppRoot {
     /// react-scan style, so cache misses are visible.
     pub(super) fn render_sidebar_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let data = self.sidebar_data();
+        if self.sidebar_reveal_pending.is_some() {
+            self.reveal_pending_in_sidebar(&data.rows);
+        }
         let offset = self.sidebar_scroll.base_handle().offset().y;
         let moved = offset != self.sidebar_offset_seen;
         self.sidebar_offset_seen = offset;
@@ -205,13 +208,39 @@ impl AppRoot {
         }
     }
 
-    /// Scroll the sidebar to a conversation's row when it is listed and
-    /// out of view (a row in sight stays where it is).
-    pub(super) fn reveal_in_sidebar(&self, id: &str) {
-        let row = self.sidebar_rows().iter().position(|r| matches!(r, SideRow::Conv(c) | SideRow::Channel(c) if c.id == id));
-        if let Some(ix) = row {
-            self.sidebar_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Nearest);
+    /// Bring a conversation's sidebar row into view when it is out of view
+    /// (a row in sight stays where it is): now, or once the list has it.
+    pub(super) fn reveal_in_sidebar(&mut self, id: &str) {
+        self.sidebar_reveal_pending = Some(id.to_string());
+        self.reveal_pending_in_sidebar(&self.sidebar_rows());
+    }
+
+    /// The pending row, once it is listed and the list has been laid out:
+    /// the list scrolled just far enough to show it, from the rows'
+    /// heights (the list's own deferred scroll is spent on a frame drawn
+    /// before the row was there).
+    fn reveal_pending_in_sidebar(&mut self, rows: &[SideRow]) {
+        let Some(id) = self.sidebar_reveal_pending.as_deref() else { return };
+        let Some(ix) = rows.iter().position(|r| matches!(r, SideRow::Conv(c) | SideRow::Channel(c) if c.id == id)) else { return };
+        let handle = self.sidebar_scroll.base_handle();
+        let view = f32::from(handle.bounds().size.height);
+        if view <= 0. {
+            return;
         }
+        let top: f32 = rows[..ix].iter().map(crate::ui::sidebar::row_height).sum();
+        let bottom = top + crate::ui::sidebar::row_height(&rows[ix]);
+        let shown = -f32::from(handle.offset().y);
+        let to = if top < shown {
+            Some(top)
+        } else if bottom > shown + view {
+            Some(bottom - view)
+        } else {
+            None
+        };
+        if let Some(y) = to {
+            handle.set_offset(gpui::point(px(0.), px(-y)));
+        }
+        self.sidebar_reveal_pending = None;
     }
 
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
