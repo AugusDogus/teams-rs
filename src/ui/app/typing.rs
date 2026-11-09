@@ -104,28 +104,34 @@ impl AppRoot {
         })
     }
 
-    /// The typing line, when someone is: floated in the air above the
-    /// composer's box, in the box's column and flush with its text, so it
-    /// sits by the box at any window width and moves nothing when it comes
-    /// and goes.
+    /// The typing line, when someone is: a small pill of the composer's
+    /// glass floated just above the box, at its left edge, so it reads over
+    /// whatever scrolls under it (bare text there sat on the messages and
+    /// couldn't be read) and moves nothing when it comes and goes.
     pub(super) fn render_typing(&self, t: &Theme) -> Option<AnyElement> {
         let line = self.typing_line()?;
+        let dot = || div().size(px(4.)).rounded_full().bg(t.text_tertiary);
         Some(
             div()
                 .absolute()
-                .top(px(-18.))
+                .top(px(-30.))
                 .left_0()
                 .right_0()
                 .flex()
                 .justify_center()
                 .child(
-                    div()
-                        .w_full()
-                        .max_w(px(crate::ui::composer::MAX_W))
-                        .px(px(30.))
-                        .text_size(px(12.))
-                        .text_color(t.text_secondary)
-                        .child(line),
+                    div().w_full().max_w(px(crate::ui::composer::MAX_W)).px(px(20.)).flex().child(
+                        div()
+                            .map(|d| t.glass(d))
+                            .h(px(24.))
+                            .px(px(10.))
+                            .rounded(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex().items_center().gap(px(3.)).child(dot()).child(dot()).child(dot()))
+                            .child(div().text_size(px(12.)).text_color(t.text_secondary).child(line)),
+                    ),
                 )
                 .into_any_element(),
         )
