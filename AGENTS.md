@@ -62,7 +62,11 @@ theirs: on 2026-09-25 a thread draft the user had already sent came back
 that way. Never copy an old backup of those files over the live ones either.
 Without it a copy is live: it waits up to 10 s for `~/.cache/teams-client/live.lock`
 (`store::live_lock`), which the running app holds (its `teams.log` names the
-lock and its pid once it has it), and then exits. With it
+lock and its pid once it has it), and then exits, saying why in `teams.log`
+and, on Linux, in a desktop notification naming the copy that holds it (its
+binary and pid). That goes to the session bus it was started with, so a
+headless copy started without `TEAMS_NO_PERSIST=1` shows it on the user's
+desktop. With it
 the session is left alone too (rotated tokens stay in memory, Sign out is
 refused, and with no `session.json` it exits rather than sign in), and it
 logs to `teams-test.log` beside `teams.log`.

@@ -137,6 +137,59 @@ fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: std
     Ok(())
 }
 
+/// Post a desktop notification without gpui, whose notifications need a
+/// running app: for a copy that exits before it has one. It goes to the
+/// notification service on the session bus
+/// (`org.freedesktop.Notifications.Notify`) under the app's name and
+/// icon, waiting at most `wait` for an answer, so a missing or stuck
+/// service can't hold up the exit. It names no desktop entry: clicked,
+/// the shell would start the app from it, another copy that would be
+/// turned away in turn.
+#[cfg(target_os = "linux")]
+pub fn post_without_window(summary: &str, body: &str, wait: std::time::Duration) -> Result<()> {
+    let (summary, body) = (summary.to_string(), body.to_string());
+    waiting_at_most(wait, move || futures::executor::block_on(notify_over_dbus(&summary, &body)))
+}
+
+#[cfg(target_os = "linux")]
+async fn notify_over_dbus(summary: &str, body: &str) -> Result<()> {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value;
+    let bus = zbus::Connection::session().await.context("connecting to the session bus for the desktop notification")?;
+    let hints: HashMap<&str, Value<'_>> = HashMap::new();
+    bus.call_method(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        Some("org.freedesktop.Notifications"),
+        "Notify",
+        // The app's name, no notification replaced, its icon, the text, no
+        // actions, no hints, and the server's own timeout.
+        &("Microsoft Teams", 0u32, "teams-client", summary, body, Vec::<&str>::new(), hints, -1i32),
+    )
+    .await
+    .context("posting the desktop notification (org.freedesktop.Notifications.Notify)")?;
+    Ok(())
+}
+
+/// Run `post` on a thread of its own and wait at most `wait` for it; one
+/// that hasn't answered by then is left behind, and its process can exit.
+#[cfg(target_os = "linux")]
+fn waiting_at_most(wait: std::time::Duration, post: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("desktop-notification".into())
+        .spawn(move || {
+            let _ = tx.send(post());
+        })
+        .context("starting the thread that posts the desktop notification")?;
+    match rx.recv_timeout(wait) {
+        Ok(posted) => posted,
+        Err(RecvTimeoutError::Timeout) => anyhow::bail!("the notification service didn't answer within {} s", wait.as_secs_f64()),
+        Err(RecvTimeoutError::Disconnected) => anyhow::bail!("the thread posting the desktop notification ended without an answer"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Sound;
@@ -148,6 +201,24 @@ mod tests {
         let Ok(bytes) = std::fs::read("/tmp/teams-notification.mp3") else { return };
         let s = Sound::from_mp3(bytes).expect("decodes");
         assert!(s.duration().as_millis() > 200, "{:?}", s.duration());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_notification_service_that_never_answers_doesnt_hold_up_the_exit() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let stuck = super::waiting_at_most(Duration::from_millis(200), || {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(())
+        });
+        assert!(start.elapsed() < Duration::from_secs(2), "waited {:?}", start.elapsed());
+        let error = stuck.expect_err("no answer within the wait");
+        assert_eq!(error.to_string(), "the notification service didn't answer within 0.2 s");
+
+        assert!(super::waiting_at_most(Duration::from_secs(2), || Ok(())).is_ok());
+        let refused = super::waiting_at_most(Duration::from_secs(2), || anyhow::bail!("ServiceUnknown"));
+        assert_eq!(refused.map_err(|e| e.to_string()), Err("ServiceUnknown".to_string()));
     }
 }
 

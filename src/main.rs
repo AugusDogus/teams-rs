@@ -41,18 +41,81 @@ enum Instance {
 }
 
 /// One live copy of the app at a time. The wait covers a sign-out, which
-/// starts the next copy before this one has quit. Refused, why.
-fn this_instance() -> std::result::Result<Instance, String> {
+/// starts the next copy before this one has quit.
+fn this_instance() -> std::result::Result<Instance, store::LiveLockError> {
     if !store::persists() {
         return Ok(Instance::Test);
     }
-    match store::live_lock(std::time::Duration::from_secs(10)) {
-        Ok(lock) => Ok(Instance::Live { lock }),
-        Err(e @ store::LiveLockError::Held { .. }) => Err(format!(
+    store::live_lock(std::time::Duration::from_secs(10)).map(|lock| Instance::Live { lock })
+}
+
+/// Why this copy isn't starting, for its log.
+fn refusal_text(e: &store::LiveLockError) -> String {
+    match e {
+        store::LiveLockError::Held { .. } => format!(
             "not starting: {e}. Only one live copy of Teams may run, since two would write the same cache, drafts and session under each other; nothing was changed. Quit the other copy (or let it finish quitting) and start this one again; a copy for testing beside it runs with TEAMS_NO_PERSIST=1"
-        )),
-        Err(e) => Err(format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again")),
+        ),
+        store::LiveLockError::Io { .. } => format!("not starting: {e}. Without the live lock this copy can't know it is the only one writing the cache, drafts and session; nothing was changed. Check that the cache directory is writable, then start again"),
     }
+}
+
+/// The desktop notification's title when another copy holds the live lock.
+const ALREADY_OPEN: &str = "Teams is already open in another copy";
+
+/// How long a copy that isn't starting waits for the desktop to take its
+/// notification: a missing or stuck notification service mustn't keep it
+/// from exiting.
+#[cfg(target_os = "linux")]
+const NOTICE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The copy holding the live lock: the pid it wrote in the lock file and,
+/// when `/proc` says, the binary that process runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Holder {
+    pid: u32,
+    binary: Option<String>,
+}
+
+impl Holder {
+    fn of(pid: u32) -> Self {
+        let binary = std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|exe| binary_name(&exe));
+        Holder { pid, binary }
+    }
+}
+
+/// The name of the binary at `exe` (`teams-rune`, `teams-client`), as
+/// `/proc/<pid>/exe` gives it: for a binary rebuilt while its process
+/// runs, `<path> (deleted)`.
+fn binary_name(exe: &std::path::Path) -> Option<String> {
+    let name = exe.file_name()?.to_str()?;
+    Some(name.strip_suffix(" (deleted)").unwrap_or(name).to_string())
+}
+
+/// What the desktop says under [`ALREADY_OPEN`]: which copy holds the
+/// lock, that this one didn't start and changed nothing, and what to do.
+fn already_open_body(holder: Option<&Holder>) -> String {
+    let that = match holder {
+        Some(Holder { pid, binary: Some(binary) }) => format!("That copy is {binary} (process {pid}). "),
+        Some(Holder { pid, binary: None }) => format!("That copy is process {pid}. "),
+        None => String::new(),
+    };
+    format!("{that}Only one copy of Teams runs at a time, so this one didn't start, and nothing was changed. Switch to that copy's window, or quit it and start Teams again.")
+}
+
+/// A copy that isn't starting says why in its log and, when another copy
+/// holds the live lock, through `notify` (a summary and a body) on the
+/// desktop: started from a launcher, nothing else shows. Returns why, for
+/// the exit.
+fn refuse(e: &store::LiveLockError, notify: impl FnOnce(&str, &str) -> Result<()>) -> String {
+    let refusal = refusal_text(e);
+    log::error!("{refusal}");
+    if let store::LiveLockError::Held { holder, .. } = e {
+        let holder = holder.map(Holder::of);
+        if let Err(err) = notify(ALREADY_OPEN, &already_open_body(holder.as_ref())) {
+            log::warn!("the desktop notification saying another copy is open wasn't shown: {err:#}. This copy exits all the same, having changed nothing; the line above says why");
+        }
+    }
+    refusal
 }
 
 /// What the live copy logs once it has the live lock: where the lock is
@@ -67,9 +130,14 @@ fn main() -> Result<()> {
     // The live lock is held until the process ends.
     let instance = match this_instance() {
         Ok(instance) => instance,
-        Err(refusal) => {
+        Err(e) => {
             crate::logging::init_appending();
-            log::error!("{refusal}");
+            // Started from a launcher, the log is out of sight, so on Linux
+            // the desktop says why too. Elsewhere the log is all.
+            #[cfg(target_os = "linux")]
+            let refusal = refuse(&e, |summary, body| crate::notify::post_without_window(summary, body, NOTICE_WAIT));
+            #[cfg(not(target_os = "linux"))]
+            let refusal = refuse(&e, |_, _| Ok(()));
             anyhow::bail!(refusal)
         }
     };
@@ -287,5 +355,75 @@ mod tests {
         assert!(line.contains(&root.join("cache/live.lock").display().to_string()), "{line}");
         drop(lock);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_notice_names_the_copy_holding_the_lock_and_what_to_do() {
+        assert_eq!(ALREADY_OPEN, "Teams is already open in another copy");
+        let rune = Holder { pid: 4242, binary: Some("teams-rune".into()) };
+        assert_eq!(
+            already_open_body(Some(&rune)),
+            "That copy is teams-rune (process 4242). Only one copy of Teams runs at a time, so this one didn't start, and nothing was changed. Switch to that copy's window, or quit it and start Teams again."
+        );
+        let unnamed = Holder { pid: 4242, binary: None };
+        assert_eq!(
+            already_open_body(Some(&unnamed)),
+            "That copy is process 4242. Only one copy of Teams runs at a time, so this one didn't start, and nothing was changed. Switch to that copy's window, or quit it and start Teams again."
+        );
+        assert_eq!(
+            already_open_body(None),
+            "Only one copy of Teams runs at a time, so this one didn't start, and nothing was changed. Switch to that copy's window, or quit it and start Teams again."
+        );
+    }
+
+    #[test]
+    fn the_holder_is_named_by_its_binary_even_when_rebuilt_under_it() {
+        let name = |exe: &str| binary_name(std::path::Path::new(exe));
+        assert_eq!(name("/home/u/work/teams-rune/target/release/teams-rune").as_deref(), Some("teams-rune"));
+        assert_eq!(name("/home/u/work/teams/target/release/teams-client (deleted)").as_deref(), Some("teams-client"));
+        assert_eq!(name("/"), None);
+    }
+
+    #[test]
+    fn a_copy_refused_the_lock_says_why_on_the_desktop_and_in_its_log() {
+        let pid = std::process::id();
+        let held = store::LiveLockError::Held { path: "/tmp/teams-invented/cache/live.lock".into(), waited: std::time::Duration::from_secs(10), holder: Some(pid) };
+        let mut posted = Vec::new();
+        let refusal = refuse(&held, |summary, body| {
+            posted.push((summary.to_string(), body.to_string()));
+            Ok(())
+        });
+
+        // The log line is the one it always was.
+        assert_eq!(refusal, refusal_text(&held));
+        assert!(refusal.starts_with(&format!("not starting: another live Teams instance (process {pid}) holds /tmp/teams-invented/cache/live.lock")), "{refusal}");
+        // The holder here is this test binary, named as /proc names it
+        // (with no /proc, by its pid alone).
+        let this_binary = std::env::current_exe().ok().and_then(|exe| exe.file_name().and_then(|n| n.to_str()).map(str::to_string)).filter(|_| cfg!(target_os = "linux"));
+        assert_eq!(this_binary.is_some(), cfg!(target_os = "linux"));
+        let holder = Holder { pid, binary: this_binary };
+        assert_eq!(posted, vec![(ALREADY_OPEN.to_string(), already_open_body(Some(&holder)))]);
+        assert_eq!(Holder::of(pid), holder);
+    }
+
+    #[test]
+    fn a_failed_notification_still_refuses_and_an_unlockable_cache_posts_nothing() {
+        let held = store::LiveLockError::Held { path: "/tmp/teams-invented/cache/live.lock".into(), waited: std::time::Duration::from_secs(10), holder: None };
+        let mut asked = 0;
+        let refusal = refuse(&held, |_, _| {
+            asked += 1;
+            anyhow::bail!("no notification service on this bus")
+        });
+        assert_eq!(asked, 1);
+        assert_eq!(refusal, refusal_text(&held));
+
+        let io = store::LiveLockError::Io { path: "/tmp/teams-invented/cache/live.lock".into(), source: std::io::Error::from(std::io::ErrorKind::PermissionDenied) };
+        let mut asked = 0;
+        let refusal = refuse(&io, |_, _| {
+            asked += 1;
+            Ok(())
+        });
+        assert_eq!(asked, 0, "only another copy holding the lock is posted");
+        assert!(refusal.starts_with("not starting: couldn't lock /tmp/teams-invented/cache/live.lock"), "{refusal}");
     }
 }
