@@ -1665,6 +1665,9 @@ impl AppRoot {
                 .h(px(24.0 * HOUR_H))
                 .border_r_1()
                 .border_color(t.border)
+                // Today's column faintly tinted the whole way down, so it can
+                // be found below its header.
+                .when(is_today, |d| d.bg(t.accent.opacity(0.04)))
                 // A press on empty time begins blocking out a window.
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -2091,6 +2094,17 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
+    // How you answered, at the card's trailing edge on every card that
+    // has a line for it: a check once accepted, a hollow ring while an
+    // answer is owed (nothing on your own meetings, which ask none).
+    let answer_mark = || -> Option<AnyElement> {
+        match e.response.as_deref() {
+            _ if e.cancelled => None,
+            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
+            Some("Organizer") => None,
+            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
+        }
+    };
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2105,7 +2119,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        );
+        )
+        .when(one_row && !cramped, |d| d.children(answer_mark()));
     let detail = |text: String| div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
@@ -2121,7 +2136,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // How you've answered, on the card at any size: accepted (or yours)
         // a raised card; tentative or not yet answered, unfilled inside a
         // hairline, its bar faint.
-        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(t.border_strong))
+        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(t.border))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))
@@ -2159,23 +2174,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
-            // How you answered, compactly after the time: a check once
-            // accepted, a hollow ring while an answer is owed (nothing on
-            // your own meetings, which ask none).
-            let mark = match e.response.as_deref() {
-                _ if e.cancelled => None,
-                Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
-                Some("Organizer") => None,
-                _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
-            };
             d.child(
                 h_flex()
                     .w_full()
                     .gap(px(4.))
                     .items_center()
                     .child(detail(range))
-                    .children(mark)
                     .child(div().flex_1())
+                    .children(answer_mark())
                     .children(avatar),
             )
         })

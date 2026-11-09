@@ -144,7 +144,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 /// A section's title over its card: 16 px semibold, in line with the
 /// rows' text (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(18.)).mb(px(8.)).px(px(16.)).text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(12.)).mb(px(6.)).px(px(16.)).text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
@@ -427,8 +427,8 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(28.))
-            .bottom(px(28.))
+            .top(px(20.))
+            .bottom(px(20.))
             .left(px(32.))
             .right(px(32.))
             .flex()
