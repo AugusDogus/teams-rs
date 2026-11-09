@@ -862,7 +862,7 @@ impl AppRoot {
                 .gap(px(10.))
                 .pt(px(14.))
                 .child(div().flex_1().h(px(1.)).bg(color))
-                .child(div().text_size(px(11.)).text_color(color).child(label))
+                .child(div().text_size(px(12.)).text_color(color).child(label))
                 .child(div().flex_1().h(px(1.)).bg(color))
         };
         v_flex()
@@ -1759,7 +1759,7 @@ impl AppRoot {
                                 .child(self.header_stand_in(
                                     msg,
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(px(12.))
                                         .text_color(t.text_tertiary)
                                         .child(msg.time.clone())
                                         .into_any_element(),
@@ -1854,7 +1854,7 @@ impl AppRoot {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(px(12.))
                                         .text_color(t.text_tertiary)
                                         .child(msg.time.clone()),
                                 )
@@ -1864,7 +1864,7 @@ impl AppRoot {
                     // The run is one day's, so the time alone.
                     .when(run == Run::ContinuesLater, |col| {
                         let time = chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string()).unwrap_or_else(|_| msg.time.clone());
-                        col.child(div().text_size(px(11.)).text_color(t.text_tertiary).child(time))
+                        col.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(time))
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))

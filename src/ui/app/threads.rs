@@ -102,21 +102,31 @@ impl AppRoot {
         let open = chat!(self).open_thread.as_deref() == Some(root);
         let id = msg.id.clone();
         let hover_bg = t.overlay;
+        // A footer under the post rather than an outlined button: the way
+        // into its discussion, the count first, when it was last answered
+        // after it.
         let pill = h_flex()
             .id(SharedString::from(format!("th-{}", msg.id)))
             .gap(px(6.))
             .mt(px(4.))
-            .px(px(10.))
-            .py(px(3.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(if open { t.accent } else { t.border })
+            .px(px(8.))
+            .h(px(28.))
+            .items_center()
+            .rounded(px(7.))
+            .when(open, |d| d.bg(t.accent.opacity(0.12)))
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
             .active(|d| d.opacity(0.65))
-            .child(icon("reply", 13., t.accent))
-            .child(div().text_size(px(12.5)).text_color(t.accent).child(label))
-            .children(last_time.map(|time| div().text_size(px(11.)).text_color(t.text_tertiary).child(time)))
+            .child(icon("reply", 14., t.link()))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.link()).child(label))
+            .children(last_time.map(|time| {
+                h_flex()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(t.text_tertiary)
+                    .child("·")
+                    .child(format!("Last reply {time}"))
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_open_thread(Some(id.clone()), cx);
                 this.mark_thread_read_if_followed(&id, cx);

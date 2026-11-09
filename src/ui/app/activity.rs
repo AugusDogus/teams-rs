@@ -755,10 +755,10 @@ impl AppRoot {
                                     .gap(px(6.))
                                     .text_size(px(12.))
                                     .when_some(place, |d, place| {
-                                        d.child(div().flex_none().max_w(px(240.)).truncate().text_color(t.text_tertiary).child(place))
+                                        d.child(div().flex_none().max_w(px(240.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(place))
                                             .when(!a.preview.is_empty(), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("·")))
                                     })
-                                    .when(!a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_secondary).child(a.preview.clone()))),
+                                    .when(!a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(a.preview.clone()))),
                             )
                         }),
                 )

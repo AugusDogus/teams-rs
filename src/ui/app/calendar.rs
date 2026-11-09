@@ -2072,7 +2072,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
     let wrap_title = !one_row && height >= 48.0 && !streamer;
-    let shows_time = !one_row && (!wrap_title || height >= 56.0);
+    // The grid says when a short or squeezed event starts, so its card
+    // gives the room to the title; a taller one has a line for its times.
+    let shows_time = !one_row && !cramped && (!wrap_title || height >= 56.0);
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
@@ -2098,10 +2100,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        )
-        .when(one_row && room == Room::Wide, |d| {
-            d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
-        });
+        );
     let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
