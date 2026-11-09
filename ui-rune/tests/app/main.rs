@@ -61,6 +61,7 @@ mod p2_keep;
 mod p2_transcript;
 mod p3_calendar;
 mod p3_calls;
+mod p3_emoji_rune_gaps;
 mod p3_hover_press;
 mod p3_inline_emoji;
 mod p3_matting;
