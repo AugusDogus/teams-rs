@@ -144,7 +144,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 /// A section's title over its card: 16 px semibold, in line with the
 /// rows' text (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(22.)).mb(px(8.)).px(px(16.)).text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(22.)).mb(px(8.)).px(px(16.)).text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.

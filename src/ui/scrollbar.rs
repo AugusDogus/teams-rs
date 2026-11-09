@@ -49,11 +49,19 @@ pub struct ScrollbarState {
     last_offset: Cell<Option<(Pixels, Pixels)>>,
     /// A hold-expiry wake is in flight; see `arm_fade_wake`.
     fade_wake_armed: Cell<bool>,
+    /// The thumb stays faintly in view while there is more to scroll to,
+    /// for a page whose length isn't otherwise apparent (settings).
+    always_shown: bool,
 }
 
 impl ScrollbarState {
     pub fn new() -> Rc<Self> {
         Rc::new(Self::default())
+    }
+
+    /// One whose thumb never fades out entirely: see `always_shown`.
+    pub fn always_shown() -> Rc<Self> {
+        Rc::new(Self { always_shown: true, ..Self::default() })
     }
 
     /// Note the current scroll offset and range, starting the reveal timer
@@ -198,7 +206,7 @@ pub fn vertical(handle: &ScrollTarget, state: &Rc<ScrollbarState>) -> impl IntoE
             };
 
             let since_scroll = state.last_scroll.get().map(|last| now.saturating_duration_since(last));
-            let opacity = opacity(since_scroll, hovered, grabbed);
+            let opacity = opacity(since_scroll, hovered, grabbed).max(if state.always_shown { 0.6 } else { 0.0 });
             log::trace!(
                 target: "teams_client::ui::scrollbar",
                 "paint: track={:?} offset={:?} max={:?} viewport={:?} opacity={opacity:.2} thumb={:?}",

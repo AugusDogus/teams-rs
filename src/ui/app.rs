@@ -2052,7 +2052,7 @@ impl AppRoot {
             sidebar_reveal_pending: None,
             sidebar_part: Default::default(),
             cal_scroll: ScrollHandle::new(),
-            settings_bar: ScrollbarState::new(),
+            settings_bar: ScrollbarState::always_shown(),
             sidebar_smooth: SmoothScroll::default(),
             cal_smooth: SmoothScroll::default(),
             settings_smooth: SmoothScroll::default(),
