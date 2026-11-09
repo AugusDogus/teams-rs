@@ -899,7 +899,7 @@ impl Theme {
 
             text: rgb(0xE2E2E2).into(),
             text_secondary: rgb(0xA3A3A3).into(),
-            text_tertiary: rgb(0x8C8C8C).into(),
+            text_tertiary: rgb(0x999999).into(),
             text_ghost: rgb(0x6B6B6B).into(),
 
             accent: rgb(0x7F85F5).into(),
@@ -991,7 +991,7 @@ impl Theme {
         let destructive = color("destructive", base.danger);
         // Metadata (times, previews, counts) one step under the text, and
         // the faintest tone still legible (T3 Code's contrast tokens).
-        let text_tertiary = mix(background, foreground, 0.62);
+        let text_tertiary = mix(background, foreground, 0.68);
         let wash = |alpha: f32| Hsla { a: alpha, ..foreground };
         Self {
             is_dark: dark,

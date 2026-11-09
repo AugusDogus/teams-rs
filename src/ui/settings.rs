@@ -82,7 +82,8 @@ fn toggle_switch<E: 'static>(
 ) -> Stateful<gpui::Div> {
     const TRAVEL: f32 = 16.;
     let rest = if on { TRAVEL } else { 0. };
-    let knob = div().size(px(14.)).rounded_full().bg(if on { theme.on_inverse } else { theme.text_tertiary });
+    // On, the accent every other selected control uses, its knob white.
+    let knob = div().size(px(14.)).rounded_full().bg(if on { gpui::white() } else { theme.text_tertiary });
     let knob: AnyElement = if just_flipped {
         super::motion::knob_slide(SharedString::from(format!("{id}-knob-{on}")), knob, TRAVEL - rest, rest)
     } else {
@@ -96,9 +97,9 @@ fn toggle_switch<E: 'static>(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { theme.inverse } else { theme.inset })
+        .bg(if on { theme.accent } else { theme.inset })
         .border_1()
-        .border_color(if on { theme.inverse } else { theme.border_strong })
+        .border_color(if on { theme.accent } else { theme.border_strong })
         .flex()
         .items_center()
         .active(|e| e.opacity(0.8))

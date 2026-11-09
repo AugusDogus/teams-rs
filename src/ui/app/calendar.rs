@@ -2025,11 +2025,12 @@ enum Room {
 /// The mark before an event's title: a filled tick once it is settled
 /// (ours, or accepted), a hollow one while tentative, a ring while it
 /// waits on our answer.
-fn rsvp_mark(e: &EventVm, hue: Hsla, t: &Theme) -> AnyElement {
-    let ring = div().flex_none().size(px(13.)).rounded_full().flex().items_center().justify_center();
+fn rsvp_mark(e: &EventVm, hue: Hsla, t: &Theme, size: f32) -> AnyElement {
+    let ring = div().flex_none().size(px(size)).rounded_full().flex().items_center().justify_center();
+    let glyph = (size * 0.7).round();
     match e.response.as_deref() {
-        Some("Accepted") | Some("Organizer") => ring.bg(hue).child(icon("check", 9., t.canvas)).into_any_element(),
-        Some("TentativelyAccepted") => ring.border_1().border_color(hue).child(icon("check", 9., hue)).into_any_element(),
+        Some("Accepted") | Some("Organizer") => ring.bg(hue).child(icon("check", glyph, t.canvas)).into_any_element(),
+        Some("TentativelyAccepted") => ring.border_1().border_color(hue).child(icon("check", glyph, hue)).into_any_element(),
         _ => ring.border_1().border_color(hue.opacity(0.8)).into_any_element(),
     }
 }
@@ -2072,9 +2073,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
     let wrap_title = !one_row && height >= 48.0 && !streamer;
-    // The grid says when a short or squeezed event starts, so its card
-    // gives the room to the title; a taller one has a line for its times.
-    let shows_time = !one_row && !cramped && (!wrap_title || height >= 56.0);
+    // A line for its time wherever the card has the height (side by side,
+    // the start alone).
+    let shows_time = !one_row && (!wrap_title || height >= 56.0);
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
@@ -2089,7 +2090,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        .when(!cramped && !one_row, |d| d.child(rsvp_mark(e, hue, t)))
+        // The reply mark, smaller where room is short; side by side it
+        // leads the time line instead, the title keeping the lane's width.
+        .when(!cramped, |d| d.child(rsvp_mark(e, hue, t, if one_row { 10. } else { 13. })))
         .child(
             div()
                 .flex_1()
@@ -2100,7 +2103,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        );
+        )
+        // A one-line card keeps its start beside the title where it fits.
+        .when(one_row && room == Room::Wide, |d| {
+            d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
+        });
     let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
@@ -2146,7 +2153,17 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The calendar's colour down the card's leading edge.
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
-        .when(shows_time, |d| d.child(h_flex().w_full().gap(px(4.)).child(detail(range).flex_1()).children(avatar)))
+        .when(shows_time, |d| {
+            d.child(
+                h_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .items_center()
+                    .when(cramped, |r| r.child(rsvp_mark(e, hue, t, 10.)))
+                    .child(detail(range).flex_1())
+                    .children(avatar),
+            )
+        })
         .when(shows_place, |d| d.child(detail(place)))
         .when_some(ours, |d, col| {
             // Grips along the top and bottom edges: a press on one starts
