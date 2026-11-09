@@ -671,13 +671,47 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// What a row is, at a glance: a small badge on the avatar's corner
+    /// (a mention's @, a reply's arrow, the reaction itself, an app's
+    /// calendar), so the kinds read apart before their sentences do.
+    fn activity_badge(&self, a: &ActivityVm, t: &Theme) -> Option<AnyElement> {
+        let glyph: AnyElement = match &a.kind {
+            ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 10., gpui::white()).into_any_element(),
+            ActivityKind::Reply => crate::ui::icons::icon("reply", 10., gpui::white()).into_any_element(),
+            ActivityKind::Reaction { key } => self.reaction_face(&reaction_key(key), 12.),
+            ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 10., gpui::white()).into_any_element(),
+            ActivityKind::Other(_) => return None,
+        };
+        let fill = match &a.kind {
+            ActivityKind::Reaction { .. } => t.raised,
+            ActivityKind::App { .. } => t.success,
+            _ => t.accent,
+        };
+        Some(
+            div()
+                .absolute()
+                .right(px(-3.))
+                .bottom(px(-3.))
+                .size(px(18.))
+                .rounded_full()
+                .bg(fill)
+                .border_2()
+                .border_color(t.canvas)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph)
+                .into_any_element(),
+        )
+    }
+
     /// One feed row, a fixed 56 px tall.
     fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
-        let (verb, reaction) = self.activity_verb(a);
-        let face = reaction.map(|key| self.reaction_face(&reaction_key(&key), 16.));
+        // A reaction's face is on the avatar's badge.
+        let (verb, _) = self.activity_verb(a);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         div().h(px(ACTIVITY_ROW_H)).px(px(8.)).py(px(2.)).child(
@@ -694,8 +728,16 @@ impl AppRoot {
                 .on_click(move |_, _, cx| {
                     app.update(cx, |this, cx| this.open_activity(ix, cx)).ok();
                 })
+                // Unread rows sit on a faint wash of the accent beside the dot.
+                .when(unread, |d| d.bg(t.accent.opacity(0.07)))
                 .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
-                .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.))
+                        .children(self.activity_badge(a, t)),
+                )
                 .child(
                     v_flex()
                         .flex_1()
@@ -707,8 +749,7 @@ impl AppRoot {
                                 .items_center()
                                 .min_w_0()
                                 .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
-                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb))
-                                .children(face),
+                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb)),
                         )
                         .when(!a.preview.is_empty(), |d| {
                             d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
