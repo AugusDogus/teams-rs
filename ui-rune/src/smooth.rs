@@ -463,6 +463,14 @@ impl Smooth {
     }
 }
 
+/// When an event arrived on the app's clock: `now` (the clock as its
+/// handler runs, in the frame that took it) less how long it waited for
+/// that frame (`Tx::input_time`), as the GPUI app stamps each wheel event
+/// as it is dispatched. Headless input has no wait.
+fn arrived(now: f64, waited: Option<Duration>) -> f64 {
+    now - waited.map_or(0.0, |w| w.as_secs_f64())
+}
+
 impl Teams {
     /// A wheel event over `surface`'s viewport: a vertical one glides, or
     /// moves with the fingers and coasts after them; a sideways one is left
@@ -472,7 +480,9 @@ impl Teams {
         if surface == Surface::SheetViewer && self.sheet_wheel(e) {
             return true;
         }
-        let now = self.ui.clock.now();
+        // When it arrived: two finger frames rune hands over in one frame
+        // keep their own times for the fling's speed.
+        let now = arrived(self.ui.clock.now(), tx.input_time().map(|at| at.elapsed()));
         let Some((view, smooth)) = self.ui.scrollbars.smooth(surface) else { return false };
         let wheel = smooth.on_wheel(e, view, now, window_h);
         let running = smooth.running();
@@ -606,6 +616,38 @@ mod tests {
         assert_eq!(s.on_wheel(&finger, View { offset: 120.0, max: 1000.0 }, 0.3, 760.0), Wheel::Jump(127.0));
         // Sideways is rune's.
         assert_eq!(s.on_wheel(&WheelEvent::new(-30.0, 4.0), view, 0.4, 760.0), Wheel::Pass);
+    }
+
+    #[test]
+    fn finger_frames_handed_over_two_a_frame_fling_at_their_own_speed() {
+        if cfg!(target_os = "macos") {
+            // macOS sends its own momentum: no fling here.
+            return;
+        }
+        // A touchpad reporting 10 points every 8.3 ms (1200 points a
+        // second), its frames handed over two to a 60 Hz frame: frame k at
+        // k/60 s takes the ones that came since, each having waited
+        // (2k - i)/120 s. Stamped when they arrived, the fling leaves at the
+        // fingers' speed; stamped with the frame's clock, at 900.
+        let fling_speed = |stamp: &dyn Fn(f64, f64) -> f64| {
+            let mut s = Smooth::default();
+            let mut view = View { offset: 0.0, max: 10_000.0 };
+            for i in 0..6u32 {
+                let (sent, frame) = (f64::from(i) / 120.0, f64::from(i.div_ceil(2)) / 60.0);
+                let e = WheelEvent::new(0.0, -10.0).precise(true);
+                if let Wheel::Jump(to) = s.on_wheel(&e, view, stamp(frame, frame - sent), 760.0) {
+                    view.offset = to;
+                }
+            }
+            let lift = WheelEvent::new(0.0, 0.0).precise(true).phase(GesturePhase::Ended);
+            s.on_wheel(&lift, view, stamp(3.0 / 60.0, 0.0), 760.0);
+            s.fling.as_ref().map_or(0.0, |f| f.velocity().abs())
+        };
+        let arrival = fling_speed(&|frame, waited| arrived(frame, Some(Duration::from_secs_f64(waited))));
+        assert!((arrival - 1200.0).abs() < 1.0, "the fingers' own speed: {arrival}");
+        let framed = fling_speed(&|frame, _| frame);
+        assert!((framed - 900.0).abs() < 1.0, "the frames' clock skews it: {framed}");
+        assert_eq!(arrived(0.5, None), 0.5, "headless: the clock as it is");
     }
 
     #[test]
