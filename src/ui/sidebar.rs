@@ -1107,12 +1107,14 @@ impl Render for SidebarView {
                     ),
             )
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
-            // Virtualized chat / teams list.
+            // Virtualized chat / teams list, under a hairline once it scrolls
+            // so a row cut by the places above it ends at an edge.
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .when(self.scroll.base_handle().offset().y < px(-1.), |d| d.border_t_1().border_color(t.sidebar_border))
                     .child(
                         // The scrollbar overlays the list's viewport, so the
                         // list must span the full sidebar width for the thumb
