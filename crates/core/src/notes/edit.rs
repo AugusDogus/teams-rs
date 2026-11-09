@@ -174,18 +174,21 @@ pub struct Change {
 
 /// The edit taking `shown` to `new`, as near their ends as the texts
 /// allow; `caret` (characters into `new`), when known, ends what was put
-/// in, and so places an edit the texts alone can't: a line break typed at
-/// a line's end reads the same as one typed at the next line's start, but
-/// splits the paragraph before it (keeping its list) rather than the one
-/// after.
+/// in, and so places an insertion the texts alone can't: a line break
+/// typed at a line's end reads the same as one typed at the next line's
+/// start, but splits the paragraph before it (keeping its list) rather
+/// than the one after. A deletion stays where the texts put it, as the
+/// GPUI app places it: the empty line after a bullet taken out by
+/// Backspace at its start is that line's marker, not the bullet's.
 pub fn change(shown: &str, new: &str, caret: Option<usize>) -> Change {
     let (o, n): (Vec<char>, Vec<char>) = (shown.chars().collect(), new.chars().collect());
     let prefix = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
     let max_suffix = o.len().min(n.len()) - prefix;
     let suffix = o.iter().rev().zip(n.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
     // Moved back to end at the caret, where what follows it still reads
-    // the same.
-    let shift = caret.map_or(0, |c| (n.len() - suffix).saturating_sub(c).min(prefix));
+    // the same; only when something was put in.
+    let inserts = n.len() > prefix + suffix;
+    let shift = caret.filter(|_| inserts).map_or(0, |c| (n.len() - suffix).saturating_sub(c).min(prefix));
     let (prefix, suffix) = match suffix + shift {
         s if shift > 0 && s <= o.len() && s <= n.len() && o[o.len() - s..] == n[n.len() - s..] => (prefix - shift, s),
         _ => (prefix, suffix),
@@ -429,6 +432,82 @@ mod display_tests {
         assert!(shown.contains("• APEX\n• \n"), "{shown}");
         // A caret that can't end the change leaves it as the texts say.
         assert_eq!(change("abc", "abXc", Some(0)), Change { prefix: 2, removed: 0, inserted: 1 });
+    }
+
+    /// The paragraphs as (text, list level, style).
+    fn shape(d: &Doc) -> Vec<(String, Option<u32>, Style)> {
+        d.paragraphs().into_iter().map(|p| (p.text, p.list_level, p.style)).collect()
+    }
+
+    /// `shown` with the character before char index `at` taken out (a
+    /// Backspace there), the caret left at `at - 1`.
+    fn backspace(shown: &str, at: usize) -> (String, usize) {
+        let mut chars: Vec<char> = shown.chars().collect();
+        chars.remove(at - 1);
+        (chars.into_iter().collect(), at - 1)
+    }
+
+    #[test]
+    fn backspace_at_an_empty_lines_start_after_a_bullet_or_heading_keeps_it() {
+        // A bullet, then an empty plain line, then a plain one.
+        let mut d = Doc::from_chunk(&json!({"segmentTexts": [
+            "A",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph", "list!reference": "0;list!a;0"}},
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}},
+            "B",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}}
+        ]}))
+        .unwrap();
+        let (shown, _) = display(&d);
+        assert_eq!(shown, "• A\n\nB\n");
+        // Backspace at the empty line's start, the caret then at the
+        // bullet's end: the empty line goes, the bullet stays one.
+        let (new, caret) = backspace(&shown, 4);
+        assert_eq!(change(&shown, &new, Some(caret)), change(&shown, &new, None), "placed as the texts place it");
+        display_edit_at(&mut d, &shown, &new, Some(caret), &who()).unwrap();
+        assert_eq!(shape(&d), vec![("A".into(), Some(0), Style::Body), ("B".into(), None, Style::Body)]);
+        assert_eq!(display(&d).0, "• A\nB\n");
+
+        // The same after a heading.
+        let mut d = Doc::from_chunk(&json!({"segmentTexts": [
+            "Agenda",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph", "style!reference": "Heading 1"}},
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}},
+            "Next",
+            {"marker": {"refType": 1}, "props": {"nodeType": "Paragraph"}}
+        ]}))
+        .unwrap();
+        let (shown, _) = display(&d);
+        assert_eq!(shown, "# Agenda\n\nNext\n");
+        let (new, caret) = backspace(&shown, "# Agenda\n".chars().count());
+        display_edit_at(&mut d, &shown, &new, Some(caret), &who()).unwrap();
+        assert_eq!(shape(&d), vec![("Agenda".into(), None, Style::Heading(1)), ("Next".into(), None, Style::Body)]);
+    }
+
+    #[test]
+    fn return_at_a_bullets_end_then_backspace_twice_leaves_the_bullet_a_bullet() {
+        let mut d = doc();
+        let (shown, _) = display(&d);
+        let end = shown.find("• APEX").map(|i| shown[..i].chars().count() + "• APEX".chars().count()).unwrap_or_default();
+        // Return at the bullet's end: a new bullet after it, the caret past
+        // its lead.
+        let new = shown.replacen("• APEX\n", "• APEX\n\n", 1);
+        display_edit_at(&mut d, &shown, &new, Some(end + 1), &who()).unwrap();
+        let (shown, _) = display(&d);
+        assert!(shown.contains("• APEX\n• \n"), "{shown}");
+        // Backspace: the new line's lead goes (its list with it).
+        let (new, caret) = backspace(&shown, end + 3);
+        display_edit_at(&mut d, &shown, &new, Some(caret), &who()).unwrap();
+        let (shown, _) = display(&d);
+        assert!(shown.contains("• APEX\n\n"), "{shown}");
+        // Backspace again, at the empty line's start: it goes, and APEX
+        // is still a bullet.
+        let (new, caret) = backspace(&shown, end + 1);
+        display_edit_at(&mut d, &shown, &new, Some(caret), &who()).unwrap();
+        let (shown, _) = display(&d);
+        assert!(shown.contains("# Agenda\n• APEX\n  • Deep\n"), "{shown}");
+        assert_eq!(d.paragraphs()[1].text, "APEX");
+        assert_eq!(d.paragraphs()[1].list_level, Some(0), "still a bullet");
     }
 
     #[test]
