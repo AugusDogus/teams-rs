@@ -28,13 +28,20 @@ mod linux {
         props.insert("count-visible", Value::Bool(count > 0));
         bus.emit_signal(
             None::<zbus::names::BusName<'_>>,
-            super::signal_path(entry).as_str(),
+            signal_path(entry).as_str(),
             "com.canonical.Unity.LauncherEntry",
             "Update",
             &(format!("application://{entry}.desktop"), props),
         )
         .await
         .context("emitting the launcher badge signal")
+    }
+
+    /// The object path the signal goes out on, named for the entry (a
+    /// D-Bus path element takes letters, digits and underscores only).
+    pub(super) fn signal_path(entry: &str) -> String {
+        let element: String = entry.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        format!("/com/canonical/unity/launcherentry/{element}")
     }
 }
 
@@ -65,18 +72,11 @@ mod macos {
 #[cfg(target_os = "macos")]
 pub use macos::set_dock_count;
 
-/// The object path the signal goes out on, named for the entry (a D-Bus
-/// path element takes letters, digits and underscores only).
-fn signal_path(entry: &str) -> String {
-    let element: String = entry.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    format!("/com/canonical/unity/launcherentry/{element}")
-}
-
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     #[test]
     fn the_signal_goes_out_on_a_path_named_for_the_entry() {
-        assert_eq!(super::signal_path("teams-client"), "/com/canonical/unity/launcherentry/teams_client");
-        assert_eq!(super::signal_path("teams-rune"), "/com/canonical/unity/launcherentry/teams_rune");
+        assert_eq!(super::linux::signal_path("teams-client"), "/com/canonical/unity/launcherentry/teams_client");
+        assert_eq!(super::linux::signal_path("teams-rune"), "/com/canonical/unity/launcherentry/teams_rune");
     }
 }
