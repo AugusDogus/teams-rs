@@ -46,16 +46,18 @@ pub enum Escape {
 impl Teams {
     /// What Escape would close now, in the GPUI app's order.
     pub fn escape_target(&self) -> Option<Escape> {
-        // The pane the keyboard is in: the thread's while its box has it,
-        // else the main one. The Files tab and the thread are the main
-        // pane's; the thread closes from either (in the GPUI app, from the
-        // main pane only, the thread's own keyboard closing nothing).
-        // The meeting window has only the call's chat, and what is open
-        // over it.
+        // The pane the keyboard is in: the thread's while its box has it
+        // and is drawn, else the main one. The Files tab and the thread
+        // are the main pane's, so they close from it alone: the GPUI app
+        // walks the current pane's own chat (`chat!`), whose Files tab
+        // and open thread a thread's or a call's chat hasn't, so with
+        // their keyboard Escape closes nothing past their box's edit,
+        // reply or attachments. The meeting window has only the call's
+        // chat, and what is open over it.
         let meeting = self.m.win() != crate::host::Win::Main;
         let pane = if meeting {
             Pane::Meeting
-        } else if self.composer(Pane::Thread).edit.focused && self.thread_open() {
+        } else if self.composer(Pane::Thread).edit.focused && self.transcript_drawn(Pane::Thread) {
             Pane::Thread
         } else if self.composer(Pane::Meeting).edit.focused && self.call_chat_shown() {
             // A call's chat beside its stage: its own edit, reply or
@@ -68,7 +70,7 @@ impl Teams {
             Some(Escape::Layer(layer))
         } else if self.search_open() {
             Some(Escape::Search)
-        } else if !meeting && self.channel_files_open(Pane::Main) {
+        } else if pane == Pane::Main && self.channel_files_open(Pane::Main) {
             Some(Escape::ChannelFiles(Pane::Main))
         } else if self.ui.layers.video_player.as_ref().is_some_and(|v| matches!(v.source, crate::video::Source::Share { .. })) {
             // Over the window it was a layer; this is the inline one (a
@@ -76,7 +78,7 @@ impl Teams {
             Some(Escape::InlineVideo)
         } else if self.in_compose_context(pane) {
             Some(Escape::ComposeContext(pane))
-        } else if !meeting && self.thread_open() {
+        } else if pane == Pane::Main && self.thread_open() {
             Some(Escape::OpenThread(Pane::Main))
         } else {
             None

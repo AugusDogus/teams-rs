@@ -286,6 +286,17 @@ fn escape_lets_the_threads_reply_go_then_closes_the_thread_after_the_files_tab()
     assert_eq!(rt.state.escape_target(), Some(Escape::ComposeContext(Pane::Thread)), "the thread's box has the keyboard");
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.composer(Pane::Thread).context, Context::New);
+    // With the thread's box still typing, Escape has nothing more to
+    // close: the GPUI app walks the thread pane's own chat, which opens no
+    // thread, so only the main pane's keyboard closes it.
+    assert_eq!(rt.state.escape_target(), None, "nothing past the thread box's reply");
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.thread_open() && rt.state.composer(Pane::Thread).edit.focused, "the thread stays, its box typing");
+    rt.update(|s, _| {
+        s.composer_mut(Pane::Thread).edit.focused = false;
+        s.focus_composer(Pane::Main);
+    });
+    settle(&mut rt);
     assert_eq!(rt.state.escape_target(), Some(Escape::OpenThread(Pane::Main)));
     press(&mut rt, Key::Escape);
     assert!(rt.state.thread_root().is_none() && rt.find("thread-header").is_none());

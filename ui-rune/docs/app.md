@@ -65,7 +65,7 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Ctrl+K, Ctrl+N | search palette; new chat | |
 | Ctrl+1, Ctrl+2, Ctrl+4, Ctrl+, | Activity, chat, calendar, Settings | |
 | Ctrl+Shift+B | fold or unfold the sidebar (`is_sidebar_toggle`, from the composer too) | yes |
-| Escape | one thing closes, in `escape.rs`'s order | |
+| Escape | one thing closes, in `escape.rs`'s order; with a thread's or a call's chat box typing, only that box's edit, reply or attachments (the GPUI app walks that pane's own chat, which opens no Files tab or thread) | |
 | Space (no field focused) | play or pause the last video; never a call-bar or player button pressed by the pointer (`keeps_focus`, `labels_call`, `m14_video`); over the window, the video's dialog takes Space itself, its Close having the keyboard as it opens | guarded |
 | Space (a settings switch or kit button focused) | flips or presses it | yes |
 | Tab, Shift+Tab | walk the kit controls (the sidebar's toggle, filter, bell, New chat and Settings, the top bar's buttons, dialog fields and buttons, settings switches); the chat and nav rows, the composer's tools, the call bar and the agent approval card's buttons stay out of it | yes |
