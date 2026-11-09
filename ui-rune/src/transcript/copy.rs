@@ -149,8 +149,11 @@ impl Run<'_> {
 }
 
 /// The clipboard's text for `sel`, or `None` to copy it as drawn (a
-/// selection that reaches no message).
-pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
+/// selection that reaches no message). The stand-ins in `lit` copy as
+/// reached whole though none of their text is selected (the selection's
+/// end inside a picture, `stand_in`), as the GPUI app's `CopyStandIn`
+/// gives its placeholder to a selection that reaches it.
+pub fn copy(book: &CopyBook, lit: &super::stand_in::Lit, sel: &TextSelection) -> Option<String> {
     let mut runs: Vec<Run> = Vec::new();
     for t in sel.texts() {
         let (key, word) = t.key().map(crate::streamer::unworded).map_or((None, false), |(k, w)| (Some(k), w));
@@ -160,8 +163,9 @@ pub fn copy(book: &CopyBook, sel: &TextSelection) -> Option<String> {
             runs.push(Run { at, selected: Vec::new(), whole: true });
         }
         let Some(run) = runs.last_mut() else { continue };
-        run.whole &= t.is_whole();
-        if t.is_selected() {
+        let reached = !t.is_selected() && super::stand_in::reached_by(lit, t);
+        run.whole &= t.is_whole() || reached;
+        if t.is_selected() || reached {
             let word_of = key.filter(|_| word).map(|k| (parent_of(t.path()), k));
             run.selected.push(Selected { text: t.text(), row: table_row_of(t.path()), word_of });
         }

@@ -273,7 +273,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> E
     let slot = match (media.animation(&pic), media.picture(&pic)) {
         (Some(frames), _) => slot.key("emoji-art").role("image").pixels(&frames).child(glyph),
         (None, Some(art)) => slot.key("emoji-art").role("image").pixels(art.pixels()).child(glyph),
-        (None, None) => slot.child(glyph),
+        (None, None) => slot.key("emoji-slot").child(glyph),
     };
     super::stand_in::lit(slot, lit, t)
 }

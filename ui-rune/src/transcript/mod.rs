@@ -66,8 +66,9 @@ pub struct TranscriptUi {
     /// `file_drop`), while it is over it.
     pub drag: Option<crate::file_drop::FileDrag>,
     /// By [`Pane`]: the pictures, lone emoji and recording cards its
-    /// selection reaches (`stand_in`).
+    /// selection reaches (`stand_in`), and how.
     pub stand_ins: [stand_in::Lit; Pane::COUNT],
+    pub reach: [stand_in::Reach; Pane::COUNT],
 }
 
 /// What a copy book was made from.
@@ -85,7 +86,7 @@ impl Teams {
     /// What copying `sel` in `pane`'s transcript would put on the
     /// clipboard: the transcript's copy of it, or its text as drawn.
     pub(crate) fn selection_text(&self, pane: Pane, sel: &rune::TextSelection) -> String {
-        copy::copy(&self.copy_book(pane), sel).unwrap_or_else(|| sel.text().to_owned())
+        copy::copy(&self.copy_book(pane), &self.ui.transcript.stand_ins[pane.ix()], sel).unwrap_or_else(|| sel.text().to_owned())
     }
 
     /// The copy book of `pane`'s conversation, made again when its
@@ -160,6 +161,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
             let rows = crate::autoscroll::text_column(rows);
             let book = s.copy_book(pane);
+            let lit = s.ui.transcript.stand_ins[pane.ix()].clone();
             let list = col()
                 .key("transcript")
                 .w_full()
@@ -168,13 +170,11 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .scroll(ScrollSpec { stick_bottom: true })
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .selection_group(true)
-                .selection_copy(move |sel| copy::copy(&book, sel))
-                // The stand-ins it reaches, lit whole as the GPUI app's.
-                .on_selection_change(move |s: &mut Teams, change, tx| {
-                    if !s.light_stand_ins(pane, change.selection().map(stand_in::reached).unwrap_or_default()) {
-                        tx.live_only();
-                    }
-                })
+                .selection_copy(move |sel| copy::copy(&book, &lit, sel))
+                // The stand-ins it reaches, lit whole as the GPUI app's:
+                // those it selects some of, and the one a drag's end is in.
+                .on_selection_change(move |s: &mut Teams, change, tx| s.transcript_selection_changed(pane, change, tx))
+                .on_pointer_move_local(move |s: &mut Teams, p, tx| s.transcript_pointer_moved(pane, (p.window_x, p.window_y), tx))
                 .child(rows);
             // Its scrollbar over its right edge, and middle-click autoscroll
             // (its rows a `text_column`, so dragging still selects).
