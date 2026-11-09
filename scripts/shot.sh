@@ -8,6 +8,9 @@
 #
 # Usage:
 #   scripts/shot.sh [output.png] [wait_secs]
+# Env (optional): TEAMS_SHOT_DISPLAY (default :99), TEAMS_SHOT_DRAW_MOUSE=0
+# to leave the pointer out of the picture, TEAMS_SHOT_POINTER=<x>,<y> to put
+# it somewhere first.
 # Env passthrough (optional):
 #   TEAMS_OPEN=<conversationId>   open a conversation on launch
 #   TEAMS_VIEW=chat|calendar      initial view
@@ -15,7 +18,7 @@
 # Requires: Xvfb, ffmpeg. Builds are expected to exist (target/debug/teams-client).
 set -uo pipefail
 
-DISPLAY_NUM=":99"
+DISPLAY_NUM="${TEAMS_SHOT_DISPLAY:-:99}"
 GEOM="1280x820"
 OUT="${1:-/tmp/teams_shot.png}"
 WAIT="${2:-13}"
@@ -25,11 +28,11 @@ BIN="$ROOT/target/debug/teams-client"
 [ -x "$BIN" ] || { echo "missing $BIN — run: cargo build" >&2; exit 1; }
 
 # 1. Ensure a headless X server is up on :99.
-if ! DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1; then
-  rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null
+if ! DISPLAY="$DISPLAY_NUM" xdotool getdisplaygeometry >/dev/null 2>&1; then
+  N="${DISPLAY_NUM#:}"; rm -f "/tmp/.X$N-lock" "/tmp/.X11-unix/X$N" 2>/dev/null
   Xvfb "$DISPLAY_NUM" -screen 0 "${GEOM}x24" -nolisten tcp >/dev/null 2>&1 &
   for _ in $(seq 1 20); do
-    DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break
+    DISPLAY="$DISPLAY_NUM" xdotool getdisplaygeometry >/dev/null 2>&1 && break
     sleep 0.2
   done
 fi
@@ -42,6 +45,14 @@ env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY_NUM" \
     "$BIN" >/tmp/teams_shot_app.log 2>&1 &
 APP=$!
 
+# The pointer where TEAMS_SHOT_POINTER=<x>,<y> says (off the window: no
+# hover state in the picture), once the app is connected: Xvfb resets, the
+# pointer back in the middle, when its last client goes.
+if [ -n "${TEAMS_SHOT_POINTER:-}" ]; then
+  sleep 2
+  python3 -I "$ROOT/scripts/xwarp.py" "$DISPLAY_NUM" "${TEAMS_SHOT_POINTER%,*}" "${TEAMS_SHOT_POINTER#*,}"
+fi
+
 # 3. Give it time to authenticate, load, and render.
 sleep "$WAIT"
 
@@ -53,7 +64,7 @@ fi
 
 # 4. Grab one frame of the framebuffer.
 DISPLAY="$DISPLAY_NUM" ffmpeg -loglevel error -f x11grab -video_size "$GEOM" \
-    -i "$DISPLAY_NUM" -frames:v 1 -y "$OUT" </dev/null
+    -draw_mouse "${TEAMS_SHOT_DRAW_MOUSE:-1}" -i "$DISPLAY_NUM" -frames:v 1 -y "$OUT" </dev/null
 
 kill "$APP" 2>/dev/null
 wait "$APP" 2>/dev/null

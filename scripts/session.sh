@@ -10,10 +10,10 @@ DPY=":99"
 GEOM="1280x820"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-if ! DISPLAY="$DPY" xdpyinfo >/dev/null 2>&1; then
+if ! DISPLAY="$DPY" xdotool getdisplaygeometry >/dev/null 2>&1; then
   rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null
   Xvfb "$DPY" -screen 0 "${GEOM}x24" -nolisten tcp >/tmp/xvfb.log 2>&1 &
-  for _ in $(seq 1 40); do DISPLAY="$DPY" xdpyinfo >/dev/null 2>&1 && break; sleep 0.2; done
+  for _ in $(seq 1 40); do DISPLAY="$DPY" xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.2; done
 fi
 
 pkill -9 -f "target/debug/teams-client" 2>/dev/null || true
