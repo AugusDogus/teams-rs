@@ -679,7 +679,9 @@ impl SidebarView {
             return None;
         }
         let pill = |id: &'static str, label: &'static str, part: SidebarPart, cx: &mut Context<Self>| {
-            let lit = self.data.agenda.is_none() && self.data.part == part;
+            // The list shown lit, as the calendar's view switch lights its
+            // view; in the calendar, the list it goes back to.
+            let lit = self.data.part == part;
             div()
                 .id(id)
                 .flex_1()
@@ -691,7 +693,7 @@ impl SidebarView {
                 .text_size(px(12.5))
                 .cursor_pointer()
                 .text_color(if lit { t.text } else { t.text_secondary })
-                .when(lit, |d| d.bg(t.sidebar_item_background).font_weight(FontWeight::MEDIUM))
+                .when(lit, |d| d.bg(t.sidebar_item_background).font_weight(FontWeight::MEDIUM).shadow_sm())
                 .hover(|d| d.text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -708,8 +710,7 @@ impl SidebarView {
                         .p(px(2.))
                         .gap(px(2.))
                         .rounded(px(8.))
-                        .border_1()
-                        .border_color(t.border)
+                        .bg(t.overlay)
                         .child(pill("section-chats", "Chats", SidebarPart::Chats, cx))
                         .child(pill("section-teams", "Teams", SidebarPart::Teams, cx)),
                 )

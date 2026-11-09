@@ -256,7 +256,7 @@ impl AppRoot {
                 .py(px(1.))
                 .rounded(px(10.))
                 .cursor_pointer()
-                .bg(t.sidebar_item_background)
+                .bg(t.raised)
                 .border_1()
                 .border_color(if *mine { t.accent } else { t.border })
                 .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 15.))

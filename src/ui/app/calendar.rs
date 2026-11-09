@@ -2109,10 +2109,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .bg(fill)
         .hover(|d| d.bg(crate::theme::mix(t.canvas, hue, if e.cancelled { 0.08 } else { 0.26 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
-        // How you've answered, on the card at any size: accepted (or yours)
-        // solid; tentative or not yet answered, a dashed outline over a
-        // fainter fill.
-        .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, hue, 0.08)).border_1().border_dashed().border_color(hue.opacity(0.7)))
+        // How you've answered, on the card at any size, as Outlook and
+        // Google draw it: accepted (or yours) filled; tentative or not yet
+        // answered, the card unfilled inside its calendar's outline.
+        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(hue.opacity(0.75)))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))
@@ -2149,7 +2149,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 })))
         .child(title_row)
         .when(shows_time, |d| {
-            // An answer still owed shows in the dashed outline alone: a
+            // An answer still owed shows in the card's outline alone: a
             // word for it doesn't fit beside the time in a week's column.
             d.child(
                 h_flex()

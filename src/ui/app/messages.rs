@@ -1716,6 +1716,11 @@ impl AppRoot {
         let mut file_cards = self.render_file_cards(msg, &t, cx);
         file_cards.extend(self.render_link_cards(msg, &t, cx));
         if msg.from_me {
+            // Our messages sent within minutes of each other are one run:
+            // close together, timed once under the last.
+            let messages = &chat!(self).messages;
+            let follows = ix.checked_sub(1).and_then(|p| messages.get(p)).is_some_and(|prev| own_run_continues(&RunPoint::of(prev), &RunPoint::of(msg)));
+            let followed = messages.get(ix + 1).is_some_and(|next| own_run_continues(&RunPoint::of(msg), &RunPoint::of(next)));
             // Own messages: right-aligned rounded bubble.
             return h_flex()
                 .w_full()
@@ -1723,7 +1728,7 @@ impl AppRoot {
                 .child(
                     v_flex()
                         .relative()
-                        .pt(px(12.))
+                        .pt(px(if follows { 3. } else { 12. }))
                         .max_w(px(560.))
                         // Narrow transcripts (thread panel open): shrink and
                         // wrap rather than overflow off the left edge.
@@ -1794,19 +1799,9 @@ impl AppRoot {
                                 // no part in the layout).
                                 .children(toolbar),
                         )
-                        .when(!msg.reactions.is_empty(), |d| {
-                            // Just under the bubble, the same for ours and
-                            // others': overlapping its edge, they had read as
-                            // part of one bubble and apart from another.
-                            d.child(
-                                div()
-                                    .mt(px(3.))
-                                    .pr(px(4.))
-                                    .child(self.render_reactions(msg, t, cx)),
-                            )
-                        })
+                        .when(!msg.reactions.is_empty(), |d| d.child(reactions_on_edge(self.render_reactions(msg, t, cx), &t, true)))
                         .children(self.render_thread_pill(msg, &t, cx))
-                        .child(
+                        .when(!followed || receipt.is_some(), |d| d.child(
                             h_flex()
                                 .gap(px(6.))
                                 .items_center()
@@ -1815,7 +1810,7 @@ impl AppRoot {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(t.text_tertiary)
-                                        .child(msg.time.clone())
+                                        .child(clock_time(msg))
                                         .into_any_element(),
                                 ))
                                 .when_some(receipt, |d, receipt| {
@@ -1852,7 +1847,7 @@ impl AppRoot {
                                             }),
                                     )
                                 }),
-                        ),
+                        )),
                 )
                 .into_any_element();
         }
@@ -1912,15 +1907,14 @@ impl AppRoot {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(t.text_tertiary)
-                                        .child(msg.time.clone()),
+                                        .child(clock_time(msg)),
                                 )
                                 .into_any_element(),
                         ))
                     })
                     // The run is one day's, so the time alone.
                     .when(run == Run::ContinuesLater, |col| {
-                        let time = chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string()).unwrap_or_else(|_| msg.time.clone());
-                        col.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(time))
+                        col.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
@@ -1986,14 +1980,7 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    .when(!msg.reactions.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .mt(px(3.))
-                                .ml(px(4.))
-                                .child(self.render_reactions(msg, t, cx)),
-                        )
-                    }),
+                    .when(!msg.reactions.is_empty(), |d| d.child(reactions_on_edge(self.render_reactions(msg, t, cx), &t, false))),
             )
             .into_any_element()
     }
@@ -2034,6 +2021,38 @@ impl AppRoot {
             })
             .child(label)
             .into_any_element()
+    }
+}
+
+/// A message's reactions over its bubble's bottom edge, inset from its
+/// corner (the right one for ours), cut out of the bubble by a ring of the
+/// transcript's colour so they read as the bubble's and no other's.
+fn reactions_on_edge(reactions: impl IntoElement, t: &Theme, ours: bool) -> gpui::Div {
+    div()
+        .mt(px(-8.))
+        .map(|d| if ours { d.mr(px(10.)) } else { d.ml(px(10.)) })
+        .p(px(2.))
+        .rounded(px(12.))
+        .bg(t.canvas)
+        .child(reactions)
+}
+
+/// A message's time of day: under the day's divider, the date would say
+/// again what the divider says.
+fn clock_time(msg: &MessageVm) -> String {
+    chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string()).unwrap_or_else(|_| msg.time.clone())
+}
+
+/// Whether `next` is ours and follows our `prev` within five minutes the
+/// same day: the two are one run, timed once, under its last message.
+fn own_run_continues(prev: &RunPoint, next: &RunPoint) -> bool {
+    if !(prev.from_me && next.from_me) || prev.event || next.event {
+        return false;
+    }
+    let at = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+    match (at(prev.iso), at(next.iso)) {
+        (Some(a), Some(b)) => a.date_naive() == b.date_naive() && b >= a && b - a <= chrono::Duration::minutes(5),
+        _ => false,
     }
 }
 
@@ -2113,5 +2132,23 @@ mod run_tests {
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), Run::Starts, "the new-messages line starts a new run");
         let mine = RunPoint { from_me: true, ..point("julian", "2026-11-06T17:19:00-06:00", 2) };
         assert_eq!(run_of(&first, &mine, None), Run::Starts, "our own messages keep their own layout");
+    }
+
+    #[test]
+    fn our_messages_within_five_minutes_the_same_day_are_one_run() {
+        fn ours(iso: &str) -> RunPoint<'_> {
+            RunPoint { from_me: true, ..point("me", iso, 1) }
+        }
+        let first = ours("2026-11-06T17:18:00-06:00");
+        assert!(own_run_continues(&first, &ours("2026-11-06T17:22:00-06:00")));
+        assert!(!own_run_continues(&first, &ours("2026-11-06T17:25:00-06:00")), "seven minutes on is timed again");
+        assert!(!own_run_continues(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2)), "a reply ends our run");
+        // Either side of local midnight, wherever the test runs.
+        let midnight = chrono::NaiveDate::from_ymd_opt(2026, 11, 7)
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .and_then(|n| n.and_local_timezone(chrono::Local).single())
+            .expect("local midnight on 2026-11-07");
+        let (before, after) = ((midnight - chrono::Duration::minutes(2)).to_rfc3339(), (midnight + chrono::Duration::minutes(1)).to_rfc3339());
+        assert!(!own_run_continues(&ours(&before), &ours(&after)), "a new day ends it");
     }
 }
