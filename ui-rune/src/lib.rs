@@ -72,6 +72,7 @@ mod smooth;
 mod state;
 mod status;
 pub mod streamer;
+mod suggestions;
 mod sync;
 pub mod testing;
 pub mod threads;

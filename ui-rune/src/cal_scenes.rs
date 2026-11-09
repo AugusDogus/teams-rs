@@ -304,7 +304,10 @@ pub fn new_event_showas(s: &mut Teams) {
 pub fn new_event_suggest(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.open_new_event();
+    // Typed into the attendee field, which has the keyboard.
+    s.ui.new_event.title.focused = false;
     s.ui.new_event.attendee = rune::TextEdit::new("le");
+    s.ui.new_event.attendee.focused = true;
     let seq = s.ui.new_event.attendee_seq;
     s.on_attendee_results(seq, false, Ok(people()));
 }

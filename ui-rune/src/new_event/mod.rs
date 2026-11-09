@@ -179,6 +179,24 @@ impl Teams {
         true
     }
 
+    /// Whether the attendee field the suggestions are for (the optional
+    /// attendees' when `optional`) has the keyboard.
+    pub fn suggestions_field_focused(&self, optional: bool) -> bool {
+        let f = &self.ui.new_event;
+        if optional { f.optional.focused } else { f.attendee.focused }
+    }
+
+    /// The suggestions go once their field has let the keyboard go (a
+    /// press elsewhere in the form took it, as a press anywhere else in
+    /// the GPUI app's form puts them away): whether they went.
+    pub fn suggestions_poll(&mut self) -> bool {
+        let gone = self.ui.layers.event_picker.as_ref().is_some_and(|sug| !self.suggestions_field_focused(sug.optional));
+        if gone {
+            self.ui.layers.event_picker = None;
+        }
+        gone
+    }
+
     /// Enter in an attendee field takes the first suggestion.
     pub fn pick_first_attendee(&mut self) {
         let Some(Suggestions { optional, people, .. }) = self.ui.layers.event_picker.clone() else { return };

@@ -1,7 +1,8 @@
 //! The conversation's overlays that aren't layers close by their own close
 //! (kit-plan critique 2), each clearing only its own state: the mention
-//! list (rune-kit's PopupList) on Escape and on a press off it, the box
-//! keeping the keyboard; the New custom emoji dialog on Escape, its Close
+//! list on Escape, the box keeping the keyboard, while a press off it goes
+//! where it lands (it has no backdrop, as the GPUI app's); the New custom
+//! emoji dialog on Escape, its Close
 //! and a press off it, but not while its emoji is on its way, and never
 //! the layer under it; a text field's menu on Escape and on a press off
 //! it. All offline; no custom emoji goes anywhere.
@@ -61,7 +62,7 @@ fn press_off(rt: &mut Runtime<Teams>) {
 }
 
 #[test]
-fn the_mention_list_closes_on_escape_and_a_press_off_it_the_box_typing_on() {
+fn the_mention_list_closes_on_escape_the_box_typing_on_and_a_press_off_it_lands() {
     let mut rt = review();
     typed(&mut rt, "@sa");
     assert!(rt.state.composer(Pane::Main).picker.is_some() && list_shown(&rt), "the list is up");
@@ -76,13 +77,19 @@ fn the_mention_list_closes_on_escape_and_a_press_off_it_the_box_typing_on() {
 
     typed(&mut rt, "m");
     assert!(list_shown(&rt), "up again for @sam");
-    let view = rt.state.ui.shell.view;
-    press_off(&mut rt);
-    assert!(rt.state.composer(Pane::Main).picker.is_none() && !list_shown(&rt), "a press off it closes it");
-    assert!(rt.state.ui.shell.view == view, "the press went to closing it alone");
-    assert!(box_has_keyboard(&rt), "the box keeps the keyboard");
-    typed(&mut rt, " ");
-    assert_eq!(text(&rt), "@sam ", "typing goes on in it");
+    // A press off it is the window's (no backdrop, as the GPUI app's
+    // list): another chat's row opens that chat at once, the list going
+    // with the chat it was for.
+    let other = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("c-") && *k != format!("c-{DESIGN_REVIEW}")).unwrap_or_else(|| panic!("no other chat's row"));
+    tap(&mut rt, &other);
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).map(|id| format!("c-{id}")), Some(other), "the press opened the row's chat");
+    assert!(rt.state.composer(Pane::Main).picker.is_none() && !list_shown(&rt), "the list went with its chat");
+    rt.update(|s, _| {
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.focus_composer(Pane::Main);
+    });
+    settle(&mut rt);
 
     // A press on a row puts the person in.
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text(""));
@@ -93,7 +100,8 @@ fn the_mention_list_closes_on_escape_and_a_press_off_it_the_box_typing_on() {
     assert!(box_has_keyboard(&rt));
 }
 
-/// The scrim the open mention list closes on a press off it.
+/// A scrim under the mention list: never, as the GPUI app's list has no
+/// backdrop (rune-kit's PopupList would mount one with its close).
 fn scrim_shown(rt: &Runtime<Teams>) -> bool {
     rt.find(&format!("{}-scrim", mentions_key(Pane::Main))).is_some()
 }
@@ -104,7 +112,7 @@ fn the_mention_list_goes_with_the_chat_and_never_takes_a_press_meant_for_a_ringi
     // Another view over the chat: the list and its scrim go with it.
     let mut rt = review();
     typed(&mut rt, "@sa");
-    assert!(list_shown(&rt) && scrim_shown(&rt), "the list is up");
+    assert!(list_shown(&rt) && !scrim_shown(&rt), "the list is up, with nothing under it");
     press(&mut rt, Key::Command('4'), CTRL);
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == teams_model::AppView::Calendar);
@@ -127,7 +135,7 @@ fn the_mention_list_goes_with_the_chat_and_never_takes_a_press_meant_for_a_ringi
     s.focus_composer(Pane::Main);
     let mut rt = shown(s);
     typed(&mut rt, "@sa");
-    assert!(list_shown(&rt) && scrim_shown(&rt), "the list is up");
+    assert!(list_shown(&rt) && !scrim_shown(&rt), "the list is up, with nothing under it");
     let ring = teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None);
     let link: std::sync::Arc<dyn teams_rune::call::link::CallLink> = ring.clone();
     rt.update(move |s, _| s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Mira Okafor".to_owned(), link.clone()));

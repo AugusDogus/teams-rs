@@ -237,6 +237,7 @@ impl Teams {
             tx.scroll_to_instant(crate::new_event::PREVIEW, 0.0, y);
             changed = true;
         }
+        changed |= self.suggestions_poll();
         changed
     }
 

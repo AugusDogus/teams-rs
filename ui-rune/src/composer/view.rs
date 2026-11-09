@@ -6,12 +6,12 @@
 //! kit's buttons (GIF, emoji, attach, the hint, and Send, dimmed with
 //! nothing to send), none of which takes the box's keyboard; over it the
 //! typing line, the staged pictures and files, and the reply or edit bar;
-//! the mention list (a kit PopupList) over the box's left edge. The box
+//! the mention list (`suggestions::list`) over the box's left edge. The box
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
 use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, PopupItem, PopupList};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
 use teams_core::util::{MarkupStyle, markup_spans};
 
 use super::{Composer, Context, Note, PickerItem};
@@ -21,6 +21,7 @@ use crate::layers::PickerFor;
 use crate::look::{self, Look, color};
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
+use crate::suggestions::{Hang, Suggestion};
 use crate::transcript::TypingLine;
 
 /// The transcript column's cap, which the box keeps to.
@@ -408,34 +409,36 @@ pub fn mentions_key(pane: Pane) -> String {
     format!("{}-mentions", pane.key())
 }
 
-/// The mention list over the box's left edge (rune-kit's PopupList, into
-/// `floating`): the people matching what is typed, the chosen one lit,
-/// faces before names. It takes no keyboard (the box keeps Up, Down,
-/// Enter, Tab and Escape, `keys.rs`); a press on a row puts it in; the
-/// pointer over one chooses it; a press off it closes it and leaves the
-/// box typing, the press going nowhere else.
+/// The mention list over the box's left edge, into `floating`
+/// (`suggestions::list`, rune-kit's PopupList as drawn, with no backdrop):
+/// the people matching what is typed, the chosen one lit, faces before
+/// names, the names blurred in streamer mode. It takes no keyboard (the
+/// box keeps Up, Down, Enter, Tab and Escape, `keys.rs`); a press on a row
+/// puts it in; the pointer over one chooses it. As the GPUI app's, a press
+/// off it does what it does where it lands, and the list closes as the
+/// `@query` it is for does: Escape, a pick, the text no longer ending one
+/// at the caret, or the caret leaving it (not drawn once the caret has
+/// moved, and closed at the next key, `Teams::picker_current`).
 fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El>) {
-    let Some(picker) = c.picker.as_ref() else { return };
+    let Some(picker) = c.picker.as_ref().filter(|p| p.caret == c.edit.focus) else { return };
     let media = &s.m.read().media;
-    let items = picker.items.iter().map(|item| match item {
-        PickerItem::Person { id, name } => {
-            let picture = media.picture(&Pic::Avatar(id.clone()));
-            PopupItem::new(id.clone(), t.shown(name)).leading(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-        }
-    });
-    PopupList::new(mentions_key(pane), frame_key(pane))
-        .anchored(frame_key(pane), Side::Top, Align::Start, 2.0)
-        .width(280.0)
-        .label("People to mention")
-        .items(items)
-        .active(Some(picker.selected))
-        .on_active(move |s: &mut Teams, ix| s.choose_mention(pane, ix))
-        .on_choose(move |s: &mut Teams, id: &str, tx: &mut Tx| {
-            tx.instant();
-            s.pick_mention(pane, id);
+    let items = picker
+        .items
+        .iter()
+        .map(|item| match item {
+            PickerItem::Person { id, name } => {
+                let picture = media.picture(&Pic::Avatar(id.clone()));
+                Suggestion::person(id.clone(), name, crate::avatar::person(name, id, picture.as_ref(), 18.0), None, t)
+            }
         })
-        .on_close(move |s: &mut Teams| s.close_mentions(pane))
-        .build(&t.kit, floating);
+        .collect();
+    let frame = frame_key(pane);
+    let hang = Hang { anchor: &frame, side: Side::Top, align: Align::Start, gap: 2.0, width: 280.0 };
+    let choose = move |s: &mut Teams, id: &str, tx: &mut Tx| {
+        tx.instant();
+        s.pick_mention(pane, id);
+    };
+    floating.push(crate::suggestions::list(&mentions_key(pane), hang, "People to mention", items, Some(picker.selected), move |s: &mut Teams, ix| s.choose_mention(pane, ix), choose, t));
 }
 
 /// `pane`'s drop zone while files are dragged over it (the GPUI app's

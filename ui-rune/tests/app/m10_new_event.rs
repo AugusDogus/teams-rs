@@ -116,7 +116,10 @@ fn the_pickers_move_the_time_keeping_its_length() {
 fn people_are_looked_up_once_typing_pauses_and_enter_invites_the_first() {
     let mut rt = opened();
     rt.update(|s, _| {
+        // Typed into the field, which has the keyboard.
+        s.ui.new_event.title.focused = false;
         s.ui.new_event.attendee = TextEdit::new("le");
+        s.ui.new_event.attendee.focused = true;
         s.attendee_query_changed(false);
     });
     let seq = rt.state.ui.new_event.attendee_seq;

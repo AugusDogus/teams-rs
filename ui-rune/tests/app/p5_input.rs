@@ -1,13 +1,14 @@
 //! Input as the GPUI app takes it, offline on the synthetic fixtures: a
 //! text field's Paste dimmed while the clipboard holds nothing; the
 //! Calendars menu and New event's pickers opening as the press goes
-//! down, at the press.
+//! down, at the press; New event's attendee suggestions put away as their
+//! field lets the keyboard go, the press landing where it does.
 
 use rune::{ClipboardContent, Key, Mods, Runtime};
 use teams_model::calendar::CalView;
 use teams_model::new_event::EventPicker;
 use teams_rune::cal_scenes as fx;
-use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, settle};
+use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, settle, tap};
 use teams_rune::{Pane, Teams};
 
 fn shown(state: Teams) -> Runtime<Teams> {
@@ -110,4 +111,19 @@ fn the_calendars_menu_and_new_events_pickers_open_as_the_press_goes_down_at_the_
     let [bx, by, _, bh] = element(&rt, "ev-showas").rect;
     let [mx, my, ..] = element(&rt, "event-picker-menu").rect;
     assert!((mx - bx).abs() < 1.0 && (my - (by + bh + 4.0)).abs() < 1.0, "under the button: {mx},{my} and {bx},{by}+{bh}");
+}
+
+#[test]
+fn the_attendee_suggestions_go_as_their_field_lets_the_keyboard_go_the_press_landing() {
+    let mut s = fx::shown(CalView::WorkWeek);
+    fx::new_event_suggest(&mut s);
+    let mut rt = shown(s);
+    assert!(rt.find("ev-sug-option-fx-lena").is_some(), "suggested under the field");
+    assert!(rt.find("ev-sug-scrim").is_none(), "nothing under the list");
+    // A press on the title: it takes the keyboard, and the list goes, as a
+    // press anywhere else in the GPUI app's form puts it away.
+    tap(&mut rt, "ev-title");
+    settle(&mut rt);
+    assert!(rt.state.ui.new_event.title.focused, "the press reached the title");
+    assert!(rt.state.ui.layers.event_picker.is_none() && rt.find("ev-sug-option-fx-lena").is_none(), "the suggestions went");
 }

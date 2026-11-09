@@ -8,7 +8,7 @@
 
 use chrono::Datelike;
 use rune::{Align, Color, El, ScrollSpec, Side, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuEntry, MenuItem, PopupItem, PopupList};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuEntry, MenuItem};
 use teams_model::calendar::{self as cal, WEEKDAY_LETTERS};
 use teams_model::new_event::{self as ne, EventPicker, NewEventDraft, Repeat, ShowAs};
 
@@ -20,6 +20,7 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::menus::Place;
 use crate::state::Teams;
+use crate::suggestions::{Hang, Suggestion};
 
 /// A choice of one of the kit pickers: a kit `MenuItem` labelled `label`,
 /// checked when it is the one in force (the menu opening on it from the
@@ -222,25 +223,23 @@ fn dates(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, t: &Look)
         .child(grid)
 }
 
-/// The people matching what is typed, under the attendee field in use: a
-/// kit popup list, which takes no keyboard, so the field keeps the keys
-/// (Enter takes the first); each a face, a name and an address, scrambled
-/// in streamer mode (the kit's labels are text, G16).
+/// The people matching what is typed, under the attendee field in use
+/// (`suggestions::list`, rune-kit's PopupList as drawn): it takes no
+/// keyboard, so the field keeps the keys (Enter takes the first); each a
+/// face, a name and an address, blurred in streamer mode as the GPUI app
+/// draws a name. Shown while that field has the keyboard: as a press
+/// elsewhere in the GPUI app's form puts the list away and still reaches
+/// what it lands on, a press that takes the keyboard from the field puts
+/// it away here (`Teams::suggestions_poll` lets it go).
 pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
     let t = Look::current();
     let optional = sug.optional;
     let people = sug.people.clone();
-    let items: Vec<PopupItem> = sug
-        .people
-        .iter()
-        .map(|p| {
-            let mut item = PopupItem::new(p.object_id.clone(), t.shown(&p.display_name).into_owned()).leading(face(s, &p.display_name, &p.object_id, 20.0));
-            if let Some(email) = &p.email {
-                item = item.description(t.shown(email).into_owned());
-            }
-            item
-        })
-        .collect();
+    let layer = el().key("ev-suggestions-list").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    if !s.suggestions_field_focused(optional) {
+        return layer;
+    }
+    let items = sug.people.iter().map(|p| Suggestion::person(p.object_id.clone(), &p.display_name, face(s, &p.display_name, &p.object_id, 20.0), p.email.as_deref(), &t)).collect();
     // Under whichever of the form's fields for it is drawn.
     let anchor = match (optional, s.new_event_draft().map(|d| d.view)) {
         (false, Some(ne::EventView::Scheduler)) => "ev-s-add-req-field",
@@ -248,24 +247,17 @@ pub fn suggestions_view(s: &Teams, sug: &Suggestions) -> El {
         (false, _) => "ev-att-field",
         (true, _) => "ev-opt-field",
     };
-    let mut layer = Vec::new();
-    PopupList::new("ev-sug", anchor)
-        .anchored(anchor, Side::Bottom, Align::Start, 4.0)
-        .width(360.0)
-        .label("Suggested people")
-        .items(items)
-        .active(sug.active)
-        .on_active(|s: &mut Teams, i: usize| {
-            if let Some(sug) = s.ui.layers.event_picker.as_mut() {
-                sug.active = Some(i);
-            }
-        })
-        .on_choose(move |s: &mut Teams, id: &str, _: &mut Tx| {
-            if let Some(p) = people.iter().find(|p| p.object_id == id) {
-                s.add_event_attendee(p.clone(), optional);
-            }
-        })
-        .build(&t.kit, &mut layer);
+    let hang = Hang { anchor, side: Side::Bottom, align: Align::Start, gap: 4.0, width: 360.0 };
+    let active = |s: &mut Teams, i: usize| {
+        if let Some(sug) = s.ui.layers.event_picker.as_mut() {
+            sug.active = Some(i);
+        }
+    };
+    let choose = move |s: &mut Teams, id: &str, _: &mut Tx| {
+        if let Some(p) = people.iter().find(|p| p.object_id == id) {
+            s.add_event_attendee(p.clone(), optional);
+        }
+    };
     // No backdrop: the form under it takes presses as ever.
-    el().key("ev-suggestions-list").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).children(layer)
+    layer.child(crate::suggestions::list("ev-sug", hang, "Suggested people", items, sug.active, active, choose, &t))
 }

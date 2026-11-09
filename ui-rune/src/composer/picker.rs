@@ -2,7 +2,8 @@
 //! GPUI app's): the people who match (the chat's members, a channel's
 //! roster asked for once, everyone known in a chat whose members aren't
 //! listed). Up and Down move the choice, Enter or Tab or a click put it
-//! in, Escape or a press off it closes it. Emoji are the composer's emoji button's (the
+//! in, Escape closes it; a press off it goes where it lands, the list
+//! staying for its `@query` as the GPUI app's does. Emoji are the composer's emoji button's (the
 //! emoji grid), as in the GPUI app, which has no `:` picker.
 
 use teams_core::util::Mention;
@@ -205,13 +206,6 @@ impl Teams {
         if let Some(ix) = ix {
             self.pick(pane, ix);
         }
-    }
-
-    /// A press off the mention list: it closes, and the box keeps the
-    /// keyboard, the press having gone to closing it alone.
-    pub fn close_mentions(&mut self, pane: Pane) {
-        self.composer_mut(pane).picker = None;
-        self.focus_composer(pane);
     }
 
     /// Put the picker's `ix`th row in over its query: a person as `@Name `
