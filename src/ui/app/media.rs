@@ -1328,6 +1328,9 @@ impl AppRoot {
                                 gpui::img(gpui::SharedUri::from(url.clone()))
                                     .id(SharedString::from(format!("remote-{}", im.id)))
                                     .size_full()
+                                    // Its own corners rounded: the box's clip is
+                                    // square, so a GIF filling it showed sharp ones.
+                                    .rounded(px(8.))
                                     .object_fit(gpui::ObjectFit::Contain)
                                     .with_fallback(move || {
                                         div()
