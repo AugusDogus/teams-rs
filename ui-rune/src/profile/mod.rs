@@ -228,7 +228,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
     // it doesn't wrap: gap G6), arriving as the kit's overlays do.
     let k = &t.kit;
     let card = col().w(340.0).pb(12.0);
-    let card = if t.glass { chrome::floating(&t, card.radius(k.radius.xl)) } else { chrome::raised(k, card, k.radius.xl) };
+    let card = if t.glass { chrome::floating(&t, card.radius(k.radius.xl)) } else { rune_kit::popover::raised(k, card, k.radius.xl) };
     let card = card
         .key("profile-card")
         .child(header)

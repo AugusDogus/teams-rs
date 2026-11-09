@@ -17,10 +17,10 @@ use crate::state::Teams;
 
 /// `e`, `radius` round, on what a picker or a hover list floats on: the
 /// glass while glass is on (`chrome::floating`), else the kit's raised
-/// popover surface (`chrome::raised`: its raised fill, a half-strength
-/// edge and the medium shadow).
+/// popover surface (`rune_kit::popover::raised`: its raised fill, a
+/// half-strength edge and the medium shadow).
 pub fn surface(t: &Look, e: El, radius: f32) -> El {
-    if t.glass { chrome::floating(t, e.radius(radius)) } else { chrome::raised(&t.kit, e, radius) }
+    if t.glass { chrome::floating(t, e.radius(radius)) } else { rune_kit::popover::raised(&t.kit, e, radius) }
 }
 
 /// The kit's overlay entrance on a popup placed where it is drawn (not by
@@ -37,18 +37,7 @@ pub fn entrance(t: &Look, e: El, origin: Vec2, instant: bool) -> El {
 /// grid is as tall as the GPUI app's, and flips to the other side rather
 /// than being cut to the room on one (`El::anchored`, not `anchored_fit`).
 pub fn raised_at(t: &Look, content: El, anchor: &str, side: Side, align: Align, gap: f32) -> El {
-    let along = match align {
-        Align::Start => 0.0,
-        Align::Center => 0.5,
-        Align::End => 1.0,
-    };
-    let origin = match side {
-        Side::Top => Vec2::new(along, 1.0),
-        Side::Bottom => Vec2::new(along, 0.0),
-        Side::Left => Vec2::new(1.0, along),
-        Side::Right => Vec2::new(0.0, along),
-    };
-    content.anchored(anchor, side, align, gap).transition(Transition::scale_anchor(0.96, origin)).motion(t.kit.motion.overlay)
+    content.anchored(anchor, side, align, gap).transition(Transition::scale_anchor(0.96, chrome::anchor_origin(side, align))).token_motion(t.kit.motion.overlay)
 }
 
 /// A picker `panel` (anchored, with its entrance) over a transparent

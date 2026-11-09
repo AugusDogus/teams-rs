@@ -16,7 +16,8 @@ pub mod message;
 pub mod presence;
 pub mod sidebar;
 
-use rune::{Align, Drag, El, Phase, Side, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
+use rune::{Drag, El, Phase, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
+use rune_kit::Placement;
 
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
 pub use members::MembersMenu;
@@ -66,8 +67,9 @@ impl Default for MenusUi {
 pub enum Place {
     /// Its top-left corner at a window point (where a press landed).
     At(f32, f32),
-    /// Beside the element keyed `key` (drawn before it), `gap` points off.
-    By { key: String, side: Side, align: Align, gap: f32 },
+    /// Beside the element keyed `key` (drawn before it), `gap` points off,
+    /// where `placement` puts it.
+    By { key: String, placement: Placement, gap: f32 },
 }
 
 /// `f` on a press's way down (a drag's first phase: rune's `on_press`
@@ -78,17 +80,19 @@ pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
     }
 }
 
-/// A menu over the window, as rune_kit::Menu places one (a stand-in: the
-/// kit's rows take no app key and no custom content, its submenus open
-/// only from state and its scrim closes on a primary press only, gaps G1
-/// to G5): `panel` (keyed `key`) placed by `place`, `extra` (its open
+/// A menu over the window, placed as rune_kit::Menu places one
+/// (`rune_kit::popover::anchored`; the menu itself a stand-in: the kit's
+/// rows take no app key and no custom content, its submenus open only
+/// from state and its scrim closes on a primary press only, gaps G1 to
+/// G5): `panel` (keyed `key`) placed by `place`, `extra` (its open
 /// submenu, anchored to a row inside it) after it, over a transparent
 /// backdrop. Escape and a press of either button off them call `close`,
 /// which clears the menu's own state ([`Teams::dismiss_top_layer`] for a
 /// layer); the press closes it on its way down, as the GPUI app's backdrop
 /// does. Like the kit's, it is there on the next frame with no entrance
 /// and fades out over 0.25 s, after a row's choice too unless the row
-/// commits with `Tx::instant` (the sidebar's rows do).
+/// commits with `Tx::instant` (the sidebar's rows do); above or below its
+/// anchor it is at most as tall as the window leaves it.
 pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
     let mut backdrop = col()
         .key(format!("{key}-backdrop"))
@@ -104,26 +108,22 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
             }
         })
         .on_secondary_press(move |s: &mut Teams, _, _| close(s));
-    let (anchor, side, align, gap) = match place {
+    let (anchor, placement, gap) = match place {
         Place::At(x, y) => {
             let point = format!("{key}-point");
             backdrop = backdrop.child(el().key(point.clone()).absolute(x, y).size(0.0, 0.0));
-            (point, Side::Bottom, Align::Start, 0.0)
+            (point, Placement::BottomStart, 0.0)
         }
-        Place::By { key, side, align, gap } => (key, side, align, gap),
+        Place::By { key, placement, gap } => (key, placement, gap),
     };
-    // Above or below its anchor it is at most as tall as the window
-    // leaves it, as the kit's dropdowns are; beside it, it only flips. An
-    // anchored panel enters on its own, so the motion is its own.
-    let panel = panel.key(key).transition(menu_fade());
-    let panel = if matches!(side, Side::Top | Side::Bottom) { panel.anchored_fit(anchor, side, align, gap) } else { panel.anchored(anchor, side, align, gap) };
-    backdrop.child(panel).children(extra)
+    let k = &crate::look::Look::current().kit;
+    backdrop.child(rune_kit::popover::anchored(k, panel.key(key), &anchor, placement, gap)).children(extra)
 }
 
 /// A submenu `panel` (keyed `key`) out of the right edge of the row keyed
 /// `row`, its top on the row's, as the kit hangs one.
 pub fn submenu(key: &str, row: &str, panel: El) -> El {
-    panel.key(key).transition(menu_fade()).anchored(row, Side::Right, Align::Start, 0.0)
+    rune_kit::popover::anchored(&crate::look::Look::current().kit, panel.key(key), row, Placement::RightStart, 0.0)
 }
 
 /// The kit menu's motion: whole on its first frame, gone over 0.25 s.

@@ -180,7 +180,7 @@ fn the_hover_bar_hands_edit_to_the_composer_forward_to_the_palette_and_its_menu_
     tap(&mut rt, &more);
     settle(&mut rt);
     let menu = rt.state.ui.layers.msg_menu.clone().expect("the message's menu");
-    assert_eq!((menu.msg_id.as_str(), &menu.place), (PLAIN, &Place::By { key: more.clone(), side: rune::Side::Bottom, align: rune::Align::Start, gap: 4.0 }));
+    assert_eq!((menu.msg_id.as_str(), &menu.place), (PLAIN, &Place::By { key: more.clone(), placement: rune_kit::Placement::BottomStart, gap: 4.0 }));
     let panel = element(&rt, "msg-menu").rect;
     assert!(panel[1] >= button[1] + button[3], "under the bar, not over it: {panel:?} under {button:?}");
     assert!(rt.find(&format!("bar-{PLAIN}")).is_some(), "the bar stays while its own menu is open");

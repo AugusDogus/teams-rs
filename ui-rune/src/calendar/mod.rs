@@ -63,7 +63,7 @@ pub(crate) enum MenuAt {
 pub(crate) fn menu_layer(key: &str, at: MenuAt, panel: El, close: fn(&mut Teams)) -> El {
     let place = match at {
         MenuAt::Point(x, y) => crate::menus::Place::At(x, y),
-        MenuAt::Below(key) => crate::menus::Place::By { key, side: rune::Side::Bottom, align: rune::Align::Start, gap: 4.0 },
+        MenuAt::Below(key) => crate::menus::Place::By { key, placement: rune_kit::Placement::BottomStart, gap: 4.0 },
     };
     // A press on the panel itself (its padding) is its own.
     crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}), None, close)

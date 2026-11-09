@@ -12,7 +12,7 @@
 //! (`crate::reactions`); Forward opens the palette on the chats to forward
 //! to.
 
-use rune::{Align, El, Side, Tx, col, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use teams_model::MessageVm;
 
 use crate::chrome;
@@ -71,7 +71,7 @@ impl Teams {
     /// doesn't cover it).
     pub fn open_msg_menu_under(&mut self, pane: Pane, msg_id: &str, anchor: String) {
         self.ui.layers.reaction_picker = None;
-        let place = Place::By { key: anchor, side: Side::Bottom, align: Align::Start, gap: 4.0 };
+        let place = Place::By { key: anchor, placement: rune_kit::Placement::BottomStart, gap: 4.0 };
         self.ui.layers.msg_menu = Some(MsgMenu { pane, msg_id: msg_id.to_owned(), place, selection: None, link: None });
     }
 

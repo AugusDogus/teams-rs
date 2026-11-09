@@ -7,9 +7,9 @@
 //!
 //! - Surfaces: [`floating`] (menus, pickers, cards, notices) and
 //!   [`overlay`] (dialogs, the palette) take glass while it is on, else
-//!   the Kit's opaque surfaces; [`raised`] and [`raised_in`] are the
-//!   kit's popover recipe and its entrance, copied (rune-kit keeps them
-//!   crate-private).
+//!   the Kit's opaque surfaces (a raised popover is
+//!   `rune_kit::popover::raised`); [`raised_in`] places one with the
+//!   kit's overlay entrance, which rune-kit keeps crate-private.
 //! - [`menu`], [`menu_item`], [`menu_row`], [`menu_check`],
 //!   [`menu_separator`] and [`menu_heading`]: a menu as rune_kit::Menu
 //!   draws its rows.
@@ -63,32 +63,34 @@ fn on_glass(e: El, glass: &Glass) -> El {
     e
 }
 
-/// The kit's raised surface (a Popover's or HoverCard's): its raised fill,
-/// a half-strength edge and the medium shadow, `radius` round. Copied from
-/// rune-kit's `overlay::raised`, which is crate-private (gap G7).
-pub fn raised(k: &Kit, e: El, radius: f32) -> El {
-    k.elevate(e.radius(radius).fill(k.c.surface_raised).border(1.0, k.alpha(k.c.std_border, 0.5)), &k.elevation.md)
-}
-
-/// `content` beside the element keyed `anchor` (drawn before it), on
-/// `side`, `gap` points off, fitted to the window above or below it, with
-/// the kit's overlay entrance: a fade and a 0.96 scale from the anchor's
-/// side on the overlay spring. Copied from rune-kit's `anchor_at` (G7),
-/// whose Popover anchors only to a trigger it wraps (G6).
-pub fn raised_in(k: &Kit, content: El, anchor: &str, side: Side, align: Align, gap: f32) -> El {
+/// The point of a surface beside its anchor on `side`, aligned `align`,
+/// that the kit's overlay entrance grows it from (in its own unit square:
+/// the corner or edge nearest the anchor), as rune-kit's crate-private
+/// `anchor_origin` has it.
+pub fn anchor_origin(side: Side, align: Align) -> Vec2 {
     let along = match align {
         Align::Start => 0.0,
         Align::Center => 0.5,
         Align::End => 1.0,
     };
-    let origin = match side {
+    match side {
         Side::Top => Vec2::new(along, 1.0),
         Side::Bottom => Vec2::new(along, 0.0),
         Side::Left => Vec2::new(1.0, along),
         Side::Right => Vec2::new(0.0, along),
-    };
+    }
+}
+
+/// `content` beside the element keyed `anchor` (drawn before it), on
+/// `side`, `gap` points off, fitted to the window above or below it (as
+/// `rune_kit::popover::anchored` places a surface), with the kit's
+/// overlay entrance: a fade and a 0.96 scale from the anchor's side on
+/// the overlay spring. rune-kit's own (`anchor_at`) is crate-private and
+/// `popover::anchored` has none, and its Popover anchors only to a
+/// trigger it wraps (G6).
+pub fn raised_in(k: &Kit, content: El, anchor: &str, side: Side, align: Align, gap: f32) -> El {
     let placed = if matches!(side, Side::Top | Side::Bottom) { content.anchored_fit(anchor, side, align, gap) } else { content.anchored(anchor, side, align, gap) };
-    placed.transition(Transition::scale_anchor(0.96, origin)).motion(k.motion.overlay)
+    placed.transition(Transition::scale_anchor(0.96, anchor_origin(side, align))).token_motion(k.motion.overlay)
 }
 
 /// A menu's panel (rune_kit::Menu's surface, a stand-in for it: G1 to G5)

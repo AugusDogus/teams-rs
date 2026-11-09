@@ -13,8 +13,8 @@
 //! (over the camera's button) with its preview, the reactions 40 before
 //! the share pill; the reactions carry Tailwind's shadow-lg.
 
-use rune::{Align, Color, Effect, El, Side, Spring, SpringPair, SurfaceFit, Transition, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{Align, Color, El, Side, SurfaceFit, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Placement};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::{CallPopover, VideoPanel};
@@ -42,24 +42,18 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let popover = model.call.ui.popover.as_ref()?;
     let k = &t.kit;
     let anchored = match popover {
-        // The menus as a kit Menu shows (a stand-in: G1 to G5): no
-        // entrance, a fade out.
-        CallPopover::Devices(devices) => devices_menu(call, devices, t).anchored_fit("call-mic-pill", Side::Top, Align::Start, 8.0).transition(menu_fade()).motion(k.motion.overlay),
+        // The menus placed as a kit Menu is (`popover::anchored`; the menus
+        // themselves stand-ins: G1 to G5): no entrance, a fade out.
+        CallPopover::Devices(devices) => rune_kit::popover::anchored(k, devices_menu(call, devices, t), "call-mic-pill", Placement::TopStart, 8.0),
         CallPopover::Camera(panel) => {
             let at = if panel.is_some() { VIDEO_AT.0 } else { CAMERA_AT.0 };
-            camera_menu(s, call, panel.as_ref(), t).anchored_fit(at, Side::Top, Align::Start, 8.0).transition(menu_fade()).motion(k.motion.overlay)
+            rune_kit::popover::anchored(k, camera_menu(s, call, panel.as_ref(), t), at, Placement::TopStart, 8.0)
         }
         // The panel on the kit's raised surface, with its entrance.
         CallPopover::Reactions => chrome::raised_in(k, reactions(s, t), REACTIONS_AT.0, Side::Top, Align::Start, 8.0),
     };
     // A press on it is its own, not the surface's under it.
     Some(anchored.on_press(|_: &mut Teams| {}))
-}
-
-/// A kit Menu's motion (its `menu_anchor`): there the frame it opens,
-/// fading out over a quarter second.
-fn menu_fade() -> Transition {
-    Transition { insertion: Effect::IDENTITY, removal: Effect::opacity(0.0), springs: SpringPair::new(Spring::new(0.1, 0.0), Spring::new(0.25, 0.0)), ..Transition::identity() }
 }
 
 /// A row of a list: its name, ticked at its end when chosen, as a kit

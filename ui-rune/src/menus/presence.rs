@@ -268,7 +268,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
         PresenceSub::Status => super::submenu("presence-submenu", "presence-status", status_submenu(&t, availability)),
         PresenceSub::Location => super::submenu("presence-submenu", "presence-location", location_submenu(&t, location.as_deref())),
     });
-    let at = Place::By { key: "me-avatar".to_owned(), side: rune::Side::Top, align: rune::Align::Start, gap: 6.0 };
+    let at = Place::By { key: "me-avatar".to_owned(), placement: rune_kit::Placement::TopStart, gap: 6.0 };
     super::popover("presence-menu", at, panel, sub, Teams::dismiss_top_layer)
 }
 

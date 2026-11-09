@@ -14,7 +14,7 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
@@ -311,7 +311,7 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
     }
     let place = match m.at {
         Some((x, y)) => Place::At(x, y),
-        None => Place::By { key: m.anchor.clone(), side: Side::Bottom, align: Align::Start, gap: 4.0 },
+        None => Place::By { key: m.anchor.clone(), placement: rune_kit::Placement::BottomStart, gap: 4.0 },
     };
     crate::menus::popover("snooze-menu", place, panel, None, Teams::dismiss_top_layer)
 }

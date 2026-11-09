@@ -258,6 +258,6 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
                 }
             }));
     }
-    let place = Place::By { key: "members-count".to_owned(), side: rune::Side::Bottom, align: rune::Align::Start, gap: 16.0 };
+    let place = Place::By { key: "members-count".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 16.0 };
     super::popover("members-menu", place, panel, None, Teams::dismiss_top_layer)
 }
