@@ -53,11 +53,18 @@ uuid = { version = "1", features = ["v4"] }
 # (libwebgpu_dawn.so, 12 MB) beside it to ship.
 teams-call = { path = "../crates/call", optional = true }
 
-# The desktop portal's file chooser asked for several files
-# (`file_picker`), over the zbus rune's picker uses, which the lockfile has
-# through rune already.
+# Linux's own ways round what rune and winit don't give there: the
+# desktop portal's file chooser asked for several files (`file_picker`),
+# over the zbus rune's picker uses; and files dragged onto the window on
+# Wayland (`file_drop`), through a data device on winit's display
+# connection, as rune's own activation binds xdg_activation there. Every
+# one is in the lockfile through rune and winit already.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+libc = "0.2"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [[test]]
 name = "app"

@@ -59,6 +59,12 @@ pub struct TranscriptUi {
     pub playing: [bool; Pane::COUNT],
     /// By [`Pane`]: what a copy reads, as of the messages' revision.
     books: RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+    /// By [`Pane`]: where its transcript was last laid out in the window,
+    /// for a file drag's hit test (`file_drop`).
+    pub zones: [Option<[f32; 4]>; Pane::COUNT],
+    /// A file drag over the window that rune doesn't hear (Wayland's,
+    /// `file_drop`), while it is over it.
+    pub drag: Option<crate::file_drop::FileDrag>,
     /// By [`Pane`]: the pictures, lone emoji and recording cards its
     /// selection reaches (`stand_in`).
     pub stand_ins: [stand_in::Lit; Pane::COUNT],
@@ -194,6 +200,11 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         .children(crate::composer::drop_zone(s, pane, &t))
         .on_drop_files(move |s: &mut Teams, files, _| s.drop_files(pane, files))
         .on_drop_hover(move |s: &mut Teams, over, _| s.light_drop_zone(pane, over))
+        // Where it is, for the drags rune doesn't hear; nothing drawn changes.
+        .on_layout_tx(move |s: &mut Teams, rect, tx| {
+            s.note_pane_zone(pane, rect);
+            tx.live_only();
+        })
 }
 
 /// The button back to the newest message (the kit's neutral icon button),

@@ -57,6 +57,7 @@ mod p1_sync;
 mod p1_ui;
 mod p2_composer;
 mod p2_custom_emoji;
+mod p2_drop;
 mod p2_keep;
 mod p2_picker;
 mod p2_quit;

@@ -24,6 +24,7 @@ pub mod composer;
 pub mod desktop;
 mod downloads;
 mod escape;
+pub mod file_drop;
 pub mod file_picker;
 pub mod files;
 pub mod fixture_art;
@@ -308,8 +309,8 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
 fn app() -> rune::App<Teams> {
-    // Each window's native side as rune makes it (its file picker's
-    // parent), and the quit's stop of every video surface.
+    // Each window's native side as rune makes it (its file picker's parent,
+    // its Wayland file drop), and the quit's stop of every video surface.
     let mut app = rune::App::new(app_spec())
         .keep_running()
         .on_close(windows::main_closed)
@@ -323,6 +324,7 @@ fn app() -> rune::App<Teams> {
         .on_window(|handle| native_window::made(host::Win::Meeting, handle))
         .on_quit(quit::on_quit);
     let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
+    native_window::apps(app.handle(), meeting.clone());
     windows::made(app.handle(), meeting);
     app
 }

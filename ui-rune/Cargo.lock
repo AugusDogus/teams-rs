@@ -6409,6 +6409,7 @@ dependencies = [
  "chrono",
  "futures",
  "image",
+ "libc",
  "log",
  "rune",
  "rune-kit",
@@ -6424,6 +6425,9 @@ dependencies = [
  "teams-model",
  "tokio",
  "uuid",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "zbus 6.2.0",
 ]
 
