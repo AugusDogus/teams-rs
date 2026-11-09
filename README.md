@@ -89,7 +89,8 @@ velocity, distance and duration (momentum needs the Wayland backend: the
 `zed-wayland-axis-stop.patch` gpui patch reports the fingers lifting).
 
 - `TEAMS_NO_NOTIFY=1` — no desktop notifications or sounds (headless runs).
-- `TEAMS_VIEW=chat|teams|calendar|settings-calls` — initial tab (or Settings' Calls page).
+- `TEAMS_VIEW=chat|teams|calendar|activity|settings-<page>` — initial tab, or a Settings page (`settings-general`, `settings-appearance`, `settings-calls`, `settings-agents`).
+- `TEAMS_DEBUG_TYPING=<name>[,<name>…]` — those names typing in the chat `TEAMS_OPEN` opens, for screenshots of the typing line.
 - `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
 - `WEBKIT_DISABLE_DMABUF_RENDERER` — set automatically for the login window;
   override if your compositor needs different behavior.

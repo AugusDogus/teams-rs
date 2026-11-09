@@ -55,6 +55,17 @@ impl AppRoot {
         }
     }
 
+    /// Dev hook: `TEAMS_DEBUG_TYPING=<name>[,<name>…]` has them typing in
+    /// the chat `TEAMS_OPEN` opens, for as long as the app runs, so the
+    /// typing line can be looked at without someone typing.
+    pub(super) fn debug_typing(&mut self) {
+        let (Ok(names), Ok(conv)) = (std::env::var("TEAMS_DEBUG_TYPING"), std::env::var("TEAMS_OPEN")) else { return };
+        let list = self.typing_by_conv.entry(conv).or_default();
+        for (ix, name) in names.split(',').map(str::trim).filter(|n| !n.is_empty()).enumerate() {
+            list.push(Typist { mri: format!("8:orgid:debug-typist-{ix}"), name: name.to_string(), since: Instant::now() + Duration::from_secs(24 * 3600) });
+        }
+    }
+
     /// A message from someone ends their typing.
     pub(super) fn typist_sent(&mut self, conv: &str, mri: &str) {
         if let Some(list) = self.typing_by_conv.get_mut(conv) {

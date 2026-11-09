@@ -2233,7 +2233,7 @@ impl AppRoot {
             call_reaction_sent: None,
             call_reaction_anims: HashMap::new(),
             prefs,
-            settings_page: (std::env::var("TEAMS_VIEW").as_deref() == Ok("settings-calls")).then_some(SettingsPage::Calls),
+            settings_page: std::env::var("TEAMS_VIEW").ok().and_then(|v| SettingsPage::from_view(&v)),
             settings_search,
             add_theme_open: false,
             theme_search_input,
@@ -2319,6 +2319,7 @@ impl AppRoot {
             );
         }
         this.debug_meeting_alert();
+        this.debug_typing();
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {

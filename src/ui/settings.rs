@@ -38,6 +38,14 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
+    /// The page a `TEAMS_VIEW` of `settings-<page>` opens on (dev hook:
+    /// `settings-general`, `settings-appearance`, `settings-calls`,
+    /// `settings-agents`).
+    pub fn from_view(view: &str) -> Option<SettingsPage> {
+        let name = view.strip_prefix("settings-")?;
+        Self::ALL.iter().find(|(_, label, _, _)| label.eq_ignore_ascii_case(name)).map(|(page, ..)| *page)
+    }
+
     /// Pages in sidebar order, with the icon and the keywords the search
     /// field filters against.
     const ALL: [(SettingsPage, &'static str, &'static str, &'static str); 4] = [
