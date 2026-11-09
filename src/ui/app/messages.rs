@@ -707,10 +707,10 @@ impl AppRoot {
     /// renderer's default link colour.
     pub(super) fn tint_links(cx: &mut App) {
         let t = Theme::current(cx);
-        // Softer than the accent's own link tone, part way to the text: a
+        // Softer than the accent's own link tone, most of the way to the text: a
         // message full of links (a list of tickets) reads as text, not a
         // wall of colour; hovering one brings up the full tone.
-        let soft = crate::theme::mix(t.link(), t.text, 0.35);
+        let soft = crate::theme::mix(t.link(), t.text, 0.55);
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
         theme.link_hover = t.link();
