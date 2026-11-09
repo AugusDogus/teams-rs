@@ -121,9 +121,10 @@ impl Teams {
         self.m.read().call.dialer.as_ref().and_then(|d| d.matting_plan())
     }
 
-    /// The dialog for `plan`'s packs, to put `pending` on after.
+    /// The dialog for `plan`'s packs, to put `pending` on after. The
+    /// camera's menu it was asked from stays open under it, as the GPUI
+    /// app's `offer_matting_setup` leaves its menu.
     pub(crate) fn offer_matting_setup(&mut self, plan: MattingPlan, pending: Background) {
-        self.m.write().call.ui.popover = None;
         self.ui.layers.matting_setup = Some(MattingSetup::new(plan, pending));
     }
 

@@ -385,6 +385,20 @@ pub fn matting_downloading(s: &mut Teams) {
     matting_setup(s, crate::call::backgrounds::SetupPhase::Downloading, 47 << 20);
 }
 
+/// A blur picked in the call's camera menu with the weights missing: the
+/// setup dialog over the menu, which stays open under it.
+pub fn matting_call_menu(s: &mut Teams) {
+    use crate::call::backgrounds as bg;
+    let (mut t, dialer, _) = joined(2);
+    let fetch: bg::Fetch = Arc::new(|_: &mut dyn FnMut(u64, u64) -> bool| Err("not in a scene".to_owned()));
+    if let Ok(mut m) = dialer.matting.lock() {
+        *m = Some(bg::plan_of(bg::fixture_packs(), fetch));
+    }
+    t.toggle_call_popover("camera");
+    t.set_camera_background(teams_model::call::Background::Blur);
+    *s = t;
+}
+
 pub fn matting_failed(s: &mut Teams) {
     matting_setup(s, crate::call::backgrounds::SetupPhase::Failed("downloading encoder.onnx: the server answered 404 Not Found".to_owned()), 0);
 }

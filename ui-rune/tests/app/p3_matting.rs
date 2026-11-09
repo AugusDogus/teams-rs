@@ -204,3 +204,42 @@ fn a_picture_chosen_in_a_call_waits_for_the_packs_too() {
     settle(&mut rt);
     assert!(rt.state.ui.layers.matting_setup.is_none());
 }
+
+#[test]
+fn a_blur_picked_in_the_call_camera_menu_leaves_the_menu_open_under_the_dialog() {
+    let (s, dialer, _call) = calls::joined(2);
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let (step, _) = missing(&dialer);
+    tap(&mut rt, "call-video-more");
+    settle(&mut rt);
+    assert_eq!(rt.state.call_popover(), Some("camera"));
+    tap(&mut rt, "call-video-bg-blur");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::MattingSetup), "the dialog offers the packs");
+    // The GPUI app's `offer_matting_setup` leaves the menu alone: it is
+    // still open, drawn under the dialog.
+    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu stays open under the dialog");
+    let (menu, dialog) = (element(&rt, "call-camera-menu"), element(&rt, "matting-setup-dialog"));
+    let order = |path: &str| rt.elements().iter().position(|e| e.path == path);
+    assert!(order(&menu.path) < order(&dialog.path), "the menu drawn before (under) the dialog: {} then {}", menu.path, dialog.path);
+    // Not now: the dialog goes, the menu is still there, the background
+    // as it was.
+    tap(&mut rt, "matting-cancel");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.matting_setup.is_none());
+    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu is still open once the dialog goes");
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Off);
+    // Offered again and accepted: once the packs are in the blur goes on
+    // with the menu still open, so it can be watched.
+    tap(&mut rt, "call-video-bg-blur");
+    settle(&mut rt);
+    tap(&mut rt, "matting-accept");
+    all_in(&dialer);
+    step.send(Step::Done(Ok(()))).ok();
+    until(&mut rt, "the dialog closed", |rt| rt.state.ui.layers.matting_setup.is_none());
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur);
+    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu open as the blur goes on");
+    assert!(rt.find("call-camera-menu").is_some());
+}

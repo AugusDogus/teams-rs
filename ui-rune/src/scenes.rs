@@ -651,6 +651,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("matting-offer", crate::call::scenes::matting_offer),
     ("matting-downloading", crate::call::scenes::matting_downloading),
     ("matting-failed", crate::call::scenes::matting_failed),
+    ("matting-call-menu", crate::call::scenes::matting_call_menu),
     // Videos and recordings (`rec_scenes`): a video's card, playing in
     // it (its first picture, paused) and over the window, playing on (for
     // a window's `--native --trace`), a meeting recording's recap, the
