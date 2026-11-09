@@ -70,6 +70,7 @@ mod p3_matting;
 mod p3_scroll;
 mod p4_composer_emoji;
 mod p5_input;
+mod p5_input_rune_gaps;
 mod wiring_calls;
 mod wiring_motion;
 mod wiring;
