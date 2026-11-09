@@ -1724,6 +1724,7 @@ impl AppRoot {
                 mini_month: None,
                 activity_active: false,
                 activity_badge: false,
+                activity_count: 0,
                 recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),

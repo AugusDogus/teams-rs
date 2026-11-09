@@ -43,6 +43,9 @@ pub struct SidebarData {
     /// Something is unread (what the launcher's badge counts): the bell
     /// carries a dot.
     pub activity_badge: bool,
+    /// Unread activity (mentions, replies, reactions, notices): the count
+    /// on the Activity row, where the notices that had been cards are.
+    pub activity_count: usize,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -1096,8 +1099,28 @@ impl Render for SidebarView {
                     .gap(px(1.))
                     .child(
                         nav_row("open-activity", Icon::new(IconName::Bell).size(px(15.)).into_any_element(), "Activity", self.data.activity_active, &t)
-                            // The dot the launcher's icon carries.
-                            .when(self.data.activity_badge, |r| r.child(div().ml_auto().size(px(7.)).rounded_full().bg(t.accent)))
+                            // How much is new there; the launcher's dot when
+                            // what's new is elsewhere (an unread chat, a meeting
+                            // about to start).
+                            .map(|r| match self.data.activity_count {
+                                0 => r.when(self.data.activity_badge, |r| r.child(div().ml_auto().size(px(7.)).rounded_full().bg(t.accent))),
+                                n => r.child(
+                                    div()
+                                        .ml_auto()
+                                        .h(px(18.))
+                                        .min_w(px(18.))
+                                        .px(px(5.))
+                                        .rounded(px(9.))
+                                        .bg(t.accent)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.on_action)
+                                        .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
+                                ),
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
                     )
                     .child(
