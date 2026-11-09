@@ -743,11 +743,23 @@ impl AppRoot {
                                 .items_center()
                                 .min_w_0()
                                 .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
-                                .child(div().flex_none().text_size(px(13.)).text_color(if to_you { t.text } else { t.text_secondary }).child(verb))
-                                .children(place.map(|place| div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(format!("in {place}")))),
+                                .child(div().min_w_0().truncate().text_size(px(13.)).text_color(if to_you { t.text } else { t.text_secondary }).child(verb)),
                         )
-                        .when(!a.preview.is_empty(), |d| {
-                            d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(a.preview.clone()))
+                        // Where it happened, then what was said, in a measure
+                        // that stays readable on a wide window.
+                        .when(place.is_some() || !a.preview.is_empty(), |d| {
+                            d.child(
+                                h_flex()
+                                    .min_w_0()
+                                    .max_w(px(640.))
+                                    .gap(px(6.))
+                                    .text_size(px(12.))
+                                    .when_some(place, |d, place| {
+                                        d.child(div().flex_none().max_w(px(240.)).truncate().text_color(t.text_tertiary).child(place))
+                                            .when(!a.preview.is_empty(), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("·")))
+                                    })
+                                    .when(!a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_secondary).child(a.preview.clone()))),
+                            )
                         }),
                 )
                 // The time in a column of its own, so every row's text ends
