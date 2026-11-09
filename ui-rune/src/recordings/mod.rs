@@ -379,6 +379,7 @@ impl Teams {
         if let (true, Some(n)) = (playing, current)
             && current != self.ui.recordings.followed
         {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::RecordingTranscript);
             tx.scroll_key_to(format!("rec-cue-{n}"), 0.0);
             self.ui.recordings.followed = current;
             changed = true;

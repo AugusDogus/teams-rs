@@ -238,12 +238,25 @@ impl Bar {
 /// Every surface's scrollbar.
 pub struct Scrollbars {
     bars: HashMap<Surface, Bar>,
+    /// Moves held for the next frame's poll: asked for while a glide ran,
+    /// whose step this frame rune would apply after them ([`Teams::reveal_in`]).
+    held: Vec<HeldMove>,
+}
+
+/// A move of a list that rune applies before an offset asked for in the
+/// same frame (a glide's step), held for the next frame.
+#[derive(Clone, Debug, PartialEq)]
+enum HeldMove {
+    /// `Tx::scroll_into_view_in` (or `scroll_into_view`, no scope).
+    Reveal { scope: Option<String>, key: String },
+    /// `Tx::scroll_to_bottom`.
+    End(String),
 }
 
 impl Default for Scrollbars {
     fn default() -> Scrollbars {
         let plain = Plain::ALL.into_iter().map(Surface::Plain);
-        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect() }
+        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect(), held: Vec::new() }
     }
 }
 
@@ -287,6 +300,111 @@ impl Scrollbars {
     /// The lists whose glide or fling is under way.
     pub(crate) fn gliding(&self) -> Vec<Surface> {
         self.bars.iter().filter(|(_, b)| b.smooth.running()).map(|(s, _)| *s).collect()
+    }
+
+    /// Stop `surface`'s glide or fling: another hand moves the list.
+    /// Whether one was under way.
+    pub(crate) fn stop(&mut self, surface: Surface) -> bool {
+        let Some(bar) = self.bars.get_mut(&surface) else { return false };
+        let running = bar.smooth.running();
+        bar.smooth.stop();
+        running
+    }
+
+    /// Stop `surface`'s glide or fling for another hand's move: whether
+    /// that move must go after a step of the glide's this frame (one was
+    /// under way, or its step was asked for and not yet seen).
+    fn give_way(&mut self, surface: Surface) -> bool {
+        let running = self.stop(surface);
+        running || self.bars.get(&surface).is_some_and(|b| b.seen.get().asked.is_some())
+    }
+}
+
+/// Another hand moving a list whose offset is watched (a chat opened, a
+/// jump, a key, a reveal) stops its glide or fling, as the GPUI app's
+/// `SmoothScroll` gives way to any move it didn't make (`scroll.rs`
+/// `tick`). rune runs the poll, which asks for a running glide's step,
+/// before the frame's handlers, and applies a reveal or a move to the end
+/// before any offset asked for (rune 07c369b `runtime/frame.rs` 428, 459,
+/// 592 to 601): the step would win. So a move made while a glide ran goes
+/// as an offset, which rune applies after the step, or is held for the
+/// next frame's poll, which asks for no step once the glide stopped.
+impl Teams {
+    /// `surface`'s list to its end at once (a chat opened).
+    pub(crate) fn list_to_end_now(&mut self, surface: Surface, tx: &mut Tx) {
+        let key = surface.key();
+        let after_step = self.ui.scrollbars.give_way(surface);
+        tx.scroll_to_bottom_instant(key.clone());
+        if after_step {
+            // After the step; a `stick_bottom` list follows its end again.
+            tx.scroll_to_instant(key, 0.0, f32::MAX);
+        }
+    }
+
+    /// `surface`'s list gliding to its end (jump to latest, a send).
+    pub(crate) fn list_to_end(&mut self, surface: Surface, tx: &mut Tx) {
+        let key = surface.key();
+        if self.ui.scrollbars.give_way(surface) {
+            self.hold_move(HeldMove::End(key), tx);
+        } else {
+            tx.scroll_to_bottom(key);
+        }
+    }
+
+    /// Row `key` revealed in `surface`'s list, within the element keyed
+    /// `scope` when given (`Tx::scroll_into_view_in`).
+    pub(crate) fn reveal_in(&mut self, surface: Surface, scope: Option<String>, key: String, tx: &mut Tx) {
+        if self.ui.scrollbars.give_way(surface) {
+            self.hold_move(HeldMove::Reveal { scope, key }, tx);
+            return;
+        }
+        match scope {
+            Some(scope) => tx.scroll_into_view_in(scope, key),
+            None => tx.scroll_into_view(key),
+        }
+    }
+
+    fn hold_move(&mut self, held: HeldMove, tx: &mut Tx) {
+        self.ui.scrollbars.held.push(held);
+        tx.wake_after(Duration::ZERO);
+    }
+
+    /// The moves held from the last frame, asked for now.
+    fn ask_held(&mut self, tx: &mut Tx) {
+        for held in std::mem::take(&mut self.ui.scrollbars.held) {
+            match held {
+                HeldMove::Reveal { scope: Some(scope), key } => tx.scroll_into_view_in(scope, key),
+                HeldMove::Reveal { scope: None, key } => tx.scroll_into_view(key),
+                HeldMove::End(key) => tx.scroll_to_bottom(key),
+            }
+        }
+    }
+
+    /// Page Up, Page Down, Home or End while a glide or fling runs: rune
+    /// pages the list as the key comes, then applies the step the poll
+    /// asked for, so the glide would take the list back and go on. The
+    /// glide stops and the list moves as rune pages it (90% of its height a
+    /// page, `runtime/input/keys.rs` `page_to`), from where the step puts
+    /// it, as an offset after the step. Whether the key was taken.
+    pub(crate) fn page_gliding(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        use rune::Key::{End, Home, PageDown, PageUp};
+        if !matches!(ev.key, PageUp | PageDown | Home | End) || ev.mods.cmd || ev.mods.alt || ev.mods.ctrl {
+            return false;
+        }
+        let Some(surface) = self.ui.scrollbars.gliding().into_iter().next() else { return false };
+        let Some(seen) = self.ui.scrollbars.get(surface).map(|b| b.seen.get()) else { return false };
+        let Some(pos) = seen.pos else { return false };
+        let (at, max, page) = (seen.asked.unwrap_or(pos.offset[1]), pos.max[1].max(0.0), pos.viewport[1] * 0.9);
+        let to = match ev.key {
+            PageUp => at - page,
+            PageDown => at + page,
+            Home => 0.0,
+            _ => max,
+        };
+        self.ui.scrollbars.stop(surface);
+        tx.scroll_to_y(surface.key(), to.clamp(0.0, max));
+        tx.instant();
+        true
     }
 }
 
@@ -499,6 +617,14 @@ impl Teams {
     /// the poll asked back for the fade's frames; a list that starts or
     /// stops scrolling gets or loses its track (whether the view changed).
     pub fn scrollbars_poll(&mut self, t: f64, tx: &mut Tx) -> bool {
+        // A step asked for in an earlier frame that moved nothing was never
+        // reported: this frame's are the ones still to come.
+        for bar in self.ui.scrollbars.bars.values() {
+            let mut seen = bar.seen.get();
+            seen.asked = None;
+            bar.seen.set(seen);
+        }
+        self.ask_held(tx);
         self.smooth_poll(t, tx);
         let mut changed = false;
         for bar in self.ui.scrollbars.bars.values_mut() {

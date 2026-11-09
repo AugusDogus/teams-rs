@@ -108,7 +108,7 @@ impl Teams {
         let was_open = self.thread_open();
         self.open_thread(root);
         self.thread_slides_open(was_open, tx);
-        tx.scroll_to_bottom_instant(Pane::Thread.transcript_key());
+        self.list_to_end_now(crate::scrollbar::Surface::Transcript(Pane::Thread), tx);
         self.mark_thread_read_if_followed(root);
     }
 

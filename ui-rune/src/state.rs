@@ -379,7 +379,7 @@ impl Teams {
         // The live copy's sidebar.json names the chat open.
         self.persist_sidebar();
         tx.settle();
-        tx.scroll_to_bottom_instant(pane.transcript_key());
+        self.list_to_end_now(crate::scrollbar::Surface::Transcript(pane), tx);
     }
 
     /// Open conversation `id` in `pane` with the messages (and a channel's
@@ -392,6 +392,11 @@ impl Teams {
         }
         // Opening the chat answers its notification.
         self.dismiss_notification(id);
+        // A glide or fling of the chat left goes with it, as the GPUI app
+        // starts the list's `SmoothScroll` over for another conversation.
+        if self.open_id(pane).as_deref() != Some(id) {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::Transcript(pane));
+        }
         self.stash_composer(pane);
         let sidebar_title = self.m.read().sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());

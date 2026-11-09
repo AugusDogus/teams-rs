@@ -78,6 +78,7 @@ mod p4_composer_emoji;
 mod p5_call_notes;
 mod p5_input;
 mod p5_input_rune_gaps;
+mod p6_scroll_hands;
 mod wiring_calls;
 mod wiring_motion;
 mod wiring;

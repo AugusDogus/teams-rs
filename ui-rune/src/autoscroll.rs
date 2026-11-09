@@ -222,6 +222,8 @@ impl Teams {
             Surface::Transcript(pane) => self.link_under(pane, at),
             _ => None,
         };
+        // It moves the list from here: a glide or fling on it stops.
+        self.ui.scrollbars.stop(surface);
         self.ui.autoscroll = Some(Session { link, ..Session::new(surface, at) });
     }
 
@@ -292,6 +294,9 @@ impl Teams {
         let applied = exact.round();
         session.exact = Some((exact, applied));
         if (applied - offset).abs() >= 0.5 {
+            // Ahead of the glides' part of the poll: a wheel's glide begun
+            // meanwhile gives way to the autoscroll.
+            self.ui.scrollbars.stop(surface);
             tx.scroll_to_y(surface.key(), applied);
         }
     }

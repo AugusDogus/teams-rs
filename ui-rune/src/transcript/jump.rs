@@ -107,6 +107,9 @@ impl Teams {
 
     fn advance_jump(&mut self, pane: Pane, tx: &mut Tx) -> bool {
         let Some(jump) = self.ui.transcript.jumps[pane.ix()].clone() else { return false };
+        // The jump moves the list: a glide or fling on it stops, before the
+        // poll would ask for its step (`scrollbars_poll` runs after this).
+        self.ui.scrollbars.stop(crate::scrollbar::Surface::Transcript(pane));
         let was = jump.phase;
         let loaded = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().iter().any(|m| m.id == jump.id));
         let key = format!("m-{}", jump.id);

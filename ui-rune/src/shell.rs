@@ -283,7 +283,7 @@ impl Teams {
             false => format!("c-{id}"),
         };
         self.open_from_sidebar(&id, tx);
-        tx.scroll_into_view(key);
+        self.reveal_in(crate::scrollbar::Surface::Sidebar, None, key, tx);
     }
 }
 
@@ -309,6 +309,11 @@ fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
 pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A call's own, ahead of the rest (`call/controls.rs`).
     if s.call_key(ev, tx) {
+        return true;
+    }
+    // Page Up, Page Down, Home and End over a gliding list stop its glide
+    // (rune's own paging would be undone by the glide's step).
+    if s.page_gliding(ev, tx) {
         return true;
     }
     // The settings page takes none of them, as the GPUI app's.

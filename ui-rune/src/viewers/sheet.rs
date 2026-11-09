@@ -195,6 +195,7 @@ impl Teams {
         if let Some(v) = self.ui.layers.sheet_viewer.as_mut() {
             v.sheet_ix = ix;
             v.x.set([0.0, 0.0]);
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::SheetViewer);
             tx.scroll_to_instant("sheet-rows", 0.0, 0.0);
         }
     }

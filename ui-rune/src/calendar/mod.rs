@@ -229,11 +229,13 @@ impl Teams {
     pub fn calendar_poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         if std::mem::take(&mut self.ui.cal.to_morning) {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::CalendarGrid);
             tx.scroll_to_instant(BODY, 0.0, cal::MORNING_HOUR * cal::HOUR_H);
             changed = true;
         }
         // A new event's day preview opens on the hour before its start.
         if let Some(y) = self.ui.new_event.preview_to.take() {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::EventPreview);
             tx.scroll_to_instant(crate::new_event::PREVIEW, 0.0, y);
             changed = true;
         }

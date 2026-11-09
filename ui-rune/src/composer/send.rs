@@ -95,7 +95,7 @@ impl Teams {
     /// emptied out asks to delete its message.
     pub fn send(&mut self, pane: Pane, tx: &mut Tx) {
         if self.send_now(pane) {
-            tx.scroll_to_bottom(pane.transcript_key());
+            self.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx);
         }
     }
 

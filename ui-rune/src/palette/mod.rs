@@ -197,6 +197,7 @@ impl Teams {
     /// people and messages looked up for it.
     pub fn palette_changed(&mut self, tx: &mut Tx) {
         self.ui.palette.ix = 0;
+        self.ui.scrollbars.stop(crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Palette));
         tx.scroll_to_y("palette-results", 0.0);
         if matches!(self.ui.palette.mode, SearchMode::All | SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup) {
             self.run_people_search();
@@ -292,20 +293,23 @@ impl Teams {
 
     /// Keep the highlighted row in view after the arrow keys move it, and,
     /// stepping up onto a group's first row, the group's label over it.
-    fn follow_palette_selection(&self, up: bool, tx: &mut Tx) {
+    fn follow_palette_selection(&mut self, up: bool, tx: &mut Tx) {
         let mut flat = 0;
+        let mut reveal = None;
         for (g, group) in self.palette_groups().iter().enumerate() {
             let ix = self.ui.palette.ix;
             if ix < flat + group.items.len() {
                 let within = ix - flat;
-                match (within == 0 && up, group.items.get(within)) {
-                    (true, _) => tx.scroll_into_view(format!("palette-group-{g}")),
-                    (false, Some(item)) => tx.scroll_into_view(item.key.clone()),
-                    (false, None) => {}
-                }
-                return;
+                reveal = match (within == 0 && up, group.items.get(within)) {
+                    (true, _) => Some(format!("palette-group-{g}")),
+                    (false, item) => item.map(|item| item.key.clone()),
+                };
+                break;
             }
             flat += group.items.len();
+        }
+        if let Some(key) = reveal {
+            self.reveal_in(crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Palette), None, key, tx);
         }
     }
 

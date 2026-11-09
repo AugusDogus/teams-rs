@@ -216,7 +216,7 @@ fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
         .variant(IconButtonVariant::Neutral)
         .control_size(ControlSize::ExtraLarge)
         .help("Jump to the newest message")
-        .on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.scroll_to_bottom(pane.transcript_key()))
+        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx))
         .build(k);
     let button = crate::chrome::keeps_focus(button.key("jump-to-latest"));
     hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
