@@ -139,7 +139,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.
-        spans.extend(super::chips::spans(&s.box_chips(pane), FIELD));
+        spans.extend(super::chips::spans(&s.box_chips(pane), FIELD, s.box_chips_exact(pane)));
         let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
             let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };

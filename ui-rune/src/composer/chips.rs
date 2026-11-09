@@ -23,12 +23,16 @@
 //! room and its advance come to the chip's 2 em before the label, so the
 //! chip starts where the pill does, where the `@` stands in the GPUI app's
 //! box; a picture's `]` takes no room. The chip is placed from that first
-//! character's box less the pill's room.
+//! character's box less the pill's room. Not while the box holds struck
+//! text: rune draws a line's strike at the offset of the line's first
+//! glyph run (rune 07c369b `text/decorations.rs` 160-176), which a small
+//! `@` leading the line would put near the baseline; then the `@` keeps
+//! the label's size and the chip starts a few points into the pill.
 
 use std::ops::Range;
 
 use rune::{Color, El, Span, TextHighlight, TextStyle, icon, row, text};
-use teams_core::util::{image_tokens, mention_spans};
+use teams_core::util::{MarkupStyle, image_tokens, markup_spans, mention_spans};
 
 use crate::icons;
 use crate::look::Look;
@@ -85,6 +89,13 @@ impl Teams {
         out.sort_by_key(|c| c.range.start);
         out
     }
+
+    /// Whether `pane`'s chips take the GPUI app's room exactly (their first
+    /// character sized to it): while the box holds no struck text.
+    pub(super) fn box_chips_exact(&self, pane: Pane) -> bool {
+        let (shown, _) = self.composer(pane).edit.display();
+        !markup_spans(&shown).into_iter().any(|(_, marks)| marks.has(MarkupStyle::STRIKE))
+    }
 }
 
 /// The words of `text` within `range`, without the spaces between them.
@@ -140,10 +151,13 @@ fn lead_size(ch: &str, style: TextStyle, scale: f32) -> f32 {
 const UNSEEN: f32 = 0.01;
 
 /// Each chip's token at the label's size and weight, so the field makes
-/// the label's room, its first character sized so the chip starts where
-/// the pill does and a picture's `]` taking none (`style` is the field's
-/// text).
-pub(super) fn spans(chips: &[BoxChip], style: TextStyle) -> Vec<Span> {
+/// the label's room; when `exact`, its first character sized so the chip
+/// starts where the pill does and a picture's `]` taking none (`style` is
+/// the field's text).
+pub(super) fn spans(chips: &[BoxChip], style: TextStyle, exact: bool) -> Vec<Span> {
+    if !exact {
+        return chips.iter().map(|c| Span::new(c.range.start, c.range.end).size(style.size * LABEL).weight(500.0)).collect();
+    }
     let scale = super::art::scale();
     let mut out = Vec::new();
     for c in chips {
@@ -187,6 +201,7 @@ pub(super) fn keyed(pane: Pane, chips: &[BoxChip], mut field: El) -> El {
 /// The chips over the field, in the layer whose top-left is `origin`
 /// (window points, unscrolled), for text of `style` on lines `line` tall.
 pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], style: TextStyle, line: f32) -> Vec<El> {
+    let exact = s.box_chips_exact(pane);
     let t = Look::current();
     let em = style.size;
     let label = TextStyle::new(em * LABEL, 500.0).lh(em);
@@ -210,7 +225,7 @@ pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], 
         let last = pieces.len().saturating_sub(1);
         // Where the pill starts on its line: its first character's box less
         // the pill's room before it.
-        let pill = rune::memo::layout(&lead_key(pane, n)).map(|r| r[0] - origin[0] - pill_lead(em, super::art::scale()));
+        let pill = rune::memo::layout(&lead_key(pane, n)).filter(|_| exact).map(|r| r[0] - origin[0] - pill_lead(em, super::art::scale()));
         for (i, (at, x0, x1, words)) in pieces.into_iter().enumerate() {
             let (first, end) = (i == 0, i == last);
             let lead = match (first, pill) {

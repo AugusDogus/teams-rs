@@ -202,3 +202,28 @@ fn a_picked_persons_chip_starts_where_its_at_sign_does() {
     let room = ((em * 0.12).max(1.5) + (em * 0.36).max(3.0) + (em * 0.95).round() + (em * 0.22).max(2.0)).round();
     assert!((at[0] - chip[0] - room).abs() < 1.0, "the chip from the pill's start: the `@` at {} and the chip at {}, the room {room}", at[0], chip[0]);
 }
+
+#[test]
+fn with_struck_text_in_the_box_a_chips_at_sign_keeps_the_labels_size() {
+    // rune draws a line's strike at its first glyph run's offset: a small
+    // `@` leading the line would drop it to the baseline.
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let c = s.composer_mut(Pane::Main);
+    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.set_text("@Sam Adeyemi drop ~~the old one~~");
+    s.restyle_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    let field = element(&rt, "composer-input").path;
+    let marks: Vec<rune::ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{field}#mark-"))).collect();
+    let lead = "pane-main-composer-chip-0-lead";
+    let at = marks.iter().find(|e| e.key.as_deref() == Some(lead) || e.path.ends_with(lead)).map(|e| e.rect).unwrap_or_else(|| panic!("the `@`'s box: {marks:?}"));
+    let em = teams_rune::look::BODY.size;
+    assert!(at[2] > 0.5 * em, "the `@` at the label's size: {} wide", at[2]);
+    let (chip, sam) = (element(&rt, "chip-0-0").rect, marks[0].rect);
+    assert!((sam[0] - chip[0] - 2.0 * em).abs() < 1.0, "the chip still 2 em before the name: {chip:?}, {sam:?}");
+}
