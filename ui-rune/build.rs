@@ -7,9 +7,12 @@
 //! `circle`, `ellipse` and `line`, with the fill, stroke and caps written on
 //! the element. These files set those on the `<svg>` or a `<g>` and use
 //! `polyline` and `polygon`, so each element is written out with what it
-//! inherits and those two become paths. A transform other than translations
-//! that cancel out, a viewBox that isn't a square from 0 0, or an element
-//! rune can't draw stops the build, naming the file.
+//! inherits and those two become paths. The GPUI app draws every SVG as a
+//! mask in its element's colour, where rune draws an icon that names a
+//! colour of its own (`#000`) in that colour, so each paint is written as
+//! `currentColor` (or `none`). A transform other than translations that
+//! cancel out, a viewBox that isn't a square from 0 0, or an element rune
+//! can't draw stops the build, naming the file.
 //!
 //! With the `calls` feature, ONNX Runtime's Dawn (which teams-call's camera
 //! matting loads, and so every binary linking teams-call) is copied beside
@@ -168,11 +171,14 @@ fn element(name: &str, attrs: &[(String, String)], inherited: &[(String, String)
         }
     }
     let presentation = |key: &str| attrs.iter().chain(inherited).find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    // Drawn in the element's colour, as a mask: any paint but none.
+    let paint = |v: &str| if v == "none" { "none" } else { "currentColor" };
     // SVG fills in black when nothing says otherwise; rune's reader fills
     // only an element without a stroke, so the fill is always written.
-    let _ = write!(out, " fill=\"{}\"", presentation("fill").unwrap_or("currentColor"));
+    let _ = write!(out, " fill=\"{}\"", presentation("fill").map_or("currentColor", paint));
     for key in INHERITED.iter().filter(|k| **k != "fill") {
         if let Some(v) = presentation(key) {
+            let v = if *key == "stroke" { paint(v) } else { v };
             let _ = write!(out, " {key}=\"{v}\"");
         }
     }
