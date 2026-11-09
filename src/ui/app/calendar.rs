@@ -2080,13 +2080,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
-    // Side by side, the title takes the lane's whole width: the reply mark
-    // shows in the flyout, and its room had left titles a word or less.
+    // A one-line card or one side by side gives the title the room: the
+    // reply mark shows in the flyout, and beside a title and its time it
+    // had left titles a word or less.
     let title_row = h_flex()
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        .when(!cramped, |d| d.child(rsvp_mark(e, hue, t)))
+        .when(!cramped && !one_row, |d| d.child(rsvp_mark(e, hue, t)))
         .child(
             div()
                 .flex_1()

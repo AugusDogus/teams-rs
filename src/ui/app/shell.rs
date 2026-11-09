@@ -253,7 +253,7 @@ impl AppRoot {
                         div()
                             .id("dm-call-btn")
                             .ml(px(6.))
-                            .size(px(24.))
+                            .size(px(26.))
                             .rounded(px(6.))
                             .flex()
                             .items_center()
@@ -261,7 +261,7 @@ impl AppRoot {
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
                             .active(|d| d.opacity(0.65))
-                            .child(icon("phone", 13., t.text_tertiary))
+                            .child(icon("phone", 15., t.text_secondary))
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -273,7 +273,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id("dm-add-people-btn")
-                            .size(px(24.))
+                            .size(px(26.))
                             .rounded(px(6.))
                             .flex()
                             .items_center()
@@ -281,7 +281,7 @@ impl AppRoot {
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
                             .active(|d| d.opacity(0.65))
-                            .child(icon("users", 13., t.text_tertiary))
+                            .child(icon("users", 15., t.text_secondary))
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Add people").build(window, cx))
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener({
@@ -408,8 +408,8 @@ impl AppRoot {
                 .active(|d| d.opacity(0.65))
                 .relative()
                 .child(zone_recorder(&chat!(self).members_btn_zone))
-                .child(icon("users", 14., t.text_tertiary))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(format!("{count}")))
+                .child(icon("users", 15., t.text_secondary))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(format!("{count}")))
                 // The click is the button's: not a titlebar press (which
                 // would arm a window move) nor half of a titlebar double
                 // click (which would zoom the window).
