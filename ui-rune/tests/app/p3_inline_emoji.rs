@@ -29,6 +29,9 @@ const SHIPIT_FILE: &str = "/fixtures/img/reaction-fx_shipit";
 const ALONE: &str = "1761837600000";
 /// Lena's paragraph spaced with emoji.
 const AGENDA: &str = "1761837900000";
+/// Tomas's: a word between two pictures with no space, then three in a
+/// row, the middle one the sparkle whose art never comes.
+const CONGRATS: &str = "1761838200000";
 /// The emoticons the chat draws, the sparkle's aside.
 const KEYS: [&str; 8] = ["wave", "party", "smile", "like", "laugh", "heart", "fire", "rocket"];
 /// rune's image paint (`render::KIND_IMAGE`).
@@ -188,6 +191,22 @@ fn a_selection_across_emoji_tints_their_pictures_and_copies_their_characters() {
     // The characters, as the GPUI app copies a picture's alt; nothing of
     // what keeps the pictures apart and centred.
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("That fixed it 😆😆😆 thanks Priya Raman ❤\u{fe0f}"));
+}
+
+#[test]
+fn emoji_in_one_word_are_each_their_own_picture() {
+    let mut rt = shown(emoji_shown());
+    reveal(&mut rt, CONGRATS);
+    let para = text_in(&rt, CONGRATS, "b0.0");
+    let pictures = pictures_in(&rt, para.rect);
+    // The party either side of "Congrats", and the heart and the like
+    // either side of the sparkle, which stays its character.
+    assert_eq!(sides(&pictures), [(20.0, 20.0); 4], "{pictures:?} in {para:?}");
+    for (w, between) in [(&pictures[..2], "Congrats"), (&pictures[2..], "the sparkle")] {
+        let (a, b) = (w[0].1, w[1].1);
+        assert!((a[1] - b[1]).abs() < 0.5 && b[0] > a[0] + a[2] + 10.0, "{between} between {a:?} and {b:?}");
+    }
+    assert!(para.text.as_deref().is_some_and(|t| t.contains('✨')), "{para:?}");
 }
 
 #[test]

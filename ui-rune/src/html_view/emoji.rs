@@ -57,9 +57,10 @@ const NO_WIDTH: f32 = 0.01;
 /// copied: the word after an inline icon is what the icon is centred on,
 /// and the emoji's character alone, at no width, has no height.
 const CENTRE: char = '\u{2060}';
-/// Between two emoji with nothing between them, at no width and not
-/// copied: an inline icon keeps to the word after it, and two in one word
-/// would be one picture.
+/// Before an emoji with no whitespace since the last one drawn (touching
+/// it, or a word or an emoji without its art between), at no width and not
+/// copied: an inline icon keeps to the word after it, up to the next
+/// whitespace, and rune draws nothing for a second icon in that word.
 const APART: char = '\u{200A}';
 
 /// A run's text as drawn with its emoji pictures: the text (its helpers
@@ -103,8 +104,8 @@ impl Drawn {
 
 /// `text` with the pictures of `emoji` (ranges of it, in order, apart)
 /// whose art `pixels` has: each character at no width and unseen, the
-/// picture before it, [`CENTRE`] after it, and [`APART`] between two
-/// pictures with nothing between them.
+/// picture before it, [`CENTRE`] after it, and [`APART`] before it when
+/// no whitespace parts it from the picture before.
 pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], pixels: impl Fn(&EmojiArt) -> Option<Pixels>) -> Drawn {
     /// `text[from..to]` drawn as it is: where each boundary after `from`
     /// went (`from`'s own is set).
@@ -126,27 +127,35 @@ pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], pixels: impl F
     }
     let mut out = String::with_capacity(text.len() + shown.len() * 6);
     let (mut starts, mut ends) = (vec![0; text.len() + 1], vec![0; text.len() + 1]);
-    let (mut spans, mut icons, mut uncopied) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut spans, mut icons, mut uncopied) = (Vec::new(), Vec::new(), Vec::<Range<usize>>::new());
     let mut at = 0;
-    for (k, (r, pixels, size)) in shown.iter().enumerate() {
+    for (r, pixels, size) in &shown {
         if r.start < at {
             continue;
         }
         plain(text, &mut out, &mut starts, &mut ends, at, r.start);
+        // `at` is the last picture's end once there is one.
+        if !icons.is_empty() && !text[at..r.start].contains(char::is_whitespace) {
+            let apart = out.len();
+            out.push(APART);
+            spans.push(Span::new(apart, out.len()).size(NO_WIDTH).color(Color::TRANSPARENT));
+            match uncopied.last_mut() {
+                Some(last) if last.end == apart => last.end = out.len(),
+                _ => uncopied.push(apart..out.len()),
+            }
+            // A range starting with the emoji starts after the space; one
+            // ending before the emoji ends before the space.
+            starts[r.start] = out.len();
+        }
         let icon_at = out.len();
         plain(text, &mut out, &mut starts, &mut ends, r.start, r.end);
         spans.push(Span::new(icon_at, out.len()).size(NO_WIDTH).color(Color::TRANSPARENT));
         let helpers = out.len();
         out.push(CENTRE);
-        if shown.get(k + 1).is_some_and(|(next, _, _)| next.start == r.end) {
-            let apart = out.len();
-            out.push(APART);
-            spans.push(Span::new(apart, out.len()).size(NO_WIDTH));
-        }
         spans.push(Span::new(helpers, out.len()).color(Color::TRANSPARENT));
         uncopied.push(helpers..out.len());
-        // A range ending with the emoji ends before its helpers; one
-        // starting after it, after them.
+        // A range ending with the emoji ends before its helper; one
+        // starting after it, after it.
         starts[r.end] = out.len();
         icons.push((icon_at, pixels.clone(), *size));
         at = r.end;
@@ -239,6 +248,49 @@ mod tests {
         assert_eq!(d.icons.iter().map(|(at, ..)| *at).collect::<Vec<_>>(), [0, 10]);
         assert_eq!(d.uncopied, [4..10, 14..17]);
         assert_eq!(d.range(4..8), 10..14);
+        assert_eq!(kept(&d), [0, 10]);
+    }
+
+    /// The pictures rune keeps of `d`, by where each is: `El::inline_icon`
+    /// keeps a picture to the word after it (up to the next whitespace) and
+    /// refuses one in an earlier one's word.
+    fn kept(d: &Drawn) -> Vec<usize> {
+        let mut words: Vec<Range<usize>> = Vec::new();
+        for (at, ..) in &d.icons {
+            let word = *at..d.text[*at..].find(char::is_whitespace).map_or(d.text.len(), |n| at + n);
+            if !word.is_empty() && !words.iter().any(|w| w.start < word.end && word.start < w.end) {
+                words.push(word);
+            }
+        }
+        words.into_iter().map(|w| w.start).collect()
+    }
+
+    /// What a selection over all of `d` copies.
+    fn copied(d: &Drawn) -> String {
+        d.text.char_indices().filter(|(i, _)| !d.uncopied.iter().any(|r| r.contains(i))).map(|(_, c)| c).collect()
+    }
+
+    #[test]
+    fn emoji_in_one_word_are_each_their_own_picture() {
+        let (smile, like, sparkles) = (smile(), EmojiArt::Emoticon("like".into()), EmojiArt::Emoticon("sparkles".into()));
+        // A letter between them: the first picture keeps to it, the second
+        // to its own character, kept apart by no width that isn't copied.
+        let d = draw("🙂a🙂", &[(0..4, &smile, 20.0), (5..9, &smile, 20.0)], art_but(""));
+        assert_eq!(d.text, "🙂\u{2060}a\u{200A}🙂\u{2060}");
+        assert_eq!(kept(&d), [0, 11]);
+        assert!(d.spans.iter().any(|s| (s.start, s.end) == (8, 11) && s.size == Some(NO_WIDTH)), "{:?}", d.spans);
+        assert_eq!(copied(&d), "🙂a🙂");
+        // "a" after the first's helper; a range ending with it ends before
+        // the second's.
+        assert_eq!((d.range(4..5), d.range(0..5), d.range(5..9)), (7..8, 0..8, 11..15));
+        // A skin tone left as its character after each.
+        let d = draw("👍🏼👍🏼", &[(0..4, &like, 20.0), (8..12, &like, 20.0)], art_but(""));
+        assert_eq!(kept(&d).len(), 2, "{:?}", d.text);
+        assert_eq!(copied(&d), "👍🏼👍🏼");
+        // In a row, the middle one without its art: its character between.
+        let d = draw("🙂✨🙂", &[(0..4, &smile, 20.0), (4..7, &sparkles, 20.0), (7..11, &smile, 20.0)], art_but("sparkles"));
+        assert_eq!(kept(&d).len(), 2, "{:?}", d.text);
+        assert_eq!(copied(&d), "🙂✨🙂");
     }
 
     #[test]
