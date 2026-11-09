@@ -521,29 +521,29 @@ pub fn view(s: &Teams, t: &Look) -> El {
 
 /// The editor, as tall as the page (the panel scrolls, the caret kept in
 /// view), never less than six lines; it takes typing only while the
-/// connection may write, its text otherwise in the muted colour. Over it,
-/// why it can't be edited or followed, when it can't.
+/// connection may write. Otherwise the page's lines in the muted colour,
+/// selectable and copied as the GPUI app's disabled `Textarea` lets them
+/// be (a rune field that is disabled takes no focus and no selection).
+/// Over it, why it can't be edited or followed, when it can't.
 fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
     let ed = &s.ui.call_here.notes;
-    let writable = notes.writable;
     let line = look::NOTE.line_px();
-    let field = text_input(&ed.edit, look::NOTE)
-        .key("call-notes-input")
-        .w_full()
-        .min_h(MIN_LINES * line)
-        .label("Meeting notes")
-        .color(if writable { t.text } else { t.secondary })
-        .placeholder("Take notes…", t.tertiary)
-        .caret(t.text, t.selection);
-    let field = if writable {
-        field
+    let field = if notes.writable {
+        text_input(&ed.edit, look::NOTE)
+            .key("call-notes-input")
+            .w_full()
+            .min_h(MIN_LINES * line)
+            .label("Meeting notes")
+            .color(t.text)
+            .placeholder("Take notes…", t.tertiary)
+            .caret(t.text, t.selection)
             .on_edit(|s: &mut Teams| &mut s.ui.call_here.notes.edit)
             .on_input_change(|s: &mut Teams, _| s.call_notes_edited())
-            .on_input_key(|_: &mut Teams, ev, tx: &mut Tx| crate::menus::field::sent_paste(ev, tx))
+            .on_input_key(|s: &mut Teams, ev, tx: &mut Tx| s.call_notes_key(ev, tx))
             .on_submit(|s: &mut Teams, _| s.call_notes_return())
             .on_secondary_press(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::CallNotes, (p.x, p.y), tx))
     } else {
-        field.disabled(true)
+        read_only(&ed.edit.text, line, t)
     };
     let said = if notes.refused {
         Some(REFUSED.to_owned())
@@ -558,6 +558,30 @@ fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .child(col().w_full().px(10.0).py(8.0).gap(8.0).children(said).child(field));
     crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::CallNotes), page)
+}
+
+/// The page `text` as it can't be edited: a selectable line a paragraph,
+/// in one selection group, at the field's type and least height.
+fn read_only(text: &str, line: f32, t: &Look) -> El {
+    let lines = text.lines().enumerate().map(|(i, l)| rune::text(l.to_owned()).key(format!("l{i}")).font(look::NOTE).color(t.secondary).wrap().w_full().min_h(line).selectable(true));
+    col().key("call-notes-read").w_full().min_h(MIN_LINES * line).selection_group(true).children(lines)
+}
+
+impl Teams {
+    /// A key in the editor before the field takes it: Escape goes to the
+    /// window's Escape (a bar menu open, else [`Teams::escape`]) with the
+    /// field keeping the keyboard, as the GPUI app's `Textarea` passes it
+    /// on unblurred (a rune field would blur on it); the field menu's
+    /// Paste asks for the clipboard.
+    fn call_notes_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Escape {
+            if !self.call_key(ev, tx) {
+                self.escape(tx);
+            }
+            return true;
+        }
+        crate::menus::field::sent_paste(ev, tx)
+    }
 }
 
 #[cfg(test)]

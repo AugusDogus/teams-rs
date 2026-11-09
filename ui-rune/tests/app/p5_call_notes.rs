@@ -285,6 +285,39 @@ fn return_in_a_bullet_carries_the_list_on_and_typing_goes_on_there() {
     assert!(paragraphs.unwrap_or_default().iter().any(|p| p.text == "Mira shares the updated mocks by Thursday." && p.list_level == Some(0)));
 }
 
+/// The page's paragraph `text`'s list level, if it is there.
+fn list_level_of(rt: &Runtime<Teams>, text: &str) -> Option<Option<u32>> {
+    rt.state.m.read().call.ui.notes.as_ref().and_then(|n| match &n.state {
+        NotesState::Ready(p) => p.text.doc.paragraphs().into_iter().find(|p| p.text == text).map(|p| p.list_level),
+        _ => None,
+    })
+}
+
+#[test]
+fn return_at_a_bullets_end_taken_back_by_backspace_leaves_the_bullet_a_bullet() {
+    let mut o = open_notes(Role::Live, &["doc:read", "doc:write"]);
+    until(&mut o.rt, "writable", writable);
+    caret_after(&mut o.rt, "Release timing");
+    press(&mut o.rt, Key::Enter, Mods::default());
+    assert!(editor(&o.rt).contains("\n• Release timing\n• \nMira"), "{}", editor(&o.rt));
+    // Backspace: the new line's lead goes, a plain empty line left.
+    press(&mut o.rt, Key::Backspace, Mods::default());
+    assert!(editor(&o.rt).contains("\n• Release timing\n\nMira"), "{}", editor(&o.rt));
+    assert_eq!(caret(&o.rt), editor(&o.rt).find("timing\n\n").map(|i| i + "timing\n".len()).unwrap_or_default(), "at the empty line's start");
+    // Backspace again: the empty line goes, and the bullet before it is
+    // still a bullet, as the GPUI app leaves it.
+    press(&mut o.rt, Key::Backspace, Mods::default());
+    assert!(editor(&o.rt).contains("\n• Release timing\nMira"), "{}", editor(&o.rt));
+    assert_eq!(list_level_of(&o.rt, "Release timing"), Some(Some(0)), "Release timing is still a bullet");
+    until(&mut o.rt, "the three ops submitted", |_| o.stub.submitted().len() == 3);
+    // The last took out the empty line's marker: one remove, no change to
+    // any paragraph's list.
+    let last: Value = serde_json::from_str(o.stub.submitted()[2][2][0][0]["contents"].as_str().unwrap_or_default()).unwrap_or_default();
+    let op = &last["contents"]["contents"]["content"]["contents"];
+    assert_eq!(op["type"], 1, "a remove: {op}");
+    assert_eq!(op["pos2"].as_u64().zip(op["pos1"].as_u64()).map(|(b, a)| b - a), Some(1), "of one marker: {op}");
+}
+
 #[test]
 fn others_edits_land_around_the_caret() {
     let mut o = open_notes(Role::Live, &["doc:read", "doc:write"]);
@@ -331,6 +364,45 @@ fn an_observer_follows_the_notes_and_the_gate_refuses_its_edits() {
     o.stub.others_op(json!({"type": 0, "pos1": 0, "seg": "Weekly "}));
     until(&mut o.rt, "their text in", |rt| editor(rt).starts_with("# Weekly Agenda\n"));
     assert!(o.stub.submitted().is_empty(), "nothing submitted: {:?}", o.stub.frames());
+}
+
+#[test]
+fn an_observers_notes_can_still_be_selected_and_copied() {
+    let mut o = open_notes(Role::Observer { live_refused: None }, &["doc:read", "doc:write"]);
+    until(&mut o.rt, "the page read and followed", |rt| page(rt).is_some() && rt.find("call-notes-refused").is_some());
+    settle_a_moment(&mut o.rt);
+    let clipboard = rune::clipboard::memory();
+    o.rt.use_clipboard(&clipboard);
+    // A drag from the page's first line to past the end of its last, as
+    // the GPUI app's disabled Textarea still selects, then Ctrl+C.
+    let read = element(&o.rt, "call-notes-read").path;
+    let lines: Vec<rune::ElementInfo> = o.rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{read}/")) && e.text.is_some()).collect();
+    let (first, last) = (lines.first().map(|e| e.rect), lines.last().map(|e| e.rect));
+    let (Some(first), Some(last)) = (first, last) else { panic!("the page's lines: {lines:?}") };
+    let (x0, y0) = (first[0] + 1.0, first[1] + first[3] / 2.0);
+    let (x1, y1) = (last[0] + last[2] + 30.0, last[1] + last[3] / 2.0);
+    o.rt.pointer_move(x0, y0);
+    o.rt.pointer_down(x0, y0);
+    o.rt.pointer_move(x1, y1);
+    o.rt.frame(1.0 / 60.0);
+    o.rt.pointer_up(x1, y1);
+    o.rt.frame(1.0 / 60.0);
+    o.rt.key(rune::KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+    o.rt.frame(1.0 / 60.0);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(SHOWN.trim_end_matches('\n')), "the page as it reads");
+    assert!(o.stub.submitted().is_empty(), "nothing submitted");
+}
+
+#[test]
+fn escape_in_the_notes_keeps_the_keyboard_there() {
+    let mut o = open_notes(Role::Live, &["doc:read", "doc:write"]);
+    until(&mut o.rt, "writable", writable);
+    caret_after(&mut o.rt, "Release timing");
+    press(&mut o.rt, Key::Escape, Mods::default());
+    o.rt.frame(1.0 / 60.0);
+    assert!(o.rt.state.ui.call_here.notes.edit.focused, "still focused, as the GPUI app's Textarea passes Escape on unblurred");
+    typed(&mut o.rt, "!");
+    assert!(editor(&o.rt).contains("\n• Release timing!\n"), "typing goes on there: {}", editor(&o.rt));
 }
 
 #[test]
