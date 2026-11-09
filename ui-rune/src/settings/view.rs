@@ -130,7 +130,8 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.kit.c.page)
-        .child(el().w_full().h(48.0).window_drag())
+        // Edged once the page is scrolled, as the GPUI app's title strip.
+        .child(el().w_full().h(48.0).window_drag().children(crate::scrollbar::scrolled_edge(s, surface, t.border)))
         .child(scroll)
         .children(crate::notice::view(s, 12.0));
     row().grow(1.0).min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)

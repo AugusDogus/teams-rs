@@ -315,3 +315,26 @@ fn a_glide_up_the_transcript_rides_rows_measured_above_it_without_a_jump() {
     let total = seen.last().copied().unwrap_or_default() - seen[0];
     assert!((total - 840.0).abs() < 1.0, "seven notches, 840 points: {total} over {steps:?}");
 }
+
+/// The settings title strip's edge as drawn: its rect and opacity, none
+/// while it isn't drawn.
+fn title_edge(rt: &Runtime<Teams>) -> Option<([f32; 4], f32)> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-scroll-bar-edge")).map(|e| (e.rect, e.opacity)).filter(|(_, o)| *o > 0.0)
+}
+
+#[test]
+fn the_settings_title_strip_is_edged_once_the_page_scrolls_off_its_top() {
+    let mut rt = testing::runtime_sized(testing::sidebar_of(3), (1100.0, 500.0));
+    rt.update(|s, _| s.open_settings_at(teams_rune::SettingsPage::General));
+    settle(&mut rt);
+    assert_eq!(title_edge(&rt), None, "at the top, no edge");
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 1.5));
+    frames(&mut rt, 2);
+    let content = element(&rt, "settings-content").rect;
+    let Some((r, opacity)) = title_edge(&rt) else { panic!("scrolled: the strip is edged") };
+    assert_eq!(opacity, 1.0);
+    assert_eq!((r[0], r[1], r[2], r[3]), (content[0], content[1] + 47.0, content[2], 1.0), "a hairline across the foot of the 48 point strip");
+    rt.update(|_, tx| tx.scroll_to_y("settings-scroll", 0.5));
+    frames(&mut rt, 2);
+    assert_eq!(title_edge(&rt), None, "within a point of the top: gone, as the GPUI app's");
+}

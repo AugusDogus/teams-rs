@@ -206,11 +206,14 @@ pub struct Bar {
     pub scrollable: bool,
     /// Its wheel glide and trackpad momentum.
     smooth: Smooth,
+    /// 1 while the list is scrolled more than a point off its top, else 0:
+    /// the opacity of an edge under what sits over it ([`scrolled_edge`]).
+    off_top: Live<f32>,
 }
 
 impl Default for Bar {
     fn default() -> Bar {
-        Bar { seen: Rc::default(), thumb: Live::new([0.0; 4]), opacity: Live::new(0.0), last_scroll: None, hovered: false, grab: None, scrollable: false, smooth: Smooth::default() }
+        Bar { seen: Rc::default(), thumb: Live::new([0.0; 4]), opacity: Live::new(0.0), last_scroll: None, hovered: false, grab: None, scrollable: false, smooth: Smooth::default(), off_top: Live::new(0.0) }
     }
 }
 
@@ -344,7 +347,7 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
     let width = if bar.active() { THUMB_W_ACTIVE } else { THUMB_W };
     let height = rune::memo::layout(&surface.key()).map_or(0.0, |r| r[3]);
     let window_h = window_height();
-    let (seen, thumb, opacity) = (bar.seen.clone(), bar.thumb.clone(), bar.opacity.clone());
+    let (seen, thumb, opacity, off_top) = (bar.seen.clone(), bar.thumb.clone(), bar.opacity.clone(), bar.off_top.clone());
     // The view runs again for a resize or a hover: the thumb is put where
     // it belongs now, as the next scroll would.
     let mut now = seen.get();
@@ -366,7 +369,17 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
             if scrolled {
                 opacity.set(1.0);
             }
+            off_top.set(if at.offset[1] > 1.0 { 1.0 } else { 0.0 });
         })
+}
+
+/// A hairline in `color` across the foot of the strip it is put in, over
+/// `surface`'s list, shown while the list is scrolled more than a point
+/// off its top (the GPUI app's settings title strip, `settings.rs`'s
+/// `content_scrolled`). A live value, so scrolling runs no view.
+pub fn scrolled_edge(s: &Teams, surface: Surface, color: rune::Color) -> Option<El> {
+    let bar = s.ui.scrollbars.get(surface)?;
+    Some(el().key(format!("{}-edge", surface.track_key())).pin(Some(0.0), None, Some(0.0), Some(0.0)).h(1.0).fill(color).live_opacity(&bar.off_top).inert())
 }
 
 /// `scroller`, a sideways scroll view inside `within`'s list (a code
