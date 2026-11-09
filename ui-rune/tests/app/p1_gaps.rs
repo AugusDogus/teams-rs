@@ -10,6 +10,7 @@
 use rune::{Key, Mods, Runtime};
 use teams_model::AppView;
 use teams_rune::testing::{self, DESIGN_REVIEW, element, fixture_me, fixtures, press, settle, tap};
+use teams_rune::menus::field::Field;
 use teams_rune::{Pane, Role, Teams};
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
@@ -391,3 +392,67 @@ fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
     assert!(rt.state.composer(Pane::Main).edit.focused && !rt.state.ui.shell.filter.focused, "the composer has the keyboard");
     assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello");
 }
+
+/// Shift+F10 and the Menu key open the focused field's menu, as a
+/// secondary press on it does (rune hands either key, when nothing takes
+/// it first, to the focused element's `on_secondary_press`, at its lower
+/// left): the composer's, the sidebar filter's and the search palette
+/// field's. Escape closes it, the field keeping the keyboard. The chat
+/// rows take no focus (they stay out of the Tab order), so no row's menu
+/// opens from the keyboard.
+#[test]
+fn shift_f10_and_the_menu_key_open_the_focused_fields_menu() {
+    const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    let shift = Mods { shift: true, ..Mods::default() };
+    let menu = |rt: &Runtime<Teams>| rt.state.ui.menus.field_menu.map(|m| m.field);
+    let mut rt = shown(chat(DESIGN_REVIEW));
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    settle(&mut rt);
+    press(&mut rt, Key::Function(10), shift);
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Composer(Pane::Main)), "Shift+F10 in the composer");
+    assert!(rt.find("field-menu").is_some(), "drawn");
+    let input = element(&rt, "composer-input").rect;
+    let at = rt.state.ui.menus.field_menu.map(|m| m.at).unwrap_or_default();
+    assert!((at.0 - input[0]).abs() < 1.0 && (at.1 - (input[1] + input[3])).abs() < 1.0, "at the field's lower left: {at:?} {input:?}");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), None, "Escape closes it");
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the composer keeps the keyboard");
+    press(&mut rt, Key::ContextMenu, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Composer(Pane::Main)), "the Menu key in the composer");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+
+    press(&mut rt, Key::Command('e'), CTRL);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.filter.focused, "Ctrl+E: the filter has the keyboard");
+    press(&mut rt, Key::ContextMenu, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Filter), "the Menu key in the filter");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), None);
+    press(&mut rt, Key::Function(10), shift);
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Filter), "Shift+F10 in the filter");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.filter.focused, "the filter keeps the keyboard");
+
+    press(&mut rt, Key::Command('k'), CTRL);
+    settle(&mut rt);
+    assert!(rt.state.ui.palette.field.focused, "Ctrl+K: the palette's field has the keyboard");
+    press(&mut rt, Key::Function(10), shift);
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Palette), "Shift+F10 in the palette");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), None);
+    assert!(rt.state.ui.palette.field.focused, "the palette's field keeps the keyboard, the palette open");
+    press(&mut rt, Key::ContextMenu, Mods::default());
+    settle(&mut rt);
+    assert_eq!(menu(&rt), Some(Field::Palette), "the Menu key in the palette");
+}
+

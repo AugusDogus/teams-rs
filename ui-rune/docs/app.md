@@ -69,10 +69,10 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Space (no field focused) | play or pause the last video; never a call-bar or player button pressed by the pointer (`keeps_focus`, `labels_call`, `m14_video`); over the window, the video's dialog takes Space itself, its Close having the keyboard as it opens | guarded |
 | Space (a settings switch or kit button focused) | flips or presses it | yes |
 | Tab, Shift+Tab | walk the kit controls (the sidebar's toggle, filter, bell, New chat and Settings, the top bar's buttons, dialog fields and buttons, settings switches); the chat and nav rows, the composer's tools, the call bar and the agent approval card's buttons stay out of it | yes |
-| Up, Down, Home, End, Enter (our menus) | as the GPUI app's | |
+| Up, Down, Home, End, Enter (our menus) | nothing yet: our menus' rows take no focus and the panel is no focus group, so the keyboard reaches no row (a menu opened by Shift+F10 is used with the pointer, or closed with Escape); rune moves focus with the arrows inside a `role("menu")` focus group of focusable rows, which is how they would take them. The GPUI app's menus take them | |
 | Left, Right (a segmented control focused: Activity's tabs, the org view's, the calendar's views, Appearance, Event/Series, sheet tabs) | the next segment, chosen as it is reached (kit `SegmentedControl`) | yes |
 | Up, Down (settings pages focused) | the next page, shown as it is reached (kit `Sidebar`) | yes |
-| Shift+F10, Menu key | not wired: the rows are out of the Tab order and the field menu opens from the pointer | |
+| Shift+F10, Menu key (the composer, the filter or the palette's field focused) | the field's menu, hung from its lower left, as a secondary press opens it: rune hands either key, when no handler takes it, to the focused element's `on_secondary_press` (it always has; it was never a rune gap), which the composer's field and `PlainField`'s editor carry (`p1_gaps`). The rows take no focus (out of the Tab order), so no row's menu opens from the keyboard | yes |
 | Escape (New event) | closes an open picker, then the form | |
 | Enter (attendee field) | invites the first suggestion; the list never takes the keyboard (kit `PopupList`) | |
 | any key (agent approval card showing) | none answers it: Allow and Deny are out of the Tab order and never focused, a pointer press only (`m6_mcp`) | yes |
