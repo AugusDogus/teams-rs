@@ -1,40 +1,50 @@
 //! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`), inside
-//! rune-kit's `SplitView` pane: the pane's title-bar row holds "Teams" and
+//! rune-kit's `SplitView` pane: over the pane's title-bar row, "Teams" and
 //! the loader while the chat list loads ([`header`], beside the kit's
-//! toggle); under it ([`view`]) the filter (a kit `TextInput` drawn as T3
-//! Code's search row) with New chat beside it, the Calendar row with the
-//! Activity bell (its dot when anything is unread or a meeting's reminder
-//! rings), the calendar's month under it while the calendar shows,
-//! Recordings (kit `SidebarRow`s), the list of chats and teams
-//! ([`crate::sidebar_rows`], ours), the stack of meetings due and unread
-//! activity (`crate::activity::stack`), and the footer (Settings and my
-//! avatar, which opens my presence's menu). New chat opens the palette on
-//! people; Settings opens the settings page (`crate::settings`). The
-//! buttons are the kit's, each with its tooltip and shortcut
-//! (`shortcuts.rs`).
+//! toggle); under it ([`view`]) the filter (the kit's plain field as
+//! `PlainField` builds it, drawn as T3 Code's search row) with New chat
+//! beside it, the Calendar row with the Activity bell (its dot when
+//! anything is unread or a meeting's reminder rings), the calendar's month
+//! under it while the calendar shows, Recordings (kit `SidebarRow`s), the
+//! list of chats and teams ([`crate::sidebar_rows`], ours), the stack of
+//! meetings due and unread activity (`crate::activity::stack`), and the
+//! footer (Settings and my avatar, which opens my presence's menu). New
+//! chat opens the palette on people; Settings opens the settings page
+//! (`crate::settings`). The buttons are the kit's, each with its tooltip
+//! and shortcut (`shortcuts.rs`).
 
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::shell::SidebarRow;
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
+use rune_kit::shell::{SidebarRow, TOOLBAR_HEIGHT};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader};
 use teams_model::AppView;
 
 use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
+use crate::plain_field::PlainField;
 use crate::shortcuts::{self, Act};
 use crate::sidebar_rows;
 use crate::state::Teams;
 
+/// The kit toggle's side in the pane's title-bar row (`SidebarToggle`'s
+/// Regular size), and the room left before it.
+const TOGGLE_ROOM: f32 = 24.0 + 8.0;
+
 /// What sits in the pane's title-bar row, beside the kit's toggle: "Teams",
 /// and the GPUI app's 13 pt spinner (the kit's loader) while the chat
-/// list loads.
-pub fn header(s: &Teams, t: &Look) -> El {
+/// list loads. `SplitView` has no slot there, so it is laid over that row
+/// from the pane's body, which starts under it (it costs the list no row
+/// of chats, critique 5), fading and clipped with the pane as it folds;
+/// inert, so a press on it drags the window as the row does.
+fn header(s: &Teams, t: &Look) -> El {
     row()
         .key("sidebar-header")
-        .w_full()
+        .pin(Some(0.0), Some(-TOOLBAR_HEIGHT), Some(TOGGLE_ROOM), None)
+        .h(TOOLBAR_HEIGHT)
         .pl(8.0)
         .gap(8.0)
         .items_center()
+        .inert()
         .child(text("Teams").font(look::TITLE).color(t.text))
         .children(s.updates_loading().then(|| loader(s, "sidebar-loading", 13.0, t)))
 }
@@ -48,8 +58,8 @@ pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
     Loader::new().size(size).build(&t.kit).key(key)
 }
 
-/// The pane's body, under its title-bar row: keyed `sidebar-slot`, on the
-/// sidebar's ground.
+/// The pane's body, under its title-bar row, with [`header`] over that
+/// row: keyed `sidebar-slot`, on the sidebar's ground.
 pub fn view(s: &Teams, t: &Look) -> El {
     // Offline with nothing cached there is nothing to wait for, so the
     // note says why the list is empty; online the list stays empty under
@@ -83,6 +93,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(body)
         .children(crate::activity::stack(s, t))
         .child(footer(s, t))
+        .child(header(s, t))
 }
 
 /// A kit icon button: ghost and muted, 24 points, labelled, its tooltip
@@ -104,31 +115,26 @@ pub fn icon_button(glyph: &'static rune::Icon, label: &str, act: Option<Act>, on
 /// clear while it filters; New chat beside it. The field keeps its keys:
 /// Up and Down walk the matches, Enter opens one, Escape clears then
 /// leaves, Alt+Up and Alt+Down walk the chats (`Teams::filter_key`); a
-/// secondary press is the text field's menu.
+/// secondary press is the text field's menu (`PlainField`, the kit's plain
+/// field with the menu on its editor).
 fn filter_row(s: &Teams, t: &Look) -> El {
     let shell = &s.ui.shell;
     let k = &t.kit;
-    let mut field = TextInput::new(&shell.filter)
+    let mut field = PlainField::new(&shell.filter)
         .placeholder("Search")
-        .width(None)
         .height(32.0)
-        .plain()
-        .leading_icon(k.glyph.search)
-        .leading_icon_size(16.0)
+        .leading_icon(k.glyph.search, 16.0)
         .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
         .on_change(|s: &mut Teams, _| s.filter_changed())
         .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
-        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx));
+        .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
+        .on_menu(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
     if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
-        field = field.clear_button().on_action(|s: &mut Teams, _| s.clear_filter());
+        field = field.clear_button(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {
         field = field.trailing(Keybind::new(shortcuts::keys(Act::Filter)).build(k));
     }
-    let field = field
-        .build(&field_kit(t))
-        .key("sidebar-filter")
-        .label("Search chats")
-        .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
+    let field = field.build(&field_kit(t)).key("sidebar-filter").label("Search chats");
     let search = el().key("act-search").grow(1.0).min_w(0.0).radius(k.radius.md).child(field);
     // The ground is one colour whether hovered, focused or both.
     let search = if shell.filter.focused { search.fill(k.c.hover).outline(1.0, -1.0, k.alpha(k.c.border_focus, 0.7)) } else { search.hover(k.c.hover) };

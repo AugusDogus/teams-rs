@@ -293,7 +293,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
     let first = f
         .anchor
         .ends_with("-press")
-        .then(|| rune::memo::layout(&f.anchor))
+        .then(|| rune::memo::window_layout(&f.anchor))
         .flatten()
         .map(|[x, y, ..]| (x - super::card::FLYOUT_OFFSET.0, y - super::card::FLYOUT_OFFSET.1));
     // The backdrop is there at once, so the panel brings itself in (a

@@ -1,6 +1,6 @@
 //! The window: rune-kit's `SplitView` (kit-plan §5), the sidebar's pane
-//! (its "Teams" title and loader in the pane's title-bar row with the
-//! kit's toggle, our own list under it) beside the main card, whose
+//! (its "Teams" title and loader laid over the pane's title-bar row beside
+//! the kit's toggle, our own list under it) beside the main card, whose
 //! toolbar band is the top bar (`topbar.rs`) over the open chat with its
 //! thread beside it, a channel's Files tab, the Activity view, the
 //! calendar or the Recordings view, the chat laid out under them; or the
@@ -101,7 +101,6 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // with it (OpenCode's; a palette's sidebar, `look::Look::palette`).
     let split = SplitView::new(main)
         .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, &t))
-        .sidebar_header(sidebar::header(s, &t))
         .toolbar(topbar::view(s, &t, &mut bar_floating))
         .toolbar_in_panel()
         .frame_inset(FRAME)

@@ -161,7 +161,7 @@ fn cursor(heading: Heading) -> Cursor {
 /// its session is held it has the session's cursor, the held button's
 /// drag being its own.
 pub fn on_middle(s: &Teams, surface: Surface, viewport: El) -> El {
-    let origin = rune::memo::layout(&surface.key()).map(|[x, y, ..]| (x, y));
+    let origin = rune::memo::window_layout(&surface.key()).map(|[x, y, ..]| (x, y));
     let viewport = match s.ui.autoscroll.as_ref().filter(|a| a.surface == surface && a.held()) {
         Some(session) => viewport.cursor(cursor(session.heading())),
         None => viewport,

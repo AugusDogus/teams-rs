@@ -1,18 +1,19 @@
 //! The palette drawn (the GPUI app's `render_search_overlay`): a card
 //! near the window's top over the scrim, ours on rune-kit's tokens as
 //! deadbolt draws its own (the kit's dialog surface, glass while it is on),
-//! its field (a plain kit `TextInput`) after the submenu's crumb (a kit
-//! `Badge`), the people picked for a new group, the rows by group (the
-//! highlighted one lit, the words searched for standing out in a row's
-//! second line, a shortcut as a kit `Keybind`), and the keys along its
-//! foot as `Keybind`s.
+//! its field (the kit's plain field as `PlainField` builds it) after the
+//! submenu's crumb (a kit `Badge`), the people picked for a new group, the
+//! rows by group (the highlighted one lit, the words searched for standing
+//! out in a row's second line, a shortcut as a kit `Keybind`), and the keys
+//! along its foot as `Keybind`s.
 
 use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
-use rune_kit::{Badge, BadgeVariant, Keybind, TextInput};
+use rune_kit::{Badge, BadgeVariant, Keybind};
 
 use super::{Item, Leading, SearchMode};
 use crate::chrome;
 use crate::look::Look;
+use crate::plain_field::PlainField;
 use crate::state::Teams;
 
 /// The palette over the window, while it is open.
@@ -66,19 +67,17 @@ pub fn view(s: &Teams) -> Option<El> {
     let results = col().key("palette-results").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
 
     let k = &t.kit;
-    let field = TextInput::new(&p.field)
+    let field = PlainField::new(&p.field)
         .placeholder("Search people and chats")
-        .width(None)
-        .plain()
         .text_style(k.ty.ui)
         .on_edit(|s: &mut Teams| &mut s.ui.palette.field)
         .on_change(|s: &mut Teams, tx| s.palette_changed(tx))
         .on_key(|s: &mut Teams, ev, tx| s.palette_key(ev, tx))
+        .on_menu(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y)))
         .build(k)
         .key("palette-field")
         .grow(1.0)
-        .min_w(0.0)
-        .on_secondary_press(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y)));
+        .min_w(0.0);
     let crumb = crumb.map(|c| Badge::new(c).variant(BadgeVariant::Subtle).build(k).key("palette-crumb"));
     let header = row()
         .w_full()

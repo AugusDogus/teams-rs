@@ -46,6 +46,7 @@ mod overlay_scenes;
 pub mod palette;
 mod panel_scenes;
 pub mod people;
+mod plain_field;
 mod prefs;
 pub mod profile;
 pub mod reactions;

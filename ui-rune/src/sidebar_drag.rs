@@ -178,7 +178,7 @@ pub fn marked(row: El, mark: Option<DropMark>, t: &Look) -> El {
 /// row was picked up (the GPUI app's `DragGhost`), while dragging.
 pub fn ghost(s: &Teams, cx: &mut Cx<Teams>) -> Option<El> {
     let drag = s.ui.side_drag.as_ref().filter(|d| d.dragging)?;
-    let [x, y, ..] = cx.layout(&format!("sidebar-rows/{}", drag.key))?;
+    let [x, y, ..] = cx.window_layout(&format!("sidebar-rows/{}", drag.key))?;
     let t = Look::current();
     let k = &t.kit;
     // Lifted as the kit's `SidebarRow` is while it is dragged: opaque, the

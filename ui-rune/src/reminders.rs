@@ -285,7 +285,7 @@ pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
 /// in it), and its menu opens there.
 pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
     let (id, anchor, pressed) = (event_id.to_owned(), key.clone(), key.clone());
-    let origin = rune::memo::layout(&key).map(|[x, y, ..]| (x, y));
+    let origin = rune::memo::window_layout(&key).map(|[x, y, ..]| (x, y));
     pill(key, "Snooze", &icons::CLOCK, false, t)
         .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
             if d.phase == Phase::Down
