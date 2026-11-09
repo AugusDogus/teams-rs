@@ -8996,6 +8996,7 @@ dependencies = [
  "futures-util",
  "glib",
  "gtk",
+ "libc",
  "log",
  "rand 0.8.8",
  "reqwest",
