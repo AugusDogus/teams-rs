@@ -80,21 +80,26 @@ fn glyph_key(pane: Pane, n: usize) -> String {
 
 /// `field` (`pane`'s box) in its viewport, as `rune::auto_grow` makes one:
 /// `lines.0` lines tall at least, growing with its text to `lines.1`, then
-/// scrolling with the caret kept in view; and each of its emoji drawn
-/// clear, its picture over it once its art is had. `style` is the field's
+/// scrolling with the caret kept in view; each of its emoji drawn clear,
+/// its picture over it once its art is had, and its chips over their
+/// clear pills (`chips.rs`). `style` is the field's
 /// text, `caret` its caret's colour.
 pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Color, lines: (usize, usize)) -> El {
     let line = style.line_px();
     let media = &s.m.read().media;
     let found = s.box_emoji(pane);
-    let mut field = field;
+    let chips = s.box_chips(pane);
+    let mut field = super::chips::keyed(pane, &chips, field);
     for (n, e) in found.iter().enumerate() {
         field = field.text_highlight(TextHighlight::new(e.range.clone(), Color::TRANSPARENT).color(Color::TRANSPARENT).pad(0.0).key(glyph_key(pane, n)));
     }
     let layer = layer_key(pane);
     let origin = rune::memo::layout(&layer);
     let caret_at = caret_index(s, pane);
-    let mut over = Vec::new();
+    let mut over = match origin {
+        Some(o) => super::chips::layer(s, pane, &chips, o, style, line),
+        None => Vec::new(),
+    };
     for (n, e) in found.iter().enumerate() {
         // No art yet: the clear character's slot stays empty.
         let Some(pixels) = media.animation(&e.animation()).or_else(|| media.picture(&e.still()).map(|p| p.pixels().clone())) else { continue };
@@ -150,9 +155,15 @@ impl Teams {
         self.m.read().emoji.glyphs.find(&shown, &c.emoji).into_iter().map(|(range, key)| BoxEmoji { range, key }).collect()
     }
 
-    /// The stills and animations `pane`'s box draws, each once.
+    /// The stills and animations `pane`'s box draws, each once: its
+    /// emoji's, and its chips' faces.
     fn box_pictures(&self, pane: Pane) -> (Vec<Pic>, Vec<Pic>) {
         let (mut stills, mut animations): (Vec<Pic>, Vec<Pic>) = (Vec::new(), Vec::new());
+        for face in super::chips::faces(&self.box_chips(pane)) {
+            if !stills.contains(&face) {
+                stills.push(face);
+            }
+        }
         for e in self.box_emoji(pane) {
             for (pic, list) in [(e.still(), &mut stills), (e.animation(), &mut animations)] {
                 if !list.contains(&pic) {

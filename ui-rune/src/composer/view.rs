@@ -127,16 +127,15 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
         .on_secondary_press(move |s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Composer(pane), (p.x, p.y), tx));
     if rich {
-        let (spans, strikes) = decorations(&c.edit.text, t);
-        let (accent, text_color, streamer) = (t.accent, t.text, t.streamer);
-        let chip = k.alpha(accent, 0.16);
+        let (mut spans, strikes) = decorations(&c.edit.text, t);
+        // Each chip's token at its label's size and weight; the pill drawn
+        // clear, its icon's room kept for the picture, and the chip drawn
+        // over it (`chips.rs`), its name blurred in streamer mode.
+        spans.extend(super::chips::spans(&s.box_chips(pane), FIELD));
+        let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
             let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };
-            // A mention's name is the draft's own text, which streamer
-            // mode can't scramble: its chip is drawn without it (the GPUI
-            // app's draws it smudged).
-            let ink = if streamer && !id.starts_with("image:") { text_color.alpha(0.0) } else { text_color };
-            PillStyle::new().bg(chip).fg(ink).icon(glyph)
+            PillStyle::new().bg(clear).fg(clear).icon(glyph)
         });
         // After everything else on the field, which would otherwise lay
         // its own (none) over them.

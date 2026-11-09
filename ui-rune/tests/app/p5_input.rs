@@ -4,9 +4,10 @@
 //! down, at the press; New event's attendee suggestions put away as their
 //! field lets the keyboard go, the press landing where it does; the names
 //! in the suggestion lists, New event's calendars, the event dialog's
-//! title and the Files path blurred in streamer mode.
+//! title and the Files path blurred in streamer mode; a picked person in
+//! the box drawn as the GPUI app's chip, their face and name.
 
-use rune::{ClipboardContent, Key, Mods, Runtime};
+use rune::{ClipboardContent, ElementInfo, Key, Mods, Runtime};
 use teams_model::calendar::CalView;
 use teams_model::new_event::EventPicker;
 use teams_model::streamer::scramble;
@@ -187,4 +188,47 @@ fn streamer_mode_blurs_the_names_kit_labels_held() {
     // The Files path's channel, a button once a folder is open in it.
     let rt = streamed("files-folder", |_| {});
     blurred(&rt, "files-crumb-0", "Incidents");
+}
+
+/// The box with Sam picked into it, and the frames after.
+fn with_sam(streamer: bool) -> Runtime<Teams> {
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    s.m.write().prefs.streamer_mode = streamer;
+    let c = s.composer_mut(Pane::Main);
+    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.set_text("thanks @Sam Adeyemi for the review");
+    s.restyle_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+#[test]
+fn a_picked_person_is_a_chip_of_their_face_and_name_over_the_clear_pill() {
+    let rt = with_sam(false);
+    let look = teams_rune::look::Look::current();
+    let chip = element(&rt, "chip-0-0");
+    assert_eq!(chip.fill, look.accent.alpha(0.11), "the accent at 11%, as the GPUI app's chip");
+    let inside = under(&rt, "chip-0-0");
+    assert!(inside.iter().any(|e| e.role == "image" || e.rect[2] > 10.0 && e.text.is_none() && e.fill.a > 0.0), "a face first: {inside:?}");
+    let label = inside.iter().find(|e| e.text.as_deref() == Some("Sam Adeyemi")).unwrap_or_else(|| panic!("the name: {inside:?}"));
+    assert!(label.blur == 0.0);
+    // The label over the pill's own words, which the field lays out at the
+    // label's size and weight and draws clear: its room is the chip's.
+    let field = element(&rt, "composer-input").path;
+    let marks: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{field}#mark-"))).collect();
+    let (sam, adeyemi) = (&marks[0], &marks[1]);
+    assert!((label.rect[0] - sam.rect[0]).abs() < 1.0, "the label where the field's words are: {:?} and {:?}", label.rect, sam.rect);
+    assert!((label.rect[0] + label.rect[2] - (adeyemi.rect[0] + adeyemi.rect[2])).abs() < 1.5, "as wide: {:?} and {:?}", label.rect, adeyemi.rect);
+    assert!(chip.rect[0] < sam.rect[0] - 20.0 && chip.rect[0] + chip.rect[2] > adeyemi.rect[0] + adeyemi.rect[2], "the chip round them: {:?}", chip.rect);
+
+    // In streamer mode the name is scrambled and blurred, as names are.
+    let rt = with_sam(true);
+    let words = scramble("Sam Adeyemi");
+    let label = under(&rt, "chip-0-0").into_iter().find(|e| e.text.as_deref() == Some(words.as_str())).unwrap_or_else(|| panic!("the scrambled name"));
+    assert!(label.blur > 0.0, "blurred: {label:?}");
 }

@@ -19,6 +19,7 @@
 //! the box says so, and a send it refuses leaves the text where it was.
 
 mod art;
+mod chips;
 mod emoji;
 mod keys;
 mod picker;
@@ -38,6 +39,7 @@ use teams_model::html::EmojiPicks;
 use teams_model::send::Outgoing;
 
 pub use art::{BoxEmoji, note_scale};
+pub use chips::{BoxChip, Chip};
 pub use emoji::{EmojiGlyphs, EmojiTable};
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
