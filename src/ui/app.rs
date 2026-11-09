@@ -1732,6 +1732,7 @@ impl AppRoot {
                 activity_count: 0,
                 part: Default::default(),
                 has_teams: false,
+                agenda: None,
                 recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),

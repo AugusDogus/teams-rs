@@ -29,6 +29,20 @@ use crate::util::PreviewIcon;
 
 pub const SIDEBAR_W: f32 = 280.;
 
+/// One of today's meetings in the calendar's sidebar agenda.
+#[derive(Clone, PartialEq)]
+pub struct AgendaItem {
+    pub id: String,
+    /// "9:00 AM", or "All day".
+    pub when: String,
+    pub title: String,
+    /// It has ended.
+    pub past: bool,
+    /// It is on now.
+    pub now: bool,
+    pub cancelled: bool,
+}
+
 /// Which part of the list the sidebar shows: the chats, or the teams and
 /// their channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -58,6 +72,8 @@ pub struct SidebarData {
     /// The part of the list shown, and whether there are teams to switch to.
     pub part: SidebarPart,
     pub has_teams: bool,
+    /// Today's meetings, in the calendar's sidebar (none outside it).
+    pub agenda: Option<Vec<AgendaItem>>,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -659,11 +675,11 @@ impl SidebarView {
     /// Chats | Teams: which part of the list shows, so a channel is a
     /// click away rather than past every chat. None without teams.
     fn render_section_switch(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.data.has_teams {
+        if !self.data.has_teams && self.data.agenda.is_none() {
             return None;
         }
         let pill = |id: &'static str, label: &'static str, part: SidebarPart, cx: &mut Context<Self>| {
-            let lit = self.data.part == part;
+            let lit = self.data.agenda.is_none() && self.data.part == part;
             div()
                 .id(id)
                 .flex_1()
@@ -699,6 +715,52 @@ impl SidebarView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Today's meetings under the calendar's month: each one's time and
+    /// title, a click opening it; what has ended dimmed, what's on now in
+    /// the accent.
+    fn render_agenda(&self, items: Vec<AgendaItem>, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let rows = items.into_iter().map(|item| {
+            let id = item.id.clone();
+            h_flex()
+                .id(SharedString::from(format!("agenda-{}", item.id)))
+                .h(px(30.))
+                .px(px(8.))
+                .gap(px(10.))
+                .rounded(px(7.))
+                .items_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(t.sidebar_item_background))
+                .when(item.past, |d| d.opacity(0.55))
+                .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
+                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.accent } else { t.text_tertiary }).child(item.when))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(t.text)
+                        .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
+                        .child(item.title),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let id = id.clone();
+                    this.with_app(cx, move |app, cx| app.open_event_by_id(&id, cx));
+                }))
+                .into_any_element()
+        });
+        let rows: Vec<AnyElement> = rows.collect();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .px(px(10.))
+            .pt(px(8.))
+            .child(div().px(px(8.)).pb(px(6.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text_muted).child("Today"))
+            .when(rows.is_empty(), |d| d.child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing else today.")))
+            .children(rows)
+            .into_any_element()
     }
 
     /// The footer: you (your picture and name, which open the presence
@@ -1217,13 +1279,16 @@ impl Render for SidebarView {
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
                     ),
             )
-            // In the calendar its month sits right under the places; the
-            // list's switch belongs to the chats.
+            // The list's switch, in its place in every view (in the
+            // calendar it is the way back to a list); the calendar's month
+            // under it.
+            .children(self.render_section_switch(&t, cx))
             .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
-            .when(self.data.mini_month.is_none(), |d| d.children(self.render_section_switch(&t, cx)))
+            // In the calendar, today's meetings in the list's place.
+            .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls
             // so a row cut by the places above it ends at an edge.
-            .child(
+            .when(self.data.agenda.is_none(), |d| d.child(
                 div()
                     .relative()
                     .flex_1()
@@ -1302,7 +1367,7 @@ impl Render for SidebarView {
                                 .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 0.), gpui::linear_color_stop(t.sidebar, 0.65))),
                         )
                     }),
-            )
+            ))
             .children(self.render_activity_stack(cx))
             .child(self.render_footer(cx))
     }

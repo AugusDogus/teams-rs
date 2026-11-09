@@ -128,6 +128,7 @@ impl AppRoot {
             activity_count: self.activity_unread(),
             part: self.sidebar_part,
             has_teams: !self.teams.is_empty(),
+            agenda: (self.view == AppView::Calendar).then(|| self.today_agenda()),
             // Meetings about to start, which can't wait for a look at
             // Activity; the rest of the activity is there, the bell's dot
             // saying when it's new.
@@ -266,10 +267,46 @@ impl AppRoot {
         }
     }
 
-    /// Show a part of the sidebar's list, from the top.
+    /// Show a part of the sidebar's list, from the top: from another view
+    /// (the calendar), back in the chats.
     pub(in crate::ui) fn show_sidebar_part(&mut self, part: crate::ui::sidebar::SidebarPart, cx: &mut Context<Self>) {
+        if self.view != AppView::Chat {
+            self.show_chat(cx);
+        }
+        if self.sidebar_part != part {
+            // The part asked for, not the open conversation's.
+            self.sidebar_reveal_pending = None;
+        }
         self.sidebar_part = part;
         cx.notify();
+    }
+
+    /// Today's meetings for the calendar's sidebar, in order: all-day ones
+    /// first.
+    fn today_agenda(&self) -> Vec<crate::ui::sidebar::AgendaItem> {
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        let mut events: Vec<&EventVm> = self.events.iter().filter(|e| e.start.is_some_and(|s| s.date_naive() == today)).collect();
+        events.sort_by_key(|e| (!e.all_day, e.start));
+        events.dedup_by(|a, b| a.id == b.id);
+        events
+            .into_iter()
+            .map(|e| crate::ui::sidebar::AgendaItem {
+                id: e.id.clone(),
+                when: if e.all_day { "All day".into() } else { e.start.map(|s| s.format("%-I:%M %p").to_string()).unwrap_or_default() },
+                title: e.subject.clone(),
+                past: !e.all_day && e.end.is_some_and(|end| end <= now),
+                now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
+                cancelled: e.cancelled,
+            })
+            .collect()
+    }
+
+    /// Open the event with this id, as a click on its card does.
+    pub(in crate::ui) fn open_event_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(e) = self.events.iter().find(|e| e.id == id).cloned() {
+            self.open_event(e, cx);
+        }
     }
 
     /// Beside the chat's title: a person's presence, or a group's member
