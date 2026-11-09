@@ -129,13 +129,18 @@ fn an_emoji_picture_reads_as_its_character() {
 /// A window with one chat whose messages are the fixtures, open in the
 /// main pane, at its first message.
 fn fixtures_drawn() -> rune::Runtime<teams_rune::Teams> {
-    let files = [
+    drawn(&[
         include_str!("../fixtures/html/table.html"),
         include_str!("../fixtures/html/headings.html"),
         include_str!("../fixtures/html/ol.html"),
         include_str!("../fixtures/html/code.html"),
         include_str!("../fixtures/html/quote.html"),
-    ];
+    ])
+}
+
+/// A window with one chat whose messages are `files`, a minute apart,
+/// open in the main pane, at its first message.
+fn drawn(files: &[&str]) -> rune::Runtime<teams_rune::Teams> {
     let messages: Vec<serde_json::Value> = files
         .iter()
         .enumerate()
@@ -216,4 +221,45 @@ fn a_quote_is_drawn_on_its_own_ground() {
     let after = texts.iter().find(|e| e.text.as_deref() == Some("after the rule")).map(|e| e.rect).unwrap_or_default();
     // Inset by the 4 pt edge and 15 pt of padding.
     assert!(small[0] >= after[0] + 18.0, "{small:?} {after:?}");
+}
+
+/// The paint of text glyphs (rune's glyph kind) inside `r`.
+fn glyphs_inside(rt: &rune::Runtime<teams_rune::Teams>, r: [f32; 4]) -> Vec<[f32; 4]> {
+    let inside = |g: [f32; 4]| g[0] + g[2] / 2.0 >= r[0] && g[0] + g[2] / 2.0 <= r[0] + r[2] && g[1] + g[3] / 2.0 >= r[1] && g[1] + g[3] / 2.0 <= r[1] + r[3];
+    rt.instances.iter().filter(|i| i.params[1] == 2.0 && inside(i.rect)).map(|i| i.rect).collect()
+}
+
+/// main's 2bd7a56 fixed the GPUI app's inline flow, which wrapped a
+/// paragraph with inline runs for the window's default text (16 px) and
+/// drew it at the paragraph's own (14 px): short, ragged lines. Here a
+/// paragraph is one rich text whose style (14 pt on 22.6, not rune's 13 pt
+/// default) is its own, wrapped and drawn with it: the box it was measured
+/// for holds exactly the lines drawn, one every 22.6 points, none past its
+/// width, each but the last filled to within a word of it.
+#[test]
+fn a_paragraph_with_inline_runs_is_drawn_on_the_lines_it_was_measured_for() {
+    let words = "<b>bold</b> plain <i>tilted</i> <a href=\"https://example.com/x\">a link</a> <code>code</code> \u{1f642} words";
+    let html = format!("<p>{}</p>", [words; 8].join(" and "));
+    let mut rt = drawn(&[&html]);
+    let texts = texts_of(&mut rt, 0);
+    let para = texts.iter().find(|e| e.key.as_deref() == Some("b0.0")).unwrap_or_else(|| panic!("no paragraph: {texts:?}"));
+    let [x, y, w, h] = para.rect;
+    let line = teams_rune::html_view::TEXT.line_px();
+    let lines = (h / line).round();
+    assert!(lines >= 3.0 && (h - lines * line).abs() < 0.5, "a box of whole {line} pt lines, several: {:?}", para.rect);
+    let glyphs = glyphs_inside(&rt, para.rect);
+    let last = lines as usize - 1;
+    let mut rows = vec![Vec::new(); last + 1];
+    for g in &glyphs {
+        let at = ((g[1] + g[3] / 2.0 - y) / line).floor() as usize;
+        rows[at.min(last)].push(*g);
+    }
+    for (n, row) in rows.iter().enumerate() {
+        assert!(!row.is_empty(), "line {n} of {lines} drawn");
+        let right = row.iter().map(|g| g[0] + g[2]).fold(f32::MIN, f32::max);
+        assert!(right <= x + w + 1.0, "line {n} within the measured width: {right} > {}", x + w);
+        if n < last {
+            assert!(right >= x + w - 60.0, "line {n} filled to within a word of the width: {right} of {}", x + w);
+        }
+    }
 }
