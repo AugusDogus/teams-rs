@@ -725,6 +725,13 @@ impl Theme {
             .backdrop_matrix(saturate(if self.is_dark { 1.08 } else { 1.14 }))
     }
 
+    /// Links in text: the accent lifted toward the text's side, so a long
+    /// linked passage reads as comfortably as the text around it (the
+    /// bare accent is too dark to read at length on the dark canvas).
+    pub fn link(&self) -> Hsla {
+        if self.is_dark { mix(self.accent, gpui::white(), 0.32) } else { mix(self.accent, gpui::black(), 0.12) }
+    }
+
     /// The frosted glass the composer is made of (T3 Code's composer's):
     /// its surface at the glass opacity, in the dark a little lighter than
     /// the canvas with a hair of light along its top edge, in the light the

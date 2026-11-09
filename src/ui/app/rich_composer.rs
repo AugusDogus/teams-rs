@@ -33,7 +33,7 @@ impl StylerPalette {
     pub fn from_theme(cx: &gpui::App) -> Self {
         let t = Theme::current(cx);
         let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
-        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.accent, text: t.text, mono }
+        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), text: t.text, mono }
     }
 }
 

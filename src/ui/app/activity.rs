@@ -659,7 +659,7 @@ impl AppRoot {
                                 d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(chat.preview.clone()))
                             }),
                     )
-                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
+                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age))),
             );
         }
         v_flex()
@@ -714,7 +714,7 @@ impl AppRoot {
                             d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
                         }),
                 )
-                .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age))),
+                .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age))),
         )
         .into_any_element()
     }

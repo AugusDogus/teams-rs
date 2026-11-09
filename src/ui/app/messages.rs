@@ -662,14 +662,15 @@ impl AppRoot {
             .blockquote(quote)
     }
 
-    /// Links and mentions in message text take our accent, as the official
-    /// client draws them, instead of the HTML renderer's default link colour.
+    /// Links and mentions in message text take our accent's link tone, as
+    /// the official client draws them in its accent, instead of the HTML
+    /// renderer's default link colour.
     pub(super) fn tint_links(cx: &mut App) {
         let t = Theme::current(cx);
         let theme = CpntTheme::global_mut(cx);
-        theme.link = t.accent;
-        theme.link_hover = t.accent;
-        theme.link_active = t.accent;
+        theme.link = t.link();
+        theme.link_hover = t.link();
+        theme.link_active = t.link();
         // And the text selection, which the renderer paints from its theme.
         theme.selection = t.selection;
     }
@@ -867,7 +868,7 @@ impl AppRoot {
         v_flex()
             .w_full()
             .items_center()
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_ghost)))
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary)))
             .when(unread_line, |col| col.child(divider("New messages".into(), t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
@@ -1752,15 +1753,15 @@ impl AppRoot {
                                     msg,
                                     div()
                                         .text_size(px(11.))
-                                        .text_color(t.text_ghost)
+                                        .text_color(t.text_tertiary)
                                         .child(msg.time.clone())
                                         .into_any_element(),
                                 ))
                                 .when_some(receipt, |d, receipt| {
                                     let (label, color) = match receipt {
                                         Receipt::Seen => ("Seen", t.accent),
-                                        Receipt::Sent => ("Sent", t.text_ghost),
-                                        Receipt::Sending => ("Sending", t.text_ghost),
+                                        Receipt::Sent => ("Sent", t.text_tertiary),
+                                        Receipt::Sending => ("Sending", t.text_tertiary),
                                         Receipt::Failed => ("Not sent", t.danger),
                                     };
                                     let listed = !seen_by.is_empty();
@@ -1834,7 +1835,7 @@ impl AppRoot {
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(t.text_ghost)
+                                    .text_color(t.text_tertiary)
                                     .child(msg.time.clone()),
                             )
                             .into_any_element(),

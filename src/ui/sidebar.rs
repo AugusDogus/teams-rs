@@ -602,7 +602,7 @@ impl SidebarView {
                         chat.last_time
                             .as_deref()
                             .and_then(rel_time)
-                            .map(|age| div().text_size(px(11.)).text_color(t.text_ghost).child(age)),
+                            .map(|age| div().text_size(px(11.)).text_color(t.text_tertiary).child(age)),
                     ),
             )
             .into_any_element()
@@ -794,7 +794,7 @@ impl SidebarView {
                                     d.child(div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_tertiary).child(card.preview.clone()))
                                 }),
                         )
-                        .when(!hovered && !meeting, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))),
+                        .when(!hovered && !meeting, |d| d.children(rel_time(&card.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age)))),
                 )
                 // A meeting's Join and Snooze, beside its Dismiss.
                 .when(hovered && open && meeting, |d| {
