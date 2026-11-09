@@ -1623,6 +1623,19 @@ impl AppRoot {
         let organizer_ids: HashMap<&str, &str> =
             self.names.iter().filter(|(_, name)| organizers.contains(name.as_str())).map(|(id, name)| (name.as_str(), id.as_str())).collect();
         let mut grid = h_flex().w_full().items_start().relative().child(gutter);
+        // Live "now" line, across the week from the axis, drawn first so
+        // the event cards cover it rather than it crossing their titles.
+        if range_has_today {
+            grid = grid.child(
+                div()
+                    .absolute()
+                    .left(px(GUTTER_W))
+                    .right_0()
+                    .top(px(now_frac * HOUR_H))
+                    .h(px(2.))
+                    .bg(t.accent),
+            );
+        }
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
@@ -1767,18 +1780,6 @@ impl AppRoot {
                 );
             }
             grid = grid.child(col);
-        }
-        // Live "now" line, across the week from the axis.
-        if range_has_today {
-            grid = grid.child(
-                div()
-                    .absolute()
-                    .left(px(GUTTER_W))
-                    .right_0()
-                    .top(px(now_frac * HOUR_H))
-                    .h(px(2.))
-                    .bg(t.accent),
-            );
         }
 
         v_flex()
@@ -2044,7 +2045,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let Placement { top, height, lane, lanes, room } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
-    let fill = hue.opacity(if active { 0.32 } else if e.cancelled { 0.0 } else { 0.18 });
+    // Opaque, the canvas tinted with the hue, so what is under a card (the
+    // now line, a gridline) doesn't show through it.
+    let fill = if e.cancelled { t.canvas } else { crate::theme::mix(t.canvas, hue, if active { 0.32 } else { 0.18 }) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2056,9 +2059,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     };
     // A link for a place (a meeting's join URL pasted in) says less than
     // its name: a Teams link is "Microsoft Teams", any other is left out.
-    let place = if (e.online && e.location.is_empty()) || e.location.contains("teams.microsoft.com") {
-        "Microsoft Teams".to_string()
-    } else if e.location.starts_with("http") {
+    // A place only when it's somewhere: "Microsoft Teams Meeting", a join
+    // link or a pasted URL says nothing a card needs (the flyout has it).
+    let place = if e.location.starts_with("http") || e.location.starts_with("Microsoft Teams") {
         String::new()
     } else {
         e.location.clone()
@@ -2118,7 +2121,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .cursor_pointer()
         .rounded(px(5.))
         .bg(fill)
-        .hover(|d| d.bg(hue.opacity(if e.cancelled { 0.08 } else { 0.26 })))
+        .hover(|d| d.bg(crate::theme::mix(t.canvas, hue, if e.cancelled { 0.08 } else { 0.26 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
