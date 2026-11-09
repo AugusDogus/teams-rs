@@ -119,11 +119,11 @@ pub(in crate::ui) struct ActivityCard {
     pub kind: CardKind,
 }
 
-/// What a stack card is: an activity (someone did something), or a meeting
-/// about to start, with Join and Snooze beside its Dismiss.
+/// What a stack card is: a meeting about to start, with Join and Snooze
+/// beside its Dismiss. (Activities had cards too; they are left to the
+/// Activity view, the bell's dot saying when one is new.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum CardKind {
-    Activity,
     Meeting,
 }
 
@@ -325,30 +325,6 @@ impl AppRoot {
 
     pub(super) fn activity_unread(&self) -> usize {
         self.activity.iter().filter(|a| self.is_unread(a)).count()
-    }
-
-    /// The unread activities for the sidebar's stack, newest first.
-    pub(super) fn activity_cards(&self) -> Vec<ActivityCard> {
-        self.activity
-            .iter()
-            .filter(|a| self.is_unread(a))
-            .map(|a| {
-                let (verb, reaction) = self.activity_verb(a);
-                let line = match reaction {
-                    Some(key) => format!("{} {verb} {}", a.actor, reaction_fallback(&reaction_key(&key))),
-                    None => format!("{} {verb}", a.actor),
-                };
-                ActivityCard {
-                    id: a.id.clone(),
-                    actor: a.actor.clone(),
-                    actor_id: a.actor_id.clone().unwrap_or_default(),
-                    line,
-                    preview: a.preview.clone(),
-                    when: a.when.clone(),
-                    kind: CardKind::Activity,
-                }
-            })
-            .collect()
     }
 
     /// Mark one row read, here and on the service (the official client

@@ -122,8 +122,10 @@ impl AppRoot {
             // The bell's dot: something a tab lists, or a meeting card in
             // the stack (a snoozed one is out of sight, so out of the dot).
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
-            // Meetings about to start head the stack, then the activities.
-            activity_cards: self.meeting_cards().into_iter().chain(self.activity_cards()).collect(),
+            // Meetings about to start, which can't wait for a look at
+            // Activity; the rest of the activity is there, the bell's dot
+            // saying when it's new.
+            activity_cards: self.meeting_cards(),
             search: self.sidebar_search.clone(),
             highlight: self.sidebar_filter_active().then(|| self.sidebar_matches().get(self.sidebar_filter_ix).map(|c| c.id.clone())).flatten(),
             look: self.look(),

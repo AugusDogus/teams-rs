@@ -561,7 +561,9 @@ impl SidebarView {
                         None => div()
                             .truncate()
                             .text_size(px(12.5))
-                            .text_color(t.sidebar_text_muted)
+                            // The preview a step under the title, its age a
+                            // step under it.
+                            .text_color(t.text_secondary)
                             .child(chat.preview.clone()),
                         Some(kind) => {
                             // "You: " stays in front of the icon.
@@ -580,9 +582,9 @@ impl SidebarView {
                                 .items_center()
                                 .gap(px(3.))
                                 .text_size(px(12.5))
-                                .text_color(t.text_tertiary)
+                                .text_color(t.text_secondary)
                                 .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
-                                .child(svg_icon(name, 13., t.text_tertiary))
+                                .child(svg_icon(name, 13., t.text_secondary))
                                 .child(div().min_w_0().truncate().child(rest.to_string()))
                         }
                     }),
