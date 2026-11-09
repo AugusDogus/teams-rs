@@ -106,10 +106,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .frame_inset(FRAME)
         .sidebar_padding(PANE_PAD, PANE_PAD)
         .sidebar_toggle(SidebarToggle::new().in_header())
-        // Off macOS the system frame is above the window, with no traffic
-        // lights in it to clear; rune reports the headless default's for
-        // a window of a multi-window app there (`desktop.rs`), so 0.
-        .titlebar_inset(if cfg!(target_os = "macos") { cx.titlebar_inset() } else { 0.0 })
+        // The traffic lights' room on macOS; 0 elsewhere, where the
+        // system frame is above the window (`Cx::titlebar_inset` reports
+        // a headless window's traffic lights there).
+        .titlebar_inset(cx.chrome_insets().leading)
         .reduced_motion(cx.is_reduced_motion())
         .build(&t.kit);
     let under = covered || settings.is_some();
