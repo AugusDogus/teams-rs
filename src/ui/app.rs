@@ -393,7 +393,9 @@ fn end_of_local_date(date: chrono::NaiveDate) -> chrono::DateTime<chrono::Utc> {
 pub(super) fn presence_color(availability: Option<&str>, t: &Theme) -> Hsla {
     match availability {
         Some("Available") => hsla(0.36, 0.7, 0.42, 1.),
-        Some("Busy") | Some("DoNotDisturb") => t.danger,
+        // The official client's busy red (#C4314B), not the palette's:
+        // a theme's danger or accent can be the unread badge's hue.
+        Some("Busy") | Some("DoNotDisturb") => hsla(0.972, 0.6, 0.48, 1.),
         Some("BeRightBack") | Some("Away") => hsla(0.12, 0.9, 0.5, 1.),
         // The official client's out-of-office purple (#B4009E).
         Some("OutOfOffice") => hsla(0.84, 1.0, 0.353, 1.),

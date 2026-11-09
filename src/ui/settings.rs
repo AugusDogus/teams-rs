@@ -470,8 +470,10 @@ impl AppRoot {
                     .cursor_pointer()
                     .text_size(px(13.5))
                     .text_color(if selected { theme.text } else { theme.text_secondary })
-                    .when(selected, |e| e.bg(theme.sidebar_item_background))
-                    .hover(|e| e.bg(theme.sidebar_item_background))
+                    // A neutral wash, whatever the palette's sidebar tint:
+                    // over the panel, that tint can all but vanish.
+                    .when(selected, |e| e.bg(theme.overlay_strong))
+                    .hover(|e| e.bg(theme.overlay))
                     .active(|e| e.opacity(0.7))
                     .child(icon(icon_name, 15., if selected { theme.text } else { theme.text_tertiary }))
                     .child(label)
@@ -824,17 +826,16 @@ impl AppRoot {
             })
             .into_any_element()
         } else {
+            // A state, not a control: no frame a button would have.
             div()
                 .h(px(24.))
-                .px(px(10.))
                 .flex()
                 .items_center()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(theme.border_strong)
+                .gap(px(6.))
                 .text_size(px(12.))
-                .text_color(theme.text_secondary)
+                .text_color(theme.text_tertiary)
                 .whitespace_nowrap()
+                .child(div().size(px(6.)).rounded_full().bg(theme.text_ghost))
                 .child("Test copy")
                 .into_any_element()
         };

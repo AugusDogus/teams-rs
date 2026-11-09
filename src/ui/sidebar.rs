@@ -678,9 +678,31 @@ impl SidebarView {
         if !self.data.has_teams && self.data.agenda.is_none() {
             return None;
         }
+        // In the calendar no list is shown, so no switch claims one: a row
+        // back to the list last shown, where the switch would be.
+        if self.data.agenda.is_some() {
+            let part = self.data.part;
+            let label = match part {
+                SidebarPart::Chats => "Back to Chats",
+                SidebarPart::Teams => "Back to Teams",
+            };
+            return Some(
+                div()
+                    .px(px(10.))
+                    .pb(px(4.))
+                    .child(
+                        nav_row("section-back", svg_icon("arrow-left", 15., t.text_secondary).into_any_element(), label, false, t)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.scroll.base_handle().set_offset(gpui::point(px(0.), px(0.)));
+                                this.with_app(cx, move |app, cx| app.show_sidebar_part(part, cx));
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         let pill = |id: &'static str, label: &'static str, part: SidebarPart, cx: &mut Context<Self>| {
             // The list shown lit, as the calendar's view switch lights its
-            // view; in the calendar, the list it goes back to.
+            // view.
             let lit = self.data.part == part;
             div()
                 .id(id)

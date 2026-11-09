@@ -1342,10 +1342,20 @@ impl AppRoot {
                 .timer(Duration::from_millis(40))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // 7 AM near the top, its label (centred on its line) whole;
+                // 7 AM near the top, its label (centred on its line) whole,
+                // or, later in the day, now nearer a third of the way down;
                 // offsets grow negative as content scrolls up.
-                this.cal_scroll
-                    .set_offset(gpui::point(px(0.), px(-(7.0 * HOUR_H - 10.))));
+                use chrono::Timelike as _;
+                let now = chrono::Local::now();
+                let (first, last) = this.cal_range();
+                let today_shown = (first..last).contains(&now.date_naive());
+                let now_h = if today_shown { now.hour() as f32 + now.minute() as f32 / 60. } else { 0. };
+                let view_h = f32::from(this.cal_scroll.bounds().size.height) / HOUR_H;
+                // No later than a view ending at 8 PM: the evening's empty
+                // hours are no use to look at.
+                let top_h = (now_h - view_h / 3.).clamp(7.0, (20.0 - view_h).max(7.0));
+                let top = if top_h > 7.0 { top_h * HOUR_H } else { 7.0 * HOUR_H - 10. };
+                this.cal_scroll.set_offset(gpui::point(px(0.), px(-top)));
                 cx.notify();
             });
         })

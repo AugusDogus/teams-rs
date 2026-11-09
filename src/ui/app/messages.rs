@@ -1815,7 +1815,7 @@ impl AppRoot {
                                 ))
                                 .when_some(receipt, |d, receipt| {
                                     let (label, color) = match receipt {
-                                        Receipt::Seen => ("Seen", t.accent),
+                                        Receipt::Seen => ("Seen", t.text_secondary),
                                         Receipt::Sent => ("Sent", t.text_tertiary),
                                         Receipt::Sending => ("Sending", t.text_tertiary),
                                         Receipt::Failed => ("Not sent", t.danger),
@@ -2037,10 +2037,14 @@ fn reactions_on_edge(reactions: impl IntoElement, t: &Theme, ours: bool) -> gpui
         .child(reactions)
 }
 
-/// A message's time of day: under the day's divider, the date would say
-/// again what the divider says.
+/// A message's time: today's the time of day alone (its divider says
+/// "Today"), an older one's with its date too, which its divider may be
+/// scrolled away from.
 fn clock_time(msg: &MessageVm) -> String {
-    chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string()).unwrap_or_else(|_| msg.time.clone())
+    match chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local)) {
+        Ok(d) if d.date_naive() == chrono::Local::now().date_naive() => d.format("%-I:%M %p").to_string(),
+        _ => msg.time.clone(),
+    }
 }
 
 /// Whether `next` is ours and follows our `prev` within five minutes the
