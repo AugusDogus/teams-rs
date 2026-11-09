@@ -14,15 +14,22 @@
 //! learns whether the list scrolls at all (the track is there, taking the
 //! presses along the right edge, only when it does). A drag scrolls the
 //! viewport through `Tx::scroll_to_y`.
+//!
+//! The watch also gives each list the GPUI app's wheel glide and trackpad
+//! momentum (`smooth.rs`): its `on_wheel` takes the vertical deltas, and
+//! what the viewport reports tells the glide's own steps from a move made
+//! by someone else (which stops it) and from rows measured above the view
+//! (which it rides).
 
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Drag, El, Live, Phase, ScrollPos, Tx, el};
+use rune::{Drag, El, Live, Phase, ScrollPos, Tx, WheelEvent, el};
 
 use crate::look::Look;
+use crate::smooth::{Smooth, View};
 use crate::state::{Pane, Teams};
 
 /// The track's width, and the thumb's resting and hovered widths in it.
@@ -35,7 +42,8 @@ const TRACK_INSET: f32 = 2.0;
 pub const HOLD: f64 = 0.9;
 pub const FADE: f64 = 0.35;
 
-/// A list that has an overlay scrollbar.
+/// A list whose offset is watched: for its overlay scrollbar, its
+/// middle-click autoscroll and its wheel's glide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
     Sidebar,
@@ -52,10 +60,70 @@ pub enum Surface {
     /// The calendar's time grid: no scrollbar, its offset watched for
     /// autoscroll.
     CalendarGrid,
+    /// A new event's day beside its details: no scrollbar (the GPUI app's
+    /// has none), its offset watched for the wheel's glide.
+    EventPreview,
+    /// A list with no overlay scrollbar (the GPUI app's has none), watched
+    /// for the wheel's glide alone.
+    Plain(Plain),
+}
+
+/// The lists with no overlay scrollbar, each by its viewport's key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Plain {
+    Files,
+    Recap,
+    Alerts,
+    Unread,
+    Recordings,
+    CallPeople,
+    CallNotes,
+    Palette,
+    Members,
+    EventDetails,
+    EventTimes,
+    Org,
+    Themes,
+}
+
+impl Plain {
+    const ALL: [Plain; 13] = [
+        Plain::Files,
+        Plain::Recap,
+        Plain::Alerts,
+        Plain::Unread,
+        Plain::Recordings,
+        Plain::CallPeople,
+        Plain::CallNotes,
+        Plain::Palette,
+        Plain::Members,
+        Plain::EventDetails,
+        Plain::EventTimes,
+        Plain::Org,
+        Plain::Themes,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Plain::Files => "files-scroll",
+            Plain::Recap => "recap-scroll",
+            Plain::Alerts => "activity-alerts",
+            Plain::Unread => "activity-unread",
+            Plain::Recordings => "recordings-grid",
+            Plain::CallPeople => "call-people-scroll",
+            Plain::CallNotes => "call-notes-page",
+            Plain::Palette => "palette-results",
+            Plain::Members => "members-scroll",
+            Plain::EventDetails => "ev-details-scroll",
+            Plain::EventTimes => "ev-time-scroll",
+            Plain::Org => "org-modal-body",
+            Plain::Themes => "vsx-results",
+        }
+    }
 }
 
 impl Surface {
-    const ALL: [Surface; 14] = [
+    const ALL: [Surface; 15] = [
         Surface::Sidebar,
         Surface::Activity,
         Surface::Transcript(Pane::Main),
@@ -70,6 +138,7 @@ impl Surface {
         Surface::EventTracking,
         Surface::RecordingTranscript,
         Surface::CalendarGrid,
+        Surface::EventPreview,
     ];
 
     /// Its scroll viewport's key (path), as `Tx::scroll_to_y` takes it.
@@ -87,6 +156,8 @@ impl Surface {
             Surface::EventTracking => "ev-dlg-tracking".into(),
             Surface::RecordingTranscript => "rec-scroll".into(),
             Surface::CalendarGrid => crate::calendar::BODY.into(),
+            Surface::EventPreview => crate::new_event::PREVIEW.into(),
+            Surface::Plain(list) => list.key().into(),
         }
     }
 
@@ -109,6 +180,14 @@ struct Seen {
     /// The user moved it since the poll last looked: the offset changed
     /// while the range held.
     scrolled: bool,
+    /// The offset the glide last asked for, until the viewport reports.
+    asked: Option<f32>,
+    /// How far the offset moved since the glide last looked with no hand
+    /// moving it (rows above the view measured, its end followed).
+    drift: f32,
+    /// A hand other than the glide's moved it since the glide last looked
+    /// (its thumb dragged, a key, a jump).
+    moved: bool,
 }
 
 /// One surface's scrollbar.
@@ -125,11 +204,13 @@ pub struct Bar {
     pub grab: Option<f32>,
     /// The list scrolls: the track is there.
     pub scrollable: bool,
+    /// Its wheel glide and trackpad momentum.
+    smooth: Smooth,
 }
 
 impl Default for Bar {
     fn default() -> Bar {
-        Bar { seen: Rc::default(), thumb: Live::new([0.0; 4]), opacity: Live::new(0.0), last_scroll: None, hovered: false, grab: None, scrollable: false }
+        Bar { seen: Rc::default(), thumb: Live::new([0.0; 4]), opacity: Live::new(0.0), last_scroll: None, hovered: false, grab: None, scrollable: false, smooth: Smooth::default() }
     }
 }
 
@@ -158,7 +239,8 @@ pub struct Scrollbars {
 
 impl Default for Scrollbars {
     fn default() -> Scrollbars {
-        Scrollbars { bars: Surface::ALL.into_iter().map(|s| (s, Bar::default())).collect() }
+        let plain = Plain::ALL.into_iter().map(Surface::Plain);
+        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect() }
     }
 }
 
@@ -169,6 +251,39 @@ impl Scrollbars {
 
     fn get_mut(&mut self, surface: Surface) -> Option<&mut Bar> {
         self.bars.get_mut(&surface)
+    }
+
+    /// `surface`'s list as its glide sees it, and its glide: what the
+    /// viewport reported since is taken in first (a move by another hand
+    /// stops the glide; rows measured above the view carry it along). None
+    /// before the viewport is laid out.
+    pub(crate) fn smooth(&mut self, surface: Surface) -> Option<(View, &mut Smooth)> {
+        let bar = self.bars.get_mut(&surface)?;
+        let mut seen = bar.seen.get();
+        let pos = seen.pos?;
+        if seen.moved {
+            bar.smooth.stop();
+        } else if seen.drift != 0.0 {
+            bar.smooth.shift(seen.drift);
+        }
+        (seen.moved, seen.drift) = (false, 0.0);
+        bar.seen.set(seen);
+        let view = View { offset: seen.asked.unwrap_or(pos.offset[1]), max: pos.max[1] };
+        Some((view, &mut bar.smooth))
+    }
+
+    /// Move `surface`'s list to `to` for its glide.
+    pub(crate) fn ask(&mut self, surface: Surface, to: f32, tx: &mut Tx) {
+        let Some(bar) = self.bars.get(&surface) else { return };
+        let mut seen = bar.seen.get();
+        seen.asked = Some(to);
+        bar.seen.set(seen);
+        tx.scroll_to_instant(surface.key(), 0.0, to);
+    }
+
+    /// The lists whose glide or fling is under way.
+    pub(crate) fn gliding(&self) -> Vec<Surface> {
+        self.bars.iter().filter(|(_, b)| b.smooth.running()).map(|(s, _)| *s).collect()
     }
 }
 
@@ -222,11 +337,13 @@ fn rect(thumb: &Thumb, width: f32) -> [f32; 4] {
 }
 
 /// `viewport`, `surface`'s scroll viewport, reporting where it is
-/// scrolled to into its scrollbar.
+/// scrolled to into its scrollbar, and gliding under the wheel and
+/// coasting after a swipe as the GPUI app's lists do (`smooth.rs`).
 pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
     let Some(bar) = s.ui.scrollbars.get(surface) else { return viewport };
     let width = if bar.active() { THUMB_W_ACTIVE } else { THUMB_W };
     let height = rune::memo::layout(&surface.key()).map_or(0.0, |r| r[3]);
+    let window_h = window_height();
     let (seen, thumb, opacity) = (bar.seen.clone(), bar.thumb.clone(), bar.opacity.clone());
     // The view runs again for a resize or a hover: the thumb is put where
     // it belongs now, as the next scroll would.
@@ -236,17 +353,60 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
     if let Some(g) = bar.geometry() {
         thumb.set(rect(&g, width));
     }
-    viewport.on_scroll_offset(move |at: ScrollPos| {
-        let before = seen.get();
-        let scrolled = before.pos.is_some_and(|p| (at.offset[1] - p.offset[1]).abs() > 0.5 && (at.max[1] - p.max[1]).abs() <= 0.5);
-        seen.set(Seen { pos: Some(at), scrolled: before.scrolled || scrolled, ..before });
-        if let Some(g) = geometry(before.height, at.max[1], at.offset[1]) {
-            thumb.set(rect(&g, before.width));
-        }
-        if scrolled {
-            opacity.set(1.0);
-        }
-    })
+    viewport
+        .on_wheel(move |s: &mut Teams, e: WheelEvent, tx: &mut Tx| s.smooth_wheel(surface, &e, window_h, tx))
+        .on_scroll_offset(move |at: ScrollPos| {
+            let (by_hand, ..) = rune::scroll_watch_state();
+            let before = seen.get();
+            let scrolled = before.pos.is_some_and(|p| (at.offset[1] - p.offset[1]).abs() > 0.5 && (at.max[1] - p.max[1]).abs() <= 0.5);
+            seen.set(Seen { pos: Some(at), scrolled: before.scrolled || scrolled, ..glide_saw(before, at, by_hand) });
+            if let Some(g) = geometry(before.height, at.max[1], at.offset[1]) {
+                thumb.set(rect(&g, before.width));
+            }
+            if scrolled {
+                opacity.set(1.0);
+            }
+        })
+}
+
+/// `scroller`, a sideways scroll view inside `within`'s list (a code
+/// block's), passing the wheel's up and down to that list's glide: rune
+/// gives a delta to the nearest scroll view's handlers only, so without
+/// this the list would step under it.
+pub fn glides(within: Option<Surface>, scroller: El) -> El {
+    let Some(surface) = within else { return scroller };
+    let window_h = window_height();
+    scroller.on_wheel(move |s: &mut Teams, e: WheelEvent, tx: &mut Tx| s.smooth_wheel(surface, &e, window_h, tx))
+}
+
+/// The window's height as laid out (either window's root), for how far a
+/// fling may coast; the GPUI app's default window's before it is.
+fn window_height() -> f32 {
+    rune::memo::layout_size("root").or_else(|| rune::memo::layout_size("meeting-root")).map_or(760.0, |[_, h]| h)
+}
+
+/// What the glide learns from a viewport reporting `at` after `before`:
+/// its own step landed (the offset it asked for), another hand moved the
+/// list (`by_hand`, as rune says: the wheel, a key, a drag, a jump), or
+/// the list moved with no hand on it (rows measured above the view, its
+/// end followed), which the glide rides.
+fn glide_saw(before: Seen, at: ScrollPos, by_hand: bool) -> Seen {
+    let mut seen = Seen { asked: None, ..before };
+    let Some(prev) = before.pos else { return seen };
+    let moved = at.offset[1] - prev.offset[1];
+    if moved.abs() <= 0.01 {
+        return seen;
+    }
+    let ours = before.asked.is_some_and(|asked| (asked.clamp(0.0, at.max[1].max(0.0)) - at.offset[1]).abs() <= 0.5);
+    if ours {
+        return seen;
+    }
+    if by_hand {
+        seen.moved = true;
+    } else {
+        seen.drift += moved;
+    }
+    seen
 }
 
 /// `surface`'s track over the right edge of the frame its viewport fills,
@@ -302,6 +462,8 @@ impl Teams {
         let y = d.start_y + d.dy;
         match d.phase {
             Phase::Down => {
+                // The thumb takes the list from a glide or a fling.
+                bar.smooth.stop();
                 let on_thumb = y >= thumb.top && y <= thumb.top + thumb.height;
                 let grab = if on_thumb { y - thumb.top } else { thumb.height / 2.0 };
                 bar.grab = Some(grab);
@@ -324,6 +486,7 @@ impl Teams {
     /// the poll asked back for the fade's frames; a list that starts or
     /// stops scrolling gets or loses its track (whether the view changed).
     pub fn scrollbars_poll(&mut self, t: f64, tx: &mut Tx) -> bool {
+        self.smooth_poll(t, tx);
         let mut changed = false;
         for bar in self.ui.scrollbars.bars.values_mut() {
             let mut seen = bar.seen.get();

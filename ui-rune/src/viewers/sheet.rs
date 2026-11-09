@@ -121,7 +121,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_wheel(|s: &mut Teams, e: WheelEvent, _: &mut Tx| s.sheet_wheel(&e))
+        // Its wheel goes to the sheet's columns first (`Teams::smooth_wheel`).
         .child(rows);
     let surface = crate::scrollbar::Surface::SheetViewer;
     let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, list));

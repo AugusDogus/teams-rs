@@ -79,7 +79,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                     .child(text(label).font(k.ty.ui_compact.features("'tnum' 1")).color(k.c.text_base).grow(1.0).shrink());
                 list = list.child(chrome::menu_choice(&t, row, on).on_press(move |s: &mut Teams| s.set_event_time(which, time)));
             }
-            chrome::menu(&t).w(220.0).child(col().key("ev-time-scroll").w_full().h(280.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+            chrome::menu(&t).w(220.0).child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::EventTimes), col().key("ev-time-scroll").w_full().h(280.0).scroll(ScrollSpec { stick_bottom: false }).child(list)))
         }
         EventPicker::ShowAs => return kit(items(ShowAs::ALL.into_iter().map(|v| item(v.label().to_owned(), draft.show_as == v, move |d| d.show_as = v)).collect()), 200.0),
         EventPicker::Reminder => {

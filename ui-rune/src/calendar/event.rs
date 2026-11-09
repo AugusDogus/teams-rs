@@ -413,7 +413,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     match detail.and_then(|d| d.body.as_ref()).filter(|b| b.content_type.eq_ignore_ascii_case("html") && !b.content.trim().is_empty()) {
         // The whole invitation, as Graph hands it over.
         // A secondary press on one of its links offers to open or copy it.
-        Some(b) => body = body.child(crate::html_view::piece(&b.content, &mut crate::html_view::Ctx::new(&t, t.secondary, "ev-body").link_menu())),
+        Some(b) => body = body.child(crate::html_view::piece(&b.content, &mut crate::html_view::Ctx::new(&t, t.secondary, "ev-body").link_menu().within(crate::scrollbar::Surface::EventBody))),
         None => {
             let lines = cal::body_lines(&e.body_preview);
             if lines.is_empty() && !e.online {

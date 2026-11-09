@@ -100,7 +100,8 @@ fn notes(s: &Teams, t: &Look) -> El {
         Some(NotesState::Failed(e)) => note(format!("Couldn't load the notes: {e}")),
         Some(NotesState::Ready(page)) => {
             let lines = page.lines().map(|l| text(l.to_owned()).font(NOTE).color(t.text).wrap().w_full().selectable(true));
-            col().key("call-notes-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).px(14.0).py(10.0).gap(4.0).children(lines)
+            let page = col().key("call-notes-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).px(14.0).py(10.0).gap(4.0).children(lines);
+            crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::CallNotes), page)
         }
     }
 }

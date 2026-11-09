@@ -48,7 +48,7 @@ pub fn view(s: &Teams, width: f32) -> El {
             .child(text(note).font(EMPTY_NOTE).color(t.tertiary));
     }
     let grid = row().key("recordings-cards").w_full().flex_wrap().gap(14.0).padding(18.0).children(r.entries.iter().map(|e| card(s, e, &t)));
-    col().key("recordings-grid").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(grid)
+    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings), col().key("recordings-grid").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(grid))
 }
 
 /// A recording's card's key: its id hashed. The id is its directory's

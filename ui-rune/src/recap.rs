@@ -312,7 +312,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .fill(k.c.bg_deep)
         .child(transcript_head)
         .child(el().w_full().h(1.0).fill(k.c.border_muted))
-        .child(col().key("recap-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list));
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recap), col().key("recap-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list)));
     // As tall as the GPUI app's 700 point panel, less the dialog's header,
     // within the window.
     let height = 700.0_f32.min(size[1] - 48.0).max(200.0) - 72.0;

@@ -65,6 +65,7 @@ pub fn view(s: &Teams) -> Option<El> {
     // height (a grown viewport would take no room in a panel sized by its
     // content).
     let results = col().key("palette-results").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let results = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Palette), results);
 
     let k = &t.kit;
     let field = PlainField::new(&p.field)

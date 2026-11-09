@@ -99,8 +99,10 @@ fn a_workbooks_viewer_keeps_its_row_numbers_and_letters_while_the_cells_move() {
     assert!((letter[0] - l2[0] - 200.0).abs() < 0.5, "and their letters with them: {letter:?} {l2:?}");
     assert_eq!(c2[1], cell[1], "not down");
 
-    // Down: the rows move, the letters stay.
+    // Down: the rows move, the letters stay. (The wheel glides, as the
+    // GPUI app's: the rows move on the frames after the one that takes it.)
     rt.wheel_event(WheelEvent::new(0.0, -120.0).at(x, y));
+    rt.frame(0.25);
     rt.frame(0.25);
     let head = text_at(&rt, "sheet-head", "A").rect;
     assert_eq!(head[1], letter[1], "the letters stay at the top");

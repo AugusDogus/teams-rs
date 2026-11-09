@@ -202,6 +202,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         }
     }
     let scroller = col().key("files-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
+    let scroller = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Files), scroller);
     col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(scroller)
 }
 

@@ -13,6 +13,7 @@ use teams_model::{MessageVm, MsgImage};
 use crate::html_view::{self, Art, Ctx};
 use crate::look::Look;
 use crate::media::{Media, Pic};
+use crate::scrollbar::Surface;
 use crate::state::{Pane, Teams};
 
 /// A picture's label, and a code block's header.
@@ -53,8 +54,8 @@ pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color) -> E
     let mut placed = vec![false; m.images.len()];
     for (n, segment) in segments(&m.html).into_iter().enumerate() {
         let piece = match segment {
-            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id).emoji_art(art)),
-            Segment::Code { language, code } => html_view::code_block(language.as_deref(), &code, look, format!("b{n}.0")),
+            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id).emoji_art(art).within(Surface::Transcript(pane))),
+            Segment::Code { language, code } => html_view::code_block(language.as_deref(), &code, look, format!("b{n}.0"), Some(Surface::Transcript(pane))),
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {
                     placed[k] = true;

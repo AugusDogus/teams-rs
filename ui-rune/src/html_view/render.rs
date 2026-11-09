@@ -15,6 +15,7 @@ use teams_model::theme::Rgba;
 use super::emoji::{self, Art};
 use super::parse::{Block, Inline, Mark};
 use crate::look::Look;
+use crate::scrollbar::Surface;
 use crate::state::{Pane, Teams};
 
 /// A message's text, its lines spaced as gpui's (1.618 times its size).
@@ -46,6 +47,9 @@ pub struct Ctx<'a> {
     /// Where emoji pictures come from; without it emoji are their
     /// characters.
     art: Option<Art<'a>>,
+    /// The list the piece is drawn in, whose glide the wheel over a code
+    /// block's sideways scroll keeps (`code_block`).
+    within: Option<Surface>,
 }
 
 /// What a secondary press on a link opens.
@@ -63,7 +67,14 @@ pub const TABLE_ROW: &str = "tr:";
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None, within: None }
+    }
+
+    /// The piece is drawn in `surface`'s list: the wheel over its code
+    /// blocks glides that list.
+    pub fn within(mut self, surface: Surface) -> Ctx<'a> {
+        self.within = Some(surface);
+        self
     }
 
     /// Emoji are drawn as their pictures, from `art`, once those have
@@ -145,7 +156,7 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
         Block::Rule => el().h(2.0).fill(cx.look.border),
         Block::Code { language, code } => {
             let key = cx.key();
-            code_block(language.as_deref(), code, cx.look, key)
+            code_block(language.as_deref(), code, cx.look, key, cx.within)
         }
     }
 }
@@ -234,8 +245,10 @@ fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
 
 /// A code block like the official client's: its language and Copy over
 /// the code, monospaced and coloured, keeping its whitespace, its long
-/// lines scrolling sideways. `key` names the code's text.
-pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) -> El {
+/// lines scrolling sideways. `key` names the code's text. Drawn in
+/// `within`'s list, the wheel up and down over it glides that list (rune
+/// gives the wheel to the nearest scroll view, the code's sideways one).
+pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String, within: Option<Surface>) -> El {
     let lang = language.map(str::to_ascii_lowercase).filter(|l| !matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt"));
     let label = match &lang {
         None => "Plain Text".to_owned(),
@@ -280,7 +293,7 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String) 
         .fill(look.code_bg)
         .child(header)
         .child(el().w_full().h(1.0).fill(look.border))
-        .child(col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body)))
+        .child(crate::scrollbar::glides(within, col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body))))
 }
 
 /// A run of text with its marks: bold, italic, underline and strike;

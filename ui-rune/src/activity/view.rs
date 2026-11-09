@@ -184,7 +184,7 @@ fn unread_tab(s: &Teams, t: &Look) -> El {
         list = list.child(unread_row(s, chat, t));
     }
     let content = col().w_full().children(followed).child(list);
-    col().key("activity-unread").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content)
+    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Unread), col().key("activity-unread").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content))
 }
 
 /// An unread chat: the dot, its face, its title and preview, how long ago.

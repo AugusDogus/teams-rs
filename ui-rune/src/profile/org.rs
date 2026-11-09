@@ -182,6 +182,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     // the tabs.
     let room = (height - 48.0 - 230.0).max(160.0);
     let body = col().key("org-modal-body").w_full().max_h(room).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body);
+    let body = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Org), body);
     chrome::Dialog::new("org-modal", "Organization", Teams::dismiss_top_layer)
         .width(780.0)
         .child(header)

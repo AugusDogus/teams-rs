@@ -14,7 +14,7 @@ use teams_core::util::FileCard;
 use super::{FilePreview, Previews};
 use crate::icons;
 use crate::look::Look;
-use crate::state::Teams;
+use crate::state::{Pane, Teams};
 
 /// The preview's height (the GPUI app's `TEXT_H`).
 pub const PREVIEW_H: f32 = 214.0;
@@ -33,8 +33,9 @@ pub fn version(previews: &Previews, files: &[FileCard]) -> u64 {
     if files.is_empty() { 0 } else { previews.rev }
 }
 
-/// `file`'s card, the `n`th of message `msg`'s files.
-pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
+/// `file`'s card, the `n`th of message `msg`'s files, in `pane`'s
+/// transcript.
+pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
     let preview = s.file_preview(file);
     let ext = file.ext.to_uppercase();
     let kind = match &preview {
@@ -62,7 +63,7 @@ pub fn card(s: &Teams, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
         .child(download);
     let picture = super::is_picture(file);
     let shown = preview.map(|preview| match preview {
-        FilePreview::Text { lines, .. } => text_lines(file, &lines, n, t),
+        FilePreview::Text { lines, .. } => text_lines(pane, file, &lines, n, t),
         FilePreview::Sheet(book) => super::sheet::card_grid(&book, t),
         FilePreview::Picture(p) => picture_box(t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
         FilePreview::Unavailable(why) => skeleton(&why, picture, t),
@@ -96,13 +97,13 @@ fn picture_box(t: &Look) -> El {
 }
 
 /// A text file's first lines as code, "…" under them when there are more.
-fn text_lines(file: &FileCard, lines: &[String], n: usize, t: &Look) -> El {
+fn text_lines(pane: Pane, file: &FileCard, lines: &[String], n: usize, t: &Look) -> El {
     let mut shown = lines.iter().take(CARD_LINES).map(String::as_str).collect::<Vec<_>>().join("\n");
     if lines.len() > CARD_LINES {
         shown.push_str("\n…");
     }
     let language = teams_model::preview::language(&file.ext);
-    col().w_full().h(PREVIEW_H).clip_rounded(8.0).child(crate::html_view::code_block(language, &shown, t, format!("f{n}")))
+    col().w_full().h(PREVIEW_H).clip_rounded(8.0).child(crate::html_view::code_block(language, &shown, t, format!("f{n}"), Some(crate::scrollbar::Surface::Transcript(pane))))
 }
 
 /// The preview's box (a `picture`'s, or a text file's and a workbook's)

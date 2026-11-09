@@ -60,7 +60,8 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         let is_me = call.is_me(p);
         list = list.child(person(&p.id, &p.name, is_me, if is_me { call.muted } else { p.muted }));
     }
-    col().w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(list)
+    let list = col().key("call-people-scroll").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(list);
+    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::CallPeople), list)
 }
 
 impl Teams {

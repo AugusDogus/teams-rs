@@ -360,7 +360,7 @@ pub fn alerts_tab(s: &Teams, t: &Look) -> El {
             list = list.child(alert_row(a, false, rm::snoozed_line(a, now), buttons, t));
         }
     }
-    col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list)
+    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Alerts), col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
 fn heading(label: String, t: &Look) -> El {

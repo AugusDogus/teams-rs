@@ -58,6 +58,7 @@ mod p1_ui;
 mod p2_composer;
 mod p2_custom_emoji;
 mod p2_keep;
+mod p2_scroll_feel;
 mod p2_transcript;
 mod p3_calendar;
 mod p3_calls;

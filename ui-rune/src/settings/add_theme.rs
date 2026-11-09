@@ -286,7 +286,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .child(text("Community themes").font(k.ty.ui_medium).color(c.text_base))
         .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(k.ty.caption()).color(c.text_muted).wrap().w_full())
         .child(row().w_full().gap(8.0).items_center().child(field).child(search))
-        .child(col().key("vsx-results").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results));
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Themes), col().key("vsx-results").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results)));
     let body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(files).children(message).child(community);
     Dialog::new("add-theme", "Add theme", Teams::dismiss_top_layer).description(saved).width(560.0).child(body).build(&t)
 }

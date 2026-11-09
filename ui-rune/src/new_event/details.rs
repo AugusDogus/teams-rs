@@ -239,7 +239,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .grow(1.0)
         .min_h(0.0)
         .child(toolbar)
-        .child(col().key("ev-details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(row().w_full().px(16.0).pb(16.0).items_start().gap(14.0).child(left).child(preview(s, draft, t))))
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::EventDetails), col().key("ev-details-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(row().w_full().px(16.0).pb(16.0).items_start().gap(14.0).child(left).child(preview(s, draft, t)))))
 }
 
 /// The people invited in a field, each with how they stand and a kit
@@ -403,6 +403,6 @@ fn preview(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
         .border(1.0, t.kit.c.border_muted)
         .clip_rounded(t.kit.radius.lg)
         .child(header)
-        .child(col().key(PREVIEW).w_full().h(470.0).scroll(ScrollSpec { stick_bottom: false }).child(column))
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::EventPreview, col().key(PREVIEW).w_full().h(470.0).scroll(ScrollSpec { stick_bottom: false }).child(column)))
         .child(footer)
 }

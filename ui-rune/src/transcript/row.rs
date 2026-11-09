@@ -311,7 +311,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         } else if crate::video::is_video(&file.ext) {
             crate::video::card(s, pane, &m.id, n, file, t)
         } else {
-            crate::viewers::card::card(s, file, n, &m.id, t)
+            crate::viewers::card::card(s, pane, file, n, &m.id, t)
         });
     }
     b = b.children(super::link_cards::cards(pane, m, media, t));

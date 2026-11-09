@@ -243,7 +243,8 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         }
         rows = rows.child(member);
     }
-    let list = col().w_full().max_h(370.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let list = col().key("members-scroll").w_full().max_h(370.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let list = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Members), list);
     let mut panel = chrome::menu(&t).min_w(240.0).max_h(420.0).child(chrome::menu_heading(&t, format!("{} members", people.len()))).child(list);
     if let Some(conv) = direct {
         panel = panel
