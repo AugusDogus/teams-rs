@@ -676,10 +676,10 @@ impl AppRoot {
     /// calendar), so the kinds read apart before their sentences do.
     fn activity_badge(&self, a: &ActivityVm, t: &Theme) -> Option<AnyElement> {
         let glyph: AnyElement = match &a.kind {
-            ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 10., gpui::white()).into_any_element(),
-            ActivityKind::Reply => crate::ui::icons::icon("reply", 10., gpui::white()).into_any_element(),
-            ActivityKind::Reaction { key } => self.reaction_face(&reaction_key(key), 12.),
-            ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 10., gpui::white()).into_any_element(),
+            ActivityKind::Mention { .. } => crate::ui::icons::icon("at-sign", 11., gpui::white()).into_any_element(),
+            ActivityKind::Reply => crate::ui::icons::icon("reply", 11., gpui::white()).into_any_element(),
+            ActivityKind::Reaction { key } => self.reaction_face(&reaction_key(key), 13.),
+            ActivityKind::App { .. } => crate::ui::icons::icon("calendar", 11., gpui::white()).into_any_element(),
             ActivityKind::Other(_) => return None,
         };
         let fill = match &a.kind {
@@ -692,7 +692,7 @@ impl AppRoot {
                 .absolute()
                 .right(px(-3.))
                 .bottom(px(-3.))
-                .size(px(18.))
+                .size(px(20.))
                 .rounded_full()
                 .bg(fill)
                 .border_2()
@@ -752,10 +752,12 @@ impl AppRoot {
                                 .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(verb)),
                         )
                         .when(!a.preview.is_empty(), |d| {
-                            d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(a.preview.clone()))
+                            d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(a.preview.clone()))
                         }),
                 )
-                .children(rel_time(&a.when).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_tertiary).child(age))),
+                // The time in a column of its own, so every row's text ends
+                // in the same place.
+                .child(div().w(px(32.)).flex_none().text_right().text_size(px(11.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
         )
         .into_any_element()
     }

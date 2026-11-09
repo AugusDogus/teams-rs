@@ -1429,9 +1429,10 @@ impl AppRoot {
             .pb(px(2.))
             .pl(px(4.))
             .text_size(px(12.))
-            .text_color(t.text_tertiary)
-            .child(icon("video", 14., t.text_ghost))
-            .child(div().text_color(t.text_ghost).child(msg.time.clone()));
+            // The event reads a step above its time.
+            .text_color(t.text_secondary)
+            .child(icon("video", 14., t.text_tertiary))
+            .child(div().text_color(t.text_tertiary).child(msg.time.clone()));
         row = if event.ended {
             row.child(div().child("Meeting ended:")).child(
                 div()
