@@ -114,7 +114,7 @@ impl AppRoot {
         Some(
             div()
                 .absolute()
-                .top(px(-30.))
+                .top(px(-29.))
                 .left_0()
                 .right_0()
                 .flex()
