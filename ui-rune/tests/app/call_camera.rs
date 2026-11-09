@@ -296,3 +296,25 @@ fn in_a_window_settings_preview_is_drawn_once_its_thread_has_a_picture() {
     assert!(built_within(&mut rt, "settings-camera-video"), "Settings' preview drawn");
 }
 
+#[test]
+fn settings_tells_a_picture_named_as_a_fixed_choice_apart() {
+    // A picture whose file is named "Blur" is listed as "Blur (2)", as on
+    // the pre-join screen, so each label chooses its own background.
+    let (mut s, _dialer) = calls::calling(2);
+    let picture = Background::Image("/fixtures/backgrounds/Blur".into());
+    s.m.write().prefs.camera_background = picture.clone();
+    s.open_settings_at(SettingsPage::Calls);
+    let mut rt = shown(s);
+    tap(&mut rt, "settings-bg-select-trigger");
+    settle(&mut rt);
+    let options: Vec<String> = rt.elements().into_iter().filter(|e| e.role == "option").filter_map(|e| e.label).collect();
+    assert_eq!(options, ["None", "Blur", "Blur (2)", "Choose a picture…"]);
+    tap_label(&mut rt, "option", "Blur (2)");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_background, picture, "the picture's own label keeps the picture");
+    tap(&mut rt, "settings-bg-select-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "Blur");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur, "and Blur is blur");
+}

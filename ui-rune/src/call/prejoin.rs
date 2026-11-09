@@ -417,6 +417,13 @@ fn picker_choices(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device]) -> 
         DevicePicker::Camera => (pre.camera_default(), &pre.devices.cameras),
         DevicePicker::Background => ("None".into(), bg_entries),
     };
+    told_apart(default, list)
+}
+
+/// A kit Select's choices, (id, name): `default` first (`None`), then
+/// `list`'s, a name already in the list told apart as "Name (2)", so each
+/// label, which the Select chooses by (G19), names one entry.
+pub fn told_apart(default: String, list: &[Device]) -> Vec<(Option<String>, String)> {
     let mut out: Vec<(Option<String>, String)> = vec![(None, default)];
     for d in list {
         let mut name = d.name.clone();

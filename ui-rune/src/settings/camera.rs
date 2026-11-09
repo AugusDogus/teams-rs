@@ -121,11 +121,10 @@ impl Teams {
 }
 
 /// The background list's choices, (entry id, name): none, then the
-/// pre-join screen's entries.
+/// pre-join screen's entries, told apart as its list's are (a picture
+/// named "Blur" listed as "Blur (2)").
 fn background_choices(current: &teams_model::call::Background) -> Vec<(Option<String>, String)> {
-    let mut out: Vec<(Option<String>, String)> = vec![(None, "None".to_owned())];
-    out.extend(crate::call::prejoin::background_entries(current).into_iter().map(|d| (Some(d.id), d.name)));
-    out
+    crate::call::prejoin::told_apart("None".to_owned(), &crate::call::prejoin::background_entries(current))
 }
 
 /// The Camera section: the background, chosen from a kit Select as on
