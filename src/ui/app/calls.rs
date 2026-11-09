@@ -1420,27 +1420,41 @@ impl AppRoot {
 
     /// "Meeting started" / "Meeting ended: 23m 56s", a quiet line with the
     /// call's time, as the official client shows a meeting chat's calls.
+    /// A call that has ended is one row, where its end was posted: the
+    /// meeting, its time from start to end and how long it ran (its
+    /// started line folds into it). One still going says it started.
     pub(super) fn render_call_event(&self, msg: &MessageVm, event: &CallEvent, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
-        let mut row = h_flex()
+        let ends_later = !event.ended
+            && chat!(self).messages.iter().any(|m| m.call_event.as_ref().is_some_and(|e| e.ended && e.call_id == event.call_id));
+        if ends_later {
+            return div().into_any_element();
+        }
+        let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+        let row = h_flex()
             .gap(px(8.))
             .items_center()
             .pt(px(10.))
             .pb(px(2.))
             .pl(px(4.))
             .text_size(px(12.))
-            // The event reads a step above its time.
             .text_color(t.text_secondary)
-            .child(icon("video", 14., t.text_tertiary))
-            .child(div().text_color(t.text_tertiary).child(msg.time.clone()));
-        row = if event.ended {
-            row.child(div().child("Meeting ended:")).child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(event.duration_secs.map(short_duration).unwrap_or_default()),
-            )
+            .child(icon("video", 14., t.text_secondary));
+        let row = if event.ended {
+            let end = local(&msg.iso);
+            let start = end.zip(event.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
+            let span = match (start, end) {
+                (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
+                _ => msg.time.clone(),
+            };
+            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting"))
+                .child(div().child(span))
+                .when_some(event.duration_secs, |r, secs| {
+                    r.child(div().text_color(t.text_tertiary).child("·")).child(div().font_weight(FontWeight::SEMIBOLD).child(short_duration(secs)))
+                })
         } else {
-            row.child(div().child("Meeting started"))
+            row.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting started"))
+                .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
         };
         row.into_any_element()
     }
