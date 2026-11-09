@@ -18,7 +18,9 @@
 //! reads the clipboard) and the field menu's Paste ask what the clipboard
 //! offers, and a picture rune's read would lose (any but PNG, with no
 //! text) is staged as it is; everything else is rune's paste, as before.
-//! Elsewhere (X11, and headless) it is rune's clipboard alone.
+//! On X11 the paste reads the CLIPBOARD selection the same way, on a
+//! window of its own; Copy image is rune's there. Headless it is rune's
+//! clipboard alone.
 
 use crate::state::{Pane, Teams};
 
@@ -127,14 +129,26 @@ impl Teams {
         self.m.read().windows.handle(self.m.win()).cloned()
     }
 
+    /// The window's handle while it is drawn on X11 (not headless).
+    fn x11_clipboard(&self) -> Option<rune::AppHandle<Teams>> {
+        let set = |var: &str| std::env::var_os(var).is_some_and(|d| !d.is_empty());
+        if set("WAYLAND_DISPLAY") || !set("DISPLAY") {
+            return None;
+        }
+        self.m.read().windows.handle(self.m.win()).cloned()
+    }
+
     /// A paste starting in `pane`'s box (Ctrl+V's key, the field menu's
-    /// Paste): on Wayland the clipboard is asked what it offers, beside
-    /// rune's own read, and a picture that read would lose comes to
+    /// Paste): the clipboard is asked what it offers, beside rune's own
+    /// read (over Wayland's data-control protocol, or an X11 selection of
+    /// the window's own), and a picture that read would lose comes to
     /// [`Teams::on_paste_probe`].
     pub fn probe_paste(&self, pane: Pane) {
         #[cfg(target_os = "linux")]
         if let Some(app) = self.own_clipboard() {
             wayland::read(move |pasted| app.update_if(move |s, _| s.on_paste_probe(pane, pasted)));
+        } else if let Some(app) = self.x11_clipboard() {
+            x11::read(move |pasted| app.update_if(move |s, _| s.on_paste_probe(pane, pasted)));
         }
         #[cfg(not(target_os = "linux"))]
         let _ = pane;
@@ -246,6 +260,123 @@ mod wayland {
             let written = copy::Options::new().copy(Source::Bytes(bytes.clone().into_boxed_slice()), CopyMime::Specific(mime.to_owned())).map_err(|e| e.to_string());
             done(written, bytes);
         });
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod x11 {
+    //! The clipboard's picture over X11 (x11rb, as rune's arboard reaches
+    //! it there), as gpui_linux's `x11/clipboard.rs` reads it: the
+    //! CLIPBOARD selection's TARGETS, then the picture of ours in its own
+    //! type, the INCR protocol taking one too big for one property. On a
+    //! connection and a 1x1 window of its own, on a thread of its own.
+
+    use std::time::{Duration, Instant};
+
+    use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, Property, Window, WindowClass};
+    use x11rb::rust_connection::RustConnection;
+
+    use super::{Offer, Pasted, choose, ours};
+
+    /// The largest picture a paste takes (rune's `MAX_IMAGE_BYTES`).
+    const MOST_BYTES: usize = rune::clipboard::MAX_IMAGE_BYTES;
+    /// How long the selection's owner may take to answer.
+    const READ_TIMEOUT: Duration = Duration::from_secs(4);
+
+    /// What the clipboard offers, and the picture of ours it holds, to
+    /// `answer` on a thread of its own.
+    pub fn read(answer: impl FnOnce(Pasted) + Send + 'static) {
+        if let Err(e) = std::thread::Builder::new().name("teams-rune-paste".into()).spawn(move || answer(picture())) {
+            log::warn!("clipboard: no thread for the X11 paste ({e})");
+        }
+    }
+
+    /// Why the clipboard wasn't read.
+    fn failed(e: impl std::fmt::Display) -> String {
+        format!("the clipboard wasn't read over X11 ({e})")
+    }
+
+    fn picture() -> Pasted {
+        let (conn, screen) = RustConnection::connect(None).map_err(failed)?;
+        let root = conn.setup().roots.get(screen).map(|s| s.root).ok_or_else(|| failed("no screen"))?;
+        let win = conn.generate_id().map_err(failed)?;
+        conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, win, root, 0, 0, 1, 1, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE))
+            .map_err(failed)?;
+        let atom = |name: &str| conn.intern_atom(false, name.as_bytes()).map_err(failed)?.reply().map(|r| r.atom).map_err(failed);
+        let (clipboard, targets, into, incr) = (atom("CLIPBOARD")?, atom("TARGETS")?, atom("TEAMS_RUNE_PASTE")?, atom("INCR")?);
+        let read = |target: Atom| convert(&conn, win, clipboard, target, into, incr);
+        let Some(offered) = read(targets)? else { return Ok(None) };
+        let mut mimes = Vec::new();
+        for chunk in offered.chunks_exact(4) {
+            let atom = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            if let Ok(name) = conn.get_atom_name(atom).map_err(failed)?.reply() {
+                mimes.push(String::from_utf8_lossy(&name.name).into_owned());
+            }
+        }
+        let offer = choose(&mimes);
+        let Offer::Picture(mime, ext) = offer else { return Ok(None) };
+        if !ours(offer) {
+            return Ok(None);
+        }
+        let bytes = read(atom(mime)?)?.unwrap_or_default();
+        let _ = conn.destroy_window(win);
+        Ok((!bytes.is_empty()).then_some((bytes, ext)))
+    }
+
+    /// The selection `selection` converted to `target` into property `into`
+    /// of `win`: its bytes, none when the owner refused (or nobody owns
+    /// it).
+    fn convert(conn: &RustConnection, win: Window, selection: Atom, target: Atom, into: Atom, incr: Atom) -> Result<Option<Vec<u8>>, String> {
+        conn.convert_selection(win, selection, target, into, x11rb::CURRENT_TIME).map_err(failed)?;
+        conn.flush().map_err(failed)?;
+        let deadline = Instant::now() + READ_TIMEOUT;
+        let next = || -> Result<Event, String> {
+            loop {
+                if let Some(ev) = conn.poll_for_event().map_err(failed)? {
+                    return Ok(ev);
+                }
+                if Instant::now() > deadline {
+                    return Err(format!("the clipboard's owner didn't answer within {} s", READ_TIMEOUT.as_secs()));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        loop {
+            match next()? {
+                Event::SelectionNotify(n) if n.requestor == win => {
+                    if n.property == x11rb::NONE {
+                        return Ok(None);
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let first = conn.get_property(true, win, into, AtomEnum::ANY, 0, u32::MAX / 4).map_err(failed)?.reply().map_err(failed)?;
+        conn.flush().map_err(failed)?;
+        if first.type_ != incr {
+            return Ok(Some(first.value));
+        }
+        // INCR: each new value of the property a chunk, until an empty one.
+        let mut bytes = Vec::new();
+        loop {
+            match next()? {
+                Event::PropertyNotify(p) if p.window == win && p.atom == into && p.state == Property::NEW_VALUE => {
+                    let chunk = conn.get_property(true, win, into, AtomEnum::ANY, 0, u32::MAX / 4).map_err(failed)?.reply().map_err(failed)?;
+                    conn.flush().map_err(failed)?;
+                    if chunk.value.is_empty() {
+                        return Ok(Some(bytes));
+                    }
+                    bytes.extend_from_slice(&chunk.value);
+                    if bytes.len() > MOST_BYTES {
+                        return Err(format!("the clipboard's picture passed {MOST_BYTES} bytes"));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 

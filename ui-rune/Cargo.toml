@@ -57,10 +57,12 @@ teams-call = { path = "../crates/call", optional = true }
 
 # Linux's own ways round what rune and winit don't give there: the
 # desktop portal's file chooser asked for several files (`file_picker`),
-# over the zbus rune's picker uses; and files dragged onto the window on
+# over the zbus rune's picker uses; files dragged onto the window on
 # Wayland (`file_drop`), through a data device on winit's display
-# connection, as rune's own activation binds xdg_activation there. Every
-# one is in the lockfile through rune and winit already.
+# connection, as rune's own activation binds xdg_activation there; and a
+# pasted picture in its own format over Wayland's data-control protocol
+# or an X11 selection (`clipboard_image`), as rune's arboard reaches them.
+# Every one is in the lockfile through rune and winit already.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 libc = "0.2"
@@ -68,6 +70,7 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wl-clipboard-rs = "0.9"
+x11rb = "0.13"
 
 [[test]]
 name = "app"
