@@ -6428,6 +6428,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "wl-clipboard-rs",
  "zbus 6.2.0",
 ]
 

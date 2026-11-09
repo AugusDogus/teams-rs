@@ -20,6 +20,7 @@ pub mod cal_scenes;
 pub mod calendar;
 pub mod call;
 pub mod chrome;
+pub mod clipboard_image;
 pub mod composer;
 pub mod desktop;
 mod downloads;

@@ -124,6 +124,14 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_input_change(move |s: &mut Teams, _| s.composer_changed(pane))
         .on_input_key(move |s: &mut Teams, ev, tx| s.composer_key(pane, ev, tx))
         .on_input_paste(move |s: &mut Teams, content, _| s.paste_into_composer(pane, content))
+        // Ctrl+V's key, which rune offers the field before it reads the
+        // clipboard: the window asks too, for a picture rune would lose.
+        .on_physical_input(move |s: &mut Teams, input, _| {
+            if crate::clipboard_image::is_paste_key(input) {
+                s.probe_paste(pane);
+            }
+            false
+        })
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
         .on_secondary_press(move |s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Composer(pane), (p.x, p.y), tx));
     if rich {

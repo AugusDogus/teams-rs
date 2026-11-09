@@ -199,13 +199,14 @@ impl Teams {
 
     /// Copy message picture `oid` at its full size: from the GPUI app's
     /// cache when it holds it, else the service's (the inline one when
-    /// there is no full size), made PNG off this thread; the poll puts it
-    /// on the clipboard (`Teams::play_media`).
+    /// there is no full size), on the clipboard as it is on Wayland, else
+    /// made PNG off this thread and put there by the poll
+    /// (`Teams::copy_picture_bytes`, `Teams::play_media`).
     pub fn copy_image(&mut self, oid: &str) {
         let (full, inline) = (Pic::FullMessage(oid.to_owned()), Pic::Message(oid.to_owned()));
         let cached = self.m.read().media.cached_bytes(&full);
         if let Some(bytes) = cached {
-            self.m.write().media.make_png(oid, true, bytes);
+            self.copy_picture_bytes(oid, true, bytes);
             return;
         }
         let id = oid.to_owned();
@@ -224,18 +225,18 @@ impl Teams {
         if asked {
             self.notify("Fetching the full-size image…");
         } else if let Some(bytes) = { self.m.read().media.cached_bytes(&inline) } {
-            self.m.write().media.make_png(oid, false, bytes);
+            self.copy_picture_bytes(oid, false, bytes);
         } else {
             self.notify("Couldn't copy the image: it isn't loaded, and this window is offline.");
         }
     }
 
     /// The service's picture for a copy of `oid` (and whether it is the
-    /// full size): made PNG off this thread.
+    /// full size): on the clipboard as [`Teams::copy_image`] puts it.
     pub fn on_image_for_copy(&mut self, oid: &str, result: Result<(Vec<u8>, bool), String>) -> bool {
         match result {
             Ok((bytes, full)) => {
-                self.m.write().media.make_png(oid, full, bytes);
+                self.copy_picture_bytes(oid, full, bytes);
                 false
             }
             Err(why) => {

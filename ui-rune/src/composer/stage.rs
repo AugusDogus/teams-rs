@@ -235,15 +235,22 @@ impl Teams {
             return false;
         }
         if let Some(image) = content.image() {
-            let first = self.composer(pane).staged.images.len();
-            self.stage_image(pane, image.png().to_vec(), "image.png".into());
-            self.insert_image_tokens(pane, first);
-            self.show_staged(pane);
+            self.stage_pasted_picture(pane, image.png().to_vec(), "image.png".into());
         }
         if !content.files().is_empty() {
             self.stage_files(pane, content.files());
         }
         true
+    }
+
+    /// A pasted picture's `bytes` staged as `name`, its token at the caret
+    /// (the GPUI app's `paste_into_composer`, which names it
+    /// `image.<its format's extension>`).
+    pub(crate) fn stage_pasted_picture(&mut self, pane: Pane, bytes: Vec<u8>, name: String) {
+        let first = self.composer(pane).staged.images.len();
+        self.stage_image(pane, bytes, name);
+        self.insert_image_tokens(pane, first);
+        self.show_staged(pane);
     }
 
     /// The attach button: the file picker, several files at once (the GPUI
