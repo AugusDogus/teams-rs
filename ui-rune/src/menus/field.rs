@@ -4,10 +4,12 @@
 //! filter. rune's own popup menu is macOS-only, so it is rune_kit's Menu
 //! (`menus::kit_menu`), as gpui-component draws its own off macOS. It
 //! isn't one of the GPUI app's layers: it floats over everything and has
-//! the keyboard while open, as gpui-component's (Up and Down walk it,
-//! Enter or Space chooses, so Shift+F10 then Down and Enter pastes), and
-//! Escape or a press off it closes it, the focus going back to its
-//! field. A row gives its field the keyboard and sends
+//! the keyboard while open, as gpui-component's. The keyboard opens on
+//! Paste (on Cut while text is selected), Up and Down walk it and Enter
+//! or Space chooses the lit row; until an arrow key or Tab has been
+//! pressed since the pointer's last press, that row isn't lit yet, and
+//! Down first lights it. Escape or a press off it closes it, the focus
+//! going back to its field. A row gives its field the keyboard and sends
 //! it the key that row stands for (`Tx::send_key`, as an app-drawn Edit
 //! menu does), so the field cuts, copies, pastes and selects all as its
 //! own keys do: the composer's paste with its pictures, files and links.
