@@ -2064,11 +2064,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
+    // Side by side, the title takes the lane's whole width: the reply mark
+    // shows in the flyout, and its room had left titles a word or less.
+    let cramped = room == Room::Cramped;
     let title_row = h_flex()
         .w_full()
         .min_w_0()
         .gap(px(5.))
-        .child(rsvp_mark(e, hue, t))
+        .when(!cramped, |d| d.child(rsvp_mark(e, hue, t)))
         .child(
             div()
                 .flex_1()
@@ -2083,7 +2086,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(one_row && room == Room::Wide, |d| {
             d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))
         });
-    let detail = |text: String| div().pl(px(18.)).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
+    let detail = |text: String| div().pl(px(if cramped { 0. } else { 18. })).min_w_0().truncate().text_size(px(10.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -2095,8 +2098,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .bg(fill)
         .hover(|d| d.bg(hue.opacity(if e.cancelled { 0.08 } else { 0.26 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
-        .pl(px(8.))
-        .pr(px(5.))
+        .pl(px(if cramped { 6. } else { 8. }))
+        .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
