@@ -526,3 +526,31 @@ fn the_filter_has_no_ground_at_rest_and_the_rows_ground_while_focused() {
         assert!((alpha - t.kit.c.border_focus.a * 0.7).abs() < 0.01 && width == 1.0, "{case}: the focus colour at 70%, one point wide: {rings:?}");
     }
 }
+
+/// The kit's focus rings are the palette's `ring`, as T3 Code draws its
+/// focus (`--ring`): T3 Chat's dark rings in its pink (#db2777), not its
+/// crimson accent (#a3004c); a theme naming no ring (the imported fixture)
+/// rings in its accent; OpenCode keeps its own.
+#[test]
+fn the_focus_ring_follows_the_palettes_ring() {
+    let hex = |h: u32| teams_rune::look::color(Rgba::hex(h));
+    let imported = include_str!("../fixtures/themes/imported.json");
+    for (prefs_json, dark, want) in [
+        (r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark"}"#, true, hex(0xdb2777)),
+        (r#"{"theme":"Light","light_theme":"builtin:t3-chat:light"}"#, false, hex(0xdb2777)),
+        (r#"{"theme":"Dark","dark_theme":"builtin:ocean:dark"}"#, true, hex(0x70b9ee)),
+        (imported, true, hex(0xe0915a)),
+        ("{}", true, rune_theme_opencode::kit(true).c.border_focus),
+        ("{}", false, rune_theme_opencode::kit(false).c.border_focus),
+    ] {
+        let mut s = fixtures();
+        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let t = Look::current();
+        assert_eq!(t.kit.c.border_focus, want, "{prefs_json}: the kit's focus ring");
+        if prefs_json.contains("t3-chat:dark") {
+            assert_ne!(t.kit.c.border_focus, t.accent, "set apart from the accent");
+        }
+    }
+}

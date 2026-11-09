@@ -126,6 +126,9 @@ pub struct Theme {
     pub text_ghost: Rgba,
 
     pub accent: Rgba,
+    /// The keyboard's focus ring (T3 Code's `--ring`, its theme's focus
+    /// colour): a palette's `ring` where it names one, else its accent.
+    pub focus: Rgba,
 
     pub selection: Rgba,
     /// Code blocks: their own surface and text.
@@ -243,6 +246,7 @@ impl Theme {
             text_ghost: Rgba::hex(0x575757),
 
             accent: Rgba::hex(0x7F85F5),
+            focus: Rgba::hex(0x7F85F5),
 
             selection: Rgba::hsla(211.0 / 360.0, 1.0, 0.50, 0.55),
             code_bg: Rgba::hex(0x222222),
@@ -291,6 +295,7 @@ impl Theme {
             text_ghost: Rgba::hex(0xA4A4A4),
 
             accent: Rgba::hex(0x5B5FC7),
+            focus: Rgba::hex(0x5B5FC7),
 
             selection: Rgba::hsla(211.0 / 360.0, 1.0, 0.50, 0.35),
             code_bg: Rgba::hex(0xEDEDED),
@@ -356,6 +361,7 @@ impl Theme {
             text_tertiary,
             text_ghost: Rgba::mix(background, foreground, 0.35),
             accent: primary,
+            focus: color("ring", primary),
             selection: color("ring", primary).with_alpha(0.45),
             code_bg: color("code-background", Rgba::mix(background, card, 0.9)),
             code_text: color("code-foreground", foreground),

@@ -189,3 +189,22 @@ fn success_fills_with_t3_codes_emerald_under_its_palettes_and_imported_themes() 
         assert_eq!(imported.success_fill, T3_SUCCESS, "an imported theme, dark {dark}");
     }
 }
+
+/// The focus ring is the palette's `ring` (T3 Code's `--ring`) where it
+/// names one, which T3 Chat's dark sets apart from its accent, else the
+/// accent; the app's own palettes ring in their accent.
+#[test]
+fn the_focus_ring_is_the_palettes_ring() {
+    let t3 = &built_in_palettes()[0];
+    let dark = Theme::from_palette(&t3.dark, true);
+    assert_eq!((dark.focus, dark.accent), (Rgba::hex(0xdb2777), Rgba::hex(0xa3004c)), "T3 Chat's dark rings in pink, not its crimson");
+    for p in built_in_palettes() {
+        for d in [true, false] {
+            let ring = p.colors(d).get("ring").and_then(|h| Rgba::parse_hex(h));
+            assert_eq!(Some(Theme::from_palette(p.colors(d), d).focus), ring, "{} dark {d}", p.id);
+        }
+    }
+    let primary_only: PaletteColors = [("background", "#20242c"), ("primary", "#88c0d0")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(Theme::from_palette(&primary_only, true).focus, Rgba::hex(0x88c0d0), "no ring: the accent");
+    assert_eq!((Theme::dark().focus, Theme::light().focus), (Theme::dark().accent, Theme::light().accent));
+}

@@ -168,6 +168,7 @@ pub fn theme_of_kit(k: &Kit) -> model::Theme {
         text_tertiary: r(c.text_faint),
         text_ghost: r(c.icon_faint),
         accent: r(c.bg_accent),
+        focus: r(c.border_focus),
         selection: r(k.selection()),
         code_bg: r(c.layer_01),
         code_text: r(c.text_base),
@@ -407,7 +408,10 @@ impl Look {
         (c.text_muted, c.text_weak, c.icon_muted) = (self.secondary, self.secondary, self.secondary);
         c.text_faint = self.tertiary;
         (c.icon_faint, c.icon_weaker) = (self.ghost, self.ghost);
-        (c.bg_accent, c.text_accent, c.icon_accent, c.border_focus) = (self.accent, self.accent, self.accent, self.accent);
+        (c.bg_accent, c.text_accent, c.icon_accent) = (self.accent, self.accent, self.accent);
+        // The focus ring in the palette's `ring` (T3 Code's `--ring`), which
+        // can differ from its accent (T3 Chat's dark: pink over crimson).
+        c.border_focus = color(t.focus);
         // The send button: the palette's message action and the ink on it.
         (c.bg_icon_button_contrast, c.submit_fg, c.submit_icon) = (color(t.action), color(t.on_action), color(t.on_action));
         (c.border_muted, c.border_weak, c.border_base, c.border_strong) = (self.border, self.border, self.border, self.border_strong);
