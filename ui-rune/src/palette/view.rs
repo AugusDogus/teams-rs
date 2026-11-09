@@ -74,7 +74,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .on_edit(|s: &mut Teams| &mut s.ui.palette.field)
         .on_change(|s: &mut Teams, tx| s.palette_changed(tx))
         .on_key(|s: &mut Teams, ev, tx| s.palette_key(ev, tx))
-        .on_menu(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y)))
+        .on_menu(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y), tx))
         .build(k)
         .key("palette-field")
         .grow(1.0)

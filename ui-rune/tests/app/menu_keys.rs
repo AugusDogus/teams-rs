@@ -95,6 +95,9 @@ fn a_fields_menu_opened_by_shift_f10_is_used_from_the_keyboard_end_to_end() {
     let mut rt = shown(chat());
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
+    // Something to paste, so Paste is lit (`p5_input` dims it on an empty
+    // clipboard).
+    clipboard.set_content(rune::ClipboardContent::new("pasted"));
     rt.update(|s, _| {
         s.focus_composer(Pane::Main);
         s.composer_mut(Pane::Main).edit.replace_text("hello world");

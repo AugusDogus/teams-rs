@@ -155,7 +155,7 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         .on_change(|s: &mut Teams, _| s.filter_changed())
         .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
         .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
-        .on_menu(|s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y)));
+        .on_menu(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y), tx));
     if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
         field = field.clear_button(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {

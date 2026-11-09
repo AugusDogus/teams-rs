@@ -124,7 +124,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_input_key(move |s: &mut Teams, ev, tx| s.composer_key(pane, ev, tx))
         .on_input_paste(move |s: &mut Teams, content, _| s.paste_into_composer(pane, content))
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
-        .on_secondary_press(move |s: &mut Teams, p, _| s.open_field_menu(crate::menus::field::Field::Composer(pane), (p.x, p.y)));
+        .on_secondary_press(move |s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Composer(pane), (p.x, p.y), tx));
     if rich {
         let (spans, strikes) = decorations(&c.edit.text, t);
         let (accent, text_color, streamer) = (t.accent, t.text, t.streamer);

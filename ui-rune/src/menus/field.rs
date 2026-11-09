@@ -15,8 +15,10 @@
 //! own keys do: the composer's paste with its pictures, files and links.
 //! rune's fields take Ctrl+X, Ctrl+C and Ctrl+A themselves; a sent Ctrl+V
 //! they leave to the field's key hook, which asks rune to paste
-//! ([`sent_paste`]). Paste is never dimmed: rune can't say what the
-//! clipboard holds until it is read.
+//! ([`sent_paste`]). Paste is dimmed while the clipboard holds nothing,
+//! as gpui-component's (`cx.read_from_clipboard().is_some()`): rune reads
+//! the clipboard off the event thread (`Tx::read_clipboard`), so the menu
+//! asks as it opens and dims Paste once the answer says it is empty.
 
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx};
 use rune_kit::MenuItem;
@@ -35,17 +37,42 @@ pub enum Field {
     Filter,
 }
 
-/// The menu while open: whose, and where the press was (window points).
+/// The menu while open: whose, where the press was (window points), and
+/// what the clipboard was found to hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldMenu {
     pub field: Field,
     pub at: (f32, f32),
+    pub clipboard: Clipboard,
+}
+
+/// What the clipboard holds, as far as the menu knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clipboard {
+    /// Asked as the menu opened, not answered yet: Paste stays lit, as it
+    /// is for a clipboard with something on it (the common case), so it
+    /// doesn't flicker.
+    Asked,
+    /// Something to paste: text, a picture or files.
+    Holds,
+    /// Nothing: Paste is dimmed.
+    Empty,
 }
 
 impl Teams {
-    /// The menu for `field`, at the secondary press at `at`.
-    pub fn open_field_menu(&mut self, field: Field, at: (f32, f32)) {
-        self.ui.menus.field_menu = Some(FieldMenu { field, at });
+    /// The menu for `field`, at the secondary press at `at`, with the
+    /// clipboard read for whether Paste has anything to paste.
+    pub fn open_field_menu(&mut self, field: Field, at: (f32, f32), tx: &mut Tx) {
+        self.ui.menus.field_menu = Some(FieldMenu { field, at, clipboard: Clipboard::Asked });
+        tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _: &mut Tx| s.clipboard_read_for_menu(field, at, !content.is_empty()));
+    }
+
+    /// The clipboard's answer for the menu opened for `field` at `at`; a
+    /// menu closed or opened again since keeps what it has.
+    fn clipboard_read_for_menu(&mut self, field: Field, at: (f32, f32), holds: bool) {
+        if let Some(m) = self.ui.menus.field_menu.as_mut().filter(|m| m.field == field && m.at == at) {
+            m.clipboard = if holds { Clipboard::Holds } else { Clipboard::Empty };
+        }
     }
 
     pub fn close_field_menu(&mut self) {
@@ -136,7 +163,7 @@ pub fn view(s: &Teams) -> Option<El> {
         menu.min_width(160.0)
             .item(act("Cut", selected, EditKey::Cut))
             .item(act("Copy", selected, EditKey::Copy))
-            .item(act("Paste", true, EditKey::Paste))
+            .item(act("Paste", m.clipboard != Clipboard::Empty, EditKey::Paste))
             .separator()
             .item(act("Select All", true, EditKey::SelectAll))
     }))

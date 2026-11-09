@@ -202,7 +202,8 @@ pub fn field_menu(s: &mut Teams) {
     let edit = &mut s.composer_mut(Pane::Main).edit;
     edit.replace_text("See you at the review");
     edit.set_selection(15, 21);
-    s.open_field_menu(crate::menus::field::Field::Composer(Pane::Main), (560.0, 600.0));
+    let (field, clipboard) = (crate::menus::field::Field::Composer(Pane::Main), crate::menus::field::Clipboard::Holds);
+    s.ui.menus.field_menu = Some(crate::menus::field::FieldMenu { field, at: (560.0, 600.0), clipboard });
 }
 
 /// A notice over a call of four, above its controls.
