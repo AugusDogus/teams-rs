@@ -270,7 +270,7 @@ fn a_theme_switch_recolours_the_sidebar_and_the_transcript_in_the_same_frame() {
     assert_eq!(rt.state.m.read().prefs.theme, ThemePreference::Light);
     assert!(teams_rune::look::Look::current().rev != dark_rev, "a new look");
     assert!(same(element(&rt, "sidebar-slot").fill, light.sidebar), "the sidebar");
-    assert!(same(element(&rt, "main").fill, light.canvas), "the pane");
+    assert!(same(element(&rt, "main-pane").fill, light.canvas), "the pane, the main card's ground");
     assert!(same(element(&rt, "chat-title").text_color.unwrap_or_default(), light.text), "the title");
     assert!(same(lena_name(&rt), light.text), "the transcript's rows");
 

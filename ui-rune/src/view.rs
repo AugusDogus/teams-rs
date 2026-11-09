@@ -88,12 +88,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(over.map(|view| view.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))));
     // The card's content under its toolbar band; the notice over its foot
     // (under the lightbox the notice is the lightbox's, over its backdrop;
-    // under a call's surface, the surface's).
+    // under a call's surface, the surface's). No ground of its own: the
+    // card's is the canvas, and one here would cover the card's edge,
+    // which it fills to.
     let main = col()
         .key("main")
         .w_full()
         .h_full()
-        .fill(t.canvas)
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();

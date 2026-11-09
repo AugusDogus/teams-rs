@@ -412,7 +412,7 @@ fn the_theme_is_drawn_in_its_own_colours_with_srgb_blending() {
         let t = Look::current();
         let case = format!("{prefs_json} dark={system_dark}");
         assert!(same(element(&rt, "sidebar-slot").fill, theme.sidebar), "{case}: the sidebar");
-        assert!(same(element(&rt, "main").fill, theme.canvas), "{case}: the canvas");
+        assert!(same(element(&rt, "main-pane").fill, theme.canvas), "{case}: the canvas, the main card's ground");
         assert!(same(element(&rt, "chat-title").text_color.unwrap_or_default(), theme.text), "{case}: the title");
         let open = row_fill(&rt, DESIGN_REVIEW);
         assert!(open.is_some_and(|f| same(f, theme.sidebar_row_active)), "{case}: the open chat's row, translucent as it is: {open:?}");
@@ -628,5 +628,36 @@ fn our_reaction_chip_and_the_org_views_person_are_edged_in_the_accent_not_the_fo
         settle(&mut rt);
         let card = edges(&rt, "org-card-fx-lena");
         assert!(edged_in(&card, want), "{case}: the org view's person in the accent: {card:?}");
+    }
+}
+
+/// The main card's edge shows on every side, as the kit draws it round
+/// the card: nothing drawn after it in the card covers it at its left,
+/// its right or its foot (the card's content has no ground of its own).
+#[test]
+fn the_main_cards_edge_shows_on_every_side() {
+    for dark in [true, false] {
+        let mut rt = testing::runtime_with(fixtures(), dark);
+        settle(&mut rt);
+        for view in ["default", "chat"] {
+            if view == "chat" {
+                tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
+                settle(&mut rt);
+            }
+            let case = format!("{view} dark={dark}");
+            let [x, y, w, h] = element(&rt, "main-pane").rect;
+            let ring = rt.instances.iter().rposition(|i| i.border[3] > 0.0 && i.params[0] > 0.0 && [x, y, w, h].iter().zip(i.rect).all(|(a, b)| (a - b).abs() < 1.0));
+            let Some(ring) = ring else { panic!("{case}: no edge drawn round the card") };
+            let points = [(x + 0.5, y + h / 2.0), (x + w - 0.5, y + h / 2.0), (x + w / 2.0, y + h - 0.5)];
+            let over = |rect: [f32; 4], clip: [f32; 4], (px, py): (f32, f32)| {
+                let [l, t, iw, ih] = rect;
+                let [cl, ct, cr, cb] = clip;
+                px >= l && px < l + iw && py >= t && py < t + ih && px >= cl && px < cr && py >= ct && py < cb
+            };
+            // What paints: not a layer's scope records or an effect's slot.
+            let paints = |kind: f32| ![rune::render::KIND_LAYER, rune::render::KIND_LAYER_END, rune::render::KIND_EFFECT].contains(&kind);
+            let covering: Vec<_> = rt.instances[ring + 1..].iter().filter(|i| paints(i.params[1]) && i.fill[3] > 0.9 && points.iter().any(|&p| over(i.rect, i.clip, p))).map(|i| (i.rect, i.fill, i.params[1])).collect();
+            assert!(covering.is_empty(), "{case}: drawn over the card's edge: {covering:?}");
+        }
     }
 }
