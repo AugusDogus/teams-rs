@@ -1,8 +1,9 @@
 //! Input as the GPUI app takes it, past `p5_input`: a suggestion list's
 //! row picked as the press on it goes down, the pointer over a row only
 //! lighting it; New event's Series opening how it repeats as the press
-//! goes down; and New event's calendars and an attendee's address drawn in
-//! the clear in streamer mode, as the GPUI app draws them.
+//! goes down; New event's calendars and an attendee's address drawn in the
+//! clear in streamer mode, as the GPUI app draws them; and a picked
+//! person's chip starting where its `@` does.
 
 use rune::{Key, Mods, Runtime};
 use teams_model::calendar::CalView;
@@ -170,4 +171,34 @@ fn streamer_mode_draws_new_events_calendars_and_an_attendees_address_as_the_gpui
     clear(&rt, "ev-sug-content", "lena@example.com");
     let name = under(&rt, "ev-sug-content").into_iter().find(|e| e.text.as_deref() == Some(scramble("Lena Hoffmann").as_str())).unwrap_or_else(|| panic!("the name scrambled"));
     assert!(name.blur > 0.0, "the name still blurred: {name:?}");
+}
+
+#[test]
+fn a_picked_persons_chip_starts_where_its_at_sign_does() {
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let c = s.composer_mut(Pane::Main);
+    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.set_text("thanks @Sam Adeyemi for the review");
+    s.restyle_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    let chip = element(&rt, "chip-0-0").rect;
+    let field = element(&rt, "composer-input").path;
+    let marks: Vec<rune::ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{field}#mark-"))).collect();
+    let sam = marks.first().map(|e| e.rect).unwrap_or_else(|| panic!("the label's words: {marks:?}"));
+    let lead = "pane-main-composer-chip-0-lead";
+    let at = marks.iter().find(|e| e.key.as_deref() == Some(lead) || e.path.ends_with(lead)).map(|e| e.rect).unwrap_or_else(|| panic!("the `@`'s box: {marks:?}"));
+    // The GPUI app's chip: half an em of padding, the 1.17 em face and a
+    // third of an em, then the name: the chip's left edge 2 em before it.
+    let em = teams_rune::look::BODY.size;
+    assert!((sam[0] - chip[0] - 2.0 * em).abs() < 1.0, "2 em before the name: {chip:?}, {sam:?}");
+    // And it starts where the pill does, as the GPUI app's chip takes the
+    // `@`'s place: the `@` is rune's pill room (margin, padding, icon and
+    // gap, rune 07c369b `text/span.rs` `PillMetrics`) past the chip's edge.
+    let room = ((em * 0.12).max(1.5) + (em * 0.36).max(3.0) + (em * 0.95).round() + (em * 0.22).max(2.0)).round();
+    assert!((at[0] - chip[0] - room).abs() < 1.0, "the chip from the pill's start: the `@` at {} and the chip at {}, the room {room}", at[0], chip[0]);
 }

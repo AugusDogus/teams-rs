@@ -44,6 +44,11 @@ pub fn note_scale(scale: f32) {
     }
 }
 
+/// The scale last noted.
+pub(super) fn scale() -> f32 {
+    SCALE.with(Cell::get)
+}
+
 /// One emoji the box draws as its picture: its bytes in the text the field
 /// lays out (any IME composition spliced in) and the key its art is filed
 /// under.

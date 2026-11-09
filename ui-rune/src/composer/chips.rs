@@ -16,6 +16,14 @@
 //! over it as `art.rs` draws an emoji: each word of the label keyed by a
 //! clear `TextHighlight`, whose box the view reads (`memo::layout`), in a
 //! layer beside the field in its viewport's content.
+//!
+//! rune's pill room before its label (margin, padding, a 0.95 em icon and
+//! its gap, sized from the field's text) is fixed, but the token's first
+//! character (the `@`, a picture's `[`) is ours to size: it is set so the
+//! room and its advance come to the chip's 2 em before the label, so the
+//! chip starts where the pill does, where the `@` stands in the GPUI app's
+//! box; a picture's `]` takes no room. The chip is placed from that first
+//! character's box less the pill's room.
 
 use std::ops::Range;
 
@@ -105,18 +113,73 @@ fn word_key(pane: Pane, n: usize, w: usize) -> String {
     format!("{}-composer-chip-{n}-{w}", pane.key())
 }
 
-/// Each chip's token at the label's size and weight, so the field makes
-/// the label's room (`style` is the field's text).
-pub(super) fn spans(chips: &[BoxChip], style: TextStyle) -> Vec<Span> {
-    chips.iter().map(|c| Span::new(c.range.start, c.range.end).size(style.size * LABEL).weight(500.0)).collect()
+/// The key of the clear highlight over the first character of `pane`'s
+/// `n`th chip's token (its `@` or `[`).
+fn lead_key(pane: Pane, n: usize) -> String {
+    format!("{}-composer-chip-{n}-lead", pane.key())
 }
 
-/// `field` with each chip's label words keyed by a clear highlight.
+/// rune's room in a pill before its label, for text `size` points tall in
+/// a window of `scale`: margin, padding, the icon and its gap (rune
+/// 07c369b `text/span.rs` `PillMetrics`), whole device pixels as the
+/// layout rounds it (`text.rs` 514-523).
+fn pill_lead(size: f32, scale: f32) -> f32 {
+    let lead = (size * 0.12).max(1.5) + (size * 0.36).max(3.0) + (size * 0.95).round() + (size * 0.22).max(2.0);
+    (lead * scale).round() / scale.max(0.01)
+}
+
+/// The size `ch` is set at so its advance and the pill's room before it
+/// come to the chip's room before its label (`style` the field's text).
+fn lead_size(ch: &str, style: TextStyle, scale: f32) -> f32 {
+    let room = (BEFORE * style.size - pill_lead(style.size, scale)).max(0.0);
+    let per_point = rune::text::advance(ch, TextStyle { size: 100.0, weight: 500.0, ..style }) / 100.0;
+    if per_point > 0.0 { (room / per_point).max(UNSEEN) } else { style.size * LABEL }
+}
+
+/// The size of a character that takes no room (a picture's `]`).
+const UNSEEN: f32 = 0.01;
+
+/// Each chip's token at the label's size and weight, so the field makes
+/// the label's room, its first character sized so the chip starts where
+/// the pill does and a picture's `]` taking none (`style` is the field's
+/// text).
+pub(super) fn spans(chips: &[BoxChip], style: TextStyle) -> Vec<Span> {
+    let scale = super::art::scale();
+    let mut out = Vec::new();
+    for c in chips {
+        let (start, end) = (c.range.start, c.range.end);
+        let Some(first) = c.words.first().map(|w| w.start) else { continue };
+        let last = c.words.last().map_or(end, |w| w.end);
+        out.push(Span::new(start, first).size(lead_size(c.what.lead(), style, scale)).weight(500.0));
+        out.push(Span::new(first, last).size(style.size * LABEL).weight(500.0));
+        if last < end {
+            out.push(Span::new(last, end).size(UNSEEN).weight(500.0));
+        }
+    }
+    out
+}
+
+impl Chip {
+    /// Its token's first character, as the field holds it.
+    fn lead(&self) -> &'static str {
+        match self {
+            Chip::Person { .. } => "@",
+            Chip::Picture(_) => "[",
+        }
+    }
+}
+
+/// `field` with each chip's label words and its first character keyed by
+/// a clear highlight.
 pub(super) fn keyed(pane: Pane, chips: &[BoxChip], mut field: El) -> El {
     for (n, c) in chips.iter().enumerate() {
         for (w, word) in c.words.iter().enumerate() {
             field = field.text_highlight(TextHighlight::new(word.clone(), Color::TRANSPARENT).pad(0.0).key(word_key(pane, n, w)));
         }
+    }
+    for (n, c) in chips.iter().enumerate() {
+        let first = c.range.start..c.words.first().map_or(c.range.start + 1, |w| w.start);
+        field = field.text_highlight(TextHighlight::new(first, Color::TRANSPARENT).pad(0.0).key(lead_key(pane, n)));
     }
     field
 }
@@ -145,9 +208,17 @@ pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], 
             }
         }
         let last = pieces.len().saturating_sub(1);
+        // Where the pill starts on its line: its first character's box less
+        // the pill's room before it.
+        let pill = rune::memo::layout(&lead_key(pane, n)).map(|r| r[0] - origin[0] - pill_lead(em, super::art::scale()));
         for (i, (at, x0, x1, words)) in pieces.into_iter().enumerate() {
             let (first, end) = (i == 0, i == last);
-            let lead = if first { BEFORE * em } else { 0.0 };
+            let lead = match (first, pill) {
+                // On the label's line: from the pill's start.
+                (true, Some(p)) if p <= x0 => x0 - p,
+                (true, _) => BEFORE * em,
+                (false, _) => 0.0,
+            };
             let tail = if end { AFTER * em } else { 0.0 };
             let h = (HEIGHT * em).min(line);
             let top = at * line + (line - h) / 2.0;
