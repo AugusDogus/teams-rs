@@ -600,8 +600,10 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(72.))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 0.7))),
+                            // Short: text stays readable to the edge, and the
+                            // scrollbar, always in view here, says there is more.
+                            .h(px(24.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
                     )
                 }),
             )

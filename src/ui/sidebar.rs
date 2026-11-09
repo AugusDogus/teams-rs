@@ -598,9 +598,9 @@ impl SidebarView {
                         None => div()
                             .truncate()
                             .text_size(px(12.5))
-                            // The preview a step under the title, its age a
-                            // step under it.
-                            .text_color(t.text_secondary)
+                            // The preview well under the title, so the list
+                            // reads as names; an unread one a step brighter.
+                            .text_color(if chat.unread { t.text_secondary } else { t.text_tertiary })
                             .child(chat.preview.clone()),
                         Some(kind) => {
                             // "You: " stays in front of the icon.
@@ -619,9 +619,9 @@ impl SidebarView {
                                 .items_center()
                                 .gap(px(3.))
                                 .text_size(px(12.5))
-                                .text_color(t.text_secondary)
+                                .text_color(if chat.unread { t.text_secondary } else { t.text_tertiary })
                                 .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
-                                .child(svg_icon(name, 13., t.text_secondary))
+                                .child(svg_icon(name, 13., if chat.unread { t.text_secondary } else { t.text_tertiary }))
                                 .child(div().min_w_0().truncate().child(rest.to_string()))
                         }
                     }),

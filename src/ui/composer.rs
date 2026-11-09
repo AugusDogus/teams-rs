@@ -208,8 +208,8 @@ impl Render for ComposerView {
                                 d.child(div().absolute().top_0().left(px(16.)).right(px(16.)).h(px(1.)).bg(color))
                             })
                             .px(px(14.))
-                            .pt(px(10.))
-                            .pb(px(8.))
+                            .pt(px(8.))
+                            .pb(px(6.))
                             // The text sits over a row of controls, as in
                             // T3 Code's composer: a line at rest, as the
                             // official client's box is, growing with what's
@@ -222,7 +222,7 @@ impl Render for ComposerView {
                             )
                             .child(
                                 h_flex()
-                                    .pt(px(4.))
+                                    .pt(px(2.))
                                     .items_center()
                                     .justify_between()
                                     .child(
@@ -286,7 +286,9 @@ impl Render for ComposerView {
                                     .child(
                                         div()
                                             .id("composer-send")
-                                            .size(px(32.))
+                                            // The toolbar's buttons' size, so the row
+                                            // is no taller than they need.
+                                            .size(px(28.))
                                             .flex_shrink_0()
                                             .rounded_full()
                                             .flex()
@@ -301,7 +303,7 @@ impl Render for ComposerView {
                                                     d.opacity(0.3).cursor_default()
                                                 }
                                             })
-                                            .child(icon("send", 15., t.on_action))
+                                            .child(icon("send", 14., t.on_action))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if can_send {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));

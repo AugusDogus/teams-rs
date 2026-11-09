@@ -2109,7 +2109,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .min_w_0()
                 .map(|d| if wrap_title { d.line_clamp(if cramped && height >= 56.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
@@ -2129,7 +2129,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // How you've answered, on the card at any size, as Outlook and
         // Google draw it: accepted (or yours) filled; tentative or not yet
         // answered, the card unfilled inside its calendar's outline.
-        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(hue.opacity(0.75)))
+        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(hue.opacity(0.45)))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))

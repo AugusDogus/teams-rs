@@ -780,7 +780,9 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .flex_none()
-                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        // Who, always the line's anchor; unread in full
+                                        // colour, read a step back.
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(if unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
