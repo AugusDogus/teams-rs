@@ -1217,12 +1217,11 @@ impl AppRoot {
     /// `child` (a message's name-and-time row, or the time under our own)
     /// as the message's header row: it copies nothing itself, but a
     /// selection reaching it copies the message's heading.
-    /// Whether the message at `ix` continues the one before it (see
-    /// [`continues`]).
-    fn continues_run(&self, ix: usize) -> bool {
+    /// Where the message at `ix` stands in its sender's run (see [`run_of`]).
+    fn run_at(&self, ix: usize) -> Run {
         let messages = &chat!(self).messages;
-        let (Some(prev), Some(msg)) = (ix.checked_sub(1).and_then(|p| messages.get(p)), messages.get(ix)) else { return false };
-        continues(&RunPoint::of(prev), &RunPoint::of(msg), chat!(self).unread_divider_after)
+        let (Some(prev), Some(msg)) = (ix.checked_sub(1).and_then(|p| messages.get(p)), messages.get(ix)) else { return Run::Starts };
+        run_of(&RunPoint::of(prev), &RunPoint::of(msg), chat!(self).unread_divider_after)
     }
 
     pub(super) fn header_stand_in(&self, msg: &MessageVm, child: AnyElement) -> AnyElement {
@@ -1807,7 +1806,8 @@ impl AppRoot {
         // Incoming: avatar on the left, sender + time header, then body. A
         // message that continues its sender's run goes under the run's
         // header, as the official client groups them.
-        let continued = self.continues_run(ix);
+        let run = self.run_at(ix);
+        let continued = run != Run::Starts;
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -1828,7 +1828,11 @@ impl AppRoot {
             .child(
                 v_flex()
                     .relative()
-                    .pt(px(if continued { 3. } else { 12. }))
+                    .pt(px(match run {
+                        Run::Starts => 12.,
+                        Run::ContinuesLater => 8.,
+                        Run::Continues => 3.,
+                    }))
                     // Narrow transcripts (the thread panel): shrink and wrap
                     // rather than run off the right edge, as own messages do.
                     .min_w_0()
@@ -1856,6 +1860,11 @@ impl AppRoot {
                                 )
                                 .into_any_element(),
                         ))
+                    })
+                    // The run is one day's, so the time alone.
+                    .when(run == Run::ContinuesLater, |col| {
+                        let time = chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local).format("%-I:%M %p").to_string()).unwrap_or_else(|_| msg.time.clone());
+                        col.child(div().text_size(px(11.)).text_color(t.text_tertiary).child(time))
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
@@ -1974,21 +1983,35 @@ impl<'a> RunPoint<'a> {
     }
 }
 
-/// Whether `msg` continues `prev`'s run, to go under its header: someone
-/// else's, from the same person, the same day, within five minutes, with
-/// nothing between them (a meeting's line, the new-messages line past
-/// `unread_after`).
-fn continues(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> bool {
+/// Where a message from someone else stands in its sender's run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    /// It starts one: avatar, name and time.
+    Starts,
+    /// It follows within five minutes: under the run's header, no header
+    /// of its own.
+    Continues,
+    /// It follows later the same day: under the run's avatar and name,
+    /// its own time on a quiet line.
+    ContinuesLater,
+}
+
+/// Where `msg` stands after `prev`: in `prev`'s run when it's from the same
+/// person, the same day, with nothing between them (a meeting's line, the
+/// new-messages line past `unread_after`).
+fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
     if msg.from_me || prev.from_me || prev.event || msg.event || msg.sender.is_none() || prev.sender != msg.sender {
-        return false;
+        return Run::Starts;
     }
     if unread_after.is_some_and(|after| prev.at <= after && msg.at > after) {
-        return false;
+        return Run::Starts;
     }
     let at = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
     match (at(prev.iso), at(msg.iso)) {
-        (Some(a), Some(b)) => a.date_naive() == b.date_naive() && b >= a && b - a <= chrono::Duration::minutes(5),
-        _ => false,
+        (Some(a), Some(b)) if a.date_naive() == b.date_naive() && b >= a => {
+            if b - a <= chrono::Duration::minutes(5) { Run::Continues } else { Run::ContinuesLater }
+        }
+        _ => Run::Starts,
     }
 }
 
@@ -2001,13 +2024,14 @@ mod run_tests {
     }
 
     #[test]
-    fn a_message_goes_under_its_senders_header_only_within_five_minutes() {
+    fn a_senders_messages_that_day_go_under_one_header_with_later_ones_timed() {
         let first = point("julian", "2026-11-06T17:18:00-06:00", 1);
-        assert!(continues(&first, &point("julian", "2026-11-06T17:21:00-06:00", 2), None));
-        assert!(!continues(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), "17 minutes on starts a new run");
-        assert!(!continues(&first, &point("dan", "2026-11-06T17:19:00-06:00", 2), None), "someone else starts a new run");
-        assert!(!continues(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), "the new-messages line starts a new run");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:21:00-06:00", 2), None), Run::Continues);
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), Run::ContinuesLater, "17 minutes on keeps the run, with its time");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-07T09:00:00-06:00", 2), None), Run::Starts, "the next day starts a new run");
+        assert_eq!(run_of(&first, &point("dan", "2026-11-06T17:19:00-06:00", 2), None), Run::Starts, "someone else starts a new run");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), Run::Starts, "the new-messages line starts a new run");
         let mine = RunPoint { from_me: true, ..point("julian", "2026-11-06T17:19:00-06:00", 2) };
-        assert!(!continues(&first, &mine, None), "our own messages keep their own layout");
+        assert_eq!(run_of(&first, &mine, None), Run::Starts, "our own messages keep their own layout");
     }
 }
