@@ -206,7 +206,7 @@ fn a_picture_chosen_in_a_call_waits_for_the_packs_too() {
 }
 
 #[test]
-fn a_blur_picked_in_the_call_camera_menu_leaves_the_menu_open_under_the_dialog() {
+fn a_blur_picked_in_the_call_camera_menu_leaves_the_menu_open_over_the_dialog() {
     let (s, dialer, _call) = calls::joined(2);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
@@ -218,11 +218,18 @@ fn a_blur_picked_in_the_call_camera_menu_leaves_the_menu_open_under_the_dialog()
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::MattingSetup), "the dialog offers the packs");
     // The GPUI app's `offer_matting_setup` leaves the menu alone: it is
-    // still open, drawn under the dialog.
-    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu stays open under the dialog");
+    // still open, drawn over the dialog (its menu is `deferred` at
+    // priority 10, over the modal), and still takes a press there.
+    assert_eq!(rt.state.call_popover(), Some("camera"), "the menu stays open over the dialog");
     let (menu, dialog) = (element(&rt, "call-camera-menu"), element(&rt, "matting-setup-dialog"));
     let order = |path: &str| rt.elements().iter().position(|e| e.path == path);
-    assert!(order(&menu.path) < order(&dialog.path), "the menu drawn before (under) the dialog: {} then {}", menu.path, dialog.path);
+    assert!(order(&menu.path) > order(&dialog.path), "the menu drawn after (over) the dialog: {} then {}", dialog.path, menu.path);
+    tap(&mut rt, "call-video-preview");
+    settle(&mut rt);
+    assert!(rt.find("call-video-panel").is_some(), "the menu's Preview camera took the press over the dialog");
+    tap(&mut rt, "call-video-preview");
+    settle(&mut rt);
+    assert!(rt.find("call-video-panel").is_none(), "and Hide preview");
     // Not now: the dialog goes, the menu is still there, the background
     // as it was.
     tap(&mut rt, "matting-cancel");

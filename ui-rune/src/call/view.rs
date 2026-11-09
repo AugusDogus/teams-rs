@@ -77,13 +77,12 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .min_h(0.0)
         .child(stage::view(s, call, room, pane.shown_width(), t))
         .children(popovers::float(s, call));
-    // The bar's menu floats over the window, but under a layer opened
-    // from it (the background's setup dialog over the camera's menu): it
-    // stays with the call then, under the layers, as the GPUI app draws
-    // its overlay over the call's menus.
-    let menu = popovers::view(s, call, t);
-    let (over, under) = if s.ui.layers.top().is_some() { (None, menu) } else { (menu, None) };
-    floating.extend(over);
+    // The bar's menu floats over the window, over a layer opened from it
+    // too (the background's setup dialog over the camera's menu), and
+    // still takes presses there: the GPUI app's is `deferred` at priority
+    // 10, painted and hit over its modal overlays, which are ordinary
+    // children; rune lets what follows the topmost modal take input.
+    floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle).child(bar(s, call, t));
     let shell = SplitView::new(main)
         .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")))
@@ -97,7 +96,6 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
         .on_press(|s: &mut Teams| s.close_call_popover())
         .child(shell)
         .children(side::edge(s))
-        .children(under)
 }
 
 /// What the shell takes across beside the stage: its frame on the
