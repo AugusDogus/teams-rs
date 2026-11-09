@@ -211,12 +211,12 @@ impl Render for ComposerView {
                             .pt(px(10.))
                             .pb(px(8.))
                             // The text sits over a row of controls, as in
-                            // T3 Code's composer: at least three lines tall
+                            // T3 Code's composer: two lines tall at rest
                             // before it grows.
                             .child(
                                 div()
                                     .w_full()
-                                    .min_h(px(70.))
+                                    .min_h(px(44.))
                                     .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                             )
                             .child(
