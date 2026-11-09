@@ -50,9 +50,17 @@ pub struct EventMenu {
     pub at: (f32, f32),
 }
 
-/// The Calendars menu, while open (under its button).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CalendarsMenu;
+/// The Calendars menu, while open: the window point the press on its
+/// button went down on, which it opens 12 points under (the GPUI app's
+/// `calendars_menu = Some(e.position)`, drawn at `pos + (0, 12)`), or none
+/// when the keyboard pressed the button, and it hangs under the button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalendarsMenu {
+    pub at: Option<(f32, f32)>,
+}
+
+/// How far under the press the Calendars menu opens.
+const CALENDARS_MENU_DROP: f32 = 12.0;
 
 /// How long after a press a second one on the same spot is a double
 /// click's (rune's own interval), and how near the first it must land
@@ -87,7 +95,12 @@ impl Teams {
     }
 
     pub fn open_calendars_menu(&mut self) {
-        self.ui.layers.calendars_menu = Some(CalendarsMenu);
+        self.open_calendars_menu_at(None);
+    }
+
+    /// The Calendars menu at the press on its button (`at`), else under it.
+    pub fn open_calendars_menu_at(&mut self, at: Option<(f32, f32)>) {
+        self.ui.layers.calendars_menu = Some(CalendarsMenu { at });
     }
 
     /// A press coming down on the flyout's backdrop at `at` (window
@@ -542,5 +555,6 @@ pub fn calendars_view(s: &Teams) -> El {
         let line = line.role("menuitemcheckbox").checked(shown).label(t.shown(&c.name).into_owned()).h(if two { 40.0 } else { 28.0 }).child(names);
         panel = panel.child(chrome::menu_choice(&t, line, shown));
     }
-    menu_layer("calendars-menu", "cal-list", panel, Teams::dismiss_top_layer)
+    let at = s.ui.layers.calendars_menu.and_then(|m| m.at);
+    menu_layer("calendars-menu", Place::at_or_under(at, (0.0, CALENDARS_MENU_DROP), "cal-list"), panel, Teams::dismiss_top_layer)
 }

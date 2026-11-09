@@ -1,5 +1,6 @@
-//! The form's pickers and menus, each under the control that opened it,
-//! as the GPUI app's `render_event_picker`: a month of days for a date,
+//! The form's pickers and menus, each at the press on the control that
+//! opened it (under it from the keyboard), as the GPUI app's
+//! `render_event_picker`: a month of days for a date,
 //! the half hours for a time (the end's with how long the meeting would
 //! be), show as, the reminder, the category, the sensitivity, how a series
 //! repeats, the calendar, and the attendance and options switches; and
@@ -56,9 +57,10 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
 pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, anchor: &str) -> El {
     let t = Look::current();
     let k = &t.kit;
+    // At the press that opened it, else under its control.
+    let place = Place::at_or_under(s.ui.new_event.picker_at, (0.0, 0.0), anchor);
     let kit = |entries: Vec<MenuEntry>, width: f32| {
-        let below = Place::By { key: anchor.to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
-        crate::menus::kit_menu("event-picker", below, Teams::dismiss_top_layer, move |menu| {
+        crate::menus::kit_menu("event-picker", place.clone(), Teams::dismiss_top_layer, move |menu| {
             entries.into_iter().fold(menu.min_width(width), |menu, entry| match entry {
                 MenuEntry::Item(i) => menu.item(*i),
                 MenuEntry::Separator => menu.separator(),
@@ -144,7 +146,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             .child(chrome::menu_separator(&t))
             .child(toggle("ev-o-online", "Teams meeting", draft.online, &t, |d| d.online = !d.online)),
     };
-    menu_layer("event-picker", anchor, panel, Teams::dismiss_top_layer)
+    menu_layer("event-picker", place, panel, Teams::dismiss_top_layer)
 }
 
 /// A month of days for a date picker (ours: rune-kit has no date picker,

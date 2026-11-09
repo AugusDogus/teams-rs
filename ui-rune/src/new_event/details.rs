@@ -50,21 +50,20 @@ pub fn switch(t: &Look, key: &str, label: &str, on: bool, act: fn(&mut NewEventD
 /// (`label` none) named `name`; pressed in while its picker is open.
 pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, label: Option<String>, name: &str, which: EventPicker, t: &Look) -> El {
     let open = s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, at)| *w == which && at == key);
-    let k = key.to_owned();
-    let press = move |s: &mut Teams| s.open_event_picker(which, &k);
     let built = match label {
         Some(l) => {
             let mut b = Button::new(l.clone()).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Large).help(name).expanded(open);
             if let Some(g) = glyph {
                 b = b.icon(g);
             }
-            b.label_with(move |font, ink| row().gap(6.0).items_center().child(text(l).font(font).color(ink)).child(icon(&icons::CHEVRON_DOWN, 12.0).color(ink)))
-                .on_press(press)
-                .build(&t.kit)
+            b.label_with(move |font, ink| row().gap(6.0).items_center().child(text(l).font(font).color(ink)).child(icon(&icons::CHEVRON_DOWN, 12.0).color(ink))).build(&t.kit)
         }
-        None => IconButton::new(glyph.unwrap_or(&icons::CHEVRON_DOWN)).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).label(name).help(name).expanded(open).on_press(press).build(&t.kit),
+        None => IconButton::new(glyph.unwrap_or(&icons::CHEVRON_DOWN)).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).label(name).help(name).expanded(open).build(&t.kit),
     };
-    built.key(key.to_owned())
+    // Open as the press goes down, at the press (the GPUI app's).
+    let (k, shown) = (key.to_owned(), key.to_owned());
+    let is_open = move |s: &Teams| s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(w, at)| *w == which && *at == shown);
+    crate::menus::opens_on_press_down(built.key(key.to_owned()), move |s: &mut Teams, at| s.open_event_picker_at(which, &k, at), is_open)
 }
 
 /// Send, or Save without anyone invited: the kit's submit button, its

@@ -239,8 +239,13 @@ fn an_events_menu_deletes_in_the_kits_danger_ink_from_the_keyboard() {
 #[test]
 fn the_calendars_menu_ticks_from_the_keyboard_and_stays_open() {
     let mut rt = shown(fx::shown(CalView::WorkWeek));
+    // A press opens it at the press (`p5_input`) and leaves its button
+    // the keyboard; from the keyboard, Space opens it under the button.
     tap(&mut rt, "cal-list");
     settle(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("cal-list"));
+    space(&mut rt);
     assert_eq!(element(&rt, "calendars-menu").role, "menu");
     let (list, menu) = (element(&rt, "cal-list").rect, element(&rt, "calendars-menu").rect);
     // Under it, 4 points off, its right edge on the button's (the window's

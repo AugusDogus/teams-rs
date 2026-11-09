@@ -74,9 +74,6 @@ pub struct ActivityUi {
     pub stack_open: bool,
     /// The card under the pointer, whose dismiss shows.
     pub hovered_card: Option<String>,
-    /// Where the last press on a reminder's Snooze button landed, in
-    /// window points: its menu opens there (`reminders::snooze_pill`).
-    pub snooze_press: Option<crate::calendar::Press>,
 }
 
 /// Whether a read mark was asked for by the user, or goes with something

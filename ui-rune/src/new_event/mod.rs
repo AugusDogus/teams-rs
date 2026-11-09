@@ -62,6 +62,10 @@ pub struct NewEventUi {
     pub schedule_seq: u64,
     /// The day preview opens on the hour before the start at the next poll.
     pub preview_to: Option<f32>,
+    /// The window point the press that opened the picker went down on,
+    /// where the picker opens (the GPUI app's `open_event_picker(which,
+    /// e.position)`); none when the keyboard opened it, under its control.
+    pub picker_at: Option<(f32, f32)>,
 }
 
 /// The key of the day preview's scrolling body.
@@ -260,6 +264,13 @@ impl Teams {
 
     /// Open picker `which` under the control keyed `anchor`.
     pub fn open_event_picker(&mut self, which: EventPicker, anchor: &str) {
+        self.open_event_picker_at(which, anchor, None);
+    }
+
+    /// Open picker `which` from the control keyed `anchor`: at `at`, the
+    /// window point a press on it went down on, else under it.
+    pub fn open_event_picker_at(&mut self, which: EventPicker, anchor: &str, at: Option<(f32, f32)>) {
+        self.ui.new_event.picker_at = at;
         // A date picker rings today as of now.
         self.set_calendar_clock();
         if let Some(d) = self.draft_mut() {

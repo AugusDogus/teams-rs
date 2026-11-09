@@ -14,14 +14,13 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
 use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
-use crate::calendar::Press;
 use crate::icons;
 use crate::layers::Layer;
 use crate::look::{self, Look};
@@ -193,10 +192,15 @@ impl Teams {
             .collect()
     }
 
-    /// The Snooze menu from the button keyed `anchor`: at the point in it
-    /// where the press on it landed, else under it.
+    /// The Snooze menu from the button keyed `anchor`, under it (the
+    /// keyboard pressed it).
     pub fn open_snooze_menu(&mut self, event_id: &str, anchor: String) {
-        let at = self.ui.activity.snooze_press.take().filter(|p| p.key == anchor).map(|p| (p.x, p.y));
+        self.open_snooze_menu_at(event_id, anchor, None);
+    }
+
+    /// The Snooze menu from the button keyed `anchor`: at `at`, the window
+    /// point a press on it went down on, else under it.
+    pub fn open_snooze_menu_at(&mut self, event_id: &str, anchor: String, at: Option<(f32, f32)>) {
         self.ui.layers.snooze_menu = Some(SnoozeMenu { event_id: event_id.to_owned(), anchor, at });
     }
 
@@ -279,21 +283,16 @@ pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
     IconButton::new(t.kit.glyph.close).variant(IconButtonVariant::Neutral).control_size(ControlSize::Regular).label("Dismiss").help("Dismiss").build(&t.kit).key(key)
 }
 
-/// A reminder's Snooze button, keyed `key`: a press notes the window
-/// point it landed on (where the button was last laid out, and the point
-/// in it), and its menu opens there.
+/// A reminder's Snooze button, keyed `key`: its menu opens as a press on
+/// it goes down, at the point it landed on (the GPUI app's buttons act on
+/// the press: the card may slide from under the pointer), or under it
+/// from the keyboard.
 pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
-    let (id, anchor, pressed) = (event_id.to_owned(), key.clone(), key.clone());
-    let origin = rune::memo::window_layout(&key).map(|[x, y, ..]| (x, y));
-    pill(key, "Snooze", &icons::CLOCK, false, t)
-        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
-            if d.phase == Phase::Down
-                && let Some((x, y)) = origin
-            {
-                s.ui.activity.snooze_press = Some(Press { key: pressed.clone(), x: x + d.x, y: y + d.y });
-            }
-        })
-        .on_press(move |s: &mut Teams| s.open_snooze_menu(&id, anchor.clone()))
+    let (id, anchor) = (event_id.to_owned(), key.clone());
+    let open = move |s: &mut Teams, at: Option<(f32, f32)>| s.open_snooze_menu_at(&id, anchor.clone(), at);
+    let shown = key.clone();
+    let is_open = move |s: &Teams| s.ui.layers.snooze_menu.as_ref().is_some_and(|m| m.anchor == shown);
+    crate::menus::opens_on_press_down(pill(key, "Snooze", &icons::CLOCK, false, t), open, is_open)
 }
 
 /// A card's Snooze menu: rune_kit's Menu (`menus::kit_menu`, keyed

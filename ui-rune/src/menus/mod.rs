@@ -77,6 +77,42 @@ pub enum Place {
     By { key: String, placement: Placement, gap: f32 },
 }
 
+/// `button`, which opens a menu, opening it as the press on it goes down
+/// (a drag's first phase: rune's `on_press` waits for the release), at
+/// the window point the press landed on, as the GPUI app's `on_mouse_down`
+/// opens its Calendars menu, a reminder's Snooze and New event's pickers
+/// at `e.position`: `open(s, Some(point))`. From the keyboard (Space or
+/// Enter, rune's `on_press`) it opens beside the button, `open(s, None)`;
+/// the release of a press that opened it changes nothing, `is_open`
+/// saying it already is.
+pub fn opens_on_press_down(button: El, open: impl Fn(&mut Teams, Option<(f32, f32)>) + Clone + 'static, is_open: impl Fn(&Teams) -> bool + 'static) -> El {
+    let down = open.clone();
+    button
+        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
+            if d.phase == Phase::Down {
+                let [x, y] = d.window_point();
+                down(s, Some((x, y)));
+            }
+        })
+        .on_press(move |s: &mut Teams| {
+            if !is_open(s) {
+                open(s, None);
+            }
+        })
+}
+
+impl Place {
+    /// At `at` (a press's window point) moved by `offset`, else under the
+    /// element keyed `key`, 4 points off, its left edge on the element's
+    /// (a menu the keyboard opened).
+    pub fn at_or_under(at: Option<(f32, f32)>, offset: (f32, f32), key: &str) -> Place {
+        match at {
+            Some((x, y)) => Place::At(x + offset.0, y + offset.1),
+            None => Place::By { key: key.to_owned(), placement: Placement::BottomStart, gap: 4.0 },
+        }
+    }
+}
+
 /// `f` on a press's way down (a drag's first phase: rune's `on_press`
 /// waits for the release), for a backdrop that closes on the press.
 pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {

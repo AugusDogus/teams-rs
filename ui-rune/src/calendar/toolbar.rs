@@ -77,15 +77,16 @@ pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
         .build(k)
         .key("cal-new");
     let list = (!s.m.read().calendar.calendars.is_empty()).then(|| {
-        IconButton::new(&icons::SLIDERS)
+        let button = IconButton::new(&icons::SLIDERS)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Regular)
             .label("Calendars")
             .help("Calendars")
             .expanded(s.ui.layers.calendars_menu.is_some())
-            .on_press(|s: &mut Teams| s.open_calendars_menu())
             .build(k)
-            .key("cal-list")
+            .key("cal-list");
+        // Open as the press goes down, at the press (the GPUI app's).
+        crate::menus::opens_on_press_down(button, |s: &mut Teams, at| s.open_calendars_menu_at(at), |s: &Teams| s.ui.layers.calendars_menu.is_some())
     });
     row().key("cal-controls").gap(8.0).items_center().child(views).child(el_gap(8.0)).child(new).children(list)
 }

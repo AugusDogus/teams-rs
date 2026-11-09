@@ -49,14 +49,14 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
 
 /// One of the calendar's menus that stays ours (the Calendars menu, its
 /// names blurred in streamer mode; New event's times, its switches, its
-/// month of days; the calendar's other menus are rune_kit's Menu,
-/// `menus::kit_menu`): `panel`, keyed `key`, hanging under the control
-/// keyed `below`, placed, moving and taking the keyboard as every menu of
+/// month of days, its calendars; the calendar's other menus are
+/// rune_kit's Menu, `menus::kit_menu`): `panel`, keyed `key`, placed by
+/// `place` (at the press that opened it, as the GPUI app opens these, or
+/// under its control), moving and taking the keyboard as every menu of
 /// ours (`menus::popover`: Escape and a press of either button off it
 /// close it with `close`; there the next frame, no entrance, a quarter
 /// second's fade on the way out).
-pub(crate) fn menu_layer(key: &str, below: &str, panel: El, close: fn(&mut Teams)) -> El {
-    let place = crate::menus::Place::By { key: below.to_owned(), placement: rune_kit::Placement::BottomStart, gap: 4.0 };
+pub(crate) fn menu_layer(key: &str, place: crate::menus::Place, panel: El, close: fn(&mut Teams)) -> El {
     // A press on the panel itself (its padding) is its own.
     crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}), None, close)
 }
