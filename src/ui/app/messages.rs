@@ -2179,7 +2179,11 @@ impl AppRoot {
                     // them, whether ours went and who has read it.
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        d.child(h_flex().mt(px(3.)).w_full().gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
+                        // (The readers sit at the reading column's own edge,
+                        // the same place under every message, however wide
+                        // its words or its picture.)
+                        let read = delivery.is_some();
+                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(560.)).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
                     }),
             )
             .into_any_element()

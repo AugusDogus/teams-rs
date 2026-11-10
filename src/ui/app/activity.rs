@@ -605,9 +605,75 @@ impl AppRoot {
     /// The Activity view: the feed as a list down the left, and beside it
     /// what the picked row is about, to read and answer without leaving.
     /// The other tabs (unread chats, reminders) are lists alone.
+    /// The Activity list's header: its tabs (the feed, its mentions, the
+    /// unread chats the bell's dot counts with it, the meeting reminders)
+    /// and, at its end, Mark all as read.
+    fn render_activity_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let tab = |id: &'static str, label: String, which: ActivityTab, cx: &mut Context<Self>| {
+            let selected = self.activity_tab == which;
+            div()
+                .id(id)
+                .flex_none()
+                .px(px(8.))
+                .h(px(26.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .when(selected, |d| d.bg(t.overlay_strong).text_color(t.text).font_weight(FontWeight::MEDIUM))
+                .when(!selected, |d| d.text_color(t.text_secondary))
+                .hover(|d| d.bg(t.overlay))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.activity_tab = which;
+                    cx.notify();
+                }))
+        };
+        let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_string() };
+        let unread = self.activity_unread() > 0;
+        let marks = matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions);
+        h_flex()
+            .h(px(40.))
+            .flex_none()
+            .px(px(12.))
+            .gap(px(2.))
+            .items_center()
+            .border_b_1()
+            .border_color(t.border)
+            .child(tab("activity-tab-feed", count(self.activity_unread(), "All"), ActivityTab::Feed, cx))
+            .child(tab("activity-tab-mentions", count(self.activity_unread_mentions(), "Mentions"), ActivityTab::Mentions, cx))
+            .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
+            .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), ActivityTab::Alerts, cx))
+            .child(div().flex_1())
+            // Mark all as read, dimmed while there is nothing to mark: a
+            // glyph here (the column is a list's width), named under the
+            // pointer.
+            .when(marks, |d| {
+                d.child(
+                    div()
+                        .id("activity-mark-read")
+                        .flex_none()
+                        .size(px(28.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Mark all as read").build(window, cx))
+                        .child(icon("check", 15., if unread { t.text_secondary } else { t.text_ghost }))
+                        .when(unread, |d| d.cursor_pointer().hover(|d| d.bg(t.overlay)).on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))),
+                )
+            })
+            .into_any_element()
+    }
+
     pub(super) fn render_activity_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.enter(Pane::Main);
-        let list = self.render_activity(cx).into_any_element();
+        // The list under its own header: the tabs and Mark all as read act
+        // on it, not on what is open beside it.
+        let tabs = self.render_activity_tabs(cx);
+        let list = v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().flex().child(self.render_activity(cx).into_any_element())).into_any_element();
         if !matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions) {
             return list;
         }

@@ -1319,6 +1319,19 @@ impl AppRoot {
         let summary = match detail {
             None => "Loading…".to_string(),
             Some(_) if invited.is_empty() => "No one else invited".to_string(),
+            // A few people are named with their answers; more are counted.
+            Some(_) if invited.len() <= 3 => GROUPS
+                .iter()
+                .flat_map(|(group, word)| {
+                    let said = match *word {
+                        "not answered" => "hasn't answered",
+                        "tentative" => "is tentative",
+                        word => word,
+                    };
+                    others(group).into_iter().map(move |a| format!("{} {said}", self.shown_name(&a.email_address.name)))
+                })
+                .collect::<Vec<_>>()
+                .join(" · "),
             Some(_) => {
                 // (Of the others: your own answer is on the row above.)
                 let mut parts = vec![format!("{} of {} others accepted", others("Accepted").len(), invited.len())];
@@ -2527,7 +2540,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // card of any width: found at a glance, where the fainter ground
         // alone is not.
         .when(!answered && !e.cancelled, |d| {
-            d.child(div().flex_none().h(px(16.)).flex().items_center().child(div().size(px(9.)).rounded_full().border_1().border_color(t.text_secondary)))
+            d.child(
+                div().flex_none().h(px(16.)).flex().items_center().child(
+                    // (A disc in a disc, for a stroke of a pixel and a half.)
+                    div().size(px(10.)).rounded_full().bg(t.text_secondary).flex().items_center().justify_center().child(div().size(px(7.)).rounded_full().bg(fill)),
+                ),
+            )
         })
         .child(
             div()

@@ -1208,64 +1208,9 @@ impl AppRoot {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )
-            // The Activity view's tabs: the feed, its mentions, the unread
-            // chats the bell's dot counts with it, and the meeting reminders.
-            .when(self.view == AppView::Activity, |bar| {
-                let tab = |id: &'static str, label: String, which: activity::ActivityTab| {
-                    let selected = self.activity_tab == which;
-                    div()
-                        .id(id)
-                        .px(px(10.))
-                        .h(px(26.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.5))
-                        .cursor_pointer()
-                        .when(selected, |d| d.bg(t.overlay_strong).text_color(t.text).font_weight(FontWeight::MEDIUM))
-                        .when(!selected, |d| d.text_color(t.text_secondary))
-                        .hover(|d| d.bg(t.overlay))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.activity_tab = which;
-                            cx.notify();
-                        }))
-                };
-                let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_string() };
-                bar.child(
-                    h_flex()
-                        .ml(px(16.))
-                        .gap(px(4.))
-                        .child(tab("activity-tab-feed", count(self.activity_unread(), "All"), activity::ActivityTab::Feed))
-                        .child(tab("activity-tab-mentions", count(self.activity_unread_mentions(), "Mentions"), activity::ActivityTab::Mentions))
-                        .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), activity::ActivityTab::Unread))
-                        .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), activity::ActivityTab::Alerts)),
-                )
-            })
-            // Mark all as read stays where it is, dimmed while there is
-            // nothing to mark.
-            .when(self.view == AppView::Activity && matches!(self.activity_tab, activity::ActivityTab::Feed | activity::ActivityTab::Mentions), |bar| {
-                let unread = self.activity_unread() > 0;
-                bar.child(div().flex_1()).child(
-                    div()
-                        .id("activity-mark-read")
-                        .px(px(10.))
-                        .h(px(26.))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.))
-                        .text_color(if unread { t.text_secondary } else { t.text_tertiary })
-                        .child(icon("check", 13., if unread { t.text_secondary } else { t.text_tertiary }))
-                        .child("Mark all as read")
-                        .when(unread, |d| {
-                            d.cursor_pointer()
-                                .hover(|d| d.bg(t.overlay).text_color(t.text))
-                                .on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))
-                        }),
-                )
-            })
+            // (The Activity view's tabs and Mark all as read head its list,
+            // which they act on: see `render_activity_tabs`.)
+            .when(self.view == AppView::Activity && matches!(self.activity_tab, activity::ActivityTab::Feed | activity::ActivityTab::Mentions), |bar| bar.child(div().flex_1()))
             .when(self.view == AppView::Calendar, |bar| {
                 // The space between the dates and the views moves the
                 // window; the views and New sit at the right, as the

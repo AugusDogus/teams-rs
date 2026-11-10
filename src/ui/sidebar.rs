@@ -451,7 +451,12 @@ impl SidebarView {
                             .text_color(if current { t.text } else { t.text_secondary })
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
-                            .child(super::app::initials(&look.shown_name(&name))),
+                            // (A name of one word gives its first two
+                            // letters: "IT", not "I".)
+                            .child({
+                                let shown = look.shown_name(&name);
+                                if shown.split_whitespace().count() == 1 { shown.chars().take(2).collect::<String>().to_uppercase() } else { super::app::initials(&shown) }
+                            }),
                     )
                     .child(
                         div()

@@ -541,7 +541,6 @@ impl AppRoot {
         let theme = Theme::current(cx);
         let page = self.settings_page.unwrap_or(SettingsPage::General);
         let content_scrolled = self.settings_scroll.offset().y < px(-1.);
-        let more_below = self.settings_scroll.offset().y > -self.settings_scroll.max_offset().y + px(1.);
         let body = match page {
             SettingsPage::General => self.render_general_settings(cx),
             SettingsPage::Appearance => self.render_appearance_settings(cx),
@@ -610,20 +609,8 @@ impl AppRoot {
                         .child(inner),
                 )
                 .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar))
-                // A fade over the bottom edge while more is below.
-                .when(more_below, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            // Tall enough to say the page goes on under a row
-                            // the edge cuts.
-                            .h(px(56.))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 0.85))),
-                    )
-                }),
+                // (No fade over the bottom edge: it made the last control in
+                // view look switched off. The scrollbar says there is more.)
             )
     }
 
