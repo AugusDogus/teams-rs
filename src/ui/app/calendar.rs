@@ -1814,7 +1814,7 @@ impl AppRoot {
                                 .items_center()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .text_size(px(10.5))
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.warning)
                                 .child(format!("{count} overlap · {} – {}", clock(*from), clock(*to))),
@@ -2138,10 +2138,10 @@ struct Placement {
 }
 
 /// The line height of a name in a conflict's block.
-const CONFLICT_LINE_H: f32 = 14.5;
+const CONFLICT_LINE_H: f32 = 14.;
 
 /// The height of a conflict block's first line.
-const CONFLICT_HEAD_H: f32 = 15.;
+const CONFLICT_HEAD_H: f32 = 19.;
 
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]

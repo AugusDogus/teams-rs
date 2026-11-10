@@ -913,11 +913,16 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "On: agents you let in read your chats, channels, calendar and mail. Each asks once, in a card at the top of the app's window."
+            "On. Each agent asks once to be let in, in a card at the top of the app's window."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
         let mut server_rows = vec![setting_row(theme, "MCP server", status, server_toggle)];
+        // What being let in allows, whichever state the server is in.
+        server_rows.push(note_row(
+            theme,
+            "An agent you let in can read your chats, channels, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. It can't send anything: no message, no mail.",
+        ));
         // The address an agent is given, with a button to copy it.
         if here && serving {
             let address = format!("http://127.0.0.1:{}/mcp", crate::mcp::port());
@@ -1221,7 +1226,14 @@ impl AppRoot {
                         ),
                     )
                     // How to read the grid, before it.
-                    .child(div().mt(px(-4.)).px(px(16.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark; they needn't be the same theme."))
+                    // Which two are in use, said in words beside how to pick.
+                    .child(
+                        div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
+                            "In use: {} for Light, {} for Dark. Pick one palette for each; they needn't be the same theme.",
+                            palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
+                            palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
+                        )),
+                    )
                     .child(library),
             )
             // Its sections spaced as every other page's are (the gap above
@@ -1655,4 +1667,15 @@ fn theme_swatch(t: &Theme) -> AnyElement {
                 .child(line(34., t.text_secondary)),
         )
         .into_any_element()
+}
+
+/// A chosen palette's name, as its card shows it: the app's own is "Teams".
+fn palette_name(id: Option<&str>, imported: &[crate::theme::ImportedTheme]) -> String {
+    let Some(id) = id else { return "Teams".to_string() };
+    crate::theme::built_in_palettes()
+        .iter()
+        .find(|p| p.theme_id(false) == id || p.theme_id(true) == id)
+        .map(|p| p.name.clone())
+        .or_else(|| imported.iter().find(|t| t.id == id).map(|t| t.name.clone()))
+        .unwrap_or_else(|| "Teams".to_string())
 }

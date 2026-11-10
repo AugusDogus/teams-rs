@@ -961,7 +961,7 @@ impl AppRoot {
                 .max_w(px(MAX_W))
                 .items_center()
                 .gap(px(10.))
-                .pt(px(14.))
+                .pt(px(if in_channel { 8. } else { 14. }))
                 .child(div().flex_1().h(px(1.)).bg(rule))
                 .child(div().text_size(px(12.)).text_color(color).child(label))
                 .child(div().flex_1().h(px(1.)).bg(rule))
@@ -1935,7 +1935,7 @@ impl AppRoot {
             .gap(px(10.))
             .items_start()
             // A hairline after a post, before the next.
-            .when(is_post, |d| d.pb(px(14.)).mb(px(8.)).border_b_1().border_color(t.border_strong))
+            .when(is_post, |d| d.pb(px(12.)).mb(px(2.)).border_b_1().border_color(t.border_strong))
             .when(picked, |d| {
                 d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(t.accent.opacity(0.16)).border_1().border_color(t.accent.opacity(0.35)))
             })
@@ -2039,13 +2039,13 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    .when(!msg.reactions.is_empty(), |d| {
-                        let reactions = self.render_reactions(msg, t, cx);
-                        // Under plain words there's no bubble edge to sit on.
-                        d.child(div().mt(px(3.)).child(reactions))
-                    })
-                    // Whether ours went and was read, on a quiet line under it.
-                    .when_some(receipt.filter(|_| msg.from_me), |d, receipt| d.child(div().pt(px(1.)).child(self.receipt_el(receipt, &seen_by, ix, &t, cx)))),
+                    // One footer under a message: its reactions, and whether
+                    // ours went and was read, on a line together.
+                    .when(!msg.reactions.is_empty() || (msg.from_me && receipt.is_some()), |d| {
+                        let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
+                        let delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
+                        d.child(h_flex().mt(px(3.)).gap(px(8.)).items_center().children(reactions).children(delivery))
+                    }),
             )
             .into_any_element()
     }

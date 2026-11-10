@@ -694,19 +694,26 @@ impl AppRoot {
                 let parent = thread.as_ref().and_then(|root| self.chat_at(Pane::Main).messages.iter().find(|m| &m.id == root)).map(|post| {
                     let said: String = crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" ");
                     let who = if post.from_me { "You".to_string() } else { self.shown_name(&post.sender) };
-                    h_flex()
+                    v_flex()
                         .flex_none()
-                        .h(px(34.))
                         .px(px(16.))
-                        .gap(px(8.))
-                        .items_center()
+                        .py(px(7.))
+                        .gap(px(2.))
                         .border_b_1()
                         .border_color(t.border)
                         .bg(t.overlay)
-                        .text_size(px(12.5))
-                        .child(icon("reply", 13., t.text_tertiary))
-                        .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(format!("{who}'s post")))
-                        .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(said))
+                        .child(
+                            h_flex()
+                                .gap(px(7.))
+                                .items_center()
+                                .text_size(px(12.5))
+                                .child(icon("reply", 13., t.text_tertiary))
+                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(format!("{who}'s post")))
+                                // Its subject, where the post has one.
+                                .children(post.subject.clone().filter(|s| !s.is_empty()).map(|subject| div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(t.text).child(subject))),
+                        )
+                        // Enough of what it says to know the thread by.
+                        .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).line_clamp(2).text_ellipsis().child(said))
                 });
                 let content = match thread {
                     Some(_) => {
