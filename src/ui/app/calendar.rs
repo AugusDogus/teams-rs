@@ -2067,7 +2067,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.36) } else { crate::theme::mix(t.raised, hue, 0.26) };
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.raised, hue, 0.18) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2154,7 +2154,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .cursor_pointer()
         .rounded(px(5.))
         .bg(fill)
-        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.34 })))
+        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
         // in its calendar's colour; tentative or not yet answered, a neutral

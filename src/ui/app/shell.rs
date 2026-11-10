@@ -533,6 +533,21 @@ impl AppRoot {
                 .flex_1()
                 .gap(px(10.))
                 .items_center()
+                // A meeting's chat says so beside its title: it is otherwise
+                // headed like any group's.
+                .when(chat.is_meeting(), |d| {
+                    d.child(
+                        h_flex()
+                            .ml(px(10.))
+                            .gap(px(5.))
+                            .items_center()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.text_tertiary)
+                            .child(icon("calendar", 13., t.text_tertiary))
+                            .child("Meeting chat"),
+                    )
+                })
                 .child(div().flex_1().min_w(px(12.)))
                 .children(join)
                 .child(

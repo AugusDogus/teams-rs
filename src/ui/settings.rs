@@ -1197,7 +1197,9 @@ impl AppRoot {
                     .child(div().mt(px(-4.)).px(px(16.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark; they needn't be the same theme."))
                     .child(library),
             )
-            .children(self.render_interface_settings(theme, cx))
+            // Its sections spaced as every other page's are (the gap above
+            // is this page's own, between its grids).
+            .child(div().flex().flex_col().mt(px(-10.)).children(self.render_interface_settings(theme, cx)))
             .into_any_element()
     }
 }
