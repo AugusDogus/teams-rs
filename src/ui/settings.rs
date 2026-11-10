@@ -26,9 +26,9 @@ pub(in crate::ui) enum ThemeSearch {
     Error(String),
 }
 
-const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
+const SETTINGS_CONTENT_MAX_WIDTH: f32 = 896.0;
 /// The width of the pages' column down the panel's left.
-const SETTINGS_NAV_WIDTH: f32 = 220.0;
+const SETTINGS_NAV_WIDTH: f32 = 240.0;
 
 /// A page of the settings sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,8 +111,8 @@ fn toggle_switch<E: 'static>(
         }))
 }
 
-/// A card row as T3 Code's settings draw one: a 14 px title over a 13 px
-/// muted description on the left, the control on the right.
+/// A card row as T3 Code's `SettingsRow` is: 16 by 12 in, a 14 px medium
+/// title over a 12 px muted description, 32 from the control on the right.
 fn setting_row(theme: Theme, title: &'static str, description: &'static str, control: AnyElement) -> gpui::Div {
     agent_row(theme, title.to_string(), description.to_string(), control)
 }
@@ -121,18 +121,17 @@ fn setting_row(theme: Theme, title: &'static str, description: &'static str, con
 fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
     div()
         .w_full()
-        .min_h(px(48.))
         .px(px(16.))
-        .py(px(7.))
+        .py(px(12.))
         .flex()
         .items_center()
-        .gap(px(24.))
+        .gap(px(32.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-                .child(div().mt(px(2.)).text_size(px(13.)).line_height(px(18.)).text_color(theme.text_tertiary).child(description)),
+                .child(div().mt(px(4.)).max_w(px(672.)).text_size(px(12.)).line_height(px(18.)).text_color(theme.text_secondary).child(description)),
         )
         .child(control)
 }
@@ -142,19 +141,18 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
     div().w_full().px(px(16.)).py(px(12.)).text_size(px(13.)).line_height(px(18.)).text_color(theme.text_secondary).child(text)
 }
 
-/// A section's title over its card: 15 px semibold, out at the card's
-/// edge a tier above the rows' 14 px labels (T3 Code's `SettingsSection`).
+/// A section's title over its card, as T3 Code's `SettingsSection` has
+/// it: 16 px semibold on a 28 px line, in line with the rows' words, 32
+/// under the section before and 10 over its card.
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    // Room above a group's heading, so a page's groups read apart (the
-    // page scrolls where they don't all fit).
-    div().mt(px(12.)).mb(px(6.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(32.)).mb(px(10.)).px(px(16.)).h(px(28.)).flex().items_center().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
 fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
     // The card a half step off the canvas: its rows and hairlines carry
     // the structure, the fill only groups them.
-    let mut c = div().w_full().flex().flex_col().rounded(px(12.)).border_1().border_color(theme.border).overflow_hidden().bg(crate::theme::mix(theme.canvas, theme.raised, 0.6));
+    let mut c = div().w_full().flex().flex_col().rounded(px(12.)).border_1().border_color(theme.border).overflow_hidden().bg(crate::theme::mix(theme.canvas, theme.raised, 0.4));
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         c = c.child(row);
@@ -465,22 +463,25 @@ impl AppRoot {
             self.refresh_device_selects(window, cx);
         }
         let search_focused = self.settings_search.read(cx).focus_handle(cx).is_focused(window);
-        // Inset the same on every side (filling the backdrop's padded box
-        // had left it flush with the window's top), far enough in that it
-        // reads as a layer over the app, the backdrop all but hiding it.
+        // T3 Code's settings modal (`AppRouteModal`), measure for measure:
+        // 40 px in from the window on every side (24 from a window under
+        // 1024 wide), at most 1280 by 960 and centred, 16 px corners, a
+        // hairline and a deep soft shadow.
+        let (window_w, window_h) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+        let inset = if window_w >= 1024. { 40. } else { 24. };
+        let (panel_w, panel_h) = ((window_w - 2. * inset).min(1280.), (window_h - 2. * inset).min(960.));
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(24.))
-            .bottom(px(24.))
-            // (Clear of the rail, which shows whole behind the scrim: the
-            // app stays in view as where the settings are over.)
-            .left(px(84.))
-            .right(px(84.))
+            .left(px((window_w - panel_w) / 2.))
+            .top(px((window_h - panel_h) / 2.))
+            .w(px(panel_w))
+            .h(px(panel_h))
             .flex()
-            .rounded(px(12.))
+            .rounded(px(16.))
             .border_1()
             .border_color(theme.border_strong)
+            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.4), offset: gpui::point(px(0.), px(25.)), blur_radius: px(50.), spread_radius: px(-12.), inset: false }])
             .overflow_hidden()
             .bg(theme.canvas)
             .text_color(theme.text)
@@ -504,7 +505,7 @@ impl AppRoot {
         let theme = Theme::current(cx);
         let current = self.settings_page.unwrap_or(SettingsPage::General);
         let query = self.settings_search_query(cx);
-        let mut navigation = div().flex().flex_col().gap(px(2.));
+        let mut navigation = div().flex().flex_col().gap(px(4.));
         for (page, label, icon_name) in visible_pages(&query) {
             let selected = current == page;
             navigation = navigation.child(
@@ -515,16 +516,17 @@ impl AppRoot {
                     .rounded(px(8.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(8.))
                     .cursor_pointer()
-                    .text_size(px(13.5))
+                    .text_size(px(14.))
+                    .when(selected, |e| e.font_weight(FontWeight::MEDIUM))
                     .text_color(if selected { theme.text } else { theme.text_secondary })
                     // A neutral wash, whatever the palette's sidebar tint:
                     // over the panel, that tint can all but vanish.
                     .when(selected, |e| e.bg(theme.overlay_strong))
                     .hover(|e| e.bg(theme.overlay))
                     .active(|e| e.opacity(0.7))
-                    .child(icon(icon_name, 15., if selected { theme.text } else { theme.text_tertiary }))
+                    .child(icon(icon_name, 16., if selected { theme.text } else { theme.text_tertiary }))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_settings(page, cx))),
             );
@@ -537,17 +539,19 @@ impl AppRoot {
             .flex_col()
             .border_r_1()
             .border_color(theme.border)
+            .bg(theme.sidebar)
             .child(
-                div().px(px(10.)).pt(px(10.)).child(
+                div().px(px(8.)).pt(px(8.)).child(
                     div()
-                        .h(px(34.))
-                        .px(px(10.))
-                        .rounded(px(8.))
+                        .h(px(32.))
+                        .px(px(8.))
+                        .rounded(px(6.))
                         .when(search_focused, |d| d.bg(theme.inset))
+                        .hover(|d| d.bg(theme.overlay))
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(icon("search", 14., theme.text_tertiary))
+                        .child(icon("search", 16., theme.text_tertiary))
                         .child(div().flex_1().min_w_0().child(Input::new(&self.settings_search).appearance(false)))
                         .when(!search_focused, |d| {
                             d.child(
@@ -566,44 +570,46 @@ impl AppRoot {
                         }),
                 ),
             )
-            .child(div().h(px(6.)))
-            .child(div().px(px(10.)).child(navigation))
+            .child(div().h(px(8.)))
+            .child(div().px(px(8.)).child(navigation))
     }
 
     fn render_settings_content(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = Theme::current(cx);
         let page = self.settings_page.unwrap_or(SettingsPage::General);
-        let content_scrolled = self.settings_scroll.offset().y < px(-1.);
         let body = match page {
             SettingsPage::General => self.render_general_settings(cx),
             SettingsPage::Appearance => self.render_appearance_settings(cx),
             SettingsPage::Calls => self.render_calls_settings(cx),
             SettingsPage::Agents => self.render_agents_settings(cx),
         };
-        // Room between the header and the first section's heading.
-        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-4.)).child(body);
+        // T3 Code's page container: 896 wide at most, 24 in and 24 under
+        // the header, 48 under the last section (a section's heading has
+        // the 32 between sections above it, the first one's taken back).
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-8.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
-            .h(px(46.))
+            .h(px(48.))
             .flex_none()
-            .px(px(20.))
+            .pl(px(20.))
+            .pr(px(8.))
             .flex()
             .items_center()
             .justify_between()
-            // (Always ruled off: what scrolls, and its bar, are below it.)
             .border_b_1()
-            .border_color(if content_scrolled { theme.border_strong } else { theme.border })
+            .border_color(theme.border)
             .child(
+                // T3 Code's breadcrumb: one size and weight, where you are
+                // in the text's colour after where that is.
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .text_size(px(14.))
-                    .child(div().text_color(theme.text_tertiary).child("Settings"))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(div().text_color(theme.text_secondary).child("Settings"))
                     .child(div().text_color(theme.text_ghost).child("/"))
-                    // The page's name, the header's title: above its section
-                    // headings in size.
-                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(page.label())),
+                    .child(div().text_color(theme.text).child(page.label())),
             )
             .child(
                 div()
@@ -638,9 +644,8 @@ impl AppRoot {
                             cx.notify();
                         }))
                         .map(|d| self.autoscroll_on_middle_click(d, &super::scroll_target::ScrollTarget::from(&self.settings_scroll), cx))
-                        // Room under the last control to clear the fade.
-                        .pb(px(64.))
-                        .px(px(28.))
+                        .pb(px(48.))
+                        .px(px(24.))
                         .child(inner),
                 )
                 .child(super::scrollbar::vertical(&super::scroll_target::ScrollTarget::from(&self.settings_scroll), &self.settings_bar))
@@ -790,13 +795,13 @@ impl AppRoot {
         // Where they go, as a note under the card: not a setting.
         let recording_note = div()
             .mt(px(8.))
-            .px(px(4.))
-            .text_size(px(12.5))
+            .px(px(16.))
+            .text_size(px(12.))
             .line_height(px(18.))
             .text_color(theme.text_tertiary)
             .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
         // Said once, under the two it is true of.
-        let devices_note = div().mt(px(8.)).px(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
+        let devices_note = div().mt(px(8.)).px(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
         div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Video")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
     }
 
@@ -1279,10 +1284,10 @@ impl AppRoot {
 
         let label = |text: &'static str| section_title(theme, text).mt(px(0.)).mb(px(0.));
         div()
-            .mt(px(16.))
+            .mt(px(32.))
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(32.))
             .child(div().flex().flex_col().gap(px(10.)).child(label("Color scheme")).child(modes))
             .child(
                 div()
@@ -1311,12 +1316,12 @@ impl AppRoot {
                         ),
                     )
                     // How the two are chosen, in a line.
-                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark."))
+                    .child(div().mt(px(-4.)).px(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark."))
                     .child(library),
             )
             // Its sections spaced as every other page's are (the gap above
             // is this page's own, between its grids).
-            .child(div().flex().flex_col().mt(px(-10.)).children(self.render_interface_settings(theme, cx)))
+            .child(div().flex().flex_col().mt(px(-32.)).children(self.render_interface_settings(theme, cx)))
             .into_any_element()
     }
 }

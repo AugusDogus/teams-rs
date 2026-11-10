@@ -36,6 +36,7 @@ SCENES=(
   "calendar|TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20"
   "calendar-event|TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20 TEAMS_DEBUG_EVENT=Interview_Schedule"
   "activity|TEAMS_VIEW=activity TEAMS_DEBUG_UNREAD=3"
+  "recordings|TEAMS_VIEW=recordings"
   "settings-general|TEAMS_VIEW=settings-general"
   "settings-appearance|TEAMS_VIEW=settings-appearance"
   "settings-calls|TEAMS_VIEW=settings-calls"

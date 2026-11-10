@@ -2069,6 +2069,7 @@ impl AppRoot {
             view: match std::env::var("TEAMS_VIEW").as_deref() {
                 Ok("calendar") => AppView::Calendar,
                 Ok("activity") => AppView::Activity,
+                Ok("recordings") => AppView::Recordings,
                 _ => AppView::Chat,
             },
             prev_view: AppView::Chat,

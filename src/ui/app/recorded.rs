@@ -220,7 +220,17 @@ impl AppRoot {
             }
             self.recorded.open = None;
         }
+        // (Listed here too: a view opened at launch has had no click to list them.)
+        if !self.recorded.listed {
+            self.recorded.listed = true;
+            self.recorded.entries = crate::call::record::entries();
+        }
         let entries = self.recorded.entries.clone();
+        // As many cards to a row as the view holds at 260 or wider, each
+        // taking an equal share of it: rows end at the view's edge.
+        let area = (self.chat_area_w - 2. * 18.).max(260.);
+        let columns = ((area + 14.) / (260. + 14.)).floor().max(1.);
+        let card_w = ((area - 14. * (columns - 1.)) / columns).floor();
         let mut grid = div().flex().flex_wrap().gap(px(14.)).p(px(18.));
         if entries.is_empty() {
             let on = self.prefs.record_calls;
@@ -238,12 +248,12 @@ impl AppRoot {
                 .into_any_element();
         }
         for e in entries {
-            grid = grid.child(self.recording_card(&e, &t, cx));
+            grid = grid.child(self.recording_card(&e, card_w, &t, cx));
         }
         div().id("recordings-grid").size_full().overflow_y_scroll().child(grid).into_any_element()
     }
 
-    fn recording_card(&self, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn recording_card(&self, e: &Entry, card_w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = e.id.clone();
         let progress = crate::transcribe::progress(&e.dir);
         let status: String = match (&progress, e.has_transcript) {
@@ -252,27 +262,39 @@ impl AppRoot {
             (None, false) => "No transcript yet".into(),
         };
         let thumb = e.dir.join("share.png");
+        // (A sixteen-by-nine picture, whatever the card's width.)
+        let picture_h = (card_w * 9. / 16.).round();
         let picture: AnyElement = if thumb.is_file() {
             // The box holds the height: an img alone grows to its picture's
             // aspect (a 1280x820 share overflowed the card).
             div()
                 .w_full()
-                .h(px(140.))
+                .h(px(picture_h))
                 .flex_none()
                 .overflow_hidden()
                 .rounded_t(px(10.))
                 .child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover))
                 .into_any_element()
         } else {
+            // A call nobody shared a screen in has no picture of its own
+            // (cameras aren't recorded): who was in it stands in, as the
+            // call's tiles were.
+            let others: Vec<&String> = e.participants.iter().filter(|name| **name != e.me).collect();
+            let faces = others.iter().take(4).map(|name| {
+                let id = self.names.iter().find(|(_, known)| *known == *name).map(|(id, _)| id.as_str());
+                self.look().avatar_el(&self.shown_name(name), id.unwrap_or(name.as_str()), id, 48.)
+            });
             div()
                 .w_full()
-                .h(px(140.))
+                .h(px(picture_h))
                 .rounded_t(px(10.))
                 .bg(t.canvas)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("mic", 28., t.text_ghost))
+                .gap(px(10.))
+                .map(|d| if others.is_empty() { d.child(icon("mic", 28., t.text_ghost)) } else { d.children(faces) })
+                .when(others.len() > 4, |d| d.child(div().text_size(px(13.)).text_color(t.text_tertiary).child(format!("+{}", others.len() - 4))))
                 .into_any_element()
         };
         let when = chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default();
@@ -280,7 +302,7 @@ impl AppRoot {
         let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
         div()
             .id(SharedString::from(format!("rec-{}", e.id)))
-            .w(px(260.))
+            .w(px(card_w))
             .rounded(px(10.))
             .bg(t.overlay)
             .border_1()
