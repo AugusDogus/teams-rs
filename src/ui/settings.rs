@@ -873,7 +873,11 @@ impl AppRoot {
         } else if !serving {
             vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
         } else if agents.is_empty() {
-            vec![note_row(theme, "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card here asks whether to let it in.")]
+            vec![
+                note_row(theme, "None yet. To connect one:"),
+                note_row(theme, "1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server."),
+                note_row(theme, "2. Sign in from the agent. A card appears here asking whether to let it in."),
+            ]
         } else {
             agents
                 .into_iter()
@@ -901,11 +905,36 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "Serving at http://127.0.0.1:7325/mcp: your chats, channels, calendar and mail. Each agent asks once, in a card here."
+            "On: agents you let in read your chats, channels, calendar and mail. Each asks once, in a card here."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
-        let server = card(theme, vec![setting_row(theme, "MCP server", status, server_toggle)]);
+        let mut server_rows = vec![setting_row(theme, "MCP server", status, server_toggle)];
+        // The address an agent is given, with a button to copy it.
+        if here && serving {
+            let address = format!("http://127.0.0.1:{}/mcp", crate::mcp::port());
+            let copied = address.clone();
+            let copy = div()
+                .flex()
+                .id("mcp-address-copy")
+                .h(px(30.))
+                .px(px(12.))
+                .gap(px(6.))
+                .items_center()
+                .rounded(px(15.))
+                .bg(theme.overlay)
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .cursor_pointer()
+                .hover(move |d| d.bg(theme.overlay_strong))
+                .active(|d| d.opacity(0.65))
+                .child(icon("copy", 13., theme.text_secondary))
+                .child("Copy")
+                .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())));
+            server_rows.push(agent_row(theme, "Address".into(), address, copy.into_any_element()));
+        }
+        let server = card(theme, server_rows);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
     }
 

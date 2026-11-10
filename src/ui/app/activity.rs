@@ -770,7 +770,7 @@ impl AppRoot {
                 .h_full()
                 // A bounded row: the time ends it beside the words, not
                 // across a wide pane from them.
-                .max_w(px(760.))
+                .max_w(px(680.))
                 .px(px(10.))
                 .gap(px(10.))
                 .items_center()

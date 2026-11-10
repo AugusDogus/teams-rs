@@ -387,17 +387,24 @@ impl AppRoot {
                     .gap(px(6.))
                     .items_center()
                     // Their presence when the service gives one; nothing in
-                    // its place when it doesn't (no "Unknown" as if a state),
-                    // nor "Offline" over someone who is typing to you (the
-                    // service's presence lags, or they appear offline).
-                    .when(!matches!(availability_label(availability.as_deref()), "Unknown") && !(availability.as_deref() == Some("Offline") && self.typing_line().is_some()), |d| {
-                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                    // its place when it doesn't (no "Unknown" as if a state).
+                    // While they type to you it says so: they are here,
+                    // whatever the service's presence (it lags, or they
+                    // appear offline).
+                    .map(|d| {
+                        let typing = self.typing_line().is_some();
+                        let label = availability_label(availability.as_deref());
+                        if !typing && label == "Unknown" {
+                            return d;
+                        }
+                        let here = typing && matches!(label, "Unknown" | "Offline");
+                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(if here { Some("Available") } else { availability.as_deref() }, &t)))
                             .child(
                                 div()
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(t.text_tertiary)
-                                    .child(availability_label(availability.as_deref())),
+                                    .child(if typing { "Typing…" } else { label }),
                             )
                     })
                     .child(div().flex_1().min_w(px(12.)))

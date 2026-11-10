@@ -843,11 +843,16 @@ impl Drop for McpServer {
     }
 }
 
+/// The port this copy serves on.
+pub fn port() -> u16 {
+    std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
+}
+
 /// Start serving on the runtime: a listener on loopback, the sign-in
 /// routes open to all, `/mcp` to a signed-in agent. Logs and gives up
 /// when the port is taken (another copy of the app has it).
 pub fn serve(rt: &tokio::runtime::Handle, client: Arc<TeamsClient>, app: mpsc::UnboundedSender<AppQuery>, approvals: mpsc::UnboundedSender<ApprovalRequest>) -> McpServer {
-    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let port = port();
     let store = Arc::new(Mutex::new(AuthStore::load()));
     let base: Arc<str> = format!("http://127.0.0.1:{port}").into();
     let service = Arc::new(StreamableHttpService::new(
