@@ -1040,9 +1040,9 @@ impl AppRoot {
                         d.child(
                             div()
                                 .absolute()
-                                .right(px(-4.))
-                                .top(px(-4.))
-                                .size(px(18.))
+                                .right(px(-6.))
+                                .top(px(-6.))
+                                .size(px(21.))
                                 .rounded_full()
                                 .bg(theme.accent)
                                 .border_2()
@@ -1050,7 +1050,7 @@ impl AppRoot {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon("check", 10., gpui::white())),
+                                .child(icon("check", 12., gpui::white())),
                         )
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
@@ -1064,9 +1064,9 @@ impl AppRoot {
                     .child(orb)
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                            .text_color(if on { theme.text } else { theme.text_tertiary })
+                            .text_size(px(12.))
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if on { theme.text } else { theme.text_secondary })
                             .child(if dark { "Dark" } else { "Light" }),
                     )
             };

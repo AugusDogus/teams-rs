@@ -179,7 +179,7 @@ enum CalView {
 
 /// Height of one hour row in the calendar time grid: a half-hour
 /// meeting has room for its title and its time.
-const HOUR_H: f32 = 84.0;
+const HOUR_H: f32 = 76.0;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 

@@ -2125,7 +2125,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Rows as the card's height has room, read top down as the official
     // client and Google's do: the title alone (its start beside it), then
     // the time under it, then the place.
-    let one_row = height < 40.0;
+    // A half-hour meeting has two rows, its title over its time.
+    let one_row = height < 34.0;
     let cramped = room == Room::Cramped;
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
@@ -2194,6 +2195,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(if cramped { 11. } else { 12. }))
                 .when(cramped, |d| d.line_height(px(14.)))
+                // Two rows in a half-hour's height: the lines set close.
+                .when(!cramped && !one_row && height < 44., |d| d.line_height(px(16.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
@@ -2201,7 +2204,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         )
         .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
         .when(one_row && !cramped && mark_fits, |d| d.child(div().flex_1()).children(answer_mark()));
-    let detail = |text: String| div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).text_color(t.text_secondary).child(text);
+    let detail = |text: String| {
+        div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
+    };
     // The whole title and time under the pointer, whatever the card had
     // room for.
     let tip = SharedString::from(if range.is_empty() { e.subject.clone() } else { format!("{} · {}", e.subject, range) });
@@ -2223,7 +2228,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
         .pl(px(if cramped { 6. } else { 7. }))
         .pr(px(if cramped { 3. } else { 4. }))
-        .py(px(if one_row { 2. } else { 4. }))
+        .py(px(if one_row || height < 40. { 2. } else { 4. }))
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
         // What has ended steps back, as the sidebar's agenda dims it.
@@ -2324,30 +2329,47 @@ fn span_title(first: chrono::NaiveDate, last: chrono::NaiveDate) -> String {
 
 /// `text` as it fits `rows` lines of `per_line` letters when wrapped at
 /// its spaces: whole when it fits, else its words up to the last that
-/// does, then an ellipsis (a word longer than a line is left to the
-/// renderer's own clipping).
+/// does (a lone separator at the end left off), then an ellipsis (a word
+/// longer than a line is left to the renderer's own clipping).
 fn cut_at_word(text: &str, per_line: usize, rows: usize) -> String {
     let per_line = per_line.max(4);
-    let (mut row, mut used, mut kept) = (1, 0, 0);
     let words: Vec<&str> = text.split_whitespace().collect();
-    for (ix, word) in words.iter().enumerate() {
+    // The words as they wrap: how many each line holds.
+    let mut lines: Vec<Vec<&str>> = Vec::new();
+    let mut used = 0;
+    for word in &words {
         let len = word.chars().count();
-        // The last word kept shares its line with the ellipsis.
-        let room = if ix + 1 < words.len() { per_line - 1 } else { per_line };
-        if used > 0 && used + 1 + len > room {
-            row += 1;
-            used = 0;
+        if len > per_line {
+            return text.to_string();
         }
-        if row > rows || len > room {
-            break;
+        match lines.last_mut() {
+            Some(line) if used + 1 + len <= per_line => {
+                line.push(word);
+                used += 1 + len;
+            }
+            _ => {
+                lines.push(vec![word]);
+                used = len;
+            }
         }
-        used += if used > 0 { 1 + len } else { len };
-        kept = ix + 1;
     }
-    if kept == words.len() || kept == 0 {
+    if lines.len() <= rows.max(1) {
         return text.to_string();
     }
-    format!("{}…", words[..kept].join(" "))
+    lines.truncate(rows.max(1));
+    let mut kept: Vec<&str> = lines.concat();
+    // The last line shares its width with the ellipsis.
+    if let Some(last) = lines.last() {
+        let width: usize = last.iter().map(|w| w.chars().count() + 1).sum();
+        if width > per_line && last.len() > 1 {
+            kept.pop();
+        }
+    }
+    // Not ending on a separator left hanging ("Schedule |…").
+    while kept.len() > 1 && kept.last().is_some_and(|w| w.chars().count() == 1) {
+        kept.pop();
+    }
+    format!("{}…", kept.join(" "))
 }
 
 #[cfg(test)]
@@ -2360,7 +2382,7 @@ mod cut_tests {
     fn a_long_title_is_cut_at_a_word() {
         let title = "Interview Schedule l Shahezad Chaudhari l Web Engineer";
         assert_eq!(cut_at_word(title, 11, 4), "Interview Schedule l Shahezad Chaudhari…");
-        assert_eq!(cut_at_word(title, 11, 2), "Interview Schedule l…");
+        assert_eq!(cut_at_word(title, 11, 2), "Interview Schedule…");
         assert_eq!(cut_at_word("[Hold] EXO Edge Interview", 11, 4), "[Hold] EXO Edge Interview");
         assert_eq!(cut_at_word("Supercalifragilistic meeting", 8, 2), "Supercalifragilistic meeting");
     }

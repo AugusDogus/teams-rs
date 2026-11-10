@@ -852,7 +852,10 @@ impl AppRoot {
                                         .text_color(if unread || weighty { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
-                                .children(face),
+                                .children(face)
+                                // When, beside who and what, as a message's
+                                // header has it.
+                                .child(div().flex_none().pl(px(3.)).text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
                         )
                         .children(place.map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
                         // A mention or a reply is the one to read: two lines
@@ -884,9 +887,7 @@ impl AppRoot {
                             )
                         }),
                 )
-                // The time in a column of its own, so every row's text ends
-                // in the same place.
-                .child(div().w(px(34.)).flex_none().text_right().text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
+
         )
         .into_any_element()
     }
@@ -906,7 +907,7 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
         (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 38.,
         _ => 19.,
     };
-    let lines: f32 = 36. + place + preview;
+    let lines: f32 = 28. + place + preview;
     lines.max(ACTIVITY_ROW_H)
 }
 

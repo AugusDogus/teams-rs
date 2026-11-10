@@ -2028,7 +2028,9 @@ impl AppRoot {
                                             .mt(px(-6.))
                                             .px(px(4.))
                                             .pb(px(4.))
-                                            .bg(incoming_surface(&t))
+                                            // A step off the post's own fill: the way
+                                            // into its discussion is a part of its own.
+                                            .bg(crate::theme::mix(incoming_surface(&t), t.text, 0.04))
                                             .border_1()
                                             .border_color(t.border)
                                             .rounded_b(px(12.))

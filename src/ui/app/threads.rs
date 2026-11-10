@@ -131,7 +131,7 @@ impl AppRoot {
                 h_flex()
                     .gap(px(6.))
                     .text_size(px(12.))
-                    .text_color(t.text_tertiary)
+                    .text_color(t.text_secondary)
                     .child("·")
                     .child(format!("Last reply {time}"))
             }))
