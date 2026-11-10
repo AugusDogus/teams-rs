@@ -512,12 +512,31 @@ impl AppRoot {
             Receipt::Failed => ("Not sent", t.danger),
         };
         let listed = !seen_by.is_empty();
+        // Read is the faces of who read it (the person, in a chat of two),
+        // small: a mark, not a line of words under the message.
+        let readers: Vec<(String, String)> = match receipt {
+            Receipt::Seen if listed => seen_by.iter().take(3).cloned().collect(),
+            Receipt::Seen => chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)).and_then(|chat| Some((chat.user_id.clone()?, chat.title.clone()))).into_iter().collect(),
+            _ => Vec::new(),
+        };
         div()
             .id(("seen", ix))
             .relative()
             .text_size(px(12.))
             .text_color(color)
-            .child(label)
+            .map(|d| {
+                if readers.is_empty() {
+                    d.child(label)
+                } else {
+                    let more = seen_by.len().saturating_sub(readers.len());
+                    d.flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Seen").build(window, cx))
+                        .children(readers.iter().map(|(id, name)| self.look().avatar_el(&self.shown_name(name), id, Some(id), 14.)))
+                        .when(more > 0, |d| d.child(div().ml(px(2.)).text_size(px(11.)).text_color(t.text_tertiary).child(format!("+{more}"))))
+                }
+            })
             .when(listed, |d| {
                 d.cursor_pointer()
                     .child(zone_recorder(&chat!(self).seen_hover.anchor_zone))
@@ -2155,10 +2174,12 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // Under a message: its reactions, then whether ours went
-                    // and was read, each on a line of its own.
-                    .when(!msg.reactions.is_empty(), |d| d.child(div().mt(px(3.)).child(self.render_reactions(msg, t, cx))))
-                    .children(delivery.map(|seen| div().mt(px(2.)).child(seen))),
+                    // One footer under a message: its reactions, and at the
+                    // row's end whether ours went and who has read it.
+                    .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
+                        let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
+                        d.child(h_flex().mt(px(3.)).gap(px(8.)).items_center().children(reactions).children(delivery))
+                    }),
             )
             .into_any_element()
     }
@@ -2239,7 +2260,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-…-larkspur.vercel.app/chat/8572…e7d7f";
+        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/8572…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
         assert_eq!(
             shown,
@@ -2249,7 +2270,12 @@ mod link_tests {
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-…-larkspur.vercel.app"));
+        // A site's name is whole where a line has room for it; a longer one is cut between its words.
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app"), None);
+        assert_eq!(
+            super::short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
+            Some("ask-git-t3-margot-…-larkspur.vercel.app")
+        );
         assert_eq!(
             super::short_address("https://ask.larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66").as_deref(),
             Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
@@ -2462,7 +2488,7 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
 /// The longest a web address is drawn (without its scheme) before it is
 /// shortened, and the longest a site's name is.
 const LINK_SHOWN: usize = 48;
-const SITE_SHOWN: usize = 34;
+const SITE_SHOWN: usize = 48;
 
 /// A web address drawn short, when it is long: the scheme off, a very
 /// long site name as its start and its end (the end says whose site it

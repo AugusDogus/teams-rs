@@ -82,9 +82,9 @@ fn toggle_switch<E: 'static>(
 ) -> Stateful<gpui::Div> {
     const TRAVEL: f32 = 16.;
     let rest = if on { TRAVEL } else { 0. };
-    // On, the knob is the page's ground on a track of the text's tone, as
-    // T3 Code draws a switch: no accent on a control.
-    let knob = div().size(px(14.)).rounded_full().bg(if on { theme.canvas } else { theme.text_tertiary });
+    // On, a white knob on a track of the accent, as T3 Code draws a
+    // switch: what is on is read at a glance down a page of them.
+    let knob = div().size(px(14.)).rounded_full().bg(if on { gpui::white() } else { theme.text_tertiary });
     let knob: AnyElement = if just_flipped {
         super::motion::knob_slide(SharedString::from(format!("{id}-knob-{on}")), knob, TRAVEL - rest, rest)
     } else {
@@ -98,11 +98,9 @@ fn toggle_switch<E: 'static>(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
-        // On is neutral: a page of switches isn't a page of the colour
-        // kept for what to act on.
-        .bg(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { crate::theme::mix(theme.canvas, theme.text, 0.14) })
+        .bg(if on { theme.accent } else { crate::theme::mix(theme.canvas, theme.text, 0.14) })
         .border_1()
-        .border_color(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { theme.border_strong })
+        .border_color(if on { theme.accent } else { theme.border_strong })
         .flex()
         .items_center()
         .active(|e| e.opacity(0.8))
@@ -795,7 +793,7 @@ impl AppRoot {
             _ => None,
         };
         let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture".to_string()) } else { (Some(d.id), d.name) }));
+        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture…".to_string()) } else { (Some(d.id), d.name) }));
         // One control, its choices side by side, the one in use lit.
         let track = div().flex().flex_wrap().justify_end().gap(px(2.)).p(px(2.)).max_w(px(320.)).rounded(px(9.)).bg(theme.overlay).border_1().border_color(theme.border);
         let choices = entries.into_iter().fold(track, |row, (id, name)| {
@@ -1076,7 +1074,7 @@ impl AppRoot {
         let card_for = |id: String, name: String, light: Theme, dark: Theme, light_id: Option<String>, dark_id: Option<String>, cx: &mut Context<Self>| {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
-            let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
+            let orb = |key: String, t: Theme, dark: bool, pick: Option<String>, cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(key))
                     .relative()
@@ -1085,7 +1083,7 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if on { theme.accent } else { gpui::transparent_black() })
+                    .border_color(gpui::transparent_black())
                     .cursor_pointer()
                     .child(theme_swatch(&t))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
@@ -1110,8 +1108,10 @@ impl AppRoot {
             div()
                 .min_w_0()
                 .rounded(px(12.))
+                // A theme in use has the ring the colour scheme's choice
+                // has, round its card; its captions say for which.
                 .border_1()
-                .border_color(theme.border)
+                .border_color(if light_on || dark_on { theme.accent } else { theme.border })
                 .bg(theme.raised)
                 // The theme's name heads its card, over its two previews.
                 .child(div().h(px(28.)).px(px(14.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
@@ -1124,8 +1124,8 @@ impl AppRoot {
                         .items_center()
                         .justify_center()
                         .gap(px(12.))
-                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
-                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
+                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_id.clone(), cx), false, light_on))
+                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_id.clone(), cx), true, dark_on)),
                 )
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));

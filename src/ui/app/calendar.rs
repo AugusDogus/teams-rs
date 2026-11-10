@@ -2504,7 +2504,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // when), before the name is cut. Widths are estimates from the letters.
     let (start, _) = {
         let inner = width - 13.;
-        let title_w = e.subject.chars().count() as f32 * 7.2;
+        let title_w = e.subject.chars().count() as f32 * 6.7;
         let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 6.);
         // (A half-hour's card keeps its start, its title cut to make room:
         // only a quarter-hour's strip gives the start up to the name.)
@@ -2523,6 +2523,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .min_w_0()
         .items_start()
         .gap(px(if one_row { 3. } else { 5. }))
+        // An answer still owed is a small ring before the title too: found
+        // at a glance, where the fainter ground alone is not. (A narrow
+        // card beside another keeps its width for its name.)
+        .when(!answered && !e.cancelled && !narrow_side && !(in_conflict && width < 110.), |d| {
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(div().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary)))
+        })
         .child(
             div()
                 .min_w_0()
