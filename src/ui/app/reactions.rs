@@ -263,9 +263,9 @@ impl AppRoot {
                 .border_1()
                 .border_color(if *mine { t.border_strong } else { t.border })
                 .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 16.))
-                .when(*count > 1, |d| {
-                    d.child(div().text_size(px(12.)).when(*mine, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if *mine { t.text } else { t.text_tertiary }).child(count.to_string()))
-                })
+                // Always its count: a face beside it is then never taken
+                // for who reacted.
+                .child(div().text_size(px(12.)).when(*mine, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if *mine { t.text } else { t.text_tertiary }).child(count.to_string()))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.toggle_reaction(&toggle_msg, &toggle_key, !was_mine, cx)),

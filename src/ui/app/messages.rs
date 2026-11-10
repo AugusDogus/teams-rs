@@ -2174,11 +2174,12 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // One footer under a message: its reactions, and at the
-                    // row's end whether ours went and who has read it.
+                    // One footer under a message: its reactions at its start,
+                    // and at the reading column's far edge, well apart from
+                    // them, whether ours went and who has read it.
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        d.child(h_flex().mt(px(3.)).gap(px(8.)).items_center().children(reactions).children(delivery))
+                        d.child(h_flex().mt(px(3.)).w_full().gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
                     }),
             )
             .into_any_element()

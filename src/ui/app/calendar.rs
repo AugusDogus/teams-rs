@@ -1210,7 +1210,9 @@ impl AppRoot {
                 .min_w_0()
                 .gap(px(12.))
                 .items_start()
-                .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_tertiary).child(name))
+                // (A conflict's label is in the warning's tone: it is what
+                // the answer above turns on.)
+                .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(if name == "Conflicts with" { t.warning } else { t.text_tertiary }).child(name))
                 .child(div().min_w_0().flex_1().text_size(px(13.5)).line_height(px(20.)).child(body))
         };
         let overlap_rows = v_flex().children(overlaps.iter().enumerate().map(|(n, o)| {
@@ -1318,7 +1320,8 @@ impl AppRoot {
             None => "Loading…".to_string(),
             Some(_) if invited.is_empty() => "No one else invited".to_string(),
             Some(_) => {
-                let mut parts = vec![format!("{} of {} accepted", others("Accepted").len(), invited.len())];
+                // (Of the others: your own answer is on the row above.)
+                let mut parts = vec![format!("{} of {} others accepted", others("Accepted").len(), invited.len())];
                 parts.extend(GROUPS[1..3].iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))));
                 parts.join(" · ")
             }
@@ -2452,10 +2455,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Side by side, a long title takes the line its time would have:
     // the title is what tells the card from its neighbour, and the grid
     // says when it starts.
-    // (A narrow card beside another has its title alone, three lines of
-    // it: the grid and its neighbour say when.)
-    let narrow_side = lanes > 1 && !in_conflict && room != Room::Cramped && width > 0. && width < 120.;
-    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict && !narrow_side;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict;
     // Side by side, the title has the lines its height leaves over the
     // time's, and is cut at a word, not through one.
     // A conflict's label has its slot's lines, set close.
@@ -2469,7 +2469,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         let pad = if height < 40. { 4. } else { 8. };
         // (Beside another meeting, two at most: half a column's lines
         // are short, and a third is one cut short again.)
-        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side && !narrow_side { 2 } else { 3 })
+        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side { 2 } else { 3 })
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2523,11 +2523,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .min_w_0()
         .items_start()
         .gap(px(if one_row { 3. } else { 5. }))
-        // An answer still owed is a small ring before the title too: found
-        // at a glance, where the fainter ground alone is not. (A narrow
-        // card beside another keeps its width for its name.)
-        .when(!answered && !e.cancelled && !narrow_side && !(in_conflict && width < 110.), |d| {
-            d.child(div().flex_none().h(px(16.)).flex().items_center().child(div().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary)))
+        // An answer still owed is a small ring before the title too, on a
+        // card of any width: found at a glance, where the fainter ground
+        // alone is not.
+        .when(!answered && !e.cancelled, |d| {
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(div().size(px(9.)).rounded_full().border_1().border_color(t.text_secondary)))
         })
         .child(
             div()
