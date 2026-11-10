@@ -126,7 +126,7 @@ pub(super) fn composer_column(el: impl IntoElement) -> gpui::Div {
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         if !self.visible {
@@ -134,14 +134,9 @@ impl Render for ComposerView {
         }
         let value = self.input.read(cx).value();
         let has_text = !value.trim().is_empty();
-        // Which key sends is said where it is of use: in the box you are
-        // in, before you have typed.
-        let hinting = !has_text && gpui::Focusable::focus_handle(self.input.read(cx), cx).is_focused(window);
         let glass = t.glass_surface();
         let pane = self.pane;
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
-        // In the call's chat panel there is no room for the hint beside the buttons.
-        let narrow = pane == Pane::Meeting || self.app.upgrade().is_some_and(|a| a.read(cx).beside_activity());
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
         // the matching people, the chosen one lit; a click or Enter puts
@@ -272,27 +267,15 @@ impl Render for ComposerView {
                                             .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
                                                 |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
                                             )))
-                                            // Which key sends: a quiet line beside
-                                            // the tools while the box is yours and empty.
-                                            .when(!narrow && hinting, |row| {
-                                                row.child(
-                                                    div()
-                                                        .ml(px(10.))
-                                                        .min_w_0()
-                                                        .overflow_hidden()
-                                                        .whitespace_nowrap()
-                                                        .text_ellipsis()
-                                                        .text_size(px(12.))
-                                                        .text_color(t.text_secondary.opacity(0.85))
-                                                        .child("Enter to send · Shift+Enter for a new line"),
-                                                )
-                                            }),
+                                            // Which key sends is on the send
+                                            // button, under the pointer.
                                     )
                                     // T3 Code's send: a filled round button
                                     // at the right, neutral with nothing to send.
                                     .child(
                                         div()
                                             .id("composer-send")
+                                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send (Enter) · Shift+Enter for a new line").build(window, cx))
                                             // The toolbar's buttons' size, so the row
                                             // is no taller than they need.
                                             .size(px(28.))

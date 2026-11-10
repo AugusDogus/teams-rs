@@ -1953,7 +1953,7 @@ impl AppRoot {
             // words and its replies' line.
             .when(is_post, |d| d.px(px(12.)).pb(px(8.)).mb(px(8.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.035)))
             .when(picked, |d| {
-                d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(t.accent.opacity(0.16)).border_1().border_color(t.accent.opacity(0.35)))
+                d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(crate::theme::mix(t.canvas, t.text, 0.08)).border_1().border_color(t.border_strong))
             })
             .child(avatar)
             .child(

@@ -634,21 +634,22 @@ impl AppRoot {
             let open = chat!(self).channel_files.is_some();
             let (channel, name) = (chat.id.clone(), chat.title.clone());
             let hover_bg = t.overlay;
+            // The channel's actions at the bar's right edge, as a chat's are.
             return Some(
                 h_flex()
                     .id("channel-files-btn")
-                    .ml(px(10.))
-                    .h(px(24.))
-                    .px(px(8.))
-                    .gap(px(5.))
+                    .ml_auto()
+                    .h(px(28.))
+                    .px(px(9.))
+                    .gap(px(6.))
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(px(7.))
                     .cursor_pointer()
                     .when(open, |d| d.bg(t.sidebar_item_background))
                     .hover(move |d| d.bg(hover_bg))
                     .active(|d| d.opacity(0.65))
-                    .child(icon("file", 13., t.text_tertiary))
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child("Files"))
+                    .child(icon("file", 15., t.text_secondary))
+                    .child(div().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child("Files"))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -732,15 +733,16 @@ impl AppRoot {
                 // headed like any group's.
                 .when(chat.is_meeting(), |d| {
                     d.child(
+                        // A meeting's chat is told from a group's by a
+                        // glyph beside its title, named under the pointer.
                         h_flex()
-                            .ml(px(10.))
-                            .gap(px(5.))
+                            .id("meeting-chat-tag")
+                            .ml(px(8.))
+                            .size(px(22.))
                             .items_center()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(t.text_tertiary)
-                            .child(icon("calendar", 13., t.text_tertiary))
-                            .child("Meeting chat"),
+                            .justify_center()
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Meeting chat").build(window, cx))
+                            .child(icon("calendar", 14., t.text_tertiary)),
                     )
                 })
                 .child(div().flex_1().min_w(px(12.)))

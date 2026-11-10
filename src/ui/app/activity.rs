@@ -667,17 +667,17 @@ impl AppRoot {
                             .id("activity-pane-follow")
                             .flex()
                             .flex_none()
-                            .h(px(28.))
-                            .px(px(10.))
+                            .size(px(28.))
                             .items_center()
+                            .justify_center()
                             .rounded(px(7.))
-                            .border_1()
-                            .border_color(if following { t.accent } else { t.border_strong })
-                            .text_size(px(12.5))
-                            .text_color(if following { t.link() } else { t.text })
+                            .when(following, |d| d.bg(t.overlay_strong))
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
-                            .child(if following { "Following" } else { "Follow" })
+                            .active(|d| d.opacity(0.65))
+                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if following { "Following this thread: press to stop" } else { "Follow this thread" }).build(window, cx))
+                            // One glyph, lit while the thread is followed.
+                            .child(icon("bell", 15., if following { t.text } else { t.text_tertiary }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_thread_follow(&root, cx)))
                     }))
                     .child(open_button("Open conversation", ix, cx));
@@ -994,6 +994,10 @@ impl AppRoot {
         }
         let hover_bg = t.overlay;
         let avatar_id = first.actor_id.clone().unwrap_or_default();
+        // Where, when they were all in one place (not a chat with the
+        // person, whose name is on the row already).
+        let place = Some(self.activity_place(first)).filter(|place| !place.eq_ignore_ascii_case(&first.actor) && rows.iter().filter_map(|ix| self.activity.get(*ix)).all(|a| self.activity_place(a) == *place));
+        let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { first.preview.clone() };
         let (app, run) = (app.clone(), first.id.clone());
         div()
             .h(px(ACTIVITY_ROW_H))
@@ -1035,10 +1039,19 @@ impl AppRoot {
                                     .line_height(px(19.))
                                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
                                     .children(keys.iter().take(4).map(|key| self.reaction_face(key, 16.)))
-                                    .child(div().flex_1())
+                                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).children(place.map(|place| format!("· {place}"))))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
                             )
-                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(t.text_secondary).child(format!("{} messages", rows.len()))),
+                            // The latest of them in its words, and how many more.
+                            .child(
+                                h_flex()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
+                                    .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(latest))
+                                    .child(div().flex_none().px(px(5.)).rounded(px(5.)).bg(t.overlay_strong).text_size(px(11.5)).text_color(t.text_secondary).child(format!("+{}", rows.len() - 1))),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1144,7 +1157,7 @@ impl AppRoot {
                                 .children(face)
                                 .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary)// Where, for what was said somewhere (a notice from the
                                 // calendar says so with its picture and its verb).
-                                .children(place.filter(|_| !compact && !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| format!("· {place}"))))
+                                .children(place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor)).map(|place| format!("· {place}"))))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),

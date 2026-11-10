@@ -3069,12 +3069,6 @@ impl AppRoot {
         })
     }
 
-    /// Whether the composers are in a column beside the Activity feed,
-    /// with no room for the hint beside their tools.
-    pub(in crate::ui) fn beside_activity(&self) -> bool {
-        self.view == AppView::Activity
-    }
-
     pub(super) fn toggle_own_bubbles_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.own_bubbles = !self.prefs.own_bubbles;
         self.prefs.save();

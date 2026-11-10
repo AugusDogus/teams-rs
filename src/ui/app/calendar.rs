@@ -1233,11 +1233,16 @@ impl AppRoot {
                 .unwrap_or_default()
         };
         const GROUPS: [(&str, &str); 4] = [("Accepted", "accepted"), ("Tentative", "tentative"), ("Declined", "declined"), ("Didn't respond", "not answered")];
+        // Everyone else invited, those who accepted first; the tally says
+        // how many of them have.
+        let invited: Vec<&crate::api::models::GraphAttendee> = GROUPS.iter().flat_map(|(group, _)| others(group)).collect();
         let summary = match detail {
             None => "Loading…".to_string(),
+            Some(_) if invited.is_empty() => "No one else invited".to_string(),
             Some(_) => {
-                let parts: Vec<String> = GROUPS.iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))).collect();
-                if parts.is_empty() { "No one else invited".to_string() } else { parts.join(" · ") }
+                let mut parts = vec![format!("{} of {} accepted", others("Accepted").len(), invited.len())];
+                parts.extend(GROUPS[1..3].iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))));
+                parts.join(" · ")
             }
         };
         let open = self.event_tracking_open;
@@ -1275,16 +1280,8 @@ impl AppRoot {
         }
         // Their faces beside the heading: who is coming is seen before the
         // list is opened.
-        let faces: Vec<AnyElement> = detail
-            .map(|d| {
-                d.attendees
-                    .iter()
-                    .filter(|a| a.email_address.name != self.my_name && !a.email_address.name.is_empty())
-                    .take(6)
-                    .map(|a| self.look().avatar_el(&self.shown_name(&a.email_address.name), &a.email_address.address, None, 22.))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let faces: Vec<AnyElement> =
+            invited.iter().take(6).map(|a| self.look().avatar_el(&self.shown_name(&a.email_address.name), &a.email_address.address, None, 22.)).collect();
         let tracking = v_flex()
             .relative()
             .child(
@@ -1299,7 +1296,7 @@ impl AppRoot {
                     .hover(move |d| d.bg(hover_bg))
                     .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Attendees"))
                     .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(summary))
+                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(summary))
                     .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.event_tracking_open = !this.event_tracking_open;
@@ -1325,7 +1322,7 @@ impl AppRoot {
                 v_flex()
                     // A sheet as tall as what it says: a short invitation
                     // makes a short one, a long one scrolls within it.
-                    .w(px(720.))
+                    .w(px(600.))
                     .max_w_full()
                     .max_h_full()
                     .map(|d| t.glass_dialog(d))
@@ -1427,7 +1424,7 @@ impl AppRoot {
                 // it, now a third of the way down, the view ending by 8 PM.
                 // Offsets grow negative as content scrolls up.
                 use chrono::Timelike as _;
-                let now = chrono::Local::now();
+                let now = cal_now();
                 let (first, last) = this.cal_range();
                 let today_shown = (first..last).contains(&now.date_naive());
                 let now_h = now.hour() as f32 + now.minute() as f32 / 60.;
@@ -1502,7 +1499,7 @@ impl AppRoot {
         use chrono::{Duration, Timelike};
         let t = Theme::current(cx);
         let app = cx.entity();
-        let now = chrono::Local::now();
+        let now = cal_now();
         let today = now.date_naive();
         let now_frac = now.hour() as f32 + now.minute() as f32 / 60.0;
 
@@ -1765,9 +1762,8 @@ impl AppRoot {
                 .h(px(24.0 * HOUR_H))
                 .border_r_1()
                 .border_color(t.border)
-                // Today's column faintly tinted the whole way down, so it can
-                // be found below its header.
-                .when(is_today, |d| d.bg(t.accent.opacity(0.04)))
+                // Today is its date's circle and the now line: no tint down
+                // the column.
                 // A press on empty time begins blocking out a window.
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -1844,8 +1840,12 @@ impl AppRoot {
             // Meetings that overlap stand on one ground, in the tone the
             // agenda lists them under: a conflict is one thing to settle,
             // not two small cards to read.
+            // Where the column has the width, they stand side by side, each
+            // a card of its own (solid once accepted, dashed while an answer
+            // is owed); only lanes too narrow to read stack in one block.
+            let stack = laid.iter().map(|(_, lanes, _)| *lanes).max().is_some_and(|most| most > 1 && col_w > 0. && col_w / (most as f32) < SIDE_BY_SIDE_MIN_W);
             let mut conflicts: Vec<(f32, f32, usize)> = Vec::new();
-            for (_, _, (sf, ef, _)) in laid.iter().filter(|(_, lanes, _)| *lanes > 1) {
+            for (_, _, (sf, ef, _)) in laid.iter().filter(|(_, lanes, _)| stack && *lanes > 1) {
                 match conflicts.last_mut() {
                     Some((_, end, count)) if *sf < *end => {
                         *end = end.max(*ef);
@@ -1902,6 +1902,8 @@ impl AppRoot {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 let room = match (days >= 7, lanes) {
+                    // Side by side with room to read: a card as any other.
+                    (_, 2..) if col_w / (lanes as f32) >= SIDE_BY_SIDE_MIN_W => Room::Narrow,
                     (_, 2..) => Room::Cramped,
                     (true, _) => Room::Narrow,
                     _ => Room::Wide,
@@ -2260,6 +2262,23 @@ const CONFLICT_LINE_H: f32 = 14.;
 
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 17.;
+/// The narrowest a lane is for meetings to stand side by side as cards.
+const SIDE_BY_SIDE_MIN_W: f32 = 92.;
+
+/// The time the calendar takes as now: the clock's, or in a test copy
+/// `TEAMS_DEBUG_NOW=HH:MM` today, so the now line can be looked at
+/// whatever the hour.
+fn cal_now() -> chrono::DateTime<chrono::Local> {
+    let now = chrono::Local::now();
+    if crate::store::persists() {
+        return now;
+    }
+    std::env::var("TEAMS_DEBUG_NOW")
+        .ok()
+        .and_then(|at| chrono::NaiveTime::parse_from_str(&at, "%H:%M").ok())
+        .and_then(|at| now.date_naive().and_time(at).and_local_timezone(chrono::Local).single())
+        .unwrap_or(now)
+}
 
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2291,7 +2310,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // alone, so a week of events isn't one colour.
     let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.09) };
     let range = match (e.start, e.end) {
-        (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if room == Room::Cramped || lanes > 1 => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
             format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
@@ -2396,10 +2415,15 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             (None, false)
         }
     };
+    // An answer still owed is marked before the title, on a card of any
+    // height and on a conflict's row.
+    let marked = in_conflict || !one_row || (!cramped && mark_fits);
     let title_row = h_flex()
         .w_full()
         .min_w_0()
+        .items_start()
         .gap(px(if one_row { 3. } else { 5. }))
+        .when(marked, |d| d.children(answer_mark().map(|mark| div().flex_none().h(px(16.)).flex().items_center().child(mark))))
         .child(
             div()
                 .min_w_0()
@@ -2418,9 +2442,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .child(title_el(&subject, streamer)),
         )
         .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
-        // An answer still owed is marked beside the title, on a card of
-        // any height and on a conflict's row.
-        .when(in_conflict || !one_row || (!cramped && mark_fits), |d| d.children(answer_mark()));
+        ;
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
@@ -2454,7 +2476,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
         // What has ended steps back, as the sidebar's agenda dims it.
-        .when(!active && e.end.is_some_and(|end| end < chrono::Local::now()), |d| d.opacity(0.78))
+        .when(!active && e.end.is_some_and(|end| end < cal_now()), |d| d.opacity(0.78))
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.

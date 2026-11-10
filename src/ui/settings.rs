@@ -784,25 +784,25 @@ impl AppRoot {
         let selected = Self::background_entry_id(&background);
         let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
         entries.extend(self.background_entries().into_iter().map(|d| (Some(d.id), d.name)));
-        let choices = entries.into_iter().fold(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(px(300.)), |row, (id, name)| {
+        // One control, its choices side by side, the one in use lit.
+        let track = div().flex().flex_wrap().justify_end().gap(px(2.)).p(px(2.)).max_w(px(320.)).rounded(px(9.)).bg(theme.overlay).border_1().border_color(theme.border);
+        let choices = entries.into_iter().fold(track, |row, (id, name)| {
             let is_sel = id == selected;
             row.child(
                 div()
                     .id(SharedString::from(format!("settings-bg-{}", id.clone().unwrap_or_default())))
-                    .h(px(30.))
-                    .px(px(12.))
+                    .h(px(26.))
+                    .px(px(11.))
                     .flex()
                     .items_center()
-                    .rounded(px(15.))
-                    .bg(if is_sel { theme.overlay_strong } else { theme.overlay })
-                    .border_1()
-                    .border_color(if is_sel { theme.border_strong } else { gpui::transparent_black() })
+                    .rounded(px(7.))
+                    .map(|d| if is_sel { crate::ui::look::lit_segment(d, &theme) } else { d })
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if is_sel { theme.text } else { theme.text_secondary })
                     .whitespace_nowrap()
                     .cursor_pointer()
-                    .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay_strong)))
+                    .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay)))
                     .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_background_entry(id.clone(), window, cx))),
             )
@@ -939,23 +939,15 @@ impl AppRoot {
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
-        // Whether it is in fact listening, beside the switch that says it should be.
+        // The switch says it is on; beside it, only that it is not in fact
+        // listening when it should be.
         let running = self.mcp_serving();
         let server_control = div()
             .flex()
             .gap(px(12.))
             .items_center()
-            .when(here && serving, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .items_center()
-                        .text_size(px(12.))
-                        .text_color(theme.text_secondary)
-                        .child(div().size(px(7.)).rounded_full().bg(if running { theme.success } else { theme.danger }))
-                        .child(if running { "Running" } else { "Not running" }),
-                )
+            .when(here && serving && !running, |d| {
+                d.child(div().flex().gap(px(6.)).items_center().text_size(px(12.)).text_color(theme.text_secondary).child(div().size(px(7.)).rounded_full().bg(theme.danger)).child("Not running"))
             })
             .child(server_toggle)
             .into_any_element();
@@ -982,7 +974,26 @@ impl AppRoot {
                 .child(icon("copy", 13., theme.text_secondary))
                 .child("Copy")
                 .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())));
-            server_rows.push(agent_row(theme, "Address".into(), address, copy.into_any_element()));
+            // The address in the face an address is typed in.
+            let mono = gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone();
+            server_rows.push(
+                div()
+                    .w_full()
+                    .min_h(px(52.))
+                    .px(px(16.))
+                    .py(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(24.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Address"))
+                            .child(div().mt(px(2.)).font_family(mono).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(address)),
+                    )
+                    .child(copy),
+            );
         }
         let server = card(theme, server_rows);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
@@ -1058,25 +1069,6 @@ impl AppRoot {
                     .border_color(if on { theme.accent } else { gpui::transparent_black() })
                     .cursor_pointer()
                     .child(theme_swatch(&t))
-                    // The one in use says so with a check, not the outline
-                    // alone.
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right(px(-6.))
-                                .top(px(-6.))
-                                .size(px(21.))
-                                .rounded_full()
-                                .bg(theme.accent)
-                                .border_2()
-                                .border_color(theme.raised)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("check", 12., gpui::white())),
-                        )
-                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
             // The one in use names the appearance it is in use for; the
@@ -1236,14 +1228,6 @@ impl AppRoot {
                                 .child("Add theme")
                                 .on_click(cx.listener(|this, _, _, cx| this.open_add_theme(cx))),
                         ),
-                    )
-                    // How to read the grid, before it.
-                    // Which two are in use, said in words beside how to pick.
-                    .child(
-                        div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child({
-                            let (light, dark) = (palette_name(light_choice.as_deref(), &self.prefs.imported_themes), palette_name(dark_choice.as_deref(), &self.prefs.imported_themes));
-                            if light == dark { format!("{light}, light and dark") } else { format!("Light: {light} · Dark: {dark}") }
-                        }),
                     )
                     .child(library),
             )
@@ -1680,13 +1664,3 @@ fn theme_swatch(t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-/// A chosen palette's name, as its card shows it: the app's own is "Teams".
-fn palette_name(id: Option<&str>, imported: &[crate::theme::ImportedTheme]) -> String {
-    let Some(id) = id else { return "Teams".to_string() };
-    crate::theme::built_in_palettes()
-        .iter()
-        .find(|p| p.theme_id(false) == id || p.theme_id(true) == id)
-        .map(|p| p.name.clone())
-        .or_else(|| imported.iter().find(|t| t.id == id).map(|t| t.name.clone()))
-        .unwrap_or_else(|| "Teams".to_string())
-}

@@ -125,10 +125,10 @@ impl AppRoot {
         })
     }
 
-    /// The typing line, when someone is: a small pill of the composer's
-    /// glass floated just above the box, at its left edge, so it reads over
-    /// whatever scrolls under it (bare text there sat on the messages and
-    /// couldn't be read) and moves nothing when it comes and goes.
+    /// The typing line, when someone is: floated just above the box at the
+    /// messages' text column, on a patch of the page's ground so it reads
+    /// over whatever scrolls under it, and moves nothing when it comes and
+    /// goes.
     pub(super) fn render_typing(&self, t: &Theme) -> Option<AnyElement> {
         let line = self.typing_line()?;
         let dot = || div().size(px(4.)).rounded_full().bg(t.text_tertiary);
@@ -143,11 +143,13 @@ impl AppRoot {
                 .child(
                     // Its left edge is the messages' text column (past their pictures).
                     div().w_full().max_w(px(crate::ui::composer::MAX_W)).pl(px(42.)).pr(px(20.)).flex().child(
+                        // Words and dots on the page's own ground, no chip
+                        // round them (a chip there read as a reaction).
                         div()
-                            .map(|d| t.glass(d))
                             .h(px(24.))
-                            .px(px(10.))
-                            .rounded(px(12.))
+                            .pr(px(8.))
+                            .rounded(px(6.))
+                            .bg(t.canvas.opacity(0.92))
                             .flex()
                             .items_center()
                             .gap(px(8.))
