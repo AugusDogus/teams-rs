@@ -523,7 +523,9 @@ impl AppRoot {
         for day in from.iter_days().take_while(|d| *d < last) {
             let offset = (day - today).num_days();
             let mut events: Vec<&EventVm> = self.events.iter().filter(|e| e.start.is_some_and(|s| s.date_naive() == day)).collect();
-            events.sort_by_key(|e| (!e.all_day, e.start));
+            // (What was cancelled after what is still on: the day's first
+            // rows are the ones to act on.)
+            events.sort_by_key(|e| (e.cancelled, !e.all_day, e.start));
             events.dedup_by(|a, b| a.id == b.id);
             let heading = match offset {
                 0 => "Today".to_string(),
@@ -602,7 +604,7 @@ impl AppRoot {
                     when,
                     title: super::calendar::shown_subject(e).to_string(),
                     past: !now_or_later || (!e.all_day && e.end.is_some_and(|end| end <= now)),
-                    now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
+                    now: !e.all_day && !e.cancelled && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
                     cancelled: e.cancelled,
                     shared: e.calendar.is_some(),
                     response: match e.response.as_deref() {
@@ -1555,7 +1557,22 @@ impl AppRoot {
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
                         .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New event (C)").build(window, cx))
                         .child(icon("plus", 13., t.text_secondary))
-                        .when(self.chat_area_w >= 860., |d| d.child("New"))
+                        // Its word wherever the bar has the room: beside
+                        // the sidebar that is unless a conflict's count or
+                        // a long title is using it. (Widths by the letters:
+                        // the bar's fixed parts, its title, the count, the
+                        // word; then the window's own buttons.)
+                        .when(
+                            self.chat_area_w >= 860. || {
+                                // (As the bar writes it there: this year's without its year.)
+                                let title = self.cal_title();
+                                let year = chrono::Local::now().format("%Y").to_string();
+                                let title = title.strip_suffix(&format!(", {year}")).or_else(|| title.strip_suffix(&format!(" {year}"))).unwrap_or(&title);
+                                let conflict = if self.cal_conflicts() > 0 { 66. } else { 0. };
+                                480. + super::calendar::line_px(title) * 1.6 + conflict + 34. <= self.chat_area_w - 111.
+                            },
+                            |d| d.child("New"),
+                        )
                         .on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))),
                 )
                 .when(!self.graph_calendars.is_empty(), |d| {

@@ -172,6 +172,8 @@ const SCHEDULE_LAST_HOUR: u32 = 19;
 const SLOT_W: f32 = 26.;
 /// The day preview's half-hour height.
 const PREVIEW_SLOT_H: f32 = 22.;
+/// The day preview's height.
+const PREVIEW_H: f32 = 470.;
 
 /// One person's standing for a window: from their free/busy digits.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -212,7 +214,7 @@ impl AppRoot {
 
     /// What the event being made runs into, in words ("Overlaps Interview
     /// Schedule, 9:30 – 10:30 AM, and 1 more").
-    fn event_overlap_words(&self, draft: &NewEventDraft) -> Option<String> {
+    fn event_overlap_words(&self, draft: &NewEventDraft) -> Option<(String, String)> {
         if draft.all_day {
             return None;
         }
@@ -225,10 +227,14 @@ impl AppRoot {
             .collect();
         let first = overlaps.first()?;
         let when = first.start.zip(first.end).map(|(s, en)| format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))).unwrap_or_default();
-        Some(match overlaps.len() - 1 {
-            0 => format!("Overlaps {}, {when}", first.subject),
-            rest => format!("Overlaps {}, {when}, and {rest} more", first.subject),
-        })
+        // (What it is, then when: the small sheet gives each a line.)
+        Some((
+            format!("Overlaps {}", first.subject),
+            match overlaps.len() - 1 {
+                0 => when,
+                rest => format!("{when}, and {rest} more"),
+            },
+        ))
     }
 
     /// The small sheet (see `open_quick_event`).
@@ -283,16 +289,19 @@ impl AppRoot {
                     .child(div().flex_none().text_size(px(13.)).text_color(t.text_tertiary).child("to"))
                     .child(chip("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime)),
             )
-            .children(self.event_overlap_words(&draft).map(|text| {
+            // What it runs into on one line, when on the next: a long
+            // name cut short still leaves the time whole.
+            .children(self.event_overlap_words(&draft).map(|(what, when)| {
                 h_flex()
                     .px(px(14.))
                     .pb(px(4.))
                     .gap(px(6.))
-                    .items_center()
+                    .items_start()
                     .text_size(px(12.))
+                    .line_height(px(16.))
                     .text_color(t.warning)
-                    .child(div().flex_none().child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning)))
-                    .child(div().min_w_0().truncate().child(text))
+                    .child(div().flex_none().h(px(16.)).flex().items_center().child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning)))
+                    .child(v_flex().min_w_0().child(div().truncate().child(what)).child(div().child(when)))
             }))
             .child(
                 h_flex()
@@ -360,6 +369,8 @@ impl AppRoot {
             None => overlay::Overlay::modal("quick-event").dim(0.35),
         };
         let sheet = if titled { sheet.keep_on_backdrop_click() } else { sheet };
+        // (On a band of the page's ground, so it stands clear of the cards around it.)
+        let panel = div().p(px(2.)).rounded(px(14.)).bg(t.canvas).child(panel);
         let sheet = sheet.render(panel.into_any_element(), overlay::Layer::NewEventForm, cx);
         // (A date or time picker opened from it is drawn over it.)
         let picker = draft.picker.map(|(which, pos)| self.render_event_picker(&draft, which, pos, cx));
@@ -415,9 +426,9 @@ impl AppRoot {
             suggestion_ix: None,
         });
         self.new_event_focus_pending = true;
-        // The day preview opens on the hour before the start.
-        // (With room over it for that hour's label.)
-        let top = ((start.time().hour().saturating_sub(1)) as f32 * 2. * PREVIEW_SLOT_H - 10.).max(0.);
+        // The day preview opens with the event a third of the way down:
+        // the hours before it over it, the rest of its day under.
+        let top = ((start.time().hour() as f32 + start.time().minute() as f32 / 60.) * 2. * PREVIEW_SLOT_H - PREVIEW_H / 3.).clamp(0., 48. * PREVIEW_SLOT_H - PREVIEW_H);
         self.event_preview_scroll.set_offset(gpui::point(px(0.), px(-top)));
         if self.my_email.is_none() {
             let client = self.client.clone();
@@ -798,7 +809,8 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let viewport = window.viewport_size();
         let w = (viewport.width - px(120.)).min(px(1180.));
-        let h = (viewport.height - px(60.)).min(px(920.));
+        // (The form's view is as tall as its form and the day beside it.)
+        let h = (viewport.height - px(60.)).min(px(if draft.view == EventView::Scheduler { 920. } else { 644. }));
         let body: AnyElement = match draft.view {
             EventView::Details | EventView::Quick => self.render_event_details(&draft, &t, cx),
             EventView::Scheduler => self.render_event_scheduler(&draft, &t, cx),
@@ -929,8 +941,10 @@ impl AppRoot {
             .child(self.event_menu_button("ev-series", "repeat", Some(draft.repeat.label(draft.start.date())), EventPicker::Repeat, t, cx))
             .child(self.event_menu_button("ev-showas", "calendar-check", Some(draft.show_as.label().into()), EventPicker::ShowAs, t, cx))
             .child(self.event_menu_button("ev-reminder", "bell", Some("Reminder".into()), EventPicker::Reminder, t, cx))
-            .child(self.event_menu_button("ev-category", "tag", Some("Category".into()), EventPicker::Category, t, cx))
-            .child(self.event_menu_button("ev-sensitivity", "lock", Some(if draft.private { "Private".into() } else { "Sensitivity".into() }), EventPicker::Sensitivity, t, cx));
+            .child(self.event_menu_button("ev-category", "tag", Some("Category".into()), EventPicker::Category, t, cx));
+        // (Who may see it sits with which calendar it is on, a line down:
+        // the row over it is then one line.)
+        let sensitivity = self.event_menu_button("ev-sensitivity", "lock", Some(if draft.private { "Private".into() } else { "Sensitivity".into() }), EventPicker::Sensitivity, t, cx);
 
         // A row: its glyph, then its content, on a rule.
         let row = |glyph: &'static str, content: AnyElement, trailing: Option<AnyElement>| {
@@ -989,9 +1003,11 @@ impl AppRoot {
                             this.open_event_picker(EventPicker::Calendar, e.position, cx);
                         }),
                     ),
-            );
+            )
+            .child(div().flex_1())
+            .child(sensitivity);
 
-        // Title, with sensitivity.
+        // Title.
         let title = row(
             "pencil",
             // (What the meeting is called, the form's first and largest
@@ -1182,7 +1198,7 @@ impl AppRoot {
 
         // What it runs into, in words under its time (the day beside the
         // form shows it; saving is still allowed: an overlap can be meant).
-        let overlap_note = self.event_overlap_words(draft).map(|text| {
+        let overlap_note = self.event_overlap_words(draft).map(|(what, when)| format!("{what}, {when}")).map(|text| {
             h_flex()
                 .pl(px(50.))
                 .pr(px(16.))
@@ -1211,9 +1227,10 @@ impl AppRoot {
             // Which calendar it goes on, last and quiet: it is seldom changed.
             .child(calendar);
         let details = h_flex()
+            .flex_1()
             .rounded(px(8.))
             .bg(t.canvas)
-            .items_start()
+            .items_stretch()
             .gap(px(14.))
             .px(px(16.))
             .py(px(12.))
@@ -1238,7 +1255,7 @@ impl AppRoot {
             .min_h_0()
             .child(
                 div().id("ev-details-scroll").flex_1().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(16.)).child(
-                    h_flex().items_start().gap(px(14.)).child(left).child(right),
+                    h_flex().items_stretch().gap(px(14.)).child(left).child(right),
                 ),
             )
             .into_any_element()
@@ -1476,7 +1493,7 @@ impl AppRoot {
             .child(
                 div()
                     .id("ev-preview-scroll")
-                    .h(px(470.))
+                    .h(px(PREVIEW_H))
                     .overflow_y_scroll()
                     .track_scroll(&self.event_preview_scroll)
                     .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {

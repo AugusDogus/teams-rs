@@ -789,6 +789,31 @@ impl SidebarView {
             // tone their ground has in the grid.
             list = list.children(item.conflict.clone().map(|text| div().px(px(8.)).pt(px(6.)).pb(px(3.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(text)));
             let in_conflict = item.in_conflict;
+            // On now, or about to be: the way in, on the row.
+            let join = item.join.clone().map(|url| {
+                let name = item.join_name.clone();
+                div()
+                    .id(SharedString::from(format!("agenda-join-{}", item.id)))
+                    .flex_none()
+                    .h(px(20.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .bg(t.accent)
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui::white())
+                    .cursor_pointer()
+                    .hover(|d| d.opacity(0.9))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child("Join")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let (url, name) = (url.clone(), name.clone());
+                        this.with_app(cx, move |app, cx| app.start_call(&url, Some(name), cx));
+                    }))
+            });
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("agenda-{}", item.id)))
@@ -809,7 +834,8 @@ impl SidebarView {
                         div().w(px(3.)).flex_none().rounded(px(2.)).bg(if in_conflict {
                             t.warning
                         } else if item.cancelled {
-                            hue.opacity(0.4)
+                            // (Called off: no bar, as it has no card on the grid.)
+                            gpui::transparent_black()
                         } else if answered {
                             hue
                         } else {
@@ -822,66 +848,55 @@ impl SidebarView {
                             .min_w_0()
                             .gap(px(1.))
                             // The whole title, on two lines if it needs them:
-                            // the grid's narrow cards can't hold it.
+                            // the grid's narrow cards can't hold it. Join,
+                            // on a meeting that is on or about to be, shares
+                            // the title's line, so the line under it (when,
+                            // and your answer) has the row's width.
                             .child(
-                                div()
-                                    .line_clamp(2)
-                                    .text_ellipsis()
-                                    .text_size(px(13.))
-                                    .line_height(px(18.))
-                                    .text_color(t.text)
-                                    .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
-                                    .child(item.title),
+                                h_flex()
+                                    .items_start()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .line_clamp(2)
+                                            .text_ellipsis()
+                                            .text_size(px(13.))
+                                            .line_height(px(18.))
+                                            .text_color(t.text)
+                                            .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
+                                            .child(item.title),
+                                    )
+                                    .children(join),
                             )
                             // When, and how you answered it.
                             .child(
+                                // (Set apart by their tones and a gap, with no
+                                // dots between: where the row is short of room
+                                // the answer goes to a line of its own, whole.)
                                 h_flex()
-                                    .gap(px(5.))
+                                    .flex_wrap()
+                                    .gap_x(px(8.))
                                     .text_size(px(12.))
                                     .line_height(px(16.))
                                     .items_center()
                                     // (On now: said, not left to a colour.)
-                                    .when(item.now, |d| d.child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.link()).child("Now")).child(div().text_color(t.text_ghost).child("·")))
+                                    .when(item.now, |d| d.child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.link()).child("Now")))
                                     .child(div().flex_none().text_color(t.text_secondary).child(item.when))
                                     .when(!item.response.is_empty(), |d| {
                                         // (The grid's mark for an answer still owed.)
                                         let mark: Option<AnyElement> = match item.response {
                                             _ if item.past => None,
-                                            "Not answered" => Some(div().size(px(7.)).rounded_full().bg(t.text).into_any_element()),
+                                            "Not answered" => Some(div().size(px(8.)).rounded_full().border_1().border_color(t.text).into_any_element()),
                                             "Tentative" => Some(svg_icon("circle-help", 11., t.text).into_any_element()),
                                             "Declined" => Some(svg_icon("ban", 11., t.text_secondary).into_any_element()),
                                             _ => None,
                                         };
-                                        d.child(div().text_color(t.text_ghost).child("·")).children(mark.map(|mark| div().flex_none().child(mark))).child(div().min_w_0().truncate().text_color(t.text_tertiary).child(item.response))
+                                        d.child(h_flex().flex_none().gap(px(4.)).items_center().children(mark).child(div().text_color(t.text_tertiary).child(item.response)))
                                     }),
                             ),
                     )
-                    // On now, or about to be: the way in, on the row.
-                    .children(item.join.clone().map(|url| {
-                        let name = item.join_name.clone();
-                        div()
-                            .id(SharedString::from(format!("agenda-join-{}", item.id)))
-                            .flex_none()
-                            .my_auto()
-                            .h(px(22.))
-                            .px(px(9.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .bg(t.accent)
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(gpui::white())
-                            .cursor_pointer()
-                            .hover(|d| d.opacity(0.9))
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child("Join")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let (url, name) = (url.clone(), name.clone());
-                                this.with_app(cx, move |app, cx| app.start_call(&url, Some(name), cx));
-                            }))
-                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.with_app(cx, move |app, cx| app.open_event_by_id(&id, cx));
