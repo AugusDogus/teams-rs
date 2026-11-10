@@ -424,6 +424,9 @@ impl AppRoot {
 
     /// Drop pending placeholders the service has since answered for: any
     /// from before its newest message of ours (a minute of clock slack).
+    /// One whose send is still under way is kept whatever its age: files
+    /// can take minutes to upload, and a message of ours from just before
+    /// it is not its answer.
     pub(super) fn settle_pending_messages(&mut self) {
         let newest_mine = chat!(self)
             .messages
@@ -432,7 +435,8 @@ impl AppRoot {
             .filter_map(|m| m.id.parse::<i64>().ok())
             .max();
         let Some(newest) = newest_mine else { return };
-        chat!(self).messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
+        let in_flight = &self.sends_in_flight;
+        self.panes[self.pane as usize].messages.retain(|m| !m.pending || pending_kept(&m.id, newest, in_flight));
     }
 
     /// Send a composed message (text with any quote, plus staged images) to
@@ -454,6 +458,7 @@ impl AppRoot {
             .collect();
         let progress_prefix = format!("{pending_id}/");
         let pane = self.pane;
+        self.sends_in_flight.insert(pending_id.clone());
         self.spawn_api(
             cx,
             async move {
@@ -545,9 +550,16 @@ impl AppRoot {
                 this.enter(pane);
                 chat!(this).sending = false;
                 chat!(this).upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
+                this.sends_in_flight.remove(&pending_id);
                 match result {
                     Ok(sent_to) => {
                         chat!(this).failed_send = None;
+                        // (Sent while its chat was not the one shown: its
+                        // placeholder isn't put back there.)
+                        this.pending_by_conv.retain(|_, held| {
+                            held.retain(|m| m.id != pending_id);
+                            !held.is_empty()
+                        });
                         if sent_to != sent_from {
                             this.draft_became(&sent_from, sent_to, cx);
                         }
@@ -1253,9 +1265,28 @@ fn image_tokens_to_slots(text: &str, count: usize) -> String {
     out
 }
 
+/// Whether a pending placeholder stays in the transcript: while its send
+/// is under way, or when it was made more than a minute after the newest
+/// message of ours the service has (`newest_mine`, in ms).
+fn pending_kept(id: &str, newest_mine: i64, in_flight: &HashSet<String>) -> bool {
+    in_flight.contains(id) || pending_created_ms(id).is_none_or(|created| created > newest_mine + 60_000)
+}
+
 #[cfg(test)]
 mod image_slot_tests {
     use super::*;
+
+    #[test]
+    fn a_placeholder_is_kept_while_its_send_is_under_way() {
+        let uploading = format!("{PENDING_ID}{}", 1_000_000);
+        let in_flight: HashSet<String> = [uploading.clone()].into_iter().collect();
+        // A message of ours from ten seconds before it is not its answer.
+        assert!(pending_kept(&uploading, 990_000, &in_flight));
+        // Once the send has returned, the service's copy settles it.
+        assert!(!pending_kept(&uploading, 1_030_000, &HashSet::new()));
+        // One made well after our newest is still waiting for its own.
+        assert!(pending_kept(&uploading, 900_000, &HashSet::new()));
+    }
 
     #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {

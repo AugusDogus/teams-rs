@@ -1033,6 +1033,13 @@ pub struct AppRoot {
     cal_help: bool,
     /// The event menu's Delete was pressed once: the next press deletes.
     event_delete_armed: bool,
+    /// Messages still on their way out, by the conversation they were
+    /// sent in, while that conversation is not the one shown: put back in
+    /// its transcript when it is opened again.
+    pending_by_conv: HashMap<String, Vec<MessageVm>>,
+    /// The placeholders of sends still under way (their uploads may take
+    /// minutes): never settled as answered until the send returns.
+    sends_in_flight: HashSet<String>,
     /// The event Delete was pressed on once, and the toast that asked for
     /// the second press: while it is still shown, that press deletes.
     cal_delete_asked: Option<(String, String)>,
@@ -2312,6 +2319,8 @@ impl AppRoot {
             cal_help: false,
             event_delete_armed: false,
             cal_delete_asked: None,
+            pending_by_conv: HashMap::new(),
+            sends_in_flight: HashSet::new(),
             cal_find: false,
             cal_find_input,
             cal_find_focus_pending: false,
@@ -2794,6 +2803,10 @@ impl AppRoot {
             return;
         }
         let opened_at = std::time::Instant::now();
+        // What is still on its way out stays with the chat it was sent in:
+        // its placeholder (and its files' progress) is there on return.
+        // (Taken out of the transcript below, where it is emptied.)
+        let leaving = chat!(self).selected.clone();
         // The composer's text stays with the chat it was written in, and
         // so do its pictures, files and picked people. An edit or a reply
         // is to a message in the chat being left, so it ends there, an
@@ -2839,7 +2852,14 @@ impl AppRoot {
         chat!(self).selected_title = title;
         chat!(self).pending_prefill = Some(draft);
         self.ensure_channel_members(cx);
-        chat!(self).messages.clear();
+        let pending: Vec<MessageVm> = std::mem::take(&mut chat!(self).messages).into_iter().filter(|m| m.pending).collect();
+        if let Some(leaving) = leaving {
+            if pending.is_empty() {
+                self.pending_by_conv.remove(&leaving);
+            } else {
+                self.pending_by_conv.insert(leaving, pending);
+            }
+        }
         chat!(self).body_states.clear();
         chat!(self).copy_handles.clear();
         chat!(self).transcript_order_base = 0;
@@ -2860,6 +2880,10 @@ impl AppRoot {
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(sel)))
             {
                 chat!(self).messages = msgs;
+            }
+            // (Ours still on their way stay at the end.)
+            if let Some(pending) = self.pending_by_conv.remove(sel) {
+                chat!(self).messages.extend(pending);
             }
             if let Some(threads) = store::load(&format!("threads-{}.json", store::conv_key(sel))) {
                 chat!(self).channel_threads = threads;
