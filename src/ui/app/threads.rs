@@ -95,8 +95,8 @@ impl AppRoot {
         let count = replies.map(|r| r.len()).unwrap_or(0);
         let label = match count {
             0 => "Reply".to_string(),
-            1 => "1 reply".to_string(),
-            n => format!("{n} replies"),
+            1 => "View 1 reply".to_string(),
+            n => format!("View {n} replies"),
         };
         let last_time = replies.and_then(|r| r.last()).map(|m| m.time.clone());
         // Who has answered, the latest first, each once: up to three faces.
@@ -118,12 +118,15 @@ impl AppRoot {
         // after it.
         let pill = h_flex()
             .id(SharedString::from(format!("th-{}", msg.id)))
-            .gap(px(6.))
-            .mt(px(4.))
-            .px(px(8.))
-            .h(px(28.))
+            .gap(px(7.))
+            .mt(px(6.))
+            .px(px(9.))
+            .h(px(32.))
             .items_center()
-            .rounded(px(7.))
+            .rounded(px(8.))
+            // (A post with replies: a framed action the width of its post,
+            // the way in at its end; one with none offers Reply quietly.)
+            .when(count > 0, |d| d.border_1().border_color(t.border_strong))
             .when(open, |d| d.bg(t.accent.opacity(0.12)))
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
@@ -143,17 +146,18 @@ impl AppRoot {
                 div()
                     .text_size(px(13.))
                     .font_weight(if count > 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                    .text_color(if count > 0 { t.text } else { t.text_secondary })
+                    .text_color(if count > 0 { crate::theme::mix(t.text, t.link(), 0.55) } else { t.text_secondary })
                     .child(label),
             )
             .children(last_time.map(|time| {
                 h_flex()
                     .gap(px(6.))
                     .text_size(px(12.))
-                    .text_color(t.text_secondary)
+                    .text_color(t.text_tertiary)
                     .child("·")
                     .child(format!("Last reply {time}"))
             }))
+            .when(count > 0, |d| d.child(div().flex_1()).child(icon("chevron-right", 14., t.text_tertiary)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_open_thread(Some(id.clone()), cx);
                 this.mark_thread_read_if_followed(&id, cx);

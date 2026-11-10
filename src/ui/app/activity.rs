@@ -589,13 +589,21 @@ impl AppRoot {
 
     /// Dev hook: `TEAMS_DEBUG_ACTIVITY=<n>` picks, once, the feed's nth row
     /// in a test copy, without marking it read (for a screenshot of the
-    /// Activity view with a conversation beside it).
+    /// Activity view with a conversation beside it). Words in place of a
+    /// number (underscores for spaces) pick the first row that has them,
+    /// which holds as the feed grows.
     fn debug_peek_activity(&mut self, cx: &mut Context<Self>) {
         static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if crate::store::persists() || self.view != AppView::Activity || PICKED.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let Some(ix) = std::env::var("TEAMS_DEBUG_ACTIVITY").ok().and_then(|n| n.parse::<usize>().ok()) else { return };
+        let Ok(pick) = std::env::var("TEAMS_DEBUG_ACTIVITY") else { return };
+        let Some(ix) = pick.parse::<usize>().ok().or_else(|| {
+            let words = pick.replace('_', " ");
+            self.activity.iter().position(|a| a.preview.contains(&words))
+        }) else {
+            return;
+        };
         if ix < self.activity.len() {
             PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
             self.peek_activity(ix, false, cx);
@@ -1007,7 +1015,9 @@ impl AppRoot {
         let (glyph, fill): (AnyElement, Hsla) = match &a.kind {
             ActivityKind::Mention { .. } => (crate::ui::icons::icon("at-sign", 12., gpui::white()).into_any_element(), t.accent),
             ActivityKind::Reply => (crate::ui::icons::icon("reply", 12., t.text).into_any_element(), quiet),
-            ActivityKind::Reaction { key } => (self.reaction_face(&reaction_key(key), 13.), quiet),
+            // (A reaction asks nothing: its face is in its line, and the
+            // badges are left to what does.)
+            ActivityKind::Reaction { .. } => return None,
             ActivityKind::App { .. } => (crate::ui::icons::icon("calendar", 12., t.text).into_any_element(), quiet),
             ActivityKind::Other(_) => return None,
         };
@@ -1069,7 +1079,7 @@ impl AppRoot {
                             .flex()
                             .justify_center()
                             .child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W))
-                            .children(keys.first().map(|key| badge_disc(self.reaction_face(key, 13.), crate::theme::mix(t.raised, t.text, 0.22), t))),
+
                     )
                     .child(
                         v_flex()
@@ -1083,12 +1093,14 @@ impl AppRoot {
                                     .text_size(px(13.))
                                     .line_height(px(19.))
                                     .child(div().flex_none().text_color(t.text_secondary).child(first.actor.clone()))
-                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_tertiary }).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_none().text_color(t.text_tertiary).child(format!("reacted ×{}", rows.len())))
+                                    // The faces given, each once.
+                                    .children(keys.iter().take(3).map(|key| self.reaction_face(key, 14.)))
                                     .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(first))),
                             )
                             // The latest of them in its words.
-                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t.text_tertiary))),
                     ),
             )
             .into_any_element()
@@ -1220,10 +1232,16 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .flex_none()
-                                        .font_weight(if asks { FontWeight::SEMIBOLD } else if unread && !reaction { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                                        .text_color(if asks || unread { t.text } else if reaction { t.text_tertiary } else { t.text_secondary })
+                                        // (One treatment, whether read or
+                                        // not: what is new has its dot.)
+                                        .font_weight(if asks { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                        .text_color(if asks { t.text } else if reaction { t.text_tertiary } else { t.text_secondary })
                                         .child(verb),
                                 )
+                                .children(match &a.kind {
+                                    ActivityKind::Reaction { key } => Some(self.reaction_face(&reaction_key(key), 14.)),
+                                    _ => None,
+                                })
                                 .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
@@ -1246,7 +1264,8 @@ impl AppRoot {
                                 // the rest stands back on one.
                                 .text_color(if asks || (unread && !reaction) { t.text } else if unread { t.text_secondary } else { t.text_tertiary })
                                 .map(|d| if words_wrap(a, lead.chars().count(), self.prefs.activity_list_w) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
-                                .child(placed_words(lead, &words, t))
+                                // (Where it was is a step under what was said.)
+                                .child(placed_words(lead, &words, if asks { t.text_secondary } else { t.text_tertiary }))
                                 .into_any_element()
                         }),
                 ),
@@ -1268,8 +1287,8 @@ fn words_wrap(a: &ActivityVm, lead: usize, list_w: f32) -> bool {
 
 /// A row's words after where it was: one run of text, the place in the
 /// context's tone (the verb's) at its head.
-fn placed_words(lead: String, words: &str, t: &Theme) -> gpui::StyledText {
-    let quiet = gpui::HighlightStyle { color: Some(t.text_secondary), ..Default::default() };
+fn placed_words(lead: String, words: &str, place: Hsla) -> gpui::StyledText {
+    let quiet = gpui::HighlightStyle { color: Some(place), ..Default::default() };
     let end = lead.len();
     let text = gpui::StyledText::new(format!("{lead}{words}"));
     if end == 0 { text } else { text.with_highlights([(0..end, quiet)]) }

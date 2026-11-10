@@ -669,7 +669,7 @@ impl AppRoot {
         let hover_bg = t.overlay;
         // A meeting chat whose call is running: how long it's been on, and
         // a Join button (the pre-join screen, not the call itself).
-        let join = match (self.live_meeting(), chat.meeting_join_url.clone()) {
+        let (join, live_status, attending) = match (self.live_meeting(), chat.meeting_join_url.clone()) {
             (Some(live), Some(url)) => {
                 let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
                 let (h, m, s) = (elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60);
@@ -689,25 +689,27 @@ impl AppRoot {
                             .into_any_element()
                     })
                     .collect();
-                Some(
+                // That it is on, and for how long, said beside its name.
+                let status = h_flex()
+                    .ml(px(10.))
+                    .flex_none()
+                    .gap(px(6.))
+                    .items_center()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::NORMAL)
+                    .child(div().size(px(7.)).rounded_full().bg(t.success))
+                    .child(div().text_color(t.text_secondary).child("Live"))
+                    .child(div().text_color(t.text_tertiary).child(clock))
+                    .into_any_element();
+                // Who is in it: the one count the bar gives while it runs.
+                let attending = (!in_call.is_empty()).then(|| (faces, in_call.len()));
+                (Some(
                     h_flex()
-                        .gap(px(8.))
-                        .items_center()
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(clock))
-                        .when(!in_call.is_empty(), |d| {
-                            d.child(h_flex().items_center().children(faces)).child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(t.text_tertiary)
-                                    .child(format!("{}", in_call.len())),
-                            )
-                        })
                         .child(
                             div()
                                 .id("join-meeting")
                                 .px(px(12.))
-                                .h(px(26.))
+                                .h(px(28.))
                                 .rounded(px(7.))
                                 .flex()
                                 .items_center()
@@ -724,9 +726,9 @@ impl AppRoot {
                                 }))
                                 .child("Join"),
                         ),
-                )
+                ), Some(status), attending)
             }
-            _ => None,
+            _ => (None, None, None),
         };
         // The meeting this chat belongs to, where the calendar has it.
         // (Its next occurrence, or the one on now; else the last there was.)
@@ -787,9 +789,39 @@ impl AppRoot {
                 .flex_1()
                 .gap(px(4.))
                 .items_center()
+                .children(live_status)
                 // (It gives way before the name does.)
                 .children(next.map(|when| div().ml(px(8.)).min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(when)))
                 .child(div().flex_1().min_w(px(12.)))
+                // A group's call starts where a person's does, first among
+                // the bar's actions and through the pre-join screen; a
+                // meeting has Join there when it is on or about to be.
+                .when(chat.is_group(), |d| {
+                    let (thread, name) = (chat.id.clone(), chat.title.clone());
+                    d.child(
+                        div()
+                            .id("group-call-btn")
+                            .h(px(28.))
+                            .px(px(9.))
+                            .gap(px(6.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.text_secondary)
+                            .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                            .active(|d| d.opacity(0.65))
+                            .child(icon("phone", 15., t.text_secondary))
+                            .child("Call")
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.start_call(&thread, Some(name.clone()), cx);
+                            })),
+                    )
+                })
                 .children(join)
                 // A meeting's chat has the way to its meeting among its
                 // actions: what tells it from a group's.
@@ -829,8 +861,15 @@ impl AppRoot {
                 .relative()
                 .child(zone_recorder(&chat!(self).members_btn_zone))
                 .rounded(px(7.))
-                .child(icon("users", 15., t.text_secondary))
-                .child(div().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(format!("{count} people")))
+                // (While its call runs: the faces of who is in it and
+                // their number, in the place of the members' count.)
+                .map(|d| {
+                    let words = |text: String| div().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(text);
+                    match attending {
+                        Some((faces, n)) => d.child(h_flex().items_center().children(faces)).child(words(format!("{n} in call"))),
+                        None => d.child(icon("users", 15., t.text_secondary)).child(words(format!("{count} people"))),
+                    }
+                })
                 // The click is the button's: not a titlebar press (which
                 // would arm a window move) nor half of a titlebar double
                 // click (which would zoom the window).

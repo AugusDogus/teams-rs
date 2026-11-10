@@ -251,7 +251,8 @@ impl AppRoot {
         if crate::store::persists() || OPENED.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let Ok(words) = std::env::var("TEAMS_DEBUG_EVENT") else { return };
+        // (Underscores stand for spaces.)
+        let Ok(words) = std::env::var("TEAMS_DEBUG_EVENT").map(|words| words.replace('_', " ")) else { return };
         if let Some(e) = self.events.iter().find(|e| e.subject.contains(&words)).cloned() {
             OPENED.store(true, std::sync::atomic::Ordering::Relaxed);
             self.open_event(e, cx);
@@ -1058,8 +1059,9 @@ impl AppRoot {
         // Join is the filled action when the meeting is on or about to be;
         // before then an invitation still to answer leads with Accept.
         // A meeting that is over asks nothing: no Join, no answer to give.
-        let ended = e.end.is_some_and(|end| end < cal_now());
-        let near = e.start.zip(e.end).is_some_and(|(start, end)| {
+        // (Nor does one that was cancelled, whenever it was to be.)
+        let ended = e.cancelled || e.end.is_some_and(|end| end < cal_now());
+        let near = !e.cancelled && e.start.zip(e.end).is_some_and(|(start, end)| {
             let now = cal_now();
             now >= start - chrono::Duration::minutes(15) && now < end
         });
@@ -1088,6 +1090,7 @@ impl AppRoot {
             // Your answer and its choices, one group apart from the
             // meeting's own actions.
             toolbar = toolbar.child(div().mr(px(4.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(match e.response.as_deref() {
+                _ if e.cancelled => "This meeting was canceled",
                 Some("Accepted") => "You accepted",
                 Some("TentativelyAccepted") => "You answered tentative",
                 Some("Declined") => "You declined",
@@ -1217,7 +1220,7 @@ impl AppRoot {
         }
 
         // The meetings it shares its time with.
-        let overlaps: Vec<EventVm> = match (e.all_day, e.start, e.end) {
+        let overlaps: Vec<EventVm> = match (e.all_day || e.cancelled, e.start, e.end) {
             (false, Some(start), Some(end)) => self
                 .events
                 .iter()
@@ -1499,7 +1502,7 @@ impl AppRoot {
                                             .gap(px(8.))
                                             .text_size(px(13.))
                                             .text_color(t.text_secondary)
-                                            .child(if ended { format!("Ended · {}", Self::event_when(e)) } else { Self::event_when(e) })
+                                            .child(if e.cancelled { format!("Canceled · {}", Self::event_when(e)) } else if ended { format!("Ended · {}", Self::event_when(e)) } else { Self::event_when(e) })
                                             .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻"))),
                                     ),
                             )
@@ -2107,9 +2110,10 @@ impl AppRoot {
                         }
                     });
                 let picked = self.event_modal.as_ref().is_some_and(|open| open.id == e.id);
+                let shares_time = !e.cancelled && laid.iter().any(|&(_, _, (from, to, other))| other.id != e.id && !other.cancelled && from < ef && sf < to);
                 let at = match slot {
-                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked },
+                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked, shares_time: false },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked, shares_time },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -2182,11 +2186,7 @@ impl AppRoot {
             )
             // What a card's treatment means, in words under the grid.
             .child({
-                let swatch = |fill: Hsla, edge: Option<Hsla>| {
-                    div().relative().w(px(18.)).h(px(11.)).rounded(px(3.)).overflow_hidden().bg(fill).children(edge.map(|edge| div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(edge)))
-                };
                 let key = |mark: AnyElement, label: &'static str| h_flex().gap(px(6.)).items_center().child(mark).child(label);
-                let accepted = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.accent, 0.07);
                 h_flex()
                     .h(px(26.))
                     .flex_none()
@@ -2198,8 +2198,9 @@ impl AppRoot {
                     .text_size(px(12.))
                     .text_color(t.text_tertiary)
                     .child(div().text_color(t.text_secondary).child("Your answer"))
-                    .child(key(h_flex().gap(px(5.)).items_center().child(icon("check", 12., t.text_secondary)).child(swatch(accepted, Some(t.accent))).into_any_element(), "Accepted"))
-                    .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary).into_any_element(), "Awaiting your answer"))
+                    .child(key(icon("check", 13., t.text_secondary).into_any_element(), "Accepted"))
+                    .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text).into_any_element(), "Awaiting your answer"))
+                    .when(self.cal_conflicts() > 0, |d| d.child(key(div().w(px(16.)).h(px(2.)).bg(t.warning).into_any_element(), "Conflict")))
                     .child(div().flex_1())
                     .child("Meetings that have ended are dimmed")
             })
@@ -2421,6 +2422,9 @@ struct Placement {
     row: usize,
     /// Its sheet is open beside it.
     picked: bool,
+    /// Another meeting that is still on is at its time (a cancelled one
+    /// beside it is no conflict).
+    shares_time: bool,
 }
 
 /// The line height of a name in a conflict's block.
@@ -2468,7 +2472,7 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked } = at;
+    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked, shares_time } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2488,14 +2492,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         t.canvas
     } else if active {
         crate::theme::mix(t.raised, hue, 0.3)
-    } else if answered {
-        // The faintest tint of its calendar's colour over the neutral
-        // block: its edge is the mark, its name what is read.
-        crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), hue, 0.07)
     } else {
-        crate::theme::mix(t.canvas, t.text, 0.08)
+        // One ground for every card, the faintest tint of its calendar's
+        // colour: how you answered is the mark before its name, alone.
+        crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), hue, 0.07)
     };
-    let fill = if past { crate::theme::mix(t.canvas, fill, 0.4) } else { fill };
+    let fill = if past { crate::theme::mix(t.canvas, fill, 0.6) } else { fill };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
@@ -2590,27 +2592,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let start = {
         e.start
             .filter(|_| one_row && !cramped)
-            .map(|s| s.format("%-I:%M %p").to_string())
+            .map(|s| match e.end {
+                Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M")),
+                None => s.format("%-I:%M %p").to_string(),
+            })
     };
-    // On one row, as on any card, the name comes first: the mark gives
-    // way (the fill says how you answered), then the start (the grid says
-    // when), before the name is cut. Widths are estimates from the letters.
-    let (start, _) = {
-        let inner = width - 13.;
-        let title_w = e.subject.chars().count() as f32 * 6.7;
-        let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 6.);
-        // (A half-hour's card keeps its start, its title cut to make room:
-        // only a quarter-hour's strip gives the start up to the name.)
-        if width <= 0. || !one_row || height >= 34. {
-            (start, true)
-        } else if title_w + start_w + 16. <= inner {
-            (start, true)
-        } else if title_w + start_w <= inner {
-            (start, false)
-        } else {
-            (None, false)
-        }
-    };
+    // (A strip keeps its time whatever its name's length: the name is
+    // what is cut.)
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2622,13 +2610,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(answered && !e.cancelled, |d| {
             // (Accepted, or yours: a tick, so its colour only backs up
             // what the mark says.)
-            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 12., t.text_secondary)))
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 13., t.text_secondary)))
         })
         .when(!answered && !e.cancelled, |d| {
             d.child(
                 div().flex_none().h(px(16.)).flex().items_center().child(
-                    // An open ring, even all round.
-                    div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary),
+                    // An open ring, even all round, in the text's own
+                    // colour: the one that waits on you is the brighter.
+                    div().size(px(11.)).rounded_full().border_2().border_color(t.text),
                 ),
             )
         })
@@ -2647,13 +2636,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .font_weight(FontWeight::MEDIUM)
                 // (Ended: its name a little back, still the text's colour
                 // in the main; its ground and its time are what dim.)
-                .text_color(if past { crate::theme::mix(t.text_secondary, t.text, 0.7) } else { t.text })
+                .text_color(if past { crate::theme::mix(t.text_secondary, t.text, 0.85) } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
-        .children(start.map(|s| div().flex_none().w(px(58.)).flex().justify_end().text_size(px(12.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
+        .children(start.map(|s| div().flex_none().w(px(70.)).flex().justify_end().text_size(px(12.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
         ;
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
@@ -2685,7 +2674,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        .when(!answered && !e.cancelled && !in_conflict, |d| d.border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.115)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
@@ -2722,7 +2710,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one that's cancelled); your own calendar's cards have none, so
         // an edge means something and the accent is left to today and the
         // time now. An answer still owed is the ring before the title.
-        .when(!in_conflict && (answered || e.calendar.is_some()), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || past { 0.4 } else { 1.0 }))))
+        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else if past { 0.55 } else { 1.0 }))))
+        // Beside another meeting at its time: the conflict's own colour
+        // along the top of each, the toolbar's count in the grid.
+        .when(shares_time && !in_conflict, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(2.)).bg(t.warning)))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.

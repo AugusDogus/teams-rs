@@ -158,7 +158,7 @@ impl Render for ComposerView {
         let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {
             div()
                 .id(id)
-                .size(px(28.))
+                .size(px(30.))
                 // The hint gives way in a narrow box; the buttons keep their size.
                 .flex_shrink_0()
                 .rounded(px(7.))
@@ -168,7 +168,7 @@ impl Render for ComposerView {
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.65))
-                .child(icon(name, 18., color))
+                .child(icon(name, 19., color))
         };
         div()
             .w_full()
@@ -227,7 +227,7 @@ impl Render for ComposerView {
                                     .justify_between()
                                     .child(
                                         h_flex()
-                                            .gap(px(6.))
+                                            .gap(px(4.))
                                             .ml(px(-6.))
                                             // In a narrow panel (the meeting chat) the
                                             // hint gives way, not the buttons.
@@ -237,8 +237,7 @@ impl Render for ComposerView {
                                                 div()
                                                     .id("composer-gif")
                                                     .flex_shrink_0()
-                                                    .h(px(28.))
-                                                    .px(px(6.))
+                                                    .size(px(30.))
                                                     .rounded(px(7.))
                                                     .flex()
                                                     .items_center()
@@ -251,7 +250,7 @@ impl Render for ComposerView {
                                                     .child(
                                                         // The letters drawn as the glyphs beside
                                                         // them are: one line weight, no box.
-                                                        icon("gif", 19., t.text_secondary),
+                                                        icon("gif", 21., t.text_secondary),
                                                     )
                                                     .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
                                                         let pos = e.position();
@@ -278,7 +277,7 @@ impl Render for ComposerView {
                                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send (Enter) · Shift+Enter for a new line").build(window, cx))
                                             // The toolbar's buttons' size, so the row
                                             // is no taller than they need.
-                                            .size(px(28.))
+                                            .size(px(30.))
                                             .flex_shrink_0()
                                             .rounded_full()
                                             .flex()
@@ -290,10 +289,11 @@ impl Render for ComposerView {
                                                 } else {
                                                     // Nothing to send: a neutral disc, as
                                                     // T3 Code's, not a dimmed accent.
-                                                    d.bg(t.overlay_strong).cursor_default()
+                                                    // (Its edge keeps its shape plain.)
+                                                    d.bg(t.overlay_strong).border_1().border_color(t.border_strong).cursor_default()
                                                 }
                                             })
-                                            .child(icon("send", 14., if can_send { t.on_action } else { t.text_ghost }))
+                                            .child(icon("send", 15., if can_send { t.on_action } else { t.text_tertiary }))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if can_send {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));

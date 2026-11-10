@@ -1503,7 +1503,21 @@ impl AppRoot {
     /// The open meeting chat's call that has started and not ended, with
     /// its start (the event's id is its time in ms).
     pub(super) fn live_meeting(&self) -> Option<LiveMeeting> {
-        live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
+        live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e)))).or_else(|| self.debug_live_meeting())
+    }
+
+    /// Dev hook: `TEAMS_DEBUG_LIVE=<minutes>` in a test copy draws the open
+    /// meeting chat as if its call had been running that long (for a
+    /// screenshot of its header). There is no call behind it: nothing is
+    /// attached to, and Join says it is still connecting.
+    fn debug_live_meeting(&self) -> Option<LiveMeeting> {
+        static MINUTES: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+        let minutes = (*MINUTES.get_or_init(|| std::env::var("TEAMS_DEBUG_LIVE").ok().and_then(|m| m.parse().ok())))?;
+        if crate::store::persists() {
+            return None;
+        }
+        self.find_chat(chat!(self).selected.as_deref()?).filter(|chat| chat.is_meeting())?;
+        Some(LiveMeeting { call_id: "debug".into(), started_ms: chrono::Utc::now().timestamp_millis() - minutes * 60_000, conversation_url: None })
     }
 
     /// Keep a roster peek attached to the open chat's live call, and none

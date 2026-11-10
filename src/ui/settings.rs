@@ -326,7 +326,7 @@ impl AppRoot {
             card(
                 theme,
                 vec![
-                    setting_row(theme, "Your messages on the right", "In bubbles on the right, as official Teams sets them. Off, every message reads down one column.", bubbles_toggle.into_any_element()),
+                    setting_row(theme, "Your messages on the right", "In bubbles on the right, as official Teams sets them. When off, all messages align on the left.", bubbles_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
                     setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
                 ],
@@ -760,7 +760,7 @@ impl AppRoot {
             .text_color(theme.text_tertiary)
             .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
         // Said once, under the two it is true of.
-        let devices_note = div().mt(px(8.)).px(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_tertiary).child("The pre-join screen can change these for one call.");
+        let devices_note = div().mt(px(8.)).px(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
         div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Camera")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
     }
 
@@ -1075,6 +1075,9 @@ impl AppRoot {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
             let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
+                // In use: chosen for the appearance on screen now. The one
+                // chosen for the other has a plain ring and no tick.
+                let active = on && dark == theme.is_dark;
                 div()
                     .id(SharedString::from(key))
                     .relative()
@@ -1083,12 +1086,12 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if on { theme.accent } else { theme.border_strong })
+                    .border_color(if active { theme.accent } else if on { theme.text_secondary } else { theme.border_strong })
                     .cursor_pointer()
                     .hover(|d| d.border_color(theme.text_tertiary))
                     .child(theme_swatch(&t))
                     // The one in use says so with a tick, not its ring alone.
-                    .when(on, |d| {
+                    .when(active, |d| {
                         d.child(
                             div()
                                 .absolute()
@@ -1114,13 +1117,16 @@ impl AppRoot {
                     div()
                         .text_size(px(11.))
                         .line_height(px(13.))
+                        .whitespace_nowrap()
                         .when(on, |d| d.font_weight(FontWeight::MEDIUM))
                         .text_color(if on { theme.text } else { theme.text_tertiary })
-                        .child(match (dark, on) {
-                            (false, false) => "Light",
-                            (false, true) => "Light · in use",
-                            (true, false) => "Dark",
-                            (true, true) => "Dark · in use",
+                        .child(match (dark, on, on && dark == theme.is_dark) {
+                            (false, false, _) => "Light",
+                            (true, false, _) => "Dark",
+                            (false, true, true) => "Light · in use",
+                            (true, true, true) => "Dark · in use",
+                            (false, true, false) => "Selected for Light",
+                            (true, true, false) => "Selected for Dark",
                         }),
                 )
             };
