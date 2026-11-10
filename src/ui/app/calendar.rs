@@ -1378,7 +1378,10 @@ impl AppRoot {
                 .join(" · "),
             Some(_) => {
                 // (Of the others: your own answer is on the row above.)
-                let mut parts = vec![format!("{} of {} others accepted", others("Accepted").len(), invited.len())];
+                let mut parts = vec![match others("Accepted").len() {
+                    0 => "No one else has accepted".to_string(),
+                    accepted => format!("{accepted} of {} accepted", invited.len()),
+                }];
                 parts.extend(GROUPS[1..3].iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))));
                 parts.join(" · ")
             }
@@ -1434,6 +1437,8 @@ impl AppRoot {
                     .child(
                         h_flex()
                             .id("ev-dlg-tracking-toggle")
+                            // (It keeps to the sheet: a long summary is cut, its chevron stays.)
+                            .min_w_0()
                             .h(px(28.))
                             .ml(px(-6.))
                             .px(px(6.))
@@ -1445,7 +1450,7 @@ impl AppRoot {
                             .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
                             .child(div().min_w_0().truncate().text_size(px(13.5)).text_color(t.text).child(summary))
                             // (Where there is more to unfold than the line says.)
-                            .when(invited.len() > 1, |d| d.child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary)))
+                            .when(invited.len() > 1, |d| d.child(div().flex_none().child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.event_tracking_open = !this.event_tracking_open;
                                 cx.notify();
@@ -2171,7 +2176,9 @@ impl AppRoot {
                         .cursor_pointer()
                         .hover(|d| d.bg(crate::theme::mix(t.canvas, t.text, 0.08)))
                         .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
-                        .child(icon("x", 10., t.text_tertiary))
+                        // (A calendar struck out, not a bare cross: a cross
+                        // beside a card reads as the way to close it.)
+                        .child(icon("calendar-x", 13., t.text_tertiary))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -2490,7 +2497,7 @@ const CONFLICT_LINE_H: f32 = 14.;
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 17.;
 /// An event's sheet across.
-const EVENT_SHEET_W: f32 = 440.;
+const EVENT_SHEET_W: f32 = 460.;
 /// The narrowest a lane is for meetings to stand side by side as cards.
 const SIDE_BY_SIDE_MIN_W: f32 = 92.;
 
@@ -2832,7 +2839,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
 }
 
 /// The width of a cancelled meeting's marker at a day column's edge.
-const CANCELLED_W: f32 = 14.;
+const CANCELLED_W: f32 = 20.;
 
 /// A day's timed meetings as the grid lays them: those that stand in
 /// lanes, and the cancelled ones at the time of a meeting still on, which
