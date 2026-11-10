@@ -846,7 +846,21 @@ impl AppRoot {
                         // A mention or a reply is the one to read: two lines
                         // of what was said, in the text's own colour; a
                         // reaction's is one quieter line.
-                        .when(!a.preview.is_empty(), |d| {
+                        // A message that was a picture alone comes as the
+                        // bare word "image": said as what it was, with its glyph.
+                        .when(a.preview.eq_ignore_ascii_case("image"), |d| {
+                            d.child(
+                                h_flex()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .h(px(19.))
+                                    .text_size(px(13.))
+                                    .text_color(t.text_secondary)
+                                    .child(icon("image", 13., t.text_secondary))
+                                    .child("A picture"),
+                            )
+                        })
+                        .when(!a.preview.is_empty() && !a.preview.eq_ignore_ascii_case("image"), |d| {
                             d.child(
                                 div()
                                     .min_w_0()

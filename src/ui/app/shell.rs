@@ -405,16 +405,18 @@ impl AppRoot {
                     .items_center()
                     // Their presence when the service gives one; nothing in
                     // its place when it doesn't (no "Unknown" as if a state).
-                    // Nor "Offline" over someone who is typing to you (the
-                    // service's presence lags, or they appear offline): the
-                    // typing line above the composer says they are here.
+                    // Someone typing to you is here, whatever the service
+                    // last said (its presence lags, or they appear
+                    // offline): "Active now", not "Offline" over them.
                     .map(|d| {
                         let label = availability_label(availability.as_deref());
-                        if label == "Unknown" || (label == "Offline" && self.typing_line().is_some()) {
+                        let typing = self.typing_line().is_some();
+                        let here = typing && matches!(label, "Unknown" | "Offline");
+                        if label == "Unknown" && !typing {
                             return d;
                         }
-                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
-                            .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(label))
+                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(if here { Some("Available") } else { availability.as_deref() }, &t)))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(if here { "Active now" } else { label }))
                     })
                     .child(div().flex_1().min_w(px(12.)))
                     // Call them: a direct audio call, through the pre-join

@@ -2105,7 +2105,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
     // where the time would be (the flyout has the time).
-    let shows_time = !one_row && (!wrap_title || height >= 56.0);
+    // Side by side, a long title takes the line its time would have:
+    // the title is what tells the card from its neighbour, and the grid
+    // says when it starts.
+    let title_lines = if cramped && width > 0. { (e.subject.chars().count() as f32 * 6.2 / (width - 9.).max(1.)).ceil() } else { 0. };
+    let title_takes_all = cramped && title_lines > 3. && height >= 60.0;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !title_takes_all;
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
@@ -2159,7 +2164,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .min_w_0()
                 // Side by side, a size down and a third line: a narrow
                 // card's title is what tells it from its neighbour.
-                .map(|d| if wrap_title { d.flex_1().line_clamp(if cramped { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
+                .map(|d| if wrap_title { d.flex_1().line_clamp(if title_takes_all { ((height - 8.) / 14.).floor() as usize } else if cramped { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(if cramped { 11. } else { 12. }))
                 .when(cramped, |d| d.line_height(px(14.)))
                 .font_weight(FontWeight::MEDIUM)

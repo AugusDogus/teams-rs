@@ -429,8 +429,8 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(12.))
-            .bottom(px(12.))
+            .top(px(8.))
+            .bottom(px(8.))
             .left(px(24.))
             .right(px(24.))
             .flex()
@@ -679,7 +679,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
-                setting_row(theme, "Rich text composer", "Bold, italic, strikethrough, code and links show as you type. Ctrl+B, Ctrl+I, Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type.\nCtrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+Shift+S strikethrough.", rich_text_toggle.into_any_element()),
             ],
         );
         let meetings = card(
