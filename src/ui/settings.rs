@@ -124,7 +124,7 @@ fn agent_row(theme: Theme, title: String, description: String, control: AnyEleme
         .w_full()
         .min_h(px(52.))
         .px(px(16.))
-        .py(px(9.))
+        .py(px(8.))
         .flex()
         .items_center()
         .gap(px(24.))
@@ -463,7 +463,7 @@ impl AppRoot {
             .child(self.render_settings_content(cx));
         // A darker backdrop than a dialog's: the panel covers nearly all of
         // the window, and the app showing at its edges is only clutter.
-        Overlay::modal("settings").dim(0.85).render(panel.into_any_element(), Layer::Settings, cx)
+        Overlay::modal("settings").dim(0.94).render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -547,9 +547,8 @@ impl AppRoot {
             SettingsPage::Calls => self.render_calls_settings(cx),
             SettingsPage::Agents => self.render_agents_settings(cx),
         };
-        // The first section's heading sits closer under the header than
-        // one section does under another.
-        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-4.)).child(body);
+        // Room between the header and the first section's heading.
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(6.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
             .h(px(46.))
@@ -787,10 +786,12 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .rounded(px(15.))
-                    .bg(if is_sel { theme.accent } else { theme.overlay })
+                    .bg(if is_sel { theme.overlay_strong } else { theme.overlay })
+                    .border_1()
+                    .border_color(if is_sel { theme.border_strong } else { gpui::transparent_black() })
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_sel { gpui::white() } else { theme.text })
+                    .text_color(if is_sel { theme.text } else { theme.text_secondary })
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay_strong)))
@@ -926,11 +927,31 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "On. An agent you let in can read your chats, channels, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. It can't send anything. Each agent asks once, in a card at the top of the app's window."
+            "Agents you let in can read your Teams, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. They can't send anything."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
-        let mut server_rows = vec![setting_row(theme, "MCP server", status, server_toggle)];
+        // Whether it is in fact listening, beside the switch that says it should be.
+        let running = self.mcp_serving();
+        let server_control = div()
+            .flex()
+            .gap(px(12.))
+            .items_center()
+            .when(here && serving, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .text_size(px(12.))
+                        .text_color(theme.text_secondary)
+                        .child(div().size(px(7.)).rounded_full().bg(if running { theme.success } else { theme.danger }))
+                        .child(if running { "Running" } else { "Not running" }),
+                )
+            })
+            .child(server_toggle)
+            .into_any_element();
+        let mut server_rows = vec![setting_row(theme, "MCP server", status, server_control)];
         // The address an agent is given, with a button to copy it.
         if here && serving {
             let address = format!("http://127.0.0.1:{}/mcp", crate::mcp::port());
@@ -953,25 +974,7 @@ impl AppRoot {
                 .child(icon("copy", 13., theme.text_secondary))
                 .child("Copy")
                 .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())));
-            // Whether it is in fact listening, beside the address: the
-            // switch says only that it should be.
-            let running = self.mcp_serving();
-            let state = div()
-                .flex()
-                .gap(px(12.))
-                .items_center()
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .items_center()
-                        .text_size(px(12.))
-                        .text_color(theme.text_secondary)
-                        .child(div().size(px(7.)).rounded_full().bg(if running { theme.success } else { theme.danger }))
-                        .child(if running { "Running" } else { "Not running" }),
-                )
-                .child(copy);
-            server_rows.push(agent_row(theme, "Address".into(), address, state.into_any_element()));
+            server_rows.push(agent_row(theme, "Address".into(), address, copy.into_any_element()));
         }
         let server = card(theme, server_rows);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
@@ -1202,7 +1205,7 @@ impl AppRoot {
 
         let label = |text: &'static str| section_title(theme, text).mt(px(0.)).mb(px(0.));
         div()
-            .mt(px(8.))
+            .mt(px(16.))
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -1237,7 +1240,7 @@ impl AppRoot {
                     // Which two are in use, said in words beside how to pick.
                     .child(
                         div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
-                            "In use: {} for Light, {} for Dark. Pick one palette for each; they needn't be the same theme.",
+                            "Light: {} · Dark: {}",
                             palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
                             palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
                         )),

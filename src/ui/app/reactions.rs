@@ -256,13 +256,15 @@ impl AppRoot {
                 .py(px(2.))
                 .rounded(px(11.))
                 .cursor_pointer()
-                // Yours tinted rather than ringed: a ring reads as focus.
-                .bg(if *mine { crate::theme::mix(t.raised, t.accent, 0.28) } else { t.raised })
+                // Yours a step firmer, its count bold, in neutral tones: a ring
+                // reads as focus, and the accent is kept for what is unread or
+                // to act on.
+                .bg(if *mine { t.overlay_strong } else { t.raised })
                 .border_1()
-                .border_color(t.border)
+                .border_color(if *mine { t.border_strong } else { t.border })
                 .child(reaction_face(&self.reaction_images, &self.emoji_unicode, key, 16.))
                 .when(*count > 1, |d| {
-                    d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(count.to_string()))
+                    d.child(div().text_size(px(12.)).when(*mine, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if *mine { t.text } else { t.text_tertiary }).child(count.to_string()))
                 })
                 .on_mouse_down(
                     gpui::MouseButton::Left,

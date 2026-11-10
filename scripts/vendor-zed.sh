@@ -75,6 +75,11 @@
 #                                there is text) and serves the image bytes on
 #                                request, so "Copy image" works; before, only
 #                                text was ever offered or sent.
+#   zed-question-mark-wrap.patch A `?` that ends a word (before a space, a
+#                                closing mark or the text's end) wraps with
+#                                it instead of starting the next line; one
+#                                with a letter or digit after it (a URL's
+#                                `foo?b=2`) is still a place to wrap.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -A2 '^name = "gpui"$' Cargo.lock | sed -n 's/.*zed#\([0-9a-f]*\)".*/\1/p' | head -1)

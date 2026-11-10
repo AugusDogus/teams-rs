@@ -976,6 +976,13 @@ impl AppRoot {
         let e_chat = e.clone();
         let join_url = e.join_url.clone();
 
+        // Join leads when the meeting is on or about to be, or once you've
+        // answered; an invitation still to answer leads with Accept.
+        let near = e.start.zip(e.end).is_some_and(|(start, end)| {
+            let now = chrono::Local::now();
+            now >= start - chrono::Duration::minutes(15) && now < end
+        });
+        let join_leads = near || matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") | Some("Organizer"));
         let mut toolbar = h_flex().gap(px(8.)).items_center().px(px(16.)).py(px(10.)).border_b_1().border_color(t.border);
         if e.response.as_deref() == Some("Organizer") {
             toolbar = toolbar.child(
@@ -1022,6 +1029,7 @@ impl AppRoot {
                         .py(px(4.))
                         .rounded(px(6.))
                         .when(current, |d| d.bg(t.overlay_strong))
+                        .when(answer == "Accept" && !join_leads, |d| d.bg(t.accent).text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD))
                         .text_size(px(13.))
                         .text_color(if current { t.text } else { t.text_secondary })
                         .when(pending, |d| d.opacity(0.5))
@@ -1049,12 +1057,13 @@ impl AppRoot {
                     .px(px(14.))
                     .py(px(6.))
                     .rounded(px(7.))
-                    .bg(t.accent)
-                    .text_color(gpui::white())
+                    // The thing to press once it is time; before then, on
+                    // an invitation not yet answered, the answer is.
+                    .map(|d| if join_leads { d.bg(t.accent).text_color(gpui::white()) } else { d.border_1().border_color(t.border_strong).text_color(t.text) })
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
-                    .child(icon("video", 14., gpui::white()))
+                    .child(icon("video", 14., if join_leads { gpui::white() } else { t.text_secondary }))
                     .child("Join")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.close_layer(overlay::Layer::EventModal, cx);
@@ -1095,6 +1104,17 @@ impl AppRoot {
             );
         }
 
+        // The meetings it shares its time with.
+        let overlaps: Vec<String> = match (e.all_day, e.start, e.end) {
+            (false, Some(start), Some(end)) => self
+                .events
+                .iter()
+                .filter(|o| o.id != e.id && !o.all_day && !o.cancelled)
+                .filter(|o| o.start.zip(o.end).is_some_and(|(s, en)| s < end && en > start))
+                .map(|o| o.subject.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
         // Who called it and where, on one line under the actions.
         let fact = |name: &'static str, body: AnyElement| {
             h_flex().min_w_0().gap(px(8.)).items_center().child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(name)).child(div().min_w_0().text_size(px(13.5)).child(body))
@@ -1104,7 +1124,8 @@ impl AppRoot {
             .gap(px(22.))
             .flex_wrap()
             .when(!e.organizer.is_empty(), |d| d.child(fact("Organizer", self.name_el(&e.organizer))))
-            .child(fact("Where", self.event_location_el(e, "dlg", t)));
+            .child(fact("Where", self.event_location_el(e, "dlg", t)))
+            .when(!overlaps.is_empty(), |d| d.child(fact("Overlaps", div().text_color(t.warning).child(overlaps.join(", ")).into_any_element())));
 
         // The invitation's body scrolls within its card, under a scrollbar;
         // the details card above it stays put.
@@ -1802,22 +1823,29 @@ impl AppRoot {
                         .right(px(1.))
                         .top(px(from * HOUR_H - 2.))
                         .h(px((to - from) * HOUR_H + 4.))
-                        .rounded(px(8.))
-                        .bg(t.warning.opacity(0.12))
-                        .border_1()
-                        .border_color(t.warning.opacity(0.55))
+                        .rounded(px(6.))
+                        .overflow_hidden()
+                        .bg(t.warning.opacity(0.09))
+                        // The block's edge in the conflict's tone; its first
+                        // line says what it is.
+                        .child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(t.warning.opacity(0.85)))
                         .child(
                             div()
                                 .h(px(CONFLICT_HEAD_H))
-                                .px(px(6.))
+                                .pl(px(8.))
+                                .pr(px(6.))
                                 .flex()
                                 .items_center()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.warning)
-                                .child(format!("{count} overlap · {} – {}", clock(*from), clock(*to))),
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.warning.opacity(0.9))
+                                .child(if col_w > 190. {
+                                    format!("{count} meetings · {} – {} {}", clock(*from), clock(*to), if *to >= 12. { "PM" } else { "AM" })
+                                } else {
+                                    format!("{count} meetings · {}–{}", clock(*from), clock(*to))
+                                }),
                         ),
                 );
             }
@@ -1839,28 +1867,47 @@ impl AppRoot {
                     .flatten()
                     .map(|ix| {
                         // The lines its name needs at the cards' own size,
-                        // and that share of the block; when the names need
-                        // more than the block holds, an even share each and
-                        // the name cut at a word (the agenda has it whole).
+                        // and that share of the block; a name that needs
+                        // more than the block has for it is cut at a word
+                        // (the agenda has it whole).
                         let (from, to, count) = conflicts[ix];
                         let room = (to - from) * HOUR_H - CONFLICT_HEAD_H - 2.;
-                        let need = |subject: &str| ((subject.chars().count() as f32 * 6.4) / (col_w - 14.).max(40.)).ceil().max(1.);
+                        let need = |subject: &str| ((subject.chars().count() as f32 * 6.4) / (col_w - 32.).max(40.)).ceil().max(1.);
                         let needs: Vec<f32> = laid.iter().filter(|(_, lanes, (s, _, _))| *lanes > 1 && *s >= from && *s < to).map(|(_, _, (_, _, e))| need(&e.subject)).collect();
-                        let total: f32 = needs.iter().sum::<f32>().max(1.);
                         let nth = stacked[ix];
                         stacked[ix] += 1;
-                        if total * CONFLICT_LINE_H + 3. * count as f32 <= room {
-                            let before: f32 = needs.iter().take(nth).sum();
-                            let own = needs.get(nth).copied().unwrap_or(1.);
-                            (from * HOUR_H + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize)
+                        // The lines the block holds: one to each name, and
+                        // those left over to the names that need more, a
+                        // line at a time from the top.
+                        let holds = ((room - 3. * count as f32) / CONFLICT_LINE_H).floor();
+                        if holds >= needs.len() as f32 {
+                            let mut given: Vec<f32> = vec![1.; needs.len()];
+                            let mut left = holds - given.len() as f32;
+                            while left >= 1. {
+                                let mut gave = false;
+                                for (have, need) in given.iter_mut().zip(&needs) {
+                                    if left >= 1. && *have < *need {
+                                        *have += 1.;
+                                        left -= 1.;
+                                        gave = true;
+                                    }
+                                }
+                                if !gave {
+                                    break;
+                                }
+                            }
+                            let total: f32 = given.iter().sum::<f32>().max(1.);
+                            let before: f32 = given.iter().take(nth).sum();
+                            let own = given.get(nth).copied().unwrap_or(1.);
+                            (from * HOUR_H + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize, nth)
                         } else {
                             let each = room / count as f32;
-                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1))
+                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1), nth)
                         }
                     });
                 let at = match slot {
-                    Some((top, height, lines)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0 },
+                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0 },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -1871,6 +1918,10 @@ impl AppRoot {
                     self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
                 });
                 col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
+            }
+            // Days gone by stand back from the ones to come.
+            if day < today {
+                col = col.child(div().absolute().inset_0().bg(t.canvas.opacity(0.3)));
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -2145,6 +2196,8 @@ struct Placement {
     in_conflict: bool,
     /// The lines a conflict's label has for its name.
     lines: usize,
+    /// Which of its conflict's rows it is, from the top.
+    row: usize,
 }
 
 /// The line height of a name in a conflict's block.
@@ -2173,7 +2226,7 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room, width, in_conflict, lines } = at;
+    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2210,10 +2263,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
-    // A half-hour card is its title over its time, unless the title
-    // doesn't fit a line: then the title has both (the grid says when).
-    let title_long = width > 0. && e.subject.chars().count() as f32 * 7.0 > width - 14.;
-    let wrap_title = (!one_row && (height >= 48.0 || title_long) || in_conflict) && !streamer;
+    // A half-hour card is one form: its title on a line, its time under it.
+    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
@@ -2236,7 +2287,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, 3)
     };
     let subject = if cramped && wrap_title && width > 0. {
-        cut_at_word(&e.subject, ((width - if in_conflict { 10. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
+        cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
     } else {
         e.subject.clone()
     };
@@ -2310,7 +2361,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .child(title_el(&subject, streamer)),
         )
         .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
-        .when(one_row && !cramped && mark_fits, |d| d.children(answer_mark()));
+        .when(one_row && !cramped && mark_fits, |d| d.children(answer_mark()))
+        // Each of a conflict's meetings says how you answered it.
+        .when(in_conflict, |d| d.children(answer_mark()));
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
@@ -2336,7 +2389,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // in its calendar's colour; tentative or not yet answered, a neutral
         // card inside a hairline, its bar faint.
         .when(!e.cancelled && !answered && !in_conflict, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
-        .pl(px(if cramped { 5. } else { 7. }))
+        .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
         .when(in_conflict, |d| d.justify_center())
@@ -2374,7 +2427,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
-        .when(in_conflict, |d| d.child(div().absolute().left(px(1.)).top(px(1.)).bottom(px(1.)).w(px(2.)).rounded(px(1.)).bg(t.warning.opacity(0.75))))
+        // A hairline between a conflict's rows: two meetings, not one long name.
+        .when(in_conflict && row > 0, |d| d.border_t_1().border_color(t.warning.opacity(0.3)))
         .child(title_row)
         .when(shows_time, |d| {
             d.child(

@@ -1,0 +1,64 @@
+diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+index e7362f7..0268b03 100644
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -226,7 +226,7 @@ impl LineLayout {
+ 
+             // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
+             // but there are some differences, so we have to duplicate the code here.
+-            if LineWrapper::is_word_char(ch) {
++            if LineWrapper::joins_word(ch, glyphs.peek().map(|(_, next, _)| *next)) {
+                 if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
+                     last_candidate_ix = Some(boundary);
+                     last_candidate_x = x;
+diff --git a/crates/gpui/src/text_system/line_wrapper.rs b/crates/gpui/src/text_system/line_wrapper.rs
+index 678e9e0..7eb3b60 100644
+--- a/crates/gpui/src/text_system/line_wrapper.rs
++++ b/crates/gpui/src/text_system/line_wrapper.rs
+@@ -55,7 +55,7 @@ impl LineWrapper {
+             .flat_map(move |fragment| fragment.wrap_boundary_candidates())
+             .peekable();
+         iter::from_fn(move || {
+-            for candidate in candidates.by_ref() {
++            while let Some(candidate) = candidates.next() {
+                 let ix = index;
+                 index += candidate.len_utf8();
+                 let mut new_prev_c = prev_c;
+@@ -65,7 +65,11 @@ impl LineWrapper {
+                             continue;
+                         }
+ 
+-                        if Self::is_word_char(c) {
++                        let next = match candidates.peek() {
++                            Some(WrapBoundaryCandidate::Char { character }) => Some(*character),
++                            _ => None,
++                        };
++                        if Self::joins_word(c, next) {
+                             if prev_c == ' ' && c != ' ' && first_non_whitespace_ix.is_some() {
+                                 last_candidate_ix = ix;
+                                 last_candidate_width = width;
+@@ -377,7 +381,7 @@ impl LineWrapper {
+ 
+             let char_width = self.width_for_char(c);
+ 
+-            if Self::is_word_char(c) {
++            if Self::joins_word(c, text[ix + c.len_utf8()..].chars().next()) {
+                 if prev_c == ' ' && first_non_whitespace_ix.is_some() {
+                     last_candidate_ix = ix;
+                     last_candidate_width = width;
+@@ -445,6 +449,15 @@ impl LineWrapper {
+         (text, Cow::Borrowed(runs))
+     }
+ 
++    /// Whether `c`, with `next` after it, is part of a word that should not
++    /// be wrapped: a word character, or a `?` that ends a word (before a
++    /// space, a closing mark or the end of the text), which stays with it
++    /// instead of starting the next line. A `?` with a letter or digit after
++    /// it (`foo?b=2`) is still a place a URL can wrap.
++    pub(crate) fn joins_word(c: char, next: Option<char>) -> bool {
++        Self::is_word_char(c) || (c == '?' && !next.is_some_and(|next| next.is_alphanumeric()))
++    }
++
+     /// Any character in this list should be treated as a word character,
+     /// meaning it can be part of a word that should not be wrapped.
+     pub(crate) fn is_word_char(c: char) -> bool {

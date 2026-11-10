@@ -721,7 +721,7 @@ impl AppRoot {
                                 .gap(px(7.))
                                 .items_center()
                                 .text_size(px(12.5))
-                                .child(icon("reply", 13., t.text_tertiary))
+                                .child(icon("message-square", 13., t.text_tertiary))
                                 .child(div().flex_none().text_color(t.text_secondary).child(format!("{who}'s post")))
                                 .child(div().flex_none().text_color(t.text_ghost).child("·"))
                                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject.clone().unwrap_or_else(|| excerpt.clone())))
@@ -996,6 +996,14 @@ impl AppRoot {
             let mut chars = place.chars();
             chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
         });
+        let compact_text = {
+            let what = if a.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { a.preview.clone() };
+            // In a chat with the person who reacted, their name again says nothing.
+            match place.as_deref() {
+                Some(place) if !place.eq_ignore_ascii_case(&a.actor) => format!("{place} · {what}"),
+                _ => what,
+            }
+        };
         div()
             .h(px(activity_row_h(a)))
             .px(px(8.))
@@ -1026,9 +1034,9 @@ impl AppRoot {
                         .child(if a.meeting.is_some() {
                             crate::ui::look::meeting_disc(36.)
                         } else {
-                            self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), 36.)
+                            self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), if compact { 24. } else { 36. })
                         })
-                        .children(self.activity_badge(a, t)),
+                        .children(self.activity_badge(a, t).filter(|_| !compact)),
                 )
                 .child(
                     v_flex()
@@ -1060,33 +1068,21 @@ impl AppRoot {
                                         .min_w_0()
                                         .truncate()
                                         .when(weighty, |d| d.font_weight(FontWeight::MEDIUM))
+                                        .when(compact, |d| d.flex_none())
                                         .text_color(if unread || weighty { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
                                 .children(face)
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
-                                .child(div().flex_1())
+                                // A reaction is one line: where and what it
+                                // was to follow on it, quietly.
+                                .when(compact, |d| {
+                                    d.child(div().flex_none().text_color(t.text_ghost).child("·")).child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_tertiary).child(compact_text.clone()))
+                                })
+                                .when(!compact, |d| d.child(div().flex_1()))
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
                         )
-                        // A reaction is the least of them, two lines: where and
-                        // what it was to, on one. The rest have a line for
-                        // where and up to two for what was said.
-                        .when(compact, |d| {
-                            let picture = a.preview.eq_ignore_ascii_case("image");
-                            d.child(
-                                h_flex()
-                                    .min_w_0()
-                                    .gap(px(5.))
-                                    .items_center()
-                                    .text_size(px(12.5))
-                                    .line_height(px(18.))
-                                    .children(place.clone().map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(place)))
-                                    .when(place.is_some() && !a.preview.is_empty(), |d| d.child(div().flex_none().text_color(t.text_ghost).child("·")))
-                                    .when(picture, |d| d.child(icon("image", 12., t.text_secondary)).child(div().flex_none().text_color(t.text_secondary).child("A picture")))
-                                    .when(!picture && !a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_secondary).child(a.preview.clone()))),
-                            )
-                        })
                         .children(place.filter(|_| !compact).map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
                         // A message that was a picture alone comes as the
                         // bare word "image": said as what it was, with its glyph.
@@ -1128,9 +1124,9 @@ const ACTIVITY_ROW_H: f32 = 56.;
 /// names one, then what was said: one line of it, two for a mention or
 /// a reply.
 fn activity_row_h(a: &ActivityVm) -> f32 {
-    // A reaction's two lines.
+    // A reaction's one line.
     if matches!(a.kind, ActivityKind::Reaction { .. }) {
-        return 50.;
+        return 36.;
     }
     let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
     let preview = 19. * preview_lines(a) as f32;

@@ -196,6 +196,7 @@ impl AppRoot {
                 .child(glyph)
         };
         let unread = self.activity_unread() > 0;
+        let unread_chats = self.unread_chats().len();
         let lit = |view: AppView| self.view == view && self.settings_page.is_none();
         let (in_chat, in_activity, in_calendar, in_recordings) = (lit(AppView::Chat), lit(AppView::Activity), lit(AppView::Calendar), lit(AppView::Recordings));
         let me = self.look().avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 26.);
@@ -224,6 +225,27 @@ impl AppRoot {
                     .gap(px(4.))
                     .child(
                         slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams")
+                            // How many chats have something new.
+                            .when(unread_chats > 0, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(2.))
+                                        .right(px(1.))
+                                        .min_w(px(15.))
+                                        .h(px(15.))
+                                        .px(px(4.))
+                                        .rounded_full()
+                                        .bg(t.accent)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(10.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.on_action)
+                                        .child(if unread_chats > 99 { "99+".to_string() } else { unread_chats.to_string() }),
+                                )
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Chat, cx))),
                     )
                     .child(
@@ -982,7 +1004,23 @@ impl AppRoot {
     pub(super) fn render_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let title: AnyElement = match self.view {
-            AppView::Calendar => div().flex_none().child(self.cal_title()).into_any_element(),
+            // The days shown, and the way to a month to pick another from.
+            AppView::Calendar => h_flex()
+                .id("cal-title")
+                .flex_none()
+                .gap(px(6.))
+                .items_center()
+                .cursor_pointer()
+                .child(self.cal_title())
+                .child(icon("chevron-down", 14., t.text_tertiary))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let open = this.prefs.calendar_agenda_open && this.prefs.calendar_month_open;
+                    this.prefs.calendar_agenda_open = !open;
+                    this.prefs.calendar_month_open = !open;
+                    this.prefs.save();
+                    cx.notify();
+                }))
+                .into_any_element(),
             AppView::Activity => "Activity".into_any_element(),
             AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
