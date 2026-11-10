@@ -1493,8 +1493,30 @@ impl AppRoot {
                         }))
                 }))
         } else {
+            // Still running: for how long, and the way in, as the header
+            // has them (the last thing in the transcript agrees with it).
+            let live = self.live_meeting().filter(|live| live.call_id == event.call_id);
+            let join_url = live.as_ref().and_then(|_| chat!(self).selected.as_deref()).and_then(|id| self.find_chat(id)).and_then(|chat| chat.meeting_join_url.clone());
             band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting started"))
                 .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
+                .when_some(live, |r, live| r.child("·").child(div().child(live_elapsed(live.started_ms))))
+                .children(join_url.map(|url| {
+                    div()
+                        .id("transcript-join")
+                        .ml(px(4.))
+                        .h(px(22.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(t.accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .cursor_pointer()
+                        .active(|d| d.opacity(0.8))
+                        .child("Join")
+                        .on_click(cx.listener(move |this, _, _, cx| this.start_live_call(&url, cx)))
+                }))
         };
         let row = div().w_full().pt(px(8.)).pb(px(2.)).child(band);
         row.into_any_element()
@@ -1503,21 +1525,42 @@ impl AppRoot {
     /// The open meeting chat's call that has started and not ended, with
     /// its start (the event's id is its time in ms).
     pub(super) fn live_meeting(&self) -> Option<LiveMeeting> {
-        live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e)))).or_else(|| self.debug_live_meeting())
+        live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
     }
 
-    /// Dev hook: `TEAMS_DEBUG_LIVE=<minutes>` in a test copy draws the open
-    /// meeting chat as if its call had been running that long (for a
-    /// screenshot of its header). There is no call behind it: nothing is
-    /// attached to, and Join says it is still connecting.
-    fn debug_live_meeting(&self) -> Option<LiveMeeting> {
-        static MINUTES: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
-        let minutes = (*MINUTES.get_or_init(|| std::env::var("TEAMS_DEBUG_LIVE").ok().and_then(|m| m.parse().ok())))?;
-        if crate::store::persists() {
-            return None;
+    /// Dev hook: `TEAMS_DEBUG_LIVE=<minutes>` in a test copy puts a
+    /// "meeting started" line of that long ago at the foot of the open
+    /// meeting chat, so its header and transcript are drawn as they are
+    /// while its call runs (for a screenshot). There is no call behind it:
+    /// the line names no signaling URL, so nothing is attached to, and
+    /// Join says it is still connecting.
+    pub(super) fn debug_live_row(&mut self) {
+        static STARTED: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+        let started = *STARTED.get_or_init(|| {
+            let minutes: i64 = std::env::var("TEAMS_DEBUG_LIVE").ok()?.parse().ok()?;
+            Some(chrono::Utc::now().timestamp_millis() - minutes * 60_000)
+        });
+        let Some(started) = started.filter(|_| !crate::store::persists()) else { return };
+        let id = started.to_string();
+        let meeting = chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)).is_some_and(|chat| chat.is_meeting());
+        if !meeting || chat!(self).messages.is_empty() || chat!(self).messages.iter().any(|m| m.id == id) {
+            return;
         }
-        self.find_chat(chat!(self).selected.as_deref()?).filter(|chat| chat.is_meeting())?;
-        Some(LiveMeeting { call_id: "debug".into(), started_ms: chrono::Utc::now().timestamp_millis() - minutes * 60_000, conversation_url: None })
+        let Some(at) = chrono::DateTime::from_timestamp_millis(started).map(|at| at.with_timezone(&chrono::Local)) else { return };
+        let row = serde_json::from_value::<MessageVm>(serde_json::json!({
+            "id": id,
+            "sender": "",
+            "html": "",
+            "time": at.format("%-I:%M %p").to_string(),
+            "from_me": false,
+            "reactions": [],
+            "images": [],
+            "iso": at.to_rfc3339(),
+            "call_event": {"call_id": "debug", "ended": false, "duration_secs": null},
+        }));
+        if let Ok(row) = row {
+            chat!(self).messages.push(row);
+        }
     }
 
     /// Keep a roster peek attached to the open chat's live call, and none
@@ -2608,6 +2651,16 @@ impl AppRoot {
 /// events in order (each paired with its message id, the event's time in
 /// ms). Calls in one thread can overlap: a stray second call (a join that
 /// missed the running one) must not hide the first when it ends.
+/// How long a running call has been on, in words ("17 min", "1 h 5 min").
+pub(super) fn live_elapsed(started_ms: i64) -> String {
+    let elapsed = (chrono::Utc::now().timestamp_millis() - started_ms).max(0) / 1000;
+    match (elapsed / 3600, (elapsed % 3600) / 60) {
+        (0, 0) => "just started".to_string(),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 fn live_call<'a>(events: impl Iterator<Item = (&'a str, &'a CallEvent)>) -> Option<LiveMeeting> {
     let mut live: Vec<LiveMeeting> = Vec::new();
     for (msg_id, event) in events {

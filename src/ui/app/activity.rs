@@ -653,11 +653,13 @@ impl AppRoot {
             .child(tab("activity-tab-unread", count(self.activity_unread() + self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
             .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), ActivityTab::Alerts, cx))
             .child(div().flex_1())
+            // Mark all read ends the row of what it acts on.
+            .children(self.render_mark_all_read(cx))
             .into_any_element()
     }
 
-    /// Mark all read, in words, dimmed while there is nothing to mark: for
-    /// the window's bar, over the list's column.
+    /// Mark all read, a glyph at the end of the tabs' row (its words under
+    /// the pointer), dimmed while there is nothing to mark.
     pub(super) fn render_mark_all_read(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.activity_tab == ActivityTab::Alerts {
             return None;
@@ -668,19 +670,15 @@ impl AppRoot {
             h_flex()
                 .id("activity-mark-read")
                 .flex_none()
-                .h(px(26.))
-                .px(px(8.))
-                .gap(px(5.))
+                .size(px(28.))
                 .items_center()
+                .justify_center()
                 .rounded(px(7.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(if unread { t.text_secondary } else { t.text_ghost })
-                .child(icon("check-check", 14., if unread { t.text_secondary } else { t.text_ghost }))
-                .child("Mark all read")
+                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Mark all read").build(window, cx))
+                .child(icon("check-check", 16., if unread { t.text_secondary } else { t.text_ghost }))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(unread, |d| {
-                    d.cursor_pointer().hover(|d| d.bg(t.overlay).text_color(t.text)).on_click(cx.listener(|this, _, _, cx| {
+                    d.cursor_pointer().hover(|d| d.bg(t.overlay)).on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.mark_all_activity_read(cx);
                     }))

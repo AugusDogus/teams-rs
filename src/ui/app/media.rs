@@ -53,12 +53,12 @@ impl AppRoot {
 
     /// Fetch inline message images we haven't requested yet.
     /// Finds out, off the UI thread, whether a loaded picture reads as a
-    /// page (`reads_as_page`), for the size it is shown at.
+    /// page (`page_ground`), for the size it is shown at.
     fn sort_message_image(&mut self, oid: String, image: Arc<gpui::Image>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            if cx.background_spawn(async move { reads_as_page(image.bytes()) }).await {
+            if let Some(ground) = cx.background_spawn(async move { page_ground(image.bytes()) }).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.msg_image_pages.insert(oid);
+                    this.msg_image_pages.insert(oid, ground);
                     cx.notify();
                 });
             }
@@ -1348,7 +1348,8 @@ impl AppRoot {
                 // from its own size, as wide as the column has; a
                 // photograph or a GIF keeps the smaller size it was sent at.
                 let own = self.msg_image_dims.get(&im.id).copied();
-                let page = self.msg_image_pages.contains(&im.id);
+                let ground = self.msg_image_pages.get(&im.id).copied();
+                let page = ground.is_some();
                 let (w, h) = own.filter(|_| page).or(im.w.zip(im.h)).or(own).map(fit).unwrap_or((max_w, 240.));
                 if let Some(url) = &im.url {
                     // Fetched, decoded and (for a GIF) animated by gpui's
@@ -1431,6 +1432,13 @@ impl AppRoot {
                             .border_1()
                             .border_color(t.border_strong)
                             .relative()
+                            // A short strip of a page (a few rows of a
+                            // table, cut close): a margin in its own
+                            // ground's colour, so its first row doesn't
+                            // sit against the frame as if it were cut.
+                            .when_some(ground.filter(|_| h < 110.), |d, [r, g, b]| {
+                                d.h(px(h + 14.)).py(px(7.)).bg(gpui::rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)))
+                            })
                             .group(SharedString::from(format!("img-open-{}", im.id)))
                             .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
                             // A mark in its corner that it opens larger.
@@ -1591,35 +1599,41 @@ pub(super) fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
         .map(|(w, h)| (w as f32, h as f32))
 }
 
-/// Whether a picture reads as a page (a screenshot, a document, a table):
-/// half of it or more is one flat ground, as a photograph's seldom is.
-/// From a coarse grid of its pixels, each colour rounded so a JPEG's noise
-/// counts as one (the two fullest bins together: a ground can sit on a
-/// bin's edge).
-pub(super) fn reads_as_page(bytes: &[u8]) -> bool {
-    let Ok(image) = image::load_from_memory(bytes) else { return false };
-    let image = image.to_rgb8();
+/// The ground of a picture that reads as a page (a screenshot, a document,
+/// a table): half of it or more is one flat colour, as a photograph's
+/// seldom is, and that colour is what comes back. From a coarse grid of
+/// its pixels, each colour rounded so a JPEG's noise counts as one (the
+/// two fullest bins together: a ground can sit on a bin's edge).
+pub(super) fn page_ground(bytes: &[u8]) -> Option<[u8; 3]> {
+    let image = image::load_from_memory(bytes).ok()?.to_rgb8();
     let (w, h) = image.dimensions();
-    if w < 200 || h < 60 {
-        return false;
+    if w < 200 || h < 40 {
+        return None;
     }
-    let mut bins: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
+    // Per bin: how many pixels, and their colours' sum.
+    let mut bins: std::collections::HashMap<[u8; 3], (u32, [u32; 3])> = std::collections::HashMap::new();
     let mut total = 0u32;
     for y in (0..h).step_by((h / 48).max(1) as usize) {
         for x in (0..w).step_by((w / 64).max(1) as usize) {
             let [r, g, b] = image.get_pixel(x, y).0;
-            *bins.entry([r >> 4, g >> 4, b >> 4]).or_default() += 1;
+            let (count, sum) = bins.entry([r >> 4, g >> 4, b >> 4]).or_default();
+            *count += 1;
+            for (sum, part) in sum.iter_mut().zip([r, g, b]) {
+                *sum += u32::from(part);
+            }
             total += 1;
         }
     }
-    let mut fullest: Vec<u32> = bins.into_values().collect();
-    fullest.sort_unstable_by(|a, b| b.cmp(a));
-    fullest.iter().take(2).sum::<u32>() * 2 >= total
+    let mut fullest: Vec<(u32, [u32; 3])> = bins.into_values().collect();
+    fullest.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    let (count, sum) = *fullest.first()?;
+    let flat = fullest.iter().take(2).map(|(count, _)| count).sum::<u32>() * 2 >= total;
+    flat.then(|| sum.map(|part| (part / count.max(1)) as u8))
 }
 
 #[cfg(test)]
 mod page_tests {
-    use super::reads_as_page;
+    use super::page_ground;
 
     fn png(pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
         let image = image::RgbImage::from_fn(320, 200, |x, y| image::Rgb(pixel(x, y)));
@@ -1631,9 +1645,9 @@ mod page_tests {
     /// Words on a flat ground are a page; a picture of many colours is not.
     #[test]
     fn a_flat_ground_is_a_page_and_a_photograph_is_not() {
-        assert!(reads_as_page(&png(|x, y| if y % 20 < 3 && x % 7 < 4 { [230, 230, 230] } else { [12, 12, 14] })));
-        assert!(!reads_as_page(&png(|x, y| [(x * 255 / 320) as u8, (y * 255 / 200) as u8, ((x + y) % 256) as u8])));
-        assert!(!reads_as_page(b"not a picture"));
+        assert_eq!(page_ground(&png(|x, y| if y % 20 < 3 && x % 7 < 4 { [230, 230, 230] } else { [12, 12, 14] })), Some([12, 12, 14]));
+        assert_eq!(page_ground(&png(|x, y| [(x * 255 / 320) as u8, (y * 255 / 200) as u8, ((x + y) % 256) as u8])), None);
+        assert_eq!(page_ground(b"not a picture"), None);
     }
 }
 

@@ -442,8 +442,10 @@ impl AppRoot {
             .absolute()
             .top(px(16.))
             .bottom(px(16.))
-            .left(px(44.))
-            .right(px(44.))
+            // (Clear of the rail, which shows whole behind the scrim: the
+            // app stays in view as where the settings are over.)
+            .left(px(84.))
+            .right(px(84.))
             .flex()
             .rounded(px(12.))
             .border_1()
@@ -464,7 +466,7 @@ impl AppRoot {
             .child(self.render_settings_content(cx));
         // A darker backdrop than a dialog's: the panel covers nearly all of
         // the window, and the app showing at its edges is only clutter.
-        Overlay::modal("settings").dim(0.985).render(panel.into_any_element(), Layer::Settings, cx)
+        Overlay::modal("settings").dim(0.6).render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -668,7 +670,7 @@ impl AppRoot {
             vec![
                 setting_row(theme, "Desktop notifications", "For new messages outside the open chat. Muted chats stay quiet.", notifications_toggle.into_any_element()),
                 setting_row(theme, "Notification sound", "Play a sound with each notification.", sound_toggle.into_any_element()),
-                setting_row(theme, "Keep Teams active on this computer", "You stay active while the computer is idle, so notifications come here. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
+                setting_row(theme, "Keep Teams active on this computer", "You stay active while the computer is idle, so notifications keep coming here.", always_active_toggle.into_any_element()),
             ],
         );
         let messages = card(
@@ -682,7 +684,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Meeting reminders", "A notification with Join and Dismiss when a reminder is due.", reminders_toggle.into_any_element()),
-                setting_row(theme, "Open meetings in a separate window", "Off, meetings and calls show over the main window.", meeting_toggle.into_any_element()),
+                setting_row(theme, "Open meetings in a separate window", "Meetings and calls get their own window.", meeting_toggle.into_any_element()),
             ],
         );
         let privacy = card(
@@ -1052,6 +1054,25 @@ impl AppRoot {
                     .bg(theme.raised)
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.overlay))
+                    .relative()
+                    // (Chosen: the ring and a tick, as a palette's is.)
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-6.))
+                                .top(px(-6.))
+                                .size(px(19.))
+                                .rounded_full()
+                                .bg(theme.accent)
+                                .border_2()
+                                .border_color(theme.raised)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("check", 11., gpui::white())),
+                        )
+                    })
                     .child(frame)
                     .child(
                         div()
@@ -1075,9 +1096,6 @@ impl AppRoot {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
             let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
-                // In use: chosen for the appearance on screen now. The one
-                // chosen for the other has a plain ring and no tick.
-                let active = on && dark == theme.is_dark;
                 div()
                     .id(SharedString::from(key))
                     .relative()
@@ -1086,12 +1104,12 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if active { theme.accent } else if on { theme.text_secondary } else { theme.border_strong })
+                    .border_color(if on { theme.accent } else { theme.border_strong })
                     .cursor_pointer()
                     .hover(|d| d.border_color(theme.text_tertiary))
                     .child(theme_swatch(&t))
-                    // The one in use says so with a tick, not its ring alone.
-                    .when(active, |d| {
+                    // The one chosen says so with a tick, not its ring alone.
+                    .when(on, |d| {
                         d.child(
                             div()
                                 .absolute()
@@ -1110,8 +1128,9 @@ impl AppRoot {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
-            // Each preview is named for the appearance it is for, small;
-            // the one in use there says so, in the text's colour.
+            // Each preview is named for the appearance it is for, small:
+            // a chosen one in the text's colour, and "in use" on the one
+            // chosen for the appearance on screen now.
             let half = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
                 div().flex().flex_col().items_center().gap(px(5.)).child(orb).child(
                     div()
@@ -1125,8 +1144,8 @@ impl AppRoot {
                             (true, false, _) => "Dark",
                             (false, true, true) => "Light · in use",
                             (true, true, true) => "Dark · in use",
-                            (false, true, false) => "Selected for Light",
-                            (true, true, false) => "Selected for Dark",
+                            (false, true, false) => "Light",
+                            (true, true, false) => "Dark",
                         }),
                 )
             };

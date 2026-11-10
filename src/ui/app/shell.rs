@@ -671,12 +671,7 @@ impl AppRoot {
         // a Join button (the pre-join screen, not the call itself).
         let (join, live_status, attending) = match (self.live_meeting(), chat.meeting_join_url.clone()) {
             (Some(live), Some(url)) => {
-                let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
-                let clock = match (elapsed / 3600, (elapsed % 3600) / 60) {
-                    (0, 0) => "just started".to_string(),
-                    (0, m) => format!("{m} min"),
-                    (h, m) => format!("{h} h {m} min"),
-                };
+                let clock = super::calls::live_elapsed(live.started_ms);
                 // Who's in it, from the roster peek: the first two faces and
                 // the count, as the official header shows.
                 let in_call: Vec<&crate::call::CallParticipant> = chat!(self).meeting_roster.iter().filter(|p| p.active).collect();
@@ -1130,9 +1125,7 @@ impl AppRoot {
                     cx.notify();
                 }))
                 .into_any_element(),
-            // The view's name and, at the far end of its list's width,
-            // Mark all read: both head the list.
-            AppView::Activity => h_flex().w(px(self.prefs.activity_list_w - 30.)).flex_none().justify_between().items_center().child("Activity").children(self.render_mark_all_read(cx)).into_any_element(),
+            AppView::Activity => "Activity".into_any_element(),
             AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),

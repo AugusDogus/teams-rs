@@ -85,7 +85,7 @@ impl SidebarTree<'_> {
         }
         rows.push(SideRow::Section {
             key: "__recent".into(),
-            label: "Recent".into(),
+            label: "Other chats".into(),
             expanded: self.is_expanded("__recent"),
         });
         if self.is_expanded("__recent") {

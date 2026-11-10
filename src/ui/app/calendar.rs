@@ -650,6 +650,18 @@ impl AppRoot {
                     }),
             );
         }
+        // What a card's marks mean, kept here: a card says its own under
+        // the pointer, and its sheet says it in words.
+        let key = |mark: AnyElement, label: &'static str| {
+            h_flex().gap(px(8.)).items_center().px(px(10.)).py(px(3.)).text_size(px(12.5)).text_color(t.text_secondary).child(div().w(px(16.)).flex().justify_center().child(mark)).child(label)
+        };
+        let menu = menu
+            .child(menu::separator(&t))
+            .child(menu::heading(&t, "On a meeting's card"))
+            .child(key(icon("check", 13., t.text_secondary).into_any_element(), "Accepted"))
+            .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text).into_any_element(), "Awaiting your answer"))
+            .child(key(div().w(px(14.)).h(px(2.)).bg(t.warning).into_any_element(), "Shares its time with another"))
+            .child(key(icon("calendar-x", 13., t.text_secondary).into_any_element(), "A canceled meeting at this time"));
         overlay::Overlay::popover("calendars-menu", pos + gpui::point(px(0.), px(12.)), 60).render(
             menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify())).into_any_element(),
             overlay::Layer::CalendarsMenu,
@@ -2131,7 +2143,7 @@ impl AppRoot {
                 let shares_time = !e.cancelled && laid.iter().any(|&(_, _, (from, to, other))| other.id != e.id && !other.cancelled && from < ef && sf < to);
                 // (The last lane leaves the column's edge to a cancelled
                 // meeting's marker at its time.)
-                let inset = if lane + 1 == lanes && aside.iter().any(|(from, to, _)| *from < ef && sf < *to) { CANCELLED_W + 2. } else { 0. };
+                let inset = if lane + 1 == lanes && aside.iter().any(|(from, to, _)| *from < ef && sf < *to) { CANCELLED_W } else { 0. };
                 let at = match slot {
                     Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked, shares_time: false, inset: 0. },
                     None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32 - inset, in_conflict: false, lines: 0, row: 0, picked, shares_time, inset },
@@ -2149,8 +2161,7 @@ impl AppRoot {
             // A cancelled meeting at the time of one still on: a marker at
             // the column's edge, so the one still on keeps the column. Its
             // name is under the pointer and its sheet a click away.
-            for &(sf, ef, e) in &aside {
-                let hue = if e.calendar.is_some() { t.success } else { t.accent };
+            for &(sf, _, e) in &aside {
                 let picked = self.event_modal.as_ref().is_some_and(|open| open.id == e.id);
                 let name = e.subject.strip_prefix("Canceled: ").unwrap_or(&e.subject);
                 let tip = SharedString::from(match e.start.zip(e.end) {
@@ -2161,24 +2172,23 @@ impl AppRoot {
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("evx-{}", e.id)))
+                        // (No frame of its own: a glyph on the corner of
+                        // the card it shares the time with.)
                         .absolute()
-                        .right(px(2.))
-                        .top(px(sf * HOUR_H + 1.5))
-                        .w(px(CANCELLED_W))
-                        .h(px(((ef - sf) * HOUR_H - 3.).max(16.)))
+                        .right(px(4.))
+                        .top(px(sf * HOUR_H + 4.))
+                        .size(px(CANCELLED_W))
                         .rounded(px(4.))
-                        .bg(t.canvas)
-                        .border_1()
-                        .border_color(if picked { t.text.opacity(0.8) } else { hue.opacity(0.35) })
+                        .when(picked, |d| d.bg(t.overlay_strong))
                         .flex()
+                        .items_center()
                         .justify_center()
-                        .pt(px(3.))
                         .cursor_pointer()
-                        .hover(|d| d.bg(crate::theme::mix(t.canvas, t.text, 0.08)))
+                        .hover(|d| d.bg(t.overlay_strong))
                         .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
                         // (A calendar struck out, not a bare cross: a cross
                         // beside a card reads as the way to close it.)
-                        .child(icon("calendar-x", 13., t.text_tertiary))
+                        .child(icon("calendar-x", 13., t.text_secondary))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -2245,26 +2255,6 @@ impl AppRoot {
                     .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&self.cal_scroll), cx))
                     .child(grid),
             )
-            // What a card's treatment means, in words under the grid.
-            .child({
-                let key = |mark: AnyElement, label: &'static str| h_flex().gap(px(6.)).items_center().child(mark).child(label);
-                h_flex()
-                    .h(px(26.))
-                    .flex_none()
-                    .px(px(16.))
-                    .gap(px(14.))
-                    .items_center()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .text_size(px(12.))
-                    .text_color(t.text_tertiary)
-                    .child(div().text_color(t.text_secondary).child("Your answer"))
-                    .child(key(icon("check", 13., t.text_secondary).into_any_element(), "Accepted"))
-                    .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text).into_any_element(), "Awaiting your answer"))
-                    .when(self.cal_conflicts() > 0, |d| d.child(key(div().w(px(16.)).h(px(2.)).bg(t.warning).into_any_element(), "Conflict")))
-                    .child(div().flex_1())
-                    .child("Meetings that have ended are dimmed")
-            })
     }
 
     pub(super) fn render_month_grid(
@@ -2486,8 +2476,9 @@ struct Placement {
     /// Another meeting that is still on is at its time (a cancelled one
     /// beside it is no conflict).
     shares_time: bool,
-    /// Room kept clear at the column's trailing edge, for the marker of a
-    /// cancelled meeting at its time.
+    /// Room kept clear of the card's words at its trailing edge, for the
+    /// glyph of a cancelled meeting at its time (the card itself has the
+    /// column's width).
     inset: f32,
 }
 
@@ -2561,7 +2552,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // colour: how you answered is the mark before its name, alone.
         crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), hue, 0.07)
     };
-    let fill = if past { crate::theme::mix(t.canvas, fill, 0.6) } else { fill };
+    let fill = if past { crate::theme::mix(t.canvas, fill, 0.35) } else { fill };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
@@ -2674,14 +2665,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(answered && !e.cancelled, |d| {
             // (Accepted, or yours: a tick, so its colour only backs up
             // what the mark says.)
-            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 13., t.text_secondary)))
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 13., if past { t.text_tertiary } else { t.text_secondary })))
         })
         .when(!answered && !e.cancelled, |d| {
             d.child(
                 div().flex_none().h(px(16.)).flex().items_center().child(
                     // An open ring, even all round, in the text's own
                     // colour: the one that waits on you is the brighter.
-                    div().size(px(11.)).rounded_full().border_2().border_color(t.text),
+                    div().size(px(11.)).rounded_full().border_2().border_color(if past { t.text_secondary } else { t.text }),
                 ),
             )
         })
@@ -2700,13 +2691,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .font_weight(FontWeight::MEDIUM)
                 // (Ended: its name a little back, still the text's colour
                 // in the main; its ground and its time are what dim.)
-                .text_color(if past { crate::theme::mix(t.text_secondary, t.text, 0.85) } else { t.text })
+                .text_color(if past { t.text_secondary } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
-        .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
+        .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.5)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
         ;
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
@@ -2739,7 +2730,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else if one_row { 6. } else { 7. }))
-        .pr(px(if cramped { 2. } else if one_row { 3. } else { 4. }))
+        .pr(px(if cramped { 2. } else if one_row { 3. } else { 4. } + inset))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
         .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
@@ -2774,7 +2765,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one that's cancelled); your own calendar's cards have none, so
         // an edge means something and the accent is left to today and the
         // time now. An answer still owed is the ring before the title.
-        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else if past { 0.55 } else { 1.0 }))))
+        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(if past && !e.cancelled { t.text_tertiary.opacity(0.5) } else { hue.opacity(if e.cancelled { 0.4 } else { 1.0 }) })))
         // Beside another meeting at its time: the conflict's own colour
         // along the top of each, the toolbar's count in the grid.
         .when(shares_time && !in_conflict, |d| d.child(div().absolute().left_0().right_0().top_0().h(px(2.)).bg(t.warning)))
@@ -2833,13 +2824,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // Side by side, a wider gap between the cards, taken from their
         // own padding: two meetings, not one block.
         .pl(px(if lanes > 1. { 3. } else { 2. }))
-        .pr(px(if lanes > 1. { 3. } else { 2. } + inset))
+        .pr(px(if lanes > 1. { 3. } else { 2. }))
         .child(card)
         .into_any_element()
 }
 
 /// The width of a cancelled meeting's marker at a day column's edge.
-const CANCELLED_W: f32 = 20.;
+const CANCELLED_W: f32 = 18.;
 
 /// A day's timed meetings as the grid lays them: those that stand in
 /// lanes, and the cancelled ones at the time of a meeting still on, which

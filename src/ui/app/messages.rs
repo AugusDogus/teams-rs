@@ -760,7 +760,7 @@ impl AppRoot {
         // which is also what a mention's name is drawn in.
         // (A restrained tint of the link tone, so a link is told from the
         // words round it by more than its underline.)
-        let soft = crate::theme::mix(t.text, t.link(), 0.45);
+        let soft = crate::theme::mix(t.text, t.link(), 0.28);
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
         theme.link_hover = t.link();
@@ -814,7 +814,7 @@ impl AppRoot {
         for img in &msg.images {
             self.msg_image_dims.get(&img.id).map(|d| (d.0.to_bits(), d.1.to_bits())).hash(&mut h);
             self.msg_images.contains_key(&img.id).hash(&mut h);
-            self.msg_image_pages.contains(&img.id).hash(&mut h);
+            self.msg_image_pages.contains_key(&img.id).hash(&mut h);
         }
         // The cards under the text: a link preview taken off shortens the item.
         msg.links.len().hash(&mut h);
@@ -1463,6 +1463,7 @@ impl AppRoot {
         }
         let thread_panel = chat!(self).open_thread.clone().map(|root| self.render_thread_panel(&root, thread_w, false, cx));
 
+        self.debug_live_row();
         self.reconcile_transcript_list();
         self.fetch_reaction_art(cx);
         if std::mem::take(&mut chat!(self).transcript_reset) {

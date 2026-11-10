@@ -331,9 +331,11 @@ impl SidebarView {
                     .cursor_pointer()
                     // A section's heading, structure rather than a row:
                     // heavier than the muted grey it was, still under a name.
+                    // (A folder of your own is the firmer; a section the
+                    // app makes, Pinned or Groups or the rest, is quiet.)
                     .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_secondary)
+                    .font_weight(if user { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                    .text_color(if user { t.text_secondary } else { t.text_tertiary })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let key = key.clone();
                         this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
@@ -372,11 +374,16 @@ impl SidebarView {
                             },
                         ))
                     })
-                    .child(
-                        Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                            .size(px(12.))
-                            .text_color(t.text_ghost),
-                    )
+                    // (The app's own sections show a chevron only when
+                    // folded: a folder's is always there.)
+                    .when(user || !expanded, |d| {
+                        d.child(
+                            Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                                .size(px(12.))
+                                .text_color(t.text_ghost),
+                        )
+                    })
+                    .when(!user && expanded, |d| d.pl(px(12.)))
                     .child(label)
                     .into_any_element()
             }
@@ -453,8 +460,8 @@ impl SidebarView {
                             // A faint tint of the team's own colour, its
                             // letters a lighter step of it: a dozen teams are
                             // told apart without a column of bright squares.
-                            .bg(gpui::Hsla { a: 0.2, ..tile })
-                            .text_color(crate::theme::mix(tile, t.text, 0.6))
+                            .bg(gpui::Hsla { a: 0.42, ..tile })
+                            .text_color(crate::theme::mix(tile, t.text, 0.78))
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
                             // (A name of one word gives its first two
