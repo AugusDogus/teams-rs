@@ -613,6 +613,7 @@ impl AppRoot {
     pub(super) fn open_event(&mut self, e: EventVm, cx: &mut Context<Self>) {
         self.event_flyout = None;
         self.ensure_event_detail(&e.id, cx);
+        self.event_tracking_open = false;
         self.event_modal = Some(e);
         cx.notify();
     }
@@ -946,10 +947,6 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let (resp, resp_ok) = response_label(e.response.as_deref());
-        let label = |text: &str| div().w(px(96.)).flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(text.to_string());
-        let detail_row = |name: &str, body: AnyElement| {
-            h_flex().gap(px(12.)).items_start().py(px(5.)).child(label(name)).child(div().flex_1().min_w_0().text_size(px(13.5)).child(body))
-        };
         // The invite body, minus its horizontal rules and the two lines the
         // Join button already stands for.
         let body_lines: Vec<String> = e
@@ -1080,28 +1077,25 @@ impl AppRoot {
             );
         }
 
-        let details = v_flex()
-            .p(px(16.))
-            .gap(px(2.))
-            .rounded(px(8.))
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
-            // The title heads the dialog, in its bar.
-            .when(!e.organizer.is_empty(), |d| d.child(detail_row("Organizer", self.name_el(&e.organizer))))
-            // When it is heads the dialog, under its title.
-            // Where it is: the Join button above says a Teams meeting is
-            // one, so no row repeats it.
-            .child(detail_row(
-                "Where",
-                self.event_location_el(e, "dlg", t),
-            ));
+        // Who called it and where, on one line under the actions.
+        let fact = |name: &'static str, body: AnyElement| {
+            h_flex().min_w_0().gap(px(8.)).items_center().child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(name)).child(div().min_w_0().text_size(px(13.5)).child(body))
+        };
+        let details = h_flex()
+            .px(px(4.))
+            .gap(px(22.))
+            .flex_wrap()
+            .when(!e.organizer.is_empty(), |d| d.child(fact("Organizer", self.name_el(&e.organizer))))
+            .child(fact("Where", self.event_location_el(e, "dlg", t)));
 
         // The invitation's body scrolls within its card, under a scrollbar;
         // the details card above it stays put.
+        // The invitation is what the sheet is for reading: as tall as its
+        // text, up to a height it scrolls within.
         let mut body = v_flex()
             .id("ev-dlg-body")
-            .size_full()
+            .w_full()
+            .max_h(px(340.))
             .overflow_y_scroll()
             .track_scroll(&self.event_body_scroll)
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
@@ -1109,27 +1103,11 @@ impl AppRoot {
                 cx.notify();
             }))
             .map(|d| self.autoscroll_on_middle_click(d, &crate::ui::scroll_target::ScrollTarget::from(&self.event_body_scroll), cx))
-            .p(px(16.))
+            .px(px(4.))
+            .py(px(2.))
             .gap(px(6.))
             .text_size(px(13.5));
-        if e.online {
-            body = body.child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Microsoft Teams"));
-            if let Some(url) = join_url.clone() {
-                let subject = e.subject.clone();
-                body = body.child(
-                    div()
-                        .id("ev-dlg-join-link")
-                        .text_color(t.link())
-                        .underline()
-                        .cursor_pointer()
-                        .child("Join the meeting now")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.close_layer(overlay::Layer::EventModal, cx);
-                            this.start_call(&url, Some(subject.clone()), cx);
-                        })),
-                );
-            }
-        }
+        // Joining is the button's above: the invitation doesn't repeat it.
         let detail = self.event_details.get(&e.id);
         // A test copy opened on an event for a screenshot (see
         // `debug_open_event`) leaves the invitation's text out: it holds
@@ -1162,19 +1140,32 @@ impl AppRoot {
                             .child(line.clone()),
                     );
                 }
-                if body_lines.is_empty() && !e.online {
+                if body_lines.is_empty() {
                     body = body.child(div().text_color(t.text_tertiary).child("No details in the invitation."));
                 }
             }
         }
 
-        // The column's rows scroll within it: the column is capped at the
-        // dialog's height, and a long attendee list ran past the dialog's
-        // bottom edge.
-        let tracking_rows = v_flex()
+        // Who else answered how: a line that sums it up, opening to the
+        // list. Your own answer is beside its buttons above, the organizer
+        // on the line of facts.
+        let others = |group: &str| -> Vec<&crate::api::models::GraphAttendee> {
+            detail
+                .map(|d| d.attendees.iter().filter(|a| response_group(&a.status.response) == group).filter(|a| a.email_address.name != e.organizer && a.email_address.name != self.my_name).collect())
+                .unwrap_or_default()
+        };
+        const GROUPS: [(&str, &str); 4] = [("Accepted", "accepted"), ("Tentative", "tentative"), ("Declined", "declined"), ("Didn't respond", "not answered")];
+        let summary = match detail {
+            None => "Loading…".to_string(),
+            Some(_) => {
+                let parts: Vec<String> = GROUPS.iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))).collect();
+                if parts.is_empty() { "No one else invited".to_string() } else { parts.join(" · ") }
+            }
+        };
+        let open = self.event_tracking_open;
+        let mut tracking_rows = v_flex()
             .id("ev-dlg-tracking")
-            .flex_1()
-            .min_h_0()
+            .max_h(px(220.))
             .overflow_y_scroll()
             .track_scroll(&self.event_tracking_scroll)
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
@@ -1182,72 +1173,60 @@ impl AppRoot {
                 cx.notify();
             }))
             .map(|d| self.autoscroll_on_middle_click(d, &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll), cx))
-            .p(px(16.))
-            .gap(px(10.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
-            // Who else answered how: your own answer is beside its buttons
-            // above, the organizer in the event's details beside this.
-            .map(|panel| match detail {
-                None => panel.child(div().text_size(px(12.)).text_color(t.text_ghost).child("Loading attendees…")),
-                Some(d) => {
-                    let mut panel = panel;
-                    for group in ["Accepted", "Tentative", "Declined", "Didn't respond"] {
-                        // The organizer is named in the details and your
-                        // own answer leads this panel: neither is listed again.
-                        let members: Vec<&crate::api::models::GraphAttendee> = d
-                            .attendees
-                            .iter()
-                            .filter(|a| response_group(&a.status.response) == group)
-                            .filter(|a| a.email_address.name != e.organizer && a.email_address.name != self.my_name)
-                            .collect();
-                        if members.is_empty() {
-                            continue;
-                        }
-                        panel = panel.child(
-                            div().pt(px(6.)).text_size(px(12.)).text_color(t.text_secondary).child(format!("{group}: {}", members.len())),
-                        );
-                        for a in members {
-                            let name = a.email_address.name.clone();
-                            panel = panel.child(
-                                h_flex()
-                                    .gap(px(8.))
-                                    .items_center()
-                                    .py(px(2.))
-                                    .child(self.look().avatar_el(&self.shown_name(&name), &a.email_address.address, None, 26.))
-                                    .child(
-                                        v_flex()
-                                            .min_w_0()
-                                            .child(div().map(|x| self.name_clip(x)).text_size(px(13.)).child(self.name_el(&name)))
-                                            .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(if a.kind == "optional" { "Optional" } else { "Required" })),
-                                    ),
-                            );
-                        }
-                    }
-                    panel
-                }
-            });
+            .px(px(12.))
+            .pb(px(10.))
+            .gap(px(6.));
+        for (group, _) in GROUPS {
+            let members = others(group);
+            if members.is_empty() {
+                continue;
+            }
+            tracking_rows = tracking_rows.child(div().pt(px(4.)).text_size(px(12.)).text_color(t.text_secondary).child(format!("{group}: {}", members.len())));
+            for a in members {
+                let name = a.email_address.name.clone();
+                tracking_rows = tracking_rows.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .py(px(2.))
+                        .child(self.look().avatar_el(&self.shown_name(&name), &a.email_address.address, None, 24.))
+                        .child(div().map(|x| self.name_clip(x)).text_size(px(13.)).child(self.name_el(&name)))
+                        .child(div().text_size(px(11.)).text_color(t.text_tertiary).child(if a.kind == "optional" { "Optional" } else { "Required" })),
+                );
+            }
+        }
         let tracking = v_flex()
-            .w(px(240.))
-            .flex_none()
-            .max_h_full()
-            .min_h_0()
             .relative()
             .rounded(px(8.))
             .bg(t.canvas)
             .border_1()
             .border_color(t.border)
             .overflow_hidden()
-            .child(tracking_rows)
-            .child(crate::ui::scrollbar::vertical(
-                &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll),
-                &self.event_tracking_bar,
-            ));
+            .child(
+                h_flex()
+                    .id("ev-dlg-tracking-toggle")
+                    .h(px(38.))
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Attendees"))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(summary))
+                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.event_tracking_open = !this.event_tracking_open;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(tracking_rows).child(crate::ui::scrollbar::vertical(
+                    &crate::ui::scroll_target::ScrollTarget::from(&self.event_tracking_scroll),
+                    &self.event_tracking_bar,
+                ))
+            });
         let body = div()
             .relative()
-            .flex_1()
-            .min_h_0()
-            // The invitation on the dialog itself, under the facts' card:
-            // one box fewer.
             .overflow_hidden()
             .child(body)
             .child(crate::ui::scrollbar::vertical(
@@ -1257,11 +1236,10 @@ impl AppRoot {
 
         let panel =
                 v_flex()
-                    .w(px(960.))
+                    // A sheet as tall as what it says: a short invitation
+                    // makes a short one, a long one scrolls within it.
+                    .w(px(720.))
                     .max_w_full()
-                    // A height of its own, not its lists': a short attendee
-                    // list left the invitation under the details no room.
-                    .h(px(560.))
                     .max_h_full()
                     .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
@@ -1311,24 +1289,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .items_start()
-                            .gap(px(12.))
-                            .p(px(12.))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .gap(px(12.))
-                                    .child(details)
-                                    .child(body),
-                            )
-                            .child(tracking),
-                    );
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(details).child(body).child(tracking));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
@@ -1838,6 +1799,7 @@ impl AppRoot {
                         ),
                 );
             }
+            let mut stacked = vec![0usize; conflicts.len()];
             for (lane, lanes, (sf, ef, e)) in laid {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
@@ -1846,18 +1808,26 @@ impl AppRoot {
                     (true, _) => Room::Narrow,
                     _ => Room::Wide,
                 };
-                // A meeting in a conflict starts under the block's line.
-                let headed = lanes > 1 && conflicts.iter().any(|(from, _, _)| (sf - from).abs() * HOUR_H < CONFLICT_HEAD_H);
-                let inset = if headed { CONFLICT_HEAD_H } else { 0. };
-                let at = Placement {
-                    top: sf * HOUR_H + inset,
-                    height: ((ef - sf) * HOUR_H - inset).max(18.0),
-                    lane,
-                    lanes,
-                    room,
-                    width: col_w / lanes.max(1) as f32,
-                    in_conflict: lanes > 1,
+                // A meeting in a conflict is a label in its block: stacked
+                // under the block's line, each the block's width, sharing
+                // its height (the block is the time they take together;
+                // the agenda has each one's own).
+                let slot = (lanes > 1)
+                    .then(|| conflicts.iter().position(|(from, to, _)| sf >= *from && sf < *to))
+                    .flatten()
+                    .map(|ix| {
+                        let (from, to, count) = conflicts[ix];
+                        let nth = stacked[ix];
+                        stacked[ix] += 1;
+                        let each = ((to - from) * HOUR_H - CONFLICT_HEAD_H - 2.) / count as f32;
+                        (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each, each)
+                    });
+                let at = match slot {
+                    Some((top, height)) => Placement { top, height: height.max(16.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false },
                 };
+                // A label isn't carried or stretched: where it sits isn't its time.
+                let ours = ours && slot.is_none();
                 // A shared calendar's own events (the department's PTO) are
                 // organized by the calendar itself: its picture says nothing.
                 let avatar = (room != Room::Cramped && !e.organizer.is_empty() && e.calendar.as_deref() != Some(e.organizer.as_str())).then(|| {
@@ -2193,13 +2163,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // client and Google's do: the title alone (its start beside it), then
     // the time under it, then the place.
     // A half-hour meeting has two rows, its title over its time.
-    let one_row = height < 34.0;
+    let one_row = height < 34.0 && !in_conflict;
     let cramped = room == Room::Cramped;
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
-    let wrap_title = !one_row && height >= 48.0 && !streamer;
+    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
@@ -2210,7 +2180,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict;
     // Side by side, the title has the lines its height leaves over the
     // time's, and is cut at a word, not through one.
-    let title_rows = if cramped { (((height - 8. - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1) } else { 2 };
+    // A conflict's label has its slot's lines, set close.
+    let title_rows = if in_conflict {
+        (((height - 3.) / 12.5).floor() as usize).max(1)
+    } else if cramped {
+        (((height - 8. - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
+    } else {
+        2
+    };
     let subject = if cramped && wrap_title && width > 0. { cut_at_word(&e.subject, ((width - 14.) / 6.1).floor() as usize, title_rows) } else { e.subject.clone() };
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     // The organizer's picture where the card has a third row's height: on
@@ -2263,7 +2240,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // leave, and they sit at the trailing edge, card after card.
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
                 .text_size(px(if cramped { 10.5 } else { 12. }))
-                .when(cramped, |d| d.line_height(px(13.)))
+                .when(cramped, |d| d.line_height(px(if in_conflict { 12.5 } else { 13. })))
                 // Two rows in a half-hour's height: the lines set close.
                 .when(!cramped && !one_row && height < 44., |d| d.line_height(px(16.)))
                 .font_weight(FontWeight::MEDIUM)
@@ -2297,7 +2274,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
         .pl(px(if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
-        .py(px(if one_row || height < 40. { 2. } else { 4. }))
+        .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
+        .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
         // What has ended steps back, as the sidebar's agenda dims it.

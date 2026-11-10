@@ -130,16 +130,15 @@ impl AppRoot {
             part: self.sidebar_part,
             has_teams: !self.teams.is_empty(),
             agenda: (self.view == AppView::Calendar).then(|| self.today_agenda()),
+            // The day the agenda starts from: the one picked in the days
+            // shown (today, until another is).
             agenda_span: {
-                use chrono::Datelike as _;
                 let (first, last) = self.cal_range();
-                let last = last - chrono::Duration::days(1);
-                if first == last {
-                    first.format("%b %-d").to_string()
-                } else if first.month() == last.month() {
-                    format!("{} – {}", first.format("%b %-d"), last.format("%-d"))
-                } else {
-                    format!("{} – {}", first.format("%b %-d"), last.format("%b %-d"))
+                let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
+                match (day - chrono::Local::now().date_naive()).num_days() {
+                    0 => format!("Today · {}", day.format("%a, %b %-d")),
+                    1 => format!("Tomorrow · {}", day.format("%a, %b %-d")),
+                    _ => day.format("%A, %b %-d").to_string(),
                 }
             },
             // Meetings about to start, which can't wait for a look at
@@ -441,10 +440,12 @@ impl AppRoot {
             let events: Vec<&EventVm> = events.into_iter().filter(|e| offset != 0 || e.all_day || e.end.is_none_or(|end| end > now)).collect();
             // Today with nothing left still has its heading, so the list
             // doesn't open on tomorrow as if it were today.
+            // The first day is the agenda's own heading.
+            let heading = (day != from).then_some(heading);
             if offset == 0 && events.is_empty() {
                 items.push(crate::ui::sidebar::AgendaItem {
                     id: String::new(),
-                    heading: Some(heading.clone()),
+                    heading: heading.clone(),
                     when: String::new(),
                     title: "Nothing left today".into(),
                     past: true,
@@ -498,7 +499,7 @@ impl AppRoot {
                 };
                 items.push(crate::ui::sidebar::AgendaItem {
                     id: e.id.clone(),
-                    heading: (ix == 0).then(|| heading.clone()),
+                    heading: heading.clone().filter(|_| ix == 0),
                     when,
                     title: e.subject.clone(),
                     past: !now_or_later || (!e.all_day && e.end.is_some_and(|end| end <= now)),

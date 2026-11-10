@@ -464,7 +464,8 @@ impl AppRoot {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_secondary)
-                    .child(self.name_el(&reply.author)),
+                    // Your own words quoted are headed as your messages are.
+                    .child(if reply.author == self.my_name { div().child("You").into_any_element() } else { self.name_el(&reply.author) }),
             )
             .child(div().text_size(px(12.5)).text_color(t.text_secondary).child(self.quoted_text_el(msg, reply, &preview)))
             .into_any_element()
@@ -1762,6 +1763,7 @@ impl AppRoot {
         // Your own messages read down the same column as everyone's,
         // under your name, unless you'd rather have them on the right in
         // bubbles (Settings, Appearance).
+        let drawn_in = self.pane;
         let own_bubble = msg.from_me && self.prefs.own_bubbles;
         let align_end = own_bubble;
         // Pictures the text has no place for (sent after it, or by an
@@ -1809,7 +1811,15 @@ impl AppRoot {
                                 .min_w_0()
                                 .max_w_full()
                                 .when(chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
-                                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
+                                // The pointer leaving is this pane's news, wherever it went:
+                                // the pane current then may be another (a thread beside a
+                                // feed, left for the top bar in one move).
+                                .on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                                    let prev = this.pane;
+                                    this.enter(drawn_in);
+                                    this.note_hover(MsgLoc::Feed(ix), *h, cx);
+                                    this.enter(prev);
+                                }))
                                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                                 .on_mouse_down(
                                     gpui::MouseButton::Right,
@@ -1966,7 +1976,15 @@ impl AppRoot {
                             .min_w_0()
                             .max_w_full()
                             .when(chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)), |d| d.child(zone_recorder(&chat!(self).msg_hover.anchor_zone)))
-                            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.note_hover(MsgLoc::Feed(ix), *h, cx)))
+                            // The pointer leaving is this pane's news, wherever it went:
+                                // the pane current then may be another (a thread beside a
+                                // feed, left for the top bar in one move).
+                                .on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                                    let prev = this.pane;
+                                    this.enter(drawn_in);
+                                    this.note_hover(MsgLoc::Feed(ix), *h, cx);
+                                    this.enter(prev);
+                                }))
                             .on_mouse_move(cx.listener(move |this, _, _, cx| this.note_hover(MsgLoc::Feed(ix), true, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -2337,5 +2355,7 @@ const POST_W: f32 = crate::ui::composer::MAX_W - 40. - 32. - 10.;
 /// lifted toward the text rather than the palette's card (which a tinted
 /// palette colours like your own bubble).
 fn incoming_surface(t: &Theme) -> Hsla {
-    crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
+    // A quiet step: the post's text leads, its outline and reply footer
+    // say where it ends.
+    crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.045 } else { 0.03 })
 }

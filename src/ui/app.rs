@@ -1067,6 +1067,8 @@ pub struct AppRoot {
     event_body_bar: std::rc::Rc<ScrollbarState>,
     event_body_smooth: SmoothScroll,
     event_tracking_scroll: ScrollHandle,
+    /// The open event's attendee list is shown under its summary line.
+    event_tracking_open: bool,
     event_tracking_bar: std::rc::Rc<ScrollbarState>,
     event_tracking_smooth: SmoothScroll,
     /// The unread count last put on the launcher icon.
@@ -2222,6 +2224,7 @@ impl AppRoot {
             event_body_bar: ScrollbarState::new(),
             event_body_smooth: SmoothScroll::default(),
             event_tracking_scroll: ScrollHandle::new(),
+            event_tracking_open: false,
             event_tracking_bar: ScrollbarState::new(),
             event_tracking_smooth: SmoothScroll::default(),
             badge_shown: None,

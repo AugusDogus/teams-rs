@@ -779,10 +779,11 @@ impl SidebarView {
         let title = div()
             .px(px(18.))
             .pt(px(10.))
-            .text_size(px(12.))
+            .pb(px(2.))
+            .text_size(px(13.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.sidebar_text)
-            .child(format!("Agenda · {}", self.data.agenda_span));
+            .child(self.data.agenda_span.clone());
         let mut list = v_flex().id("agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
         for item in items {
             let id = item.id.clone();
