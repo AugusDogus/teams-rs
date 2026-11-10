@@ -1628,7 +1628,7 @@ impl AppRoot {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(16.))
+                            .h(px(26.))
                             .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
                     )
                     // The day of what is at the top, once its divider has
@@ -1638,22 +1638,23 @@ impl AppRoot {
                         // A band docked under the header on the page's own
                         // ground, closed by a hairline: what scrolls up
                         // goes under a clean edge, as it does the header's.
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(26.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(t.canvas)
-                            .border_b_1()
-                            .border_color(t.border)
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(crate::theme::mix(t.text_secondary, t.text, 0.5))
-                            .child(day)
+                        // (A pill, with no rule of its own under the
+                        // header's: what scrolls up fades out behind it.)
+                        div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
+                            div()
+                                .h(px(22.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(t.raised)
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(crate::theme::mix(t.text_secondary, t.text, 0.5))
+                                .child(day),
+                        )
                     }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
                     // Painted after the rows: where they now are may name
@@ -2219,11 +2220,12 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // One footer under a message: its reactions, then whether
-                    // ours went and was read, in words beside them.
+                    // Under a message: its reactions, then whether ours went
+                    // and was read on a line of its own (beside the
+                    // reactions it read as one of them).
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        d.child(h_flex().mt(px(3.)).gap(px(10.)).items_center().children(reactions).children(delivery))
+                        d.child(v_flex().mt(px(3.)).gap(px(3.)).items_start().children(reactions).children(delivery))
                     }),
             )
             .into_any_element()

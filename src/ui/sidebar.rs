@@ -333,11 +333,9 @@ impl SidebarView {
                     .cursor_pointer()
                     // A section's heading, structure rather than a row:
                     // heavier than the muted grey it was, still under a name.
-                    // (A folder of your own is the firmer; a section the
-                    // app makes, Pinned or Groups or the rest, is quiet.)
                     .text_size(px(12.))
-                    .font_weight(if user { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if user { t.text_secondary } else { t.text_tertiary })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_secondary)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let key = key.clone();
                         this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
@@ -376,16 +374,11 @@ impl SidebarView {
                             },
                         ))
                     })
-                    // (The app's own sections show a chevron only when
-                    // folded: a folder's is always there.)
-                    .when(user || !expanded, |d| {
-                        d.child(
-                            Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                                .size(px(12.))
-                                .text_color(t.text_ghost),
-                        )
-                    })
-                    .when(!user && expanded, |d| d.pl(px(12.)))
+                    .child(
+                        Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                            .size(px(12.))
+                            .text_color(t.text_ghost),
+                    )
                     .child(label)
                     .into_any_element()
             }
@@ -696,7 +689,7 @@ impl SidebarView {
                             .text_size(px(12.5))
                             // The preview well under the title, so the list
                             // reads as names; an unread one a step brighter.
-                            .text_color(if chat.unread { t.sidebar_text } else { t.text_secondary })
+                            .text_color(if chat.unread { t.sidebar_text } else { t.text_tertiary })
                             .child(chat.preview.clone()),
                         Some(kind) => {
                             // "You: " stays in front of the icon.
@@ -715,9 +708,9 @@ impl SidebarView {
                                 .items_center()
                                 .gap(px(3.))
                                 .text_size(px(12.5))
-                                .text_color(if chat.unread { t.sidebar_text } else { t.text_secondary })
+                                .text_color(if chat.unread { t.sidebar_text } else { t.text_tertiary })
                                 .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
-                                .child(svg_icon(name, 13., if chat.unread { t.sidebar_text } else { t.text_secondary }))
+                                .child(svg_icon(name, 13., if chat.unread { t.sidebar_text } else { t.text_tertiary }))
                                 .child(div().min_w_0().truncate().child(rest.to_string()))
                         }
                     }),
@@ -729,7 +722,7 @@ impl SidebarView {
                     .items_end()
                     .justify_between()
                     .child(if chat.unread {
-                        div().size(px(7.)).rounded_full().bg(t.accent).into_any_element()
+                        div().size(px(9.)).rounded_full().bg(t.accent).into_any_element()
                     } else {
                         div().into_any_element()
                     })
@@ -1443,35 +1436,37 @@ mod group_title_tests {
     }
 }
 
-/// The letters on each team's tile, in the teams' order: its first two
-/// words' initials ("AP"; a name of one word gives its first two letters,
-/// "IT"), or, where two teams would show the same, its first and last
-/// words' initials, or else its first word's first two letters ("De",
-/// "Di").
+/// The letters on each team's tile, in the teams' order, in capitals:
+/// its first two words' initials ("AP"; a name of one word gives its
+/// first two letters, "IT"). Teams that would show the same letters move
+/// on together to their first and last words' initials, and then to their
+/// first word's first two letters, until no two match (or none has
+/// another form to try).
 fn team_tile_labels(names: &[String]) -> Vec<String> {
     let upper = |word: &str| word.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    let candidates: Vec<[String; 3]> = names
+    let forms: Vec<[String; 3]> = names
         .iter()
         .map(|name| {
             let words: Vec<&str> = name.split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric)).collect();
             let head = words.first().copied().unwrap_or_default();
-            let two = format!("{}{}", upper(head), head.chars().nth(1).map(|c| c.to_lowercase().to_string()).unwrap_or_default());
+            let two = head.chars().take(2).collect::<String>().to_uppercase();
             match (words.get(1), words.last()) {
                 (Some(second), Some(last)) => [format!("{}{}", upper(head), upper(second)), format!("{}{}", upper(head), upper(last)), two],
-                _ => {
-                    let both = head.chars().take(2).collect::<String>().to_uppercase();
-                    [both.clone(), both, two]
-                }
+                _ => [two.clone(), two.clone(), two],
             }
         })
         .collect();
-    candidates
-        .iter()
-        .map(|own| {
-            let alone = |level: usize| candidates.iter().filter(|other| other[level] == own[level]).count() == 1;
-            (0..3).find(|level| alone(*level)).map_or_else(|| own[0].clone(), |level| own[level].clone())
-        })
-        .collect()
+    let mut level = vec![0usize; forms.len()];
+    for _ in 0..2 {
+        let shown: Vec<&String> = forms.iter().zip(&level).map(|(forms, level)| &forms[*level]).collect();
+        let clashing: Vec<bool> = shown.iter().map(|label| shown.iter().filter(|other| other == &label).count() > 1).collect();
+        for (level, clashing) in level.iter_mut().zip(clashing) {
+            if clashing && *level < 2 {
+                *level += 1;
+            }
+        }
+    }
+    forms.iter().zip(level).map(|(forms, level)| forms[level].clone()).collect()
 }
 
 #[cfg(test)]
@@ -1485,5 +1480,8 @@ mod team_tile_tests {
             .map(|name| name.to_string())
             .collect();
         assert_eq!(team_tile_labels(&names), ["IT", "PP", "DT", "DE", "AA", "AW", "AN"]);
+        // Where two teams' second forms match as well, both go on to their third.
+        let more: Vec<String> = ["Ask Larkspur", "AppDev Larkspur Apps", "AppDev Micro Apps"].iter().map(|name| name.to_string()).collect();
+        assert_eq!(team_tile_labels(&more), ["AS", "AP", "AM"]);
     }
 }

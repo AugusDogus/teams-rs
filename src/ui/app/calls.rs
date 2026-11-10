@@ -88,6 +88,7 @@ impl AppRoot {
         // The preferred devices, when they are here; the picker still
         // offers the others for this one call.
         pre.mic_device = self.prefs.mic_device.as_ref().filter(|d| pre.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
+        pre.camera_device = self.preferred_camera();
         pre.speaker_device = self.prefs.speaker_device.as_ref().filter(|d| pre.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
         if pre.mic_device.is_some() {
             pre.preview = None;
@@ -1064,11 +1065,18 @@ impl AppRoot {
         self.call.is_none() && self.prejoin.is_none()
     }
 
+    /// The camera chosen in settings, where it is plugged in: its index
+    /// now (a camera's index changes between boots; its name doesn't).
+    pub(super) fn preferred_camera(&self) -> Option<u32> {
+        let name = self.prefs.camera_device.as_ref()?;
+        crate::call::media::list_cameras().into_iter().find(|camera| camera.name == *name).map(|camera| camera.index)
+    }
+
     /// Start or stop Settings' camera preview, under the chosen background.
     pub(in crate::ui) fn toggle_settings_camera(&mut self, cx: &mut Context<Self>) {
         if self.settings_camera.take().is_none() && self.settings_camera_allowed() {
             self.forget_video_image(SETTINGS_PREVIEW);
-            self.settings_camera = Some(crate::call::media::CameraPreview::start(super::camera_source_for(None), self.prefs.camera_background.clone()));
+            self.settings_camera = Some(crate::call::media::CameraPreview::start(super::camera_source_for(self.preferred_camera()), self.prefs.camera_background.clone()));
             self.start_call_tick(cx);
         }
         cx.notify();
@@ -1509,10 +1517,13 @@ impl AppRoot {
                         .flex()
                         .items_center()
                         .rounded(px(6.))
-                        .bg(t.accent)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::white())
+                        // (Outlined, as the recording's button is: the
+                        // header's Join is the filled one.)
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .text_color(t.text)
                         .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay))
                         .active(|d| d.opacity(0.8))
                         .child("Join")
                         .on_click(cx.listener(move |this, _, _, cx| this.start_live_call(&url, cx)))

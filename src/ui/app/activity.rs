@@ -670,12 +670,20 @@ impl AppRoot {
             h_flex()
                 .id("activity-mark-read")
                 .flex_none()
-                .size(px(28.))
+                .h(px(28.))
+                .min_w(px(28.))
+                .px(px(6.))
+                .gap(px(5.))
                 .items_center()
                 .justify_center()
                 .rounded(px(7.))
+                .text_size(px(12.))
+                .text_color(if unread { t.text_secondary } else { t.text_ghost })
                 .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Mark all read").build(window, cx))
                 .child(icon("check-check", 16., if unread { t.text_secondary } else { t.text_ghost }))
+                // (In words too, where the list has been drawn wide enough
+                // for them beside its tabs.)
+                .when(self.prefs.activity_list_w >= 440., |d| d.child("Mark all read"))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(unread, |d| {
                     d.cursor_pointer().hover(|d| d.bg(t.overlay)).on_click(cx.listener(|this, _, _, cx| {
@@ -712,7 +720,9 @@ impl AppRoot {
                 .text_color(t.text_secondary)
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                .gap(px(5.))
                 .child(label)
+                .child(icon("arrow-right", 13., t.text_tertiary))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_activity(ix, cx)))
         };
         let note = |text: &'static str| div().size_full().flex().items_center().justify_center().px(px(24.)).text_size(px(13.)).text_color(t.text_tertiary).child(text).into_any_element();
@@ -773,7 +783,7 @@ impl AppRoot {
                         _ => div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)).into_any_element(),
                     })
                     // (Following the thread is in its own panel, a press away.)
-                    .child(open_button("Open conversation", ix, cx));
+                    .child(open_button("Open conversation", ix, cx).border_1().border_color(t.border_strong));
                 // A thread's reply shows in its thread: the thread's own
                 // pane, under this one header.
                 let content = match thread {
@@ -1090,8 +1100,8 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_none().text_color(t.text_secondary).child(first.actor.clone()))
-                                    .child(div().flex_none().text_color(t.text_tertiary).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                                    .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(t.text_tertiary).child(format!("reacted ×{}", rows.len())))
                                     // The faces given, each once.
                                     .children(keys.iter().take(3).map(|key| self.reaction_face(key, 14.)))
                                     .child(div().flex_1().min_w(px(4.)))
@@ -1226,13 +1236,15 @@ impl AppRoot {
                                 // is the reason to look: in the text's colour
                                 // and a step heavier where it was said to
                                 // you, bold while it is new.
-                                .child(div().flex_none().when(asks, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if asks { t.text } else { t.text_secondary }).child(a.actor.clone()))
+                                .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if asks || unread { t.text } else { t.text_secondary }).child(a.actor.clone()))
                                 .child(
                                     div()
                                         .flex_none()
-                                        // (One treatment, whether read or
-                                        // not: what is new has its dot.)
-                                        .font_weight(if asks { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                        // (Bold is unread, as a chat's row
+                                        // is; what asks something of you is
+                                        // in the text's colour, read or not,
+                                        // and has its badge.)
+                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                                         .text_color(if asks { t.text } else if reaction { t.text_tertiary } else { t.text_secondary })
                                         .child(verb),
                                 )

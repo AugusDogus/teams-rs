@@ -233,6 +233,15 @@ impl Render for ComposerView {
                                             // hint gives way, not the buttons.
                                             .flex_1()
                                             .min_w_0()
+                                            .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
+                                                |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
+                                            )))
+                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
+                                                |this, e: &gpui::ClickEvent, window, cx| {
+                                                    let pos = e.position();
+                                                    this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
+                                                },
+                                            )))
                                             .child(
                                                 div()
                                                     .id("composer-gif")
@@ -245,27 +254,29 @@ impl Render for ComposerView {
                                                     .cursor_pointer()
                                                     .hover(move |d| d.bg(hover_bg))
                                                     .active(|d| d.opacity(0.65))
-                                                    // The same weight as the icons beside it:
-                                                    // a small framed label, as an icon would be.
+                                                    // A small framed badge, its letters and
+                                                    // its frame the glyphs' line weight: last
+                                                    // of the three, and no heavier than them.
                                                     .child(
-                                                        // The letters drawn as the glyphs beside
-                                                        // them are: one line weight, no box.
-                                                        icon("gif", 21., t.text_secondary),
+                                                        div()
+                                                            .h(px(15.))
+                                                            .px(px(3.5))
+                                                            .flex()
+                                                            .items_center()
+                                                            .rounded(px(4.))
+                                                            .border_1()
+                                                            .border_color(t.text_secondary)
+                                                            .text_size(px(9.))
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(t.text_secondary)
+                                                            .child("GIF"),
                                                     )
                                                     .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
                                                         let pos = e.position();
                                                         this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));
                                                     })),
                                             )
-                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
-                                                |this, e: &gpui::ClickEvent, window, cx| {
-                                                    let pos = e.position();
-                                                    this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
-                                                },
-                                            )))
-                                            .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
-                                                |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
-                                            )))
+
                                             // Which key sends is on the send
                                             // button, under the pointer.
                                     )

@@ -1221,6 +1221,10 @@ pub struct AppRoot {
     pub(super) speaker_select: Entity<SelectState<Vec<SharedString>>>,
     pub(super) mic_choices: Vec<AudioDevice>,
     pub(super) speaker_choices: Vec<AudioDevice>,
+    /// The preferred camera's picker and what it lists (names: the first
+    /// camera, then each, then a preferred one that is away).
+    pub(super) camera_select: Entity<SelectState<Vec<SharedString>>>,
+    pub(super) camera_choices: Vec<String>,
     /// Whether the pickers list the devices of this opening of settings.
     pub(super) settings_devices_fresh: bool,
     /// Settings' camera preview, while it is on (Calls page, no call).
@@ -1407,6 +1411,10 @@ pub struct Prefs {
     pub notify_levels: HashMap<String, NotifyLevel>,
     #[serde(default)]
     pub speaker_device: Option<PreferredDevice>,
+    /// The camera a call starts on, by its name, when it is present (else
+    /// the first camera); `None` is the first camera.
+    #[serde(default)]
+    pub camera_device: Option<String>,
 }
 
 /// An audio device chosen in settings: its backend id, and its name for
@@ -1494,6 +1502,7 @@ impl Default for Prefs {
             camera_background: Default::default(),
             mic_device: None,
             speaker_device: None,
+            camera_device: None,
             mutes: HashMap::new(),
             notify_levels: HashMap::new(),
         }
@@ -1881,6 +1890,13 @@ impl AppRoot {
             let SelectEvent::Confirm(_) = ev;
             let ix = select.read(cx).selected_index(cx).map(|i| i.row);
             this.set_preferred_device(false, ix, cx);
+        })
+        .detach();
+        let camera_select = cx.new(|cx| SelectState::new(vec![SharedString::from(DEVICE_DEFAULT)], Some(gpui_component::IndexPath::new(0)), window, cx));
+        cx.subscribe(&camera_select, |this, select, ev: &SelectEvent<Vec<SharedString>>, cx| {
+            let SelectEvent::Confirm(_) = ev;
+            let ix = select.read(cx).selected_index(cx).map(|i| i.row);
+            this.set_preferred_camera(ix, cx);
         })
         .detach();
         cx.subscribe(&theme_search_input, |this, _, event: &InputEvent, cx| {
@@ -2342,6 +2358,8 @@ impl AppRoot {
             speaker_select,
             mic_choices: Vec::new(),
             speaker_choices: Vec::new(),
+            camera_select,
+            camera_choices: Vec::new(),
             settings_devices_fresh: false,
             settings_camera: None,
             theme_search: crate::ui::settings::ThemeSearch::Idle,

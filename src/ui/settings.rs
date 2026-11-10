@@ -121,7 +121,7 @@ fn setting_row(theme: Theme, title: &'static str, description: &'static str, con
 fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
     div()
         .w_full()
-        .min_h(px(50.))
+        .min_h(px(48.))
         .px(px(16.))
         .py(px(7.))
         .flex()
@@ -147,7 +147,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
     // Room above a group's heading, so a page's groups read apart (the
     // page scrolls where they don't all fit).
-    div().mt(px(14.)).mb(px(7.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(12.)).mb(px(6.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
@@ -326,7 +326,7 @@ impl AppRoot {
             card(
                 theme,
                 vec![
-                    setting_row(theme, "Your messages on the right", "In bubbles on the right, as official Teams sets them. When off, all messages align on the left.", bubbles_toggle.into_any_element()),
+                    setting_row(theme, "Your messages on the right", "Show your messages in bubbles on the right, as Teams does. Off: every message aligns left.", bubbles_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
                     setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
                 ],
@@ -400,6 +400,24 @@ impl AppRoot {
             s.set_items(speaker_names, window, cx);
             s.set_selected_index(Some(gpui_component::IndexPath::new(speaker_ix)), window, cx);
         });
+        // The cameras, by name; the preferred one listed though it is away.
+        let mut cameras: Vec<String> = crate::call::media::list_cameras().into_iter().map(|camera| camera.name).collect();
+        let camera_ix = match self.prefs.camera_device.as_ref() {
+            None => 0,
+            Some(name) => match cameras.iter().position(|camera| camera == name) {
+                Some(at) => at + 1,
+                None => {
+                    cameras.push(format!("{name} (not connected)"));
+                    cameras.len()
+                }
+            },
+        };
+        let camera_names: Vec<SharedString> = std::iter::once(SharedString::from(DEVICE_DEFAULT)).chain(cameras.iter().map(|name| SharedString::from(name.clone()))).collect();
+        self.camera_choices = cameras;
+        self.camera_select.update(cx, |s, cx| {
+            s.set_items(camera_names, window, cx);
+            s.set_selected_index(Some(gpui_component::IndexPath::new(camera_ix)), window, cx);
+        });
         self.settings_devices_fresh = true;
     }
 
@@ -416,6 +434,19 @@ impl AppRoot {
             return;
         }
         *slot = chosen;
+        self.prefs.save();
+        cx.notify();
+    }
+
+    /// The preferred camera: the picker's row, 0 being the first camera.
+    pub(super) fn set_preferred_camera(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
+        let chosen = row.filter(|r| *r > 0).and_then(|r| self.camera_choices.get(r - 1)).map(|name| name.trim_end_matches(" (not connected)").to_string());
+        if self.prefs.camera_device == chosen {
+            return;
+        }
+        self.prefs.camera_device = chosen;
+        // (A preview that is on would still show the camera it began on.)
+        self.settings_camera = None;
         self.prefs.save();
         cx.notify();
     }
@@ -440,8 +471,8 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(16.))
-            .bottom(px(16.))
+            .top(px(24.))
+            .bottom(px(24.))
             // (Clear of the rail, which shows whole behind the scrim: the
             // app stays in view as where the settings are over.)
             .left(px(84.))
@@ -464,9 +495,9 @@ impl AppRoot {
             }))
             .child(self.render_settings_sidebar(search_focused, cx))
             .child(self.render_settings_content(cx));
-        // A darker backdrop than a dialog's: the panel covers nearly all of
-        // the window, and the app showing at its edges is only clutter.
-        Overlay::modal("settings").dim(0.6).render(panel.into_any_element(), Layer::Settings, cx)
+        // A dialog's own backdrop (T3 Code's): the whole window, its rail
+        // and its controls with it, dimmed and blurred evenly.
+        Overlay::modal("settings").render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -559,7 +590,9 @@ impl AppRoot {
             .flex()
             .items_center()
             .justify_between()
-            .when(content_scrolled, |e| e.border_b_1().border_color(theme.border))
+            // (Always ruled off: what scrolls, and its bar, are below it.)
+            .border_b_1()
+            .border_color(if content_scrolled { theme.border_strong } else { theme.border })
             .child(
                 div()
                     .flex()
@@ -733,6 +766,7 @@ impl AppRoot {
             vec![
                 setting_row(theme, "Microphone", "Default microphone for calls.", device_select(&self.mic_select)),
                 setting_row(theme, "Speaker", "Default speaker for calls.", device_select(&self.speaker_select)),
+                setting_row(theme, "Camera", "Default camera for calls.", device_select(&self.camera_select)),
             ],
         );
         let camera = self.render_camera_settings(theme, cx);
@@ -1054,25 +1088,6 @@ impl AppRoot {
                     .bg(theme.raised)
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.overlay))
-                    .relative()
-                    // (Chosen: the ring and a tick, as a palette's is.)
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right(px(-6.))
-                                .top(px(-6.))
-                                .size(px(19.))
-                                .rounded_full()
-                                .bg(theme.accent)
-                                .border_2()
-                                .border_color(theme.raised)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("check", 11., gpui::white())),
-                        )
-                    })
                     .child(frame)
                     .child(
                         div()
@@ -1082,7 +1097,11 @@ impl AppRoot {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if on { theme.text } else { theme.text_secondary })
                             .flex()
+                            .items_center()
                             .justify_center()
+                            .gap(px(5.))
+                            // (Chosen: a tick before its name, as a palette's has.)
+                            .when(on, |d| d.child(icon("check", 12., theme.text)))
                             .child(pref.label()),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| this.set_theme_preference(pref, window, cx))),
@@ -1096,6 +1115,10 @@ impl AppRoot {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
             let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
+                // The accent ring is the palette on screen now; one chosen
+                // for the other appearance has a plain ring. Both say they
+                // are chosen with the tick in their caption.
+                let active = on && dark == theme.is_dark;
                 div()
                     .id(SharedString::from(key))
                     .relative()
@@ -1104,28 +1127,10 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if on { theme.accent } else { theme.border_strong })
+                    .border_color(if active { theme.accent } else if on { theme.text_secondary } else { theme.border_strong })
                     .cursor_pointer()
                     .hover(|d| d.border_color(theme.text_tertiary))
                     .child(theme_swatch(&t))
-                    // The one chosen says so with a tick, not its ring alone.
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .right(px(-6.))
-                                .top(px(-6.))
-                                .size(px(19.))
-                                .rounded_full()
-                                .bg(theme.accent)
-                                .border_2()
-                                .border_color(theme.raised)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("check", 11., gpui::white())),
-                        )
-                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
             // Each preview is named for the appearance it is for, small:
@@ -1134,6 +1139,10 @@ impl AppRoot {
             let half = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
                 div().flex().flex_col().items_center().gap(px(5.)).child(orb).child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .when(on, |d| d.child(icon("check", 11., theme.text)))
                         .text_size(px(11.))
                         .line_height(px(13.))
                         .whitespace_nowrap()

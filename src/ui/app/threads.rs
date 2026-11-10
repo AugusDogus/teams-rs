@@ -119,14 +119,10 @@ impl AppRoot {
         let pill = h_flex()
             .id(SharedString::from(format!("th-{}", msg.id)))
             .gap(px(7.))
-            .mt(px(6.))
-            .px(px(9.))
-            .h(px(32.))
+            .px(px(8.))
+            .h(px(30.))
             .items_center()
-            .rounded(px(8.))
-            // (A post with replies: a framed action the width of its post,
-            // the way in at its end; one with none offers Reply quietly.)
-            .when(count > 0, |d| d.border_1().border_color(t.border_strong))
+            .rounded(px(7.))
             .when(open, |d| d.bg(t.accent.opacity(0.12)))
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
@@ -157,12 +153,14 @@ impl AppRoot {
                     .child("·")
                     .child(format!("Last reply {time}"))
             }))
-            .when(count > 0, |d| d.child(div().flex_1()).child(icon("chevron-right", 14., t.text_tertiary)))
+            .when(count > 0, |d| d.child(icon("chevron-right", 14., t.text_tertiary)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_open_thread(Some(id.clone()), cx);
                 this.mark_thread_read_if_followed(&id, cx);
             }));
-        Some(pill.into_any_element())
+        // One footer under every post, closed off from it by a rule: the
+        // way into its replies where it has them, Reply where it has none.
+        Some(div().w_full().mt(px(8.)).pt(px(4.)).border_t_1().border_color(t.border).flex().child(pill).into_any_element())
     }
 
     /// The narrowest the main transcript is drawn beside the thread panel:

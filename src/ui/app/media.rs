@@ -1451,12 +1451,14 @@ impl AppRoot {
                                     .right(px(6.))
                                     .size(px(22.))
                                     .rounded(px(6.))
-                                    .bg(gpui::black().opacity(0.45))
+                                    .bg(gpui::black().opacity(0.7))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    // Always there, quietly; firmer under the pointer.
-                                    .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.bg(gpui::black().opacity(0.75)))
+                                    // Under the pointer only: on every picture
+                                    // of a thread it was a badge over each.
+                                    .opacity(0.)
+                                    .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.opacity(1.))
                                     .child(icon("maximize-2", 12., gpui::white())),
                             )
                             .into_any_element(),
