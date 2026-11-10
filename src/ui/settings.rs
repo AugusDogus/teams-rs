@@ -82,8 +82,9 @@ fn toggle_switch<E: 'static>(
 ) -> Stateful<gpui::Div> {
     const TRAVEL: f32 = 16.;
     let rest = if on { TRAVEL } else { 0. };
-    // On, the accent every other selected control uses, its knob white.
-    let knob = div().size(px(14.)).rounded_full().bg(if on { gpui::white() } else { theme.text_tertiary });
+    // On, the knob is the page's ground on a track of the text's tone, as
+    // T3 Code draws a switch: no accent on a control.
+    let knob = div().size(px(14.)).rounded_full().bg(if on { theme.canvas } else { theme.text_tertiary });
     let knob: AnyElement = if just_flipped {
         super::motion::knob_slide(SharedString::from(format!("{id}-knob-{on}")), knob, TRAVEL - rest, rest)
     } else {
@@ -97,11 +98,11 @@ fn toggle_switch<E: 'static>(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
-        // On is a softened accent: a page of switches isn't a page of the
-        // colour kept for what to act on.
-        .bg(if on { crate::theme::mix(theme.raised, theme.accent, 0.62) } else { theme.inset })
+        // On is neutral: a page of switches isn't a page of the colour
+        // kept for what to act on.
+        .bg(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { theme.inset })
         .border_1()
-        .border_color(if on { theme.accent } else { theme.border_strong })
+        .border_color(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { theme.border_strong })
         .flex()
         .items_center()
         .active(|e| e.opacity(0.8))
@@ -276,9 +277,9 @@ impl AppRoot {
                     .text_color(theme.text)
                     .child(value_label),
             )
-            // The filled stretch in the accent under a white thumb: where it
-            // stands shows without reading the number beside it.
-            .child(div().w(px(150.)).child(Slider::new(state).bg(theme.accent).text_color(gpui::white())))
+            // The filled stretch in the text's tone under a white thumb:
+            // where it stands shows without reading the number beside it.
+            .child(div().w(px(150.)).child(Slider::new(state).bg(crate::theme::mix(theme.canvas, theme.text, 0.7)).text_color(gpui::white())))
             .into_any_element()
     }
 
@@ -688,7 +689,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
-                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type.\nCtrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+Shift+S strikethrough.", rich_text_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type (Ctrl+B, Ctrl+I, Ctrl+U).", rich_text_toggle.into_any_element()),
             ],
         );
         let meetings = card(
@@ -759,10 +760,17 @@ impl AppRoot {
                     "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
                     record_toggle.into_any_element(),
                 ),
-                note_row(theme, "Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model."),
             ],
         );
-        div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()
+        // Where they go, as a note under the card: not a setting.
+        let recording_note = div()
+            .mt(px(8.))
+            .px(px(4.))
+            .text_size(px(12.5))
+            .line_height(px(18.))
+            .text_color(theme.text_tertiary)
+            .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
+        div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
     }
 
     /// The camera card: the background, chosen as pills, and a preview
@@ -889,14 +897,14 @@ impl AppRoot {
                 div()
                     .w_full()
                     .px(px(16.))
-                    .py(px(14.))
+                    .py(px(18.))
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .text_size(px(13.))
                     .line_height(px(18.))
                     .text_color(theme.text_secondary)
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child("No agents connected yet"))
+                    .child(div().mb(px(2.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("No agents connected yet"))
                     .child("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.")
                     .child("2. Sign in from the agent. A card at the top of the app's window asks whether to let it in."),
             ]
@@ -1239,11 +1247,10 @@ impl AppRoot {
                     // How to read the grid, before it.
                     // Which two are in use, said in words beside how to pick.
                     .child(
-                        div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
-                            "Light: {} · Dark: {}",
-                            palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
-                            palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
-                        )),
+                        div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child({
+                            let (light, dark) = (palette_name(light_choice.as_deref(), &self.prefs.imported_themes), palette_name(dark_choice.as_deref(), &self.prefs.imported_themes));
+                            if light == dark { format!("{light}, light and dark") } else { format!("Light: {light} · Dark: {dark}") }
+                        }),
                     )
                     .child(library),
             )

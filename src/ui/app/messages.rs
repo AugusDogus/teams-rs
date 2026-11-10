@@ -463,7 +463,7 @@ impl AppRoot {
                 div()
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_secondary)
+                    .text_color(t.text)
                     // Your own words quoted are headed as your messages are.
                     .child(if reply.author == self.my_name { div().child("You").into_any_element() } else { self.name_el(&reply.author) }),
             )
@@ -881,7 +881,9 @@ impl AppRoot {
             Some(style) => crate::ui::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
         };
-        tint_mentions(&shortened_links(&html).0, &self.my_name, &self.mention_tints)
+        let html = tint_mentions(&shortened_links(&html).0, &self.my_name, &self.mention_tints);
+        // A channel post's own heading line is its title.
+        if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
     }
 
     /// The fills a mention sits on, as hex: one of you in the accent, one
@@ -1926,23 +1928,8 @@ impl AppRoot {
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
-        // A label with a shape of its own, so yours are found without
-        // reading the names: bold on a neutral fill (the accent is kept
-        // for what is unread, picked or to act on).
-        let header_name = if msg.from_me {
-            div()
-                .px(px(6.))
-                .rounded(px(5.))
-                .bg(t.overlay_strong)
-                .text_size(px(12.5))
-                .line_height(px(17.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child("You")
-                .into_any_element()
-        } else {
-            self.name_el(&sender_name)
-        };
+        // Yours are headed "You", set as any other author's name is.
+        let header_name = if msg.from_me { self.name_el("You") } else { self.name_el(&sender_name) };
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -2243,6 +2230,51 @@ fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
             }
         }
         _ => Run::Starts,
+    }
+}
+
+/// A post whose first bold line reads as a heading (a paragraph that
+/// opens with a bold run of a dozen letters or more, alone on its line and
+/// not a label ending in a colon) has that line set as a title, a step up
+/// from the body. Posts carry no subject of their own when written this way.
+fn post_title(html: &str) -> String {
+    let mut from = 0;
+    while let Some(at) = html[from..].find("<p><strong>").map(|at| at + from) {
+        let inner = at + "<p><strong>".len();
+        let Some(close) = html[inner..].find("</strong>").map(|c| c + inner) else { break };
+        let after = &html[close + "</strong>".len()..];
+        let title = &html[inner..close];
+        let text = crate::util::html_to_text(title);
+        let letters = text.trim().chars().count();
+        // What follows the bold run: a line break (the paragraph goes on)
+        // or the paragraph's end.
+        let rest = if let Some(rest) = after.strip_prefix("<br>") {
+            Some(format!("<p>{}", rest.trim_start()))
+        } else {
+            after.strip_prefix("</p>").map(str::to_string)
+        };
+        match rest {
+            Some(rest) if (12..=90).contains(&letters) && !text.trim().ends_with(':') && !title.contains("<br") => {
+                return format!("{}<h4>{title}</h4>{rest}", &html[..at]);
+            }
+            _ => from = close,
+        }
+    }
+    html.to_string()
+}
+
+#[cfg(test)]
+mod post_title_tests {
+    use super::post_title;
+
+    #[test]
+    fn a_posts_bold_line_becomes_its_title() {
+        assert_eq!(post_title("<p>Hi all</p><p><strong>Margot: pending TOLs (#263)</strong><br>\r\nAsk can count them.</p>"), "<p>Hi all</p><h4>Margot: pending TOLs (#263)</h4><p>Ask can count them.</p>");
+        assert_eq!(post_title("<p><strong>Release notes for today</strong></p><p>Body</p>"), "<h4>Release notes for today</h4><p>Body</p>");
+        // A label before its value, a short bold word and bold inside a sentence stay as they are.
+        for same in ["<p><strong>User story:</strong> ADO 5978</p>", "<p><strong>Note</strong><br>Body</p>", "<p><strong>Margot: pending TOLs (#263)</strong> is ready</p>"] {
+            assert_eq!(post_title(same), same);
+        }
     }
 }
 

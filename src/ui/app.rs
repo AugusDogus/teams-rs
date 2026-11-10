@@ -413,7 +413,7 @@ fn uniform_target(handle: &gpui::UniformListScrollHandle) -> ScrollTarget {
     ScrollTarget::from(&handle.0.borrow().base_handle)
 }
 
-fn availability_label(availability: Option<&str>) -> &'static str {
+pub(super) fn availability_label(availability: Option<&str>) -> &'static str {
     match availability {
         Some("Available") => "Available",
         Some("Busy") => "Busy",
@@ -1058,6 +1058,9 @@ pub struct AppRoot {
     mention_tints: (String, String),
     /// The picked thread's post is opened out under its one-line summary.
     activity_context_open: bool,
+    /// The runs of reactions opened into their rows (each by its first
+    /// row's id).
+    activity_runs_open: std::collections::HashSet<String>,
     /// The message the picked row is about, marked in the conversation
     /// beside the feed.
     activity_peek_msg: Option<String>,
@@ -2229,6 +2232,7 @@ impl AppRoot {
             activity_peek: None,
             mention_tints: Self::mention_tint_hexes(cx),
             activity_context_open: false,
+            activity_runs_open: std::collections::HashSet::new(),
             activity_peek_msg: None,
             peeking: false,
             activity_smooth: SmoothScroll::default(),

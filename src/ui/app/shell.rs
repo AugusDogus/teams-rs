@@ -149,7 +149,7 @@ impl AppRoot {
             my_id: self.my_id.clone(),
             my_name: self.my_name.clone(),
             my_availability: self.my_presence.as_ref().and_then(|p| p.shown_availability()),
-            presence: self.presence_by_id.clone(),
+            presence: self.shown_presence(),
             loading: crate::ui::motion::past_delay(self.loading_chats_since),
         }
     }
@@ -560,7 +560,7 @@ impl AppRoot {
             return None;
         }
         if let Some(uid) = chat.user_id.as_deref() {
-            let availability = self.presence_by_id.get(uid).cloned();
+            let availability = self.shown_presence().get(uid).cloned();
             let mri = format!("8:orgid:{uid}");
             let hover_bg = t.overlay;
             // Presence beside the name; the actions at the bar's right
@@ -592,17 +592,15 @@ impl AppRoot {
                     // Their presence when the service gives one; nothing in
                     // its place when it doesn't (no "Unknown" as if a state).
                     // Someone typing to you is here, whatever the service
-                    // last said (its presence lags, or they appear
-                    // offline): "Active now", not "Offline" over them.
+                    // last said: `shown_presence` has them so, here and in
+                    // the list.
                     .map(|d| {
                         let label = availability_label(availability.as_deref());
-                        let typing = self.typing_line().is_some();
-                        let here = typing && matches!(label, "Unknown" | "Offline");
-                        if label == "Unknown" && !typing {
+                        if label == "Unknown" {
                             return d;
                         }
-                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(if here { Some("Available") } else { availability.as_deref() }, &t)))
-                            .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(if here { "Active now" } else { label }))
+                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(label))
                     })
                     .child(div().flex_1().min_w(px(12.)))
                     // Call them: a direct audio call, through the pre-join

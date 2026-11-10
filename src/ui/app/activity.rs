@@ -826,11 +826,20 @@ impl AppRoot {
         }
         // Virtualized: only the rows in view are built each frame, under
         // a heading for each stretch of days.
-        let items = std::rc::Rc::new(feed_items(&self.activity, keep));
+        let items = std::rc::Rc::new(fold_reactions(feed_items(&self.activity, keep), &self.activity, &self.activity_runs_open));
         let sizes: std::rc::Rc<Vec<gpui::Size<Pixels>>> = std::rc::Rc::new(
             items
                 .iter()
-                .map(|item| gpui::size(px(1.), px(match item { FeedItem::Heading(_) => ACTIVITY_HEADING_H, FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, activity_row_h) })))
+                .map(|item| {
+                    gpui::size(
+                        px(1.),
+                        px(match item {
+                            FeedItem::Heading(_) => ACTIVITY_HEADING_H,
+                            FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, activity_row_h),
+                            FeedItem::Run(_) => REACTION_ROW_H,
+                        }),
+                    )
+                })
                 .collect(),
         );
         let weak = cx.entity().downgrade();
@@ -851,6 +860,7 @@ impl AppRoot {
                         .child(*label)
                         .into_any_element(),
                     FeedItem::Row(ix) => this.render_activity_row(*ix, &t, &weak),
+                    FeedItem::Run(rows) => this.render_activity_run(rows, &t, &weak),
                 })
                 .collect::<Vec<_>>()
         })
@@ -973,6 +983,68 @@ impl AppRoot {
         )
     }
 
+    /// A run of one person's reactions as one row: who, the faces, and to
+    /// how many messages; a click opens it into its rows.
+    fn render_activity_run(&self, rows: &[usize], t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
+        let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(REACTION_ROW_H)).into_any_element() };
+        let unread = rows.iter().filter_map(|ix| self.activity.get(*ix)).any(|a| self.is_unread(a));
+        // The faces given, each once, newest first.
+        let mut keys: Vec<String> = Vec::new();
+        for a in rows.iter().filter_map(|ix| self.activity.get(*ix)) {
+            if let ActivityKind::Reaction { key } = &a.kind {
+                let key = reaction_key(key).to_string();
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        let hover_bg = t.overlay;
+        let avatar_id = first.actor_id.clone().unwrap_or_default();
+        let (app, run) = (app.clone(), first.id.clone());
+        div()
+            .h(px(REACTION_ROW_H))
+            .px(px(8.))
+            .py(px(2.))
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("activity-run-{}", first.id)))
+                    .h_full()
+                    .px(px(8.))
+                    .gap(px(9.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .active(|d| d.opacity(0.7))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |this, cx| {
+                            this.activity_runs_open.insert(run.clone());
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .when(unread, |d| d.bg(t.accent.opacity(0.11)))
+                    // Where a row has its unread dot, a run has the mark
+                    // that it opens (in the accent while any of it is unread).
+                    .child(div().size(px(8.)).flex_none().flex().items_center().justify_center().child(icon("chevron-right", 11., if unread { t.accent } else { t.text_tertiary })))
+                    .child(div().w(px(ACTIVITY_AVATAR_W)).flex_none().flex().justify_center().child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), 24.)))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(5.))
+                            .items_center()
+                            .text_size(px(13.))
+                            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                            .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child("reacted"))
+                            .children(keys.iter().take(3).map(|key| self.reaction_face(key, 16.)))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_tertiary).child(format!("to {} messages", rows.len())))
+                            .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// One feed row, 56 px tall, or taller where a mention or reply's
     /// words get a second line.
     fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
@@ -996,13 +1068,14 @@ impl AppRoot {
             let mut chars = place.chars();
             chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
         });
-        let compact_text = {
-            let what = if a.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { a.preview.clone() };
-            // In a chat with the person who reacted, their name again says nothing.
-            match place.as_deref() {
-                Some(place) if !place.eq_ignore_ascii_case(&a.actor) => format!("{place} · {what}"),
-                _ => what,
-            }
+        // What a reaction was to, in the message's own words (its place where
+        // it has none).
+        let compact_text = if a.preview.eq_ignore_ascii_case("image") {
+            "A picture".to_string()
+        } else if a.preview.is_empty() {
+            place.clone().unwrap_or_default()
+        } else {
+            a.preview.clone()
         };
         div()
             .h(px(activity_row_h(a)))
@@ -1031,6 +1104,11 @@ impl AppRoot {
                     div()
                         .relative()
                         .flex_none()
+                        // One column for every row's picture, so the names
+                        // under one another start at one edge.
+                        .w(px(ACTIVITY_AVATAR_W))
+                        .flex()
+                        .justify_center()
                         .child(if a.meeting.is_some() {
                             crate::ui::look::meeting_disc(36.)
                         } else {
@@ -1126,7 +1204,7 @@ const ACTIVITY_ROW_H: f32 = 56.;
 fn activity_row_h(a: &ActivityVm) -> f32 {
     // A reaction's one line.
     if matches!(a.kind, ActivityKind::Reaction { .. }) {
-        return 36.;
+        return REACTION_ROW_H;
     }
     let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
     let preview = 19. * preview_lines(a) as f32;
@@ -1177,17 +1255,57 @@ fn feed_time(a: &ActivityVm) -> Option<String> {
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 364.;
+const ACTIVITY_LIST_W: f32 = 432.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;
 
 /// What the feed lists: a heading over each stretch of days, then the rows
-/// (by their index in the feed) under it.
+/// (by their index in the feed) under it, a run of one person's reactions
+/// folded into one.
 #[derive(Debug, PartialEq)]
 enum FeedItem {
     Heading(&'static str),
     Row(usize),
+    Run(Vec<usize>),
+}
+
+/// A reaction's row, and a run of them folded.
+const REACTION_ROW_H: f32 = 36.;
+/// The column every row's picture sits in.
+const ACTIVITY_AVATAR_W: f32 = 36.;
+
+/// Reactions from one person, one after another, fold into one row
+/// ("reacted to 3 messages") until it is opened; `open` holds the id of
+/// each opened run's first row.
+fn fold_reactions(items: Vec<FeedItem>, feed: &[ActivityVm], open: &std::collections::HashSet<String>) -> Vec<FeedItem> {
+    let reactor = |ix: usize| feed.get(ix).filter(|a| matches!(a.kind, ActivityKind::Reaction { .. })).map(|a| a.actor_id.clone().unwrap_or_else(|| a.actor.clone()));
+    let flush = |run: &mut Vec<usize>, out: &mut Vec<FeedItem>| {
+        let rows = std::mem::take(run);
+        let opened = rows.first().and_then(|ix| feed.get(*ix)).is_some_and(|a| open.contains(&a.id));
+        if rows.len() > 1 && !opened {
+            out.push(FeedItem::Run(rows));
+        } else {
+            out.extend(rows.into_iter().map(FeedItem::Row));
+        }
+    };
+    let mut out = Vec::with_capacity(items.len());
+    let mut run: Vec<usize> = Vec::new();
+    for item in items {
+        let by = match item {
+            FeedItem::Row(ix) => reactor(ix),
+            _ => None,
+        };
+        if by.is_none() || run.first().is_some_and(|first| reactor(*first) != by) {
+            flush(&mut run, &mut out);
+        }
+        match (item, by) {
+            (FeedItem::Row(ix), Some(_)) => run.push(ix),
+            (item, _) => out.push(item),
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }
 
 /// The feed's rows, newest first, under "Today", "Yesterday" and

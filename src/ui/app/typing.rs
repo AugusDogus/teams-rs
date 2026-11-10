@@ -66,6 +66,27 @@ impl AppRoot {
         }
     }
 
+    /// Presence by person as the app shows it: the service's, except that
+    /// someone typing to you right now is here, whatever it last said (it
+    /// lags, or they appear offline). The chat's header and the list both
+    /// read this, so they agree.
+    pub(super) fn shown_presence(&self) -> std::collections::HashMap<String, String> {
+        let mut presence = self.presence_by_id.clone();
+        for (conv, list) in &self.typing_by_conv {
+            let live = || list.iter().filter(|t| t.since.elapsed() < TYPIST_TIMEOUT);
+            // Who is typing, by their id; in a chat of two, the other
+            // person, whose id the conversation's own carries.
+            let other = conv.strip_prefix("19:").and_then(|c| c.strip_suffix("@unq.gbl.spaces")).and_then(|pair| pair.split('_').find(|id| *id != self.my_id));
+            let typists = live().filter_map(|t| t.mri.strip_prefix("8:orgid:")).chain(other.filter(|_| live().next().is_some()));
+            for id in typists {
+                if matches!(super::availability_label(presence.get(id).map(String::as_str)), "Unknown" | "Offline") {
+                    presence.insert(id.to_string(), "Available".to_string());
+                }
+            }
+        }
+        presence
+    }
+
     /// A message from someone ends their typing.
     pub(super) fn typist_sent(&mut self, conv: &str, mri: &str) {
         if let Some(list) = self.typing_by_conv.get_mut(conv) {

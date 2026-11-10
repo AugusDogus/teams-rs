@@ -1012,38 +1012,68 @@ impl AppRoot {
                 Some("Declined") => "You declined",
                 _ => "You haven't responded",
             }));
-            // The three answers as one control, its parts side by side.
-            let mut respond = h_flex().gap(px(2.)).items_center().p(px(2.)).rounded(px(8.)).bg(t.overlay).border_1().border_color(t.border);
-            for (answer, label, current) in [
-                ("Accept", "Accept", e.response.as_deref() == Some("Accepted")),
-                ("Tentative", "Tentative", e.response.as_deref() == Some("TentativelyAccepted")),
-                ("Decline", "Decline", e.response.as_deref() == Some("Declined")),
-            ] {
-                let id = e.id.clone();
-                respond = respond.child(
-                    h_flex()
-                        .id(SharedString::from(format!("ev-dlg-rsvp-{answer}")))
-                        .gap(px(6.))
-                        .items_center()
-                        .px(px(10.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .when(current, |d| d.bg(t.overlay_strong))
-                        .when(answer == "Accept" && !join_leads, |d| d.bg(t.accent).text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD))
-                        .text_size(px(13.))
-                        .text_color(if current { t.text } else { t.text_secondary })
-                        .when(pending, |d| d.opacity(0.5))
-                        .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
-                        .when(current, |d| d.child(icon("check", 13., t.accent)))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !current {
-                                this.respond_to_event(&id, answer, cx);
-                            }
-                        })),
-                );
+            let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined"));
+            if answered {
+                // Answered, the three are one control with the answer given lit.
+                let mut respond = h_flex().gap(px(2.)).items_center().p(px(2.)).rounded(px(8.)).bg(t.overlay).border_1().border_color(t.border);
+                for (answer, label, current) in [
+                    ("Accept", "Accept", e.response.as_deref() == Some("Accepted")),
+                    ("Tentative", "Tentative", e.response.as_deref() == Some("TentativelyAccepted")),
+                    ("Decline", "Decline", e.response.as_deref() == Some("Declined")),
+                ] {
+                    let id = e.id.clone();
+                    respond = respond.child(
+                        h_flex()
+                            .id(SharedString::from(format!("ev-dlg-rsvp-{answer}")))
+                            .gap(px(6.))
+                            .items_center()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .when(current, |d| d.bg(t.overlay_strong))
+                            .text_size(px(13.))
+                            .text_color(if current { t.text } else { t.text_secondary })
+                            .when(pending, |d| d.opacity(0.5))
+                            .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
+                            .when(current, |d| d.child(icon("check", 13., t.accent)))
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !current {
+                                    this.respond_to_event(&id, answer, cx);
+                                }
+                            })),
+                    );
+                }
+                toolbar = toolbar.child(respond);
+            } else {
+                // Not yet answered, they are things to do, not a choice
+                // made: buttons apart, Accept the filled one until it is
+                // time to join.
+                for answer in ["Accept", "Tentative", "Decline"] {
+                    let id = e.id.clone();
+                    let leads = answer == "Accept" && !join_leads;
+                    toolbar = toolbar.child(
+                        div()
+                            .flex()
+                            .id(SharedString::from(format!("ev-dlg-rsvp-{answer}")))
+                            .px(px(14.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .text_size(px(13.))
+                            .map(|d| {
+                                if leads {
+                                    d.bg(t.accent).border_1().border_color(t.accent).text_color(gpui::white()).font_weight(FontWeight::SEMIBOLD)
+                                } else {
+                                    d.border_1().border_color(t.border_strong).text_color(t.text)
+                                }
+                            })
+                            .when(pending, |d| d.opacity(0.5))
+                            .when(!pending, |d| d.cursor_pointer().hover(move |d| if leads { d.opacity(0.9) } else { d.bg(hover_bg) }))
+                            .child(answer)
+                            .on_click(cx.listener(move |this, _, _, cx| this.respond_to_event(&id, answer, cx))),
+                    );
+                }
             }
-            toolbar = toolbar.child(respond);
         }
         // The meeting's own actions head the sheet beside its title; the
         // row under them is your answer alone.
@@ -1105,27 +1135,46 @@ impl AppRoot {
         }
 
         // The meetings it shares its time with.
-        let overlaps: Vec<String> = match (e.all_day, e.start, e.end) {
+        let overlaps: Vec<EventVm> = match (e.all_day, e.start, e.end) {
             (false, Some(start), Some(end)) => self
                 .events
                 .iter()
                 .filter(|o| o.id != e.id && !o.all_day && !o.cancelled)
                 .filter(|o| o.start.zip(o.end).is_some_and(|(s, en)| s < end && en > start))
-                .map(|o| o.subject.clone())
+                .cloned()
                 .collect(),
             _ => Vec::new(),
         };
-        // Who called it and where, on one line under the actions.
+        // Who called it, where, and what it runs into: a label and its
+        // value to a line, the values down one column.
         let fact = |name: &'static str, body: AnyElement| {
-            h_flex().min_w_0().gap(px(8.)).items_center().child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(name)).child(div().min_w_0().text_size(px(13.5)).child(body))
+            h_flex()
+                .min_w_0()
+                .gap(px(12.))
+                .items_start()
+                .child(div().flex_none().w(px(76.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_tertiary).child(name))
+                .child(div().min_w_0().flex_1().text_size(px(13.5)).line_height(px(20.)).child(body))
         };
-        let details = h_flex()
+        let overlap_rows = v_flex().children(overlaps.iter().enumerate().map(|(n, o)| {
+            let other = o.clone();
+            h_flex()
+                .id(("ev-dlg-overlap", n))
+                .gap(px(7.))
+                .items_center()
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                // The conflict's tone as a mark; the name is a way to that meeting.
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(t.warning))
+                .child(div().min_w_0().truncate().child(o.subject.clone()))
+                .children(o.start.zip(o.end).map(|(s, en)| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")))))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
+        }));
+        let details = v_flex()
             .px(px(4.))
-            .gap(px(22.))
-            .flex_wrap()
+            .gap(px(4.))
             .when(!e.organizer.is_empty(), |d| d.child(fact("Organizer", self.name_el(&e.organizer))))
             .child(fact("Where", self.event_location_el(e, "dlg", t)))
-            .when(!overlaps.is_empty(), |d| d.child(fact("Overlaps", div().text_color(t.warning).child(overlaps.join(", ")).into_any_element())));
+            .when(!overlaps.is_empty(), |d| d.child(fact("Overlaps", overlap_rows.into_any_element())));
 
         // The invitation's body scrolls within its card, under a scrollbar;
         // the details card above it stays put.
@@ -1825,7 +1874,7 @@ impl AppRoot {
                         .h(px((to - from) * HOUR_H + 4.))
                         .rounded(px(6.))
                         .overflow_hidden()
-                        .bg(t.warning.opacity(0.09))
+                        .bg(crate::theme::mix(t.canvas, t.text, 0.06))
                         // The block's edge in the conflict's tone; its first
                         // line says what it is.
                         .child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(t.warning.opacity(0.85)))
@@ -1896,13 +1945,20 @@ impl AppRoot {
                                     break;
                                 }
                             }
+                            // A name is whole or it is one line: never a
+                            // second line that is cut short too.
+                            for (have, need) in given.iter_mut().zip(&needs) {
+                                if *have < *need {
+                                    *have = 1.;
+                                }
+                            }
                             let total: f32 = given.iter().sum::<f32>().max(1.);
                             let before: f32 = given.iter().take(nth).sum();
                             let own = given.get(nth).copied().unwrap_or(1.);
                             (from * HOUR_H + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize, nth)
                         } else {
                             let each = room / count as f32;
-                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1), nth)
+                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., 1, nth)
                         }
                     });
                 let at = match slot {
@@ -2382,7 +2438,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one surface, not a card of its own: the block is the time they
         // share.
         .when(!in_conflict, |d| d.bg(fill))
-        .hover(|d| if in_conflict { d.bg(t.warning.opacity(0.14)) } else { d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })) })
+        .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
@@ -2428,7 +2484,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.
-        .when(in_conflict && row > 0, |d| d.border_t_1().border_color(t.warning.opacity(0.3)))
+        .when(in_conflict && row > 0, |d| d.border_t_1().border_color(t.border_strong))
         .child(title_row)
         .when(shows_time, |d| {
             d.child(

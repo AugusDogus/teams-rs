@@ -99,6 +99,17 @@ impl AppRoot {
             n => format!("{n} replies"),
         };
         let last_time = replies.and_then(|r| r.last()).map(|m| m.time.clone());
+        // Who has answered, the latest first, each once: up to three faces.
+        let mut repliers: Vec<(String, String)> = Vec::new();
+        for m in replies.into_iter().flatten().rev() {
+            let who = if m.from_me { (self.my_name.clone(), self.my_id.clone()) } else { (m.sender.clone(), m.sender_id.clone().unwrap_or_else(|| m.sender.clone())) };
+            if !repliers.contains(&who) {
+                repliers.push(who);
+            }
+            if repliers.len() == 3 {
+                break;
+            }
+        }
         let open = chat!(self).open_thread.as_deref() == Some(root);
         let id = msg.id.clone();
         let hover_bg = t.overlay;
@@ -119,7 +130,15 @@ impl AppRoot {
             .active(|d| d.opacity(0.65))
             // A discussion to open in the link's tone; a post with none yet
             // just offers to start one, quietly.
-            .child(icon("reply", 14., t.text_secondary))
+            // The faces of who answered where anyone has; the reply glyph
+            // where no one has yet.
+            .map(|d| {
+                if repliers.is_empty() {
+                    d.child(icon("reply", 14., t.text_secondary))
+                } else {
+                    d.child(h_flex().flex_none().gap(px(2.)).children(repliers.iter().map(|(name, id)| self.look().avatar_el(&self.shown_name(name), id, Some(id), 18.))))
+                }
+            })
             .child(
                 div()
                     .text_size(px(13.))
