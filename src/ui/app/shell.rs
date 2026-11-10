@@ -1351,7 +1351,9 @@ impl AppRoot {
                     // The views as one segmented control, the one shown
                     // raised in it.
                     let mut views = h_flex().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.overlay);
-                    for (id, label, view) in [("cal-d", "Day", CalView::Day), ("cal-ww", "Work week", CalView::WorkWeek), ("cal-w", "Week", CalView::Week), ("cal-m", "Month", CalView::Month)] {
+                    // (Beside the sidebar the bar is short of room: "Work" for the work week.)
+                    let work_week = if self.chat_area_w < 860. { "Work" } else { "Work week" };
+                    for (id, label, view) in [("cal-d", "Day", CalView::Day), ("cal-ww", work_week, CalView::WorkWeek), ("cal-w", "Week", CalView::Week), ("cal-m", "Month", CalView::Month)] {
                         let on = self.cal_view == view;
                         views = views.child(
                             div()
