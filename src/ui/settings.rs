@@ -1076,11 +1076,13 @@ impl AppRoot {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.raised)
+                // The theme's name heads its card, over its two previews.
+                .child(div().h(px(28.)).px(px(12.)).pt(px(8.)).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
                 .child(
                     div()
-                        .h(px(86.))
+                        .h(px(84.))
                         .px(px(12.))
-                        .pt(px(6.))
+                        .pb(px(6.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1088,7 +1090,6 @@ impl AppRoot {
                         .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
                         .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
-                .child(div().h(px(24.)).px(px(12.)).pb(px(6.)).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
         for p in crate::theme::built_in_palettes() {

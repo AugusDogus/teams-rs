@@ -1894,8 +1894,11 @@ impl AppRoot {
         // not a column of tinted boxes on two sides. A channel's post keeps
         // its card.
         let flat = post_footer.is_none();
+        // Your own are headed "You": in one column, that is what tells
+        // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
+        let header_name = if msg.from_me { div().child("You").into_any_element() } else { self.name_el(&sender_name) };
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -1932,23 +1935,8 @@ impl AppRoot {
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(t.text)
-                                        .child(self.name_el(&sender_name)),
+                                        .child(header_name),
                                 )
-                                // Yours, marked: in one column the name
-                                // alone took a second look.
-                                .when(msg.from_me, |d| {
-                                    d.child(
-                                        div()
-                                            .px(px(5.))
-                                            .rounded(px(4.))
-                                            .bg(t.overlay_strong)
-                                            .text_size(px(10.5))
-                                            .line_height(px(15.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(t.text_secondary)
-                                            .child("You"),
-                                    )
-                                })
                                 .child(
                                     div()
                                         .text_size(px(12.))

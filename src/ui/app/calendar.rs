@@ -2192,7 +2192,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .min_w_0()
                 // Side by side, a size down and a third line: a narrow
                 // card's title is what tells it from its neighbour.
-                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer) })
+                // On one row the title has what the start and the mark
+                // leave, and they sit at the trailing edge, card after card.
+                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
                 .text_size(px(if cramped { 11. } else { 12. }))
                 .when(cramped, |d| d.line_height(px(14.)))
                 // Two rows in a half-hour's height: the lines set close.
@@ -2202,8 +2204,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
-        .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
-        .when(one_row && !cramped && mark_fits, |d| d.child(div().flex_1()).children(answer_mark()));
+        .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
+        .when(one_row && !cramped && mark_fits, |d| d.children(answer_mark()));
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
