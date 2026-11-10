@@ -754,7 +754,8 @@ impl AppRoot {
         let t = Theme::current(cx);
         // The text's own colour under its underline: the accent is for what
         // is unread, yours, picked or the thing to press, and a message full
-        // of links reads as text. Hovering one brings up the link tone.
+        // of links reads as text. Hovering one brings up the link tone,
+        // which is also what a mention's name is drawn in.
         let soft = t.text;
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
@@ -896,10 +897,9 @@ impl AppRoot {
         if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
     }
 
-    /// The fills a mention sits on, as hex: one of you in the accent, one
-    /// of anyone else a neutral lift. Links being the text's colour, a
-    /// name is told from the words around it by its ground, as Slack and
-    /// Discord set a mention.
+    /// The fills a mention can sit on, as hex: one of you in the accent
+    /// (anyone else's name is drawn in the link tone with no fill, so the
+    /// second is not in use).
     pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
         let t = Theme::current(cx);
         let hex = |c: Hsla| {
@@ -1882,15 +1882,9 @@ impl AppRoot {
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
                                                     .text_size(px(14.))
                                                     .text_color(t.message_text)
-                                                    .when_some(msg.reply.as_ref(), |d, r| {
-                                                    // The message directly above, quoted, would be
-                                                    // the same words twice running: a line says so.
-                                                    if self.quotes_message_above(ix, r) {
-                                                        d.child(h_flex().mb(px(2.)).gap(px(5.)).items_center().text_size(px(12.)).text_color(t.text_tertiary).child(icon("reply", 12., t.text_tertiary)).child("Replying to the message above"))
-                                                    } else {
-                                                        d.child(self.render_reply_card(msg, r, t))
-                                                    }
-                                                })
+                                                    // (The message directly above, quoted, would be
+                                                // the same words twice running: no card for it.)
+                                                .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -1961,6 +1955,9 @@ impl AppRoot {
         // heads it, apart from its reactions; under a message that has no
         // such line.
         let mut delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
+        // A reply to the message directly above says so with a glyph on
+        // its time's line, in place of a quote of it.
+        let answers_above = msg.reply.as_ref().is_some_and(|r| self.quotes_message_above(ix, r));
         let (header_delivery, later_delivery) = match run {
             Run::Starts => (delivery.take(), None),
             Run::ContinuesLater => (None, delivery.take()),
@@ -1973,7 +1970,7 @@ impl AppRoot {
             // A hairline after a post, before the next.
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
-            .when(is_post, |d| d.px(px(12.)).pb(px(8.)).mb(px(8.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.035)))
+            .when(is_post, |d| d.px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
                 d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(crate::theme::mix(t.canvas, t.text, 0.08)).border_1().border_color(t.border_strong))
             })
@@ -2012,6 +2009,7 @@ impl AppRoot {
                                         .child(clock_time(msg)),
                                 )
                                 .children(header_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
+                                .when(answers_above, |d| d.child(icon("reply", 12., t.text_tertiary)))
                                 .into_any_element(),
                         ))
                     })
@@ -2022,7 +2020,8 @@ impl AppRoot {
                                 .gap(px(6.))
                                 .items_baseline()
                                 .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
-                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen))),
+                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
+                                .when(answers_above, |d| d.child(icon("reply", 12., t.text_tertiary))),
                         )
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
@@ -2067,15 +2066,9 @@ impl AppRoot {
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
-                                                .when_some(msg.reply.as_ref(), |d, r| {
-                                                    // The message directly above, quoted, would be
-                                                    // the same words twice running: a line says so.
-                                                    if self.quotes_message_above(ix, r) {
-                                                        d.child(h_flex().mb(px(2.)).gap(px(5.)).items_center().text_size(px(12.)).text_color(t.text_tertiary).child(icon("reply", 12., t.text_tertiary)).child("Replying to the message above"))
-                                                    } else {
-                                                        d.child(self.render_reply_card(msg, r, t))
-                                                    }
-                                                })
+                                                // (The message directly above, quoted, would be
+                                                // the same words twice running: no card for it.)
+                                                .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -2194,11 +2187,11 @@ mod link_tests {
             Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments"), None);
-        // A mention's name sits on your tint where it names you, the other's otherwise.
+        // A mention's name sits on your tint where it names you, and on nothing otherwise.
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><a href=\"mention:0\"><mark color=\"#aa0000\">Ada Byron</mark></a> and <a href=\"mention:1\"><mark color=\"#333333\">Julian</mark></a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><a href=\"mention:0\"><mark color=\"#aa0000\">Ada Byron</mark></a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2382,9 +2375,16 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         };
         let inner = &tag[tag_end + 1..close];
         let named = crate::util::html_to_text(inner);
-        let tint = if named.trim() == my_name { &tints.0 } else { &tints.1 };
         out.push_str(&tag[..=tag_end]);
-        out.push_str(&format!("<mark color=\"{tint}\">{inner}</mark></a>"));
+        // A mention of you sits on your tint; anyone else's is the name
+        // in the link tone alone (a fill behind every name read as text
+        // selected).
+        if named.trim() == my_name {
+            out.push_str(&format!("<mark color=\"{}\">{inner}</mark></a>", tints.0));
+        } else {
+            out.push_str(inner);
+            out.push_str("</a>");
+        }
         rest = &tag[close + 4..];
     }
     out.push_str(rest);

@@ -100,7 +100,7 @@ fn toggle_switch<E: 'static>(
         .cursor_pointer()
         // On is neutral: a page of switches isn't a page of the colour
         // kept for what to act on.
-        .bg(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { theme.inset })
+        .bg(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { crate::theme::mix(theme.canvas, theme.text, 0.14) })
         .border_1()
         .border_color(if on { crate::theme::mix(theme.canvas, theme.text, 0.82) } else { theme.border_strong })
         .flex()
@@ -147,7 +147,9 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 /// A section's title over its card: 15 px semibold, out at the card's
 /// edge a tier above the rows' 14 px labels (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(10.)).mb(px(6.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    // Room above a group's heading, so a page's groups read apart (the
+    // page scrolls where they don't all fit).
+    div().mt(px(20.)).mb(px(8.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
@@ -549,7 +551,7 @@ impl AppRoot {
             SettingsPage::Agents => self.render_agents_settings(cx),
         };
         // Room between the header and the first section's heading.
-        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(6.)).child(body);
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-4.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
             .h(px(46.))
@@ -681,7 +683,6 @@ impl AppRoot {
             vec![
                 setting_row(theme, "Desktop notifications", "One for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
                 setting_row(theme, "Notification sound", "Play Teams' notification sound with each notification.", sound_toggle.into_any_element()),
-                setting_row(theme, "Meeting reminders", "A notification when a meeting's reminder comes due, with Join and Dismiss.", reminders_toggle.into_any_element()),
                 setting_row(theme, "Keep this computer active", "Notifications stay here when the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
             ],
         );
@@ -694,7 +695,10 @@ impl AppRoot {
         );
         let meetings = card(
             theme,
-            vec![setting_row(theme, "Open meetings in a separate window", "Meetings and calls get their own window. Off, they show over the main window.", meeting_toggle.into_any_element())],
+            vec![
+                setting_row(theme, "Meeting reminders", "A notification when a meeting's reminder comes due, with Join and Dismiss.", reminders_toggle.into_any_element()),
+                setting_row(theme, "Open meetings in a separate window", "Meetings and calls get their own window. Off, they show over the main window.", meeting_toggle.into_any_element()),
+            ],
         );
         let privacy = card(
             theme,
@@ -740,8 +744,8 @@ impl AppRoot {
         let devices = card(
             theme,
             vec![
-                setting_row(theme, "Microphone", "What meetings and calls start on. The pre-join screen can change it for one call.", device_select(&self.mic_select)),
-                setting_row(theme, "Speaker", "Where meetings and calls play. The pre-join screen can change it too.", device_select(&self.speaker_select)),
+                setting_row(theme, "Microphone", "What meetings and calls start on.", device_select(&self.mic_select)),
+                setting_row(theme, "Speaker", "Where meetings and calls play.", device_select(&self.speaker_select)),
             ],
         );
         let camera = self.render_camera_settings(theme, cx);
@@ -770,7 +774,9 @@ impl AppRoot {
             .line_height(px(18.))
             .text_color(theme.text_tertiary)
             .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
-        div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
+        // Said once, under the two it is true of.
+        let devices_note = div().mt(px(8.)).px(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_tertiary).child("The pre-join screen can change these for one call.");
+        div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Camera")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
     }
 
     /// The camera card: the background, chosen as pills, and a preview

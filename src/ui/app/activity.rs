@@ -794,7 +794,7 @@ impl AppRoot {
                         px(1.),
                         px(match item {
                             FeedItem::Heading(_) => ACTIVITY_HEADING_H,
-                            FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, activity_row_h),
+                            FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, |a| self.activity_row_h(a)),
                             FeedItem::Run(_) => ACTIVITY_ROW_H,
                         }),
                     )
@@ -928,8 +928,8 @@ impl AppRoot {
     }
 
     /// A run of one person's reactions as one row, in a row's own shape:
-    /// who reacted and when, then where, the latest of the messages and how
-    /// many more; a click opens it into its rows.
+    /// who reacted how many times, where and when, then the latest of the
+    /// messages; a click opens it into its rows.
     fn render_activity_run(&self, rows: &[usize], t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let unread = rows.iter().filter_map(|ix| self.activity.get(*ix)).any(|a| self.is_unread(a));
@@ -995,31 +995,34 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
-                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child("reacted"))
-                                    .child(div().flex_1())
+                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
                             )
-                            // The latest of them in its words, and how many more.
-                            .child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .items_center()
-                                    .text_size(px(13.))
-                                    .line_height(px(19.))
-                                    .children(place.map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(format!("{place} ·"))))
-                                    .child(div().min_w_0().truncate().text_color(t.text_secondary).child(latest))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(match rows.len() - 1 {
-                                        1 => "+1 more reaction".to_string(),
-                                        more => format!("+{more} more reactions"),
-                                    })),
-                            ),
+                            // The latest of them in its words.
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(t.text_secondary).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
                     ),
             )
             .into_any_element()
     }
 
-    /// One feed row: two lines, as every row is.
+    /// Where a row happened, for the head of its words: not in a chat with
+    /// the person, whose name is on the row, nor on a notice from the
+    /// calendar, which says so with its picture and its verb.
+    fn row_place(&self, a: &ActivityVm) -> Option<String> {
+        let (_, place) = self.activity_line(a);
+        place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor))
+    }
+
+    /// A row's height: two lines, or three where a mention or a reply's
+    /// words (what the row is for) need a second line.
+    fn activity_row_h(&self, a: &ActivityVm) -> f32 {
+        let lead = self.row_place(a).map_or(0, |place| place.chars().count() + 3);
+        if words_wrap(a, lead) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
+    }
+
+    /// One feed row: who did what and when, over where and the words.
     fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let hover_bg = t.overlay;
@@ -1049,8 +1052,9 @@ impl AppRoot {
         // a notice from the calendar, which says so with its picture and
         // its verb.
         let place = place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor));
+        let lead = place.map(|place| format!("{place} · ")).unwrap_or_default();
         div()
-            .h(px(activity_row_h(a)))
+            .h(px(self.activity_row_h(a)))
             .px(px(8.))
             .py(px(2.))
             .child(
@@ -1102,41 +1106,40 @@ impl AppRoot {
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                // What happened to you leads: a mention, a
-                                // reply, an invitation or a cancellation has
-                                // a bold name and its verb in the text's
-                                // colour; a reaction's steps back.
+                                // What is new is bold; once read, a mention,
+                                // a reply, an invitation or a cancellation
+                                // keeps the text's colour and a reaction
+                                // steps back.
                                 .child(
                                     div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(if weighty { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .flex_none()
+                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                                         .text_color(if weighty || unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
-                                .child(div().flex_none().when(weighty, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb))
-                                .child(div().flex_1())
+                                .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb))
+                                .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
                         )
-                        .child(
-                            h_flex()
-                                .gap(px(5.))
-                                .items_center()
+                        // Where it was heads the words, quietly, and runs on
+                        // into them; words said to you have a second line
+                        // where the two need one. A message that was a
+                        // picture alone comes as the bare word "image": said
+                        // as what it was, with its glyph.
+                        .child(if picture {
+                            h_flex().gap(px(6.)).items_center().h(px(19.)).text_size(px(13.)).text_color(t.text_secondary).child(icon("image", 13., t.text_secondary)).child("A picture").into_any_element()
+                        } else {
+                            div()
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                .children(place.map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(format!("{place} ·"))))
-                                // A message that was a picture alone comes as
-                                // the bare word "image": said as what it was,
-                                // with its glyph.
-                                .child(if picture {
-                                    h_flex().gap(px(6.)).items_center().text_color(t.text_secondary).child(icon("image", 13., t.text_secondary)).child("A picture").into_any_element()
-                                } else {
-                                    div().flex_1().min_w_0().truncate().text_color(if to_you { t.text } else { t.text_secondary }).child(words).into_any_element()
-                                }),
-                        ),
+                                .text_color(if to_you { t.text } else { t.text_secondary })
+                                .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                .child(placed_words(lead, &words, t))
+                                .into_any_element()
+                        }),
                 ),
         )
         .into_any_element()
@@ -1147,9 +1150,20 @@ impl AppRoot {
 /// (`activity_row_h`); the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 52.;
 
-/// A row's height: two lines, whatever it is.
-fn activity_row_h(_: &ActivityVm) -> f32 {
-    ACTIVITY_ROW_H
+/// Whether a row's words get two lines: what was said to you, too long
+/// for one after the `lead` letters of where it was. By its letters: a
+/// row's height is set before it is drawn.
+fn words_wrap(a: &ActivityVm, lead: usize) -> bool {
+    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > ACTIVITY_LIST_W - 110.
+}
+
+/// A row's words after where it was: one run of text, the place in a
+/// quieter tone at its head.
+fn placed_words(lead: String, words: &str, t: &Theme) -> gpui::StyledText {
+    let quiet = gpui::HighlightStyle { color: Some(t.text_tertiary), ..Default::default() };
+    let end = lead.len();
+    let text = gpui::StyledText::new(format!("{lead}{words}"));
+    if end == 0 { text } else { text.with_highlights([(0..end, quiet)]) }
 }
 
 /// A post's first bold run that reads as a heading (a dozen letters or

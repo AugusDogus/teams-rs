@@ -43,6 +43,11 @@
 #                                Links whose href starts with `mention:` (a
 #                                person's name in a message) take the link
 #                                colour but no underline.
+#   gpui-component-mention-tone.patch
+#                                A `mention:` link is drawn in the theme's
+#                                `link_hover` colour, so the app can set a
+#                                link in the text's colour (underlined) and
+#                                a mention in the link tone, with no fill.
 #   gpui-component-link-under-pointer.patch
 #                                text::link_under_pointer(): the link the
 #                                pointer is over (with its text element's
@@ -130,7 +135,8 @@ PATCHES="blockquote-style copy-paragraph-lines effect-layers-compat
 inline-flow-text-style link-under-pointer mention-links notification-image
 popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
-word-drag-selection html-line-break flow-single-run inline-flow-captured-style"
+word-drag-selection html-line-break flow-single-run inline-flow-captured-style
+mention-tone"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

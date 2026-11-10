@@ -439,7 +439,10 @@ impl SidebarView {
                             .min_w_0()
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.))
-                            .text_color(t.text)
+                            // The team that is open heads its channels; the
+                            // rest stand back (one with something new doesn't).
+                            .text_color(if expanded || unread { t.text } else { t.text_secondary })
+                            .when(expanded, |d| d.font_weight(FontWeight::MEDIUM))
                             .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )

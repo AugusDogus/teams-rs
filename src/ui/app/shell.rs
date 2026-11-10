@@ -736,7 +736,17 @@ impl AppRoot {
             })
             .flatten();
         // When it next is, beside its name.
-        let next = details.as_ref().filter(|e| e.end.is_some_and(|end| end > now)).map(Self::event_when);
+        let next = details.as_ref().filter(|e| e.end.is_some_and(|end| end > now)).and_then(|e| e.start).map(|start| {
+            if start <= now {
+                return "On now".to_string();
+            }
+            let day = match (start.date_naive() - now.date_naive()).num_days() {
+                0 => "today".to_string(),
+                1 => "tomorrow".to_string(),
+                _ => start.format("%a, %b %-d").to_string(),
+            };
+            format!("Next: {day}, {}", start.format("%-I:%M %p"))
+        });
         Some(
             h_flex()
                 .flex_1()

@@ -1,0 +1,30 @@
+diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
+index 0c53498..8e811bd 100644
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -1443,6 +1443,12 @@ impl Paragraph {
+ 
+                     if let Some(mut link_mark) = style.link.clone() {
+                         highlight.color = Some(cx.theme().link);
++                        // A mention is a name in the link tone a link takes
++                        // under the pointer: told from the words round it
++                        // by its colour, with no ground behind it.
++                        if link_mark.url.starts_with("mention:") {
++                            highlight.color = Some(cx.theme().link_hover);
++                        }
+                         // A `mention:` link is a person's name coloured like
+                         // a link, not something to open: no underline.
+                         if !link_mark.url.starts_with("mention:") {
+@@ -1566,6 +1572,12 @@ impl Paragraph {
+ 
+                     if let Some(mut link_mark) = style.link.clone() {
+                         highlight.color = Some(cx.theme().link);
++                        // A mention is a name in the link tone a link takes
++                        // under the pointer: told from the words round it
++                        // by its colour, with no ground behind it.
++                        if link_mark.url.starts_with("mention:") {
++                            highlight.color = Some(cx.theme().link_hover);
++                        }
+                         // A `mention:` link is a person's name coloured like
+                         // a link, not something to open: no underline.
+                         if !link_mark.url.starts_with("mention:") {
