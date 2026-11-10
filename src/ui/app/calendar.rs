@@ -1391,7 +1391,7 @@ impl AppRoot {
             Some(_) => {
                 // (Of the others: your own answer is on the row above.)
                 let mut parts = vec![match others("Accepted").len() {
-                    0 => "No one else has accepted".to_string(),
+                    0 => format!("{} invited · none accepted yet", invited.len()),
                     accepted => format!("{accepted} of {} accepted", invited.len()),
                 }];
                 parts.extend(GROUPS[1..3].iter().filter_map(|(group, word)| Some(others(group).len()).filter(|n| *n > 0).map(|n| format!("{n} {word}"))));
@@ -1572,7 +1572,7 @@ impl AppRoot {
         // view, ringed, and the week round it undimmed); centred over a
         // dimmed window anywhere else.
         match placed {
-            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).dim(0.3).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
             None => overlay::Overlay::modal("event-modal").dim(0.55).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
         }
     }
@@ -2176,10 +2176,12 @@ impl AppRoot {
                         // the card it shares the time with.)
                         .absolute()
                         .right(px(4.))
-                        .top(px(sf * HOUR_H + 4.))
-                        .size(px(CANCELLED_W))
-                        .rounded(px(4.))
-                        .when(picked, |d| d.bg(t.overlay_strong))
+                        .top(px(sf * HOUR_H + 3.5))
+                        .size(px(CANCELLED_W - 2.))
+                        .rounded(px(5.))
+                        // (A little of the page's own ground under it, so
+                        // it is found on the card: no frame.)
+                        .bg(if picked { t.overlay_strong } else { t.canvas.opacity(0.5) })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -2188,7 +2190,7 @@ impl AppRoot {
                         .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
                         // (A calendar struck out, not a bare cross: a cross
                         // beside a card reads as the way to close it.)
-                        .child(icon("calendar-x", 13., t.text_secondary))
+                        .child(icon("calendar-x", 15., t.text_secondary))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -2672,7 +2674,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 div().flex_none().h(px(16.)).flex().items_center().child(
                     // An open ring, even all round, in the text's own
                     // colour: the one that waits on you is the brighter.
-                    div().size(px(11.)).rounded_full().border_2().border_color(if past { t.text_secondary } else { t.text }),
+                    div().size(px(11.)).rounded_full().border_2().border_color(if past { t.text_tertiary } else { t.text }),
                 ),
             )
         })
@@ -2691,7 +2693,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .font_weight(FontWeight::MEDIUM)
                 // (Ended: its name a little back, still the text's colour
                 // in the main; its ground and its time are what dim.)
-                .text_color(if past { t.text_secondary } else { t.text })
+                .text_color(if past { t.text_tertiary } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
@@ -2706,7 +2708,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // room for.
     // (And how you answered, in words: not told by colour alone.)
     let answer = match e.response.as_deref() {
-        _ if e.cancelled => "Cancelled",
+        _ if e.cancelled => "Canceled",
         Some("Organizer") => "Your meeting",
         Some("Accepted") => "Accepted",
         Some("TentativelyAccepted") => "Tentative",
@@ -2830,7 +2832,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
 }
 
 /// The width of a cancelled meeting's marker at a day column's edge.
-const CANCELLED_W: f32 = 18.;
+const CANCELLED_W: f32 = 22.;
 
 /// A day's timed meetings as the grid lays them: those that stand in
 /// lanes, and the cancelled ones at the time of a meeting still on, which

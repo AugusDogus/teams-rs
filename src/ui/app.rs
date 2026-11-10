@@ -290,17 +290,17 @@ struct LiveMeeting {
     conversation_url: Option<String>,
 }
 
-/// "23m 56s", "1h 2m", "45s".
+/// "24 min", "1 h 2 min", "45 sec": as a running call's time is written.
 fn short_duration(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
     if h > 0 {
-        format!("{h}h {m}m")
+        format!("{h} h {m} min")
     } else if m > 0 {
         // To the minute, as an hour's is: a meeting's length isn't timed
         // to the second.
-        format!("{}m", m + u64::from(s >= 30))
+        format!("{} min", m + u64::from(s >= 30))
     } else {
-        format!("{s}s")
+        format!("{s} sec")
     }
 }
 
@@ -702,6 +702,9 @@ pub struct AppRoot {
     event_menu: Option<(EventVm, gpui::Point<Pixels>)>,
     /// A right-clicked link's menu: the link and where it was clicked.
     link_menu: Option<(String, gpui::Point<Pixels>)>,
+    /// The chats found with a call running when their newest messages
+    /// were last fetched (the open chat's is read from its transcript).
+    live_chats: std::collections::HashSet<String>,
     /// The link the pointer is over in a transcript, and whose: its whole
     /// address is shown at that transcript's foot.
     hovered_link: Option<(Pane, String)>,
@@ -1814,6 +1817,7 @@ impl AppRoot {
                 my_name: my_name.clone(),
                 my_availability: None,
                 presence: HashMap::new(),
+                live: std::collections::HashSet::new(),
                 loading: false,
             };
             let scroll = sidebar_scroll.clone();
@@ -2075,6 +2079,7 @@ impl AppRoot {
             event_menu: None,
             link_menu: None,
             hovered_link: None,
+            live_chats: std::collections::HashSet::new(),
             newest_seen: HashMap::new(),
             channel_notify: HashMap::new(),
             channel_notify_pending: HashSet::new(),

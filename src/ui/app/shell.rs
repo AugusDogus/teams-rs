@@ -150,6 +150,15 @@ impl AppRoot {
             my_name: self.my_name.clone(),
             my_availability: self.my_presence.as_ref().and_then(|p| p.shown_availability()),
             presence: self.shown_presence(),
+            // The calls known to be running: in the chats whose newest
+            // messages were fetched, and in the one that is open.
+            live: {
+                let mut live = self.live_chats.clone();
+                if let Some(open) = self.panes[Pane::Main as usize].selected.clone().filter(|_| self.open_chat_is_live()) {
+                    live.insert(open);
+                }
+                live
+            },
             loading: crate::ui::motion::past_delay(self.loading_chats_since),
         }
     }
@@ -528,7 +537,7 @@ impl AppRoot {
                     now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
                     cancelled: e.cancelled,
                     response: match e.response.as_deref() {
-                        _ if e.cancelled => "Cancelled",
+                        _ if e.cancelled => "Canceled",
                         Some("Accepted") => "Accepted",
                         Some("TentativelyAccepted") => "Tentative",
                         Some("Declined") => "Declined",

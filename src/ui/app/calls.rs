@@ -1528,6 +1528,12 @@ impl AppRoot {
         live_call(chat!(self).messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))))
     }
 
+    /// Whether the main pane's chat has a call running (for its row in
+    /// the list).
+    pub(super) fn open_chat_is_live(&self) -> bool {
+        live_call(self.panes[Pane::Main as usize].messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e)))).is_some()
+    }
+
     /// Dev hook: `TEAMS_DEBUG_LIVE=<minutes>` in a test copy puts a
     /// "meeting started" line of that long ago at the foot of the open
     /// meeting chat, so its header and transcript are drawn as they are
@@ -2661,7 +2667,7 @@ pub(super) fn live_elapsed(started_ms: i64) -> String {
     }
 }
 
-fn live_call<'a>(events: impl Iterator<Item = (&'a str, &'a CallEvent)>) -> Option<LiveMeeting> {
+pub(super) fn live_call<'a>(events: impl Iterator<Item = (&'a str, &'a CallEvent)>) -> Option<LiveMeeting> {
     let mut live: Vec<LiveMeeting> = Vec::new();
     for (msg_id, event) in events {
         if event.ended {

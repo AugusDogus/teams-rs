@@ -690,7 +690,7 @@ impl AppRoot {
         let privacy = card(
             theme,
             vec![
-                setting_row(theme, "Anonymise file names", "Send attachments under a made-up name. Your own file keeps its name.", anonymise_toggle.into_any_element()),
+                setting_row(theme, "Anonymize file names", "Send attachments under a made-up name. Your own file keeps its name.", anonymise_toggle.into_any_element()),
                 setting_row(theme, "Streamer mode", "Blur names and pictures while you stream or record.", streamer_toggle.into_any_element()),
             ],
         );

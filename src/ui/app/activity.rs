@@ -1086,7 +1086,7 @@ impl AppRoot {
                             .gap(px(1.))
                             .child(
                                 h_flex()
-                                    .gap(px(5.))
+                                    .gap(px(3.5))
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
@@ -1217,7 +1217,7 @@ impl AppRoot {
                         // where and the words it is about.
                         .child(
                             h_flex()
-                                .gap(px(5.))
+                                .gap(px(3.5))
                                 .items_center()
                                 .min_w_0()
                                 .text_size(px(13.))

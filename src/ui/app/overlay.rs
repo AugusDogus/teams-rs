@@ -186,6 +186,9 @@ impl Overlay {
                     .absolute()
                     .inset_0()
                     .occlude()
+                    // (A sheet that asks for it has what is behind it
+                    // stand back a little.)
+                    .when_some(self.dim, |d, dim| d.bg(gpui::hsla(0., 0., 0., dim)))
                     // A press anywhere off the menu, either button, closes it.
                     .when(self.dismiss_on_click, |d| {
                         d.on_mouse_down(gpui::MouseButton::Left, on_left)

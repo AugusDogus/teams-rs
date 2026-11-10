@@ -101,6 +101,8 @@ pub struct SidebarData {
     pub my_availability: Option<String>,
     /// Others' availability by object id, for the dots on 1:1 rows.
     pub presence: HashMap<String, String>,
+    /// The chats known to have a call running.
+    pub live: std::collections::HashSet<String>,
     /// The chat list is being (re)loaded, and has been for a moment.
     pub loading: bool,
 }
@@ -416,7 +418,20 @@ impl SidebarView {
                     self.data.rows.get(ix + 1..).unwrap_or_default().iter().take_while(|row| matches!(row, SideRow::Channel(_))).any(|row| matches!(row, SideRow::Channel(channel) if channel.id == open))
                 });
                 let (menu_id, menu_unread) = (id.clone(), unread);
-                let (tile, _) = super::app::avatar_colors(&id);
+                // Its tile's colour by its place among the teams (in the
+                // order of their ids, so it keeps it): each a golden-angle
+                // turn from the last, so no two beside each other match.
+                // The hues that read lighter are set darker, for one weight.
+                let teams: Vec<(&String, &String)> = self.data.rows.iter().filter_map(|row| match row {
+                    SideRow::Team { id, name, .. } => Some((id, name)),
+                    _ => None,
+                }).collect();
+                let mut ids: Vec<&String> = teams.iter().map(|(id, _)| *id).collect();
+                ids.sort();
+                let hue = (ids.iter().position(|other| **other == id).unwrap_or(0) as f32 * 0.381_966).fract();
+                let tile = gpui::hsla(hue, 0.5, if (0.11..0.53).contains(&hue) { 0.36 } else { 0.45 }, 1.0);
+                let labels = team_tile_labels(&teams.iter().map(|(_, name)| look.shown_name(name)).collect::<Vec<_>>());
+                let tile_label = teams.iter().position(|(other, _)| **other == id).and_then(|at| labels.get(at).cloned()).unwrap_or_default();
                 let whole = (!look.streamer && name.chars().count() > ((self.width - 84.) / 6.6) as usize).then(|| SharedString::from(name.clone()));
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
@@ -464,12 +479,9 @@ impl SidebarView {
                             .text_color(crate::theme::mix(tile, t.text, 0.78))
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
-                            // (A name of one word gives its first two
-                            // letters: "IT", not "I".)
-                            .child({
-                                let shown = look.shown_name(&name);
-                                if shown.split_whitespace().count() == 1 { shown.chars().take(2).collect::<String>().to_uppercase() } else { super::app::initials(&shown) }
-                            }),
+                            // (See `team_tile_labels`: no two teams
+                            // show the same letters.)
+                            .child(tile_label),
                     )
                     .child(
                         div()
@@ -721,12 +733,13 @@ impl SidebarView {
                     } else {
                         div().into_any_element()
                     })
-                    .children(
-                        chat.last_time
-                            .as_deref()
-                            .and_then(rel_time)
-                            .map(|age| div().text_size(px(11.5)).text_color(t.text_tertiary).child(age)),
-                    ),
+                    // (A call running in it, where that is known, in the
+                    // place of its age: seen without opening the chat.)
+                    .children(if self.data.live.contains(&chat.id) {
+                        Some(svg_icon("video", 14., t.success).into_any_element())
+                    } else {
+                        chat.last_time.as_deref().and_then(rel_time).map(|age| div().text_size(px(11.5)).text_color(t.text_tertiary).child(age).into_any_element())
+                    }),
             )
             .into_any_element()
     }
@@ -1427,5 +1440,50 @@ mod group_title_tests {
         assert_eq!(short_group_title(title, true, 27), None);
         // Two of one first name would read as one person twice.
         assert_eq!(short_group_title("Julian Ashford, Julian Marx, Nora Ellison", false, 27), None);
+    }
+}
+
+/// The letters on each team's tile, in the teams' order: its first two
+/// words' initials ("AP"; a name of one word gives its first two letters,
+/// "IT"), or, where two teams would show the same, its first and last
+/// words' initials, or else its first word's first two letters ("De",
+/// "Di").
+fn team_tile_labels(names: &[String]) -> Vec<String> {
+    let upper = |word: &str| word.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let candidates: Vec<[String; 3]> = names
+        .iter()
+        .map(|name| {
+            let words: Vec<&str> = name.split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric)).collect();
+            let head = words.first().copied().unwrap_or_default();
+            let two = format!("{}{}", upper(head), head.chars().nth(1).map(|c| c.to_lowercase().to_string()).unwrap_or_default());
+            match (words.get(1), words.last()) {
+                (Some(second), Some(last)) => [format!("{}{}", upper(head), upper(second)), format!("{}{}", upper(head), upper(last)), two],
+                _ => {
+                    let both = head.chars().take(2).collect::<String>().to_uppercase();
+                    [both.clone(), both, two]
+                }
+            }
+        })
+        .collect();
+    candidates
+        .iter()
+        .map(|own| {
+            let alone = |level: usize| candidates.iter().filter(|other| other[level] == own[level]).count() == 1;
+            (0..3).find(|level| alone(*level)).map_or_else(|| own[0].clone(), |level| own[level].clone())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod team_tile_tests {
+    use super::team_tile_labels;
+
+    #[test]
+    fn two_teams_never_show_the_same_letters_where_their_names_differ() {
+        let names: Vec<String> = ["IT", "Pricing Platform", "Development - Larkspur Golden Triangle", "Disposition - Larkspur Escena", "Ask Larkspur", "AppDev Larkspur Website", "AppDev Larkspur Notifications"]
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(team_tile_labels(&names), ["IT", "PP", "DT", "DE", "AA", "AW", "AN"]);
     }
 }

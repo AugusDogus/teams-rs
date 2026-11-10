@@ -1264,6 +1264,13 @@ impl AppRoot {
                     this.enter(pane);
                     let Ok(msgs) = result else { return };
                     let vms = build_message_list(&my_id, msgs);
+                    // A call running in it, by its newest messages: for
+                    // its row in the list.
+                    if super::calls::live_call(vms.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e)))).is_some() {
+                        this.live_chats.insert(chat_id.clone());
+                    } else {
+                        this.live_chats.remove(&chat_id);
+                    }
                     // These chats never get a hydrated lastMessage from the
                     // sidebar API, so the prefetcher can't see them go stale —
                     // warm their message cache here instead (we fetched anyway).
