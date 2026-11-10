@@ -64,6 +64,8 @@ pub(super) enum ActivityKind {
 pub(super) enum ActivityTab {
     /// The feed: mentions, reactions, replies, apps.
     Feed,
+    /// The feed's mentions alone.
+    Mentions,
     /// The unread chats and followed threads the bell's dot counts.
     Unread,
     /// The meeting reminders: the ones ringing, and the snoozed ones.
@@ -327,6 +329,11 @@ impl AppRoot {
         self.activity.iter().filter(|a| self.is_unread(a)).count()
     }
 
+    /// The unread rows that mention you, for the Mentions tab's count.
+    pub(super) fn activity_unread_mentions(&self) -> usize {
+        self.activity.iter().filter(|a| matches!(a.kind, ActivityKind::Mention { .. }) && self.is_unread(a)).count()
+    }
+
     /// Mark one row read, here and on the service (the official client
     /// does this when a row is opened; the stack's dismiss does the same).
     pub(in crate::ui) fn dismiss_activity(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -557,7 +564,9 @@ impl AppRoot {
         if self.activity_tab == ActivityTab::Alerts {
             return self.render_alerts_tab(&t, cx);
         }
-        if self.activity.is_empty() {
+        let mentions_only = self.activity_tab == ActivityTab::Mentions;
+        let keep = move |a: &ActivityVm| !mentions_only || matches!(a.kind, ActivityKind::Mention { .. });
+        if !self.activity.iter().any(keep) {
             return div()
                 .id("activity")
                 .size_full()
@@ -566,12 +575,18 @@ impl AppRoot {
                 .justify_center()
                 .text_size(px(13.))
                 .text_color(t.text_tertiary)
-                .child(if self.loading_activity { "Loading activity…" } else { "Nothing here yet: mentions, reactions and replies to you will show up here." })
+                .child(if self.loading_activity {
+                    "Loading activity…"
+                } else if mentions_only {
+                    "No mentions yet: when someone @mentions you, it shows up here."
+                } else {
+                    "Nothing here yet: mentions, reactions and replies to you will show up here."
+                })
                 .into_any_element();
         }
         // Virtualized: only the rows in view are built each frame, under
         // a heading for each stretch of days.
-        let items = std::rc::Rc::new(feed_items(&self.activity));
+        let items = std::rc::Rc::new(feed_items(&self.activity, keep));
         let sizes: std::rc::Rc<Vec<gpui::Size<Pixels>>> = std::rc::Rc::new(
             items
                 .iter()
@@ -829,12 +844,12 @@ enum FeedItem {
 
 /// The feed's rows, newest first, under "Today", "Yesterday" and
 /// "Earlier" (a heading only where it has rows).
-fn feed_items(feed: &[ActivityVm]) -> Vec<FeedItem> {
+fn feed_items(feed: &[ActivityVm], keep: impl Fn(&ActivityVm) -> bool) -> Vec<FeedItem> {
     let today = chrono::Local::now().date_naive();
     let yesterday = today.pred_opt().unwrap_or(today);
     let mut items = Vec::with_capacity(feed.len() + 3);
     let mut last = None;
-    for (ix, a) in feed.iter().enumerate() {
+    for (ix, a) in feed.iter().enumerate().filter(|(_, a)| keep(a)) {
         let day = chrono::DateTime::from_timestamp_millis(a.when_ms).map(|t| t.with_timezone(&chrono::Local).date_naive());
         let heading = match day {
             Some(d) if d >= today => "Today",
@@ -885,7 +900,7 @@ mod activity_tests {
             at(chrono::Duration::days(3)),
         ]);
         assert_eq!(
-            feed_items(&rows),
+            feed_items(&rows, |_| true),
             vec![
                 FeedItem::Heading("Today"),
                 FeedItem::Row(0),

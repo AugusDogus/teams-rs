@@ -2053,7 +2053,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.22) } else { crate::theme::mix(t.raised, hue, 0.08) };
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.raised, hue, 0.16) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2100,9 +2100,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answer_mark = || -> Option<AnyElement> {
         match e.response.as_deref() {
             _ if e.cancelled => None,
-            Some("Accepted") => Some(icon("check", 12., t.text_secondary).into_any_element()),
+            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
             Some("Organizer") => None,
-            _ => Some(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary).into_any_element()),
+            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
         }
     };
     let title_row = h_flex()
@@ -2131,7 +2131,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .cursor_pointer()
         .rounded(px(5.))
         .bg(fill)
-        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.14 })))
+        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.24 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
         // a raised card; tentative or not yet answered, unfilled inside a

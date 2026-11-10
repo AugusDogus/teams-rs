@@ -110,7 +110,7 @@ fn toggle_switch<E: 'static>(
         }))
 }
 
-/// A card row as T3 Code's settings draw one: a 14 px title over a 12 px
+/// A card row as T3 Code's settings draw one: a 14 px title over a 13 px
 /// muted description on the left, the control on the right.
 fn setting_row(theme: Theme, title: &'static str, description: &'static str, control: AnyElement) -> gpui::Div {
     agent_row(theme, title.to_string(), description.to_string(), control)
@@ -131,14 +131,14 @@ fn agent_row(theme: Theme, title: String, description: String, control: AnyEleme
                 .flex_1()
                 .min_w_0()
                 .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-                .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(theme.text_tertiary).child(description)),
+                .child(div().mt(px(2.)).text_size(px(13.)).line_height(px(18.)).text_color(theme.text_secondary).child(description)),
         )
         .child(control)
 }
 
 /// A card row that only says something.
 fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
-    div().w_full().px(px(16.)).py(px(14.)).text_size(px(12.)).line_height(px(17.)).text_color(theme.text_secondary).child(text)
+    div().w_full().px(px(16.)).py(px(12.)).text_size(px(13.)).line_height(px(18.)).text_color(theme.text_secondary).child(text)
 }
 
 /// A section's title over its card: 16 px semibold, in line with the
@@ -540,7 +540,7 @@ impl AppRoot {
         let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-12.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
-            .h(px(52.))
+            .h(px(46.))
             .flex_none()
             .px(px(20.))
             .flex()
@@ -741,12 +741,15 @@ impl AppRoot {
         let label = |text: &'static str| section_title(theme, text);
         let recording = card(
             theme,
-            vec![setting_row(
-                theme,
-                "Record calls on this computer",
-                "Saves each call's audio, shared screen and speakers under ~/.local/share/teams-client/recordings, and transcribes it here when it ends. Nobody in the call is told. The first use fetches a 487 MB speech model.",
-                record_toggle.into_any_element(),
-            )],
+            vec![
+                setting_row(
+                    theme,
+                    "Record calls on this computer",
+                    "Saves each call's audio, shared screen and speakers, and transcribes it here when the call ends.",
+                    record_toggle.into_any_element(),
+                ),
+                note_row(theme, "Nobody in the call is told. Recordings stay in ~/.local/share/teams-client/recordings, and the first one downloads a 487 MB speech model."),
+            ],
         );
         div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()
     }
@@ -1128,10 +1131,10 @@ impl AppRoot {
 
         let label = |text: &'static str| section_title(theme, text).mt(px(0.)).mb(px(0.));
         div()
-            .mt(px(15.))
+            .mt(px(8.))
             .flex()
             .flex_col()
-            .gap(px(22.))
+            .gap(px(16.))
             .child(div().flex().flex_col().gap(px(10.)).child(label("Color scheme")).child(modes))
             .child(
                 div()
@@ -1160,7 +1163,7 @@ impl AppRoot {
                         ),
                     )
                     // How to read the grid, before it.
-                    .child(div().mt(px(-4.)).px(px(16.)).text_size(px(12.)).text_color(theme.text_tertiary).child("Pick one palette for Light and one for Dark; they needn't be the same theme."))
+                    .child(div().mt(px(-4.)).px(px(16.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark; they needn't be the same theme."))
                     .child(library),
             )
             .children(self.render_interface_settings(theme, cx))

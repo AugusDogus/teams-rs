@@ -1019,7 +1019,7 @@ impl Theme {
             raised: card,
             // Your own bubble tinted clearly enough to tell from theirs at a
             // glance, not by its side alone.
-            message: color("message-surface", mix(card, primary, if dark { 0.2 } else { 0.14 })),
+            message: color("message-surface", mix(card, primary, if dark { 0.3 } else { 0.18 })),
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),
             on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),
