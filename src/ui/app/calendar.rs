@@ -1845,8 +1845,9 @@ impl AppRoot {
                         let each = ((to - from) * HOUR_H - CONFLICT_HEAD_H - 2.) / count as f32;
                         let nth = stacked[ix];
                         stacked[ix] += 1;
-                        let lines = ((each / CONFLICT_LINE_H).floor() as usize).max(1);
-                        (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each, each, lines)
+                        // Two rows stand a little apart, each with its lines.
+                        let lines = (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1);
+                        (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., lines)
                     });
                 let at = match slot {
                     Some((top, height, lines)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines },
@@ -2138,10 +2139,10 @@ struct Placement {
 }
 
 /// The line height of a name in a conflict's block.
-const CONFLICT_LINE_H: f32 = 13.5;
+const CONFLICT_LINE_H: f32 = 12.5;
 
 /// The height of a conflict block's first line.
-const CONFLICT_HEAD_H: f32 = 18.;
+const CONFLICT_HEAD_H: f32 = 17.;
 
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2291,7 +2292,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // On one row the title has what the start and the mark
                 // leave, and they sit at the trailing edge, card after card.
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
-                .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
+                .text_size(px(if in_conflict { 11.5 } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(16.)))
@@ -2365,7 +2366,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
-        .when(in_conflict, |d| d.child(div().absolute().left(px(1.)).top(px(3.)).bottom(px(3.)).w(px(2.)).rounded(px(1.)).bg(t.warning.opacity(0.75))))
+        .when(in_conflict, |d| d.child(div().absolute().left(px(1.)).top(px(1.)).bottom(px(1.)).w(px(2.)).rounded(px(1.)).bg(t.warning.opacity(0.75))))
         .child(title_row)
         .when(shows_time, |d| {
             d.child(

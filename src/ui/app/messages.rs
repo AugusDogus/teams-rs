@@ -1914,10 +1914,21 @@ impl AppRoot {
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
         // A label with a shape of its own, so yours are found without
-        // reading the names; neutral, the accent being for what's picked
-        // or to act on.
+        // reading the names: a neutral fill inside a line of the accent
+        // (a fill of it read as something picked or to act on).
         let header_name = if msg.from_me {
-            div().px(px(6.)).rounded(px(5.)).bg(t.overlay_strong).text_size(px(12.5)).line_height(px(18.)).text_color(t.text).child("You").into_any_element()
+            div()
+                .px(px(6.))
+                .rounded(px(5.))
+                .bg(t.overlay_strong)
+                .border_1()
+                .border_color(t.accent.opacity(0.55))
+                .text_size(px(12.5))
+                .line_height(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child("You")
+                .into_any_element()
         } else {
             self.name_el(&sender_name)
         };

@@ -694,30 +694,33 @@ impl AppRoot {
                 let parent = thread.as_ref().and_then(|root| self.chat_at(Pane::Main).messages.iter().find(|m| &m.id == root)).map(|post| {
                     let said: String = crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" ");
                     let who = if post.from_me { "You".to_string() } else { self.shown_name(&post.sender) };
+                    // What it is about: its subject, or the bold line it
+                    // opens a topic with; then what it goes on to say (not
+                    // the subject over again).
+                    let subject = post.subject.clone().filter(|s| !s.is_empty()).or_else(|| bold_heading(&post.html));
+                    let excerpt = match subject.as_deref().and_then(|subject| said.split_once(subject)) {
+                        Some((_, after)) if !after.trim().is_empty() => after.trim().to_string(),
+                        Some((before, _)) => before.trim().to_string(),
+                        None => said,
+                    };
                     v_flex()
                         .flex_none()
                         .px(px(16.))
                         .py(px(7.))
-                        .gap(px(2.))
+                        .gap(px(1.))
                         .border_b_1()
                         .border_color(t.border)
-                        .bg(t.overlay)
                         .child(
                             h_flex()
                                 .gap(px(7.))
                                 .items_center()
                                 .text_size(px(12.5))
                                 .child(icon("reply", 13., t.text_tertiary))
-                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(format!("{who}'s post")))
+                                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(format!("{who}'s post")))
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(post.time.clone())),
                         )
-                        // What it is about, on a line of its own: its
-                        // subject, or the bold line it opens a topic with.
-                        .children(post.subject.clone().filter(|s| !s.is_empty()).or_else(|| bold_heading(&post.html)).map(|subject| {
-                            div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject)
-                        }))
-                        // Enough of what it says to know the thread by.
-                        .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).line_clamp(2).text_ellipsis().child(said))
+                        .children(subject.map(|subject| div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject)))
+                        .when(!excerpt.is_empty(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).child(excerpt)))
                 });
                 let content = match thread {
                     Some(_) => {
