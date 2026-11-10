@@ -351,16 +351,32 @@ impl AppRoot {
 
     /// The calendar's agenda pane shown or put away (the week then has the
     /// window's width), and kept that way.
-    /// How many of the meetings in the days shown share their time with
-    /// another: what the Agenda is most use for.
-    pub(super) fn cal_overlapping(&self) -> usize {
+    /// How many conflicts the days shown hold: groups of meetings that
+    /// share a time (two meetings at once are one conflict).
+    pub(super) fn cal_conflicts(&self) -> usize {
         let (first, last) = self.cal_range();
         first
             .iter_days()
             .take_while(|day| *day < last)
             .map(|day| {
-                let timed: Vec<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> = self.events_on(day).into_iter().filter(|e| !e.all_day && !e.cancelled).filter_map(|e| e.start.zip(e.end)).collect();
-                timed.iter().enumerate().filter(|(i, (s, en))| timed.iter().enumerate().any(|(j, (s2, en2))| *i != j && s < en2 && s2 < en)).count()
+                let mut timed: Vec<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> =
+                    self.events_on(day).into_iter().filter(|e| !e.all_day && !e.cancelled).filter_map(|e| e.start.zip(e.end)).collect();
+                timed.sort();
+                let (mut groups, mut size, mut until) = (0, 0, None);
+                for (start, end) in timed {
+                    match until {
+                        Some(busy) if start < busy => {
+                            size += 1;
+                            until = Some(busy.max(end));
+                        }
+                        _ => {
+                            groups += usize::from(size > 1);
+                            size = 1;
+                            until = Some(end);
+                        }
+                    }
+                }
+                groups + usize::from(size > 1)
             })
             .sum()
     }
@@ -2182,7 +2198,7 @@ impl AppRoot {
                     .text_size(px(12.))
                     .text_color(t.text_tertiary)
                     .child(div().text_color(t.text_secondary).child("Your answer"))
-                    .child(key(swatch(accepted, Some(t.accent)).into_any_element(), "Accepted"))
+                    .child(key(h_flex().gap(px(5.)).items_center().child(icon("check", 12., t.text_secondary)).child(swatch(accepted, Some(t.accent))).into_any_element(), "Accepted"))
                     .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary).into_any_element(), "Awaiting your answer"))
                     .child(div().flex_1())
                     .child("Meetings that have ended are dimmed")
@@ -2600,6 +2616,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // An answer still owed is a small ring before the title too, on a
         // card of any width: found at a glance, where the fainter ground
         // alone is not.
+        .when(answered && !e.cancelled, |d| {
+            // (Accepted, or yours: a tick, so its colour only backs up
+            // what the mark says.)
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 12., if past { t.text_tertiary } else { t.text_secondary })))
+        })
         .when(!answered && !e.cancelled, |d| {
             d.child(
                 div().flex_none().h(px(16.)).flex().items_center().child(

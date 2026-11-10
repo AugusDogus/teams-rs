@@ -1085,7 +1085,9 @@ impl AppRoot {
                     cx.notify();
                 }))
                 .into_any_element(),
-            AppView::Activity => "Activity".into_any_element(),
+            // The view's name and, at the far end of its list's width,
+            // Mark all read: both head the list.
+            AppView::Activity => h_flex().w(px(self.prefs.activity_list_w - 30.)).flex_none().justify_between().items_center().child("Activity").children(self.render_mark_all_read(cx)).into_any_element(),
             AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),
@@ -1288,15 +1290,36 @@ impl AppRoot {
                     views
                 })
                 .child(div().w(px(8.)))
+                // What needs settling in the days shown, apart from the way
+                // to the agenda: it opens the list, where each conflict is
+                // grouped.
+                .children(Some(self.cal_conflicts()).filter(|n| *n > 0).map(|n| {
+                    div()
+                        .id("cal-conflicts")
+                        .px(px(9.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(px(12.5))
+                        .text_color(t.warning)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.warning.opacity(0.12)))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Meetings that share a time: see them in the agenda").build(window, cx))
+                        .child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning))
+                        .child(if n == 1 { "1 conflict".to_string() } else { format!("{n} conflicts") })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.prefs.calendar_agenda_open {
+                                this.toggle_calendar_agenda(cx);
+                            }
+                        }))
+                }))
                 // The days' meetings as a list, for a crowded day.
                 .child({
                     let open = self.prefs.calendar_agenda_open;
-                    // Where meetings overlap and the grid is short of room
-                    // for their names, the agenda says so on its button.
-                    let overlapping = if open { 0 } else { self.cal_overlapping() };
                     div()
                         .id("cal-agenda")
-                        .when(overlapping > 0, |d| d.border_1().border_color(t.warning.opacity(0.6)))
                         .px(px(9.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1311,7 +1334,6 @@ impl AppRoot {
                         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda" } else { "Show agenda" }).build(window, cx))
                         .child(icon("align-left", 13., t.text_secondary))
                         .child("Agenda")
-                        .when(overlapping > 0, |d| d.child(div().text_color(t.warning).child(format!("· {overlapping} overlap"))))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })
                 .child(

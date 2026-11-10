@@ -918,7 +918,7 @@ impl AppRoot {
             let c = gpui::Rgba::from(c);
             format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8)
         };
-        (hex(crate::theme::mix(t.canvas, t.accent, 0.42)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
+        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
     }
 
     /// Copied text with every shortened address in it written out whole:
@@ -1779,7 +1779,7 @@ impl AppRoot {
         // Every picture, each taken where the text places it, or under
         // the text when it places none.
         let mut pictures: Vec<Option<AnyElement>> = self
-            .render_msg_images(msg, &t, 380., image_only.then(|| context.clone()), cx)
+            .render_msg_images(msg, &t, READING_W, image_only.then(|| context.clone()), cx)
             .into_iter()
             .map(Some)
             .collect();
@@ -2275,7 +2275,7 @@ mod link_tests {
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><a href=\"mention:0\"><mark color=\"#aa0000\">Ada Byron</mark></a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2459,13 +2459,13 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         };
         let inner = &tag[tag_end + 1..close];
         let named = crate::util::html_to_text(inner);
-        out.push_str(&tag[..=tag_end]);
-        // A mention of you sits on your tint; anyone else's is the name
-        // in the link tone alone (a fill behind every name read as text
-        // selected).
+        // A mention of you is your name in the text's own colour on a
+        // restrained tint (the link tone on a fill of it was hard to
+        // read); anyone else's is the name in the link tone alone.
         if named.trim() == my_name {
-            out.push_str(&format!("<mark color=\"{}\">{inner}</mark></a>", tints.0));
+            out.push_str(&format!("<mark color=\"{}\">{inner}</mark>", tints.0));
         } else {
+            out.push_str(&tag[..=tag_end]);
             out.push_str(inner);
             out.push_str("</a>");
         }

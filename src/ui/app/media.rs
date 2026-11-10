@@ -1420,10 +1420,12 @@ impl AppRoot {
                             // A mark in its corner that it opens larger.
                             .child(
                                 div()
+                                    // (One size and place on every picture; a
+                                    // thin one has it centred on its height.)
                                     .absolute()
-                                    .top(px(6.))
+                                    .top(px(((h - 22.) / 2.).clamp(2., 6.)))
                                     .right(px(6.))
-                                    .size(px(24.))
+                                    .size(px(22.))
                                     .rounded(px(6.))
                                     .bg(gpui::black().opacity(0.45))
                                     .flex()
@@ -1431,7 +1433,7 @@ impl AppRoot {
                                     .justify_center()
                                     // Always there, quietly; firmer under the pointer.
                                     .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.bg(gpui::black().opacity(0.75)))
-                                    .child(icon("maximize-2", 13., gpui::white())),
+                                    .child(icon("maximize-2", 12., gpui::white())),
                             )
                             .into_any_element(),
                     ),

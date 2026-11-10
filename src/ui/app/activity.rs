@@ -632,8 +632,6 @@ impl AppRoot {
                 }))
         };
         let count = |n: usize, label: &str| if n > 0 { format!("{label} · {n}") } else { label.to_string() };
-        let unread = self.activity_unread() > 0;
-        let marks = matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions);
         h_flex()
             .h(px(ACTIVITY_HEAD_H))
             .flex_none()
@@ -642,30 +640,45 @@ impl AppRoot {
             .items_center()
             .border_b_1()
             .border_color(t.border)
-            .child(tab("activity-tab-feed", count(self.activity_unread(), "All"), ActivityTab::Feed, cx))
+            .child(tab("activity-tab-feed", "All".to_string(), ActivityTab::Feed, cx))
             .child(tab("activity-tab-mentions", count(self.activity_unread_mentions(), "Mentions"), ActivityTab::Mentions, cx))
-            .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
+            .child(tab("activity-tab-unread", count(self.activity_unread() + self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
             .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), ActivityTab::Alerts, cx))
             .child(div().flex_1())
-            // Mark all as read, in words, dimmed while there is nothing to mark.
-            .when(marks, |d| {
-                d.child(
-                    h_flex()
-                        .id("activity-mark-read")
-                        .flex_none()
-                        .h(px(26.))
-                        .px(px(8.))
-                        .gap(px(5.))
-                        .items_center()
-                        .rounded(px(7.))
-                        .text_size(px(12.))
-                        .text_color(if unread { t.text_secondary } else { t.text_ghost })
-                        .child(icon("check-check", 14., if unread { t.text_secondary } else { t.text_ghost }))
-                        .child("Mark all read")
-                        .when(unread, |d| d.cursor_pointer().hover(|d| d.bg(t.overlay).text_color(t.text)).on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))),
-                )
-            })
             .into_any_element()
+    }
+
+    /// Mark all read, in words, dimmed while there is nothing to mark: for
+    /// the window's bar, over the list's column.
+    pub(super) fn render_mark_all_read(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.activity_tab == ActivityTab::Alerts {
+            return None;
+        }
+        let t = Theme::current(cx);
+        let unread = self.activity_unread() > 0;
+        Some(
+            h_flex()
+                .id("activity-mark-read")
+                .flex_none()
+                .h(px(26.))
+                .px(px(8.))
+                .gap(px(5.))
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if unread { t.text_secondary } else { t.text_ghost })
+                .child(icon("check-check", 14., if unread { t.text_secondary } else { t.text_ghost }))
+                .child("Mark all read")
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(unread, |d| {
+                    d.cursor_pointer().hover(|d| d.bg(t.overlay).text_color(t.text)).on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.mark_all_activity_read(cx);
+                    }))
+                })
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_activity_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -674,7 +687,7 @@ impl AppRoot {
         // on it, not on what is open beside it.
         let tabs = self.render_activity_tabs(cx);
         let list = v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().flex().child(self.render_activity(cx).into_any_element())).into_any_element();
-        if !matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions) {
+        if self.activity_tab == ActivityTab::Alerts {
             return list;
         }
         let t = Theme::current(cx);
@@ -774,7 +787,18 @@ impl AppRoot {
         };
         h_flex()
             .size_full()
-            .child(div().w(px(ACTIVITY_LIST_W)).flex_none().h_full().border_r_1().border_color(t.border).child(list))
+            // The list at the width it was last dragged to (its edge takes a drag).
+            .child(
+                div()
+                    .relative()
+                    .w(px(self.prefs.activity_list_w))
+                    .flex_none()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(t.border)
+                    .child(list)
+                    .child(self.resize_handle(resize::SidePanel::ActivityList, cx)),
+            )
             .child(div().flex_1().min_w_0().h_full().child(pane))
             .into_any_element()
     }
@@ -914,7 +938,9 @@ impl AppRoot {
     fn render_unread_tab(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let chats = self.unread_chats();
         let followed = self.render_followed_section(t, cx);
-        if chats.is_empty() && followed.is_none() {
+        let weak = cx.entity().downgrade();
+        let new_in_feed: Vec<AnyElement> = self.activity.iter().enumerate().filter(|(_, a)| self.is_unread(a)).map(|(ix, _)| self.render_activity_row(ix, t, &weak)).collect();
+        if chats.is_empty() && followed.is_none() && new_in_feed.is_empty() {
             return div()
                 .id("activity-unread")
                 .size_full()
@@ -966,6 +992,7 @@ impl AppRoot {
             .size_full()
             .overflow_y_scroll()
             .children(followed)
+            .children(new_in_feed)
             .child(list)
             .into_any_element()
     }
@@ -1080,7 +1107,7 @@ impl AppRoot {
     /// words (the reason to act) need a second line of their own.
     fn activity_row_h(&self, a: &ActivityVm) -> f32 {
         let lead = self.row_place(a).map_or(0, |place| place.chars().count() + 3);
-        if words_wrap(a, lead) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
+        if words_wrap(a, lead, self.prefs.activity_list_w) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
     }
 
     /// One feed row: who did what and when, over where and the words.
@@ -1212,7 +1239,7 @@ impl AppRoot {
                                 // colour, on two lines where it needs them;
                                 // the rest stands back on one.
                                 .text_color(if unread || to_you { t.text } else { t.text_tertiary })
-                                .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                .map(|d| if words_wrap(a, lead.chars().count(), self.prefs.activity_list_w) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()
                         }),
@@ -1229,8 +1256,8 @@ const ACTIVITY_ROW_H: f32 = 52.;
 /// Whether a row's words get two lines: what was said to you, too long
 /// for one after the `lead` letters of where it was. By its letters: a
 /// row's height is set before it is drawn.
-fn words_wrap(a: &ActivityVm, lead: usize) -> bool {
-    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > ACTIVITY_LIST_W - 110.
+fn words_wrap(a: &ActivityVm, lead: usize, list_w: f32) -> bool {
+    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > list_w - 110.
 }
 
 /// A row's words after where it was: one run of text, the place in the
@@ -1274,7 +1301,6 @@ fn feed_time(a: &ActivityVm) -> Option<String> {
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 432.;
 /// The height of the header over the list and over what is open beside it.
 const ACTIVITY_HEAD_H: f32 = 52.;
 

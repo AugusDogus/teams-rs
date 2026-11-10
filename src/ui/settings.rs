@@ -668,7 +668,7 @@ impl AppRoot {
             vec![
                 setting_row(theme, "Desktop notifications", "For new messages outside the open chat. Muted chats stay quiet.", notifications_toggle.into_any_element()),
                 setting_row(theme, "Notification sound", "Play a sound with each notification.", sound_toggle.into_any_element()),
-                setting_row(theme, "Keep notifications on this computer", "Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
+                setting_row(theme, "Keep Teams active on this computer", "You stay active while the computer is idle, so notifications come here. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
             ],
         );
         let messages = card(
@@ -909,7 +909,7 @@ impl AppRoot {
                     .text_color(theme.text_secondary)
                     .child(div().mb(px(2.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("No agents connected yet"))
                     .child("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.")
-                    .child("2. Connect from the agent. A card headed \u{201c}An agent wants in\u{201d} appears at the top of this app's window: choose Allow."),
+                    .child("2. Connect from the agent, then approve the connection request in this app."),
             ]
         } else {
             agents
@@ -938,7 +938,7 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "Read: Teams, calendar, mail, files, recorded calls. Write: mail drafts, filing, inbox rules. Never sends."
+            "Agents can read your Teams, calendar, mail, files and recorded calls. They can save mail drafts, file mail and manage inbox rules. Never sends."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
@@ -1107,25 +1107,6 @@ impl AppRoot {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
-            // A preview in use is captioned with the appearance it is in
-            // use for.
-            let captioned = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
-                div().flex().flex_col()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(orb)
-                    // Each is named for the appearance it is for, the one
-                    // in use there in the text's colour.
-                    .child(
-                        div()
-                            .h(px(16.))
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                            .text_color(if on { theme.text } else { theme.text_tertiary })
-                            .child(if dark { "Dark palette" } else { "Light palette" }),
-                    )
-            };
             div()
                 .min_w_0()
                 .rounded(px(12.))
@@ -1138,15 +1119,15 @@ impl AppRoot {
                 .child(div().h(px(28.)).px(px(14.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
                 .child(
                     div()
-                        .h(px(84.))
+                        .h(px(72.))
                         .px(px(10.))
-                        .pb(px(6.))
+                        .pb(px(8.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(12.))
-                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
-                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
+                        .child(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx))
+                        .child(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx)),
                 )
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
@@ -1280,7 +1261,7 @@ impl AppRoot {
                     )
                     // How the two are chosen, in a line.
                     .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
-                        "Light palette: {} · Dark palette: {}. Pick each from the previews below.",
+                        "Light palette: {} · Dark palette: {}. Each theme shows its light palette on the left and its dark one on the right.",
                         palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
                         palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
                     )))

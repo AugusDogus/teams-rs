@@ -1342,6 +1342,9 @@ pub struct Prefs {
     /// sidebar, the panel beside a call (chat, people, notes).
     #[serde(default = "default_thread_w")]
     pub thread_panel_w: f32,
+    /// The Activity view's list, beside what is open from it.
+    #[serde(default = "default_activity_list_w")]
+    pub activity_list_w: f32,
     #[serde(default = "default_sidebar_w")]
     pub sidebar_w: f32,
     #[serde(default = "default_call_panel_w")]
@@ -1434,6 +1437,10 @@ fn default_thread_w() -> f32 {
     THREAD_PANEL_W
 }
 
+fn default_activity_list_w() -> f32 {
+    360.
+}
+
 fn default_sidebar_w() -> f32 {
     super::sidebar::SIDEBAR_W
 }
@@ -1466,6 +1473,7 @@ impl Default for Prefs {
             meeting_reminders: true,
             notification_sound: true,
             thread_panel_w: THREAD_PANEL_W,
+            activity_list_w: default_activity_list_w(),
             sidebar_w: super::sidebar::SIDEBAR_W,
             call_panel_w: call_chat::CALL_CHAT_W,
             contrast: default_contrast(),
