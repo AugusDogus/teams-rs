@@ -876,7 +876,7 @@ impl AppRoot {
             vec![
                 note_row(theme, "None yet. To connect one:"),
                 note_row(theme, "1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server."),
-                note_row(theme, "2. Sign in from the agent. A card appears here asking whether to let it in."),
+                note_row(theme, "2. Sign in from the agent. A card at the top of the app's window asks whether to let it in."),
             ]
         } else {
             agents
@@ -905,7 +905,7 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "On: agents you let in read your chats, channels, calendar and mail. Each asks once, in a card here."
+            "On: agents you let in read your chats, channels, calendar and mail. Each asks once, in a card at the top of the app's window."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };

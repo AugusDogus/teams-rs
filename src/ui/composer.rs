@@ -276,8 +276,8 @@ impl Render for ComposerView {
                                             .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
                                                 |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
                                             )))
-                                            // The hint, once there is text (the row is
-                                            // there either way, so nothing shifts).
+                                            // Which key sends, always: a quiet line
+                                            // beside the tools.
                                             .when(!narrow, |row| {
                                                 row.child(
                                                     div()
@@ -287,8 +287,7 @@ impl Render for ComposerView {
                                                         .whitespace_nowrap()
                                                         .text_ellipsis()
                                                         .text_size(px(11.))
-                                                        .text_color(t.text_ghost)
-                                                        .when(!has_text, |d| d.invisible())
+                                                        .text_color(t.text_tertiary)
                                                         .child("Enter to send · Shift+Enter for a new line"),
                                                 )
                                             }),
