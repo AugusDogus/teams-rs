@@ -392,8 +392,14 @@ impl AppRoot {
 
     /// The minute of the day under `y` in a day column, to the quarter hour.
     fn minute_at(zone: &gpui::Bounds<Pixels>, y: Pixels) -> i64 {
+        Self::minute_at_step(zone, y, DRAG_STEP)
+    }
+
+    /// The minute of the day under `y` in a day column, to the nearest
+    /// `step` minutes.
+    fn minute_at_step(zone: &gpui::Bounds<Pixels>, y: Pixels, step: i64) -> i64 {
         let minutes = f32::from(y - zone.origin.y) / HOUR_H * 60.;
-        ((minutes / 15.).round() as i64 * 15).clamp(0, 24 * 60)
+        snap_minutes(minutes, step).clamp(0, 24 * 60)
     }
 
     /// A press on empty time starts blocking out a window from there.
@@ -432,14 +438,83 @@ impl AppRoot {
 
     /// A press on the body of one of our events picks it up; it moves
     /// once the pointer does.
-    pub(super) fn begin_cal_move(&mut self, event: &EventVm, col: usize, y: Pixels, cx: &mut Context<Self>) {
+    pub(super) fn begin_cal_move(&mut self, event: &EventVm, col: usize, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let (Some(start), Some(end)) = (event.start, event.end) else { return };
         let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
         let (start, end) = (start.naive_local(), end.naive_local());
-        let pressed = Self::minute_at(&zone, y);
+        // To the minute: the point grabbed stays under the pointer.
+        let pressed = Self::minute_at_step(&zone, at.y, 1);
         let grab_min = pressed - (start - start.date().and_hms_opt(0, 0, 0).unwrap()).num_minutes();
-        self.cal_drag = Some(CalDrag::Move { event_id: event.id.clone(), grab_min, start, end, original: (start, end), moved: false });
+        self.cal_drag = Some(CalDrag::Move { event_id: event.id.clone(), grab_min, press: at, start, end, original: (start, end), moved: false });
         cx.notify();
+    }
+
+    /// Escape during a gesture: nothing is changed, and the event is back
+    /// where it was.
+    pub(super) fn cancel_cal_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        self.cal_drag_pointer = None;
+        let cancelled = self.cal_drag.take().is_some();
+        if cancelled {
+            cx.notify();
+        }
+        cancelled
+    }
+
+    /// While a gesture is on and the pointer is near the grid's top or
+    /// bottom edge, the grid scrolls under it (faster the nearer the
+    /// edge), and the gesture follows; frames keep coming until it leaves
+    /// the edge or ends.
+    pub(super) fn cal_drag_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(_), Some((pos, fine))) = (&self.cal_drag, self.cal_drag_pointer) else { return };
+        let grid = self.cal_scroll.bounds();
+        let speed = edge_scroll_speed(f32::from(pos.y), f32::from(grid.origin.y), f32::from(grid.origin.y + grid.size.height));
+        if speed == 0. {
+            return;
+        }
+        let offset = self.cal_scroll.offset();
+        let lowest = -f32::from(self.cal_scroll.max_offset().y);
+        let y = (f32::from(offset.y) - speed).clamp(lowest, 0.);
+        if y != f32::from(offset.y) {
+            self.cal_scroll.set_offset(gpui::point(offset.x, px(y)));
+            self.cal_drag_moved(pos, fine, cx);
+            window.request_animation_frame();
+        }
+    }
+
+    /// A key in the calendar with nothing else focused, as kloq binds
+    /// them: `t` today, `d` `w` `m` the views (and `x` the work week), `a`
+    /// the agenda, `c` a new event at the next hour, the arrows and Page
+    /// Up and Down a period back or on. Whether the key was one of them.
+    pub(super) fn cal_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let view = |this: &mut Self, view: CalView, cx: &mut Context<Self>| {
+            this.cal_view = view;
+            this.cal_mini_month = None;
+            this.load_calendar(cx);
+            cx.notify();
+        };
+        match key {
+            "t" => self.cal_go_to(chrono::Local::now().date_naive(), cx),
+            "d" => view(self, CalView::Day, cx),
+            "x" => view(self, CalView::WorkWeek, cx),
+            "w" => view(self, CalView::Week, cx),
+            "m" => view(self, CalView::Month, cx),
+            "a" => self.toggle_calendar_agenda(cx),
+            "c" => {
+                // The next hour on the day shown (today, when it is among them).
+                use chrono::Timelike as _;
+                let now = cal_now().naive_local();
+                let (first, last) = self.cal_range();
+                let day = if (first..last).contains(&now.date()) { now.date() } else { self.cal_anchor };
+                let hour = (now.time().hour() + 1).min(23);
+                if let Some(start) = day.and_hms_opt(hour, 0, 0) {
+                    self.open_new_event_at(Some((start, start + chrono::Duration::minutes(30))), window, cx);
+                }
+            }
+            "left" | "pageup" => self.cal_shift(false, cx),
+            "right" | "pagedown" => self.cal_shift(true, cx),
+            _ => return false,
+        }
+        true
     }
 
     /// The right-click menu on one of our events.
@@ -486,7 +561,12 @@ impl AppRoot {
     }
 
     /// The pointer moved with a gesture on: the window follows it.
-    pub(super) fn cal_drag_moved(&mut self, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn cal_drag_moved(&mut self, pos: gpui::Point<Pixels>, fine: bool, cx: &mut Context<Self>) {
+        if self.cal_drag.is_some() {
+            self.cal_drag_pointer = Some((pos, fine));
+        }
+        // Quarter hours; fives with Alt held.
+        let step = if fine { DRAG_STEP_FINE } else { DRAG_STEP };
         let (start_day, _) = self.cal_range();
         // A move follows the pointer across days; the others stay in their column.
         let col = match &self.cal_drag {
@@ -498,13 +578,19 @@ impl AppRoot {
             },
         };
         let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
-        let minute = Self::minute_at(&zone, pos.y);
+        let minute = Self::minute_at_step(&zone, pos.y, step);
+        let to_the_minute = Self::minute_at_step(&zone, pos.y, 1);
         let Some(drag) = self.cal_drag.as_mut() else { return };
         match drag {
-            CalDrag::Move { grab_min, start, end, moved, .. } => {
+            CalDrag::Move { grab_min, press, start, end, moved, .. } => {
+                // Four pixels of travel before a press is a drag: a click
+                // that wobbles moves nothing.
+                if !*moved && (f32::from(pos.x - press.x).abs().max(f32::from(pos.y - press.y).abs())) < DRAG_INTENT {
+                    return;
+                }
                 let day = start_day + chrono::Duration::days(col as i64);
                 let length = *end - *start;
-                let m = ((minute - *grab_min) / 15 * 15).clamp(0, 24 * 60 - 15);
+                let m = snap_minutes((to_the_minute - *grab_min) as f32, step).clamp(0, 24 * 60 - step);
                 let new_start = day.and_hms_opt((m / 60) as u32, (m % 60) as u32, 0).unwrap_or(*start);
                 if new_start != *start {
                     *start = new_start;
@@ -544,6 +630,7 @@ impl AppRoot {
     /// The button came up: a blocked-out window opens the New event
     /// dialog for it; a stretched event is saved to Exchange.
     pub(super) fn cal_drag_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cal_drag_pointer = None;
         let Some(drag) = self.cal_drag.take() else { return };
         match drag {
             CalDrag::Create { day, anchor_min, cur_min, .. } => {
@@ -571,9 +658,16 @@ impl AppRoot {
                     e.end = end.and_local_timezone(chrono::Local).single();
                 }
                 let client = self.client.clone();
-                self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, |this, result, cx| {
+                let moved_id = event_id.clone();
+                self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, move |this, result, cx| {
                     if let Err(e) = result {
-                        this.status = Some(format!("Couldn't move the event: {e:#}"));
+                        // Refused: the event is back where it was at once
+                        // (the reload under way would put it there later).
+                        for event in this.events.iter_mut().chain(this.own_events.iter_mut()).chain(this.shared_events.iter_mut()).filter(|event| event.id == moved_id) {
+                            event.start = original.0.and_local_timezone(chrono::Local).single();
+                            event.end = original.1.and_local_timezone(chrono::Local).single();
+                        }
+                        this.status = Some(format!("Couldn't move the event, so it is back where it was: {e:#}"));
                     }
                     this.calendar_changed(cx);
                     cx.notify();
@@ -1967,8 +2061,11 @@ impl AppRoot {
                 // A press on empty time begins blocking out a window.
                 .on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                         if e.click_count == 1 {
+                            // (The window itself has the keyboard, for the
+                            // calendar's keys and Escape.)
+                            window.focus(&this.focus_handle, cx);
                             this.begin_cal_create(col_ix, day, e.position.y, cx);
                         }
                     }),
@@ -2015,6 +2112,39 @@ impl AppRoot {
                 col = col.child(div().absolute().left_0().right_0().top(px(now_frac * HOUR_H)).h(px(2.)).bg(t.accent));
             }
             let mut on_day: Vec<&EventVm> = self.events_on(day);
+            // The slot it is leaving holds a ghost of it until it is
+            // dropped (kloq's origin ghost, at 40%).
+            let ghost = match &self.cal_drag {
+                Some(CalDrag::Resize { event_id, original, .. }) | Some(CalDrag::Move { event_id, original, moved: true, .. }) if original.0.date() == day => {
+                    self.events.iter().find(|e| e.id == *event_id).map(|e| (e.subject.clone(), if e.calendar.is_some() { t.success } else { t.accent }, *original))
+                }
+                _ => None,
+            };
+            if let Some((subject, hue, (from, to))) = ghost {
+                let top = minutes_into(day, from) as f32 / 60. * HOUR_H;
+                let height = (((to - from).num_minutes().max(15)) as f32 / 60. * HOUR_H).max(23.);
+                col = col.child(
+                    div()
+                        .absolute()
+                        .left(px(2.))
+                        .right(px(2.))
+                        .top(px(top + 1.5))
+                        .h(px(height - 3.))
+                        .rounded(px(5.))
+                        .overflow_hidden()
+                        .opacity(0.4)
+                        .bg(crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), hue, 0.07))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(hue)
+                        .px(px(7.))
+                        .py(px(2.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text)
+                        .child(div().truncate().child(title_el(&subject, self.prefs.streamer_mode))),
+                );
+            }
             // The one on the move, as it stands now, so its label reads
             // the time it is at.
             let moving: Option<EventVm> = stretching.as_ref().and_then(|(id, s, en)| {
@@ -2727,8 +2857,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 if e.click_count >= 2 {
                     app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
                 } else if let Some(col) = ours {
-                    let y = e.position.y;
-                    app.update(cx, |this, cx| this.begin_cal_move(&ev, col, y, cx));
+                    let at = e.position;
+                    app.update(cx, |this, cx| this.begin_cal_move(&ev, col, at, cx));
                 }
             }
         })
@@ -2961,7 +3091,65 @@ pub(super) enum CalDrag {
     Resize { event_id: String, col: usize, top: bool, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime) },
     /// Carrying one of our events to another time, by the minute of it
     /// that was grabbed. Nothing moves until the pointer has.
-    Move { event_id: String, grab_min: i64, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime), moved: bool },
+    Move { event_id: String, grab_min: i64, press: gpui::Point<Pixels>, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime), moved: bool },
+}
+
+/// A gesture's step in minutes, and its finer one with Alt held (kloq's
+/// "15-minute steps, Alt for 5").
+const DRAG_STEP: i64 = 15;
+const DRAG_STEP_FINE: i64 = 5;
+/// The pointer's travel, in pixels, before a press on an event is a drag.
+const DRAG_INTENT: f32 = 4.;
+/// How near the grid's top or bottom edge, in pixels, a gesture starts
+/// the grid scrolling, and the most it scrolls a frame (right at the edge).
+const EDGE_ZONE: f32 = 48.;
+const EDGE_SPEED: f32 = 14.;
+
+/// Minutes to the nearest `step`.
+fn snap_minutes(minutes: f32, step: i64) -> i64 {
+    (minutes / step as f32).round() as i64 * step
+}
+
+/// How far the grid scrolls this frame with a gesture's pointer at `y`
+/// between its `top` and `bottom` edges: nothing in the middle, up
+/// (negative) near the top and down near the bottom, ramping with the
+/// square of how far into the edge zone the pointer is.
+fn edge_scroll_speed(y: f32, top: f32, bottom: f32) -> f32 {
+    let ramp = |into: f32| (into.clamp(0., EDGE_ZONE) / EDGE_ZONE).powi(2) * EDGE_SPEED;
+    if y < top + EDGE_ZONE {
+        -ramp(top + EDGE_ZONE - y)
+    } else if y > bottom - EDGE_ZONE {
+        ramp(y - (bottom - EDGE_ZONE))
+    } else {
+        0.
+    }
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::{edge_scroll_speed, snap_minutes, EDGE_SPEED};
+
+    #[test]
+    fn a_gesture_steps_by_quarter_hours_and_by_fives() {
+        assert_eq!(snap_minutes(547., 15), 540);
+        assert_eq!(snap_minutes(553., 15), 555);
+        assert_eq!(snap_minutes(547., 5), 545);
+        assert_eq!(snap_minutes(-8., 15), -15);
+    }
+
+    #[test]
+    fn the_grid_scrolls_only_near_its_edges_and_fastest_at_them() {
+        // The grid from 100 to 700: still in the middle.
+        assert_eq!(edge_scroll_speed(400., 100., 700.), 0.);
+        assert_eq!(edge_scroll_speed(148., 100., 700.), 0.);
+        // Up near the top, down near the bottom, full speed at (and past) the edge.
+        assert!(edge_scroll_speed(124., 100., 700.) < 0.);
+        assert!(edge_scroll_speed(676., 100., 700.) > 0.);
+        assert_eq!(edge_scroll_speed(100., 100., 700.), -EDGE_SPEED);
+        assert_eq!(edge_scroll_speed(760., 100., 700.), EDGE_SPEED);
+        // Halfway into the zone is a quarter of the speed.
+        assert_eq!(edge_scroll_speed(676., 100., 700.), EDGE_SPEED / 4.);
+    }
 }
 
 /// Helper to sort a borrowed event list by start time.

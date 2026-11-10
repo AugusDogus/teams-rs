@@ -695,6 +695,9 @@ pub struct AppRoot {
     /// A gesture on the time grid: blocking out a window, or stretching
     /// one of our events by an edge.
     cal_drag: Option<calendar::CalDrag>,
+    /// Where the pointer last was during a calendar gesture, and whether
+    /// Alt was held (the finer step): for scrolling the grid at its edges.
+    cal_drag_pointer: Option<(gpui::Point<Pixels>, bool)>,
     /// A drag just moved an event: the release's click must not open it.
     cal_just_dragged: bool,
     /// The right-click menu on one of our events, and where it opened.
@@ -2083,6 +2086,7 @@ impl AppRoot {
             cal_work_asked: false,
             cal_anchor: chrono::Local::now().date_naive(),
             cal_drag: None,
+            cal_drag_pointer: None,
             cal_just_dragged: false,
             event_menu: None,
             link_menu: None,
@@ -3024,8 +3028,9 @@ impl AppRoot {
                 gpui_base::TextSelection::end(window, cx);
                 this.panel_resize_ended(cx);
                 this.cal_drag = None;
+                this.cal_drag_pointer = None;
             }
-            this.cal_drag_moved(e.position, cx);
+            this.cal_drag_moved(e.position, e.modifiers.alt, cx);
             this.panel_resize_moved(f32::from(e.position.x), cx);
             if let Some(auto) = &mut chat!(this).autoscroll {
                 auto.moved(e.position);
@@ -3252,6 +3257,8 @@ impl Render for AppRoot {
             window.request_animation_frame();
         }
         self.frame_expected = animating || pane_animating || self.sidebar_slide.is_some() || self.frame_flash.is_some();
+        // A calendar gesture held at the grid's edge scrolls it.
+        self.cal_drag_autoscroll(window, cx);
         // Themes an Open VSX install produced arrive without the window; take them here.
         if let Some(themes) = self.theme_install_pending.take() {
             self.install_themes(themes, window, cx);
@@ -3555,11 +3562,23 @@ impl Render for AppRoot {
                     }
                     cx.notify();
                     cx.stop_propagation();
+                } else if this.view == AppView::Calendar
+                    && this.settings_page.is_none()
+                    && this.top_layer().is_none()
+                    && !ks.modifiers.modified()
+                    && this.focus_handle.is_focused(window)
+                    && this.cal_drag.is_none()
+                    && this.cal_key(ks.key.as_str(), window, cx)
+                {
+                    // The calendar's own keys, with nothing else focused.
+                    cx.stop_propagation();
                 } else if ks.key == "escape" {
                     // Escape peels the topmost layer, then the contexts that
                     // aren't layers: search, an inline player, the composer's
                     // edit/reply/attachments, an open thread.
-                    if let Some(layer) = this.top_layer() {
+                    // (First of all it calls off a calendar gesture.)
+                    if this.cancel_cal_drag(cx) {
+                    } else if let Some(layer) = this.top_layer() {
                         this.close_layer(layer, cx);
                     } else if this.search_open {
                         this.close_search(cx);

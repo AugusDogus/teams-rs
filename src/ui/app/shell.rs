@@ -1400,7 +1400,8 @@ impl AppRoot {
                         .hover(|d| d.bg(t.warning.opacity(0.12)))
                         .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Meetings that share a time: see them in the agenda").build(window, cx))
                         .child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning))
-                        .child(if n == 1 { "1 conflict".to_string() } else { format!("{n} conflicts") })
+                        // (Beside the sidebar the bar is short of room: the number alone.)
+                        .child(if self.chat_area_w < 860. { n.to_string() } else if n == 1 { "1 conflict".to_string() } else { format!("{n} conflicts") })
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.prefs.calendar_agenda_open {
                                 this.toggle_calendar_agenda(cx);
