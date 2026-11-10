@@ -915,36 +915,21 @@ impl AppRoot {
         // A mention asks something of you, so it alone is in the accent;
         // the rest on a quiet disc. A meeting notice's avatar is the
         // meeting itself, which needs no badge.
-        let (name, fill, ink) = match &a.kind {
-            ActivityKind::Mention { .. } => ("at-sign", t.accent, gpui::white()),
-            ActivityKind::Reply => ("reply", crate::theme::mix(t.raised, t.text, 0.22), t.text),
-            ActivityKind::Reaction { .. } => ("smile-plus", crate::theme::mix(t.raised, t.text, 0.22), t.text),
+        let quiet = crate::theme::mix(t.raised, t.text, 0.22);
+        let (glyph, fill): (AnyElement, Hsla) = match &a.kind {
+            ActivityKind::Mention { .. } => (crate::ui::icons::icon("at-sign", 12., gpui::white()).into_any_element(), t.accent),
+            ActivityKind::Reply => (crate::ui::icons::icon("reply", 12., t.text).into_any_element(), quiet),
+            ActivityKind::Reaction { key } => (self.reaction_face(&reaction_key(key), 13.), quiet),
             ActivityKind::App { .. } if a.meeting.is_some() => return None,
-            ActivityKind::App { .. } => ("calendar", crate::theme::mix(t.raised, t.text, 0.22), t.text),
+            ActivityKind::App { .. } => (crate::ui::icons::icon("calendar", 12., t.text).into_any_element(), quiet),
             ActivityKind::Other(_) => return None,
         };
-        let glyph = crate::ui::icons::icon(name, 12., ink).into_any_element();
-        Some(
-            div()
-                .absolute()
-                .right(px(-3.))
-                .bottom(px(-3.))
-                .size(px(20.))
-                .rounded_full()
-                .bg(fill)
-                .border_2()
-                .border_color(t.canvas)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph)
-                .into_any_element(),
-        )
+        Some(badge_disc(glyph, fill, t))
     }
 
-    /// A run of one person's reactions as one row: who, the faces, the
-    /// latest of the messages and how many more; a click opens it into its
-    /// rows.
+    /// A run of one person's reactions as one row, in a row's own shape:
+    /// who reacted and when, then where, the latest of the messages and how
+    /// many more; a click opens it into its rows.
     fn render_activity_run(&self, rows: &[usize], t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let unread = rows.iter().filter_map(|ix| self.activity.get(*ix)).any(|a| self.is_unread(a));
@@ -989,7 +974,16 @@ impl AppRoot {
                     })
                     .when(unread, |d| d.bg(t.accent.opacity(0.11)))
                     .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
-                    .child(div().w(px(ACTIVITY_AVATAR_W)).flex_none().flex().justify_center().child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)))
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(ACTIVITY_AVATAR_W))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W))
+                            .children(keys.first().map(|key| badge_disc(self.reaction_face(key, 13.), crate::theme::mix(t.raised, t.text, 0.22), t))),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -1001,9 +995,9 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
-                                    .children(keys.iter().take(4).map(|key| self.reaction_face(key, 16.)))
-                                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_secondary).children(place.map(|place| format!("in {place}"))))
+                                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child("reacted"))
+                                    .child(div().flex_1())
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
                             )
                             // The latest of them in its words, and how many more.
@@ -1013,6 +1007,7 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
+                                    .children(place.map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(format!("{place} ·"))))
                                     .child(div().min_w_0().truncate().text_color(t.text_secondary).child(latest))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(match rows.len() - 1 {
                                         1 => "+1 more reaction".to_string(),
@@ -1030,15 +1025,9 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
-        // The reaction itself, in the sentence where it means something.
-        let face = match &a.kind {
-            ActivityKind::Reaction { key } => Some(self.reaction_face(&reaction_key(key), 16.)),
-            _ => None,
-        };
         // What's addressed to you reads a step above what isn't.
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let weighty = to_you || matches!(a.kind, ActivityKind::App { .. });
-        let compact = matches!(a.kind, ActivityKind::Reaction { .. });
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         // The place with its first letter capital, as a heading would be.
@@ -1055,21 +1044,11 @@ impl AppRoot {
             _ => a.preview.clone(),
         };
         let picture = a.preview.eq_ignore_ascii_case("image");
-        // Where, for what was said somewhere: after the verb, in words
-        // ("mentioned you in Previews"). Not in a chat with the person,
-        // whose name is on the row, nor on a notice from the calendar,
-        // which says so with its picture and its verb.
+        // Where, for what was said somewhere: it heads the second line.
+        // Not in a chat with the person, whose name is on the row, nor on
+        // a notice from the calendar, which says so with its picture and
+        // its verb.
         let place = place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor));
-        // The name gives way before the place does: their first name
-        // where the line hasn't room for all of it.
-        let who = {
-            let letters = |s: &str| s.chars().count() as f32 * 6.8;
-            let room = ACTIVITY_LIST_W - 150.;
-            match &place {
-                Some(place) if letters(&a.actor) + letters(&verb) + letters(place) + 26. > room => super::typing::first_name(&a.actor).to_string(),
-                _ => a.actor.clone(),
-            }
-        };
         div()
             .h(px(activity_row_h(a)))
             .px(px(8.))
@@ -1107,15 +1086,15 @@ impl AppRoot {
                         } else {
                             self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)
                         })
-                        .children(self.activity_badge(a, t).filter(|_| !compact)),
+                        .children(self.activity_badge(a, t)),
                 )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap(px(1.))
-                        // Two lines to every row: who, what and where, with
-                        // when; then the words it is about.
+                        // Two lines to every row: who did what, and when; then
+                        // where and the words it is about.
                         .child(
                             h_flex()
                                 .gap(px(5.))
@@ -1126,32 +1105,39 @@ impl AppRoot {
                                 // What happened to you leads: a mention, a
                                 // reply, an invitation or a cancellation has
                                 // a bold name and its verb in the text's
-                                // colour; a reaction's name steps back, and
-                                // its face is its verb.
+                                // colour; a reaction's steps back.
                                 .child(
                                     div()
-                                        .flex_none()
+                                        .min_w_0()
+                                        .truncate()
                                         .font_weight(if weighty { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                                         .text_color(if weighty || unread { t.text } else { t.text_secondary })
-                                        .child(who),
+                                        .child(a.actor.clone()),
                                 )
-                                .when(!compact, |d| d.child(div().flex_none().when(weighty, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb)))
-                                .children(face)
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_secondary).children(place.map(|place| format!("in {place}"))))
+                                .child(div().flex_none().when(weighty, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb))
+                                .child(div().flex_1())
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
                         )
-                        // A message that was a picture alone comes as the
-                        // bare word "image": said as what it was, with its glyph.
-                        .child(if picture {
-                            h_flex().gap(px(6.)).items_center().h(px(19.)).text_size(px(13.)).text_color(t.text_secondary).child(icon("image", 13., t.text_secondary)).child("A picture")
-                        } else {
-                            div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if to_you { t.text } else { t.text_secondary }).child(words)
-                        }),
-                )
-
-
+                        .child(
+                            h_flex()
+                                .gap(px(5.))
+                                .items_center()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(19.))
+                                .children(place.map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(format!("{place} ·"))))
+                                // A message that was a picture alone comes as
+                                // the bare word "image": said as what it was,
+                                // with its glyph.
+                                .child(if picture {
+                                    h_flex().gap(px(6.)).items_center().text_color(t.text_secondary).child(icon("image", 13., t.text_secondary)).child("A picture").into_any_element()
+                                } else {
+                                    div().flex_1().min_w_0().truncate().text_color(if to_you { t.text } else { t.text_secondary }).child(words).into_any_element()
+                                }),
+                        ),
+                ),
         )
         .into_any_element()
     }
@@ -1198,7 +1184,7 @@ fn feed_time(a: &ActivityVm) -> Option<String> {
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 448.;
+const ACTIVITY_LIST_W: f32 = 400.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;
@@ -1211,6 +1197,24 @@ enum FeedItem {
     Heading(&'static str),
     Row(usize),
     Run(Vec<usize>),
+}
+
+/// The mark on a row's picture for the kind of thing it is.
+fn badge_disc(glyph: AnyElement, fill: Hsla, t: &Theme) -> AnyElement {
+    div()
+        .absolute()
+        .right(px(-3.))
+        .bottom(px(-3.))
+        .size(px(20.))
+        .rounded_full()
+        .bg(fill)
+        .border_2()
+        .border_color(t.canvas)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph)
+        .into_any_element()
 }
 
 /// The column every row's picture sits in.

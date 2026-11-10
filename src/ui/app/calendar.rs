@@ -1155,7 +1155,7 @@ impl AppRoot {
                 .hover(|d| d.underline())
                 // The name is a way to that meeting; one still to answer
                 // carries the ring it has on the grid.
-                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary)))
+                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary)))
                 .child(div().min_w_0().truncate().child(o.subject.clone()))
                 .children(o.start.zip(o.end).map(|(s, en)| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")))))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
@@ -1164,7 +1164,8 @@ impl AppRoot {
             .px(px(4.))
             .gap(px(4.))
             .when(!e.organizer.is_empty(), |d| d.child(fact("Organizer", self.name_el(&e.organizer))))
-            .child(fact("Where", self.event_location_el(e, "dlg", t)))
+            // (Not a place that only says it is a Teams meeting: Join says so.)
+            .when(!(e.join_url.is_some() && e.location.trim().eq_ignore_ascii_case("Microsoft Teams Meeting")), |d| d.child(fact("Where", self.event_location_el(e, "dlg", t))))
             .when(!overlaps.is_empty(), |d| d.child(fact("Overlaps", overlap_rows.into_any_element())));
 
         // The invitation's body scrolls within its card, under a scrollbar;
@@ -1333,7 +1334,7 @@ impl AppRoot {
                 v_flex()
                     // A sheet as tall as what it says: a short invitation
                     // makes a short one, a long one scrolls within it.
-                    .w(px(600.))
+                    .w(px(480.))
                     .max_w_full()
                     .max_h_full()
                     .map(|d| t.glass_dialog(d))
@@ -2320,7 +2321,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.09) };
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.125) };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most and its time the next, set close (and without its
     // AM or PM where the card is narrow) so the range is whole.
@@ -2412,7 +2413,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             // Accepted is the card's solid ground and its edge; only an
             // answer still owed is marked.
             Some("Accepted") => None,
-            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
+            _ => Some(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary).into_any_element()),
         }
     };
     let start = {
@@ -2579,10 +2580,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // The lane's box, the card inset in it so neighbours never touch.
     div()
         .absolute()
-        .top(px(top + 1.))
+        .top(px(top + 1.5))
         .left(gpui::relative(lane as f32 / lanes))
         .w(gpui::relative(1.0 / lanes))
-        .h(px((height - 2.).max(20.)))
+        .h(px((height - 3.).max(20.)))
         // Side by side, a wider gap between the cards, taken from their
         // own padding: two meetings, not one block.
         .px(px(if lanes > 1. { 3. } else { 2. }))

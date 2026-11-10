@@ -18,7 +18,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, WeakEntity, Window,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, InteractiveElementExt as _, VirtualListScrollHandle};
+use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, VirtualListScrollHandle};
 
 use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, RECENT_PAGE};
 use super::icons::icon as svg_icon;
@@ -1208,58 +1208,13 @@ impl SidebarView {
             .child(super::grain::grain())
             .border_r_1()
             .border_color(t.sidebar_border)
-            .child(
-                h_flex()
-                    .h(px(40.))
-                    .px(px(12.))
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .id("sidebar-drag")
-                            .flex_1()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .on_double_click(cx.listener(|_, _, window, cx| {
-                                window.zoom_window();
-                                cx.notify();
-                            }))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.with_app(cx, |app, _| app.titlebar_move_armed = true)),
-                            )
-                            .on_mouse_up(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.with_app(cx, |app, _| app.titlebar_move_armed = false)),
-                            )
-                            .on_mouse_move(cx.listener(|this, _, window, cx| {
-                                let mut armed = false;
-                                this.with_app(cx, |app, _| armed = std::mem::take(&mut app.titlebar_move_armed));
-                                if armed {
-                                    AppRoot::begin_window_move(window, cx);
-                                }
-                            }))
-                            // The place, named apart from the Chats | Teams
-                            // switch under it.
-                            .child("Chat")
-                            .when(self.data.loading, |d| {
-                                d.child(div().ml(px(8.)).child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
-                            }),
-                    )
-                    .child(
-                        glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
-                    ),
-            )
+            // No title over the list: its Chats | Teams switch names it.
+            // Search and a new chat head the sidebar.
             // Search, the width of the sidebar.
             .child(
                 h_flex()
+                    .h(px(44.))
                     .px(px(10.))
-                    .pb(px(2.))
                     .gap(px(4.))
                     .items_center()
                     .child(
@@ -1293,6 +1248,11 @@ impl SidebarView {
                                 )
                             }),
                     )
+                    .when(self.data.loading, |d| d.child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
+                    .child(
+                        glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
+                    ),
             )
             // The list's switch, in its place in every view (in the
             // calendar it is the way back to a list); the calendar's month

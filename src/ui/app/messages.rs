@@ -443,6 +443,16 @@ impl AppRoot {
     /// key shared between messages (the quoted author's, once) had every
     /// quote of one author in the frame read as one participant, so a
     /// selection on one copied another's text and highlighted neither.
+    /// Whether a message's quote is of the message directly above it.
+    fn quotes_message_above(&self, ix: usize, reply: &ReplyContext) -> bool {
+        let Some(above) = ix.checked_sub(1).and_then(|at| chat!(self).messages.get(at)) else { return false };
+        let author = if above.from_me { &self.my_name } else { &above.sender };
+        let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = squash(&crate::util::html_to_text(&above.html));
+        let quoted = squash(reply.preview.trim_end_matches('…'));
+        *author == reply.author && !quoted.is_empty() && said.starts_with(&quoted)
+    }
+
     pub(super) fn render_reply_card(&self, msg: &MessageVm, reply: &ReplyContext, t: Theme) -> AnyElement {
         let mut preview: String = reply.preview.chars().take(200).collect();
         if preview.len() < reply.preview.len() {
@@ -1872,7 +1882,15 @@ impl AppRoot {
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
                                                     .text_size(px(14.))
                                                     .text_color(t.message_text)
-                                                    .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
+                                                    .when_some(msg.reply.as_ref(), |d, r| {
+                                                    // The message directly above, quoted, would be
+                                                    // the same words twice running: a line says so.
+                                                    if self.quotes_message_above(ix, r) {
+                                                        d.child(h_flex().mb(px(2.)).gap(px(5.)).items_center().text_size(px(12.)).text_color(t.text_tertiary).child(icon("reply", 12., t.text_tertiary)).child("Replying to the message above"))
+                                                    } else {
+                                                        d.child(self.render_reply_card(msg, r, t))
+                                                    }
+                                                })
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -2049,7 +2067,15 @@ impl AppRoot {
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
-                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
+                                                .when_some(msg.reply.as_ref(), |d, r| {
+                                                    // The message directly above, quoted, would be
+                                                    // the same words twice running: a line says so.
+                                                    if self.quotes_message_above(ix, r) {
+                                                        d.child(h_flex().mb(px(2.)).gap(px(5.)).items_center().text_size(px(12.)).text_color(t.text_tertiary).child(icon("reply", 12., t.text_tertiary)).child("Replying to the message above"))
+                                                    } else {
+                                                        d.child(self.render_reply_card(msg, r, t))
+                                                    }
+                                                })
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -2132,9 +2158,10 @@ fn reactions_on_edge(reactions: impl IntoElement, t: &Theme, ours: bool) -> gpui
 /// "Today"), an older one's with its date too, which its divider may be
 /// scrolled away from.
 fn clock_time(msg: &MessageVm) -> String {
+    // The time alone: the day is its divider's.
     match chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local)) {
-        Ok(d) if d.date_naive() == chrono::Local::now().date_naive() => d.format("%-I:%M %p").to_string(),
-        _ => msg.time.clone(),
+        Ok(d) => d.format("%-I:%M %p").to_string(),
+        Err(_) => msg.time.clone(),
     }
 }
 
@@ -2250,8 +2277,9 @@ fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
 
 /// A post whose first bold line reads as a heading (a paragraph that
 /// opens with a bold run of a dozen letters or more, alone on its line and
-/// not a label ending in a colon) has that line set as a title, a step up
-/// from the body. Posts carry no subject of their own when written this way.
+/// not a label ending in a colon) has that line set as a title: the body's
+/// size, heavier, on a line of its own (a step under the header's own
+/// title). Posts carry no subject of their own when written this way.
 fn post_title(html: &str) -> String {
     let mut from = 0;
     while let Some(at) = html[from..].find("<p><strong>").map(|at| at + from) {
@@ -2270,7 +2298,7 @@ fn post_title(html: &str) -> String {
         };
         match rest {
             Some(rest) if (12..=90).contains(&letters) && !text.trim().ends_with(':') && !title.contains("<br") => {
-                return format!("{}<h4>{title}</h4>{rest}", &html[..at]);
+                return format!("{}<h5>{title}</h5>{rest}", &html[..at]);
             }
             _ => from = close,
         }
@@ -2284,8 +2312,8 @@ mod post_title_tests {
 
     #[test]
     fn a_posts_bold_line_becomes_its_title() {
-        assert_eq!(post_title("<p>Hi all</p><p><strong>Margot: pending TOLs (#263)</strong><br>\r\nAsk can count them.</p>"), "<p>Hi all</p><h4>Margot: pending TOLs (#263)</h4><p>Ask can count them.</p>");
-        assert_eq!(post_title("<p><strong>Release notes for today</strong></p><p>Body</p>"), "<h4>Release notes for today</h4><p>Body</p>");
+        assert_eq!(post_title("<p>Hi all</p><p><strong>Margot: pending TOLs (#263)</strong><br>\r\nAsk can count them.</p>"), "<p>Hi all</p><h5>Margot: pending TOLs (#263)</h5><p>Ask can count them.</p>");
+        assert_eq!(post_title("<p><strong>Release notes for today</strong></p><p>Body</p>"), "<h5>Release notes for today</h5><p>Body</p>");
         // A label before its value, a short bold word and bold inside a sentence stay as they are.
         for same in ["<p><strong>User story:</strong> ADO 5978</p>", "<p><strong>Note</strong><br>Body</p>", "<p><strong>Margot: pending TOLs (#263)</strong> is ready</p>"] {
             assert_eq!(post_title(same), same);

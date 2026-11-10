@@ -186,6 +186,6 @@ impl AppRoot {
 }
 
 /// "Henry" of "Henry Langford": the indicator names people by first name.
-pub(super) fn first_name(name: &str) -> &str {
+fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
 }

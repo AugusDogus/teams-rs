@@ -725,12 +725,24 @@ impl AppRoot {
             _ => None,
         };
         // The meeting this chat belongs to, where the calendar has it.
-        let details = chat.is_meeting().then(|| self.events.iter().find(|e| e.chat_id.as_deref() == Some(chat.id.as_str())).cloned()).flatten();
+        // (Its next occurrence, or the one on now; else the last there was.)
+        let now = chrono::Local::now();
+        let details = chat
+            .is_meeting()
+            .then(|| {
+                let mut of_chat: Vec<&EventVm> = self.events.iter().filter(|e| !e.cancelled && e.chat_id.as_deref() == Some(chat.id.as_str())).collect();
+                of_chat.sort_by_key(|e| e.start);
+                of_chat.iter().find(|e| e.end.is_some_and(|end| end > now)).or(of_chat.last()).map(|e| (*e).clone())
+            })
+            .flatten();
+        // When it next is, beside its name.
+        let next = details.as_ref().filter(|e| e.end.is_some_and(|end| end > now)).map(Self::event_when);
         Some(
             h_flex()
                 .flex_1()
                 .gap(px(4.))
                 .items_center()
+                .children(next.map(|when| div().ml(px(8.)).flex_none().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(when)))
                 .child(div().flex_1().min_w(px(12.)))
                 .children(join)
                 // A meeting's chat has the way to its meeting among its

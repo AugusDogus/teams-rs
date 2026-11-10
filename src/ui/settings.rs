@@ -269,13 +269,12 @@ impl AppRoot {
             .child(div().w(px(150.)).child(Slider::new(state).bg(crate::theme::mix(theme.canvas, theme.text, 0.7)).text_color(gpui::white())))
             .child(
                 div()
+                    // Plain text after its slider: it isn't a field to type in.
                     .h(px(24.))
-                    .w(px(46.))
-                    .rounded(px(6.))
-                    .bg(theme.inset)
+                    .w(px(40.))
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .justify_end()
                     .font_family(gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone())
                     .text_size(px(11.5))
                     .text_color(theme.text)
