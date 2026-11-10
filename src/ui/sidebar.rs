@@ -29,11 +29,13 @@ use crate::util::PreviewIcon;
 
 pub const SIDEBAR_W: f32 = 280.;
 
-/// One of today's meetings in the calendar's sidebar agenda.
+/// One meeting in the calendar's sidebar agenda.
 #[derive(Clone, PartialEq)]
 pub struct AgendaItem {
     pub id: String,
-    /// "9:00 AM", or "All day".
+    /// Its day's heading, on the day's first meeting ("Today").
+    pub heading: Option<String>,
+    /// "9:00 – 9:30 AM", or "All day".
     pub when: String,
     pub title: String,
     /// It has ended.
@@ -759,46 +761,54 @@ impl SidebarView {
     /// title, a click opening it; what has ended dimmed, what's on now in
     /// the accent.
     fn render_agenda(&self, items: Vec<AgendaItem>, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let rows = items.into_iter().map(|item| {
+        let heading = |text: String| div().px(px(8.)).pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text_muted).child(text);
+        let empty = items.is_empty();
+        let mut list = v_flex().id("agenda").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pb(px(8.));
+        for item in items {
             let id = item.id.clone();
-            h_flex()
-                .id(SharedString::from(format!("agenda-{}", item.id)))
-                .h(px(30.))
-                .px(px(8.))
-                .gap(px(10.))
-                .rounded(px(7.))
-                .items_center()
-                .cursor_pointer()
-                .hover(|d| d.bg(t.sidebar_item_background))
-                .when(item.past, |d| d.opacity(0.75))
-                .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
-                .child(div().w(px(58.)).flex_none().text_size(px(12.)).text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(t.text)
-                        .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
-                        .child(item.title),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
-                    this.with_app(cx, move |app, cx| app.open_event_by_id(&id, cx));
-                }))
-                .into_any_element()
-        });
-        let rows: Vec<AnyElement> = rows.collect();
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .px(px(10.))
-            .pt(px(8.))
-            .child(div().px(px(8.)).pb(px(6.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text_muted).child("Today"))
-            .when(rows.is_empty(), |d| d.child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing else today.")))
-            .children(rows)
-            .into_any_element()
+            list = list.children(item.heading.clone().map(heading));
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("agenda-{}", item.id)))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .gap(px(10.))
+                    .rounded(px(7.))
+                    .items_stretch()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.sidebar_item_background))
+                    .when(item.past, |d| d.opacity(0.7))
+                    // The meeting's bar, the accent while it is on.
+                    .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            // The whole title, on two lines if it needs them:
+                            // the grid's narrow cards can't hold it.
+                            .child(
+                                div()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .text_color(t.text)
+                                    .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
+                                    .child(item.title),
+                            )
+                            .child(div().text_size(px(12.)).line_height(px(16.)).text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.with_app(cx, move |app, cx| app.open_event_by_id(&id, cx));
+                    })),
+            );
+        }
+        if empty {
+            list = list.child(heading("Today".into())).child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing in the next three days."));
+        }
+        list.into_any_element()
     }
 
     /// The footer: you (your picture and name, which open the presence

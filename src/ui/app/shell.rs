@@ -296,25 +296,44 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Today's meetings for the calendar's sidebar, in order: all-day ones
-    /// first.
+    /// The calendar's sidebar agenda: today's meetings and the next two
+    /// days', each day in order (all-day ones first) under its heading, with
+    /// the whole title and time range a narrow card in the grid can't hold.
     fn today_agenda(&self) -> Vec<crate::ui::sidebar::AgendaItem> {
         let now = chrono::Local::now();
         let today = now.date_naive();
-        let mut events: Vec<&EventVm> = self.events.iter().filter(|e| e.start.is_some_and(|s| s.date_naive() == today)).collect();
-        events.sort_by_key(|e| (!e.all_day, e.start));
-        events.dedup_by(|a, b| a.id == b.id);
-        events
-            .into_iter()
-            .map(|e| crate::ui::sidebar::AgendaItem {
-                id: e.id.clone(),
-                when: if e.all_day { "All day".into() } else { e.start.map(|s| s.format("%-I:%M %p").to_string()).unwrap_or_default() },
-                title: e.subject.clone(),
-                past: !e.all_day && e.end.is_some_and(|end| end <= now),
-                now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
-                cancelled: e.cancelled,
-            })
-            .collect()
+        let mut items = Vec::new();
+        for (offset, day) in today.iter_days().take(3).enumerate() {
+            let mut events: Vec<&EventVm> = self.events.iter().filter(|e| e.start.is_some_and(|s| s.date_naive() == day)).collect();
+            events.sort_by_key(|e| (!e.all_day, e.start));
+            events.dedup_by(|a, b| a.id == b.id);
+            let heading = match offset {
+                0 => "Today".to_string(),
+                1 => format!("Tomorrow · {}", day.format("%a, %b %-d")),
+                _ => day.format("%A, %b %-d").to_string(),
+            };
+            for (ix, e) in events.into_iter().enumerate() {
+                let when = match (e.all_day, e.start, e.end) {
+                    (true, _, _) => "All day".to_string(),
+                    (_, Some(s), Some(en)) => {
+                        let same_half = s.format("%p").to_string() == en.format("%p").to_string();
+                        format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+                    }
+                    (_, Some(s), None) => s.format("%-I:%M %p").to_string(),
+                    _ => String::new(),
+                };
+                items.push(crate::ui::sidebar::AgendaItem {
+                    id: e.id.clone(),
+                    heading: (ix == 0).then(|| heading.clone()),
+                    when,
+                    title: e.subject.clone(),
+                    past: !e.all_day && e.end.is_some_and(|end| end <= now),
+                    now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
+                    cancelled: e.cancelled,
+                });
+            }
+        }
+        items
     }
 
     /// Open the event with this id, as a click on its card does.
@@ -368,8 +387,10 @@ impl AppRoot {
                     .gap(px(6.))
                     .items_center()
                     // Their presence when the service gives one; nothing in
-                    // its place when it doesn't (no "Unknown" as if a state).
-                    .when(availability_label(availability.as_deref()) != "Unknown", |d| {
+                    // its place when it doesn't (no "Unknown" as if a state),
+                    // nor "Offline" over someone who is typing to you (the
+                    // service's presence lags, or they appear offline).
+                    .when(!matches!(availability_label(availability.as_deref()), "Unknown") && !(availability.as_deref() == Some("Offline") && self.typing_line().is_some()), |d| {
                         d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
                             .child(
                                 div()

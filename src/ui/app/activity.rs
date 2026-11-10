@@ -764,9 +764,6 @@ impl AppRoot {
             .h(px(activity_row_h(a)))
             .px(px(8.))
             .py(px(2.))
-            .relative()
-            // A hairline under each row, from where its words start.
-            .child(div().absolute().bottom_0().left(px(72.)).right(px(18.)).max_w(px(696.)).h(px(1.)).bg(t.border))
             .child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
@@ -810,7 +807,15 @@ impl AppRoot {
                                 .items_center()
                                 .min_w_0()
                                 .text_size(px(13.))
-                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                // Who: bold on what's addressed to you, a
+                                // step back on a reaction or a notice.
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_weight(if to_you { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .text_color(if to_you || unread { t.text } else { t.text_secondary })
+                                        .child(a.actor.clone()),
+                                )
                                 .child(
                                     div()
                                         .flex_none()

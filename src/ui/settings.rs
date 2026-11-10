@@ -120,9 +120,9 @@ fn setting_row(theme: Theme, title: &'static str, description: &'static str, con
 fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
     div()
         .w_full()
-        .min_h(px(56.))
+        .min_h(px(52.))
         .px(px(16.))
-        .py(px(11.))
+        .py(px(9.))
         .flex()
         .items_center()
         .gap(px(24.))
@@ -144,7 +144,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 /// A section's title over its card: 15 px semibold, out at the card's
 /// edge a tier above the rows' 14 px labels (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(14.)).mb(px(8.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(10.)).mb(px(6.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.

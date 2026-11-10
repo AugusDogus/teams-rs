@@ -33,7 +33,7 @@ SCENES=(
   "settings-general|TEAMS_VIEW=settings-general"
   "settings-appearance|TEAMS_VIEW=settings-appearance"
   "settings-calls|TEAMS_VIEW=settings-calls"
-  "settings-agents|TEAMS_VIEW=settings-agents"
+  "settings-agents|TEAMS_VIEW=settings-agents TEAMS_MCP_PORT=17325 TEAMS_MCP_STORE=/tmp/teams-council-mcp/mcp-auth.json"
 )
 
 want=("$@")
