@@ -264,9 +264,9 @@ impl AppRoot {
                         })),
                 )
             })
-            // The filled stretch in the text's tone under a white thumb:
+            // The filled stretch in the accent, as a switch that is on, under a white thumb:
             // where it stands shows without reading the number after it.
-            .child(div().w(px(150.)).child(Slider::new(state).bg(crate::theme::mix(theme.canvas, theme.text, 0.7)).text_color(gpui::white())))
+            .child(div().w(px(150.)).child(Slider::new(state).bg(theme.accent).text_color(gpui::white())))
             .child(
                 div()
                     // Plain text after its slider: it isn't a field to type in.
@@ -1075,22 +1075,16 @@ impl AppRoot {
                     .child(theme_swatch(&t))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
-            // Every preview is captioned with the appearance it is for,
-            // in the text's colour on the one in use there.
+            // A preview in use is captioned with the appearance it is in
+            // use for.
             let captioned = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
                 div().flex().flex_col()
                     .items_center()
                     .gap(px(2.))
                     .child(orb)
-                    .child(
-                        div()
-                            .h(px(16.))
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                            .text_color(if on { theme.text } else { theme.text_tertiary })
-                            .child(if dark { "Dark" } else { "Light" }),
-                    )
+                    // Named only where it is in use (its ground says which
+                    // it is): one caption or two on the page, not twelve.
+                    .child(div().h(px(16.)).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).when(on, |d| d.child(if dark { "Dark" } else { "Light" })))
             };
             div()
                 .min_w_0()

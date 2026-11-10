@@ -960,8 +960,8 @@ impl AppRoot {
     /// calendar feed goes (no attendee list: that needs the official
     /// client's per-event API, which we haven't captured yet).
     /// Where an event's sheet opens when the grid is showing its card:
-    /// beside the card, into the days after it (or before it, where those
-    /// haven't the room), level with its top. None where there is no card
+    /// against the card's edge, on the side of the days after it (or
+    /// before it, where those haven't the room), level with its top. None where there is no card
     /// to open beside (another view, the month, an all-day event).
     fn event_sheet_anchor(&self, e: &EventVm, viewport: gpui::Size<Pixels>) -> Option<(gpui::Point<Pixels>, gpui::Anchor, f32)> {
         use chrono::Timelike as _;
@@ -982,19 +982,27 @@ impl AppRoot {
         let col_left = f32::from(grid.origin.x) + GUTTER_W + day as f32 * col_w;
         let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * HOUR_H;
         let top = px(card_top.clamp(f32::from(grid.origin.y) + 8., (f32::from(viewport.height) - 120.).max(f32::from(grid.origin.y) + 8.)));
-        let after = col_left + col_w;
-        // As wide as whole days and laid on their gridlines, so it covers
-        // the days it is over to their edges and no card shows as a
-        // sliver beside it.
-        let whole = (EVENT_SHEET_W / col_w).ceil() * col_w;
-        let w = if whole <= 660. { whole } else { EVENT_SHEET_W };
-        // (Where the days it spans end at the window's edge, it stops
-        // short of it, so its border closes on that side too.)
-        let w = if after + w > f32::from(viewport.width) - 8. && after + w <= f32::from(viewport.width) + 1. { w - 8. } else { w };
-        if after + w <= f32::from(viewport.width) + 1. {
-            Some((gpui::point(px(after), top), gpui::Anchor::TopLeft, w))
-        } else if col_left - w >= f32::from(grid.origin.x) + GUTTER_W - 1. {
-            Some((gpui::point(px(col_left), top), gpui::Anchor::TopRight, w))
+        // Against the card's own edge: where it shares its time with
+        // another, the card is its lane of the column.
+        let hours = |at: chrono::DateTime<chrono::Local>| at.hour() as f32 + at.minute() as f32 / 60.;
+        let mut timed: Vec<(f32, f32, &EventVm)> = self
+            .events_on(start.date_naive())
+            .into_iter()
+            .filter(|o| !o.all_day)
+            .filter_map(|o| {
+                let from = hours(o.start?);
+                Some((from, o.end.map(hours).unwrap_or(from + 0.5).max(from + 0.25), o))
+            })
+            .collect();
+        timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (lane, lanes) = lay_out_lanes(&timed).into_iter().find(|(_, _, (_, _, o))| o.id == e.id).map_or((0, 1), |(lane, lanes, _)| (lane, lanes.max(1)));
+        let card_left = col_left + col_w * lane as f32 / lanes as f32;
+        let card_right = card_left + col_w / lanes as f32;
+        let w = EVENT_SHEET_W;
+        if card_right + 6. + w <= f32::from(viewport.width) - 8. {
+            Some((gpui::point(px(card_right + 6.), top), gpui::Anchor::TopLeft, w))
+        } else if card_left - 6. - w >= f32::from(grid.origin.x) {
+            Some((gpui::point(px(card_left - 6.), top), gpui::Anchor::TopRight, w))
         } else {
             None
         }
@@ -1500,7 +1508,7 @@ impl AppRoot {
         // view, ringed, and the week round it undimmed); centred over a
         // dimmed window anywhere else.
         match placed {
-            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).flush().render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
             None => overlay::Overlay::modal("event-modal").dim(0.55).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
         }
     }
@@ -2368,7 +2376,7 @@ const CONFLICT_LINE_H: f32 = 14.;
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 17.;
 /// An event's sheet across.
-const EVENT_SHEET_W: f32 = 480.;
+const EVENT_SHEET_W: f32 = 440.;
 /// The narrowest a lane is for meetings to stand side by side as cards.
 const SIDE_BY_SIDE_MIN_W: f32 = 92.;
 
@@ -2414,16 +2422,18 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // now line, a gridline) doesn't show through it.
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    // How you answered is the card's own treatment, with no colour and no
-    // glyph: accepted (or yours) a solid block under a semibold title; an
-    // answer still owed a faint ground inside a hairline, its title regular.
+    // How you answered is the card's own treatment: accepted (or yours) a
+    // block faintly tinted in its calendar's colour, that colour down its
+    // edge, under a semibold title; an answer still owed a faint neutral
+    // ground inside a hairline, a ring before its regular title.
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     let fill = if e.cancelled {
         t.canvas
     } else if active {
         crate::theme::mix(t.raised, hue, 0.3)
     } else if answered {
-        crate::theme::mix(t.canvas, t.text, 0.15)
+        // A faint tint of its calendar's colour over the neutral block.
+        crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.12), hue, 0.16)
     } else {
         crate::theme::mix(t.canvas, t.text, 0.045)
     };
@@ -2626,7 +2636,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one that's cancelled); your own calendar's cards have none, so
         // an edge means something and the accent is left to today and the
         // time now. An answer still owed is the ring before the title.
-        .when(!in_conflict && e.calendar.is_some(), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.success.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
+        .when(!in_conflict && (answered || e.calendar.is_some()), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.

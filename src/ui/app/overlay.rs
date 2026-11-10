@@ -60,20 +60,18 @@ pub(in crate::ui) struct Overlay {
     /// the pointer leaving, which closes the card, which unhides the
     /// anchor, which reopens it: a flicker).
     backdrop: bool,
-    /// How near the window's edges a popover may come.
-    margin: f32,
 }
 
 impl Overlay {
     /// A centred modal over a dimmed backdrop.
     pub(in crate::ui) fn modal(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true, margin: 8. }
+        Self { id: id.into(), kind: OverlayKind::Modal, priority: 0, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
     /// A popover anchored at `at`, over a transparent backdrop. `priority`
     /// orders it against other popovers (a submenu above its parent).
     pub(super) fn popover(id: impl Into<SharedString>, at: Point<Pixels>, priority: usize) -> Self {
-        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true, margin: 8. }
+        Self { id: id.into(), kind: OverlayKind::Popover(at), priority, dismiss_on_click: true, dim: None, anchor: None, pop: (0., -4.), sibling: None, backdrop: true }
     }
 
     /// A popover that floats without a backdrop, for a card that opens and
@@ -93,13 +91,6 @@ impl Overlay {
     /// controls (a form with a draft in it).
     pub(super) fn keep_on_backdrop_click(mut self) -> Self {
         self.dismiss_on_click = false;
-        self
-    }
-
-    /// A popover that may sit flush with the window's edges (a sheet laid
-    /// on the calendar's columns).
-    pub(super) fn flush(mut self) -> Self {
-        self.margin = 0.;
         self
     }
 
@@ -185,7 +176,7 @@ impl Overlay {
                 let anchored = gpui::anchored()
                     .position(at)
                     .when_some(self.anchor, |a, corner| a.anchor(corner))
-                    .snap_to_window_with_margin(gpui::Edges::all(px(self.margin)))
+                    .snap_to_window_with_margin(gpui::Edges::all(px(8.)))
                     .child(crate::ui::motion::pop_in(SharedString::from(format!("{}-in", self.id)), div().child(panel), dx, dy));
                 if !self.backdrop {
                     return div().absolute().child(gpui::deferred(anchored).with_priority(self.priority)).into_any_element();

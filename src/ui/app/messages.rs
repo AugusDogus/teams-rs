@@ -2071,7 +2071,8 @@ impl AppRoot {
             .items_start()
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
-            .when(is_post, |d| d.px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
+            // (As wide as its reading column: the card ends where its words do.)
+            .when(is_post, |d| d.max_w(px(560. + 42. + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
                 d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(crate::theme::mix(t.canvas, t.text, 0.08)).border_1().border_color(t.border_strong))
             })
@@ -2148,9 +2149,8 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                // A reading width, some 75 letters a line (a
-                                                // post's words run to its card's edge).
-                                                .max_w(px(if is_post { 642. } else { 560. }))
+                                                // A reading width, some 75 letters a line.
+                                                .max_w(px(560.))
                                                 // A recording card frames itself; no bubble around it.
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
@@ -2184,7 +2184,7 @@ impl AppRoot {
                         // the same place under every message, however wide
                         // its words or its picture.)
                         let read = delivery.is_some();
-                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(if is_post { 642. } else { 560. })).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
+                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(560.)).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
                     }),
             )
             .into_any_element()
