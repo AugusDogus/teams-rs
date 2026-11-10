@@ -2148,8 +2148,9 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                // A reading width, some 75 letters a line.
-                                                .max_w(px(560.))
+                                                // A reading width, some 75 letters a line (a
+                                                // post's words run to its card's edge).
+                                                .max_w(px(if is_post { 642. } else { 560. }))
                                                 // A recording card frames itself; no bubble around it.
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
@@ -2183,7 +2184,7 @@ impl AppRoot {
                         // the same place under every message, however wide
                         // its words or its picture.)
                         let read = delivery.is_some();
-                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(560.)).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
+                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(if is_post { 642. } else { 560. })).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
                     }),
             )
             .into_any_element()

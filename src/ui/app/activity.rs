@@ -647,9 +647,9 @@ impl AppRoot {
             .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
             .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), ActivityTab::Alerts, cx))
             .child(div().flex_1())
-            // Mark all as read, dimmed while there is nothing to mark: a
-            // glyph here (the column is a list's width), named under the
-            // pointer.
+            // Mark all as read, dimmed while there is nothing to mark: the
+            // two ticks that mean it, in a button's outline (the column is
+            // a list's width), named under the pointer.
             .when(marks, |d| {
                 d.child(
                     div()
@@ -657,11 +657,13 @@ impl AppRoot {
                         .flex_none()
                         .size(px(28.))
                         .rounded(px(7.))
+                        .border_1()
+                        .border_color(if unread { t.border_strong } else { t.border })
                         .flex()
                         .items_center()
                         .justify_center()
                         .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Mark all as read").build(window, cx))
-                        .child(icon("check", 15., if unread { t.text_secondary } else { t.text_ghost }))
+                        .child(icon("check-check", 15., if unread { t.text_secondary } else { t.text_ghost }))
                         .when(unread, |d| d.cursor_pointer().hover(|d| d.bg(t.overlay)).on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))),
                 )
             })
@@ -1071,11 +1073,10 @@ impl AppRoot {
         place.filter(|_| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| if place.eq_ignore_ascii_case(&a.actor) { "Chat with you".to_string() } else { place })
     }
 
-    /// A row's height: two lines, or three where a mention or a reply's
-    /// words (what the row is for) need a second line.
-    fn activity_row_h(&self, a: &ActivityVm) -> f32 {
-        let lead = self.row_place(a).map_or(0, |place| place.chars().count() + 3);
-        if words_wrap(a, lead) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
+    /// A row's height: two lines, whatever it is, so the list reads down
+    /// one rhythm (the open thread has the words whole).
+    fn activity_row_h(&self, _: &ActivityVm) -> f32 {
+        ACTIVITY_ROW_H
     }
 
     /// One feed row: who did what and when, over where and the words.
@@ -1201,7 +1202,7 @@ impl AppRoot {
                                 .line_height(px(19.))
                                 // Read, the words stand back with the name.
                                 .text_color(if unread { t.text } else { t.text_tertiary })
-                                .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                .truncate()
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()
                         }),
@@ -1211,16 +1212,8 @@ impl AppRoot {
     }
 }
 
-/// A feed row's height, unless its words get a second line
-/// (`activity_row_h`); the list is virtualized over these.
+/// A feed row's height; the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 52.;
-
-/// Whether a row's words get two lines: what was said to you, too long
-/// for one after the `lead` letters of where it was. By its letters: a
-/// row's height is set before it is drawn.
-fn words_wrap(a: &ActivityVm, lead: usize) -> bool {
-    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > ACTIVITY_LIST_W - 110.
-}
 
 /// A row's words after where it was: one run of text, the place in the
 /// context's tone (the verb's) at its head.

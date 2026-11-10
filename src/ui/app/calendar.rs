@@ -1400,7 +1400,8 @@ impl AppRoot {
                             .hover(move |d| d.bg(hover_bg))
                             .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
                             .child(div().min_w_0().truncate().text_size(px(13.5)).text_color(t.text).child(summary))
-                            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
+                            // (Where there is more to unfold than the line says.)
+                            .when(invited.len() > 1, |d| d.child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.event_tracking_open = !this.event_tracking_open;
                                 cx.notify();
