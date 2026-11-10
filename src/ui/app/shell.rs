@@ -1281,6 +1281,25 @@ impl AppRoot {
                             ),
                     )
                 })
+                // The agenda pane, shown or put away for a wider week.
+                .when(self.sidebar_is_rail(), |d| {
+                    let hidden = self.prefs.calendar_agenda_hidden;
+                    d.child(
+                        div()
+                            .id("cal-agenda-toggle")
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .when(!hidden, |d| d.bg(t.sidebar_item_background))
+                            .hover(|d| d.bg(t.sidebar_item_background))
+                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if hidden { "Show the agenda" } else { "Hide the agenda" }).build(window, cx))
+                            .child(Icon::new(IconName::PanelRight).size(px(15.)).text_color(t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx))),
+                    )
+                })
             })
             // The window's own controls set apart from the view's.
             .when(!cfg!(target_os = "macos"), |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(10.)).bg(t.border)))

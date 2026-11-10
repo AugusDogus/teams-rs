@@ -1308,6 +1308,8 @@ pub struct Prefs {
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
     pub calendar_month_open: bool,
+    /// The agenda pane beside the calendar's grid is put away.
+    pub calendar_agenda_hidden: bool,
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
@@ -1443,6 +1445,7 @@ impl Default for Prefs {
             read_receipts: true,
             own_bubbles: false,
             calendar_month_open: false,
+            calendar_agenda_hidden: false,
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
@@ -3218,7 +3221,7 @@ impl Render for AppRoot {
         let body = match self.view {
             // In its rail layout the calendar has its month and agenda in
             // a pane of their own beside the grid.
-            AppView::Calendar if self.sidebar_is_rail() => {
+            AppView::Calendar if self.sidebar_is_rail() && !self.prefs.calendar_agenda_hidden => {
                 let grid = self.render_calendar(cx).into_any_element();
                 let pane = self.render_sidebar_view(cx);
                 h_flex().size_full().child(div().flex_1().min_w_0().h_full().child(grid)).child(div().w(px(CALENDAR_PANE_W)).flex_none().h_full().overflow_hidden().child(pane)).into_any_element()

@@ -1931,7 +1931,7 @@ impl AppRoot {
             .gap(px(10.))
             .items_start()
             // A hairline after a post, before the next.
-            .when(is_post, |d| d.pb(px(10.)).border_b_1().border_color(t.border))
+            .when(is_post, |d| d.pb(px(14.)).mb(px(8.)).border_b_1().border_color(t.border_strong))
             .when(picked, |d| {
                 d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(t.accent.opacity(0.16)).border_1().border_color(t.accent.opacity(0.35)))
             })

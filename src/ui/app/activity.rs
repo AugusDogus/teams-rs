@@ -941,6 +941,7 @@ impl AppRoot {
         // What's addressed to you reads a step above what isn't.
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let weighty = to_you || matches!(a.kind, ActivityKind::App { .. });
+        let compact = matches!(a.kind, ActivityKind::Reaction { .. });
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         // The place with its first letter capital, as a heading would be.
@@ -1021,13 +1022,28 @@ impl AppRoot {
                                 .child(div().flex_1())
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
                         )
-                        .children(place.map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
-                        // A mention or a reply is the one to read: two lines
-                        // of what was said, in the text's own colour; a
-                        // reaction's is one quieter line.
+                        // A reaction is the least of them, two lines: where and
+                        // what it was to, on one. The rest have a line for
+                        // where and up to two for what was said.
+                        .when(compact, |d| {
+                            let picture = a.preview.eq_ignore_ascii_case("image");
+                            d.child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(5.))
+                                    .items_center()
+                                    .text_size(px(12.5))
+                                    .line_height(px(18.))
+                                    .children(place.clone().map(|place| div().flex_none().max_w(px(150.)).truncate().text_color(t.text_tertiary).child(place)))
+                                    .when(place.is_some() && !a.preview.is_empty(), |d| d.child(div().flex_none().text_color(t.text_ghost).child("·")))
+                                    .when(picture, |d| d.child(icon("image", 12., t.text_secondary)).child(div().flex_none().text_color(t.text_secondary).child("A picture")))
+                                    .when(!picture && !a.preview.is_empty(), |d| d.child(div().min_w_0().truncate().text_color(t.text_secondary).child(a.preview.clone()))),
+                            )
+                        })
+                        .children(place.filter(|_| !compact).map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
                         // A message that was a picture alone comes as the
                         // bare word "image": said as what it was, with its glyph.
-                        .when(a.preview.eq_ignore_ascii_case("image"), |d| {
+                        .when(!compact && a.preview.eq_ignore_ascii_case("image"), |d| {
                             d.child(
                                 h_flex()
                                     .gap(px(6.))
@@ -1039,7 +1055,7 @@ impl AppRoot {
                                     .child("A picture"),
                             )
                         })
-                        .when(!a.preview.is_empty() && !a.preview.eq_ignore_ascii_case("image"), |d| {
+                        .when(!compact && !a.preview.is_empty() && !a.preview.eq_ignore_ascii_case("image"), |d| {
                             d.child(
                                 div()
                                     .min_w_0()
@@ -1065,6 +1081,10 @@ const ACTIVITY_ROW_H: f32 = 56.;
 /// names one, then what was said: one line of it, two for a mention or
 /// a reply.
 fn activity_row_h(a: &ActivityVm) -> f32 {
+    // A reaction's two lines.
+    if matches!(a.kind, ActivityKind::Reaction { .. }) {
+        return 50.;
+    }
     let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
     let preview = 19. * preview_lines(a) as f32;
     let lines: f32 = 34. + place + preview;
