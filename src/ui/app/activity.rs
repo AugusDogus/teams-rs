@@ -638,6 +638,14 @@ impl AppRoot {
             Some((ix, a)) if chat!(self).selected.as_deref() == Some(a.thread_id.as_str()) => {
                 let place = self.activity_place(&a);
                 let thread = chat!(self).open_thread.clone();
+                // What the thread's post is about: its subject, or the bold
+                // line it opens a topic with, or how it begins.
+                let about = thread.as_ref().and_then(|root| self.chat_at(Pane::Main).messages.iter().find(|m| &m.id == root)).map(|post| {
+                    post.subject.clone().filter(|s| !s.is_empty()).or_else(|| bold_heading(&post.html)).unwrap_or_else(|| {
+                        let said: String = crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" ");
+                        said.chars().take(80).collect()
+                    })
+                });
                 // A channel with its team, as the chat view's header names it.
                 let team = self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == a.thread_id)).map(|team| team.name.clone());
                 let header = h_flex()
@@ -656,9 +664,13 @@ impl AppRoot {
                             .text_size(px(13.5))
                             .children(team.map(|team| div().flex_none().text_color(t.text_secondary).child(self.name_el(&team))))
                             .when(self.teams.iter().any(|team| team.channels.iter().any(|c| c.id == a.thread_id)), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")))
-                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
-                            // A reply's thread, named after its channel.
-                            .when(thread.is_some(), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")).child(div().flex_none().text_color(t.text_secondary).child("Thread"))),
+                            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
+                            // A reply's thread, named by what its post is
+                            // about (the post itself heads the replies
+                            // under this line).
+                            .when(thread.is_some(), |d| {
+                                d.child(div().flex_none().text_color(t.text_ghost).child("·")).child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(about.clone().unwrap_or_else(|| "Thread".to_string())))
+                            }),
                     )
                     // Following a thread, from the one line that heads it.
                     .children(thread.clone().map(|root| {
@@ -683,53 +695,6 @@ impl AppRoot {
                     .child(open_button("Open conversation", ix, cx));
                 // A thread's reply shows in its thread: the thread's own
                 // pane, under this one header.
-                // What the thread is about: its post, in a line, over the
-                // replies the picked one is among.
-                let parent = thread.as_ref().and_then(|root| self.chat_at(Pane::Main).messages.iter().find(|m| &m.id == root)).map(|post| {
-                    let said: String = crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" ");
-                    let who = if post.from_me { "You".to_string() } else { self.shown_name(&post.sender) };
-                    // What it is about: its subject, or the bold line it
-                    // opens a topic with; then what it goes on to say (not
-                    // the subject over again).
-                    let subject = post.subject.clone().filter(|s| !s.is_empty()).or_else(|| bold_heading(&post.html));
-                    let excerpt = match subject.as_deref().and_then(|subject| said.split_once(subject)) {
-                        Some((_, after)) if !after.trim().is_empty() => after.trim().to_string(),
-                        Some((before, _)) => before.trim().to_string(),
-                        None => said,
-                    };
-                    let open = self.activity_context_open;
-                    v_flex()
-                        .id("activity-context")
-                        .flex_none()
-                        .px(px(16.))
-                        .py(px(6.))
-                        .gap(px(2.))
-                        .border_b_1()
-                        .border_color(t.border)
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(hover_bg))
-                        // One line: whose post, and what it is about. A
-                        // click opens what it goes on to say.
-                        .child(
-                            h_flex()
-                                .gap(px(7.))
-                                .items_center()
-                                .text_size(px(12.5))
-                                .child(icon("message-square", 13., t.text_tertiary))
-                                .child(div().flex_none().text_color(t.text_secondary).child(format!("{who}'s post")))
-                                .child(div().flex_none().text_color(t.text_ghost).child("·"))
-                                .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject.clone().unwrap_or_else(|| excerpt.clone())))
-                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(post.time.clone()))
-                                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., t.text_tertiary)),
-                        )
-                        .when(open && subject.is_some() && !excerpt.is_empty(), |d| {
-                            d.child(div().pl(px(20.)).text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).line_clamp(4).text_ellipsis().child(excerpt.clone()))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.activity_context_open = !this.activity_context_open;
-                            cx.notify();
-                        }))
-                });
                 let content = match thread {
                     Some(_) => {
                         let prev = self.pane;
@@ -740,7 +705,7 @@ impl AppRoot {
                     }
                     None => self.render_transcript(cx).into_any_element(),
                 };
-                v_flex().size_full().child(header).children(parent).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
+                v_flex().size_full().child(header).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
             }
             Some(_) => note("Pick it again to see it in its conversation."),
             None => note("Pick a notification to read it in its conversation."),
@@ -977,8 +942,9 @@ impl AppRoot {
         )
     }
 
-    /// A run of one person's reactions as one row: who, the faces, and to
-    /// how many messages; a click opens it into its rows.
+    /// A run of one person's reactions as one row: who, the faces, the
+    /// latest of the messages and how many more; a click opens it into its
+    /// rows.
     fn render_activity_run(&self, rows: &[usize], t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let unread = rows.iter().filter_map(|ix| self.activity.get(*ix)).any(|a| self.is_unread(a));
@@ -1022,9 +988,7 @@ impl AppRoot {
                         .ok();
                     })
                     .when(unread, |d| d.bg(t.accent.opacity(0.11)))
-                    // Where a row has its unread dot, a run has the mark
-                    // that it opens (in the accent while any of it is unread).
-                    .child(div().size(px(8.)).flex_none().flex().items_center().justify_center().child(icon("chevron-right", 11., if unread { t.accent } else { t.text_tertiary })))
+                    .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                     .child(div().w(px(ACTIVITY_AVATAR_W)).flex_none().flex().justify_center().child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)))
                     .child(
                         v_flex()
@@ -1049,8 +1013,8 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(latest))
-                                    .child(div().flex_none().px(px(5.)).rounded(px(5.)).bg(t.overlay_strong).text_size(px(11.5)).text_color(t.text_secondary).child(format!("+{}", rows.len() - 1))),
+                                    .child(div().min_w_0().truncate().text_color(t.text_secondary).child(latest))
+                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("+{} more", rows.len() - 1))),
                             ),
                     ),
             )

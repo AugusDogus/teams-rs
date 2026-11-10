@@ -1153,8 +1153,9 @@ impl AppRoot {
                 .items_center()
                 .cursor_pointer()
                 .hover(|d| d.underline())
-                // The conflict's tone as a mark; the name is a way to that meeting.
-                .child(div().flex_none().size(px(6.)).rounded_full().bg(t.warning))
+                // The name is a way to that meeting; one still to answer
+                // carries the ring it has on the grid.
+                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary)))
                 .child(div().min_w_0().truncate().child(o.subject.clone()))
                 .children(o.start.zip(o.end).map(|(s, en)| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")))))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
@@ -1282,26 +1283,36 @@ impl AppRoot {
         // list is opened.
         let faces: Vec<AnyElement> =
             invited.iter().take(6).map(|a| self.look().avatar_el(&self.shown_name(&a.email_address.name), &a.email_address.address, None, 22.)).collect();
+        // A fact like the others: its label in their column, its value
+        // the faces, the tally and the way to the list.
         let tracking = v_flex()
             .relative()
+            .px(px(4.))
             .child(
                 h_flex()
-                    .id("ev-dlg-tracking-toggle")
-                    .h(px(34.))
-                    .px(px(4.))
-                    .gap(px(10.))
+                    .min_w_0()
+                    .gap(px(12.))
                     .items_center()
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Attendees"))
-                    .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
-                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(summary))
-                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.event_tracking_open = !this.event_tracking_open;
-                        cx.notify();
-                    })),
+                    .child(div().flex_none().w(px(76.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_tertiary).child("Attendees"))
+                    .child(
+                        h_flex()
+                            .id("ev-dlg-tracking-toggle")
+                            .h(px(28.))
+                            .ml(px(-6.))
+                            .px(px(6.))
+                            .gap(px(8.))
+                            .items_center()
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
+                            .child(div().min_w_0().truncate().text_size(px(13.5)).text_color(t.text).child(summary))
+                            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.event_tracking_open = !this.event_tracking_open;
+                                cx.notify();
+                            })),
+                    ),
             )
             .when(open, |d| {
                 d.child(tracking_rows).child(crate::ui::scrollbar::vertical(
@@ -1742,9 +1753,9 @@ impl AppRoot {
                     .absolute()
                     .left(px(GUTTER_W))
                     .right_0()
-                    .top(px(now_frac * HOUR_H))
-                    .h(px(2.))
-                    .bg(t.accent),
+                    .top(px(now_frac * HOUR_H + 0.5))
+                    .h(px(1.))
+                    .bg(t.accent.opacity(0.5)),
             );
         }
         // A day column's width as last laid out (0 before the first
@@ -1810,6 +1821,11 @@ impl AppRoot {
                 Some(CalDrag::Move { event_id, start, end, moved: true, .. }) => Some((event_id.clone(), *start, *end)),
                 _ => None,
             };
+            // The now line at full strength across today alone, under the
+            // day's cards (the hairline across the week is the grid's).
+            if is_today {
+                col = col.child(div().absolute().left_0().right_0().top(px(now_frac * HOUR_H)).h(px(2.)).bg(t.accent));
+            }
             let mut on_day: Vec<&EventVm> = self.events_on(day);
             // The one on the move, as it stands now, so its label reads
             // the time it is at.
@@ -1975,10 +1991,6 @@ impl AppRoot {
                     self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
                 });
                 col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
-            }
-            // Days gone by stand back from the ones to come.
-            if day < today {
-                col = col.child(div().absolute().inset_0().bg(t.canvas.opacity(0.3)));
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -2309,11 +2321,19 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
     let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.09) };
+    // Beside another meeting, a card is half a column: its title has two
+    // lines at most and its time the next, set close (and without its
+    // AM or PM where the card is narrow) so the range is whole.
+    let side = lanes > 1 && !in_conflict && room != Room::Cramped;
     let range = match (e.start, e.end) {
-        (Some(s), _) if room == Room::Cramped || lanes > 1 => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
-            format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+            if side && width < 120. {
+                format!("{}–{}", s.format("%-I:%M"), en.format("%-I:%M"))
+            } else {
+                format!("{}{}{}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), if side { "–" } else { " – " }, en.format("%-I:%M %p"))
+            }
         }
         (Some(s), None) => s.format("%-I:%M %p").to_string(),
         _ => String::new(),
@@ -2358,7 +2378,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The lines its height holds, under its own padding and over its
         // time's row: two in a half hour, a third in an hour.
         let pad = if height < 40. { 4. } else { 8. };
-        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, 3)
+        // (Beside another meeting, two at most: half a column's lines
+        // are short, and a third is one cut short again.)
+        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side { 2 } else { 3 })
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2417,7 +2439,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     };
     // An answer still owed is marked before the title, on a card of any
     // height and on a conflict's row.
-    let marked = in_conflict || !one_row || (!cramped && mark_fits);
+    // (A narrow card beside another keeps its width for its name: its
+    // dashed edge says the answer is owed.)
+    let marked = (in_conflict || !one_row || (!cramped && mark_fits)) && !(side && width < 110.);
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2475,8 +2499,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
-        // What has ended steps back, as the sidebar's agenda dims it.
-        .when(!active && e.end.is_some_and(|end| end < cal_now()), |d| d.opacity(0.78))
+        // What has ended stands back, earlier today as on the days before.
+        .when(!active && e.end.is_some_and(|end| end < cal_now()), |d| d.opacity(0.5))
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.

@@ -259,7 +259,7 @@ impl AppRoot {
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Calendar, cx))),
                     )
                     .child(
-                        slot("rail-recordings", icon("video", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Recordings")
+                        slot("rail-recordings", icon("record", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Recordings")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Recordings, cx))),
                     ),
             )

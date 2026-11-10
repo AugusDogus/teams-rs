@@ -1260,7 +1260,9 @@ impl SidebarView {
                                     AppRoot::begin_window_move(window, cx);
                                 }
                             }))
-                            .child("Teams")
+                            // The place, named apart from the Chats | Teams
+                            // switch under it.
+                            .child("Chat")
                             .when(self.data.loading, |d| {
                                 d.child(div().ml(px(8.)).child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                             }),

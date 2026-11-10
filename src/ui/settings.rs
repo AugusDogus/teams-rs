@@ -782,12 +782,20 @@ impl AppRoot {
         let picture = self.settings_camera_image();
         let background = self.prefs.camera_background.clone();
         let selected = Self::background_entry_id(&background);
+        // Three states: none, blur, or a picture (the one in use, shown
+        // small; pressing it chooses another).
+        let in_use = match &background {
+            crate::call::background::Background::Image(path) => Some(path.clone()),
+            _ => None,
+        };
         let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        entries.extend(self.background_entries().into_iter().map(|d| (Some(d.id), d.name)));
+        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture".to_string()) } else { (Some(d.id), d.name) }));
         // One control, its choices side by side, the one in use lit.
         let track = div().flex().flex_wrap().justify_end().gap(px(2.)).p(px(2.)).max_w(px(320.)).rounded(px(9.)).bg(theme.overlay).border_1().border_color(theme.border);
         let choices = entries.into_iter().fold(track, |row, (id, name)| {
-            let is_sel = id == selected;
+            let picture = id.as_deref() == Some("pick");
+            let is_sel = if picture { in_use.is_some() } else { id == selected };
+            let thumb = in_use.clone().filter(|_| picture).map(|path| gpui::img(path).size(px(16.)).rounded(px(3.)).mr(px(6.)));
             row.child(
                 div()
                     .id(SharedString::from(format!("settings-bg-{}", id.clone().unwrap_or_default())))
@@ -803,6 +811,7 @@ impl AppRoot {
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay)))
+                    .children(thumb)
                     .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_background_entry(id.clone(), window, cx))),
             )
@@ -1071,14 +1080,22 @@ impl AppRoot {
                     .child(theme_swatch(&t))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
-            // The one in use names the appearance it is in use for; the
-            // rest show which they are (light first, then dark).
+            // Every preview is captioned with the appearance it is for,
+            // in the text's colour on the one in use there.
             let captioned = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
                 div().flex().flex_col()
                     .items_center()
                     .gap(px(2.))
                     .child(orb)
-                    .child(div().h(px(16.)).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).when(on, |d| d.child(if dark { "Dark" } else { "Light" })))
+                    .child(
+                        div()
+                            .h(px(16.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if on { theme.text } else { theme.text_tertiary })
+                            .child(if dark { "Dark" } else { "Light" }),
+                    )
             };
             div()
                 .min_w_0()
@@ -1095,7 +1112,8 @@ impl AppRoot {
                         .pb(px(6.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .justify_center()
+                        .gap(px(12.))
                         .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
                         .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )

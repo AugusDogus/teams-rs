@@ -1446,17 +1446,9 @@ impl AppRoot {
         let band = if event.ended {
             let end = local(&msg.iso);
             let start = end.zip(event.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
-            // The day with the time, unless it was today (its divider says so).
-            let today = chrono::Local::now().date_naive();
-            // Nor where it is the first thing under its day's divider.
-            let messages = &chat!(self).messages;
-            let heads_day = messages.iter().position(|m| m.id == msg.id).is_some_and(|at| {
-                let day_of = |m: &MessageVm| local(&m.iso).map(|d| d.date_naive());
-                !messages[..at].iter().rev().take_while(|m| day_of(m) == day_of(msg)).any(|m| !m.call_event.as_ref().is_some_and(|c| c.call_id == event.call_id))
-            });
-            let day = end.filter(|e| e.date_naive() != today && !heads_day).map(|e| e.format("%a, %b %-d · ").to_string()).unwrap_or_default();
+            // The time alone: the day is its divider's, as it is a message's.
             let span = match (start, end) {
-                (Some(s), Some(e)) => format!("{day}{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
+                (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
                 _ => msg.time.clone(),
             };
             band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting ended"))

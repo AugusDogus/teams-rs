@@ -1056,8 +1056,6 @@ pub struct AppRoot {
     /// The fills a mention's name sits on (yours, anyone else's), as hex
     /// for the message renderer; set with the theme.
     mention_tints: (String, String),
-    /// The picked thread's post is opened out under its one-line summary.
-    activity_context_open: bool,
     /// The runs of reactions opened into their rows (each by its first
     /// row's id).
     activity_runs_open: std::collections::HashSet<String>,
@@ -2231,7 +2229,6 @@ impl AppRoot {
             activity_scroll: VirtualListScrollHandle::new(),
             activity_peek: None,
             mention_tints: Self::mention_tint_hexes(cx),
-            activity_context_open: false,
             activity_runs_open: std::collections::HashSet::new(),
             activity_peek_msg: None,
             peeking: false,
