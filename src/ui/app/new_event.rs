@@ -772,9 +772,9 @@ impl AppRoot {
             )
             .child(rule())
             .child(self.event_menu_button("ev-showas", "calendar-check", Some(draft.show_as.label().into()), EventPicker::ShowAs, t, cx))
-            .child(self.event_menu_button("ev-reminder", "bell", None, EventPicker::Reminder, t, cx))
-            .child(self.event_menu_button("ev-category", "tag", None, EventPicker::Category, t, cx))
-            .child(self.event_menu_button("ev-sensitivity", "lock", None, EventPicker::Sensitivity, t, cx))
+            .child(self.event_menu_button("ev-reminder", "bell", Some("Reminder".into()), EventPicker::Reminder, t, cx))
+            .child(self.event_menu_button("ev-category", "tag", Some("Category".into()), EventPicker::Category, t, cx))
+            .child(self.event_menu_button("ev-sensitivity", "lock", Some(if draft.private { "Private".into() } else { "Sensitivity".into() }), EventPicker::Sensitivity, t, cx))
             .child(div().flex_1())
             .child(self.event_primary_button(draft, t, cx));
 
@@ -796,27 +796,6 @@ impl AppRoot {
                         .border_color(t.border)
                         .child(div().flex_1().min_w_0().child(content))
                         .children(trailing),
-                )
-        };
-        let text_button = |id: &'static str, glyph: &'static str, label: &'static str, which: EventPicker| {
-            h_flex()
-                .id(id)
-                .h(px(28.))
-                .px(px(8.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .child(icon(glyph, 14., t.text_secondary))
-                .child(div().text_size(px(13.)).text_color(t.text).child(label))
-                .child(icon("chevron-down", 12., t.text_tertiary))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_event_picker(which, e.position, cx);
-                    }),
                 )
         };
 
@@ -861,8 +840,10 @@ impl AppRoot {
         // Title, with sensitivity.
         let title = row(
             "pencil",
-            div().text_size(px(16.)).child(Input::new(&self.event_title_input).appearance(false)).into_any_element(),
-            Some(text_button("ev-sens", "shield", if draft.private { "Private" } else { "Sensitivity" }, EventPicker::Sensitivity).into_any_element()),
+            // (What the meeting is called, the form's first and largest
+            // line; its sensitivity is with the settings in the bar.)
+            div().text_size(px(18.)).font_weight(FontWeight::MEDIUM).child(Input::new(&self.event_title_input).appearance(false)).into_any_element(),
+            None,
         );
 
         // Attendees: chips with their standing, then the field.
@@ -1047,14 +1028,16 @@ impl AppRoot {
         let form = v_flex()
             .rounded(px(8.))
             .bg(t.canvas)
+            .pt(px(4.))
             .pb(px(6.))
-            .child(calendar)
             .child(title)
             .child(required)
             .children(optional)
             .child(time)
             .child(location)
-            .child(teams);
+            .child(teams)
+            // Which calendar it goes on, last and quiet: it is seldom changed.
+            .child(calendar);
         let details = h_flex()
             .rounded(px(8.))
             .bg(t.canvas)
@@ -1203,29 +1186,6 @@ impl AppRoot {
             .collect();
         timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let (timed, _) = super::calendar::set_aside_cancelled(timed);
-        for (lane, lanes, (from, to, e)) in super::calendar::lay_out_lanes(&timed) {
-            let lanes = lanes.max(1) as f32;
-            let hue = if e.calendar.is_some() { t.success } else { t.accent };
-            column = column.child(
-                div().absolute().top(px(from * 2. * PREVIEW_SLOT_H)).left(px(50.)).right(px(4.)).h(px(((to - from) * 2. * PREVIEW_SLOT_H).max(14.))).child(
-                    div().absolute().top_0().bottom_0().left(gpui::relative(lane as f32 / lanes)).w(gpui::relative(1. / lanes)).pr(px(2.)).pb(px(1.)).child(
-                        div()
-                            .size_full()
-                            .px(px(6.))
-                            .rounded(px(4.))
-                            .bg(t.overlay_strong)
-                            .border_l_2()
-                            .border_color(hue.opacity(if e.cancelled { 0.35 } else { 0.9 }))
-                            .overflow_hidden()
-                            .text_size(px(11.))
-                            .line_height(px(14.))
-                            .text_color(if e.cancelled { t.text_tertiary } else { t.text_secondary })
-                            .when(e.cancelled, |d| d.line_through())
-                            .child(div().truncate().child(e.subject.clone())),
-                    ),
-                ),
-            );
-        }
         // The event itself.
         let clash = (0..48usize)
             .filter(|slot| {
@@ -1235,29 +1195,63 @@ impl AppRoot {
             .map(unavailable_at)
             .max()
             .unwrap_or(0);
+        // Everything on the day in lanes together, the event being made
+        // among them: a meeting it runs into stands beside it at its whole
+        // length, not under it.
+        let mut items: Vec<(f32, f32, Option<&EventVm>)> = timed.iter().map(|(from, to, e)| (*from, *to, Some(*e))).collect();
         if !draft.all_day && draft.start.date() == day {
-            let top = minutes_into(day, draft.start) as f32 / 30. * PREVIEW_SLOT_H;
-            let height = ((draft.end - draft.start).num_minutes().max(15) as f32 / 30. * PREVIEW_SLOT_H).max(18.);
-            // (The accent, as what is being edited is everywhere; red
-            // only when someone invited isn't free then.)
-            let color = if clash > 0 { t.danger } else { t.accent };
+            let from = minutes_into(day, draft.start) as f32 / 60.;
+            items.push((from, (minutes_into(day, draft.end) as f32 / 60.).max(from + 0.25), None));
+        }
+        items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (lane, lanes, (from, to, item)) in super::calendar::lay_out_lanes(&items) {
+            let lanes = lanes.max(1) as f32;
+            let block: AnyElement = match item {
+                Some(e) => {
+                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                    div()
+                        .size_full()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(t.overlay_strong)
+                        .border_l_2()
+                        .border_color(hue.opacity(if e.cancelled { 0.35 } else { 0.9 }))
+                        .overflow_hidden()
+                        .text_size(px(11.))
+                        .line_height(px(14.))
+                        .text_color(if e.cancelled { t.text_tertiary } else { t.text_secondary })
+                        .when(e.cancelled, |d| d.line_through())
+                        .child(div().truncate().child(e.subject.clone()))
+                        .into_any_element()
+                }
+                None => {
+                    // (The accent, as what is being edited is everywhere;
+                    // red only when someone invited isn't free then.)
+                    let color = if clash > 0 { t.danger } else { t.accent };
+                    h_flex()
+                        .size_full()
+                        .px(px(6.))
+                        .gap(px(8.))
+                        .items_start()
+                        .rounded(px(4.))
+                        .bg(color.opacity(0.85))
+                        .overflow_hidden()
+                        .text_size(px(12.))
+                        .text_color(gpui::white())
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("{} – {}", draft.start.format("%-I:%M"), draft.end.format("%-I:%M %p"))))
+                        .when(clash > 0, |d| d.child(div().min_w_0().truncate().text_size(px(11.)).child(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" }))))
+                        .into_any_element()
+                }
+            };
+            let min_h = if item.is_none() { 18. } else { 14. };
             column = column.child(
-                h_flex()
+                div()
                     .absolute()
-                    .top(px(top))
+                    .top(px(from * 2. * PREVIEW_SLOT_H))
                     .left(px(50.))
                     .right(px(4.))
-                    .h(px(height))
-                    .px(px(6.))
-                    .gap(px(8.))
-                    .items_start()
-                    .rounded(px(4.))
-                    .bg(color.opacity(0.85))
-                    .overflow_hidden()
-                    .text_size(px(12.))
-                    .text_color(gpui::white())
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} – {}", draft.start.format("%-I:%M"), draft.end.format("%-I:%M %p"))))
-                    .when(clash > 0, |d| d.child(div().text_size(px(11.)).child(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })))),
+                    .h(px(((to - from) * 2. * PREVIEW_SLOT_H).max(min_h)))
+                    .child(div().absolute().top_0().bottom_0().left(gpui::relative(lane as f32 / lanes)).w(gpui::relative(1. / lanes)).pr(px(2.)).pb(px(1.)).child(block)),
             );
         }
         // Everyone invited, with how they stand.

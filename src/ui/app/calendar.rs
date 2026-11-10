@@ -485,6 +485,11 @@ impl AppRoot {
             self.cal_undo_last(m.shift, cx);
             return true;
         }
+        // Alt with the arrows moves the focused event (a quarter hour, or
+        // a day); with Shift its end alone, with Ctrl too its start.
+        if m.alt && !m.platform && matches!(ks.key.as_str(), "up" | "down" | "left" | "right") {
+            return self.cal_nudge(ks.key.as_str(), m.shift, m.control, cx);
+        }
         if m.modified() {
             return false;
         }
@@ -502,6 +507,7 @@ impl AppRoot {
             "w" => view(self, CalView::Week, cx),
             "m" => view(self, CalView::Month, cx),
             "a" => self.toggle_calendar_agenda(cx),
+            "g" | "/" => self.open_cal_find(window, cx),
             "c" => {
                 // The next hour on the day shown (today, when it is among them).
                 use chrono::Timelike as _;
@@ -543,17 +549,16 @@ impl AppRoot {
     }
 
     /// The events the keyboard walks, in the order they come: each day of
-    /// the days shown, by start (all-day ones in the month alone, where
-    /// they are chips like the rest; cancelled ones left out).
+    /// the days shown, its all-day ones first, then by start (cancelled
+    /// ones left out).
     fn cal_walkable(&self) -> Vec<(chrono::NaiveDate, &EventVm)> {
         let (first, last) = self.cal_range();
-        let month = self.cal_view == CalView::Month;
         let mut seen = std::collections::HashSet::new();
         first
             .iter_days()
             .take_while(|day| *day < last)
             .flat_map(|day| self.events_on(day).into_iter().map(move |e| (day, e)))
-            .filter(|(_, e)| !e.cancelled && (month || !e.all_day) && seen.insert(e.id.clone()))
+            .filter(|(_, e)| !e.cancelled && seen.insert(e.id.clone()))
             .collect()
     }
 
@@ -582,10 +587,10 @@ impl AppRoot {
             }
         };
         let Some((_, event)) = target.and_then(|ix| events.get(ix)) else { return };
-        let (id, start) = (event.id.clone(), event.start);
+        let (id, start, all_day) = (event.id.clone(), event.start, event.all_day);
         self.cal_focus = Some(id);
         // Into view, where the grid scrolls: a third of the way down.
-        if self.cal_view != CalView::Month {
+        if self.cal_view != CalView::Month && !all_day {
             if let Some(start) = start {
                 let y = start.time().num_seconds_from_midnight() as f32 / 3600. * HOUR_H;
                 let view = f32::from(self.cal_scroll.bounds().size.height);
@@ -623,8 +628,32 @@ impl AppRoot {
             .flex_1()
             .min_w_0()
             .gap(px(18.))
-            .child(group("Go", &[("Today", &["T"]), ("Day, work week, week, month", &["D", "X", "W", "M"]), ("Back or on a period", &["←", "→"]), ("Back or on a period, always", &["PgUp", "PgDn"]), ("Agenda in the sidebar", &["A"])]))
-            .child(group("Events", &[("Walk between events", &["↑", "↓", "←", "→"]), ("Open the focused event", &["Enter"]), ("Let the focus go", &["Esc"]), ("New event at the next hour", &["C"]), ("Undo a move or resize", &["Ctrl", "Z"]), ("Redo it", &["Ctrl", "Shift", "Z"])]));
+            .child(group(
+                "Go",
+                &[
+                    ("Open the calendar, from anywhere", &["Ctrl", "4"]),
+                    ("Today", &["T"]),
+                    ("A date, or a meeting by name", &["G"]),
+                    ("Day, work week, week, month", &["D", "X", "W", "M"]),
+                    ("Back or on a period", &["←", "→"]),
+                    ("Back or on a period, always", &["PgUp", "PgDn"]),
+                    ("Agenda in the sidebar", &["A"]),
+                ],
+            ))
+            .child(group(
+                "Events",
+                &[
+                    ("Walk between events", &["↑", "↓", "←", "→"]),
+                    ("Open the focused event", &["Enter"]),
+                    ("Let the focus go", &["Esc"]),
+                    ("Move it a quarter hour, or a day", &["Alt", "arrows"]),
+                    ("Its end later or earlier", &["Alt", "Shift", "↑↓"]),
+                    ("Its start", &["Alt", "Shift", "Ctrl", "↑↓"]),
+                    ("New event at the next hour", &["C"]),
+                    ("Undo a move or resize", &["Ctrl", "Z"]),
+                    ("Redo it", &["Ctrl", "Shift", "Z"]),
+                ],
+            ));
         let right = v_flex()
             .flex_1()
             .min_w_0()
@@ -635,7 +664,9 @@ impl AppRoot {
                     .gap(px(1.))
                     .child(div().pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child("ON A CARD"))
                     .child(look(div().relative().w(px(20.)).h(px(12.)).rounded(px(3.)).overflow_hidden().bg(filled).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.accent)).into_any_element(), "Filled: you accepted, or it is yours"))
-                    .child(look(div().w(px(20.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42)).into_any_element(), "Outlined: not answered, tentative or declined"))
+                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(13.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42))).child(div().size(px(6.)).rounded_full().bg(t.accent)).into_any_element(), "Outlined with a dot: not answered yet"))
+                    .child(look(icon("circle-help", 13., t.text_secondary).into_any_element(), "Outlined with a question: tentative"))
+                    .child(look(icon("ban", 13., t.text_tertiary).into_any_element(), "Outlined with a barred circle: declined"))
                     .child(look(div().w(px(20.)).h(px(12.)).rounded(px(3.)).bg(crate::theme::mix(t.canvas, filled, 0.35)).into_any_element(), "Muted: it has ended"))
                     .child(look(div().w(px(18.)).h(px(2.)).bg(t.warning).into_any_element(), "Amber top: it shares its time with another")),
             );
@@ -675,7 +706,7 @@ impl AppRoot {
             .child(h_flex().items_start().gap(px(32.)).px(px(20.)).pt(px(16.)).pb(px(14.)).child(left).child(right))
             .child(
                 div().px(px(20.)).pb(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(t.text_tertiary).child(
-                    "The keys work while the calendar has the keyboard: click an empty part of the grid, or an event, first. Only meetings you organize, or on a calendar you can edit, can be moved.",
+                    "The keys work while the calendar has the keyboard: it has it when opened (Ctrl+4 from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved.",
                 ),
             );
         overlay::Overlay::modal("cal-help").dim(0.5).render(panel.into_any_element(), overlay::Layer::CalHelp, cx)
@@ -723,6 +754,7 @@ impl AppRoot {
 
     /// The right-click menu on one of our events.
     pub(super) fn open_event_menu(&mut self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.event_delete_armed = false;
         self.event_menu = Some((event, pos));
         cx.notify();
     }
@@ -748,7 +780,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let id = event.id.clone();
         let panel = menu::panel(&t)
-            .w(px(180.))
+            .w(px(210.))
             .child(menu::icon_row(&t, "ev-menu-open", "calendar", "Open").on_click(cx.listener({
                 let event = event.clone();
                 move |this, _, _, cx| {
@@ -756,10 +788,20 @@ impl AppRoot {
                     this.open_event(event.clone(), cx);
                 }
             })))
-            .child(menu::danger_row(&t, "ev-menu-delete", Some("x"), "Delete event").on_click(cx.listener(move |this, _, _, cx| {
+            // Deleting asks once more, and says what it does: it can't be
+            // taken back here as a move can.
+            .child(menu::danger_row(&t, "ev-menu-delete", Some("x"), if self.event_delete_armed { "Delete it? Click again" } else { "Delete event" }).on_click(cx.listener(move |this, _, _, cx| {
+                if !std::mem::replace(&mut this.event_delete_armed, true) {
+                    cx.notify();
+                    return;
+                }
+                this.event_delete_armed = false;
                 this.close_layer(overlay::Layer::EventMenu, cx);
                 this.delete_event(id.clone(), cx);
-            })));
+            })))
+            .when(self.event_delete_armed, |d| {
+                d.child(div().px(px(10.)).pt(px(2.)).pb(px(6.)).text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child("Everyone invited is told it is canceled. It can't be undone here."))
+            });
         overlay::Overlay::popover("event-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::EventMenu, cx)
     }
 
@@ -855,34 +897,207 @@ impl AppRoot {
                     return;
                 }
                 self.cal_just_dragged = true;
-                // Shown at once; Exchange follows, and the grid reloads.
-                self.cal_set_times(&event_id, (start, end));
-                // What was done, said with the way to take it back.
-                let subject = self.events.iter().find(|e| e.id == event_id).map(|e| e.subject.clone()).unwrap_or_default();
-                let said = format!("Moved \"{subject}\" to {}.", when_words((start, end)));
-                self.cal_undo = Some(CalChange { event_id: event_id.clone(), subject, from: original, to: (start, end), said: said.clone() });
-                self.cal_redo = None;
-                self.status = Some(said);
-                let client = self.client.clone();
-                let moved_id = event_id.clone();
-                self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, move |this, result, cx| {
-                    if let Err(e) = result {
-                        // Refused: the event is back where it was at once
-                        // (the reload under way would put it there later),
-                        // and there is nothing to undo.
-                        this.cal_set_times(&moved_id, original);
-                        this.cal_undo = None;
-                        this.status = Some(format!("Couldn't move the event, so it is back where it was: {e:#}"));
-                    }
-                    this.calendar_changed(cx);
-                    cx.notify();
-                });
-                cx.notify();
+                self.cal_commit_change(event_id, original, (start, end), cx);
             }
         }
     }
 
-    /// Whether an event is ours to stretch, move or delete: one we
+    /// A move or resize, by a gesture or the keyboard: shown at once and
+    /// said in a toast with the way to take it back, then saved; a refusal
+    /// puts the event back where it was and says so.
+    fn cal_commit_change(
+        &mut self,
+        event_id: String,
+        original: (chrono::NaiveDateTime, chrono::NaiveDateTime),
+        (start, end): (chrono::NaiveDateTime, chrono::NaiveDateTime),
+        cx: &mut Context<Self>,
+    ) {
+        self.cal_set_times(&event_id, (start, end));
+        let subject = self.events.iter().find(|e| e.id == event_id).map(|e| e.subject.clone()).unwrap_or_default();
+        let said = format!("Moved \"{subject}\" to {}.", when_words((start, end)));
+        self.cal_undo = Some(CalChange { event_id: event_id.clone(), subject, from: original, to: (start, end), said: said.clone() });
+        self.cal_redo = None;
+        self.status = Some(said);
+        let client = self.client.clone();
+        let moved_id = event_id.clone();
+        self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, move |this, result, cx| {
+            if let Err(e) = result {
+                // Refused: the event is back where it was at once (the
+                // reload under way would put it there later), and there
+                // is nothing to undo.
+                this.cal_set_times(&moved_id, original);
+                this.cal_undo = None;
+                this.status = Some(format!("Couldn't move the event, so it is back where it was: {e:#}"));
+            }
+            this.calendar_changed(cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Alt and an arrow on the focused event: up and down a quarter hour,
+    /// left and right a day; with Shift its end alone, and with Ctrl too
+    /// its start alone. Only an event that is ours to move.
+    fn cal_nudge(&mut self, key: &str, one_edge: bool, the_start: bool, cx: &mut Context<Self>) -> bool {
+        let Some(event) = self.cal_focus.clone().and_then(|id| self.events.iter().find(|e| e.id == id).cloned()) else { return false };
+        let (Some(start), Some(end)) = (event.start.map(|s| s.naive_local()), event.end.map(|e| e.naive_local())) else { return true };
+        if !self.event_is_ours(&event) {
+            self.status = Some(format!("\"{}\" isn't yours to move: only its organizer can.", event.subject));
+            cx.notify();
+            return true;
+        }
+        let (step, day) = (chrono::Duration::minutes(DRAG_STEP), chrono::Duration::days(1));
+        let to = match (key, one_edge, the_start) {
+            ("up", true, true) => (start - step, end),
+            ("down", true, true) => ((start + step).min(end - step), end),
+            ("up", true, false) => (start, (end - step).max(start + step)),
+            ("down", true, false) => (start, end + step),
+            ("up", false, _) => (start - step, end - step),
+            ("down", false, _) => (start + step, end + step),
+            ("left", false, _) => (start - day, end - day),
+            ("right", false, _) => (start + day, end + day),
+            _ => return true,
+        };
+        if to != (start, end) {
+            self.cal_commit_change(event.id.clone(), (start, end), to, cx);
+        }
+        true
+    }
+
+    /// The field for going to a date or finding a meeting, opened empty.
+    pub(super) fn open_cal_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cal_find_input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.cal_find = true;
+        self.cal_find_focus_pending = true;
+        cx.notify();
+    }
+
+    /// What the field's words find: the day they name, then the meetings
+    /// whose names hold them, among every week the app has loaded (those
+    /// seen, and the ones beside them): what is to come first, soonest
+    /// first, then what has been, latest first.
+    fn cal_find_hits(&self, cx: &App) -> Vec<FindHit> {
+        let query = self.cal_find_input.read(cx).value().trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let now = chrono::Local::now();
+        let mut hits: Vec<FindHit> = parse_day(&query, now.date_naive()).map(FindHit::Day).into_iter().collect();
+        let mut seen = HashSet::new();
+        let mut events: Vec<&EventVm> = self
+            .events
+            .iter()
+            .chain(self.cal_cache.values().flat_map(|held| held.own.iter().chain(held.shared.iter())))
+            .filter(|e| e.subject.to_lowercase().contains(&query) && seen.insert(e.id.as_str()))
+            .collect();
+        events.sort_by_key(|e| {
+            let upcoming = e.end.is_some_and(|end| end >= now);
+            let at = e.start.map_or(0, |s| s.timestamp());
+            (!upcoming, if upcoming { at } else { -at })
+        });
+        hits.extend(events.into_iter().take(8).cloned().map(FindHit::Event));
+        hits
+    }
+
+    /// One of the field's finds taken: the grid goes to the day, a meeting
+    /// opening on it.
+    pub(super) fn cal_find_pick(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(hit) = self.cal_find_hits(cx).into_iter().nth(ix) else { return };
+        self.close_layer(overlay::Layer::CalFind, cx);
+        match hit {
+            FindHit::Day(day) => {
+                self.cal_go_to(day, cx);
+                self.scroll_cal_to_morning(cx);
+            }
+            FindHit::Event(event) => {
+                if let Some(day) = event.start.map(|s| s.date_naive()) {
+                    self.cal_go_to(day, cx);
+                }
+                self.open_event(event, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_cal_find(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let hits = self.cal_find_hits(cx);
+        let asked = !self.cal_find_input.read(cx).value().trim().is_empty();
+        let mut list = v_flex().id("cal-find-list").max_h(px(380.)).overflow_y_scroll().p(px(6.)).gap(px(1.));
+        for (ix, hit) in hits.iter().enumerate() {
+            let row = h_flex()
+                .id(("cal-find", ix))
+                .min_h(px(40.))
+                .px(px(10.))
+                .py(px(4.))
+                .gap(px(10.))
+                .items_center()
+                .rounded(px(7.))
+                .cursor_pointer()
+                // (The first is the one Enter takes.)
+                .when(ix == 0, |d| d.bg(t.overlay))
+                .hover(|d| d.bg(t.overlay_strong))
+                .on_click(cx.listener(move |this, _, _, cx| this.cal_find_pick(ix, cx)));
+            list = list.child(match hit {
+                FindHit::Day(day) => row
+                    .child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary))
+                    .child(div().text_size(px(13.5)).text_color(t.text).child(format!("Go to {}", day.format("%A, %B %-d, %Y"))))
+                    .when(ix == 0, |d| d.child(div().flex_1()).child(key_cap("Enter", &t))),
+                FindHit::Event(e) => {
+                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                    let when = match (e.start, e.end) {
+                        (Some(s), _) if e.all_day => format!("{} · all day", s.format("%a, %b %-d, %Y")),
+                        (Some(s), Some(en)) => format!("{} · {} – {}", s.format("%a, %b %-d, %Y"), s.format("%-I:%M"), en.format("%-I:%M %p")),
+                        (Some(s), None) => s.format("%a, %b %-d, %Y · %-I:%M %p").to_string(),
+                        _ => String::new(),
+                    };
+                    row.child(div().flex_none().size(px(8.)).rounded_full().bg(hue.opacity(if e.cancelled { 0.4 } else { 1. })))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().map(|d| self.name_clip(d)).text_size(px(13.5)).text_color(t.text).when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary)).child(self.name_el(&e.subject)))
+                                .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(when)),
+                        )
+                        .when(ix == 0, |d| d.child(key_cap("Enter", &t)))
+                }
+            });
+        }
+        let note = |text: &'static str| div().px(px(16.)).py(px(14.)).text_size(px(12.5)).line_height(px(18.)).text_color(t.text_tertiary).child(text);
+        let panel = v_flex()
+            .id("cal-find")
+            .w(px(520.))
+            .max_w_full()
+            .rounded(px(12.))
+            .map(|d| t.glass_dialog(d))
+            .border_1()
+            .border_color(t.border_strong)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .h(px(46.))
+                    .px(px(14.))
+                    .gap(px(10.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(Icon::new(IconName::Search).size(px(15.)).text_color(t.text_tertiary))
+                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(Input::new(&self.cal_find_input).appearance(false)))
+                    .child(key_cap("Esc", &t)),
+            )
+            .map(|d| {
+                if !asked {
+                    d.child(note("Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it. Meetings are found in the weeks loaded so far: the ones you have looked at, and those beside them."))
+                } else if hits.is_empty() {
+                    d.child(note("That isn't a date, and no meeting by that name is in the weeks loaded so far."))
+                } else {
+                    d.child(list)
+                }
+            });
+        overlay::Overlay::modal("cal-find").dim(0.4).render(panel.into_any_element(), overlay::Layer::CalFind, cx)
+    }
+
+    /// Whether an event is ours to stretch, move or delete: one we    /// Whether an event is ours to stretch, move or delete: one we
     /// organised on our own calendar, or any on a shared calendar we have
     /// editor rights to (a department's), as the official client lets
     /// an editor move what anyone put there.
@@ -942,20 +1157,6 @@ impl AppRoot {
                     }),
             );
         }
-        // What a card's marks mean, kept here: a card says its own under
-        // the pointer, and its sheet says it in words.
-        let key = |mark: AnyElement, label: &'static str| {
-            h_flex().gap(px(8.)).items_center().px(px(10.)).py(px(3.)).text_size(px(12.5)).text_color(t.text_secondary).child(div().w(px(16.)).flex().justify_center().child(mark)).child(label)
-        };
-        let menu = menu
-            .child(menu::separator(&t))
-            .child(menu::heading(&t, "On a meeting's card"))
-            .child(key(
-                div().relative().w(px(16.)).h(px(11.)).rounded(px(3.)).overflow_hidden().bg(crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.accent, 0.07)).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.accent)).into_any_element(),
-                "Accepted",
-            ))
-            .child(key(div().w(px(16.)).h(px(11.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42)).into_any_element(), "Awaiting your answer"))
-            .child(key(div().w(px(14.)).h(px(2.)).bg(t.warning).into_any_element(), "Shares its time with another"));
         // The way to the sheet of keys and gestures.
         let menu = menu.child(menu::separator(&t)).child(
             h_flex()
@@ -968,7 +1169,7 @@ impl AppRoot {
                 .text_size(px(13.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
-                .child("Keyboard shortcuts")
+                .child("Shortcuts and legend")
                 .child(div().flex_1())
                 .child(key_cap("?", &t))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1914,6 +2115,8 @@ impl AppRoot {
                         .w(gpui::relative((c1 - c0 + 1) as f32 / days as f32))
                         .h(px(ALLDAY_ROW_H - 2.))
                         .px(px(2.))
+                        // (The one the keyboard is on.)
+                        .when(self.cal_focus.as_deref() == Some(e.id.as_str()), |d| d.rounded(px(5.)).border_1().border_color(t.text.opacity(0.8)))
                         .cursor_pointer()
                         .on_mouse_down(gpui::MouseButton::Left, {
                             let ev = ev.clone();
@@ -2447,6 +2650,8 @@ impl AppRoot {
                 // (What was cancelled last: it takes no line from a meeting still on.)
                 evs.sort_by_key(|e| (e.cancelled, e.calendar.is_some(), !e.all_day, e.start));
                 let shown = if evs.len() > room { room - 1 } else { evs.len() };
+                // (Two lines to a name where every entry can have them.)
+                let two_lines = evs.len() <= room / 2;
                 // As Google's month reads: an all-day event a bar in its
                 // calendar's colour, a timed one its colour's dot and start.
                 for e in evs.iter().take(shown) {
@@ -2456,7 +2661,7 @@ impl AppRoot {
                     cell = cell.child(
                         h_flex()
                             .id(SharedString::from(format!("evm-{}", e.id)))
-                            .map(|d| self.name_clip(d))
+                            .map(|d| if two_lines && !e.all_day { d.items_start().overflow_hidden().line_height(px(15.)) } else { self.name_clip(d) })
                             .gap(px(4.))
                             .text_size(px(11.))
                             .px_1()
@@ -2468,7 +2673,7 @@ impl AppRoot {
                             .when(focused, |d| d.bg(t.overlay_strong).border_1().border_color(t.text.opacity(0.8)))
                             .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                             .when(!e.all_day, |d| {
-                                d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue)).child(
+                                d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue).when(two_lines, |d| d.mt(px(4.5)))).child(
                                     div().flex_none().text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()),
                                 )
                             })
@@ -2482,7 +2687,7 @@ impl AppRoot {
                                 })
                             })
                             .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                            .child(div().min_w_0().truncate().child(self.name_el(&e.subject))),
+                            .child(div().min_w_0().map(|d| if two_lines && !e.all_day && !self.prefs.streamer_mode { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(self.name_el(&e.subject))),
                     );
                 }
                 if evs.len() > shown {
@@ -2717,6 +2922,20 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
     let side = lanes > 1 && !in_conflict && room != Room::Cramped;
+    // What is yet to be answered, a tentative yes and a no are told apart
+    // by a small mark (after a strip's name, in a card's corner): a dot in
+    // the accent for one that waits on you, a question for tentative, a
+    // barred circle for declined. (Nothing on what has ended.)
+    let unanswered = !answered && !e.cancelled && !active && !in_conflict && !past;
+    let mark = |size: f32| -> Option<AnyElement> {
+        match e.response.as_deref() {
+            _ if !unanswered => None,
+            Some("TentativelyAccepted") => Some(icon("circle-help", size, t.text_secondary).into_any_element()),
+            Some("Declined") => Some(icon("ban", size, t.text_tertiary).into_any_element()),
+            _ => Some(div().size(px(7.)).rounded_full().bg(t.accent).into_any_element()),
+        }
+    };
+    let declined = unanswered && e.response.as_deref() == Some("Declined");
     // Whether a line of the card's 12 px text fits its width (by its
     // letters; a width not yet known fits anything).
     let fits = |text: &str| width <= 0. || line_px(text) <= width - 20.;
@@ -2813,19 +3032,16 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // (your calendar's colour once accepted, a neutral outlined card while
     // an answer is owed) and a small mark at the trailing edge that says
     // the same: a check, or a hollow ring.
-    let start = {
-        e.start
-            .filter(|_| one_row && !cramped)
-            .map(|s| match e.end {
-                // (As a card writes one: spaced, its half of the day after.)
-                Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
-                None => s.format("%-I:%M %p").to_string(),
-            })
-    };
-    // A strip with room for both shows both; without, its name has the
-    // room and its range is left to the axis and its sheet (never a
-    // shorter way of writing the range). Widths are from the letters.
-    let start = start.filter(|range| width <= 0. || e.subject.chars().count() as f32 * 6.7 + range.chars().count() as f32 * 5.7 + 8. <= width - 13.);
+    // A strip always says when: its whole range beside a name that leaves
+    // the room, else its start alone (the grid says which half of the
+    // day), the name cut to make way. Widths are from the letters.
+    let start = e.start.filter(|_| one_row && !cramped && (width <= 0. || width >= 76.)).map(|s| {
+        let whole = match e.end {
+            Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+            None => s.format("%-I:%M %p").to_string(),
+        };
+        if width <= 0. || line_px(&e.subject) + line_px(&whole) + 10. <= width - 13. { whole } else { s.format("%-I:%M").to_string() }
+    });
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2849,10 +3065,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .font_weight(FontWeight::MEDIUM)
                 // (Ended: its name a little back, still the text's colour
                 // in the main; its ground and its time are what dim.)
-                .text_color(if past { t.text_tertiary } else { t.text })
+                // (One you declined stands back.)
+                .text_color(if past { t.text_tertiary } else if declined { t.text_secondary } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
+        // (A strip's mark after its name; a card's is in its corner.)
+        .children(mark(12.).filter(|_| one_row).map(|mark| div().flex_none().h(px(16.)).flex().items_center().child(mark)))
+        .when(unanswered && !one_row, |d| d.pr(px(13.)))
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
         .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
@@ -2935,6 +3155,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The one whose sheet is open beside it.
         .when(picked, |d| d.border_2().border_color(t.text.opacity(0.8)))
         .child(title_row)
+        .children(mark(12.).filter(|_| !one_row).map(|mark| div().absolute().top(px(6.)).right(px(5.)).child(mark)))
         .when(shows_time, |d| {
             d.child(
                 h_flex()
@@ -3150,6 +3371,64 @@ pub(super) enum CalDrag {
     Move { event_id: String, grab_min: i64, press: gpui::Point<Pixels>, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime), moved: bool },
 }
 
+/// What the calendar's field found.
+enum FindHit {
+    Day(chrono::NaiveDate),
+    Event(EventVm),
+}
+
+/// The day some words name, from `today`: "today", "tomorrow", a weekday
+/// (the next one), "nov 20" or "20 nov" (with a year or without),
+/// "11/20", "11/20/2027", "2027-11-20".
+fn parse_day(query: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    use chrono::Datelike as _;
+    const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let words: Vec<String> = query.to_lowercase().replace(',', " ").split_whitespace().map(String::from).collect();
+    let q = words.join(" ");
+    match q.as_str() {
+        "today" => return Some(today),
+        "tomorrow" => return today.succ_opt(),
+        "yesterday" => return today.pred_opt(),
+        "next week" => return Some(today + chrono::Duration::days(7)),
+        "last week" => return Some(today - chrono::Duration::days(7)),
+        _ => {}
+    }
+    let word = q.strip_prefix("next ").unwrap_or(&q);
+    if word.len() >= 3 {
+        if let Some(ix) = DAYS.iter().position(|day| day.starts_with(word)) {
+            let ahead = (ix as i64 - i64::from(today.weekday().num_days_from_monday())).rem_euclid(7);
+            return Some(today + chrono::Duration::days(if ahead == 0 { 7 } else { ahead }));
+        }
+    }
+    if let Ok(day) = chrono::NaiveDate::parse_from_str(&q, "%Y-%m-%d") {
+        return Some(day);
+    }
+    let parts: Vec<&str> = q.split('/').collect();
+    if (2..=3).contains(&parts.len()) && parts.iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())) {
+        let year = match parts.get(2) {
+            Some(year) => year.parse::<i32>().ok().map(|year| if year < 100 { 2000 + year } else { year })?,
+            None => today.year(),
+        };
+        return chrono::NaiveDate::from_ymd_opt(year, parts[0].parse().ok()?, parts[1].parse().ok()?);
+    }
+    let month_of = |word: &str| (word.len() >= 3).then(|| MONTHS.iter().position(|month| month.starts_with(word))).flatten().map(|ix| ix as u32 + 1);
+    let (month, day, rest) = match words.as_slice() {
+        [a, b, rest @ ..] => match (month_of(a), b.parse::<u32>().ok(), a.parse::<u32>().ok(), month_of(b)) {
+            (Some(month), Some(day), _, _) => (month, day, rest),
+            (_, _, Some(day), Some(month)) => (month, day, rest),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let year = match rest {
+        [] => today.year(),
+        [year] => year.parse().ok()?,
+        _ => return None,
+    };
+    chrono::NaiveDate::from_ymd_opt(year, month, day)
+}
+
 /// A move or resize that was saved: what to put back, and what to do
 /// again once it has been taken back.
 #[derive(Clone)]
@@ -3234,6 +3513,23 @@ fn edge_scroll_speed(y: f32, top: f32, bottom: f32) -> f32 {
 #[cfg(test)]
 mod drag_tests {
     use super::{edge_scroll_speed, snap_minutes, EDGE_SPEED};
+
+    #[test]
+    fn words_name_a_day() {
+        let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // A Tuesday.
+        let today = d(2026, 11, 10);
+        assert_eq!(super::parse_day("tomorrow", today), Some(d(2026, 11, 11)));
+        assert_eq!(super::parse_day("Friday", today), Some(d(2026, 11, 13)));
+        assert_eq!(super::parse_day("tue", today), Some(d(2026, 11, 17)));
+        assert_eq!(super::parse_day("nov 20", today), Some(d(2026, 11, 20)));
+        assert_eq!(super::parse_day("20 November, 2027", today), Some(d(2027, 11, 20)));
+        assert_eq!(super::parse_day("11/20", today), Some(d(2026, 11, 20)));
+        assert_eq!(super::parse_day("1/5/27", today), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("2027-01-05", today), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("scrum", today), None);
+        assert_eq!(super::parse_day("feb 30", today), None);
+    }
 
     /// A week's hundred-pixel card has room for a range's two times, not
     /// for its half of the day after them; a work week's has room for both.

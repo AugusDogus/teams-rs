@@ -1022,6 +1022,12 @@ pub struct AppRoot {
     /// Calendar event whose flyout is open (single click), and where.
     /// The calendar's sheet of keys and gestures is open (`?`).
     cal_help: bool,
+    /// The event menu's Delete was pressed once: the next press deletes.
+    event_delete_armed: bool,
+    /// The calendar's field for going to a date or finding a meeting.
+    cal_find: bool,
+    cal_find_input: Entity<InputState>,
+    cal_find_focus_pending: bool,
     /// The event the keyboard is on in the calendar: the arrows walk from
     /// it, Enter opens it, and its card is ringed.
     cal_focus: Option<String>,
@@ -1930,6 +1936,13 @@ impl AppRoot {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
+        let cal_find_input = cx.new(|cx| InputState::new(window, cx).placeholder("A date (nov 20, friday, 11/20) or a meeting's name"));
+        cx.subscribe(&cal_find_input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => this.cal_find_pick(0, cx),
+            _ => {}
+        })
+        .detach();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
         cx.subscribe(&rename_input, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -2259,6 +2272,10 @@ impl AppRoot {
             event_modal: None,
             event_response_pending: None,
             cal_help: false,
+            event_delete_armed: false,
+            cal_find: false,
+            cal_find_input,
+            cal_find_focus_pending: false,
             cal_focus: None,
             cal_undo: None,
             cal_redo: None,
@@ -3351,6 +3368,10 @@ impl Render for AppRoot {
             let handle = input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.cal_find && std::mem::take(&mut self.cal_find_focus_pending) {
+            let handle = self.cal_find_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if self.new_section_dialog.is_some() && std::mem::take(&mut self.new_section_focus_pending) {
             let handle = self.section_name_input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -3571,7 +3592,7 @@ impl Render for AppRoot {
                         return;
                     }
                 }
-                if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") {
+                if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") && !(this.view == AppView::Calendar && this.cal_focus.is_some()) {
                     // Alt+Up / Alt+Down walk the sidebar.
                     this.select_adjacent_conversation(ks.key == "down", cx);
                     cx.stop_propagation();
@@ -3627,6 +3648,7 @@ impl Render for AppRoot {
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, window.viewport_size(), cx)))
             .when(self.cal_help, |d| d.child(self.render_cal_help(cx)))
+            .when(self.cal_find, |d| d.child(self.render_cal_find(cx)))
             .children(self.render_chat_overlays(Pane::Main, window, cx))
             .children(self.render_chat_overlays(Pane::Thread, window, cx))
             .children(if self.call.is_some() && !self.call_in_own_window() { self.render_chat_overlays(Pane::Meeting, window, cx) } else { Vec::new() })

@@ -72,6 +72,12 @@ the session is left alone too (rotated tokens stay in memory, Sign out is
 refused, and with no `session.json` it exits rather than sign in), and it
 logs to `teams-test.log` beside `teams.log`.
 
+A test copy still writes to the service (it marks chats read, moves a
+dragged calendar event). `TEAMS_OBSERVER=1` beside `TEAMS_NO_PERSIST=1`
+makes it an observer: every write but the notes chat's is refused before
+any request (`crates/core/src/api/gate.rs`), so a gesture can be tried on
+real data. A refused calendar move goes back where it was and says so.
+
 To get useful conversation ids for `TEAMS_OPEN`, read them from a live
 `updates` response or the sidebar log.
 

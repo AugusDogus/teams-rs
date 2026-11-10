@@ -2,7 +2,8 @@
 # The calendar's screenshots for a design review: one headless copy of the
 # app (TEAMS_NO_PERSIST=1, the user's real data) driven through its views
 # by the calendar's own keys, a frame grabbed after each, cropped to the
-# window. Keys only, after one press on a heading in the sidebar to give
+# window. The copy is an observer (TEAMS_OBSERVER=1), so it can write
+# nothing. Keys only, after one press on a heading in the sidebar to give
 # the window the keyboard: nothing on the grid is pressed, so no gesture
 # can touch a real event, and the New event dialog is opened and closed
 # without saving.
@@ -25,7 +26,7 @@ if ! DISPLAY="$D" xdotool getdisplaygeometry >/dev/null 2>&1; then
 fi
 
 env -u WAYLAND_DISPLAY DISPLAY="$D" TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20 TEAMS_WINDOW_SIZE=1100x760 \
-    TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 "$BIN" >/tmp/teams_cal_shots.log 2>&1 &
+    TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 "$BIN" >/tmp/teams_cal_shots.log 2>&1 &
 APP=$!
 sleep 2
 python3 -I "$ROOT/scripts/xwarp.py" "$D" 1080 50
@@ -49,6 +50,11 @@ grab work-week
 key Down; grab work-week-focus
 key Escape
 key question; grab shortcuts
+key Escape
+# The field for a date or a meeting's name, with a name typed.
+key g
+DISPLAY="$D" xdotool type --delay 60 'scrum'; sleep 1.5
+grab find
 key Escape
 key a; grab work-week-agenda
 key a

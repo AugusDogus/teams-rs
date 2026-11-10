@@ -215,6 +215,7 @@ pub(in crate::ui) enum Layer {
     MsgMenu,
     ReactionPicker,
     CalHelp,
+    CalFind,
     EventModal,
     ProfileCard,
     GifPicker,
@@ -234,7 +235,7 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 29] = [
+    const STACK: [Layer; 30] = [
         Layer::MattingSetup,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
@@ -262,6 +263,7 @@ impl Layer {
         Layer::ProfileCard,
         Layer::EventMenu,
         Layer::CalHelp,
+        Layer::CalFind,
         Layer::EventModal,
         Layer::Settings,
     ];
@@ -285,6 +287,7 @@ impl AppRoot {
             Layer::MsgMenu => chat!(self).msg_menu.is_some(),
             Layer::ReactionPicker => chat!(self).reaction_picker.is_some(),
             Layer::CalHelp => self.cal_help,
+            Layer::CalFind => self.cal_find,
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
             Layer::SnoozeMenu => self.snooze_menu.is_some(),
@@ -368,6 +371,11 @@ impl AppRoot {
                 chat!(self).autoscroll = None;
             }
             Layer::CalHelp => self.cal_help = false,
+            Layer::CalFind => {
+                // (The keyboard back to the window, for the calendar's keys.)
+                self.cal_find = false;
+                chat!(self).composer_focus_pending = true;
+            }
             Layer::EventMenu => self.event_menu = None,
             Layer::LinkMenu => self.link_menu = None,
             Layer::SnoozeMenu => self.snooze_menu = None,

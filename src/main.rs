@@ -221,7 +221,13 @@ fn main() -> Result<()> {
         // live copy's.
         Instance::Test => TokenManager::ephemeral(session),
     });
-    let client = Arc::new(TeamsClient::new(tokens));
+    let client = Arc::new(match instance {
+        // A test copy asked to only watch (`TEAMS_OBSERVER=1`): every write
+        // but the notes chat's is refused before any request, so a gesture
+        // can be tried on real data.
+        Instance::Test if std::env::var_os("TEAMS_OBSERVER").is_some() => TeamsClient::new_observer(tokens),
+        _ => TeamsClient::new(tokens),
+    });
 
     // 3. Launch the GPUI client.
     let app = gpui_platform::application().with_assets(AppAssets);
