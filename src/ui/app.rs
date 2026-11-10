@@ -1046,6 +1046,14 @@ pub struct AppRoot {
     /// The feed's list: eased wheel scrolling, a scrollbar and
     /// middle-click autoscroll like the other long lists.
     activity_scroll: VirtualListScrollHandle,
+    /// The feed row picked in the Activity view (its id): what it is about
+    /// shows beside the list.
+    activity_peek: Option<String>,
+    /// The message the picked row is about, marked in the conversation
+    /// beside the feed.
+    activity_peek_msg: Option<String>,
+    /// A conversation is being opened beside the Activity feed.
+    peeking: bool,
     activity_smooth: SmoothScroll,
     activity_bar: std::rc::Rc<ScrollbarState>,
     /// The event dialog's two scrolling regions (the invitation's body and
@@ -2198,6 +2206,9 @@ impl AppRoot {
             activity_tab: activity::ActivityTab::Feed,
             mention_rows: HashMap::new(),
             activity_scroll: VirtualListScrollHandle::new(),
+            activity_peek: None,
+            activity_peek_msg: None,
+            peeking: false,
             activity_smooth: SmoothScroll::default(),
             activity_bar: ScrollbarState::new(),
             event_body_scroll: ScrollHandle::new(),
@@ -2679,8 +2690,12 @@ impl AppRoot {
         // opened while unread.
         chat!(self).unread_divider_after = self.find_chat(&id).filter(|c| c.unread).and_then(|c| c.read_until);
         self.set_chat_unread(&id, false);
-        // Its row comes into the sidebar's view, so the list says where you are.
-        self.reveal_in_sidebar(&id);
+        // Its row comes into the sidebar's view, so the list says where you
+        // are (not for one opened beside the Activity feed: the sidebar
+        // stays as it is there).
+        if !self.peeking {
+            self.reveal_in_sidebar(&id);
+        }
         chat!(self).selected = Some(id);
         chat!(self).selected_title = title;
         chat!(self).pending_prefill = Some(draft);
@@ -3182,7 +3197,7 @@ impl Render for AppRoot {
         let t = Theme::current(cx);
         let body = match self.view {
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
-            AppView::Activity => self.render_activity(cx).into_any_element(),
+            AppView::Activity => self.render_activity_view(cx),
             AppView::Recordings => self.render_recordings(cx),
             AppView::Chat if chat!(self).channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
             AppView::Chat => self.render_transcript(cx).into_any_element(),

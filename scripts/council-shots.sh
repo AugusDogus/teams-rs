@@ -35,7 +35,7 @@ SCENES=(
   "channel|TEAMS_OPEN=$CHANNEL"
   "calendar|TEAMS_VIEW=calendar"
   "calendar-event|TEAMS_VIEW=calendar TEAMS_DEBUG_EVENT=Interview"
-  "activity|TEAMS_VIEW=activity"
+  "activity|TEAMS_VIEW=activity TEAMS_DEBUG_ACTIVITY=5"
   "settings-general|TEAMS_VIEW=settings-general"
   "settings-appearance|TEAMS_VIEW=settings-appearance"
   "settings-calls|TEAMS_VIEW=settings-calls"

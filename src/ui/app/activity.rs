@@ -295,6 +295,7 @@ impl AppRoot {
                     };
                     let before = notices(&this.activity);
                     this.activity = build_activity_list(msgs);
+                    this.debug_peek_activity(cx);
                     // A Calendar notice that wasn't there before: the grid
                     // is fetched again, so the invite it is about is drawn
                     // without a week's walk away and back.
@@ -547,6 +548,127 @@ impl AppRoot {
         self.open_activity_row(&a, cx);
     }
 
+    /// A row picked in the feed: it is read, and what it is about opens
+    /// beside the list (its conversation, on the message; a meeting
+    /// notice as a card with a way to the calendar), the Activity view
+    /// staying where it is.
+    fn peek_activity(&mut self, ix: usize, read: bool, cx: &mut Context<Self>) {
+        self.enter(Pane::Main);
+        let Some(a) = self.activity.get(ix).cloned() else { return };
+        if read {
+            self.dismiss_activity(&a.id, cx);
+        }
+        self.activity_peek = Some(a.id.clone());
+        self.activity_peek_msg = a.message_id.clone();
+        if !matches!(a.kind, ActivityKind::App { .. }) && !a.thread_id.is_empty() {
+            let root = a.reply_chain_id.clone().or_else(|| a.message_id.clone());
+            let target = if a.in_channel() { root.clone() } else { a.message_id.clone() };
+            // Selecting a conversation goes to the chat view and shows it
+            // in the sidebar: this view stays, and so does the sidebar.
+            self.peeking = true;
+            self.jump_to_message(a.thread_id.clone(), target, self.activity_place(&a), cx);
+            // A reply inside a channel post's thread: the thread is what
+            // the pane shows, the reply in it (a thread is selected in its
+            // own pane, which shows it in the sidebar too).
+            if a.in_channel() && a.message_id.is_some() && a.message_id != root {
+                self.set_open_thread(root, cx);
+            }
+            self.peeking = false;
+            self.view = AppView::Activity;
+        }
+        cx.notify();
+    }
+
+    /// Dev hook: `TEAMS_DEBUG_ACTIVITY=<n>` picks, once, the feed's nth row
+    /// in a test copy, without marking it read (for a screenshot of the
+    /// Activity view with a conversation beside it).
+    fn debug_peek_activity(&mut self, cx: &mut Context<Self>) {
+        static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if crate::store::persists() || self.view != AppView::Activity || PICKED.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Some(ix) = std::env::var("TEAMS_DEBUG_ACTIVITY").ok().and_then(|n| n.parse::<usize>().ok()) else { return };
+        if ix < self.activity.len() {
+            PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.peek_activity(ix, false, cx);
+        }
+    }
+
+    /// The Activity view: the feed as a list down the left, and beside it
+    /// what the picked row is about, to read and answer without leaving.
+    /// The other tabs (unread chats, reminders) are lists alone.
+    pub(super) fn render_activity_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.enter(Pane::Main);
+        let list = self.render_activity(cx).into_any_element();
+        if !matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions) {
+            return list;
+        }
+        let t = Theme::current(cx);
+        let picked = self.activity_peek.as_ref().and_then(|id| self.activity.iter().position(|a| &a.id == id)).and_then(|ix| Some((ix, self.activity.get(ix)?.clone())));
+        let hover_bg = t.overlay;
+        let open_button = |label: &'static str, ix: usize, cx: &mut Context<Self>| {
+            div()
+                .id("activity-pane-open")
+                .flex()
+                .flex_none()
+                .h(px(28.))
+                .px(px(10.))
+                .items_center()
+                .rounded(px(7.))
+                .border_1()
+                .border_color(t.border_strong)
+                .text_size(px(12.5))
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_activity(ix, cx)))
+        };
+        let note = |text: &'static str| div().size_full().flex().items_center().justify_center().px(px(24.)).text_size(px(13.)).text_color(t.text_tertiary).child(text).into_any_element();
+        let pane = match picked {
+            // A meeting's notice: what it says, and the way to the meeting.
+            Some((ix, a)) if matches!(a.kind, ActivityKind::App { .. }) => v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .px(px(24.))
+                .child(crate::ui::look::meeting_disc(44.))
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.preview.clone()))
+                .child(div().text_size(px(13.)).text_color(t.text_secondary).child(format!("{} {}", a.actor, self.activity_line(&a).0)))
+                .child(div().pt(px(4.)).child(open_button("Open in Calendar", ix, cx)))
+                .into_any_element(),
+            // Its conversation, on the message, under a line that names it.
+            Some((ix, a)) if chat!(self).selected.as_deref() == Some(a.thread_id.as_str()) => {
+                let place = self.activity_place(&a);
+                let header = h_flex()
+                    .h(px(40.))
+                    .flex_none()
+                    .px(px(16.))
+                    .gap(px(10.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
+                    .child(open_button("Open conversation", ix, cx));
+                // A thread's reply shows in its thread, which takes the pane
+                // as it takes a narrow window; its close gives the channel.
+                let content = match chat!(self).open_thread.clone() {
+                    Some(root) => self.render_thread_panel(&root, (self.chat_area_w - ACTIVITY_LIST_W).max(320.), true, cx),
+                    None => self.render_transcript(cx).into_any_element(),
+                };
+                v_flex().size_full().child(header).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
+            }
+            Some(_) => note("Pick it again to see it in its conversation."),
+            None => note("Pick a notification to read it in its conversation."),
+        };
+        h_flex()
+            .size_full()
+            .child(div().w(px(ACTIVITY_LIST_W)).flex_none().h_full().border_r_1().border_color(t.border).child(list))
+            .child(div().flex_1().min_w_0().h_full().child(pane))
+            .into_any_element()
+    }
+
     fn open_activity_row(&mut self, a: &ActivityVm, cx: &mut Context<Self>) {
         if let ActivityKind::App { .. } = a.kind {
             match a.meeting.clone() {
@@ -792,20 +914,20 @@ impl AppRoot {
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
-                // A bounded row, for a reading width in a wide pane.
-                .max_w(px(820.))
-                .px(px(10.))
-                .gap(px(10.))
+                .px(px(8.))
+                .gap(px(9.))
                 .items_center()
                 .rounded(px(8.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.7))
                 .on_click(move |_, _, cx| {
-                    app.update(cx, |this, cx| this.open_activity(ix, cx)).ok();
+                    app.update(cx, |this, cx| this.peek_activity(ix, true, cx)).ok();
                 })
                 // Unread rows sit on a faint wash of the accent beside the dot.
                 .when(unread, |d| d.bg(t.accent.opacity(0.11)))
+                // The one open beside the list.
+                .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| d.bg(t.overlay_strong))
                 .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                 .child(
                     div()
@@ -845,15 +967,17 @@ impl AppRoot {
                                 )
                                 .child(
                                     div()
-                                        .flex_none()
+                                        .min_w_0()
+                                        .truncate()
                                         .when(weighty, |d| d.font_weight(FontWeight::MEDIUM))
                                         .text_color(if unread || weighty { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
                                 .children(face)
-                                // When, beside who and what, as a message's
-                                // header has it.
-                                .child(div().flex_none().pl(px(3.)).text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
+                                // When, at the row's trailing edge: one
+                                // column of times down the list.
+                                .child(div().flex_1())
+                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
                         )
                         .children(place.map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
                         // A mention or a reply is the one to read: two lines
@@ -912,10 +1036,13 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
 fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 96 => 2,
+        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 42 => 2,
         _ => 1,
     }
 }
+
+/// The feed's width as a list beside what its picked row is about.
+const ACTIVITY_LIST_W: f32 = 380.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;

@@ -1905,10 +1905,16 @@ impl AppRoot {
             let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), 32., cx);
             div().pt(px(14.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
         };
+        // The message a picked Activity row is about, marked while its
+        // conversation shows beside the feed.
+        let picked = self.view == AppView::Activity && self.activity_peek_msg.as_deref() == Some(msg.id.as_str());
         h_flex()
             .w_full()
             .gap(px(10.))
             .items_start()
+            .when(picked, |d| {
+                d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(t.accent.opacity(0.16)).border_1().border_color(t.accent.opacity(0.35)))
+            })
             .child(avatar)
             .child(
                 v_flex()
