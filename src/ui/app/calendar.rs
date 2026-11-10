@@ -2100,7 +2100,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
     // where the time would be (the flyout has the time).
-    let shows_time = !one_row && !cramped && (!wrap_title || height >= 56.0);
+    let shows_time = !one_row && (!wrap_title || height >= 56.0);
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     let avatar = avatar.filter(|_| !cramped);
     let ev = e.clone();
@@ -2108,32 +2108,42 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
-    // How you answered is the card itself: your calendar's colour once
-    // accepted (or yours), a neutral outlined card while an answer is owed.
-    // No mark beside it: the width is the title's.
-    // A one-row card leads with its start, compact ("9 AM", "10:30"), as
-    // there's no line under the title for it; taller ones have the range
-    // on a line of its own.
+    // Laid out as Google Calendar's cards are. A one-row card is its
+    // title, then its start in lighter text ("9am", "9:30am"); a taller one
+    // has the title over a line for its time. How you answered is the fill
+    // (your calendar's colour once accepted, a neutral outlined card while
+    // an answer is owed) and a small mark at the trailing edge that says
+    // the same: a check, or a hollow ring.
+    let answer_mark = || -> Option<AnyElement> {
+        match e.response.as_deref() {
+            _ if e.cancelled => None,
+            Some("Organizer") => None,
+            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
+            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
+        }
+    };
     let start = {
         use chrono::Timelike as _;
-        e.start.filter(|_| one_row && !cramped).map(|s| s.format(if s.minute() == 0 { "%-I %p" } else { "%-I:%M" }).to_string())
+        e.start
+            .filter(|_| one_row && !cramped)
+            .map(|s| s.format(if s.minute() == 0 { "%-I%P" } else { "%-I:%M%P" }).to_string())
     };
     let title_row = h_flex()
         .w_full()
         .min_w_0()
-        .gap(px(5.))
-        .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(t.text_secondary).child(s)))
+        .gap(px(if one_row { 3. } else { 5. }))
         .child(
             div()
-                .flex_1()
                 .min_w_0()
-                .map(|d| if wrap_title { d.line_clamp(if cramped && height >= 56.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
+                .map(|d| if wrap_title { d.flex_1().line_clamp(if cramped && height >= 74.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        );
+        )
+        .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
+        .when(one_row && !cramped, |d| d.child(div().flex_1()).children(answer_mark()));
     let detail = |text: String| div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
@@ -2150,8 +2160,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // in its calendar's colour; tentative or not yet answered, a neutral
         // card inside a hairline, its bar faint.
         .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
-        .pl(px(if cramped { 6. } else { 8. }))
-        .pr(px(if cramped { 3. } else { 5. }))
+        .pl(px(if cramped { 6. } else { 7. }))
+        .pr(px(if cramped { 3. } else { 4. }))
         .py(px(if one_row { 2. } else { 4. }))
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
@@ -2194,6 +2204,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                     .items_center()
                     .child(detail(range))
                     .child(div().flex_1())
+                    .children(answer_mark())
                     .children(avatar),
             )
         })

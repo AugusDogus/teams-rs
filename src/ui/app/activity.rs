@@ -755,8 +755,19 @@ impl AppRoot {
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
-        let two_line_preview = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
-        div().h(px(activity_row_h(a))).px(px(8.)).py(px(2.)).child(
+        // The place with its first letter capital, as a heading would be.
+        let place = place.map(|place| {
+            let mut chars = place.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+        });
+        div()
+            .h(px(activity_row_h(a)))
+            .px(px(8.))
+            .py(px(2.))
+            .relative()
+            // A hairline under each row, from where its words start.
+            .child(div().absolute().bottom_0().left(px(72.)).right(px(18.)).max_w(px(696.)).h(px(1.)).bg(t.border))
+            .child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
@@ -799,40 +810,43 @@ impl AppRoot {
                                 .items_center()
                                 .min_w_0()
                                 .text_size(px(13.))
+                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
                                 .child(
                                     div()
                                         .flex_none()
-                                        // Who: unread in full colour, read a step back.
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(if unread { t.text } else { t.text_secondary })
-                                        .child(a.actor.clone()),
-                                )
-                                // What happened is what to scan by: a mention
-                                // or reply to you in bold, the rest plain.
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .when(to_you, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                        .when(to_you, |d| d.font_weight(FontWeight::MEDIUM))
                                         .text_color(if unread || to_you { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
-                                .children(face),
+                                .children(face)
+                                // A reaction or a notice is two lines: its
+                                // place rides on the first.
+                                .when(!to_you, |d| {
+                                    d.children(place.clone().map(|place| {
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap(px(5.))
+                                            .text_size(px(12.))
+                                            .text_color(t.text_tertiary)
+                                            .child(div().flex_none().text_color(t.text_ghost).child("·"))
+                                            .child(div().min_w_0().truncate().child(place))
+                                    }))
+                                }),
                         )
-                        // Where it happened, under who and what and over
-                        // what was said: the three read as one notice.
-                        .children(place.map(|place| {
-                            let mut chars = place.chars();
-                            let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-                            div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)
-                        }))
+                        // A mention or a reply is the one to read: its place
+                        // on a line of its own, then two lines of what was
+                        // said, in the text's own colour.
+                        .when(to_you, |d| {
+                            d.children(place.clone().map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
+                        })
                         .when(!a.preview.is_empty(), |d| {
                             d.child(
                                 div()
                                     .min_w_0()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .text_color(if to_you { t.text } else { t.text_secondary })
-                                    .map(|d| if two_line_preview { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                    .text_color(if to_you { t.text } else { t.text_tertiary })
+                                    .map(|d| if to_you { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                     .child(a.preview.clone()),
                             )
                         }),
@@ -849,16 +863,15 @@ impl AppRoot {
 /// (`activity_row_h`); the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 56.;
 
-/// A row's height: who and what, then a line for the place where the row
-/// names one, then what was said, two lines of it for a mention or reply.
+/// A row's height: a reaction or a notice is two lines; a mention or a
+/// reply adds a line for its place and a second line of what was said.
 fn activity_row_h(a: &ActivityVm) -> f32 {
-    let place = !matches!(a.kind, ActivityKind::App { .. } | ActivityKind::Other(_)) && !a.is_broad_mention();
-    let preview: f32 = match (&a.kind, a.preview.is_empty()) {
-        (_, true) => 0.,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 2.,
-        _ => 1.,
-    };
-    let lines: f32 = 34. + if place { 16. } else { 0. } + 19. * preview;
+    if !matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) {
+        return ACTIVITY_ROW_H;
+    }
+    let place = if a.is_broad_mention() { 0. } else { 16. };
+    let preview = if a.preview.is_empty() { 0. } else { 38. };
+    let lines: f32 = 36. + place + preview;
     lines.max(ACTIVITY_ROW_H)
 }
 
