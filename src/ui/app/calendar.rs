@@ -346,7 +346,7 @@ impl AppRoot {
             today: chrono::Local::now().date_naive(),
             range_start,
             range_end,
-            open: self.prefs.calendar_month_open,
+            open: true,
         }
     }
 
@@ -384,13 +384,6 @@ impl AppRoot {
 
     pub(in crate::ui) fn toggle_calendar_agenda(&mut self, cx: &mut Context<Self>) {
         self.prefs.calendar_agenda_open = !self.prefs.calendar_agenda_open;
-        self.prefs.save();
-        cx.notify();
-    }
-
-    /// The calendar pane's month opened or folded, and kept that way.
-    pub(in crate::ui) fn toggle_calendar_month(&mut self, cx: &mut Context<Self>) {
-        self.prefs.calendar_month_open = !self.prefs.calendar_month_open;
         self.prefs.save();
         cx.notify();
     }

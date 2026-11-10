@@ -9,8 +9,6 @@ pub(in crate::ui) enum SidePanel {
     Sidebar,
     Thread,
     CallSide,
-    /// The Activity view's list (its right edge).
-    ActivityList,
 }
 
 impl SidePanel {
@@ -20,14 +18,13 @@ impl SidePanel {
             SidePanel::Sidebar => (220., 480.),
             SidePanel::Thread => (280., 720.),
             SidePanel::CallSide => (300., 640.),
-            SidePanel::ActivityList => (300., 520.),
         }
     }
 
     /// Whether the handle is on the panel's left edge, so that dragging
     /// left widens it.
     fn grows_leftward(self) -> bool {
-        !matches!(self, SidePanel::Sidebar | SidePanel::ActivityList)
+        !matches!(self, SidePanel::Sidebar)
     }
 
     fn id(self) -> &'static str {
@@ -35,7 +32,6 @@ impl SidePanel {
             SidePanel::Sidebar => "sidebar-resize",
             SidePanel::Thread => "thread-resize",
             SidePanel::CallSide => "call-side-resize",
-            SidePanel::ActivityList => "activity-list-resize",
         }
     }
 }
@@ -54,7 +50,6 @@ impl AppRoot {
             SidePanel::Sidebar => self.prefs.sidebar_w,
             SidePanel::Thread => self.prefs.thread_panel_w,
             SidePanel::CallSide => self.prefs.call_panel_w,
-            SidePanel::ActivityList => self.prefs.activity_list_w,
         }
     }
 
@@ -63,7 +58,6 @@ impl AppRoot {
             SidePanel::Sidebar => self.prefs.sidebar_w = w,
             SidePanel::Thread => self.prefs.thread_panel_w = w,
             SidePanel::CallSide => self.prefs.call_panel_w = w,
-            SidePanel::ActivityList => self.prefs.activity_list_w = w,
         }
     }
 

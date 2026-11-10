@@ -210,12 +210,6 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The reminders ringing now (not snoozed): the Alerts tab's count,
-    /// and the bell's dot.
-    pub(super) fn ringing_alert_count(&self) -> usize {
-        self.meeting_alerts.iter().filter(|a| a.snoozed_until.is_none()).count()
-    }
-
     /// The card was clicked: the event opens in the calendar.
     pub(in crate::ui) fn open_meeting_alert(&mut self, event_id: &str, cx: &mut Context<Self>) {
         self.reminder_response(event_id.to_string(), None, cx);
@@ -270,27 +264,18 @@ impl AppRoot {
 }
 
 impl AppRoot {
-    /// The Activity view's Alerts tab: the reminders ringing now, with
+    /// Over the feed of all activity, while there are any: the reminders ringing now, with
     /// the card's Snooze, Join and Dismiss, and under a rule the snoozed
     /// ones with when they come back, to bring back or dismiss. A row
     /// opens the event.
-    pub(super) fn render_alerts_tab(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_reminders_section(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let now = chrono::Utc::now();
         let mut ringing: Vec<&MeetingAlert> = self.meeting_alerts.iter().filter(|a| a.snoozed_until.is_none()).collect();
         ringing.sort_by_key(|a| a.start);
         let mut snoozed: Vec<&MeetingAlert> = self.meeting_alerts.iter().filter(|a| a.snoozed_until.is_some()).collect();
         snoozed.sort_by_key(|a| a.snoozed_until);
         if ringing.is_empty() && snoozed.is_empty() {
-            return div()
-                .id("activity-alerts")
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(13.))
-                .text_color(t.text_tertiary)
-                .child("No meeting reminders: one shows here when it comes due, and stays while snoozed.")
-                .into_any_element();
+            return None;
         }
         let hover_bg = t.overlay;
         let heading = |label: String| div().px(px(10.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(label);
@@ -426,7 +411,7 @@ impl AppRoot {
                 group = v_flex();
             }
         }
-        v_flex().id("activity-alerts").size_full().overflow_y_scroll().child(list).into_any_element()
+        Some(v_flex().id("activity-alerts").w_full().flex_none().max_h(px(260.)).overflow_y_scroll().border_b_1().border_color(t.border).child(list).into_any_element())
     }
 }
 

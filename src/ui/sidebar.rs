@@ -51,13 +51,33 @@ pub struct AgendaItem {
     pub in_conflict: bool,
 }
 
-/// Which part of the list the sidebar shows: the chats, or the teams and
-/// their channels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SidebarPart {
+/// What the sidebar lists: your own chats (the strip's first tile), or
+/// one team's channels (that team's tile).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum SidebarSpace {
     #[default]
-    Chats,
-    Teams,
+    Home,
+    Team(String),
+}
+
+/// Something waiting on you (a mention, a reply, an invitation not yet
+/// read), as the sidebar lists it over the chats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitingRow {
+    /// Its place in the activity feed, which opening it goes by.
+    pub ix: usize,
+    /// "MENTION", "REPLY" or "INVITE"; a mention's is in the link's tone.
+    pub kind: &'static str,
+    pub hot: bool,
+    /// Where it is: the chat or channel, or the meeting.
+    pub title: String,
+    /// Who said what, on its second line.
+    pub line: String,
+    pub when: Option<String>,
+    pub actor: String,
+    pub actor_id: String,
+    /// An invitation: a calendar's tile in the picture's place.
+    pub meeting: bool,
 }
 
 /// Everything the sidebar draws from.
@@ -77,16 +97,17 @@ pub struct SidebarData {
     /// Unread activity (mentions, replies, reactions, notices): the count
     /// on the Activity row, where the notices that had been cards are.
     pub activity_count: usize,
-    /// The part of the list shown, and whether there are teams to switch to.
-    pub part: SidebarPart,
-    pub has_teams: bool,
+    /// What the list holds, and the team's name when it is a team's.
+    pub space: SidebarSpace,
+    pub team_name: Option<String>,
+    /// What is waiting on you, newest first, and how many more there are
+    /// than are listed.
+    pub waiting: Vec<WaitingRow>,
+    pub waiting_more: usize,
     /// The meetings of the days shown, in the calendar's sidebar (none
     /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
     pub agenda_span: String,
-    /// Drawn as the calendar's pane beside its grid: the month and the
-    /// agenda alone (the app's places are a rail there).
-    pub pane: bool,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -233,12 +254,7 @@ impl SidebarView {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .child(m.month.format("%B %Y").to_string())
-                    .when(self.data.pane, |d| {
-                        d.cursor_pointer()
-                            .child(svg_icon(if m.open { "chevron-down" } else { "chevron-right" }, 13., t.text_tertiary))
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.toggle_calendar_month(cx))))
-                    }),
+                    .child(m.month.format("%B %Y").to_string()),
             )
             .when(m.open, |d| {
                 d.child(
@@ -524,9 +540,8 @@ impl SidebarView {
                 )
                 .w_full()
                 .h(px(30.))
-                // Inside its team: the glyph under the team's tile, the
-                // name past the team's.
-                .pl(px(40.))
+                // In a team's own list a channel starts at the list's edge.
+                .pl(px(8.))
                 .pr(px(8.))
                 .gap(px(6.))
                 .rounded(px(7.))
@@ -735,76 +750,6 @@ impl SidebarView {
                     }),
             )
             .into_any_element()
-    }
-
-    /// Chats | Teams: which part of the list shows, so a channel is a
-    /// click away rather than past every chat. None without teams.
-    fn render_section_switch(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.data.has_teams && self.data.agenda.is_none() {
-            return None;
-        }
-        // In the calendar no list is shown, so no switch claims one: a row
-        // back to the list last shown, where the switch would be.
-        if self.data.agenda.is_some() {
-            let part = self.data.part;
-            let label = match part {
-                SidebarPart::Chats => "Back to Chats",
-                SidebarPart::Teams => "Back to Teams",
-            };
-            return Some(
-                div()
-                    .px(px(10.))
-                    .pb(px(4.))
-                    .child(
-                        nav_row("section-back", svg_icon("arrow-left", 15., t.text_secondary).into_any_element(), label, false, t)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.scroll.base_handle().set_offset(gpui::point(px(0.), px(0.)));
-                                this.with_app(cx, move |app, cx| app.show_sidebar_part(part, cx));
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let pill = |id: &'static str, label: &'static str, part: SidebarPart, cx: &mut Context<Self>| {
-            // The list shown lit, as the calendar's view switch lights its
-            // view.
-            let lit = self.data.part == part;
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(24.))
-                .rounded(px(6.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .text_color(if lit { t.text } else { t.text_secondary })
-                // A neutral wash over the track's: a palette's sidebar tint
-                // can be darker than the track and read as unlit.
-                .when(lit, |d| super::look::lit_segment(d, t))
-                .hover(|d| d.text_color(t.text))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.scroll.base_handle().set_offset(gpui::point(px(0.), px(0.)));
-                    this.with_app(cx, move |app, cx| app.show_sidebar_part(part, cx));
-                }))
-        };
-        Some(
-            div()
-                .px(px(10.))
-                .pb(px(4.))
-                .child(
-                    h_flex()
-                        .p(px(2.))
-                        .gap(px(2.))
-                        .rounded(px(8.))
-                        .bg(t.overlay)
-                        .child(pill("section-chats", "Chats", SidebarPart::Chats, cx))
-                        .child(pill("section-teams", "Teams", SidebarPart::Teams, cx)),
-                )
-                .into_any_element(),
-        )
     }
 
     /// Today's meetings under the calendar's month: each one's time and
@@ -1196,38 +1141,183 @@ fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: b
 /// The height of the section heading pinned over a scrolled list.
 pub(crate) const PINNED_HEADING_H: f32 = 28.;
 
-impl Render for SidebarView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.data.pane {
-            return self.render_calendar_pane(cx);
-        }
-        self.render_whole(window, cx).into_any_element()
-    }
-}
-
 impl SidebarView {
-    /// The calendar's pane beside its grid: the month to pick a day in,
-    /// and that day's agenda under it.
-    fn render_calendar_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.last_render = Instant::now();
-        let t = Theme::current(cx);
+    /// What is waiting on you, over the chats: the mentions, replies and
+    /// invitations not yet read, each opening its conversation at the
+    /// message, and the way to everything that has happened.
+    fn render_waiting(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let look = &self.data.look;
+        let hover_bg = t.sidebar_item_background;
+        let total = self.data.waiting.len() + self.data.waiting_more;
+        let head = h_flex()
+            .h(px(28.))
+            .pl(px(8.))
+            .pr(px(2.))
+            .gap(px(6.))
+            .items_center()
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if total > 0 { t.text } else { t.text_secondary })
+            .child("Waiting on you")
+            .when(total > 0, |d| {
+                d.child(
+                    div()
+                        .h(px(16.))
+                        .min_w(px(16.))
+                        .px(px(5.))
+                        .rounded_full()
+                        .bg(t.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(10.5))
+                        .text_color(t.on_action)
+                        .child(total.to_string()),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("open-activity")
+                    .h(px(22.))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(if self.data.activity_active { t.text } else { t.text_tertiary })
+                    .when(self.data.activity_active, |d| d.bg(hover_bg))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                    .child("All activity")
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
+            );
+        let rows = self.data.waiting.iter().map(|w| {
+            let ix = w.ix;
+            let picture = if w.meeting {
+                div().size(px(28.)).flex_none().rounded(px(8.)).bg(t.sidebar_item_background).flex().items_center().justify_center().child(Icon::new(IconName::Calendar).size(px(14.)).text_color(t.text_secondary)).into_any_element()
+            } else {
+                look.avatar_el(&look.shown_name(&w.actor), &w.actor_id, Some(&w.actor_id), 28.)
+            };
+            h_flex()
+                .id(("waiting", ix))
+                .h(px(44.))
+                .px(px(8.))
+                .gap(px(9.))
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.7))
+                .child(picture)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap(px(5.))
+                                .items_center()
+                                .child(div().flex_none().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(if w.hot { t.link() } else { t.text_tertiary }).child(w.kind))
+                                .child(div().flex_1().min_w_0().map(|d| look.name_clip(d)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(look.name_el(&w.title)))
+                                .children(w.when.clone().map(|when| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(when))),
+                        )
+                        .child(div().truncate().text_size(px(12.5)).text_color(t.sidebar_text).child(w.line.clone())),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.with_app(cx, move |app, cx| app.open_activity(ix, cx))))
+        });
+        let more = self.data.waiting_more;
         v_flex()
-            .w(px(self.width))
-            .h_full()
-            .flex_none()
-            .bg(t.sidebar)
-            .border_l_1()
-            .border_color(t.sidebar_border)
-            .pt(px(10.))
-            .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
-            .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
+            .px(px(10.))
+            .pb(px(2.))
+            .child(head)
+            .children(rows)
+            .when(more > 0, |d| {
+                d.child(
+                    div()
+                        .id("waiting-more")
+                        .h(px(24.))
+                        .pl(px(45.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(7.))
+                        .text_size(px(12.))
+                        .text_color(t.text_tertiary)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                        .child(format!("{more} more"))
+                        .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
+                )
+            })
             .into_any_element()
     }
 
-    fn render_whole(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// You, at the sidebar's foot: your picture and presence (a press
+    /// opens the presence menu), and the way to Settings beside them.
+    fn render_me(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let look = &self.data.look;
+        let hover_bg = t.sidebar_item_background;
+        let availability = self.data.my_availability.clone();
+        let label = super::app::availability_label(availability.as_deref());
+        h_flex()
+            .flex_none()
+            .h(px(52.))
+            .pl(px(6.))
+            .pr(px(10.))
+            .gap(px(4.))
+            .items_center()
+            .border_t_1()
+            .border_color(t.sidebar_border)
+            .child(
+                h_flex()
+                    .id("me")
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(40.))
+                    .px(px(6.))
+                    .gap(px(9.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(look.avatar_el(&look.shown_name(&self.data.my_name), &self.data.my_id, Some(&self.data.my_id), 28.))
+                            .child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(11.)).rounded_full().bg(super::app::presence_color(availability.as_deref(), t)).border_2().border_color(t.sidebar)),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(div().map(|d| look.name_clip(d)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text).child(look.name_el(&self.data.my_name)))
+                            .when(label != "Unknown", |d| d.child(div().text_size(px(11.5)).text_color(t.text_tertiary).child(label))),
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                            let pos = e.position;
+                            this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
+                        }),
+                    ),
+            )
+            .child(
+                glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary), false, t)
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Settings").build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx)))),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         let w = self.width;
+        let home = self.data.space == SidebarSpace::Home;
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             self.data
                 .rows
@@ -1265,8 +1355,20 @@ impl SidebarView {
             .child(super::grain::grain())
             .border_r_1()
             .border_color(t.sidebar_border)
-            // No title over the list: its Chats | Teams switch names it.
-            // Search and a new chat head the sidebar.
+            // A team's space is headed by its name; your own by Search.
+            .when_some(self.data.team_name.clone(), |d, name| {
+                d.child(
+                    h_flex()
+                        .h(px(40.))
+                        .mb(px(-6.))
+                        .px(px(18.))
+                        .items_end()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(div().min_w_0().map(|d| self.data.look.name_clip(d)).child(self.data.look.name_el(&name))),
+                )
+            })
             // Search, the width of the sidebar.
             .child(
                 h_flex()
@@ -1318,11 +1420,26 @@ impl SidebarView {
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.toggle_chat_list(cx)))),
                     ),
             )
-            // The list's switch, in its place in every view (in the
-            // calendar it is the way back to a list); the calendar's month
-            // under it.
-            .children(self.render_section_switch(&t, cx))
-            .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+            // Your own space leads with the places besides the chats (the
+            // calendar's month under its row while the calendar shows),
+            // then what is waiting on you; a team's with its channels.
+            .when(home, |d| {
+                d.child(
+                    div().px(px(10.)).child(
+                        nav_row("act-calendar", Icon::new(IconName::Calendar).size(px(15.)).into_any_element(), "Calendar", self.data.calendar_active, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
+                    ),
+                )
+                .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+                .child(
+                    div().px(px(10.)).pt(px(1.)).pb(px(4.)).child(
+                        nav_row("act-recordings", svg_icon("video", 15., t.text_secondary).into_any_element(), "Recordings", self.data.recordings_active, &t)
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
+                    ),
+                )
+                .when(self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
+            })
+            .when(!home, |d| d.child(div().px(px(18.)).pt(px(4.)).pb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_secondary).child("Channels")))
             // In the calendar, today's meetings in the list's place.
             .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls
@@ -1397,6 +1514,7 @@ impl SidebarView {
                     }),
             ))
             .children(self.render_activity_stack(cx))
+            .child(self.render_me(&t, cx))
     }
 }
 
@@ -1442,7 +1560,7 @@ mod group_title_tests {
 /// on together to their first and last words' initials, and then to their
 /// first word's first two letters, until no two match (or none has
 /// another form to try).
-fn team_tile_labels(names: &[String]) -> Vec<String> {
+pub(crate) fn team_tile_labels(names: &[String]) -> Vec<String> {
     let upper = |word: &str| word.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     let forms: Vec<[String; 3]> = names
         .iter()

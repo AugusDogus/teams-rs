@@ -43,7 +43,7 @@ impl AppRoot {
         let offset = self.sidebar_scroll.base_handle().offset().y;
         let moved = offset != self.sidebar_offset_seen;
         self.sidebar_offset_seen = offset;
-        let w = if data.pane { CALENDAR_PANE_W } else { self.prefs.sidebar_w };
+        let w = self.prefs.sidebar_w;
         self.sidebar.update(cx, |v, cx| {
             v.set_width(w, cx);
             v.set_data(data, cx);
@@ -114,22 +114,32 @@ impl AppRoot {
 
     /// The sidebar's snapshot for this frame; see [`SidebarView`].
     pub(super) fn sidebar_data(&self) -> SidebarData {
+        use crate::ui::sidebar::SidebarSpace;
+        let space = self.shown_space();
+        let home = space == SidebarSpace::Home;
+        // (Filtering, the list is the matches alone.)
+        let (waiting, waiting_more) = if home && !self.sidebar_filter_active() { self.waiting_rows(4) } else { (Vec::new(), 0) };
         SidebarData {
             rows: self.sidebar_rows(),
+            team_name: match &space {
+                SidebarSpace::Team(id) => self.teams.iter().find(|team| &team.id == id).map(|team| team.name.clone()),
+                SidebarSpace::Home => None,
+            },
+            waiting,
+            waiting_more,
             selected: chat!(self).selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
-            mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
-            pane: self.view == AppView::Calendar,
+            mini_month: (home && self.view == AppView::Calendar).then(|| self.mini_month()),
             activity_active: self.view == AppView::Activity,
             recordings_active: self.view == AppView::Recordings,
             // The bell's dot: something a tab lists, or a meeting card in
             // the stack (a snoozed one is out of sight, so out of the dot).
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
             activity_count: self.activity_unread(),
-            part: self.sidebar_part,
-            has_teams: !self.teams.is_empty(),
-            agenda: (self.view == AppView::Calendar).then(|| self.today_agenda()),
+            space,
+            // The agenda takes the list's place under the month, when asked for.
+            agenda: (home && self.view == AppView::Calendar && self.prefs.calendar_agenda_open).then(|| self.today_agenda()),
             // The day the agenda starts from: the one picked in the days
             // shown (today, until another is).
             agenda_span: {
@@ -169,22 +179,38 @@ impl AppRoot {
     }
 
     /// The Activity and Calendar views have no list of conversations
-    /// beside the rail: the feed is the list in one, the week has the
     /// width in the other.
-    pub(super) fn sidebar_is_rail(&self) -> bool {
-        matches!(self.view, AppView::Activity | AppView::Calendar)
-    }
-
-    /// The width the list of conversations is, or is sliding to, beside
-    /// the rail.
+    /// The width the sidebar is, or is sliding to, beside the strip.
     pub(super) fn sidebar_target_w(&self) -> f32 {
-        if self.sidebar_collapsed || self.sidebar_is_rail() { 0. } else { self.prefs.sidebar_w }
+        if self.sidebar_collapsed { 0. } else { self.prefs.sidebar_w }
     }
 
-    /// The rail, down the window's leading edge in every view: the app's
-    /// places as glyphs, Settings and you (your picture opens the presence
-    /// menu) at its foot. Its first button shows and hides the list of
-    /// conversations where a view has one.
+    /// The space the sidebar shows: a team's while that team is still one
+    /// of yours, else your own.
+    pub(super) fn shown_space(&self) -> crate::ui::sidebar::SidebarSpace {
+        use crate::ui::sidebar::SidebarSpace;
+        match &self.sidebar_space {
+            SidebarSpace::Team(id) if self.teams.iter().any(|team| &team.id == id) => self.sidebar_space.clone(),
+            _ => SidebarSpace::Home,
+        }
+    }
+
+    /// A tile of the strip pressed: the sidebar lists that space, from the
+    /// top (and comes back, if it was put away). What the window shows
+    /// stays until something in the list is opened.
+    pub(in crate::ui) fn show_space(&mut self, space: crate::ui::sidebar::SidebarSpace, cx: &mut Context<Self>) {
+        if self.sidebar_space != space {
+            // The space asked for, not the open conversation's.
+            self.sidebar_reveal_pending = None;
+            self.sidebar_scroll.base_handle().set_offset(gpui::point(px(0.), px(0.)));
+        }
+        self.sidebar_space = space;
+        if self.sidebar_collapsed {
+            self.toggle_chat_list(cx);
+        }
+        cx.notify();
+    }
+
     /// Show or put away the list of conversations beside a chat.
     pub(in crate::ui) fn toggle_chat_list(&mut self, cx: &mut Context<Self>) {
         self.sidebar_slide = Some(WidthTween::new(self.sidebar_rendered_width));
@@ -192,114 +218,133 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(super) fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The strip down the window's leading edge, as Discord has one: you
+    /// first (your chats, and what is waiting on you), then a tile for
+    /// each team. A tile swaps what the sidebar lists; a bar at the
+    /// strip's edge says something is new there, a number that something
+    /// there names you.
+    pub(super) fn render_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::ui::sidebar::SidebarSpace;
         let t = Theme::current(cx);
-        let hover_bg = t.overlay;
-        // A place on the rail: its glyph over its name (and its name again,
-        // with what it does, under the pointer).
-        let slot = |id: &'static str, glyph: AnyElement, lit: bool, tip: &'static str, label: &'static str| {
+        let ground = crate::theme::mix(t.sidebar, gpui::black(), if t.is_dark { 0.3 } else { 0.05 });
+        let space = self.shown_space();
+        let tile = |id: SharedString, lit: bool, unread: bool, count: usize, fill: Hsla, tip: SharedString, face: AnyElement| {
             div()
                 .id(id)
                 .relative()
-                .w(px(RAIL_W - 8.))
+                .w(px(STRIP_W))
                 .h(px(46.))
-                .rounded(px(8.))
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(3.))
                 .cursor_pointer()
-                .when(lit, |d| d.bg(t.sidebar_row_active))
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.7))
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
-                .child(glyph)
-                .child(div().text_size(px(11.)).line_height(px(13.)).text_color(if lit { t.text } else { t.text_secondary }).child(label))
+                .active(|d| d.opacity(0.75))
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                // The bar at the strip's edge: tall beside the space
+                // shown, a pip beside one with something new.
+                .when(lit || unread, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(px(if lit { 9. } else { 18. }))
+                            .w(px(4.))
+                            .h(px(if lit { 28. } else { 10. }))
+                            .rounded_tr(px(3.))
+                            .rounded_br(px(3.))
+                            .bg(t.text),
+                    )
+                })
+                .child(
+                    div()
+                        .relative()
+                        .size(px(38.))
+                        // (A circle, squared off while its space is shown.)
+                        .rounded(px(if lit { 12. } else { 19. }))
+                        .bg(fill)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(face)
+                        .when(count > 0, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right(px(-5.))
+                                    .bottom(px(-5.))
+                                    .h(px(18.))
+                                    .min_w(px(18.))
+                                    .px(px(4.))
+                                    .rounded_full()
+                                    .bg(t.accent)
+                                    .border_2()
+                                    .border_color(ground)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(t.on_action)
+                                    .child(if count > 99 { "99+".to_string() } else { count.to_string() }),
+                            )
+                        }),
+                )
         };
-        let unread = self.activity_unread() > 0;
-        let unread_chats = self.unread_chats().len();
-        let lit = |view: AppView| self.view == view && self.settings_page.is_none();
-        let (in_chat, in_activity, in_calendar, in_recordings) = (lit(AppView::Chat), lit(AppView::Activity), lit(AppView::Calendar), lit(AppView::Recordings));
-        let me = self.look().avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 26.);
+        // You: a chat of your own with something new is the pip, what is
+        // waiting on you the number.
+        let home_lit = space == SidebarSpace::Home;
+        let chat_unread = self.unread_chats().iter().any(|c| !teams_model::is_channel(&c.id));
+        let home = tile(
+            "strip-home".into(),
+            home_lit,
+            chat_unread,
+            self.waiting_on_you().len(),
+            crate::theme::mix(t.sidebar, t.text, if home_lit { 0.2 } else { 0.12 }),
+            "Your chats".into(),
+            icon("message-square", 18., t.text).into_any_element(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.show_space(SidebarSpace::Home, cx)));
+        // Each team's colour by its place among the teams (in the order of
+        // their ids, so it keeps it): a golden-angle turn from the last, so
+        // no two beside each other match, the lighter hues set darker.
+        let labels = crate::ui::sidebar::team_tile_labels(&self.teams.iter().map(|team| self.shown_name(&team.name)).collect::<Vec<_>>());
+        let mut ids: Vec<&String> = self.teams.iter().map(|team| &team.id).collect();
+        ids.sort();
+        let teams: Vec<AnyElement> = self
+            .teams
+            .iter()
+            .zip(labels)
+            .map(|(team, label)| {
+                let hue = (ids.iter().position(|id| **id == team.id).unwrap_or(0) as f32 * 0.381_966).fract();
+                let color = gpui::hsla(hue, 0.5, if (0.11..0.53).contains(&hue) { 0.36 } else { 0.45 }, 1.0);
+                let lit = space == SidebarSpace::Team(team.id.clone());
+                let unread = !self.team_muted(&team.id) && team.channels.iter().any(|c| c.unread && !c.muted && !self.locally_muted(&c.id));
+                let (id, menu_id) = (team.id.clone(), team.id.clone());
+                tile(
+                    SharedString::from(format!("strip-{}", team.id)),
+                    lit,
+                    unread,
+                    self.waiting_in_team(team),
+                    Hsla { a: if lit { 0.6 } else { 0.42 }, ..color },
+                    SharedString::from(team.name.clone()),
+                    div().text_size(px(11.5)).font_weight(FontWeight::BOLD).text_color(crate::theme::mix(color, t.text, 0.82)).child(label).into_any_element(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.show_space(SidebarSpace::Team(id.clone()), cx)))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_sidebar_menu(menu_id.clone(), MenuTarget::Team, unread, e.position, cx)),
+                )
+                .into_any_element()
+            })
+            .collect();
         v_flex()
-            .w(px(RAIL_W))
+            .w(px(STRIP_W))
             .h_full()
             .flex_none()
-            .items_center()
-            .bg(t.sidebar)
-            .border_r_1()
-            .border_color(t.sidebar_border)
-            .child(
-                v_flex()
-                    .pt(px(6.))
-                    .gap(px(2.))
-                    // (Places alone, the same in every view: a view's own
-                    // pane is shown and hidden from that view's header.)
-                    .child(
-                        slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams", "Chat")
-                            // How many chats have something new.
-                            .when(unread_chats > 0, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(2.))
-                                        .right(px(8.))
-                                        .min_w(px(15.))
-                                        .h(px(15.))
-                                        .px(px(4.))
-                                        .rounded_full()
-                                        .bg(t.accent)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(10.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t.on_action)
-                                        .child(if unread_chats > 99 { "99+".to_string() } else { unread_chats.to_string() }),
-                                )
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Chat, cx))),
-                    )
-                    .child(
-                        slot("rail-activity", Icon::new(IconName::Bell).size(px(17.)).text_color(if in_activity { t.text } else { t.text_secondary }).into_any_element(), in_activity, "Activity", "Activity")
-                            // What's new there, as the sidebar's row counts it.
-                            .when(unread, |d| d.child(div().absolute().top(px(6.)).right(px(15.)).size(px(7.)).rounded_full().bg(t.accent)))
-                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Activity, cx))),
-                    )
-                    .child(
-                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_calendar { t.text } else { t.text_secondary }).into_any_element(), in_calendar, "Calendar", "Calendar")
-                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Calendar, cx))),
-                    )
-                    .child(
-                        slot("rail-recordings", icon("record", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Calls recorded on this computer", "Recordings")
-                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Recordings, cx))),
-                    ),
-            )
-            .child(div().flex_1())
-            .child(
-                v_flex()
-                    .pb(px(10.))
-                    .gap(px(6.))
-                    .items_center()
-                    .child(
-                        slot("rail-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary).into_any_element(), false, "Settings", "Settings")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(crate::ui::settings::SettingsPage::General, cx))),
-                    )
-                    .child(
-                        div()
-                            .id("rail-me")
-                            .size(px(36.))
-                            .rounded(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .child(me)
-                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.open_presence_menu(e.position, cx))),
-                    ),
-            )
+            .bg(ground)
+            .child(div().pt(px(5.)).child(home))
+            .child(div().flex_none().mx_auto().my(px(4.)).w(px(26.)).h(px(2.)).rounded_full().bg(t.border_strong))
+            .child(div().id("strip-teams").flex_1().min_h_0().overflow_y_scroll().pb(px(8.)).children(teams))
             .into_any_element()
     }
 
@@ -364,7 +409,10 @@ impl AppRoot {
     pub(super) fn reveal_in_sidebar(&mut self, id: &str) {
         // A channel (or a thread in one) shows with the teams.
         let base = id.split(";messageid=").next().unwrap_or(id);
-        self.sidebar_part = if teams_model::is_channel(base) { crate::ui::sidebar::SidebarPart::Teams } else { crate::ui::sidebar::SidebarPart::Chats };
+        self.sidebar_space = match self.channel_team(base) {
+            Some(team) => crate::ui::sidebar::SidebarSpace::Team(team),
+            None => crate::ui::sidebar::SidebarSpace::Home,
+        };
         self.sidebar_reveal_pending = Some(id.to_string());
         self.reveal_pending_in_sidebar(&self.sidebar_rows());
     }
@@ -412,36 +460,39 @@ impl AppRoot {
         self.sidebar_reveal_pending = None;
     }
 
-    /// The sidebar list's rows: the part shown (the chats, or the teams
-    /// and their channels), or every match while filtering.
+    /// The sidebar list's rows: your chats, or the shown team's channels,
+    /// or every match while filtering.
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
-        let rows = self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id));
+        use crate::ui::sidebar::SidebarSpace;
+        if !self.sidebar_filter_active() {
+            if let SidebarSpace::Team(id) = self.shown_space() {
+                // (A channel muted here shown as the service's would be.)
+                return self
+                    .teams
+                    .iter()
+                    .find(|team| team.id == id)
+                    .map(|team| {
+                        team.channels
+                            .iter()
+                            .cloned()
+                            .map(|mut channel| {
+                                channel.muted = channel.muted || self.locally_muted(&channel.id);
+                                SideRow::Channel(channel)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            }
+        }
+        let mut rows = self.sidebar_tree().rows(&|id| self.locally_muted(id), &|id| self.team_muted(id));
         if self.sidebar_filter_active() {
             return rows;
         }
-        let Some(teams) = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams")) else { return rows };
-        let mut rows = rows;
-        match self.sidebar_part {
-            crate::ui::sidebar::SidebarPart::Chats => {
-                rows.truncate(teams);
-                rows
-            }
-            crate::ui::sidebar::SidebarPart::Teams => rows.split_off(teams + 1),
+        // (The teams have the strip's tiles.)
+        if let Some(teams) = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams")) {
+            rows.truncate(teams);
         }
-    }
-
-    /// Show a part of the sidebar's list, from the top: from another view
-    /// (the calendar), back in the chats.
-    pub(in crate::ui) fn show_sidebar_part(&mut self, part: crate::ui::sidebar::SidebarPart, cx: &mut Context<Self>) {
-        if self.view != AppView::Chat {
-            self.show_chat(cx);
-        }
-        if self.sidebar_part != part {
-            // The part asked for, not the open conversation's.
-            self.sidebar_reveal_pending = None;
-        }
-        self.sidebar_part = part;
-        cx.notify();
+        rows
     }
 
     /// The calendar's sidebar agenda: every meeting in the days shown,
@@ -1125,16 +1176,11 @@ impl AppRoot {
                 .items_center()
                 .cursor_pointer()
                 .child(self.cal_title())
-                .child(icon("chevron-down", 14., t.text_tertiary))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let open = this.prefs.calendar_agenda_open && this.prefs.calendar_month_open;
-                    this.prefs.calendar_agenda_open = !open;
-                    this.prefs.calendar_month_open = !open;
-                    this.prefs.save();
-                    cx.notify();
-                }))
+                // (Beside the sidebar the bar is short of room: no chevron.)
+                .when(self.chat_area_w >= 860., |d| d.child(icon("chevron-down", 14., t.text_tertiary)))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 .into_any_element(),
-            AppView::Activity => "Activity".into_any_element(),
+            AppView::Activity => "All activity".into_any_element(),
             AppView::Recordings => "Recordings".into_any_element(),
             AppView::Chat => match chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)) {
                 Some(chat) if chat.title == chat!(self).selected_title => self.chat_title_el(chat),
@@ -1273,9 +1319,8 @@ impl AppRoot {
                         d.child(div().ml(px(10.)).child(crate::ui::motion::spinner("header-loading", 14., t.text_tertiary)))
                     }),
             )
-            // (The Activity view's tabs and Mark all as read head its list,
-            // which they act on: see `render_activity_tabs`.)
-            .when(self.view == AppView::Activity && matches!(self.activity_tab, activity::ActivityTab::Feed | activity::ActivityTab::Mentions), |bar| bar.child(div().flex_1()))
+            // Mark all read, at the bar's end over the feed.
+            .when(self.view == AppView::Activity, |bar| bar.child(div().flex_1()).children(self.render_mark_all_read(cx)))
             .when(self.view == AppView::Calendar, |bar| {
                 // The space between the dates and the views moves the
                 // window; the views and New sit at the right, as the
@@ -1365,6 +1410,8 @@ impl AppRoot {
                 // The days' meetings as a list, for a crowded day.
                 .child({
                     let open = self.prefs.calendar_agenda_open;
+                    // (In words where the bar has the room for them.)
+                    let roomy = self.chat_area_w >= 860.;
                     div()
                         .id("cal-agenda")
                         .px(px(9.))
@@ -1380,7 +1427,7 @@ impl AppRoot {
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
                         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda" } else { "Show agenda" }).build(window, cx))
                         .child(icon("align-left", 13., t.text_secondary))
-                        .child("Agenda")
+                        .when(roomy, |d| d.child("Agenda"))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })
                 .child(
@@ -1397,8 +1444,9 @@ impl AppRoot {
                         .text_color(t.text_secondary)
                         .cursor_pointer()
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New event").build(window, cx))
                         .child(icon("plus", 13., t.text_secondary))
-                        .child("New")
+                        .when(self.chat_area_w >= 860., |d| d.child("New"))
                         .on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))),
                 )
                 .when(!self.graph_calendars.is_empty(), |d| {

@@ -181,9 +181,8 @@ enum CalView {
 /// meeting has room for its title and its time.
 const HOUR_H: f32 = 76.0;
 /// The calendar's pane of its month and agenda, beside the grid.
-const CALENDAR_PANE_W: f32 = 248.;
 /// The rail of the app's places, down the window's leading edge.
-const RAIL_W: f32 = 68.;
+const STRIP_W: f32 = 56.;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
@@ -818,7 +817,7 @@ pub struct AppRoot {
     /// it is listed (opened before the list had it: a channel at startup).
     sidebar_reveal_pending: Option<String>,
     /// The part of the sidebar's list shown (Chats or Teams).
-    pub(super) sidebar_part: crate::ui::sidebar::SidebarPart,
+    pub(super) sidebar_space: crate::ui::sidebar::SidebarSpace,
     cal_scroll: ScrollHandle,
     pub(super) settings_bar: std::rc::Rc<ScrollbarState>,
     sidebar_smooth: SmoothScroll,
@@ -1055,7 +1054,6 @@ pub struct AppRoot {
     loading_activity: bool,
     /// Which of the Activity view's tabs shows: the feed, or the unread
     /// chats the bell's dot also counts.
-    activity_tab: activity::ActivityTab,
     /// The mentions feed's rows (one per mention of me, with its own read
     /// mark) by the mentioning message, `(conversation, message id)`.
     mention_rows: HashMap<(String, String), MentionRow>,
@@ -1356,9 +1354,6 @@ pub struct Prefs {
     /// sidebar, the panel beside a call (chat, people, notes).
     #[serde(default = "default_thread_w")]
     pub thread_panel_w: f32,
-    /// The Activity view's list, beside what is open from it.
-    #[serde(default = "default_activity_list_w")]
-    pub activity_list_w: f32,
     #[serde(default = "default_sidebar_w")]
     pub sidebar_w: f32,
     #[serde(default = "default_call_panel_w")]
@@ -1455,10 +1450,6 @@ fn default_thread_w() -> f32 {
     THREAD_PANEL_W
 }
 
-fn default_activity_list_w() -> f32 {
-    360.
-}
-
 fn default_sidebar_w() -> f32 {
     super::sidebar::SIDEBAR_W
 }
@@ -1491,7 +1482,6 @@ impl Default for Prefs {
             meeting_reminders: true,
             notification_sound: true,
             thread_panel_w: THREAD_PANEL_W,
-            activity_list_w: default_activity_list_w(),
             sidebar_w: super::sidebar::SIDEBAR_W,
             call_panel_w: call_chat::CALL_CHAT_W,
             contrast: default_contrast(),
@@ -1809,12 +1799,13 @@ impl AppRoot {
                 chat_view: true,
                 calendar_active: false,
                 mini_month: None,
-                pane: false,
                 activity_active: false,
                 activity_badge: false,
                 activity_count: 0,
-                part: Default::default(),
-                has_teams: false,
+                space: Default::default(),
+                team_name: None,
+                waiting: Vec::new(),
+                waiting_more: 0,
                 agenda: None,
                 agenda_span: String::new(),
                 recordings_active: false,
@@ -2143,7 +2134,7 @@ impl AppRoot {
             sidebar,
             sidebar_offset_seen: px(0.),
             sidebar_reveal_pending: None,
-            sidebar_part: Default::default(),
+            sidebar_space: Default::default(),
             cal_scroll: ScrollHandle::new(),
             settings_bar: ScrollbarState::always_shown(),
             sidebar_smooth: SmoothScroll::default(),
@@ -2267,7 +2258,6 @@ impl AppRoot {
             activity_reported: None,
             activity: Vec::new(),
             loading_activity: false,
-            activity_tab: activity::ActivityTab::Feed,
             mention_rows: HashMap::new(),
             activity_scroll: VirtualListScrollHandle::new(),
             activity_peek: None,
@@ -3149,7 +3139,7 @@ impl Render for AppRoot {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
-        self.chat_area_w = f32::from(window.viewport_size().width) - RAIL_W - self.sidebar_target_w();
+        self.chat_area_w = f32::from(window.viewport_size().width) - STRIP_W - self.sidebar_target_w();
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !chat!(self).upload_progress.is_empty() {
@@ -3267,13 +3257,6 @@ impl Render for AppRoot {
         }
         let t = Theme::current(cx);
         let body = match self.view {
-            // In its rail layout the calendar has its month and agenda in
-            // a pane of their own beside the grid.
-            AppView::Calendar if self.prefs.calendar_agenda_open => {
-                let grid = self.render_calendar(cx).into_any_element();
-                let pane = self.render_sidebar_view(cx);
-                h_flex().size_full().child(div().flex_1().min_w_0().h_full().child(grid)).child(div().w(px(CALENDAR_PANE_W)).flex_none().h_full().overflow_hidden().child(pane)).into_any_element()
-            }
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity_view(cx),
             AppView::Recordings => self.render_recordings(cx),
@@ -3598,8 +3581,8 @@ impl Render for AppRoot {
             .child(
                 h_flex()
                     .size_full()
-                    .child(self.render_rail(cx))
-                    .when(width > 0.5 && !self.sidebar_is_rail(), |r| r.child(div().w(px(width)).h_full().flex_none().overflow_hidden().child(self.render_sidebar_view(cx))))
+                    .child(self.render_strip(cx))
+                    .when(width > 0.5, |r| r.child(div().w(px(width)).h_full().flex_none().overflow_hidden().child(self.render_sidebar_view(cx))))
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
