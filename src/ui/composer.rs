@@ -250,12 +250,12 @@ impl Render for ComposerView {
                                                     // a small framed label, as an icon would be.
                                                     .child(
                                                         div()
-                                                            .px(px(3.))
-                                                            .rounded(px(3.))
+                                                            .px(px(3.5))
+                                                            .rounded(px(4.))
                                                             .border_1()
                                                             .border_color(t.text_secondary)
-                                                            .text_size(px(9.5))
-                                                            .line_height(px(13.))
+                                                            .text_size(px(10.))
+                                                            .line_height(px(15.))
                                                             .font_weight(gpui::FontWeight::BOLD)
                                                             .text_color(t.text_secondary)
                                                             .child("GIF"),

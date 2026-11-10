@@ -1358,7 +1358,21 @@ impl AppRoot {
                 } else if fits(8.0) {
                     8.0 * HOUR_H - 10.
                 } else {
-                    (now_h - view_h / 3.).clamp(8.0, (20.0 - view_h).max(8.0)) * HOUR_H
+                    // On a whole hour, then up to the start of any event
+                    // that edge would cut through, so no card is shown
+                    // from its middle.
+                    let hour = (now_h - view_h / 3.).clamp(8.0, (20.0 - view_h).max(8.0)).floor();
+                    let hours = |t: chrono::DateTime<chrono::Local>| t.hour() as f32 + t.minute() as f32 / 60.;
+                    let cut = first
+                        .iter_days()
+                        .take_while(|d| *d < last)
+                        .flat_map(|d| this.events_on(d))
+                        .filter(|e| !e.all_day)
+                        .filter_map(|e| Some((hours(e.start?.with_timezone(&chrono::Local)), hours(e.end?.with_timezone(&chrono::Local)))))
+                        .filter(|(start, end)| *start < hour && *end > hour)
+                        .map(|(start, _)| start)
+                        .fold(hour, f32::min);
+                    cut * HOUR_H - 10.
                 };
                 this.cal_scroll.set_offset(gpui::point(px(0.), px(-top)));
                 cx.notify();

@@ -1863,6 +1863,11 @@ impl AppRoot {
         let continued = run != Run::Starts;
         // A channel's post: its replies make the foot of its card.
         let post_footer = self.render_thread_pill(msg, &t, cx);
+        // Someone else's message is its words under their name, on the
+        // transcript itself, as Slack, Discord and T3 Code set them: only
+        // your own are in a bubble, so a conversation isn't a column of
+        // tinted boxes. A channel's post keeps its card.
+        let flat = !msg.from_me && post_footer.is_none();
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -1893,7 +1898,7 @@ impl AppRoot {
                     .min_w_0()
                     .max_w_full()
                     .items_start()
-                    .gap(px(3.))
+                    .gap(px(if flat { 1. } else { 3. }))
                     .when(!continued, |col| {
                         col.child(self.header_stand_in(
                             msg,
@@ -1948,12 +1953,19 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                .map(|d| if msg.html.contains("<li") || post_footer.is_some() { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
+                                                .map(|d| if flat {
+                                                    d.max_w(px(640.))
+                                                } else if msg.html.contains("<li") || post_footer.is_some() {
+                                                    d.w(px(560.)).max_w_full()
+                                                } else {
+                                                    d.max_w(px(560.))
+                                                })
                                                 .rounded(px(12.))
                                                 // A channel post is a card, its replies attached below.
                                                 .when(post_footer.is_some(), |d| d.rounded_b(px(0.)).border_1().border_b_0().border_color(t.border))
                                                 // A recording card frames itself; no bubble around it.
-                                                .when(msg.recording.is_none(), |d| d.bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
+                                                .when(msg.recording.is_none() && !flat, |d| d.bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
+                                                .when(flat, |d| d.line_height(px(21.)))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
@@ -1984,7 +1996,11 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    .when(!msg.reactions.is_empty(), |d| d.child(reactions_on_edge(self.render_reactions(msg, t, cx), &t, false))),
+                    .when(!msg.reactions.is_empty(), |d| {
+                        let reactions = self.render_reactions(msg, t, cx);
+                        // Under flat words there's no bubble edge to sit on.
+                        d.child(if flat { div().mt(px(3.)).child(reactions) } else { reactions_on_edge(reactions, &t, false) })
+                    }),
             )
             .into_any_element()
     }
@@ -2161,10 +2177,9 @@ mod run_tests {
     }
 }
 
-/// Someone else's bubble: a neutral step off the transcript, the canvas
+/// A channel post's card: a neutral step off the transcript, the canvas
 /// lifted toward the text rather than the palette's card (which a tinted
-/// palette colours like your own bubble), so whose is whose reads at a
-/// glance and not by side alone.
+/// palette colours like your own bubble).
 fn incoming_surface(t: &Theme) -> Hsla {
     crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
 }
