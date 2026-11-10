@@ -811,16 +811,14 @@ impl AppRoot {
                                         .child(verb),
                                 )
                                 .children(face)
+                                // Where, in a column of its own at the row's
+                                // trailing edge beside the time, so a feed can
+                                // be scanned by place.
+                                .child(div().flex_1())
                                 .children(place.map(|place| {
                                     let mut chars = place.chars();
                                     let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-                                    h_flex()
-                                        .min_w_0()
-                                        .gap(px(5.))
-                                        .text_size(px(12.5))
-                                        .text_color(t.text_tertiary)
-                                        .child(div().flex_none().text_color(t.text_ghost).child("·"))
-                                        .child(div().min_w_0().truncate().child(place))
+                                    div().flex_none().max_w(px(220.)).truncate().text_size(px(12.)).text_color(t.text_tertiary).child(place)
                                 })),
                         )
                         .when(!a.preview.is_empty(), |d| {

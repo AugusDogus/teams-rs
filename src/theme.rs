@@ -1017,11 +1017,15 @@ impl Theme {
             sidebar_text: color("sidebar-foreground", foreground),
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
             raised: card,
-            // Your own bubble tinted clearly enough to tell from theirs at a
-            // glance, not by its side alone: the palette's message surface
-            // (T3 Code's, made for a chat where only you have a bubble, all
-            // but the canvas) taken toward its primary.
-            message: mix(color("message-surface", card), primary, if dark { 0.13 } else { 0.08 }),
+            // Your own bubble, the only one in a transcript (others' words
+            // sit on the canvas): the palette's message surface where that
+            // is a clear step off its background, else a neutral lift of
+            // the canvas, so a long message isn't a block of the accent.
+            message: {
+                let surface = color("message-surface", card);
+                let lift = if dark { surface.l - background.l } else { background.l - surface.l };
+                if lift < 0.06 { mix(background, foreground, if dark { 0.09 } else { 0.06 }) } else { surface }
+            },
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),
             on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),

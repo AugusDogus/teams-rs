@@ -2119,9 +2119,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
         }
     };
-    // A one-row card leads with its start, compact ("2 PM", "10:30"), as
-    // there's no line under the title for it.
-    let start = e.start.filter(|_| one_row && !cramped).map(|s| s.format(if s.format("%M").to_string() == "00" { "%-I %p" } else { "%-I:%M" }).to_string());
+    // A one-row card that starts off the hour leads with its start
+    // ("10:30"), as there's no line under the title for it; one on the hour
+    // sits on its labelled gridline, and its width goes to the title.
+    let start = {
+        use chrono::Timelike as _;
+        e.start.filter(|s| one_row && !cramped && s.minute() != 0).map(|s| s.format("%-I:%M").to_string())
+    };
     let title_row = h_flex()
         .w_full()
         .min_w_0()

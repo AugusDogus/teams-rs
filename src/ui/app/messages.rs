@@ -1954,7 +1954,8 @@ impl AppRoot {
                                         } else {
                                             div()
                                                 .map(|d| if flat {
-                                                    d.max_w(px(640.))
+                                                    // A reading width, the same as a bubble's.
+                                                    d.max_w(px(560.))
                                                 } else if msg.html.contains("<li") || post_footer.is_some() {
                                                     d.w(px(560.)).max_w_full()
                                                 } else {

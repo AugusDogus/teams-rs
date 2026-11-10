@@ -1672,7 +1672,14 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prefs = Prefs::load();
+        let mut prefs = Prefs::load();
+        // A test copy can be shown in another palette than the user's
+        // ("default" for the app's own, or a palette's id such as
+        // "builtin:grove:dark"); it saves nothing, so theirs stays.
+        if let (false, Ok(theme)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_THEME")) {
+            let id = (theme != "default").then_some(theme);
+            (prefs.light_theme, prefs.dark_theme) = (id.clone(), id);
+        }
         // A copy that doesn't persist leaves the recordings to the user's own.
         if prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
             cx.background_spawn(async { crate::transcribe::catch_up() }).detach();
