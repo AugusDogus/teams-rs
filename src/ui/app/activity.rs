@@ -904,14 +904,12 @@ impl AppRoot {
     /// calendar), so the kinds read apart before their sentences do.
     fn activity_badge(&self, a: &ActivityVm, t: &Theme) -> Option<AnyElement> {
         // A mention asks something of you, so it alone is in the accent;
-        // the rest on a quiet disc. A meeting notice's avatar is the
-        // meeting itself, which needs no badge.
+        // the rest on a quiet disc.
         let quiet = crate::theme::mix(t.raised, t.text, 0.22);
         let (glyph, fill): (AnyElement, Hsla) = match &a.kind {
             ActivityKind::Mention { .. } => (crate::ui::icons::icon("at-sign", 12., gpui::white()).into_any_element(), t.accent),
             ActivityKind::Reply => (crate::ui::icons::icon("reply", 12., t.text).into_any_element(), quiet),
             ActivityKind::Reaction { key } => (self.reaction_face(&reaction_key(key), 13.), quiet),
-            ActivityKind::App { .. } if a.meeting.is_some() => return None,
             ActivityKind::App { .. } => (crate::ui::icons::icon("calendar", 12., t.text).into_any_element(), quiet),
             ActivityKind::Other(_) => return None,
         };
@@ -939,7 +937,7 @@ impl AppRoot {
         // Where, when they were all in one place (not a chat with the
         // person, whose name is on the row already).
         // Where the latest of them was (the row's words are its message's).
-        let place = Some(self.activity_place(first)).map(|place| if place.eq_ignore_ascii_case(&first.actor) { "Chat".to_string() } else { place });
+        let place = Some(self.activity_place(first)).map(|place| if place.eq_ignore_ascii_case(&first.actor) { "Chat with you".to_string() } else { place });
         let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { first.preview.clone() };
         let (app, run) = (app.clone(), first.id.clone());
         div()
@@ -1004,7 +1002,7 @@ impl AppRoot {
     fn row_place(&self, a: &ActivityVm) -> Option<String> {
         let (_, place) = self.activity_line(a);
         // (Every row says where: a chat with the person is "Chat".)
-        place.filter(|_| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| if place.eq_ignore_ascii_case(&a.actor) { "Chat".to_string() } else { place })
+        place.filter(|_| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| if place.eq_ignore_ascii_case(&a.actor) { "Chat with you".to_string() } else { place })
     }
 
     /// A row's height: two lines, or three where a mention or a reply's
@@ -1020,7 +1018,9 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
-        let avatar_id = a.actor_id.clone().unwrap_or_default();
+        // (A notice from the calendar names its sender without their id:
+        // found by the name, for their picture.)
+        let avatar_id = a.actor_id.clone().or_else(|| self.names.iter().find(|(_, name)| **name == a.actor).map(|(id, _)| id.clone())).unwrap_or_default();
         let app = app.clone();
         // The place with its first letter capital, as a heading would be.
         let place: Option<String> = place.map(|place| {
@@ -1080,7 +1080,9 @@ impl AppRoot {
                         .w(px(ACTIVITY_AVATAR_W))
                         .flex()
                         .justify_center()
-                        .child(if a.meeting.is_some() {
+                        // Whoever did it, in every row: a meeting's notice
+                        // is told by its badge, as the rest are.
+                        .child(if a.meeting.is_some() && avatar_id.is_empty() {
                             crate::ui::look::meeting_disc(ACTIVITY_AVATAR_W)
                         } else {
                             self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)

@@ -2239,7 +2239,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-t….vercel.app/chat/8572…e7d7f";
+        let short = "ask-git-t3-margot-…-larkspur.vercel.app/chat/8572…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
         assert_eq!(
             shown,
@@ -2249,7 +2249,7 @@ mod link_tests {
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-t….vercel.app"));
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-…-larkspur.vercel.app"));
         assert_eq!(
             super::short_address("https://ask.larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66").as_deref(),
             Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
@@ -2479,7 +2479,29 @@ fn short_address(address: &str) -> Option<String> {
     let letters = |text: &str, skip: usize, take: usize| text.chars().skip(skip).take(take).collect::<String>();
     // A very long site name keeps most of its start (what tells one
     // deployment from another) and its end (whose site it is).
-    let site = if site_len > SITE_SHOWN { format!("{}…{}", letters(site, 0, 28), letters(site, site_len - 11, 11)) } else { site.to_string() };
+    // Cut between its words where it has them ("ask-git-t3-margot-…-larkspur
+    // .vercel.app"): the first few, an ellipsis, the last, and the rest of
+    // the name whole.
+    let site = if site_len > SITE_SHOWN {
+        let (label, rest) = site.split_once('.').map_or((site, String::new()), |(label, rest)| (label, format!(".{rest}")));
+        let words: Vec<&str> = label.split('-').collect();
+        let mut head = String::new();
+        for word in words.iter().take(words.len().saturating_sub(1)) {
+            if head.chars().count() + word.chars().count() + 1 > 19 {
+                break;
+            }
+            if !head.is_empty() {
+                head.push('-');
+            }
+            head.push_str(word);
+        }
+        match words.last() {
+            Some(last) if words.len() > 2 && !head.is_empty() && rest.chars().count() <= 16 => format!("{head}-…-{last}{rest}"),
+            _ => format!("{}…{}", letters(site, 0, 28), letters(site, site_len - 11, 11)),
+        }
+    } else {
+        site.to_string()
+    };
     let site_len = site.chars().count();
     if path.is_empty() {
         return Some(site);

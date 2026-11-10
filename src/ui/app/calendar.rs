@@ -2563,7 +2563,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        .when(!answered && !e.cancelled && !in_conflict, |d| d.border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.17)))
+        .when(!answered && !e.cancelled && !in_conflict, |d| d.border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.115)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
