@@ -14,7 +14,12 @@ OUT="${1:?usage: council-shots.sh <out dir> [scene ...]}"
 shift
 mkdir -p "$OUT"
 # A display of its own, so another session's shots on :99 don't collide.
-DPY=":97"
+# COUNCIL_WINDOW=<w>x<h> shoots a window of that size (default 1100x760) on
+# a display of its own size.
+WIN="${COUNCIL_WINDOW:-1100x760}"
+WIN_W="${WIN%x*}"; WIN_H="${WIN#*x}"
+if [ "$WIN" = 1100x760 ]; then DPY=":97"; else DPY=":96"; fi
+FB_W=$((WIN_W + 180)); FB_H=$((WIN_H + 60))
 
 KARL='19:67b5363f-dc60-458b-83ab-f7a8063b8a7e_4f49b3d7-33bf-411d-b945-3c521eb05b76@unq.gbl.spaces'
 APP_DEV_TEAM='19:01a8fc480f4367163d9b4d98ab84db71@thread.v2'
@@ -50,9 +55,9 @@ for scene in "${SCENES[@]}"; do
   frame="$OUT/.$name-full.png"
   # The pointer on an empty stretch of the header, so nothing shows a hover
   # state (one warped off the window leaves the last hover drawn).
-  if env "${envs[@]}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=1080,50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
-    # The 1100x760 window, centred in the 1280x820 framebuffer.
-    ffmpeg -loglevel error -y -i "$frame" -vf crop=1100:760:90:30 "$OUT/$name.png" && rm -f "$frame"
+  if env "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
+    # The window, centred in the framebuffer.
+    ffmpeg -loglevel error -y -i "$frame" -vf "crop=$WIN_W:$WIN_H:90:30" "$OUT/$name.png" && rm -f "$frame"
     echo "$name"
   else
     echo "$name: capture failed" >&2

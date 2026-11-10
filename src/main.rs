@@ -252,7 +252,7 @@ fn main() -> Result<()> {
         }
 
         let window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
+            window_bounds: Some(WindowBounds::centered(window_size(), cx)),
             // AppKit supplies the titlebar, traffic lights, and window gestures
             // on macOS. Linux keeps the client-drawn frame and controls.
             titlebar: cfg!(target_os = "macos").then(Default::default),
@@ -461,4 +461,15 @@ mod tests {
         assert_eq!(asked, 0, "TEAMS_NO_NOTIFY=1 posts nothing to the desktop");
         assert_eq!(refusal, refusal_text(&held));
     }
+}
+
+/// The window's size at launch: 1100 by 760, or what `TEAMS_WINDOW_SIZE`
+/// says ("1440x900"), for a screenshot at another size.
+fn window_size() -> gpui::Size<gpui::Pixels> {
+    let asked = std::env::var("TEAMS_WINDOW_SIZE").ok().and_then(|spec| {
+        let (w, h) = spec.split_once('x')?;
+        Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+    });
+    let (w, h) = asked.filter(|(w, h)| *w >= 640. && *h >= 480.).unwrap_or((1100., 760.));
+    size(px(w), px(h))
 }

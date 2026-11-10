@@ -882,7 +882,7 @@ impl AppRoot {
                                     .text_size(px(13.))
                                     .line_height(px(19.))
                                     .text_color(if to_you { t.text } else { t.text_secondary })
-                                    .map(|d| if to_you { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                    .map(|d| if preview_lines(a) > 1 { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                     .child(a.preview.clone()),
                             )
                         }),
@@ -902,13 +902,21 @@ const ACTIVITY_ROW_H: f32 = 56.;
 /// a reply.
 fn activity_row_h(a: &ActivityVm) -> f32 {
     let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
-    let preview = match (&a.kind, a.preview.is_empty()) {
-        (_, true) => 0.,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 38.,
-        _ => 19.,
-    };
+    let preview = 19. * preview_lines(a) as f32;
     let lines: f32 = 28. + place + preview;
     lines.max(ACTIVITY_ROW_H)
+}
+
+/// The lines a row gives what was said: none, one, or two for a mention
+/// or a reply too long for one (by its letters: the row's height is set
+/// before it is drawn), so every row ends the same distance under its
+/// last line.
+fn preview_lines(a: &ActivityVm) -> usize {
+    match (&a.kind, a.preview.chars().count()) {
+        (_, 0) => 0,
+        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 84 => 2,
+        _ => 1,
+    }
 }
 
 /// A day heading's height in the feed.

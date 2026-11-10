@@ -1249,10 +1249,8 @@ impl AppRoot {
             .relative()
             .flex_1()
             .min_h_0()
-            .rounded(px(8.))
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
+            // The invitation on the dialog itself, under the facts' card:
+            // one box fewer.
             .overflow_hidden()
             .child(body)
             .child(crate::ui::scrollbar::vertical(

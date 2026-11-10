@@ -19,7 +19,7 @@
 set -uo pipefail
 
 DISPLAY_NUM="${TEAMS_SHOT_DISPLAY:-:99}"
-GEOM="1280x820"
+GEOM="${TEAMS_SHOT_GEOM:-1280x820}"
 OUT="${1:-/tmp/teams_shot.png}"
 WAIT="${2:-13}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,7 +45,7 @@ pkill -9 -f "DISPLAY=$DISPLAY_NUM.*teams-client" 2>/dev/null
 env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY_NUM" \
     TEAMS_OPEN="${TEAMS_OPEN:-}" TEAMS_VIEW="${TEAMS_VIEW:-}" \
     TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 \
-    "$BIN" >/tmp/teams_shot_app.log 2>&1 &
+    "$BIN" >"/tmp/teams_shot_app${DISPLAY_NUM#:}.log" 2>&1 &
 APP=$!
 
 # The pointer where TEAMS_SHOT_POINTER=<x>,<y> says (off the window: no
