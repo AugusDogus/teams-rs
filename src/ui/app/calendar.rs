@@ -664,9 +664,9 @@ impl AppRoot {
                     .gap(px(1.))
                     .child(div().pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child("ON A CARD"))
                     .child(look(div().relative().w(px(20.)).h(px(12.)).rounded(px(3.)).overflow_hidden().bg(filled).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.accent)).into_any_element(), "Filled: you accepted, or it is yours"))
-                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(13.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42))).child(div().size(px(6.)).rounded_full().bg(t.accent)).into_any_element(), "Outlined with a dot: not answered yet"))
-                    .child(look(icon("circle-help", 13., t.text_secondary).into_any_element(), "Outlined with a question: tentative"))
-                    .child(look(icon("ban", 13., t.text_tertiary).into_any_element(), "Outlined with a barred circle: declined"))
+                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42))).child(div().size(px(8.)).rounded_full().bg(t.link())).into_any_element(), "Outlined with a dot: not answered yet"))
+                    .child(look(icon("circle-help", 13., t.text).into_any_element(), "Outlined with a question: tentative"))
+                    .child(look(icon("ban", 13., t.text_secondary).into_any_element(), "Outlined with a barred circle: declined"))
                     .child(look(div().w(px(20.)).h(px(12.)).rounded(px(3.)).bg(crate::theme::mix(t.canvas, filled, 0.35)).into_any_element(), "Muted: it has ended"))
                     .child(look(div().w(px(18.)).h(px(2.)).bg(t.warning).into_any_element(), "Amber top: it shares its time with another")),
             );
@@ -731,6 +731,10 @@ impl AppRoot {
         } else {
             self.cal_redo = Some(change);
         }
+        if cal_debug("TEAMS_DEBUG_CAL_PRETEND") {
+            cx.notify();
+            return;
+        }
         self.spawn_api(cx, async move { client.move_event_quietly(&id, go_to.0, go_to.1).await }, move |this, result, cx| {
             if let Err(e) = result {
                 this.cal_set_times(&kept.event_id, was);
@@ -755,6 +759,8 @@ impl AppRoot {
     /// The right-click menu on one of our events.
     pub(super) fn open_event_menu(&mut self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.event_delete_armed = false;
+        // (Who is invited, for what removing it would do.)
+        self.ensure_event_detail(&event.id, cx);
         self.event_menu = Some((event, pos));
         cx.notify();
     }
@@ -779,8 +785,21 @@ impl AppRoot {
     pub(super) fn render_event_menu(&self, event: EventVm, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let id = event.id.clone();
+        // A meeting with people invited is cancelled for them all; an
+        // appointment of one's own is only taken off the calendar. (Who is
+        // invited comes with its details; until they are in, a Teams
+        // meeting is taken to have people in it.)
+        let shared = match self.event_details.get(&event.id) {
+            Some(details) => !details.attendees.is_empty(),
+            None => event.online || event.join_url.is_some(),
+        };
+        let (label, armed, consequence) = if shared {
+            ("Cancel meeting…", "Cancel it for everyone? Click again", "Everyone invited is told the meeting is canceled, and it leaves every calendar. It can't be undone here.")
+        } else {
+            ("Delete event", "Delete it? Click again", "It is taken off your calendar. It can't be undone here.")
+        };
         let panel = menu::panel(&t)
-            .w(px(210.))
+            .w(px(250.))
             .child(menu::icon_row(&t, "ev-menu-open", "calendar", "Open").on_click(cx.listener({
                 let event = event.clone();
                 move |this, _, _, cx| {
@@ -790,7 +809,7 @@ impl AppRoot {
             })))
             // Deleting asks once more, and says what it does: it can't be
             // taken back here as a move can.
-            .child(menu::danger_row(&t, "ev-menu-delete", Some("x"), if self.event_delete_armed { "Delete it? Click again" } else { "Delete event" }).on_click(cx.listener(move |this, _, _, cx| {
+            .child(menu::danger_row(&t, "ev-menu-delete", Some("x"), if self.event_delete_armed { armed } else { label }).on_click(cx.listener(move |this, _, _, cx| {
                 if !std::mem::replace(&mut this.event_delete_armed, true) {
                     cx.notify();
                     return;
@@ -800,7 +819,7 @@ impl AppRoot {
                 this.delete_event(id.clone(), cx);
             })))
             .when(self.event_delete_armed, |d| {
-                d.child(div().px(px(10.)).pt(px(2.)).pb(px(6.)).text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child("Everyone invited is told it is canceled. It can't be undone here."))
+                d.child(div().px(px(10.)).pt(px(2.)).pb(px(6.)).text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child(consequence))
             });
         overlay::Overlay::popover("event-menu", pos, 60).render(panel.into_any_element(), overlay::Layer::EventMenu, cx)
     }
@@ -918,6 +937,10 @@ impl AppRoot {
         self.cal_undo = Some(CalChange { event_id: event_id.clone(), subject, from: original, to: (start, end), said: said.clone() });
         self.cal_redo = None;
         self.status = Some(said);
+        if cal_debug("TEAMS_DEBUG_CAL_PRETEND") {
+            cx.notify();
+            return;
+        }
         let client = self.client.clone();
         let moved_id = event_id.clone();
         self.spawn_api(cx, async move { client.move_event_quietly(&event_id, start, end).await }, move |this, result, cx| {
@@ -967,15 +990,82 @@ impl AppRoot {
     /// The field for going to a date or finding a meeting, opened empty.
     pub(super) fn open_cal_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cal_find_input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.cal_find_remote = None;
         self.cal_find = true;
         self.cal_find_focus_pending = true;
         cx.notify();
     }
 
+    /// The span of the calendar the find field searches: three months
+    /// back to a year on.
+    fn cal_find_span() -> (chrono::NaiveDate, chrono::NaiveDate) {
+        let today = chrono::Local::now().date_naive();
+        (today - chrono::Duration::days(92), today + chrono::Duration::days(366))
+    }
+
+    /// The field's words changed: once typing has paused, the whole
+    /// calendar is searched for them (the weeks loaded answer meanwhile).
+    pub(super) fn cal_find_soon(&mut self, cx: &mut Context<Self>) {
+        self.cal_find_seq += 1;
+        let seq = self.cal_find_seq;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            this.update(cx, |this, cx| {
+                let words = this.cal_find_input.read(cx).value().trim().to_lowercase();
+                if this.cal_find_seq != seq || !this.cal_find || words.chars().count() < 2 {
+                    return;
+                }
+                let (from, to) = Self::cal_find_span();
+                let instant = |day: chrono::NaiveDate| {
+                    let midnight = day.and_time(chrono::NaiveTime::MIN);
+                    midnight.and_local_timezone(chrono::Local).single().map(|t| t.with_timezone(&chrono::Utc)).unwrap_or_else(|| midnight.and_utc()).to_rfc3339()
+                };
+                // What is to come, soonest first, then what has been, latest
+                // first: a daily meeting's past would else fill the answer.
+                let now = chrono::Utc::now().to_rfc3339();
+                let (start, end, client, asked) = (instant(from), instant(to), this.client.clone(), words.clone());
+                let search = async move {
+                    let mut found = client.graph_find_events(&asked, &now, &end, false).await?;
+                    found.extend(client.graph_find_events(&asked, &start, &now, true).await?);
+                    Ok(found)
+                };
+                this.spawn_api(cx, search, move |this, result, cx| {
+                    if this.cal_find_seq != seq {
+                        return;
+                    }
+                    let found = match result {
+                        Ok(events) => Some(events.into_iter().map(|event| build_event_from_graph(event, None)).collect()),
+                        Err(e) => {
+                            log::warn!("the calendar's search: {e:#}");
+                            None
+                        }
+                    };
+                    this.cal_find_remote = Some((words, found));
+                    cx.notify();
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the find field looked through, for the line under its finds.
+    fn cal_find_scope(&self, cx: &App) -> String {
+        let words = self.cal_find_input.read(cx).value().trim().to_lowercase();
+        let (from, to) = Self::cal_find_span();
+        match &self.cal_find_remote {
+            Some((asked, Some(_))) if *asked == words => format!("Searched your calendar from {} to {}.", from.format("%b %-d, %Y"), to.format("%b %-d, %Y")),
+            Some((asked, None)) if *asked == words => "Only the weeks loaded so far were searched: the search of the whole calendar failed.".to_string(),
+            _ if words.chars().count() < 2 => "Only the weeks loaded so far are searched for a single letter.".to_string(),
+            _ => "From the weeks loaded so far; searching the whole calendar…".to_string(),
+        }
+    }
+
     /// What the field's words find: the day they name, then the meetings
-    /// whose names hold them, among every week the app has loaded (those
-    /// seen, and the ones beside them): what is to come first, soonest
-    /// first, then what has been, latest first.
+    /// whose names hold them, in the whole calendar once its search has
+    /// answered and in the weeks loaded until then: what is to come
+    /// first, soonest first, then what has been, latest first.
     fn cal_find_hits(&self, cx: &App) -> Vec<FindHit> {
         let query = self.cal_find_input.read(cx).value().trim().to_lowercase();
         if query.is_empty() {
@@ -984,12 +1074,12 @@ impl AppRoot {
         let now = chrono::Local::now();
         let mut hits: Vec<FindHit> = parse_day(&query, now.date_naive()).map(FindHit::Day).into_iter().collect();
         let mut seen = HashSet::new();
-        let mut events: Vec<&EventVm> = self
-            .events
-            .iter()
-            .chain(self.cal_cache.values().flat_map(|held| held.own.iter().chain(held.shared.iter())))
-            .filter(|e| e.subject.to_lowercase().contains(&query) && seen.insert(e.id.as_str()))
-            .collect();
+        let found: Option<&Vec<EventVm>> = self.cal_find_remote.as_ref().filter(|(asked, _)| *asked == query).and_then(|(_, found)| found.as_ref());
+        let loaded = self.events.iter().chain(self.cal_cache.values().flat_map(|held| held.own.iter().chain(held.shared.iter())));
+        let mut events: Vec<&EventVm> = match found {
+            Some(found) => found.iter().filter(|e| seen.insert(e.id.as_str())).collect(),
+            None => loaded.filter(|e| e.subject.to_lowercase().contains(&query) && seen.insert(e.id.as_str())).collect(),
+        };
         events.sort_by_key(|e| {
             let upcoming = e.end.is_some_and(|end| end >= now);
             let at = e.start.map_or(0, |s| s.timestamp());
@@ -1087,13 +1177,16 @@ impl AppRoot {
             )
             .map(|d| {
                 if !asked {
-                    d.child(note("Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it. Meetings are found in the weeks loaded so far: the ones you have looked at, and those beside them."))
+                    d.child(note("Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on."))
                 } else if hits.is_empty() {
-                    d.child(note("That isn't a date, and no meeting by that name is in the weeks loaded so far."))
+                    d.child(note("That isn't a date, and no meeting has that in its name."))
                 } else {
                     d.child(list)
                 }
-            });
+            })
+            // What was looked through, always said: a meeting not listed
+            // is then known to be absent from that, not from everywhere.
+            .when(asked, |d| d.child(div().px(px(16.)).py(px(8.)).border_t_1().border_color(t.border).text_size(px(11.5)).text_color(t.text_tertiary).child(self.cal_find_scope(cx))));
         overlay::Overlay::modal("cal-find").dim(0.4).render(panel.into_any_element(), overlay::Layer::CalFind, cx)
     }
 
@@ -1104,6 +1197,9 @@ impl AppRoot {
     fn event_is_ours(&self, e: &EventVm) -> bool {
         if e.all_day {
             return false;
+        }
+        if cal_debug("TEAMS_DEBUG_CAL_OURS") {
+            return true;
         }
         match &e.calendar_id {
             Some(cal) => self.graph_calendars.iter().any(|c| c.id == *cal && c.can_edit),
@@ -2649,13 +2745,36 @@ impl AppRoot {
                 let mut evs = self.events_on(day);
                 // (What was cancelled last: it takes no line from a meeting still on.)
                 evs.sort_by_key(|e| (e.cancelled, e.calendar.is_some(), !e.all_day, e.start));
-                let shown = if evs.len() > room { room - 1 } else { evs.len() };
-                // (Two lines to a name where every entry can have them.)
-                let two_lines = evs.len() <= room / 2;
+                // The cell's lines go to the meetings still on: one each,
+                // then a second to those whose names need it, and only
+                // then to what was cancelled (which goes to "+N more"
+                // first). A name's width is judged by its letters.
+                let name_w = self.chat_area_w / 7. - 60.;
+                let long = |e: &EventVm| !e.all_day && line_px(&e.subject) * 0.92 > name_w;
+                let cancelled_n = evs.iter().filter(|e| e.cancelled).count();
+                let live_n = evs.len() - cancelled_n;
+                let mut plan: Vec<(&EventVm, bool)> = Vec::new();
+                if live_n + usize::from(cancelled_n > 0) > room {
+                    plan.extend(evs.iter().take(room - 1).map(|e| (*e, false)));
+                } else {
+                    let mut spare = room - live_n;
+                    let mut for_names = spare - usize::from(cancelled_n > 0);
+                    for e in evs.iter().filter(|e| !e.cancelled) {
+                        let wraps = for_names > 0 && long(e);
+                        if wraps {
+                            for_names -= 1;
+                            spare -= 1;
+                        }
+                        plan.push((*e, wraps));
+                    }
+                    let cancelled_shown = if cancelled_n <= spare { cancelled_n } else { spare - 1 };
+                    plan.extend(evs.iter().filter(|e| e.cancelled).take(cancelled_shown).map(|e| (*e, false)));
+                }
+                let more = evs.len() - plan.len();
                 // As Google's month reads: an all-day event a bar in its
                 // calendar's colour, a timed one its colour's dot and start.
-                for e in evs.iter().take(shown) {
-                    let ev = (*e).clone();
+                for (e, two_lines) in plan {
+                    let ev = e.clone();
                     let hue = if e.calendar.is_some() { t.success } else { t.accent };
                     let focused = self.cal_focus.as_deref() == Some(e.id.as_str());
                     cell = cell.child(
@@ -2674,7 +2793,8 @@ impl AppRoot {
                             .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                             .when(!e.all_day, |d| {
                                 d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue).when(two_lines, |d| d.mt(px(4.5)))).child(
-                                    div().flex_none().text_color(t.text_secondary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()),
+                                    // (Its start quieter than its name.)
+                                    div().flex_none().text_size(px(10.5)).text_color(t.text_tertiary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()),
                                 )
                             })
                             .cursor_pointer()
@@ -2690,7 +2810,7 @@ impl AppRoot {
                             .child(div().min_w_0().map(|d| if two_lines && !e.all_day && !self.prefs.streamer_mode { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(self.name_el(&e.subject))),
                     );
                 }
-                if evs.len() > shown {
+                if more > 0 {
                     // (The rest are a click away, in the day.)
                     cell = cell.child(
                         div()
@@ -2701,7 +2821,7 @@ impl AppRoot {
                             .text_color(t.text_secondary)
                             .cursor_pointer()
                             .hover(|d| d.bg(t.overlay).text_color(t.text))
-                            .child(format!("+{} more", evs.len() - shown))
+                            .child(format!("+{more} more"))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
                     );
                 }
@@ -2880,6 +3000,14 @@ enum Room {
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
     let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked, shares_time, called_off } = at;
+    // (A test copy's look at every answer: see `cal_debug`.)
+    let stand_in;
+    let e = if !matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer")) && cal_debug("TEAMS_DEBUG_CAL_ANSWERS") {
+        stand_in = EventVm { response: [None, Some("TentativelyAccepted"), Some("Declined")][e.subject.len() % 3].map(String::from), ..e.clone() };
+        &stand_in
+    } else {
+        e
+    };
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2930,9 +3058,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let mark = |size: f32| -> Option<AnyElement> {
         match e.response.as_deref() {
             _ if !unanswered => None,
-            Some("TentativelyAccepted") => Some(icon("circle-help", size, t.text_secondary).into_any_element()),
-            Some("Declined") => Some(icon("ban", size, t.text_tertiary).into_any_element()),
-            _ => Some(div().size(px(7.)).rounded_full().bg(t.accent).into_any_element()),
+            Some("TentativelyAccepted") => Some(icon("circle-help", size, t.text).into_any_element()),
+            Some("Declined") => Some(icon("ban", size, t.text_secondary).into_any_element()),
+            // (The link's tone: the accent lifted, so it carries on a dark card.)
+            _ => Some(div().size(px(9.)).rounded_full().bg(t.link()).into_any_element()),
         }
     };
     let declined = unanswered && e.response.as_deref() == Some("Declined");
@@ -3071,8 +3200,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .child(title_el(&subject, streamer)),
         )
         // (A strip's mark after its name; a card's is in its corner.)
-        .children(mark(12.).filter(|_| one_row).map(|mark| div().flex_none().h(px(16.)).flex().items_center().child(mark)))
-        .when(unanswered && !one_row, |d| d.pr(px(13.)))
+        .children(mark(13.).filter(|_| one_row).map(|mark| div().flex_none().h(px(16.)).flex().items_center().child(mark)))
+        .when(unanswered && !one_row, |d| d.pr(px(15.)))
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
         .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
@@ -3155,7 +3284,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The one whose sheet is open beside it.
         .when(picked, |d| d.border_2().border_color(t.text.opacity(0.8)))
         .child(title_row)
-        .children(mark(12.).filter(|_| !one_row).map(|mark| div().absolute().top(px(6.)).right(px(5.)).child(mark)))
+        .children(mark(13.).filter(|_| !one_row).map(|mark| div().absolute().top(px(5.)).right(px(5.)).child(mark)))
         .when(shows_time, |d| {
             d.child(
                 h_flex()
@@ -3369,6 +3498,16 @@ pub(super) enum CalDrag {
     /// Carrying one of our events to another time, by the minute of it
     /// that was grabbed. Nothing moves until the pointer has.
     Move { event_id: String, grab_min: i64, press: gpui::Point<Pixels>, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, original: (chrono::NaiveDateTime, chrono::NaiveDateTime), moved: bool },
+}
+
+/// A switch for trying the calendar in a test copy that can write nothing
+/// (`TEAMS_NO_PERSIST=1` with `TEAMS_OBSERVER=1`): on only there.
+/// `TEAMS_DEBUG_CAL_OURS` lets any timed meeting be picked up,
+/// `TEAMS_DEBUG_CAL_PRETEND` takes a move as saved without asking the
+/// service, and `TEAMS_DEBUG_CAL_ANSWERS` draws the meetings not accepted
+/// as not answered, tentative and declined in turn.
+fn cal_debug(flag: &'static str) -> bool {
+    !crate::store::persists() && std::env::var_os("TEAMS_OBSERVER").is_some() && std::env::var_os(flag).is_some()
 }
 
 /// What the calendar's field found.

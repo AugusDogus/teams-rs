@@ -53,7 +53,7 @@ key question; grab shortcuts
 key Escape
 # The field for a date or a meeting's name, with a name typed.
 key g
-DISPLAY="$D" xdotool type --delay 60 'scrum'; sleep 1.5
+DISPLAY="$D" xdotool type --delay 60 'scrum'; sleep 4
 grab find
 key Escape
 key a; grab work-week-agenda

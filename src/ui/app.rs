@@ -1028,6 +1028,11 @@ pub struct AppRoot {
     cal_find: bool,
     cal_find_input: Entity<InputState>,
     cal_find_focus_pending: bool,
+    /// The find field's search of the whole calendar: counted so only the
+    /// latest answer is kept, and the answer (the words asked, and the
+    /// meetings found or that it failed).
+    cal_find_seq: u64,
+    cal_find_remote: Option<(String, Option<Vec<EventVm>>)>,
     /// The event the keyboard is on in the calendar: the arrows walk from
     /// it, Enter opens it, and its card is ringed.
     cal_focus: Option<String>,
@@ -1938,7 +1943,7 @@ impl AppRoot {
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
         let cal_find_input = cx.new(|cx| InputState::new(window, cx).placeholder("A date (nov 20, friday, 11/20) or a meeting's name"));
         cx.subscribe(&cal_find_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => this.cal_find_soon(cx),
             InputEvent::PressEnter { .. } => this.cal_find_pick(0, cx),
             _ => {}
         })
@@ -2276,6 +2281,8 @@ impl AppRoot {
             cal_find: false,
             cal_find_input,
             cal_find_focus_pending: false,
+            cal_find_seq: 0,
+            cal_find_remote: None,
             cal_focus: None,
             cal_undo: None,
             cal_redo: None,

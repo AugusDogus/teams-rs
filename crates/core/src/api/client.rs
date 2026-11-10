@@ -1545,6 +1545,24 @@ impl TeamsClient {
         Ok(list.value)
     }
 
+    /// The default calendar's events between two instants whose subject
+    /// has `words` (a series as its occurrences): the first fifty of
+    /// them, soonest first, or (`latest_first`) latest first.
+    pub async fn graph_find_events(&self, words: &str, start: &str, end: &str, latest_first: bool) -> Result<Vec<crate::api::models::GraphEvent>> {
+        let filter = format!("contains(subject,'{}')", words.replace('\'', "''"));
+        let order = if latest_first { "start/dateTime desc" } else { "start/dateTime" };
+        let path = format!(
+            "me/calendarView?startDateTime={}&endDateTime={}&$filter={}&$orderby={}&$top=50&$select=id,subject,bodyPreview,organizer,responseStatus,isOnlineMeeting,isAllDay,isCancelled,start,end,location,onlineMeeting,seriesMasterId",
+            urlencode(start),
+            urlencode(end),
+            urlencode(&filter),
+            urlencode(order)
+        );
+        let text = self.graph_get(&path).await?;
+        let list: crate::api::models::GraphList<crate::api::models::GraphEvent> = serde_json::from_str(&text).context("parsing the calendar's search")?;
+        Ok(list.value)
+    }
+
     /// One event with attendees, responses and the HTML body.
     /// Put a meeting on our calendar. With a Teams meeting asked for,
     /// Exchange makes the meeting and its join link, and it sends the

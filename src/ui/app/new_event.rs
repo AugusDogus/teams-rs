@@ -671,7 +671,8 @@ impl AppRoot {
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
             .child(icon(glyph, 15., t.text_secondary))
-            .children(label.map(|l| div().text_size(px(13.)).text_color(t.text).child(l)))
+            // (Settings, a step under the form they sit over.)
+            .children(label.map(|l| div().text_size(px(12.5)).text_color(t.text_secondary).child(l)))
             .child(icon("chevron-down", 12., t.text_tertiary))
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -714,6 +715,7 @@ impl AppRoot {
     /// The Details view: the toolbar, the form beside the day preview,
     /// and the description.
     fn render_event_details(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_component::Sizable as _;
         let hover_bg = t.overlay;
         let series = draft.repeat != Repeat::Never;
         let segment = |id: &'static str, glyph: &'static str, label: String, on: bool, which: EventPicker| {
@@ -842,7 +844,8 @@ impl AppRoot {
             "pencil",
             // (What the meeting is called, the form's first and largest
             // line; its sensitivity is with the settings in the bar.)
-            div().text_size(px(18.)).font_weight(FontWeight::MEDIUM).child(Input::new(&self.event_title_input).appearance(false)).into_any_element(),
+            // (The field's own size table tops out at 16 px: a size given in pixels is drawn at seven eighths of it.)
+            div().py(px(4.)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&self.event_title_input).appearance(false).with_size(gpui_component::Size::Size(px(24.)))).into_any_element(),
             None,
         );
 
