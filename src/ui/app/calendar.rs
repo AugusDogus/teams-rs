@@ -1786,7 +1786,33 @@ impl AppRoot {
                 })
                 .collect();
             timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            for (lane, lanes, (sf, ef, e)) in lay_out_lanes(&timed) {
+            let laid = lay_out_lanes(&timed);
+            // Meetings that overlap stand on one ground, in the tone the
+            // agenda lists them under: a conflict is one thing to settle,
+            // not two small cards to read.
+            let mut conflicts: Vec<(f32, f32)> = Vec::new();
+            for (_, lanes, (sf, ef, _)) in laid.iter().filter(|(_, lanes, _)| *lanes > 1) {
+                let _ = lanes;
+                match conflicts.last_mut() {
+                    Some((_, end)) if *sf < *end => *end = end.max(*ef),
+                    _ => conflicts.push((*sf, *ef)),
+                }
+            }
+            for (from, to) in conflicts {
+                col = col.child(
+                    div()
+                        .absolute()
+                        .left(px(1.))
+                        .right(px(1.))
+                        .top(px(from * HOUR_H - 2.))
+                        .h(px((to - from) * HOUR_H + 4.))
+                        .rounded(px(8.))
+                        .bg(t.warning.opacity(0.12))
+                        .border_1()
+                        .border_color(t.warning.opacity(0.55)),
+                );
+            }
+            for (lane, lanes, (sf, ef, e)) in laid {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 let room = match (days >= 7, lanes) {

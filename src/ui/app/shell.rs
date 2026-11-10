@@ -344,7 +344,41 @@ impl AppRoot {
                     past: true,
                     now: false,
                     cancelled: false,
+                    response: "",
+                    conflict: None,
+                    in_conflict: false,
                 });
+            }
+            // Meetings that overlap are a group, listed together under a
+            // line that says so: by index, the group's heading on its
+            // first and whether each is in one.
+            let mut conflict_of: Vec<(Option<String>, bool)> = vec![(None, false); events.len()];
+            {
+                let span = |e: &EventVm| (!e.all_day).then_some(()).and_then(|_| Some((e.start?, e.end?)));
+                let mut group: Vec<usize> = Vec::new();
+                let mut group_span: Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> = None;
+                let mut close = |group: &mut Vec<usize>, span: Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)>| {
+                    if let (true, Some((from, to))) = (group.len() > 1, span) {
+                        let same_half = from.format("%p").to_string() == to.format("%p").to_string();
+                        let heading = format!("{} overlapping · {} – {}", group.len(), from.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), to.format("%-I:%M %p"));
+                        for (n, ix) in group.iter().enumerate() {
+                            conflict_of[*ix] = ((n == 0).then(|| heading.clone()), true);
+                        }
+                    }
+                    group.clear();
+                };
+                for (ix, e) in events.iter().enumerate() {
+                    let Some((start, end)) = span(e) else { continue };
+                    match group_span {
+                        Some((from, to)) if start < to => group_span = Some((from, to.max(end))),
+                        _ => {
+                            close(&mut group, group_span);
+                            group_span = Some((start, end));
+                        }
+                    }
+                    group.push(ix);
+                }
+                close(&mut group, group_span);
             }
             for (ix, e) in events.into_iter().enumerate() {
                 let when = match (e.all_day, e.start, e.end) {
@@ -364,6 +398,16 @@ impl AppRoot {
                     past: !now_or_later || (!e.all_day && e.end.is_some_and(|end| end <= now)),
                     now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
                     cancelled: e.cancelled,
+                    response: match e.response.as_deref() {
+                        _ if e.cancelled => "Cancelled",
+                        Some("Accepted") => "Accepted",
+                        Some("TentativelyAccepted") => "Tentative",
+                        Some("Declined") => "Declined",
+                        Some("Organizer") => "Yours",
+                        _ => "Not answered",
+                    },
+                    conflict: conflict_of[ix].0.clone(),
+                    in_conflict: conflict_of[ix].1,
                 });
             }
         }

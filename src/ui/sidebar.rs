@@ -43,6 +43,12 @@ pub struct AgendaItem {
     /// It is on now.
     pub now: bool,
     pub cancelled: bool,
+    /// How you answered it ("Accepted", "Not answered"), beside its time.
+    pub response: &'static str,
+    /// Its group's heading ("2 overlapping · 9:30 – 10:30 AM"), on the
+    /// first of the meetings that overlap; and whether it is one of them.
+    pub conflict: Option<String>,
+    pub in_conflict: bool,
 }
 
 /// Which part of the list the sidebar shows: the chats, or the teams and
@@ -778,6 +784,10 @@ impl SidebarView {
         for item in items {
             let id = item.id.clone();
             list = list.children(item.heading.clone().map(heading));
+            // Meetings that overlap, under a line that says so, in the
+            // tone their ground has in the grid.
+            list = list.children(item.conflict.clone().map(|text| div().px(px(8.)).pt(px(6.)).pb(px(3.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(text)));
+            let in_conflict = item.in_conflict;
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("agenda-{}", item.id)))
@@ -787,10 +797,12 @@ impl SidebarView {
                     .rounded(px(7.))
                     .items_stretch()
                     .cursor_pointer()
+                    .when(in_conflict, |d| d.bg(t.warning.opacity(0.10)).mb(px(2.)))
                     .hover(|d| d.bg(t.sidebar_item_background))
                     .when(item.past, |d| d.opacity(0.7))
-                    // The meeting's bar, the accent while it is on.
-                    .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(if item.now { t.accent } else { t.border_strong }))
+                    // The meeting's bar: the accent while it is on, the
+                    // conflict's tone in a group.
+                    .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(if in_conflict { t.warning } else if item.now { t.accent } else { t.border_strong }))
                     .child(
                         v_flex()
                             .flex_1()
@@ -808,7 +820,15 @@ impl SidebarView {
                                     .when(item.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                                     .child(item.title),
                             )
-                            .child(div().text_size(px(12.)).line_height(px(16.)).text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when)),
+                            // When, and how you answered it.
+                            .child(
+                                h_flex()
+                                    .gap(px(5.))
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .child(div().flex_none().text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when))
+                                    .when(!item.response.is_empty(), |d| d.child(div().text_color(t.text_ghost).child("·")).child(div().min_w_0().truncate().text_color(t.text_tertiary).child(item.response))),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
