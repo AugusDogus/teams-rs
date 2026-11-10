@@ -1,9 +1,9 @@
 use super::*;
 use gpui_base::ElementExt as _;
 
-/// The fade above the composer that the transcript scrolls out under;
-/// the typing line floats in it.
-const COMPOSER_FADE: f32 = 36.;
+/// The room kept above the composer's box, under the last message when
+/// the transcript is at its end: where the typing line floats.
+const COMPOSER_AIR: f32 = 34.;
 
 /// A code block to render (see [`AppRoot::render_code_block`]).
 pub(super) struct CodeBlock<'a> {
@@ -1568,11 +1568,9 @@ impl AppRoot {
                                 .size_full()
                                 .pt(px(14.))
                                 // Room below the last message for the composer
-                                // overlay and the fade over it, which holds the
-                                // typing line (see `render_typing`).
-                                // (and clear room between the last message's
-                                // tail and that line).
-                                .pb(px(composer_h + COMPOSER_FADE + 4.)),
+                                // overlay and the typing line, which floats
+                                // just above it (see `render_typing`).
+                                .pb(px(composer_h + COMPOSER_AIR)),
                             ),
                     )
                     .child(wheel_capture)
@@ -1615,7 +1613,7 @@ impl AppRoot {
                         div()
                             .absolute()
                             .left(px(14.))
-                            .bottom(px(composer_h + COMPOSER_FADE + 2.))
+                            .bottom(px(composer_h + 10.))
                             .max_w(px(560.))
                             .h(px(22.))
                             .px(px(8.))
@@ -1710,7 +1708,7 @@ impl AppRoot {
                                 .absolute()
                                 .left_0()
                                 .right_0()
-                                .bottom(px(composer_h + COMPOSER_FADE + 2.))
+                                .bottom(px(composer_h + 10.))
                                 .flex()
                                 .justify_center()
                                 .child(
@@ -1752,19 +1750,8 @@ impl AppRoot {
                             .right_0()
                             .bottom_0()
                             .child(self.composer_zone_recorder(cx))
-                            // What scrolls under the composer fades out above it
-                            // and is hidden behind it: text had shown around and
-                            // below the box, and under the typing line.
-                            .child(div().absolute().inset_0().bg(t.canvas).child(crate::ui::grain::grain()))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .top(px(-COMPOSER_FADE))
-                                    .h(px(COMPOSER_FADE))
-                                    .bg(gpui::linear_gradient(180., gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 0.), gpui::linear_color_stop(t.canvas, 1.))),
-                            )
+                            // (No ground of its own: the box is glass, and
+                            // the messages scroll on under and beside it.)
                             .children(self.render_typing(&t))
                             .children(chat!(self).has_pending_attachments().then(|| self.render_pending_images(cx)))
                             .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
