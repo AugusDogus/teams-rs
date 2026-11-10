@@ -988,6 +988,9 @@ impl AppRoot {
         // sliver beside it.
         let whole = (EVENT_SHEET_W / col_w).ceil() * col_w;
         let w = if whole <= 660. { whole } else { EVENT_SHEET_W };
+        // (Where the days it spans end at the window's edge, it stops
+        // short of it, so its border closes on that side too.)
+        let w = if after + w > f32::from(viewport.width) - 8. && after + w <= f32::from(viewport.width) + 1. { w - 8. } else { w };
         if after + w <= f32::from(viewport.width) + 1. {
             Some((gpui::point(px(after), top), gpui::Anchor::TopLeft, w))
         } else if col_left - w >= f32::from(grid.origin.x) + GUTTER_W - 1. {
@@ -2449,7 +2452,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Side by side, a long title takes the line its time would have:
     // the title is what tells the card from its neighbour, and the grid
     // says when it starts.
-    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict;
+    // (A narrow card beside another has its title alone, three lines of
+    // it: the grid and its neighbour say when.)
+    let narrow_side = lanes > 1 && !in_conflict && room != Room::Cramped && width > 0. && width < 120.;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict && !narrow_side;
     // Side by side, the title has the lines its height leaves over the
     // time's, and is cut at a word, not through one.
     // A conflict's label has its slot's lines, set close.
@@ -2463,7 +2469,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         let pad = if height < 40. { 4. } else { 8. };
         // (Beside another meeting, two at most: half a column's lines
         // are short, and a third is one cut short again.)
-        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side { 2 } else { 3 })
+        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side && !narrow_side { 2 } else { 3 })
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)

@@ -442,10 +442,10 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(8.))
-            .bottom(px(8.))
-            .left(px(24.))
-            .right(px(24.))
+            .top(px(28.))
+            .bottom(px(28.))
+            .left(px(44.))
+            .right(px(44.))
             .flex()
             .rounded(px(12.))
             .border_1()
@@ -466,7 +466,7 @@ impl AppRoot {
             .child(self.render_settings_content(cx));
         // A darker backdrop than a dialog's: the panel covers nearly all of
         // the window, and the app showing at its edges is only clutter.
-        Overlay::modal("settings").dim(0.94).render(panel.into_any_element(), Layer::Settings, cx)
+        Overlay::modal("settings").dim(0.985).render(panel.into_any_element(), Layer::Settings, cx)
     }
 
     fn render_settings_sidebar(&self, search_focused: bool, cx: &mut Context<Self>) -> gpui::Div {

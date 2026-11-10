@@ -938,7 +938,9 @@ impl AppRoot {
         let avatar_id = first.actor_id.clone().unwrap_or_default();
         // Where, when they were all in one place (not a chat with the
         // person, whose name is on the row already).
-        let place = Some(self.activity_place(first)).filter(|place| !place.eq_ignore_ascii_case(&first.actor) && rows.iter().filter_map(|ix| self.activity.get(*ix)).all(|a| self.activity_place(a) == *place));
+        let place = Some(self.activity_place(first))
+            .filter(|place| rows.iter().filter_map(|ix| self.activity.get(*ix)).all(|a| self.activity_place(a) == *place))
+            .map(|place| if place.eq_ignore_ascii_case(&first.actor) { "Chat".to_string() } else { place });
         let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { first.preview.clone() };
         let (app, run) = (app.clone(), first.id.clone());
         div()
@@ -988,10 +990,10 @@ impl AppRoot {
                                     .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(t.text).child(first.actor.clone()))
                                     .child(div().flex_none().text_color(t.text_secondary).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
+                                    .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_ghost }).children(feed_time(first))),
                             )
                             // The latest of them in its words.
-                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(t.text_secondary).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
                     ),
             )
             .into_any_element()
@@ -1002,7 +1004,8 @@ impl AppRoot {
     /// calendar, which says so with its picture and its verb.
     fn row_place(&self, a: &ActivityVm) -> Option<String> {
         let (_, place) = self.activity_line(a);
-        place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor))
+        // (Every row says where: a chat with the person is "Chat".)
+        place.filter(|_| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| if place.eq_ignore_ascii_case(&a.actor) { "Chat".to_string() } else { place })
     }
 
     /// A row's height: two lines, or three where a mention or a reply's
@@ -1044,7 +1047,7 @@ impl AppRoot {
         // Not in a chat with the person, whose name is on the row, nor on
         // a notice from the calendar, which says so with its picture and
         // its verb.
-        let place = place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor));
+        let place = self.row_place(a);
         let lead = place.map(|place| format!("{place} · ")).unwrap_or_default();
         div()
             .h(px(self.activity_row_h(a)))
@@ -1115,7 +1118,7 @@ impl AppRoot {
                                 .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
-                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
+                                .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_ghost }).children(feed_time(a))),
                         )
                         // Where it was heads the words, quietly, and runs on
                         // into them; words said to you have a second line
@@ -1130,7 +1133,7 @@ impl AppRoot {
                                 .text_size(px(13.))
                                 .line_height(px(19.))
                                 // Read, the words stand back with the name.
-                                .text_color(if unread { t.text } else { t.text_secondary })
+                                .text_color(if unread { t.text } else { t.text_tertiary })
                                 .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()
@@ -1152,10 +1155,10 @@ fn words_wrap(a: &ActivityVm, lead: usize) -> bool {
     matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > ACTIVITY_LIST_W - 110.
 }
 
-/// A row's words after where it was: one run of text, the place in a
-/// quieter tone at its head.
+/// A row's words after where it was: one run of text, the place in the
+/// context's tone (the verb's) at its head.
 fn placed_words(lead: String, words: &str, t: &Theme) -> gpui::StyledText {
-    let quiet = gpui::HighlightStyle { color: Some(t.text_tertiary), ..Default::default() };
+    let quiet = gpui::HighlightStyle { color: Some(t.text_secondary), ..Default::default() };
     let end = lead.len();
     let text = gpui::StyledText::new(format!("{lead}{words}"));
     if end == 0 { text } else { text.with_highlights([(0..end, quiet)]) }

@@ -436,17 +436,32 @@ impl SidebarView {
                             .size(px(12.))
                             .text_color(t.text_ghost),
                     )
-                    // A team is its name beside its chevron: chips of initials
-                    // repeated ("AA" four times) and told no team from another.
+                    // A team is a container: a small neutral tile of its
+                    // letters and its name in the text's colour, over
+                    // channels a step back behind their # or lock.
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(20.))
+                            .rounded(px(5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.overlay_strong)
+                            .text_color(if current { t.text } else { t.text_secondary })
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::BOLD)
+                            .child(super::app::initials(&look.shown_name(&name))),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.))
-                            // The team you are in stands out; the rest stand
-                            // back (one with something new doesn't).
-                            .text_color(if current || unread { t.text } else { t.text_secondary })
+                            // The team you are in, and one with something
+                            // new, are bold.
+                            .text_color(t.text)
                             .when(current || unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )
@@ -1119,7 +1134,7 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
     match row {
         SideRow::Section { .. } => 30.,
         SideRow::Conv(_) => 52.,
-        SideRow::Team { .. } => 34.,
+        SideRow::Team { .. } => 36.,
         SideRow::Channel(_) => 32.,
         SideRow::ShowMore { .. } => 34.,
     }
