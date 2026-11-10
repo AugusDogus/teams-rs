@@ -2120,7 +2120,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-kai…-larkspur.vercel.app/chat/8572d…e7d7f";
+        let short = "ask-git-t3-margot-pending-t….vercel.app/chat/8572…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
         assert_eq!(
             shown,
@@ -2130,7 +2130,7 @@ mod link_tests {
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-kai…-larkspur.vercel.app"));
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-t….vercel.app"));
         assert_eq!(
             super::short_address("https://ask.larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66").as_deref(),
             Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
@@ -2269,17 +2269,21 @@ fn short_address(address: &str) -> Option<String> {
         return None;
     }
     let letters = |text: &str, skip: usize, take: usize| text.chars().skip(skip).take(take).collect::<String>();
-    let site = if site_len > SITE_SHOWN { format!("{}…{}", letters(site, 0, 14), letters(site, site_len - 16, 16)) } else { site.to_string() };
+    // A very long site name keeps most of its start (what tells one
+    // deployment from another) and its end (whose site it is).
+    let site = if site_len > SITE_SHOWN { format!("{}…{}", letters(site, 0, 28), letters(site, site_len - 11, 11)) } else { site.to_string() };
     let site_len = site.chars().count();
     if path.is_empty() {
         return Some(site);
     }
-    if site_len + 1 + path_len <= LINK_SHOWN {
+    // Room for some of the path whatever the site's length.
+    let budget = LINK_SHOWN.max(site_len + 16);
+    if site_len + 1 + path_len <= budget {
         return Some(format!("{site}/{path}"));
     }
     // What's left for the path's start once its last five letters and the
     // ellipsis are set aside.
-    let head = LINK_SHOWN.saturating_sub(site_len + 1 + 6);
+    let head = budget.saturating_sub(site_len + 1 + 6);
     Some(if head < 4 { format!("{site}/…{}", letters(path, path_len.saturating_sub(5), 5)) } else { format!("{site}/{}…{}", letters(path, 0, head), letters(path, path_len - 5, 5)) })
 }
 

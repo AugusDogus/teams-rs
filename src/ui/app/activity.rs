@@ -513,9 +513,11 @@ impl AppRoot {
             // rest do: what happened, then the app as its place.
             ActivityKind::App { app, subtype } => (
                 match subtype.as_str() {
-                    "privateMeetingCreated" => "invited you to a meeting",
+                    // Short: the row's width is a list's, and the line
+                    // under it names the meeting.
+                    "privateMeetingCreated" => "invited you",
                     "privateMeetingUpdated" | "delegateMeetingUpdated" => "updated a meeting",
-                    "privateMeetingCanceled" => "canceled a meeting",
+                    "privateMeetingCanceled" => "canceled",
                     _ => "sent a notice",
                 }
                 .into(),
@@ -641,6 +643,8 @@ impl AppRoot {
             // Its conversation, on the message, under a line that names it.
             Some((ix, a)) if chat!(self).selected.as_deref() == Some(a.thread_id.as_str()) => {
                 let place = self.activity_place(&a);
+                // A channel with its team, as the chat view's header names it.
+                let team = self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == a.thread_id)).map(|team| team.name.clone());
                 let header = h_flex()
                     .h(px(40.))
                     .flex_none()
@@ -649,7 +653,16 @@ impl AppRoot {
                     .items_center()
                     .border_b_1()
                     .border_color(t.border)
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .text_size(px(13.5))
+                            .children(team.map(|team| div().flex_none().text_color(t.text_secondary).child(self.name_el(&team))))
+                            .when(self.teams.iter().any(|team| team.channels.iter().any(|c| c.id == a.thread_id)), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")))
+                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place))),
+                    )
                     .child(open_button("Open conversation", ix, cx));
                 // A thread's reply shows in its thread, which takes the pane
                 // as it takes a narrow window; its close gives the channel.
@@ -1036,13 +1049,13 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
 fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 42 => 2,
+        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 32 => 2,
         _ => 1,
     }
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 380.;
+const ACTIVITY_LIST_W: f32 = 320.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;

@@ -138,7 +138,7 @@ impl Render for ComposerView {
         let pane = self.pane;
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
         // In the call's chat panel there is no room for the hint beside the buttons.
-        let narrow = pane == Pane::Meeting;
+        let narrow = pane == Pane::Meeting || self.app.upgrade().is_some_and(|a| a.read(cx).beside_activity());
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
         // the matching people, the chosen one lit; a click or Enter puts

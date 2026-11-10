@@ -984,7 +984,10 @@ impl AppRoot {
             // answered, then the answers, the one given lit; a press sends
             // the response to the organizer.
             let pending = self.event_response_pending.as_deref() == Some(e.id.as_str());
-            toolbar = toolbar.child(div().mr(px(4.)).text_size(px(13.)).text_color(t.text_secondary).child(match e.response.as_deref() {
+            // Your answer and its choices, one group apart from the
+            // meeting's own actions.
+            let mut respond = h_flex().gap(px(6.)).items_center().pl(px(10.)).pr(px(5.)).py(px(4.)).rounded(px(9.)).bg(t.overlay).border_1().border_color(t.border);
+            respond = respond.child(div().mr(px(4.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(match e.response.as_deref() {
                 Some("Accepted") => "You accepted",
                 Some("TentativelyAccepted") => "You answered tentative",
                 Some("Declined") => "You declined",
@@ -996,7 +999,7 @@ impl AppRoot {
                 ("Decline", "Decline", e.response.as_deref() == Some("Declined")),
             ] {
                 let id = e.id.clone();
-                toolbar = toolbar.child(
+                respond = respond.child(
                     h_flex()
                         .id(SharedString::from(format!("ev-dlg-rsvp-{answer}")))
                         .gap(px(6.))
@@ -1019,6 +1022,7 @@ impl AppRoot {
                         })),
                 );
             }
+            toolbar = toolbar.child(respond);
         }
         toolbar = toolbar.child(div().flex_1());
         if let Some(url) = join_url.clone() {
@@ -1085,14 +1089,7 @@ impl AppRoot {
             .border_color(t.border)
             // The title heads the dialog, in its bar.
             .when(!e.organizer.is_empty(), |d| d.child(detail_row("Organizer", self.name_el(&e.organizer))))
-            .child(detail_row(
-                "When",
-                h_flex()
-                    .gap(px(8.))
-                    .child(Self::event_when(e))
-                    .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻")))
-                    .into_any_element(),
-            ))
+            // When it is heads the dialog, under its title.
             // Where it is: the Join button above says a Teams meeting is
             // one, so no row repeats it.
             .child(detail_row(
@@ -1278,19 +1275,24 @@ impl AppRoot {
                             .items_center()
                             .justify_between()
                             .px(px(16.))
-                            .h(px(46.))
+                            .h(px(62.))
                             .border_b_1()
                             .border_color(t.border)
                             .child(
-                                h_flex()
+                                // Which meeting this is and when, before
+                                // anything it asks of you.
+                                v_flex()
                                     .min_w_0()
-                                    .gap(px(4.))
-                                    .items_baseline()
-                                    .gap(px(8.))
-                                    // Which meeting this is, before anything
-                                    // it asks of you.
+                                    .gap(px(1.))
                                     .child(div().map(|d| self.name_clip(d)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&e.subject)))
-                                    .when(e.series, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child("Series"))),
+                                    .child(
+                                        h_flex()
+                                            .gap(px(8.))
+                                            .text_size(px(13.))
+                                            .text_color(t.text_secondary)
+                                            .child(Self::event_when(e))
+                                            .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻"))),
+                                    ),
                             )
                             .child(
                                 div()

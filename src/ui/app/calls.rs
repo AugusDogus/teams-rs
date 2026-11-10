@@ -1431,33 +1431,41 @@ impl AppRoot {
             return div().into_any_element();
         }
         let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
-        let row = h_flex()
+        // A band across the reading column: the meeting's sessions are
+        // what a meeting chat is organized by, apart from its messages'
+        // own names and times.
+        let band = h_flex()
+            .w_full()
+            .h(px(34.))
+            .px(px(12.))
             .gap(px(8.))
             .items_center()
-            .pt(px(10.))
-            .pb(px(2.))
-            .pl(px(4.))
-            .text_size(px(12.))
+            .rounded(px(8.))
+            .bg(t.overlay)
+            .border_1()
+            .border_color(t.border)
+            .text_size(px(12.5))
             .text_color(t.text_secondary)
             .child(icon("video", 14., t.text_secondary));
-        let row = if event.ended {
+        let band = if event.ended {
             let end = local(&msg.iso);
             let start = end.zip(event.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
+            // The day with the time, unless it was today (its divider says so).
+            let today = chrono::Local::now().date_naive();
+            let day = end.filter(|e| e.date_naive() != today).map(|e| e.format("%a, %b %-d · ").to_string()).unwrap_or_default();
             let span = match (start, end) {
-                (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
+                (Some(s), Some(e)) => format!("{day}{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
                 _ => msg.time.clone(),
             };
-            // A line about the chat, not a person in it: quieter than a
-            // sender's name, its duration the one thing in weight.
-            row.child(div().child("Meeting ended"))
+            band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting ended"))
                 .child(div().child(span))
-                .when_some(event.duration_secs, |r, secs| {
-                    r.child(div().text_color(t.text_tertiary).child("·")).child(div().font_weight(FontWeight::MEDIUM).child(short_duration(secs)))
-                })
+                .child(div().flex_1())
+                .when_some(event.duration_secs, |r, secs| r.child(div().font_weight(FontWeight::MEDIUM).child(short_duration(secs))))
         } else {
-            row.child(div().child("Meeting started"))
+            band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Meeting started"))
                 .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
         };
+        let row = div().w_full().pt(px(10.)).pb(px(4.)).child(band);
         row.into_any_element()
     }
 
