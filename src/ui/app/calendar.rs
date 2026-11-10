@@ -2724,8 +2724,7 @@ impl AppRoot {
                     .border_color(t.border)
                     .when(!in_month, |d| d.opacity(0.45));
                 // (Its date opens the day.)
-                cell = cell.child(
-                    div()
+                let date = div()
                         .id(SharedString::from(format!("month-day-{day}")))
                         .size(px(22.))
                         .rounded_full()
@@ -2738,8 +2737,7 @@ impl AppRoot {
                         .when(!is_today, |d| d.hover(|d| d.bg(t.overlay)))
                         .when(is_today, |d| d.bg(t.accent).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()))
                         .child(day.format("%-d").to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
-                );
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)));
                 // Our own calendar's first: a department calendar's PTO
                 // would otherwise fill every cell ahead of our meetings.
                 let mut evs = self.events_on(day);
@@ -2747,30 +2745,38 @@ impl AppRoot {
                 evs.sort_by_key(|e| (e.cancelled, e.calendar.is_some(), !e.all_day, e.start));
                 // The cell's lines go to the meetings still on: one each,
                 // then a second to those whose names need it, and only
-                // then to what was cancelled (which goes to "+N more"
-                // first). A name's width is judged by its letters.
+                // then to what was cancelled. What doesn't fit is counted
+                // beside the date, so it takes no line from a name. A
+                // name's width is judged by its letters.
                 let name_w = self.chat_area_w / 7. - 60.;
                 let long = |e: &EventVm| !e.all_day && line_px(&e.subject) * 0.92 > name_w;
-                let cancelled_n = evs.iter().filter(|e| e.cancelled).count();
-                let live_n = evs.len() - cancelled_n;
+                let live_n = evs.iter().filter(|e| !e.cancelled).count();
                 let mut plan: Vec<(&EventVm, bool)> = Vec::new();
-                if live_n + usize::from(cancelled_n > 0) > room {
-                    plan.extend(evs.iter().take(room - 1).map(|e| (*e, false)));
-                } else {
-                    let mut spare = room - live_n;
-                    let mut for_names = spare - usize::from(cancelled_n > 0);
-                    for e in evs.iter().filter(|e| !e.cancelled) {
-                        let wraps = for_names > 0 && long(e);
-                        if wraps {
-                            for_names -= 1;
-                            spare -= 1;
-                        }
-                        plan.push((*e, wraps));
+                let mut spare = room.saturating_sub(live_n);
+                for e in evs.iter().filter(|e| !e.cancelled).take(room) {
+                    let wraps = spare > 0 && long(e);
+                    if wraps {
+                        spare -= 1;
                     }
-                    let cancelled_shown = if cancelled_n <= spare { cancelled_n } else { spare - 1 };
-                    plan.extend(evs.iter().filter(|e| e.cancelled).take(cancelled_shown).map(|e| (*e, false)));
+                    plan.push((*e, wraps));
                 }
+                plan.extend(evs.iter().filter(|e| e.cancelled).take(spare).map(|e| (*e, false)));
                 let more = evs.len() - plan.len();
+                // (Only cancelled ones left out: said as that.)
+                let more_words = if live_n <= room { format!("+{more} canceled") } else { format!("+{more} more") };
+                cell = cell.child(h_flex().items_center().justify_between().child(date).children((more > 0).then(|| {
+                    // (The rest are a click away, in the day.)
+                    div()
+                        .id(SharedString::from(format!("month-more-{day}")))
+                        .px_1()
+                        .rounded_sm()
+                        .text_size(px(10.5))
+                        .text_color(t.text_tertiary)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay).text_color(t.text))
+                        .child(more_words)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
+                })));
                 // As Google's month reads: an all-day event a bar in its
                 // calendar's colour, a timed one its colour's dot and start.
                 for (e, two_lines) in plan {
@@ -2791,12 +2797,7 @@ impl AppRoot {
                             // (The one the keyboard is on.)
                             .when(focused, |d| d.bg(t.overlay_strong).border_1().border_color(t.text.opacity(0.8)))
                             .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
-                            .when(!e.all_day, |d| {
-                                d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue).when(two_lines, |d| d.mt(px(4.5)))).child(
-                                    // (Its start quieter than its name.)
-                                    div().flex_none().text_size(px(10.5)).text_color(t.text_tertiary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()),
-                                )
-                            })
+                            .when(!e.all_day, |d| d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue).when(two_lines, |d| d.mt(px(4.5)))))
                             .cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, {
                                 let ev = ev.clone();
@@ -2807,22 +2808,10 @@ impl AppRoot {
                                 })
                             })
                             .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                            .child(div().min_w_0().map(|d| if two_lines && !e.all_day && !self.prefs.streamer_mode { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(self.name_el(&e.subject))),
-                    );
-                }
-                if more > 0 {
-                    // (The rest are a click away, in the day.)
-                    cell = cell.child(
-                        div()
-                            .id(SharedString::from(format!("month-more-{day}")))
-                            .px_1()
-                            .rounded_sm()
-                            .text_size(px(11.))
-                            .text_color(t.text_secondary)
-                            .cursor_pointer()
-                            .hover(|d| d.bg(t.overlay).text_color(t.text))
-                            .child(format!("+{more} more"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
+                            // Its name leads the row; its start, smaller and
+                            // quieter, ends it: a column of times down the cell.
+                            .child(div().flex_1().min_w_0().map(|d| if two_lines && !e.all_day && !self.prefs.streamer_mode { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(self.name_el(&e.subject)))
+                            .when(!e.all_day, |d| d.child(div().flex_none().text_size(px(10.5)).text_color(t.text_tertiary).child(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()))),
                     );
                 }
                 row = row.child(cell);

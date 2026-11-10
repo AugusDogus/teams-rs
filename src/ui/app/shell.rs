@@ -1429,7 +1429,7 @@ impl AppRoot {
                 // What needs settling in the days shown, apart from the way
                 // to the agenda: it opens the list, where each conflict is
                 // grouped.
-                .children(Some(self.cal_conflicts()).filter(|n| *n > 0).map(|n| {
+                .children(Some(self.cal_conflicts()).filter(|n| *n > 0 && self.chat_area_w >= 860.).map(|n| {
                     div()
                         .id("cal-conflicts")
                         .px(px(9.))
@@ -1452,11 +1452,27 @@ impl AppRoot {
                             }
                         }))
                 }))
+                // The field that finds a meeting or goes to a date.
+                .child(
+                    div()
+                        .id("cal-find-btn")
+                        .px(px(7.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.sidebar_item_background))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Find a meeting or go to a date (G)").build(window, cx))
+                        .child(Icon::new(IconName::Search).size(px(14.)).text_color(t.text_secondary))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_cal_find(window, cx))),
+                )
                 // The days' meetings as a list, for a crowded day.
                 .child({
                     let open = self.prefs.calendar_agenda_open;
                     // (In words where the bar has the room for them.)
                     let roomy = self.chat_area_w >= 860.;
+                    let conflicts = self.cal_conflicts();
                     div()
                         .id("cal-agenda")
                         .px(px(9.))
@@ -1470,9 +1486,19 @@ impl AppRoot {
                         .cursor_pointer()
                         .when(open, |d| d.bg(t.sidebar_item_background))
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda (A)" } else { "Show agenda (A)" }).build(window, cx))
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(match (open, conflicts) {
+                                (true, _) => "Hide agenda (A)".to_string(),
+                                (false, 0) => "Show agenda (A)".to_string(),
+                                (false, 1) => "Show agenda (A): 1 conflict in these days".to_string(),
+                                (false, n) => format!("Show agenda (A): {n} conflicts in these days"),
+                            })
+                            .build(window, cx)
+                        })
                         .child(icon("align-left", 13., t.text_secondary))
                         .when(roomy, |d| d.child("Agenda"))
+                        // (Beside the sidebar, the conflicts it lists are counted on it.)
+                        .when(!roomy && conflicts > 0, |d| d.child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(conflicts.to_string())))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })
                 .child(

@@ -1028,6 +1028,36 @@ impl AppRoot {
                     })),
             );
 
+        // What it runs into, in words under its time (the day beside the
+        // form shows it; saving is still allowed: an overlap can be meant).
+        let overlaps: Vec<&EventVm> = if draft.all_day {
+            Vec::new()
+        } else {
+            let mut seen = HashSet::new();
+            self.events
+                .iter()
+                .filter(|e| !e.all_day && !e.cancelled && seen.insert(e.id.as_str()))
+                .filter(|e| e.start.zip(e.end).is_some_and(|(s, en)| s.naive_local() < draft.end && en.naive_local() > draft.start))
+                .collect()
+        };
+        let overlap_note = overlaps.first().map(|first| {
+            let when = first.start.zip(first.end).map(|(s, en)| format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))).unwrap_or_default();
+            let text = match overlaps.len() - 1 {
+                0 => format!("Overlaps {}, {when}", first.subject),
+                rest => format!("Overlaps {}, {when}, and {rest} more", first.subject),
+            };
+            h_flex()
+                .pl(px(50.))
+                .pr(px(16.))
+                .pt(px(2.))
+                .pb(px(4.))
+                .gap(px(6.))
+                .items_center()
+                .text_size(px(12.))
+                .text_color(t.warning)
+                .child(div().flex_none().child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning)))
+                .child(div().min_w_0().truncate().child(text))
+        });
         let form = v_flex()
             .rounded(px(8.))
             .bg(t.canvas)
@@ -1037,6 +1067,7 @@ impl AppRoot {
             .child(required)
             .children(optional)
             .child(time)
+            .children(overlap_note)
             .child(location)
             .child(teams)
             // Which calendar it goes on, last and quiet: it is seldom changed.
