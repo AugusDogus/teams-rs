@@ -887,7 +887,6 @@ impl SidebarView {
                                     .when(!item.response.is_empty(), |d| {
                                         // (The grid's mark for an answer still owed.)
                                         let mark: Option<AnyElement> = match item.response {
-                                            _ if item.past => None,
                                             "Not answered" => Some(div().size(px(8.)).rounded_full().border_1().border_color(t.text).into_any_element()),
                                             "Tentative" => Some(svg_icon("circle-help", 11., t.text).into_any_element()),
                                             "Declined" => Some(svg_icon("ban", 11., t.text_secondary).into_any_element()),

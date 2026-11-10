@@ -12,6 +12,7 @@ impl AppRoot {
         let a = anchor;
         match view {
             CalView::Day => (a, a + Duration::days(1)),
+            CalView::ThreeDays => (a, a + Duration::days(3)),
             CalView::WorkWeek => {
                 let monday = a - Duration::days(a.weekday().num_days_from_monday() as i64);
                 (monday, monday + Duration::days(5))
@@ -36,6 +37,7 @@ impl AppRoot {
         use chrono::{Datelike, Duration};
         let step = match view {
             CalView::Day => Duration::days(1),
+            CalView::ThreeDays => Duration::days(3),
             CalView::WorkWeek | CalView::Week => Duration::days(7),
             CalView::Month => {
                 let mid = anchor.with_day(15).unwrap_or(anchor);
@@ -405,7 +407,7 @@ impl AppRoot {
     /// The minute of the day under `y` in a day column, to the nearest
     /// `step` minutes.
     fn minute_at_step(zone: &gpui::Bounds<Pixels>, y: Pixels, step: i64) -> i64 {
-        let minutes = f32::from(y - zone.origin.y) / HOUR_H * 60.;
+        let minutes = f32::from(y - zone.origin.y) / hour_h() * 60.;
         snap_minutes(minutes, step).clamp(0, 24 * 60)
     }
 
@@ -426,8 +428,8 @@ impl AppRoot {
                 return false;
             }
             let (s, en) = (s.naive_local(), en.naive_local());
-            let top = minutes_into(day, s) as f32 / 60. * HOUR_H;
-            let height = ((en - s).num_minutes().max(15) as f32 / 60. * HOUR_H).max(18.0);
+            let top = minutes_into(day, s) as f32 / 60. * hour_h();
+            let height = ((en - s).num_minutes().max(15) as f32 / 60. * hour_h()).max(18.0);
             offset >= top && offset < top + height
         });
         if covered {
@@ -483,7 +485,7 @@ impl AppRoot {
         let zone = self.cal_col_zones.get((start.date() - first).num_days() as usize).and_then(|z| z.get())?;
         let (left, right) = (f32::from(zone.origin.x), f32::from(zone.origin.x + zone.size.width));
         let grid_top = f32::from(self.cal_scroll.bounds().origin.y);
-        let y = f32::from(zone.origin.y) + minutes_into(start.date(), start) as f32 / 60. * HOUR_H;
+        let y = f32::from(zone.origin.y) + minutes_into(start.date(), start) as f32 / 60. * hour_h();
         let top = px(y.clamp(grid_top + 8., (self.window_h - 160.).max(grid_top + 8.)));
         let window_w = self.chat_area_w + STRIP_W + self.sidebar_target_w();
         // (On the column's own line: the cards of the day beside it are
@@ -546,6 +548,24 @@ impl AppRoot {
             self.cal_undo_last(m.shift, cx);
             return true;
         }
+        // Ctrl+Shift with comma and full stop: the hours shorter or taller
+        // (kloq's keys), the time at the grid's top staying there.
+        // (A shifted comma arrives as "<" with or without its Shift.)
+        if m.control && !m.alt && (matches!(ks.key.as_str(), "<" | ">") || (m.shift && matches!(ks.key.as_str(), "," | "."))) {
+            let taller = matches!(ks.key.as_str(), "." | ">");
+            let now = hour_h();
+            let at = HOUR_H_STEPS.iter().position(|step| *step >= now).unwrap_or(HOUR_H_STEPS.len() - 1);
+            let to = HOUR_H_STEPS[if taller { (at + 1).min(HOUR_H_STEPS.len() - 1) } else { at.saturating_sub(1) }];
+            if to != now {
+                HOUR_H_NOW.store(to as u32, std::sync::atomic::Ordering::Relaxed);
+                self.prefs.calendar_hour_h = to;
+                self.prefs.save();
+                let top = -f32::from(self.cal_scroll.offset().y);
+                self.cal_scroll.set_offset(gpui::point(px(0.), px(-(top * to / now))));
+                cx.notify();
+            }
+            return true;
+        }
         // Ctrl+D on a focused event: the small sheet for another like it,
         // its name and time filled in, to change and save (nothing is
         // made until it is saved).
@@ -576,6 +596,7 @@ impl AppRoot {
         match key {
             "t" => self.cal_go_to(chrono::Local::now().date_naive(), cx),
             "d" => view(self, CalView::Day, cx),
+            "3" => view(self, CalView::ThreeDays, cx),
             "x" => view(self, CalView::WorkWeek, cx),
             "w" => view(self, CalView::Week, cx),
             "m" => view(self, CalView::Month, cx),
@@ -670,7 +691,7 @@ impl AppRoot {
         // Into view, where the grid scrolls: a third of the way down.
         if self.cal_view != CalView::Month && !all_day {
             if let Some(start) = start {
-                let y = start.time().num_seconds_from_midnight() as f32 / 3600. * HOUR_H;
+                let y = start.time().num_seconds_from_midnight() as f32 / 3600. * hour_h();
                 let view = f32::from(self.cal_scroll.bounds().size.height);
                 let top = -f32::from(self.cal_scroll.offset().y);
                 if view > 0. && (y < top + 24. || y > top + view - 72.) {
@@ -691,7 +712,7 @@ impl AppRoot {
             for (what, keys) in rows {
                 col = col.child(
                     h_flex()
-                        .h(px(24.))
+                        .h(px(23.))
                         .gap(px(12.))
                         .items_center()
                         .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text).child(*what))
@@ -700,7 +721,7 @@ impl AppRoot {
             }
             col
         };
-        let look = |mark: AnyElement, label: &'static str| h_flex().h(px(24.)).gap(px(10.)).items_center().child(div().w(px(22.)).flex().justify_center().child(mark)).child(div().text_size(px(13.)).text_color(t.text).child(label));
+        let look = |mark: AnyElement, label: &'static str| h_flex().h(px(23.)).gap(px(10.)).items_center().child(div().w(px(22.)).flex().justify_center().child(mark)).child(div().text_size(px(13.)).text_color(t.text).child(label));
         let filled = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.calendar_own(), 0.07);
         let left = v_flex()
             .flex_1()
@@ -712,7 +733,9 @@ impl AppRoot {
                     ("Open the calendar, from anywhere", &["Ctrl", "4"]),
                     ("Today", &["T"]),
                     ("Find a meeting or go to a date", &["G", "/"]),
-                    ("Day, work week, week, month", &["D", "X", "W", "M"]),
+                    ("Day, 3 days", &["D", "3"]),
+                    ("Work week, week, month", &["X", "W", "M"]),
+                    ("Shorter / taller hours", &["Ctrl", "Shift", ",", "."]),
                     ("Previous / next period", &["PgUp", "PgDn"]),
                     ("The same, with no event focused", &["←", "→"]),
                     ("Show / hide agenda", &["A"]),
@@ -759,7 +782,7 @@ impl AppRoot {
                     .gap(px(1.))
                     .child(div().pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child("ON A CARD"))
                     .child(look(div().relative().w(px(20.)).h(px(12.)).rounded(px(3.)).overflow_hidden().bg(filled).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.calendar_own())).into_any_element(), "Filled: you accepted, or it is yours"))
-                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.24))).child(div().size(px(9.)).rounded_full().border_2().border_color(t.text)).into_any_element(), "Outlined with a ring: not answered yet"))
+                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.24))).child(div().size(px(9.)).rounded_full().border_2().border_color(t.text)).into_any_element(), "Outlined with a ring: not answered"))
                     .child(look(icon("circle-help", 13., t.text).into_any_element(), "Outlined with a question: tentative"))
                     .child(look(icon("ban", 13., t.text_secondary).into_any_element(), "Outlined with a barred circle: declined"))
                     .child(look(div().w(px(20.)).h(px(12.)).rounded(px(3.)).bg(crate::theme::mix(t.canvas, filled, 0.35)).into_any_element(), "Muted: it has ended"))
@@ -1642,7 +1665,7 @@ impl AppRoot {
         if col_w <= 0. {
             return None;
         }
-        let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * HOUR_H;
+        let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * hour_h();
         let top = px(card_top.clamp(f32::from(grid.origin.y) + 8., (f32::from(viewport.height) - 120.).max(f32::from(grid.origin.y) + 8.)));
         // Against the card's own edge: where it shares its time with
         // another, the card is its lane of the column.
@@ -1727,8 +1750,7 @@ impl AppRoot {
                 Some("Accepted") => "You accepted",
                 Some("TentativelyAccepted") => "You answered tentative",
                 Some("Declined") => "You declined",
-                _ if ended => "You didn't respond",
-                _ => "You haven't responded",
+                _ => "Not answered",
             }));
             let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined"));
             if ended {
@@ -2243,6 +2265,7 @@ impl AppRoot {
                 .child(self.render_month_grid(start, cx))
                 .into_any_element(),
             CalView::Day => self.render_time_grid(start, 1, cx).into_any_element(),
+            CalView::ThreeDays => self.render_time_grid(start, 3, cx).into_any_element(),
             CalView::WorkWeek => self.render_time_grid(start, 5, cx).into_any_element(),
             CalView::Week => self.render_time_grid(start, 7, cx).into_any_element(),
         }
@@ -2265,7 +2288,7 @@ impl AppRoot {
                 let (first, last) = this.cal_range();
                 let today_shown = (first..last).contains(&now.date_naive());
                 let now_h = now.hour() as f32 + now.minute() as f32 / 60.;
-                let view_h = f32::from(this.cal_scroll.bounds().size.height) / HOUR_H;
+                let view_h = f32::from(this.cal_scroll.bounds().size.height) / hour_h();
                 // The days' timed meetings as hours of the day: where the
                 // working day starts and ends for what is shown.
                 let hours = |t: chrono::DateTime<chrono::Local>| t.hour() as f32 + t.minute() as f32 / 60.;
@@ -2290,7 +2313,7 @@ impl AppRoot {
                 // On a whole hour, then up to the start of any event that
                 // edge would cut through, so no card is shown from its middle.
                 let cut = timed.iter().filter(|(start, end)| *start < hour && *end > hour).map(|(start, _)| *start).fold(hour, f32::min);
-                let top = cut * HOUR_H - 10.;
+                let top = cut * hour_h() - 10.;
                 this.cal_scroll.set_offset(gpui::point(px(0.), px(-top)));
                 cx.notify();
             });
@@ -2303,7 +2326,7 @@ impl AppRoot {
         match self.cal_view {
             CalView::Month => self.cal_anchor.format("%B %Y").to_string(),
             CalView::Day => start.format("%a, %b %-d, %Y").to_string(),
-            CalView::WorkWeek | CalView::Week => span_title(start, end - chrono::Duration::days(1)),
+            CalView::ThreeDays | CalView::WorkWeek | CalView::Week => span_title(start, end - chrono::Duration::days(1)),
         }
     }
 
@@ -2566,7 +2589,7 @@ impl AppRoot {
         for h in 0..24u32 {
             let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25 || gesture_at.iter().any(|at| (h as f32 - at).abs() < 0.25);
             gutter = gutter.child(
-                div().relative().h(px(HOUR_H)).w_full().when(h > 0 && !under_now, |d| {
+                div().relative().h(px(hour_h())).w_full().when(h > 0 && !under_now, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -2586,7 +2609,7 @@ impl AppRoot {
                 div()
                     .absolute()
                     .right(px(4.))
-                    .top(px(now_frac * HOUR_H - 9.))
+                    .top(px(now_frac * hour_h() - 9.))
                     .px(px(5.))
                     .h(px(18.))
                     .rounded(px(4.))
@@ -2607,7 +2630,7 @@ impl AppRoot {
                 div()
                     .absolute()
                     .right(px(4.))
-                    .top(px((at * HOUR_H - 9.).min(24. * HOUR_H - 18.)))
+                    .top(px((at * hour_h() - 9.).min(24. * hour_h() - 18.)))
                     .px(px(5.))
                     .h(px(18.))
                     .rounded(px(4.))
@@ -2642,7 +2665,7 @@ impl AppRoot {
                 .id(SharedString::from(format!("cal-col-{i}")))
                 .relative()
                 .min_w_0()
-                .h(px(24.0 * HOUR_H))
+                .h(px(24.0 * hour_h()))
                 .border_r_1()
                 .border_color(t.border)
                 // Today is its date's circle and the now line: no tint down
@@ -2670,7 +2693,7 @@ impl AppRoot {
                 let spans: Vec<(u32, u32)> =
                     if work.days.contains(&day.weekday()) { vec![(0, work.start_min), (work.end_min, 24 * 60)] } else { vec![(0, 24 * 60)] };
                 for (from, to) in spans.into_iter().filter(|(a, b)| a < b) {
-                    col = col.child(div().absolute().left_0().right_0().top(px(from as f32 / 60. * HOUR_H)).h(px((to - from) as f32 / 60. * HOUR_H)).bg(hatch));
+                    col = col.child(div().absolute().left_0().right_0().top(px(from as f32 / 60. * hour_h())).h(px((to - from) as f32 / 60. * hour_h())).bg(hatch));
                 }
             }
             // Hour gridlines, and a fainter one at each half hour.
@@ -2679,11 +2702,11 @@ impl AppRoot {
                 lines = lines.child(
                     div()
                         .relative()
-                        .h(px(HOUR_H))
+                        .h(px(hour_h()))
                         .w_full()
                         .border_t_1()
                         .border_color(t.border)
-                        .child(div().absolute().left_0().right_0().top(px(HOUR_H / 2.)).h(px(1.)).bg(t.border.opacity(0.4))),
+                        .child(div().absolute().left_0().right_0().top(px(hour_h() / 2.)).h(px(1.)).bg(t.border.opacity(0.4))),
                 );
             }
             col = col.child(lines);
@@ -2696,10 +2719,6 @@ impl AppRoot {
                 Some(CalDrag::Move { event_id, start, end, moved: true, .. }) => Some((event_id.clone(), *start, *end)),
                 _ => None,
             };
-            // The now line, across today alone, under the day's cards.
-            if is_today {
-                col = col.child(div().absolute().left_0().right_0().top(px(now_frac * HOUR_H)).h(px(2.)).bg(t.accent));
-            }
             let mut on_day: Vec<&EventVm> = self.events_on(day);
             // The slot it is leaving holds a ghost of it until it is
             // dropped (kloq's origin ghost, at 40%).
@@ -2710,8 +2729,8 @@ impl AppRoot {
                 _ => None,
             };
             if let Some((subject, hue, (from, to))) = ghost {
-                let top = minutes_into(day, from) as f32 / 60. * HOUR_H;
-                let height = (((to - from).num_minutes().max(15)) as f32 / 60. * HOUR_H).max(23.);
+                let top = minutes_into(day, from) as f32 / 60. * hour_h();
+                let height = (((to - from).num_minutes().max(15)) as f32 / 60. * hour_h()).max(23.);
                 col = col.child(
                     div()
                         .absolute()
@@ -2820,8 +2839,8 @@ impl AppRoot {
                         .absolute()
                         .left(px(1.))
                         .right(px(1.))
-                        .top(px(from * HOUR_H - 2.))
-                        .h(px((to - from) * HOUR_H + 4.))
+                        .top(px(from * hour_h() - 2.))
+                        .h(px((to - from) * hour_h() + 4.))
                         .rounded(px(6.))
                         .overflow_hidden()
                         .bg(crate::theme::mix(t.canvas, t.text, 0.06))
@@ -2855,8 +2874,8 @@ impl AppRoot {
                     .absolute()
                     .left(gpui::relative(lane as f32 / lanes))
                     .w(gpui::relative(1. / lanes))
-                    .top(px(a as f32 / 60. * HOUR_H))
-                    .h(px((b - a) as f32 / 60. * HOUR_H))
+                    .top(px(a as f32 / 60. * hour_h()))
+                    .h(px((b - a) as f32 / 60. * hour_h()))
                     .px(px(2.))
                     .child(
                         div()
@@ -2882,6 +2901,9 @@ impl AppRoot {
                             })),
                     )
             };
+            // (The card the keyboard is on, or whose sheet is open, is
+            // drawn after the now line: its ring stands clear of it.)
+            let mut on_top: Vec<AnyElement> = Vec::new();
             let mut stacked = vec![0usize; conflicts.len()];
             for &(lane, lanes, (sf, ef, e)) in &laid {
                 if e.id == DRAFT_ID {
@@ -2912,7 +2934,7 @@ impl AppRoot {
                         // more than the block has for it is cut at a word
                         // (the agenda has it whole).
                         let (from, to, count) = conflicts[ix];
-                        let room = (to - from) * HOUR_H - CONFLICT_HEAD_H - 2.;
+                        let room = (to - from) * hour_h() - CONFLICT_HEAD_H - 2.;
                         // (Less the room each row's own time has at its end.)
                         let need = |subject: &str| ((subject.chars().count() as f32 * 6.4) / (col_w - 32. - 40.).max(40.)).ceil().max(1.);
                         let needs: Vec<f32> = laid.iter().filter(|(_, lanes, (s, _, _))| *lanes > 1 && *s >= from && *s < to).map(|(_, _, (_, _, e))| need(&e.subject)).collect();
@@ -2948,10 +2970,10 @@ impl AppRoot {
                             let total: f32 = given.iter().sum::<f32>().max(1.);
                             let before: f32 = given.iter().take(nth).sum();
                             let own = given.get(nth).copied().unwrap_or(1.);
-                            (from * HOUR_H + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize, nth)
+                            (from * hour_h() + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize, nth)
                         } else {
                             let each = room / count as f32;
-                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., 1, nth)
+                            (from * hour_h() + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., 1, nth)
                         }
                     });
                 // (Ringed: its sheet is open, or the keyboard is on it.)
@@ -2959,7 +2981,7 @@ impl AppRoot {
                 let shares_time = !e.cancelled && laid.iter().any(|&(_, _, (from, to, other))| other.id != e.id && !other.cancelled && from < ef && sf < to);
                 let at = match slot {
                     Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked, shares_time: false },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(23.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked, shares_time },
+                    None => Placement { top: sf * hour_h(), height: ((ef - sf) * hour_h()).max(23.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked, shares_time },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -2969,15 +2991,26 @@ impl AppRoot {
                     let id = organizer_ids.get(e.organizer.as_str()).copied();
                     self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
                 });
-                col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
+                let block = event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar);
+                if picked {
+                    on_top.push(block);
+                } else {
+                    col = col.child(block);
+                }
             }
+            // The now line, across today alone, over the day's cards: a
+            // meeting that is on is crossed by it, not hiding it.
+            if is_today {
+                col = col.child(div().absolute().left_0().right_0().top(px(now_frac * hour_h())).h(px(2.)).bg(t.accent));
+            }
+            col = col.children(on_top);
             // The now line's dot marks today's column; the line itself
             // runs across every day, below.
             if is_today {
                 col = col.child(
                     div()
                         .absolute()
-                        .top(px(now_frac * HOUR_H - 3.))
+                        .top(px(now_frac * hour_h() - 3.))
                         .left(px(-3.))
                         .size(px(8.))
                         .rounded_full()
@@ -3086,13 +3119,22 @@ impl AppRoot {
                 let cell_w = col_w(dow);
                 // (Of a row: the cell's padding and its own, its mark and
                 // gaps; then its start's.)
-                let (row_over, time_w) = (23., 31.);
-                let name_px = |e: &EventVm| line_px(shown_subject(e)) * 0.96;
+                // (Widths by the letters, at the row's sizes: a name's, and
+                // its own start's with the gap before it.)
+                let row_over = 23.;
+                let name_px = |e: &EventVm| line_px(shown_subject(e)) * 0.89;
+                let time_px = |e: &EventVm| e.start.map_or(0., |s| line_px(&s.format("%-I:%M").to_string()) * 0.82 + 4.);
                 // One line a meeting, its start in quieter text at the
                 // row's end: left out only where the name would be left
                 // under eight letters' room and doesn't fit beside it
                 // (its time is then under the pointer).
-                let timed_row = |e: &EventVm| !e.all_day && (name_px(e) + time_w <= cell_w - row_over || cell_w - row_over - time_w >= 46.);
+                // (And where the name is whole without its start but cut
+                // beside it, the name has the row: it is what tells one
+                // meeting from another.)
+                let timed_row = |e: &EventVm| {
+                    let room = cell_w - row_over;
+                    !e.all_day && (name_px(e) + time_px(e) <= room || (room - time_px(e) >= 46. && name_px(e) > room - 3.))
+                };
                 let live_n = evs.iter().filter(|e| !e.cancelled).count();
                 let mut plan: Vec<&EventVm> = evs.iter().filter(|e| !e.cancelled).take(room).copied().collect();
                 let spare = room.saturating_sub(plan.len());
@@ -3161,12 +3203,20 @@ impl AppRoot {
                         Some("Accepted") => "Accepted",
                         Some("TentativelyAccepted") => "Tentative",
                         Some("Declined") => "Declined",
-                        _ => "Awaiting your answer",
+                        _ => "Not answered",
                     };
-                    let tip = SharedString::from(match (e.start, e.end) {
-                        (Some(s), Some(en)) if !e.all_day => format!("{name} · {} – {} · {said}", s.format("%-I:%M"), en.format("%-I:%M %p")),
-                        _ => name.to_string(),
-                    });
+                    let tip = event_tip(
+                        name.to_string(),
+                        match (e.start, e.end) {
+                            (Some(s), Some(en)) if !e.all_day => format!("{} – {} · {said}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+                            _ => String::new(),
+                        },
+                    );
+                    // An all-day event that runs over days is one bar
+                    // across their cells: its name on its first day (or
+                    // the week's), its ends square where it goes on.
+                    let (first_day, last_day) = if e.all_day { all_day_span(e) } else { (day, day) };
+                    let (from_before, runs_on) = (first_day < day && dow > 0, last_day > day && dow < 6);
                     cell = cell.child(
                         h_flex()
                             .id(SharedString::from(format!("evm-{}", e.id)))
@@ -3182,7 +3232,10 @@ impl AppRoot {
                             // (The one the keyboard is on.)
                             .when(focused, |d| d.bg(t.overlay_strong).border_1().border_color(t.accent))
                             .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
-                            .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
+                            .when(!self.prefs.streamer_mode, |d| d.tooltip(tip))
+                            // (Out to the cell's own edge, over its padding and rule.)
+                            .when(from_before, |d| d.ml(px(-3.)).rounded_l_none())
+                            .when(runs_on, |d| d.mr(px(-3.)).rounded_r_none())
                             .when(!e.all_day, |d| d.child(div().flex_none().w(px(9.)).flex().justify_center().child(mark)))
                             .cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, {
@@ -3194,7 +3247,7 @@ impl AppRoot {
                                 })
                             })
                             .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                            .child(div().flex_1().min_w_0().truncate().child(self.name_el(name)))
+                            .child(div().flex_1().min_w_0().truncate().child(if from_before { "\u{a0}".into_any_element() } else { self.name_el(name) }))
                             .children(time.map(|time| div().flex_none().text_size(px(10.)).text_color(t.text_tertiary).child(time))),
                     );
                 }
@@ -3376,6 +3429,19 @@ fn drawn_response(e: &EventVm) -> Option<&str> {
     [None, Some("TentativelyAccepted"), Some("Declined")][e.subject.len() % 3]
 }
 
+/// What a meeting says under the pointer: its whole name, on as many
+/// lines as it needs in a narrow column, with its time and your answer
+/// under it.
+fn event_tip(name: String, detail: String) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |window, cx| {
+        let (name, detail) = (name.clone(), detail.clone());
+        gpui_component::tooltip::Tooltip::element(move |_, _| {
+            v_flex().max_w(px(280.)).gap(px(1.)).child(div().child(name.clone())).when(!detail.is_empty(), |d| d.child(div().opacity(0.7).child(detail.clone())))
+        })
+        .build(window, cx)
+    }
+}
+
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Room {
@@ -3452,17 +3518,19 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // the accent for one that waits on you, a question for tentative, a
     // barred circle for declined. (Nothing on what has ended.)
     // (In a conflict's block a row has no outline to be hollow, and
-    // keeps its mark.)
-    let unanswered = !answered && !e.cancelled && !active && !past;
+    // keeps its mark. So does what has ended, a step back: which answer
+    // it had is still told.)
+    let unanswered = !answered && !e.cancelled && !active;
+    let mark_tone = if past { t.text_tertiary } else { t.text };
     let mark = |size: f32| -> Option<AnyElement> {
         match e.response.as_deref() {
             _ if !unanswered => None,
-            Some("TentativelyAccepted") => Some(icon("circle-help", size, t.text).into_any_element()),
-            Some("Declined") => Some(icon("ban", size, t.text_secondary).into_any_element()),
+            Some("TentativelyAccepted") => Some(icon("circle-help", size, mark_tone).into_any_element()),
+            Some("Declined") => Some(icon("ban", size, if past { t.text_tertiary } else { t.text_secondary }).into_any_element()),
             // A ring, as in the month and the agenda: hollow reads as
             // still open, a filled dot as settled. (The text's own colour:
             // the accent is left to today, now and what is pressed.)
-            _ => Some(div().size(px(10.)).rounded_full().border_2().border_color(t.text).into_any_element()),
+            _ => Some(div().size(px(10.)).rounded_full().border_2().border_color(mark_tone).into_any_element()),
         }
     };
     let declined = unanswered && e.response.as_deref() == Some("Declined");
@@ -3543,7 +3611,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let title_rows = if in_conflict {
         lines.max(1)
     } else if cramped {
-        (((height - 8. - join_line - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
+        (((height - 8. - join_line - if shows_time { 16. } else { 0. }) / 15.).floor() as usize).max(1)
     } else {
         // The lines its height holds, under its own padding and over its
         // time's row: two in a half hour, a third in an hour.
@@ -3568,7 +3636,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // layout: cut at a word it gave up letters the row had room for.)
     let subject = if cramped && wrap_title && width > 0. && !(in_conflict && title_rows <= 1) {
         // (Less the room its answer's mark has in its corner.)
-        cut_at_word(name, ((width - if in_conflict { 30. + own_time.as_deref().map_or(0., |time| line_px(time) + 2.) } else if unanswered { 29. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
+        cut_at_word(name, ((width - if in_conflict { 30. + own_time.as_deref().map_or(0., |time| line_px(time) + 2.) } else if unanswered { 29. } else { 14. }) / if in_conflict { 6.3 } else { 6.9 }).floor() as usize, title_rows)
     } else {
         name.to_string()
     };
@@ -3593,17 +3661,19 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // A strip always says when: its whole range beside a name that leaves
     // the room, else its start alone (the grid says which half of the
     // day), the name cut to make way. Widths are from the letters.
-    let start = e.start.filter(|_| one_row && !cramped && (width <= 0. || width >= 76.)).map(|s| {
+    let start = e.start.filter(|_| one_row && (width <= 0. || width >= if cramped { 58. } else { 76. })).map(|s| {
         let whole = match e.end {
             Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
             None => s.format("%-I:%M %p").to_string(),
         };
         if width <= 0. || line_px(&e.subject) + line_px(&whole) + 10. <= width - 13. { whole } else { s.format("%-I:%M").to_string() }
     });
-    // (Its start gives way before a name is cut that would otherwise be
-    // whole, or is left under fifteen letters' room: the strip's own
-    // place on the grid says when.)
-    let start = start.filter(|time| width <= 0. || width - 13. - line_px(time) - if unanswered { 26. } else { 10. } >= line_px(name).min(100.));
+    // (Its start gives way before the name is left under ten letters'
+    // room: the strip's own place on the grid says when.)
+    // (Judged with a mark's room kept whatever the answer, so the
+    // strips of one meeting down a week read alike. Beside another
+    // meeting a strip keeps its start and gives up its name's letters.)
+    let start = start.filter(|time| cramped || width <= 0. || width - 13. - line_px(time) - 26. >= line_px(name).min(65.));
     let join_pill = joinable
         .then(|| e.join_url.clone())
         .flatten()
@@ -3660,9 +3730,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .min_w_0()
         .items_start()
         .gap(px(if one_row { 3. } else { 5. }))
-        // An answer still owed is a small ring before the title too, on a
-        // card of any width: found at a glance, where the fainter ground
-        // alone is not.
+        // (A strip's mark, and a conflict's row's, before its name, as a
+        // month's row has it; a card's is in its corner.)
+        .children(mark(13.).filter(|_| one_row || in_conflict).map(|mark| div().flex_none().h(px(if in_conflict { CONFLICT_LINE_H } else { 16. })).flex().items_center().child(mark)))
         .child(
             div()
                 .min_w_0()
@@ -3670,9 +3740,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // card's title is what tells it from its neighbour.
                 // On one row the title has what the start and the mark
                 // leave, and they sit at the trailing edge, card after card.
-                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped && !roomy_strip, |d| d.flex_1()) })
-                .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
-                .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
+                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !roomy_strip, |d| d.flex_1()) })
+                .text_size(px(12.))
+                .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 15. })))
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(if side || height < 48. || join_under { 15. } else { 16. })))
                 .font_weight(FontWeight::MEDIUM)
@@ -3683,8 +3753,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
-        // (A strip's mark after its name; a card's is in its corner.)
-        .children(mark(13.).filter(|_| one_row || in_conflict).map(|mark| div().flex_none().h(px(if in_conflict { CONFLICT_LINE_H } else { 16. })).flex().items_center().child(mark)))
         .when(unanswered && !one_row && !in_conflict, |d| d.pr(px(15.)))
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
@@ -3692,7 +3760,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .children(start.map(|s| div().flex_none().pl(px(if roomy_strip { 6. } else { 2. })).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
         .children(strip_join);
     let detail = |text: String| {
-        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side || join_under, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
+        div().min_w_0().truncate().text_size(px(12.)).when(height < 44. || side || join_under, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
     };
     // The whole title and time under the pointer, whatever the card had
     // room for.
@@ -3703,9 +3771,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         Some("Accepted") => "Accepted",
         Some("TentativelyAccepted") => "Tentative",
         Some("Declined") => "Declined",
-        _ => "Awaiting your answer",
+        _ => "Not answered",
     };
-    let tip = SharedString::from(if whole_range.is_empty() { format!("{} · {answer}", e.subject) } else { format!("{} · {} · {answer}", e.subject, whole_range) });
+    let tip = event_tip(e.subject.clone(), if whole_range.is_empty() { answer.to_string() } else { format!("{whole_range} · {answer}") });
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -3718,8 +3786,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one surface, not a card of its own: the block is the time they
         // share.
         .when(!in_conflict, |d| d.bg(fill))
-        .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
-        .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
+        // (An outlined card stays hollow under the pointer, its outline
+        // brighter: filled, it read as accepted.)
+        .hover(|d| if in_conflict { d.bg(t.overlay) } else if hollow { d.border_color(crate::theme::mix(t.canvas, t.text, 0.6)) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
+        .when(!streamer, |d| d.tooltip(tip))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else if one_row { 6. } else { 7. }))
         .pr(px(if cramped { 2. } else if one_row { 3. } else { 4. }))

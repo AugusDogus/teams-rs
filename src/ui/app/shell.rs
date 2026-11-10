@@ -138,22 +138,18 @@ impl AppRoot {
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
             activity_count: self.activity_unread(),
             space,
-            agenda_upcoming: {
-                let (first, last) = self.cal_range();
-                let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
-                day == chrono::Local::now().date_naive()
-            },
+            agenda_upcoming: self.agenda_from() == super::calendar::cal_now().date_naive(),
             // The agenda takes the list's place under the month, when asked for.
             agenda: (home && self.view == AppView::Calendar && self.prefs.calendar_agenda_open).then(|| self.today_agenda()),
-            // The day the agenda starts from: the one picked in the days
-            // shown (today, until another is).
+            // The days the agenda covers: the ones the grid shows (from
+            // today, where today is among them).
             agenda_span: {
-                let (first, last) = self.cal_range();
-                let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
+                let (_, last) = self.cal_range();
+                let day = self.agenda_from();
                 // The days it covers ("Tue, Nov 10 – Fri, Nov 13"), beside its name.
                 let last = last - chrono::Duration::days(1);
                 // (From today it is what is left: "from now", said so.)
-                if day == chrono::Local::now().date_naive() {
+                if day == super::calendar::cal_now().date_naive() {
                     if day == last { "from now, today".to_string() } else { format!("from now to {}", last.format("%a, %b %-d")) }
                 } else if day == last {
                     day.format("%a, %b %-d").to_string()
@@ -511,14 +507,20 @@ impl AppRoot {
     /// from today on when today is among them, each day in order (all-day
     /// ones first) under its heading, with the whole title and time range
     /// a narrow card in the grid can't hold.
+    /// The first day the agenda lists: the first the grid shows, or
+    /// today where today is among them (what is behind you is left out).
+    fn agenda_from(&self) -> chrono::NaiveDate {
+        let (first, last) = self.cal_range();
+        let today = super::calendar::cal_now().date_naive();
+        if (first..last).contains(&today) { today } else { first }
+    }
+
     fn today_agenda(&self) -> Vec<crate::ui::sidebar::AgendaItem> {
         // (The grid's own clock, so the two agree about what is left today.)
         let now = super::calendar::cal_now();
         let today = now.date_naive();
-        let (first, last) = self.cal_range();
-        // From the day picked in the days shown (today, until another is
-        // picked): a crowded day's meetings are then the ones listed.
-        let from = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
+        let (_, last) = self.cal_range();
+        let from = self.agenda_from();
         let mut items = Vec::new();
         for day in from.iter_days().take_while(|d| *d < last) {
             let offset = (day - today).num_days();
@@ -1429,10 +1431,20 @@ impl AppRoot {
                     let mut views = h_flex().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.overlay);
                     for (id, label, view, tip) in [
                         ("cal-d", "Day", CalView::Day, "Day (D)"),
+                        ("cal-3", "3 days", CalView::ThreeDays, "3 days (3)"),
                         ("cal-ww", "Work week", CalView::WorkWeek, "Work week (X)"),
                         ("cal-w", "Week", CalView::Week, "Week (W)"),
                         ("cal-m", "Month", CalView::Month, "Month (M)"),
                     ] {
+                        // (Beside the sidebar the bar has no room for a
+                        // fifth: three days is its key's there, and the
+                        // one shown when it is on.)
+                        if view == CalView::ThreeDays && self.chat_area_w < 860. && self.cal_view != CalView::ThreeDays {
+                            continue;
+                        }
+                        if view == CalView::Day && self.chat_area_w < 860. && self.cal_view == CalView::ThreeDays {
+                            continue;
+                        }
                         let on = self.cal_view == view;
                         views = views.child(
                             div()

@@ -172,6 +172,8 @@ impl HistoryShare {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalView {
     Day,
+    /// Three days from the one picked.
+    ThreeDays,
     WorkWeek,
     Week,
     Month,
@@ -180,6 +182,13 @@ enum CalView {
 /// Height of one hour row in the calendar time grid: a half-hour
 /// meeting has room for its title and its time.
 const HOUR_H: f32 = 76.0;
+/// The heights an hour can be zoomed to (Ctrl+Shift+, and Ctrl+Shift+.),
+/// and the one in use: read wherever the grid is laid out or measured.
+const HOUR_H_STEPS: [f32; 5] = [52., 64., HOUR_H, 92., 112.];
+static HOUR_H_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(HOUR_H as u32);
+fn hour_h() -> f32 {
+    HOUR_H_NOW.load(std::sync::atomic::Ordering::Relaxed) as f32
+}
 /// The calendar's pane of its month and agenda, beside the grid.
 /// The rail of the app's places, down the window's leading edge.
 const STRIP_W: f32 = 56.;
@@ -1362,6 +1371,8 @@ pub struct Prefs {
     /// The agenda pane is open beside the calendar's grid (closed, the
     /// week has the window's width).
     pub calendar_agenda_open: bool,
+    /// The height of an hour on the calendar's grid, in pixels.
+    pub calendar_hour_h: f32,
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
@@ -1502,6 +1513,7 @@ impl Default for Prefs {
             own_bubbles: false,
             calendar_month_open: false,
             calendar_agenda_open: false,
+            calendar_hour_h: HOUR_H,
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
@@ -1757,6 +1769,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut prefs = Prefs::load();
+        // (The calendar's hour height, as last zoomed.)
+        HOUR_H_NOW.store(prefs.calendar_hour_h.clamp(HOUR_H_STEPS[0], HOUR_H_STEPS[HOUR_H_STEPS.len() - 1]) as u32, std::sync::atomic::Ordering::Relaxed);
         // A test copy can be shown in another palette than the user's
         // ("default" for the app's own, or a palette's id such as
         // "builtin:grove:dark"); it saves nothing, so theirs stays.
