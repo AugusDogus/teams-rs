@@ -702,6 +702,9 @@ pub struct AppRoot {
     event_menu: Option<(EventVm, gpui::Point<Pixels>)>,
     /// A right-clicked link's menu: the link and where it was clicked.
     link_menu: Option<(String, gpui::Point<Pixels>)>,
+    /// The link the pointer is over in a transcript, and whose: its whole
+    /// address is shown at that transcript's foot.
+    hovered_link: Option<(Pane, String)>,
     /// The newest message id known per conversation, from pushes and
     /// polls: a poll that finds a newer one found a message the push
     /// channel missed (see `notify_missed`).
@@ -732,6 +735,9 @@ pub struct AppRoot {
     /// Fetched inline message images, keyed by AMS object id.
     msg_images: HashMap<String, Arc<gpui::Image>>,
     msg_images_requested: std::collections::HashSet<String>,
+    /// The loaded pictures that read as a page (a screenshot, a table):
+    /// shown as wide as the column has (`media::reads_as_page`).
+    msg_image_pages: std::collections::HashSet<String>,
     /// Full-resolution renditions, fetched when an image is expanded.
     msg_images_full: HashMap<String, Arc<gpui::Image>>,
     msg_image_full_dims: HashMap<String, (f32, f32)>,
@@ -2067,6 +2073,7 @@ impl AppRoot {
             cal_just_dragged: false,
             event_menu: None,
             link_menu: None,
+            hovered_link: None,
             newest_seen: HashMap::new(),
             channel_notify: HashMap::new(),
             channel_notify_pending: HashSet::new(),
@@ -2090,6 +2097,7 @@ impl AppRoot {
             known_names: Vec::new(),
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
+            msg_image_pages: std::collections::HashSet::new(),
             msg_images_full: HashMap::new(),
             msg_image_full_dims: HashMap::new(),
             msg_images_full_requested: std::collections::HashSet::new(),

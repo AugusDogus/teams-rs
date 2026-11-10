@@ -1107,6 +1107,23 @@ impl AppRoot {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
+            // Each preview is named for the appearance it is for, small;
+            // the one in use there says so, in the text's colour.
+            let half = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
+                div().flex().flex_col().items_center().gap(px(5.)).child(orb).child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(13.))
+                        .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                        .text_color(if on { theme.text } else { theme.text_tertiary })
+                        .child(match (dark, on) {
+                            (false, false) => "Light",
+                            (false, true) => "Light · in use",
+                            (true, false) => "Dark",
+                            (true, true) => "Dark · in use",
+                        }),
+                )
+            };
             div()
                 .min_w_0()
                 .rounded(px(12.))
@@ -1119,15 +1136,15 @@ impl AppRoot {
                 .child(div().h(px(28.)).px(px(14.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
                 .child(
                     div()
-                        .h(px(72.))
+                        .h(px(92.))
                         .px(px(10.))
                         .pb(px(8.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(12.))
-                        .child(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx))
-                        .child(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx)),
+                        .child(half(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
+                        .child(half(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
@@ -1260,11 +1277,7 @@ impl AppRoot {
                         ),
                     )
                     // How the two are chosen, in a line.
-                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
-                        "Light palette: {} · Dark palette: {}. Each theme shows its light palette on the left and its dark one on the right.",
-                        palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
-                        palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
-                    )))
+                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for Light and one for Dark."))
                     .child(library),
             )
             // Its sections spaced as every other page's are (the gap above
@@ -1698,15 +1711,4 @@ fn theme_swatch(t: &Theme) -> AnyElement {
                 .child(line(34., t.text_secondary)),
         )
         .into_any_element()
-}
-
-/// A chosen palette's name, as its card shows it: the app's own is "Teams".
-fn palette_name(id: Option<&str>, imported: &[crate::theme::ImportedTheme]) -> String {
-    let Some(id) = id else { return "Teams".to_string() };
-    crate::theme::built_in_palettes()
-        .iter()
-        .find(|p| p.theme_id(false) == id || p.theme_id(true) == id)
-        .map(|p| p.name.clone())
-        .or_else(|| imported.iter().find(|t| t.id == id).map(|t| t.name.clone()))
-        .unwrap_or_else(|| "Teams".to_string())
 }

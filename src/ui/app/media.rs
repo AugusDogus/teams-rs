@@ -52,6 +52,20 @@ impl AppRoot {
     }
 
     /// Fetch inline message images we haven't requested yet.
+    /// Finds out, off the UI thread, whether a loaded picture reads as a
+    /// page (`reads_as_page`), for the size it is shown at.
+    fn sort_message_image(&mut self, oid: String, image: Arc<gpui::Image>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            if cx.background_spawn(async move { reads_as_page(image.bytes()) }).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.msg_image_pages.insert(oid);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn fetch_message_images(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         for oid in ids {
             // Remote pictures are drawn from their URL by gpui itself.
@@ -65,8 +79,9 @@ impl AppRoot {
                     self.msg_image_dims.insert(oid.clone(), dims);
                 }
                 let fmt = guess_image_format(&bytes);
-                self.msg_images
-                    .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                let image = Arc::new(gpui::Image::from_bytes(fmt, bytes));
+                self.sort_message_image(oid.clone(), image.clone(), cx);
+                self.msg_images.insert(oid, image);
                 continue;
             }
             let client = self.client.clone();
@@ -96,8 +111,9 @@ impl AppRoot {
                         this.msg_image_dims.insert(oid.clone(), dims);
                     }
                     let fmt = guess_image_format(&bytes);
-                    this.msg_images
-                        .insert(oid, Arc::new(gpui::Image::from_bytes(fmt, bytes)));
+                    let image = Arc::new(gpui::Image::from_bytes(fmt, bytes));
+                    this.sort_message_image(oid.clone(), image.clone(), cx);
+                    this.msg_images.insert(oid, image);
                     // The image's real size replaces a placeholder; the list
                     // re-measures that message (its content key changes) and,
                     // if following the tail, stays at the end by itself.
@@ -1328,12 +1344,12 @@ impl AppRoot {
                     let scale = (max_w / w).min(420. / h).min(1.0);
                     (w * scale, h * scale)
                 };
-                let (w, h) = im
-                    .w
-                    .zip(im.h)
-                    .or_else(|| self.msg_image_dims.get(&im.id).copied())
-                    .map(fit)
-                    .unwrap_or((max_w, 240.));
+                // A screenshot or a page is for its words, so it is fitted
+                // from its own size, as wide as the column has; a
+                // photograph or a GIF keeps the smaller size it was sent at.
+                let own = self.msg_image_dims.get(&im.id).copied();
+                let page = self.msg_image_pages.contains(&im.id);
+                let (w, h) = own.filter(|_| page).or(im.w.zip(im.h)).or(own).map(fit).unwrap_or((max_w, 240.));
                 if let Some(url) = &im.url {
                     // Fetched, decoded and (for a GIF) animated by gpui's
                     // image loader; sized from the tag's declared size. The
@@ -1573,6 +1589,52 @@ pub(super) fn image_dimensions(bytes: &[u8]) -> Option<(f32, f32)> {
         .into_dimensions()
         .ok()
         .map(|(w, h)| (w as f32, h as f32))
+}
+
+/// Whether a picture reads as a page (a screenshot, a document, a table):
+/// half of it or more is one flat ground, as a photograph's seldom is.
+/// From a coarse grid of its pixels, each colour rounded so a JPEG's noise
+/// counts as one (the two fullest bins together: a ground can sit on a
+/// bin's edge).
+pub(super) fn reads_as_page(bytes: &[u8]) -> bool {
+    let Ok(image) = image::load_from_memory(bytes) else { return false };
+    let image = image.to_rgb8();
+    let (w, h) = image.dimensions();
+    if w < 200 || h < 60 {
+        return false;
+    }
+    let mut bins: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
+    let mut total = 0u32;
+    for y in (0..h).step_by((h / 48).max(1) as usize) {
+        for x in (0..w).step_by((w / 64).max(1) as usize) {
+            let [r, g, b] = image.get_pixel(x, y).0;
+            *bins.entry([r >> 4, g >> 4, b >> 4]).or_default() += 1;
+            total += 1;
+        }
+    }
+    let mut fullest: Vec<u32> = bins.into_values().collect();
+    fullest.sort_unstable_by(|a, b| b.cmp(a));
+    fullest.iter().take(2).sum::<u32>() * 2 >= total
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::reads_as_page;
+
+    fn png(pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+        let image = image::RgbImage::from_fn(320, 200, |x, y| image::Rgb(pixel(x, y)));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).ok();
+        bytes
+    }
+
+    /// Words on a flat ground are a page; a picture of many colours is not.
+    #[test]
+    fn a_flat_ground_is_a_page_and_a_photograph_is_not() {
+        assert!(reads_as_page(&png(|x, y| if y % 20 < 3 && x % 7 < 4 { [230, 230, 230] } else { [12, 12, 14] })));
+        assert!(!reads_as_page(&png(|x, y| [(x * 255 / 320) as u8, (y * 255 / 200) as u8, ((x + y) % 256) as u8])));
+        assert!(!reads_as_page(b"not a picture"));
+    }
 }
 
 /// Guess an image format from magic bytes; defaults to JPEG.

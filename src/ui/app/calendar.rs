@@ -2495,13 +2495,16 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     } else {
         crate::theme::mix(t.canvas, t.text, 0.08)
     };
-    let fill = if past { crate::theme::mix(t.canvas, fill, 0.5) } else { fill };
+    let fill = if past { crate::theme::mix(t.canvas, fill, 0.4) } else { fill };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
     let side = lanes > 1 && !in_conflict && room != Room::Cramped;
     let range = match (e.start, e.end) {
-        (Some(s), _) if room == Room::Cramped || (side && width < 150.) => s.format("%-I:%M %p").to_string(),
+        (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
+        // (Beside another meeting the range is its two times alone: the
+        // grid says which half of the day.)
+        (Some(s), Some(en)) if side && width < 150. => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M")),
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
             format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
@@ -2526,17 +2529,17 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // A half-hour's card whose name doesn't fit a line with its start gives
     // both its lines to the name (the grid says when); so does a narrow
     // card beside another, on as many lines as it has.
-    let narrow_side = lanes > 1 && !in_conflict && room != Room::Cramped && width > 0. && width < 120.;
-    let long_name = width > 0. && e.subject.chars().count() as f32 * 6.7 + 64. > width - 13.;
-    let two_line_half = height >= 34. && height < 40. && long_name && !in_conflict && room != Room::Cramped;
-    let one_row = height < 40.0 && !in_conflict && !two_line_half;
+    // Two forms and no third: a strip too short for two lines is its name
+    // with its start at its end; any taller card, a half-hour's included,
+    // is its name over its time's range.
+    let one_row = height < 34.0 && !in_conflict;
     let cramped = room == Room::Cramped;
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
     // A half-hour card is one form: its title on a line, its time under it.
-    let wrap_title = (!one_row && height >= 48.0 || in_conflict || two_line_half) && !streamer;
+    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
@@ -2544,7 +2547,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Side by side, a long title takes the line its time would have:
     // the title is what tells the card from its neighbour, and the grid
     // says when it starts.
-    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict && !narrow_side && !two_line_half;
+    let shows_time = !one_row && !in_conflict;
     // Side by side, the title has the lines its height leaves over the
     // time's, and is cut at a word, not through one.
     // A conflict's label has its slot's lines, set close.
@@ -2558,8 +2561,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         let pad = if height < 40. { 4. } else { 8. };
         // (Beside another meeting its lines are set a pixel closer, so an
         // hour's card holds three of its name over its time.)
-        let line = if side || two_line_half { 15. } else { 16. };
-        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, if narrow_side { 4 } else { 3 })
+        let line = if side || height < 48. { 15. } else { 16. };
+        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, 3)
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2619,7 +2622,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(answered && !e.cancelled, |d| {
             // (Accepted, or yours: a tick, so its colour only backs up
             // what the mark says.)
-            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 12., if past { t.text_tertiary } else { t.text_secondary })))
+            d.child(div().flex_none().h(px(16.)).flex().items_center().child(icon("check", 12., t.text_secondary)))
         })
         .when(!answered && !e.cancelled, |d| {
             d.child(
@@ -2640,9 +2643,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
-                .when(!cramped && !one_row, |d| d.line_height(px(if side || two_line_half { 15. } else { 16. })))
+                .when(!cramped && !one_row, |d| d.line_height(px(if side || height < 48. { 15. } else { 16. })))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if past { t.text_secondary } else { t.text })
+                // (Ended: its name a little back, still the text's colour
+                // in the main; its ground and its time are what dim.)
+                .text_color(if past { crate::theme::mix(t.text_secondary, t.text, 0.7) } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
@@ -2651,7 +2656,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .children(start.map(|s| div().flex_none().w(px(58.)).flex().justify_end().text_size(px(12.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
         ;
     let detail = |text: String| {
-        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
+        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
     };
     // The whole title and time under the pointer, whatever the card had
     // room for.

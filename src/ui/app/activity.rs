@@ -1083,12 +1083,12 @@ impl AppRoot {
                                     .text_size(px(13.))
                                     .line_height(px(19.))
                                     .child(div().flex_none().text_color(t.text_secondary).child(first.actor.clone()))
-                                    .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if unread { t.text } else { t.text_secondary }).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_tertiary }).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(first))),
                             )
                             // The latest of them in its words.
-                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
                     ),
             )
             .into_any_element()
@@ -1118,6 +1118,10 @@ impl AppRoot {
         let (verb, place) = self.activity_line(a);
         // What was said to you, as against what happened round you.
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
+        // What asks something of you (a mention, a reply, an invitation)
+        // is named firmly; a reaction, which asks nothing, stands back.
+        let asks = to_you || verb == "invited you";
+        let reaction = matches!(a.kind, ActivityKind::Reaction { .. });
         // (A notice from the calendar names its sender without their id:
         // found by the name, for their picture.)
         let avatar_id = a.actor_id.clone().or_else(|| self.names.iter().find(|(_, name)| **name == a.actor).map(|(id, _)| id.clone())).unwrap_or_default();
@@ -1147,7 +1151,9 @@ impl AppRoot {
         // a notice from the calendar, which says so with its picture and
         // its verb.
         let place = self.row_place(a);
-        let lead = place.map(|place| format!("{place} · ")).unwrap_or_default();
+        // (Every second line is where, then what: a notice from the
+        // calendar is of a meeting.)
+        let lead = place.map(|place| format!("{place} · ")).or_else(|| a.meeting.is_some().then(|| "Meeting · ".to_string())).unwrap_or_default();
         div()
             .h(px(self.activity_row_h(a)))
             .px(px(8.))
@@ -1210,12 +1216,12 @@ impl AppRoot {
                                 // is the reason to look: in the text's colour
                                 // and a step heavier where it was said to
                                 // you, bold while it is new.
-                                .child(div().flex_none().text_color(t.text_secondary).child(a.actor.clone()))
+                                .child(div().flex_none().when(asks, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if asks { t.text } else { t.text_secondary }).child(a.actor.clone()))
                                 .child(
                                     div()
                                         .flex_none()
-                                        .font_weight(if unread { FontWeight::SEMIBOLD } else if to_you { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                                        .text_color(if to_you || unread { t.text } else { t.text_secondary })
+                                        .font_weight(if asks { FontWeight::SEMIBOLD } else if unread && !reaction { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+                                        .text_color(if asks || unread { t.text } else if reaction { t.text_tertiary } else { t.text_secondary })
                                         .child(verb),
                                 )
                                 .child(div().flex_1().min_w(px(4.)))
@@ -1238,7 +1244,7 @@ impl AppRoot {
                                 // What was said to you is in the text's
                                 // colour, on two lines where it needs them;
                                 // the rest stands back on one.
-                                .text_color(if unread || to_you { t.text } else { t.text_tertiary })
+                                .text_color(if asks || (unread && !reaction) { t.text } else if unread { t.text_secondary } else { t.text_tertiary })
                                 .map(|d| if words_wrap(a, lead.chars().count(), self.prefs.activity_list_w) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()

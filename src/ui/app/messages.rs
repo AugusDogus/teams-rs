@@ -506,7 +506,7 @@ impl AppRoot {
     /// Seen lists who has read this far when pointed at.
     fn receipt_el(&self, receipt: Receipt, seen_by: &[(String, String)], ix: usize, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (label, color) = match receipt {
-            Receipt::Seen => ("Seen", t.text_secondary),
+            Receipt::Seen => ("Seen", t.text_tertiary),
             Receipt::Sent => ("Sent", t.text_tertiary),
             Receipt::Sending => ("Sending", t.text_tertiary),
             Receipt::Failed => ("Not sent", t.danger),
@@ -517,7 +517,7 @@ impl AppRoot {
         div()
             .id(("seen", ix))
             .relative()
-            .text_size(px(12.))
+            .text_size(px(11.5))
             .text_color(color)
             .child(label)
             .when(listed, |d| {
@@ -814,6 +814,7 @@ impl AppRoot {
         for img in &msg.images {
             self.msg_image_dims.get(&img.id).map(|d| (d.0.to_bits(), d.1.to_bits())).hash(&mut h);
             self.msg_images.contains_key(&img.id).hash(&mut h);
+            self.msg_image_pages.contains(&img.id).hash(&mut h);
         }
         // The cards under the text: a link preview taken off shortens the item.
         msg.links.len().hash(&mut h);
@@ -1000,7 +1001,7 @@ impl AppRoot {
                 .gap(px(10.))
                 .pt(px(if in_channel { 8. } else { 14. }))
                 .child(div().flex_1().h(px(1.)).bg(rule))
-                .child(div().text_size(px(12.)).text_color(color).child(label))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(color).child(label))
                 .child(div().flex_1().h(px(1.)).bg(rule))
         };
         v_flex()
@@ -1010,7 +1011,7 @@ impl AppRoot {
             // the new-messages line keeps its colour throughout.
             // In a channel each post closes on its own rule: the day is a
             // label in the room between two posts, not a second rule.
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, t.border)))
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), crate::theme::mix(t.text_secondary, t.text, 0.5), t.border)))
             .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
@@ -1543,6 +1544,7 @@ impl AppRoot {
                             .id("transcript")
                             .size_full()
                             .px(px(20.))
+
                             .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
                             .child(
                                 list(
@@ -1564,6 +1566,59 @@ impl AppRoot {
                             ),
                     )
                     .child(wheel_capture)
+                    // The link under the pointer, noted once the text has
+                    // painted (which is when the text says which it is):
+                    // where it differs from the one shown, the next frame
+                    // shows it. Another pane's is left to that pane.
+                    .child({
+                        let app = cx.entity().downgrade();
+                        let shown = self.hovered_link.clone();
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let pointer = window.mouse_position();
+                                let here = bounds.contains(&pointer).then(|| AppRoot::link_at(pointer)).flatten();
+                                let now = match (here, &shown) {
+                                    (Some(url), _) => Some((pane, url)),
+                                    (None, Some((over, _))) if *over == pane => None,
+                                    (None, other) => other.clone(),
+                                };
+                                if now != shown {
+                                    let app = app.clone();
+                                    window.on_next_frame(move |_, cx| {
+                                        app.update(cx, |this, cx| {
+                                            this.hovered_link = now;
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                    });
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                    })
+                    // Where a link goes, in full, while the pointer is on
+                    // it: an address drawn short is whole here, as at the
+                    // foot of a browser's window.
+                    .children(self.hovered_link.clone().filter(|(over, _)| *over == pane).map(|(_, url)| {
+                        div()
+                            .absolute()
+                            .left(px(14.))
+                            .bottom(px(composer_h + COMPOSER_FADE + 2.))
+                            .max_w(px(560.))
+                            .h(px(22.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .bg(t.raised)
+                            .border_1()
+                            .border_color(t.border_strong)
+                            .text_size(px(11.5))
+                            .text_color(t.text_secondary)
+                            .child(div().min_w_0().truncate().child(url))
+                    }))
                     // What scrolls up under the header fades out there
                     // rather than being sliced by its edge.
                     .child(
@@ -1594,9 +1649,9 @@ impl AppRoot {
                             .bg(t.canvas)
                             .border_b_1()
                             .border_color(t.border)
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
+                            .text_color(crate::theme::mix(t.text_secondary, t.text, 0.5))
                             .child(day)
                     }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
@@ -1995,7 +2050,7 @@ impl AppRoot {
                                 .child(self.header_stand_in(
                                     msg,
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(px(11.5))
                                         .text_color(t.text_tertiary)
                                         .child(clock_time(msg))
                                         .into_any_element(),
@@ -2094,8 +2149,8 @@ impl AppRoot {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.))
-                                        .text_color(t.text_secondary)
+                                        .text_size(px(11.5))
+                                        .text_color(t.text_tertiary)
                                         .child(clock_time(msg)),
                                 )
                                 .into_any_element(),
@@ -2249,7 +2304,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-…-larkspur.vercel.app/chat/…e7d7f";
+        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string()), ("larkspur.example/a?b=1&c=2".to_string(), "https://larkspur.example/a?b=1&c=2".to_string())]);
         assert_eq!(
             shown,
@@ -2260,7 +2315,7 @@ mod link_tests {
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
         // A site's name is whole where a line has room for it; a longer one is cut between its words.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-…-larkspur.vercel.app"));
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-tols-larkspur.vercel.app"));
         assert_eq!(
             super::short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
             Some("ask-git-t3-margot-…-larkspur.vercel.app")
@@ -2479,7 +2534,7 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
 const READING_W: f32 = 520.;
 
 /// The longest a site's name is drawn whole.
-const SITE_SHOWN: usize = 34;
+const SITE_SHOWN: usize = 48;
 /// The longest a path is shown whole after its site.
 const PATH_SHOWN: usize = 16;
 

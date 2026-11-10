@@ -410,8 +410,10 @@ impl SidebarView {
                 });
                 let (menu_id, menu_unread) = (id.clone(), unread);
                 let (tile, _) = super::app::avatar_colors(&id);
+                let whole = (!look.streamer && name.chars().count() > ((self.width - 84.) / 6.6) as usize).then(|| SharedString::from(name.clone()));
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
+                    .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
@@ -592,8 +594,14 @@ impl SidebarView {
                 .into_any_element(),
             None => avatar.into_any_element(),
         };
+        // The letters a title has room for at the list's width.
+        let room = ((self.width - 105.) / 6.4) as usize;
+        let short_title = short_group_title(&chat.title, chat.titled, room);
+        let whole = (!look.streamer && chat.title.chars().count() > room).then(|| SharedString::from(chat.title.clone()));
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
+            // (A name the list cuts is whole under the pointer.)
+            .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
@@ -658,7 +666,10 @@ impl SidebarView {
                             .text_size(px(13.5))
                             .text_color(t.sidebar_text)
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(look.chat_title_el(chat)),
+                            .child(match &short_title {
+                                Some(short) => look.name_el(short),
+                                None => look.chat_title_el(chat),
+                            }),
                     )
                     .child(match chat.preview_icon {
                         None => div()
@@ -666,7 +677,7 @@ impl SidebarView {
                             .text_size(px(12.5))
                             // The preview well under the title, so the list
                             // reads as names; an unread one a step brighter.
-                            .text_color(if chat.unread { t.text_secondary } else { t.text_tertiary })
+                            .text_color(if chat.unread { t.sidebar_text } else { t.text_secondary })
                             .child(chat.preview.clone()),
                         Some(kind) => {
                             // "You: " stays in front of the icon.
@@ -685,9 +696,9 @@ impl SidebarView {
                                 .items_center()
                                 .gap(px(3.))
                                 .text_size(px(12.5))
-                                .text_color(if chat.unread { t.text_secondary } else { t.text_tertiary })
+                                .text_color(if chat.unread { t.sidebar_text } else { t.text_secondary })
                                 .when(!prefix.is_empty(), |d| d.child(div().flex_none().child(prefix)))
-                                .child(svg_icon(name, 13., if chat.unread { t.text_secondary } else { t.text_tertiary }))
+                                .child(svg_icon(name, 13., if chat.unread { t.sidebar_text } else { t.text_secondary }))
                                 .child(div().min_w_0().truncate().child(rest.to_string()))
                         }
                     }),
@@ -707,7 +718,7 @@ impl SidebarView {
                         chat.last_time
                             .as_deref()
                             .and_then(rel_time)
-                            .map(|age| div().text_size(px(12.)).text_color(t.text_secondary).child(age)),
+                            .map(|age| div().text_size(px(11.5)).text_color(t.text_tertiary).child(age)),
                     ),
             )
             .into_any_element()
@@ -1376,3 +1387,38 @@ impl SidebarView {
     }
 }
 
+/// An unnamed group's title where the list has no room for it whole: its
+/// members' first names ("Miles, Julian, Nora +2"), so the names that tell
+/// it from the next group are not the ones cut. None where the title fits,
+/// is the group's own, or two members share a first name.
+fn short_group_title(title: &str, titled: bool, room: usize) -> Option<String> {
+    if titled || title.chars().count() <= room || !title.contains(", ") {
+        return None;
+    }
+    let (names, more) = match title.rsplit_once(" +") {
+        Some((names, more)) if !more.is_empty() && more.chars().all(|c| c.is_ascii_digit()) => (names, Some(more)),
+        _ => (title, None),
+    };
+    let firsts: Vec<&str> = names.split(", ").filter_map(|name| name.split_whitespace().next()).collect();
+    let distinct = firsts.iter().collect::<std::collections::HashSet<_>>().len() == firsts.len();
+    distinct.then(|| match more {
+        Some(more) => format!("{} +{more}", firsts.join(", ")),
+        None => firsts.join(", "),
+    })
+}
+
+#[cfg(test)]
+mod group_title_tests {
+    use super::short_group_title;
+
+    #[test]
+    fn a_long_unnamed_group_is_its_first_names() {
+        let title = "Miles Carrington, Julian Ashford, Nora Ellison +2";
+        assert_eq!(short_group_title(title, false, 27).as_deref(), Some("Miles, Julian, Nora +2"));
+        // One that fits, or has a name of its own, is left as it is.
+        assert_eq!(short_group_title("Julian Ashford, Henry Langford", false, 27), None);
+        assert_eq!(short_group_title(title, true, 27), None);
+        // Two of one first name would read as one person twice.
+        assert_eq!(short_group_title("Julian Ashford, Julian Marx, Nora Ellison", false, 27), None);
+    }
+}

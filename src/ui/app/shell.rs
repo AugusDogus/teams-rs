@@ -767,8 +767,11 @@ impl AppRoot {
             }),
             (join, _) => join,
         };
-        // When it next is, beside its name.
-        let next = details.as_ref().filter(|e| e.end.is_some_and(|end| end > now)).and_then(|e| e.start).map(|start| {
+        // When it next is, beside its name. Not while its call is running:
+        // the clock and Join say that it is on, and the bar's room is its
+        // name's.
+        let live = self.live_meeting().is_some();
+        let next = details.as_ref().filter(|e| !live && e.end.is_some_and(|end| end > now)).and_then(|e| e.start).map(|start| {
             if start <= now {
                 return "On now".to_string();
             }
@@ -784,7 +787,8 @@ impl AppRoot {
                 .flex_1()
                 .gap(px(4.))
                 .items_center()
-                .children(next.map(|when| div().ml(px(8.)).flex_none().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(when)))
+                // (It gives way before the name does.)
+                .children(next.map(|when| div().ml(px(8.)).min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(when)))
                 .child(div().flex_1().min_w(px(12.)))
                 .children(join)
                 // A meeting's chat has the way to its meeting among its
