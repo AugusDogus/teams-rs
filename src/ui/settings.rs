@@ -1014,7 +1014,7 @@ impl AppRoot {
         }
         let server = card(theme, server_rows);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents"))
-            .child(if none_yet { div().w_full().rounded(px(12.)).border_1().border_dashed().border_color(theme.border_strong).children(agent_rows) } else { card(theme, agent_rows) })
+            .child(if none_yet { div().w_full().rounded(px(12.)).border_1().border_dashed().border_color(theme.text_tertiary).children(agent_rows) } else { card(theme, agent_rows) })
             .into_any_element()
     }
 

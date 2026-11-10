@@ -938,9 +938,8 @@ impl AppRoot {
         let avatar_id = first.actor_id.clone().unwrap_or_default();
         // Where, when they were all in one place (not a chat with the
         // person, whose name is on the row already).
-        let place = Some(self.activity_place(first))
-            .filter(|place| rows.iter().filter_map(|ix| self.activity.get(*ix)).all(|a| self.activity_place(a) == *place))
-            .map(|place| if place.eq_ignore_ascii_case(&first.actor) { "Chat".to_string() } else { place });
+        // Where the latest of them was (the row's words are its message's).
+        let place = Some(self.activity_place(first)).map(|place| if place.eq_ignore_ascii_case(&first.actor) { "Chat".to_string() } else { place });
         let latest = if first.preview.eq_ignore_ascii_case("image") { "A picture".to_string() } else { first.preview.clone() };
         let (app, run) = (app.clone(), first.id.clone());
         div()

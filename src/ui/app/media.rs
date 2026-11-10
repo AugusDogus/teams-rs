@@ -1353,7 +1353,7 @@ impl AppRoot {
                             // A hairline round it: a dark picture doesn't
                             // run into a dark page.
                             .border_1()
-                            .border_color(t.border)
+                            .border_color(t.border_strong)
                             .bg(t.sidebar_item_background)
                             .child(
                                 gpui::img(gpui::SharedUri::from(url.clone()))
@@ -1409,6 +1409,11 @@ impl AppRoot {
                             .w(px(w))
                             .h(px(h))
                             .mt(px(4.))
+                            // A hairline round it, as round a picture from
+                            // the web: a dark one doesn't run into the page.
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(t.border_strong)
                             .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
                             .into_any_element(),
                     ),
