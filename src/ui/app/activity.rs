@@ -590,7 +590,7 @@ impl AppRoot {
         let sizes: std::rc::Rc<Vec<gpui::Size<Pixels>>> = std::rc::Rc::new(
             items
                 .iter()
-                .map(|item| gpui::size(px(1.), px(match item { FeedItem::Heading(_) => ACTIVITY_HEADING_H, FeedItem::Row(_) => ACTIVITY_ROW_H })))
+                .map(|item| gpui::size(px(1.), px(match item { FeedItem::Heading(_) => ACTIVITY_HEADING_H, FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, activity_row_h) })))
                 .collect(),
         );
         let weak = cx.entity().downgrade();
@@ -733,13 +733,13 @@ impl AppRoot {
         )
     }
 
-    /// One feed row, a fixed 56 px tall.
+    /// One feed row, 56 px tall, or taller where a mention or reply's
+    /// words get a second line.
     fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
-        let place_and_preview = place.is_some() && !a.preview.is_empty();
         // The reaction itself, in the sentence where it means something.
         let face = match &a.kind {
             ActivityKind::Reaction { key } => Some(self.reaction_face(&reaction_key(key), 16.)),
@@ -749,7 +749,8 @@ impl AppRoot {
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
-        div().h(px(ACTIVITY_ROW_H)).px(px(8.)).py(px(2.)).child(
+        let two_line_preview = activity_row_h(a) > ACTIVITY_ROW_H;
+        div().h(px(activity_row_h(a))).px(px(8.)).py(px(2.)).child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
@@ -783,9 +784,9 @@ impl AppRoot {
                         .min_w_0()
                         .max_w(px(680.))
                         .gap(px(2.))
-                        // Two lines: who and what first; where it happened,
-                        // then what was said, under it, the place a step
-                        // brighter than the words.
+                        // Who and what, where it happened quieter after
+                        // them; under it what was said, two lines of it for
+                        // what's addressed to you.
                         .child(
                             h_flex()
                                 .gap(px(5.))
@@ -801,23 +802,28 @@ impl AppRoot {
                                         .child(a.actor.clone()),
                                 )
                                 .child(div().flex_none().text_color(if unread || to_you { t.text } else { t.text_secondary }).child(verb))
-                                .children(face),
+                                .children(face)
+                                .children(place.map(|place| {
+                                    let mut chars = place.chars();
+                                    let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap(px(5.))
+                                        .text_size(px(12.5))
+                                        .text_color(t.text_tertiary)
+                                        .child(div().flex_none().text_color(t.text_ghost).child("·"))
+                                        .child(div().min_w_0().truncate().child(place))
+                                })),
                         )
-                        .when(place.is_some() || !a.preview.is_empty(), |d| {
+                        .when(!a.preview.is_empty(), |d| {
                             d.child(
-                                h_flex()
+                                div()
                                     .min_w_0()
-                                    .gap(px(5.))
-                                    .text_size(px(12.5))
-                                    .children(place.map(|place| {
-                                        let mut chars = place.chars();
-                                        let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-                                        div().flex_none().max_w(px(260.)).truncate().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(place)
-                                    }))
-                                    .when(place_and_preview, |d| d.child(div().flex_none().text_color(t.text_ghost).child("·")))
-                                    .when(!a.preview.is_empty(), |d| {
-                                        d.child(div().min_w_0().truncate().text_color(t.text_tertiary).child(a.preview.clone()))
-                                    }),
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .text_color(if to_you { t.text_secondary } else { t.text_tertiary })
+                                    .map(|d| if two_line_preview { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                    .child(a.preview.clone()),
                             )
                         }),
                 )
@@ -829,8 +835,16 @@ impl AppRoot {
     }
 }
 
-/// A feed row's height, the same for every row so the list can be virtualized.
+/// A feed row's height, unless its words get a second line
+/// (`activity_row_h`); the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 56.;
+
+/// A row's height: a mention or reply with words to show gets a second
+/// line for them.
+fn activity_row_h(a: &ActivityVm) -> f32 {
+    if matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && !a.preview.is_empty() { ACTIVITY_ROW_H + 18. } else { ACTIVITY_ROW_H }
+}
+
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;
 

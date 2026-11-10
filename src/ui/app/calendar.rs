@@ -2053,7 +2053,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.raised, hue, 0.16) };
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.36) } else { crate::theme::mix(t.raised, hue, 0.26) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2105,10 +2105,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
         }
     };
+    // A one-row card leads with its start, compact ("2 PM", "10:30"), as
+    // there's no line under the title for it.
+    let start = e.start.filter(|_| one_row && !cramped).map(|s| s.format(if s.format("%M").to_string() == "00" { "%-I %p" } else { "%-I:%M" }).to_string());
     let title_row = h_flex()
         .w_full()
         .min_w_0()
         .gap(px(5.))
+        .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(t.text_secondary).child(s)))
         .child(
             div()
                 .flex_1()
@@ -2131,7 +2135,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .cursor_pointer()
         .rounded(px(5.))
         .bg(fill)
-        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.24 })))
+        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.34 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
         // a raised card; tentative or not yet answered, unfilled inside a

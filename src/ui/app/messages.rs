@@ -685,7 +685,7 @@ impl AppRoot {
             .border_1()
             .border_l(px(4.))
             .border_color(t.border_strong)
-            .bg(t.overlay)
+            .bg(t.overlay.opacity(0.4))
             .rounded(px(4.))
             .px(px(15.))
             .py(px(7.))
@@ -1953,7 +1953,7 @@ impl AppRoot {
                                                 // A channel post is a card, its replies attached below.
                                                 .when(post_footer.is_some(), |d| d.rounded_b(px(0.)).border_1().border_b_0().border_color(t.border))
                                                 // A recording card frames itself; no bubble around it.
-                                                .when(msg.recording.is_none(), |d| d.bg(t.raised).px(px(12.)).py(px(8.)))
+                                                .when(msg.recording.is_none(), |d| d.bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
@@ -1974,7 +1974,7 @@ impl AppRoot {
                                             .mt(px(-6.))
                                             .px(px(4.))
                                             .pb(px(4.))
-                                            .bg(t.raised)
+                                            .bg(incoming_surface(&t))
                                             .border_1()
                                             .border_color(t.border)
                                             .rounded_b(px(12.))
@@ -2159,4 +2159,12 @@ mod run_tests {
         let (before, after) = ((midnight - chrono::Duration::minutes(2)).to_rfc3339(), (midnight + chrono::Duration::minutes(1)).to_rfc3339());
         assert!(!own_run_continues(&ours(&before), &ours(&after)), "a new day ends it");
     }
+}
+
+/// Someone else's bubble: a neutral step off the transcript, the canvas
+/// lifted toward the text rather than the palette's card (which a tinted
+/// palette colours like your own bubble), so whose is whose reads at a
+/// glance and not by side alone.
+fn incoming_surface(t: &Theme) -> Hsla {
+    crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
 }
