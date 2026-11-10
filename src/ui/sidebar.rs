@@ -409,6 +409,7 @@ impl SidebarView {
                     self.data.rows.get(ix + 1..).unwrap_or_default().iter().take_while(|row| matches!(row, SideRow::Channel(_))).any(|row| matches!(row, SideRow::Channel(channel) if channel.id == open))
                 });
                 let (menu_id, menu_unread) = (id.clone(), unread);
+                let (tile, _) = super::app::avatar_colors(&id);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
                     .on_mouse_down(
@@ -436,8 +437,8 @@ impl SidebarView {
                             .size(px(12.))
                             .text_color(t.text_ghost),
                     )
-                    // A team is a container: a small neutral tile of its
-                    // letters and its name in the text's colour, over
+                    // A team is a container: a small tile of its letters
+                    // and its name in the text's colour, over
                     // channels a step back behind their # or lock.
                     .child(
                         div()
@@ -447,8 +448,11 @@ impl SidebarView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(t.overlay_strong)
-                            .text_color(if current { t.text } else { t.text_secondary })
+                            // A faint tint of the team's own colour, its
+                            // letters a lighter step of it: a dozen teams are
+                            // told apart without a column of bright squares.
+                            .bg(gpui::Hsla { a: 0.2, ..tile })
+                            .text_color(crate::theme::mix(tile, t.text, 0.6))
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
                             // (A name of one word gives its first two
@@ -754,7 +758,7 @@ impl SidebarView {
                 .text_color(if lit { t.text } else { t.text_secondary })
                 // A neutral wash over the track's: a palette's sidebar tint
                 // can be darker than the track and read as unlit.
-                .when(lit, |d| super::look::lit_segment(d, t).font_weight(FontWeight::MEDIUM))
+                .when(lit, |d| super::look::lit_segment(d, t))
                 .hover(|d| d.text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {

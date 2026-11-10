@@ -1835,11 +1835,9 @@ impl AppRoot {
                     .px(px(5.))
                     .h(px(18.))
                     .rounded(px(4.))
-                    // The line's own tone on the page's ground: not the
-                    // brightest thing on the grid.
+                    // The line's own tone on the page's ground, with no
+                    // box round it: the grid's lines are hairlines.
                     .bg(t.canvas)
-                    .border_1()
-                    .border_color(t.accent.opacity(0.55))
                     .flex()
                     .items_center()
                     .text_size(px(10.))
@@ -2553,8 +2551,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!answered && !e.cancelled, |d| {
             d.child(
                 div().flex_none().h(px(16.)).flex().items_center().child(
-                    // (A disc in a disc, for a stroke of a pixel and a half.)
-                    div().size(px(10.)).rounded_full().bg(t.text_secondary).flex().items_center().justify_center().child(div().size(px(7.)).rounded_full().bg(fill)),
+                    // An open ring, even all round.
+                    div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary),
                 ),
             )
         })

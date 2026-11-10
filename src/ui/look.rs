@@ -37,7 +37,9 @@ fn group_tile(size: f32) -> gpui::Div {
 /// track; on a light one an opaque raised pill over its shadow (a shadow
 /// under a translucent fill shows through it as a smudge).
 pub fn lit_segment<E: gpui::Styled>(el: E, t: &crate::theme::Theme) -> E {
-    if t.is_dark { el.bg(t.overlay_strong) } else { el.bg(t.raised).shadow_sm() }
+    // (Clearly lifted off its track: the choice reads without comparing
+    // two greys.)
+    if t.is_dark { el.bg(crate::theme::mix(t.canvas, t.text, 0.2)).font_weight(gpui::FontWeight::SEMIBOLD) } else { el.bg(t.raised).shadow_sm().font_weight(gpui::FontWeight::SEMIBOLD) }
 }
 
 pub fn meeting_disc(size: f32) -> AnyElement {

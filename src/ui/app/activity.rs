@@ -622,7 +622,7 @@ impl AppRoot {
                 .items_center()
                 .text_size(px(12.5))
                 .cursor_pointer()
-                .when(selected, |d| d.bg(t.overlay_strong).text_color(t.text).font_weight(FontWeight::MEDIUM))
+                .when(selected, |d| crate::ui::look::lit_segment(d, &t).text_color(t.text))
                 .when(!selected, |d| d.text_color(t.text_secondary))
                 .hover(|d| d.bg(t.overlay))
                 .child(label)

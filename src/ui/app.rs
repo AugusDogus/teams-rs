@@ -1729,9 +1729,12 @@ impl AppRoot {
         }
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
-        Self::tint_links(cx);
         crate::theme::set_imported_themes(prefs.imported_themes.clone());
         set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), prefs.look(), cx);
+        // After the palette is in place: links take its text colour, and
+        // tinted from the one before they kept the other appearance's
+        // (dark links on a dark page after the desktop turned dark).
+        Self::tint_links(cx);
         crate::theme::set_ui_font(prefs.ui_font.as_deref(), cx);
         crate::theme::set_mono_font(prefs.mono_font.as_deref(), cx);
         super::motion::set_panel_ms(prefs.panel_animation_ms);
@@ -2798,8 +2801,9 @@ impl AppRoot {
         let pref = self.prefs.theme;
         self.dark = prefers_dark(pref, cx);
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
-        Self::tint_links(cx);
         set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), self.prefs.look(), cx);
+        // (After the palette: see `new`.)
+        Self::tint_links(cx);
         self.mention_tints = Self::mention_tint_hexes(cx);
         self.refresh_child_views(cx);
         cx.notify();
