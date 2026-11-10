@@ -2108,23 +2108,15 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let app = app.clone();
     let lanes = lanes.max(1) as f32;
     let group = SharedString::from(format!("evb-{}", e.id));
-    // How you answered, at the card's trailing edge on every card that
-    // has a line for it: a check once accepted, a hollow ring while an
-    // answer is owed (nothing on your own meetings, which ask none).
-    let answer_mark = || -> Option<AnyElement> {
-        match e.response.as_deref() {
-            _ if e.cancelled => None,
-            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
-            Some("Organizer") => None,
-            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
-        }
-    };
-    // A one-row card that starts off the hour leads with its start
-    // ("10:30"), as there's no line under the title for it; one on the hour
-    // sits on its labelled gridline, and its width goes to the title.
+    // How you answered is the card itself: your calendar's colour once
+    // accepted (or yours), a neutral outlined card while an answer is owed.
+    // No mark beside it: the width is the title's.
+    // A one-row card leads with its start, compact ("9 AM", "10:30"), as
+    // there's no line under the title for it; taller ones have the range
+    // on a line of its own.
     let start = {
         use chrono::Timelike as _;
-        e.start.filter(|s| one_row && !cramped && s.minute() != 0).map(|s| s.format("%-I:%M").to_string())
+        e.start.filter(|_| one_row && !cramped).map(|s| s.format(if s.minute() == 0 { "%-I %p" } else { "%-I:%M" }).to_string())
     };
     let title_row = h_flex()
         .w_full()
@@ -2141,8 +2133,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&e.subject, streamer)),
-        )
-        .when(one_row && !cramped, |d| d.children(answer_mark()));
+        );
     let detail = |text: String| div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
     let card = v_flex()
         .id(group.clone())
@@ -2203,7 +2194,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                     .items_center()
                     .child(detail(range))
                     .child(div().flex_1())
-                    .children(answer_mark())
                     .children(avatar),
             )
         })

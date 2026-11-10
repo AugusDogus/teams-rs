@@ -999,7 +999,7 @@ impl AppRoot {
                                 .items_center()
                                 .text_size(px(12.))
                                 .cursor_pointer()
-                                .when(on, |d| d.bg(t.overlay_strong).text_color(t.text).shadow_sm())
+                                .when(on, |d| crate::ui::look::lit_segment(d, &t).text_color(t.text))
                                 .when(!on, |d| d.text_color(t.text_secondary).hover(|d| d.text_color(t.text)))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {

@@ -730,7 +730,7 @@ impl SidebarView {
                 .text_color(if lit { t.text } else { t.text_secondary })
                 // A neutral wash over the track's: a palette's sidebar tint
                 // can be darker than the track and read as unlit.
-                .when(lit, |d| d.bg(t.overlay_strong).font_weight(FontWeight::MEDIUM).shadow_sm())
+                .when(lit, |d| super::look::lit_segment(d, t).font_weight(FontWeight::MEDIUM))
                 .hover(|d| d.text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {

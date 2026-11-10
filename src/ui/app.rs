@@ -1680,6 +1680,14 @@ impl AppRoot {
             let id = (theme != "default").then_some(theme);
             (prefs.light_theme, prefs.dark_theme) = (id.clone(), id);
         }
+        // And in the other appearance than the desktop's.
+        if !crate::store::persists() {
+            match std::env::var("TEAMS_DEBUG_APPEARANCE").as_deref() {
+                Ok("light") => prefs.theme = crate::theme::ThemePreference::Light,
+                Ok("dark") => prefs.theme = crate::theme::ThemePreference::Dark,
+                _ => {}
+            }
+        }
         // A copy that doesn't persist leaves the recordings to the user's own.
         if prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
             cx.background_spawn(async { crate::transcribe::catch_up() }).detach();

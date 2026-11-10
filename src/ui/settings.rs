@@ -747,10 +747,10 @@ impl AppRoot {
                 setting_row(
                     theme,
                     "Record calls on this computer",
-                    "Saves each call's audio, shared screen and speakers, and transcribes it here when the call ends.",
+                    "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
                     record_toggle.into_any_element(),
                 ),
-                note_row(theme, "Nobody in the call is told. Recordings stay in ~/.local/share/teams-client/recordings, and the first one downloads a 487 MB speech model."),
+                note_row(theme, "Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model."),
             ],
         );
         div().flex().flex_col().child(label("Devices")).child(devices).child(label("Camera")).child(camera).child(label("Recording")).child(recording).into_any_element()

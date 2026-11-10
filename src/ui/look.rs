@@ -33,6 +33,13 @@ fn group_tile(size: f32) -> gpui::Div {
     div().flex_shrink_0().size(px(size)).relative().rounded_full().bg(gpui::hsla(0., 0., 0.5, 0.2))
 }
 
+/// The lit half of a segmented switch: a translucent wash on a dark
+/// track; on a light one an opaque raised pill over its shadow (a shadow
+/// under a translucent fill shows through it as a smudge).
+pub fn lit_segment<E: gpui::Styled>(el: E, t: &crate::theme::Theme) -> E {
+    if t.is_dark { el.bg(t.overlay_strong) } else { el.bg(t.raised).shadow_sm() }
+}
+
 pub fn meeting_disc(size: f32) -> AnyElement {
     div()
         .flex_shrink_0()

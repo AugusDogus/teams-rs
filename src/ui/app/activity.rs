@@ -760,6 +760,9 @@ impl AppRoot {
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
+                // A bounded row: the time ends it beside the words, not
+                // across a wide pane from them.
+                .max_w(px(760.))
                 .px(px(10.))
                 .gap(px(10.))
                 .items_center()
@@ -855,7 +858,7 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
         (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 2.,
         _ => 1.,
     };
-    let lines: f32 = 38. + if place { 17. } else { 0. } + 19. * preview;
+    let lines: f32 = 34. + if place { 16. } else { 0. } + 19. * preview;
     lines.max(ACTIVITY_ROW_H)
 }
 
