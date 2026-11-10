@@ -264,22 +264,23 @@ impl AppRoot {
                         })),
                 )
             })
+            // The filled stretch in the text's tone under a white thumb:
+            // where it stands shows without reading the number after it.
+            .child(div().w(px(150.)).child(Slider::new(state).bg(crate::theme::mix(theme.canvas, theme.text, 0.7)).text_color(gpui::white())))
             .child(
                 div()
                     .h(px(24.))
-                    .px(px(8.))
+                    .w(px(46.))
                     .rounded(px(6.))
                     .bg(theme.inset)
                     .flex()
                     .items_center()
+                    .justify_center()
                     .font_family(gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone())
                     .text_size(px(11.5))
                     .text_color(theme.text)
                     .child(value_label),
             )
-            // The filled stretch in the text's tone under a white thumb:
-            // where it stands shows without reading the number beside it.
-            .child(div().w(px(150.)).child(Slider::new(state).bg(crate::theme::mix(theme.canvas, theme.text, 0.7)).text_color(gpui::white())))
             .into_any_element()
     }
 

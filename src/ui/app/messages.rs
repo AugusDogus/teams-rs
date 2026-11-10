@@ -1943,7 +1943,11 @@ impl AppRoot {
         // heads it, apart from its reactions; under a message that has no
         // such line.
         let mut delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
-        let header_delivery = if continued { None } else { delivery.take() };
+        let (header_delivery, later_delivery) = match run {
+            Run::Starts => (delivery.take(), None),
+            Run::ContinuesLater => (None, delivery.take()),
+            Run::Continues => (None, None),
+        };
         h_flex()
             .w_full()
             .gap(px(10.))
@@ -1995,7 +1999,13 @@ impl AppRoot {
                     })
                     // The run is one day's, so the time alone.
                     .when(run == Run::ContinuesLater, |col| {
-                        col.child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
+                        col.child(
+                            h_flex()
+                                .gap(px(6.))
+                                .items_baseline()
+                                .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
+                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen))),
+                        )
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
@@ -2228,7 +2238,7 @@ fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
             let gap = b - a;
             if gap <= chrono::Duration::minutes(5) {
                 Run::Continues
-            } else if gap <= chrono::Duration::minutes(15) {
+            } else if gap <= chrono::Duration::minutes(60) {
                 Run::ContinuesLater
             } else {
                 Run::Starts
@@ -2292,11 +2302,12 @@ mod run_tests {
     }
 
     #[test]
-    fn a_senders_messages_go_under_one_header_for_a_quarter_hour_with_later_ones_timed() {
+    fn a_senders_messages_go_under_one_header_for_an_hour_with_later_ones_timed() {
         let first = point("julian", "2026-11-06T17:18:00-06:00", 1);
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:21:00-06:00", 2), None), Run::Continues);
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:30:00-06:00", 2), None), Run::ContinuesLater, "12 minutes on keeps the run, with its time");
-        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), Run::Starts, "17 minutes on names the sender again");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:35:00-06:00", 2), None), Run::ContinuesLater, "17 minutes on is the run still");
+        assert_eq!(run_of(&first, &point("julian", "2026-11-06T18:19:00-06:00", 2), None), Run::Starts, "over an hour on names the sender again");
         assert_eq!(run_of(&first, &point("julian", "2026-11-07T09:00:00-06:00", 2), None), Run::Starts, "the next day starts a new run");
         assert_eq!(run_of(&first, &point("dan", "2026-11-06T17:19:00-06:00", 2), None), Run::Starts, "someone else starts a new run");
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), Run::Starts, "the new-messages line starts a new run");

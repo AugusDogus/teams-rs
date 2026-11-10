@@ -403,7 +403,6 @@ impl SidebarView {
                     .into_any_element()
             }
             SideRow::Team { id, name, expanded, unread, muted } => {
-                let (bg, _) = super::app::avatar_colors(&id);
                 let (menu_id, menu_unread) = (id.clone(), unread);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
@@ -432,24 +431,8 @@ impl SidebarView {
                             .size(px(12.))
                             .text_color(t.text_ghost),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(20.))
-                            .rounded(px(5.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            // One neutral ground for every team, its colour
-                            // kept, quietly, in its letters: a column of
-                            // tinted squares pulled the eye off the channel
-                            // that is open.
-                            .bg(t.overlay_strong)
-                            .text_color(crate::theme::mix(bg, t.text, 0.55))
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(super::app::initials(&look.shown_name(&name))),
-                    )
+                    // A team is its name beside its chevron: chips of initials
+                    // repeated ("AA" four times) and told no team from another.
                     .child(
                         div()
                             .flex_1()

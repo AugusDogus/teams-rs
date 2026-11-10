@@ -724,29 +724,39 @@ impl AppRoot {
             }
             _ => None,
         };
+        // The meeting this chat belongs to, where the calendar has it.
+        let details = chat.is_meeting().then(|| self.events.iter().find(|e| e.chat_id.as_deref() == Some(chat.id.as_str())).cloned()).flatten();
         Some(
             h_flex()
                 .flex_1()
-                .gap(px(10.))
+                .gap(px(4.))
                 .items_center()
-                // A meeting's chat says so beside its title: it is otherwise
-                // headed like any group's.
-                .when(chat.is_meeting(), |d| {
-                    d.child(
-                        // A meeting's chat is told from a group's by a
-                        // glyph beside its title, named under the pointer.
-                        h_flex()
-                            .id("meeting-chat-tag")
-                            .ml(px(8.))
-                            .size(px(22.))
-                            .items_center()
-                            .justify_center()
-                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Meeting chat").build(window, cx))
-                            .child(icon("calendar", 14., t.text_tertiary)),
-                    )
-                })
                 .child(div().flex_1().min_w(px(12.)))
                 .children(join)
+                // A meeting's chat has the way to its meeting among its
+                // actions: what tells it from a group's.
+                .children(details.map(|event| {
+                    h_flex()
+                        .id("meeting-details")
+                        .h(px(28.))
+                        .px(px(9.))
+                        .gap(px(6.))
+                        .items_center()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.text_secondary)
+                        .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                        .active(|d| d.opacity(0.65))
+                        .child(icon("calendar", 15., t.text_secondary))
+                        .child("Meeting details")
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_event(event.clone(), cx);
+                        }))
+                }))
                 .child(
             h_flex()
                 .id("members-count")

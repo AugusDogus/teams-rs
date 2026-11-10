@@ -1003,7 +1003,7 @@ impl AppRoot {
                                     .line_height(px(19.))
                                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
                                     .children(keys.iter().take(4).map(|key| self.reaction_face(key, 16.)))
-                                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).children(place.map(|place| format!("· {place}"))))
+                                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_secondary).children(place.map(|place| format!("in {place}"))))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
                             )
                             // The latest of them in its words, and how many more.
@@ -1014,7 +1014,10 @@ impl AppRoot {
                                     .text_size(px(13.))
                                     .line_height(px(19.))
                                     .child(div().min_w_0().truncate().text_color(t.text_secondary).child(latest))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("+{} more", rows.len() - 1))),
+                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(match rows.len() - 1 {
+                                        1 => "+1 more reaction".to_string(),
+                                        more => format!("+{more} more reactions"),
+                                    })),
                             ),
                     ),
             )
@@ -1052,6 +1055,21 @@ impl AppRoot {
             _ => a.preview.clone(),
         };
         let picture = a.preview.eq_ignore_ascii_case("image");
+        // Where, for what was said somewhere: after the verb, in words
+        // ("mentioned you in Previews"). Not in a chat with the person,
+        // whose name is on the row, nor on a notice from the calendar,
+        // which says so with its picture and its verb.
+        let place = place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor));
+        // The name gives way before the place does: their first name
+        // where the line hasn't room for all of it.
+        let who = {
+            let letters = |s: &str| s.chars().count() as f32 * 6.8;
+            let room = ACTIVITY_LIST_W - 150.;
+            match &place {
+                Some(place) if letters(&a.actor) + letters(&verb) + letters(place) + 26. > room => super::typing::first_name(&a.actor).to_string(),
+                _ => a.actor.clone(),
+            }
+        };
         div()
             .h(px(activity_row_h(a)))
             .px(px(8.))
@@ -1115,13 +1133,11 @@ impl AppRoot {
                                         .flex_none()
                                         .font_weight(if weighty { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                                         .text_color(if weighty || unread { t.text } else { t.text_secondary })
-                                        .child(a.actor.clone()),
+                                        .child(who),
                                 )
                                 .when(!compact, |d| d.child(div().flex_none().when(weighty, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb)))
                                 .children(face)
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary)// Where, for what was said somewhere (a notice from the
-                                // calendar says so with its picture and its verb).
-                                .children(place.filter(|place| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. }) && !place.eq_ignore_ascii_case(&a.actor)).map(|place| format!("· {place}"))))
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_secondary).children(place.map(|place| format!("in {place}"))))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
@@ -1182,7 +1198,7 @@ fn feed_time(a: &ActivityVm) -> Option<String> {
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 432.;
+const ACTIVITY_LIST_W: f32 = 448.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;

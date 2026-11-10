@@ -1388,7 +1388,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(details).child(body).child(tracking));
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).child(body));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
@@ -1755,7 +1755,7 @@ impl AppRoot {
                     .right_0()
                     .top(px(now_frac * HOUR_H + 0.5))
                     .h(px(1.))
-                    .bg(t.accent.opacity(0.5)),
+                    .bg(t.accent.opacity(0.36)),
             );
         }
         // A day column's width as last laid out (0 before the first
@@ -2440,7 +2440,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // An answer still owed is marked before the title, on a card of any
     // height and on a conflict's row.
     // (A narrow card beside another keeps its width for its name: its
-    // dashed edge says the answer is owed.)
+    // broken edge says the answer is owed.)
     let marked = (in_conflict || !one_row || (!cramped && mark_fits)) && !(side && width < 110.);
     let title_row = h_flex()
         .w_full()
@@ -2488,11 +2488,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        // How you've answered, on the card at any size: accepted (or yours)
-        // a solid neutral block with its calendar's colour down its edge;
-        // tentative or not yet answered, an outline with nothing in it,
-        // not yet a commitment.
-        .when(!e.cancelled && !answered && !in_conflict, |d| d.bg(t.canvas).border_1().border_dashed().border_color(crate::theme::mix(t.canvas, t.text, 0.36)))
+        // How you've answered, on the card at any size: every meeting the
+        // same solid neutral block, its calendar's colour down its edge:
+        // whole once accepted (or yours), broken while an answer is owed.
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
@@ -2526,9 +2524,15 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        // The calendar's colour down the card's leading edge once it is
-        // answered (faint on one that's cancelled); the only place it is.
+        // The calendar's colour down the card's leading edge, the only
+        // place it is: solid once answered (faint on one that's cancelled),
+        // a broken line while an answer is owed.
         .when(!in_conflict && (answered || e.cancelled), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
+        .when(!in_conflict && !answered && !e.cancelled, |d| {
+            // Drawn as its pieces: a dashed border is a hairline at this width.
+            let pieces = (height / 10.).ceil() as usize + 1;
+            d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).overflow_hidden().flex().flex_col().gap(px(4.)).children((0..pieces).map(|_| div().flex_none().w_full().h(px(6.)).bg(hue))))
+        })
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.

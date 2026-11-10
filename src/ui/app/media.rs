@@ -1350,6 +1350,10 @@ impl AppRoot {
                             .mt(px(4.))
                             .rounded(px(8.))
                             .overflow_hidden()
+                            // A hairline round it: a dark picture doesn't
+                            // run into a dark page.
+                            .border_1()
+                            .border_color(t.border)
                             .bg(t.sidebar_item_background)
                             .child(
                                 gpui::img(gpui::SharedUri::from(url.clone()))

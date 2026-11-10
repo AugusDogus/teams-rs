@@ -296,7 +296,9 @@ fn short_duration(secs: u64) -> String {
     if h > 0 {
         format!("{h}h {m}m")
     } else if m > 0 {
-        format!("{m}m {s}s")
+        // To the minute, as an hour's is: a meeting's length isn't timed
+        // to the second.
+        format!("{}m", m + u64::from(s >= 30))
     } else {
         format!("{s}s")
     }
