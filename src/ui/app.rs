@@ -181,7 +181,7 @@ enum CalView {
 /// meeting has room for its title and its time.
 const HOUR_H: f32 = 76.0;
 /// The calendar's pane of its month and agenda, beside the grid.
-const CALENDAR_PANE_W: f32 = 264.;
+const CALENDAR_PANE_W: f32 = 288.;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 

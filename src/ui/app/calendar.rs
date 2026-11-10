@@ -983,13 +983,14 @@ impl AppRoot {
             let pending = self.event_response_pending.as_deref() == Some(e.id.as_str());
             // Your answer and its choices, one group apart from the
             // meeting's own actions.
-            let mut respond = h_flex().gap(px(6.)).items_center().pl(px(10.)).pr(px(5.)).py(px(4.)).rounded(px(9.)).bg(t.overlay).border_1().border_color(t.border);
-            respond = respond.child(div().mr(px(4.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(match e.response.as_deref() {
+            toolbar = toolbar.child(div().mr(px(4.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(match e.response.as_deref() {
                 Some("Accepted") => "You accepted",
                 Some("TentativelyAccepted") => "You answered tentative",
                 Some("Declined") => "You declined",
                 _ => "You haven't responded",
             }));
+            // The three answers as one control, its parts side by side.
+            let mut respond = h_flex().gap(px(2.)).items_center().p(px(2.)).rounded(px(8.)).bg(t.overlay).border_1().border_color(t.border);
             for (answer, label, current) in [
                 ("Accept", "Accept", e.response.as_deref() == Some("Accepted")),
                 ("Tentative", "Tentative", e.response.as_deref() == Some("TentativelyAccepted")),
@@ -1002,12 +1003,11 @@ impl AppRoot {
                         .gap(px(6.))
                         .items_center()
                         .px(px(10.))
-                        .py(px(5.))
+                        .py(px(4.))
                         .rounded(px(6.))
-                        .border_1()
-                        .border_color(if current { t.accent } else { t.border })
+                        .when(current, |d| d.bg(t.overlay_strong))
                         .text_size(px(13.))
-                        .text_color(if current { t.link() } else { t.text_secondary })
+                        .text_color(if current { t.text } else { t.text_secondary })
                         .when(pending, |d| d.opacity(0.5))
                         .when(!pending, |d| d.cursor_pointer().hover(move |d| d.bg(hover_bg)))
                         .when(current, |d| d.child(icon("check", 13., t.accent)))
@@ -2192,7 +2192,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     // The organizer's picture where the card has a third row's height: on
     // two rows the time line is the time's and the mark's.
-    let avatar = avatar.filter(|_| !cramped && height >= 56.0);
+    // The organizer's picture only where a card has room to spare (an
+    // hour, a column to itself in a day or two's view): in a week the
+    // width is the meeting's name's.
+    let avatar = avatar.filter(|_| !cramped && height >= 56.0 && width >= 220.);
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();

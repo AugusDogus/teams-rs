@@ -1897,13 +1897,15 @@ impl AppRoot {
         // header, as the official client groups them.
         let run = self.run_at(ix);
         let continued = run != Run::Starts;
-        // A channel's post: its replies make the foot of its card.
+        // A channel's post: the way into its replies is a line under it.
         let post_footer = self.render_thread_pill(msg, &t, cx);
         // A message is its words under its sender's name, on the transcript
         // itself, as Slack and Discord set them: one column to read down,
-        // not a column of tinted boxes on two sides. A channel's post keeps
-        // its card.
-        let flat = post_footer.is_none();
+        // not a column of tinted boxes. A channel's posts are a feed of the
+        // same: each under its own author and time, its replies' line
+        // under its words, a hairline before the next.
+        let is_post = post_footer.is_some();
+        let (run, continued) = if is_post { (Run::Starts, false) } else { (run, continued) };
         // Your own are headed "You": in one column, that is what tells
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
@@ -1922,6 +1924,8 @@ impl AppRoot {
             .w_full()
             .gap(px(10.))
             .items_start()
+            // A hairline after a post, before the next.
+            .when(is_post, |d| d.pb(px(10.)).border_b_1().border_color(t.border))
             .when(picked, |d| {
                 d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(t.accent.opacity(0.16)).border_1().border_color(t.accent.opacity(0.35)))
             })
@@ -1939,7 +1943,7 @@ impl AppRoot {
                     .min_w_0()
                     .max_w_full()
                     .items_start()
-                    .gap(px(if flat { 1. } else { 3. }))
+                    .gap(px(1.))
                     .when(!continued, |col| {
                         col.child(self.header_stand_in(
                             msg,
@@ -2002,24 +2006,16 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                .map(|d| if flat {
+                                                .map(|d| if is_post {
+                                                    // A post has the reading column, as wide as
+                                                    // the composer under it.
+                                                    d.max_w(px(POST_W))
+                                                } else {
                                                     // A reading width, the same as a bubble's.
                                                     d.max_w(px(560.))
-                                                } else if post_footer.is_some() {
-                                                    // A post fills the reading column, as wide as
-                                                    // the composer under it.
-                                                    d.w(px(POST_W)).max_w_full()
-                                                } else if msg.html.contains("<li") {
-                                                    d.w(px(560.)).max_w_full()
-                                                } else {
-                                                    d.max_w(px(560.))
                                                 })
-                                                .rounded(px(12.))
-                                                // A channel post is a card, its replies attached below.
-                                                .when(post_footer.is_some(), |d| d.rounded_b(px(0.)).border_1().border_b_0().border_color(t.border))
                                                 // A recording card frames itself; no bubble around it.
-                                                .when(msg.recording.is_none() && !flat, |d| d.bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
-                                                .when(flat, |d| d.line_height(px(21.)))
+                                                .line_height(px(21.))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
                                                 .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
@@ -2032,30 +2028,17 @@ impl AppRoot {
                                                 .into_any_element()
                                         })
                                     })
-                                    // The post's replies, the foot of its card.
-                                    .children(post_footer.map(|pill| {
-                                        div()
-                                            .w(px(POST_W))
-                                            .max_w_full()
-                                            .mt(px(-6.))
-                                            .px(px(4.))
-                                            .pb(px(4.))
-                                            // A step off the post's own fill: the way
-                                            // into its discussion is a part of its own.
-                                            .bg(crate::theme::mix(incoming_surface(&t), t.text, 0.04))
-                                            .border_1()
-                                            .border_color(t.border)
-                                            .rounded_b(px(12.))
-                                            .child(pill)
-                                    }))
+                                    // The post's replies: a line under its words,
+                                    // on their left edge.
+                                    .children(post_footer.map(|pill| div().ml(px(-8.)).mt(px(-4.)).child(pill)))
                                     .children(bare_images),
                             )
                             .children(toolbar),
                     )
                     .when(!msg.reactions.is_empty(), |d| {
                         let reactions = self.render_reactions(msg, t, cx);
-                        // Under flat words there's no bubble edge to sit on.
-                        d.child(if flat { div().mt(px(3.)).child(reactions) } else { reactions_on_edge(reactions, &t, false) })
+                        // Under plain words there's no bubble edge to sit on.
+                        d.child(div().mt(px(3.)).child(reactions))
                     })
                     // Whether ours went and was read, on a quiet line under it.
                     .when_some(receipt.filter(|_| msg.from_me), |d, receipt| d.child(div().pt(px(1.)).child(self.receipt_el(receipt, &seen_by, ix, &t, cx)))),
@@ -2351,11 +2334,3 @@ fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
 /// poster's picture and the gap beside it.
 const POST_W: f32 = crate::ui::composer::MAX_W - 40. - 32. - 10.;
 
-/// A channel post's card: a neutral step off the transcript, the canvas
-/// lifted toward the text rather than the palette's card (which a tinted
-/// palette colours like your own bubble).
-fn incoming_surface(t: &Theme) -> Hsla {
-    // A quiet step: the post's text leads, its outline and reply footer
-    // say where it ends.
-    crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.045 } else { 0.03 })
-}
