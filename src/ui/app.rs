@@ -182,6 +182,8 @@ enum CalView {
 const HOUR_H: f32 = 76.0;
 /// The calendar's pane of its month and agenda, beside the grid.
 const CALENDAR_PANE_W: f32 = 248.;
+/// The rail of the app's places, down the window's leading edge.
+const RAIL_W: f32 = 56.;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
@@ -1051,9 +1053,11 @@ pub struct AppRoot {
     /// The feed row picked in the Activity view (its id): what it is about
     /// shows beside the list.
     activity_peek: Option<String>,
-    /// The whole sidebar asked for while the Activity view is open, where
-    /// it is otherwise a rail of the app's places.
-    activity_sidebar_open: bool,
+    /// The fills a mention's name sits on (yours, anyone else's), as hex
+    /// for the message renderer; set with the theme.
+    mention_tints: (String, String),
+    /// The picked thread's post is opened out under its one-line summary.
+    activity_context_open: bool,
     /// The message the picked row is about, marked in the conversation
     /// beside the feed.
     activity_peek_msg: Option<String>,
@@ -1308,8 +1312,9 @@ pub struct Prefs {
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
     pub calendar_month_open: bool,
-    /// The agenda pane beside the calendar's grid is put away.
-    pub calendar_agenda_hidden: bool,
+    /// The agenda pane is open beside the calendar's grid (closed, the
+    /// week has the window's width).
+    pub calendar_agenda_open: bool,
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
@@ -1445,7 +1450,7 @@ impl Default for Prefs {
             read_receipts: true,
             own_bubbles: false,
             calendar_month_open: false,
-            calendar_agenda_hidden: false,
+            calendar_agenda_open: false,
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
@@ -2222,7 +2227,8 @@ impl AppRoot {
             mention_rows: HashMap::new(),
             activity_scroll: VirtualListScrollHandle::new(),
             activity_peek: None,
-            activity_sidebar_open: false,
+            mention_tints: Self::mention_tint_hexes(cx),
+            activity_context_open: false,
             activity_peek_msg: None,
             peeking: false,
             activity_smooth: SmoothScroll::default(),
@@ -2791,6 +2797,7 @@ impl AppRoot {
         CpntTheme::change(if self.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         Self::tint_links(cx);
         set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), self.prefs.look(), cx);
+        self.mention_tints = Self::mention_tint_hexes(cx);
         self.refresh_child_views(cx);
         cx.notify();
     }
@@ -3101,7 +3108,7 @@ impl Render for AppRoot {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
-        self.chat_area_w = f32::from(window.viewport_size().width) - self.sidebar_target_w();
+        self.chat_area_w = f32::from(window.viewport_size().width) - RAIL_W - self.sidebar_target_w();
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !chat!(self).upload_progress.is_empty() {
@@ -3221,7 +3228,7 @@ impl Render for AppRoot {
         let body = match self.view {
             // In its rail layout the calendar has its month and agenda in
             // a pane of their own beside the grid.
-            AppView::Calendar if self.sidebar_is_rail() && !self.prefs.calendar_agenda_hidden => {
+            AppView::Calendar if self.prefs.calendar_agenda_open => {
                 let grid = self.render_calendar(cx).into_any_element();
                 let pane = self.render_sidebar_view(cx);
                 h_flex().size_full().child(div().flex_1().min_w_0().h_full().child(grid)).child(div().w(px(CALENDAR_PANE_W)).flex_none().h_full().overflow_hidden().child(pane)).into_any_element()
@@ -3550,16 +3557,8 @@ impl Render for AppRoot {
             .child(
                 h_flex()
                     .size_full()
-                    .when(width > 0.5, |r| {
-                        r.child(
-                            div()
-                                .w(px(width))
-                                .h_full()
-                                .flex_none()
-                                .overflow_hidden()
-                                .child(if self.sidebar_is_rail() { self.render_rail(cx) } else { self.render_sidebar_view(cx) }),
-                        )
-                    })
+                    .child(self.render_rail(cx))
+                    .when(width > 0.5 && !self.sidebar_is_rail(), |r| r.child(div().w(px(width)).h_full().flex_none().overflow_hidden().child(self.render_sidebar_view(cx))))
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))

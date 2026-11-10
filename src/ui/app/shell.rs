@@ -120,7 +120,7 @@ impl AppRoot {
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
-            pane: self.view == AppView::Calendar && self.sidebar_is_rail(),
+            pane: self.view == AppView::Calendar,
             activity_active: self.view == AppView::Activity,
             recordings_active: self.view == AppView::Recordings,
             // The bell's dot: something a tab lists, or a meeting card in
@@ -159,38 +159,23 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(in crate::ui) fn collapse_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_slide = Some(WidthTween::new(self.sidebar_rendered_width));
-        // In the Activity and Calendar views the sidebar folds to its rail.
-        if matches!(self.view, AppView::Activity | AppView::Calendar) && self.activity_sidebar_open {
-            self.activity_sidebar_open = false;
-        } else {
-            self.sidebar_collapsed = true;
-        }
-        cx.notify();
-    }
-
-    /// In the Activity and Calendar views the sidebar is a rail of the
-    /// app's places: the feed is the list in one, and in both what the
-    /// view is for has the width the chat list would take (as the official
-    /// client lays them out). The rail's first button brings the whole
-    /// sidebar back.
+    /// The Activity and Calendar views have no list of conversations
+    /// beside the rail: the feed is the list in one, the week has the
+    /// width in the other.
     pub(super) fn sidebar_is_rail(&self) -> bool {
-        matches!(self.view, AppView::Activity | AppView::Calendar) && self.settings_page.is_none() && !self.activity_sidebar_open && !self.sidebar_collapsed
+        matches!(self.view, AppView::Activity | AppView::Calendar)
     }
 
-    /// The width the sidebar is, or is sliding to.
+    /// The width the list of conversations is, or is sliding to, beside
+    /// the rail.
     pub(super) fn sidebar_target_w(&self) -> f32 {
-        if self.sidebar_collapsed {
-            0.
-        } else if self.sidebar_is_rail() {
-            RAIL_W
-        } else {
-            self.prefs.sidebar_w
-        }
+        if self.sidebar_collapsed || self.sidebar_is_rail() { 0. } else { self.prefs.sidebar_w }
     }
 
-    /// The rail: the sidebar's places as glyphs, you and Settings at its foot.
+    /// The rail, down the window's leading edge in every view: the app's
+    /// places as glyphs, Settings and you (your picture opens the presence
+    /// menu) at its foot. Its first button shows and hides the list of
+    /// conversations where a view has one.
     pub(super) fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
@@ -211,7 +196,8 @@ impl AppRoot {
                 .child(glyph)
         };
         let unread = self.activity_unread() > 0;
-        let in_activity = self.view == AppView::Activity;
+        let lit = |view: AppView| self.view == view && self.settings_page.is_none();
+        let (in_chat, in_activity, in_calendar, in_recordings) = (lit(AppView::Chat), lit(AppView::Activity), lit(AppView::Calendar), lit(AppView::Recordings));
         let me = self.look().avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 26.);
         v_flex()
             .w(px(RAIL_W))
@@ -221,23 +207,23 @@ impl AppRoot {
             .bg(t.sidebar)
             .border_r_1()
             .border_color(t.sidebar_border)
-            .child(
-                div().h(px(40.)).flex().items_center().child(
-                    slot("rail-expand", Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(), false, "Show the sidebar").size(px(26.)).rounded(px(6.)).on_click(cx.listener(
+            .child(div().h(px(40.)).flex().items_center().when(!self.sidebar_is_rail(), |d| {
+                d.child(
+                    slot("rail-list", Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(), false, "Show or hide the list").size(px(26.)).rounded(px(6.)).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
-                            this.activity_sidebar_open = true;
+                            this.sidebar_collapsed = !this.sidebar_collapsed;
                             cx.notify();
                         },
                     )),
-                ),
-            )
+                )
+            }))
             .child(
                 v_flex()
                     .pt(px(6.))
                     .gap(px(4.))
                     .child(
-                        slot("rail-chats", icon("message-square", 17., t.text_secondary).into_any_element(), false, "Chats")
+                        slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Chat, cx))),
                     )
                     .child(
@@ -247,11 +233,11 @@ impl AppRoot {
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Activity, cx))),
                     )
                     .child(
-                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_activity { t.text_secondary } else { t.text }).into_any_element(), !in_activity, "Calendar")
+                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_calendar { t.text } else { t.text_secondary }).into_any_element(), in_calendar, "Calendar")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Calendar, cx))),
                     )
                     .child(
-                        slot("rail-recordings", icon("video", 17., t.text_secondary).into_any_element(), false, "Recordings")
+                        slot("rail-recordings", icon("video", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Recordings")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Recordings, cx))),
                     ),
             )
@@ -265,7 +251,19 @@ impl AppRoot {
                         slot("rail-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary).into_any_element(), false, "Settings")
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(crate::ui::settings::SettingsPage::General, cx))),
                     )
-                    .child(div().size(px(36.)).flex().items_center().justify_center().child(me)),
+                    .child(
+                        div()
+                            .id("rail-me")
+                            .size(px(36.))
+                            .rounded(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(me)
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.open_presence_menu(e.position, cx))),
+                    ),
             )
             .into_any_element()
     }
@@ -1017,30 +1015,6 @@ impl AppRoot {
             .gap(px(8.))
             .border_b_1()
             .border_color(t.border)
-            .when(self.sidebar_collapsed, |this| {
-                this.child(
-                    div()
-                        .id("expand-sidebar")
-                        .size(px(26.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|e| e.bg(t.overlay))
-                        .child(
-                            Icon::new(IconName::PanelLeft)
-                                .size(px(16.))
-                                .text_color(t.text_tertiary),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sidebar_slide =
-                                Some(WidthTween::new(this.sidebar_rendered_width));
-                            this.sidebar_collapsed = false;
-                            cx.notify();
-                        })),
-                )
-            })
             // The calendar's date controls lead, ahead of the title, so a
             // title of another width never moves them under the pointer.
             .when(self.view == AppView::Calendar, |bar| {
@@ -1280,8 +1254,8 @@ impl AppRoot {
                     )
                 })
                 // The agenda pane, shown or put away for a wider week.
-                .when(self.sidebar_is_rail(), |d| {
-                    let hidden = self.prefs.calendar_agenda_hidden;
+                .map(|d| {
+                    let hidden = !self.prefs.calendar_agenda_open;
                     d.child(
                         div()
                             .id("cal-agenda-toggle")
@@ -1305,5 +1279,3 @@ impl AppRoot {
     }
 }
 
-/// The sidebar's width as a rail of glyphs.
-const RAIL_W: f32 = 56.;

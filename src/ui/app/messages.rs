@@ -742,10 +742,10 @@ impl AppRoot {
     /// renderer's default link colour.
     pub(super) fn tint_links(cx: &mut App) {
         let t = Theme::current(cx);
-        // Softer than the accent's own link tone, most of the way to the text: a
-        // message full of links (a list of tickets) reads as text, not a
-        // wall of colour; hovering one brings up the full tone.
-        let soft = crate::theme::mix(t.link(), t.text, 0.45);
+        // The text's own colour under its underline: the accent is for what
+        // is unread, yours, picked or the thing to press, and a message full
+        // of links reads as text. Hovering one brings up the link tone.
+        let soft = t.text;
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
         theme.link_hover = t.link();
@@ -881,7 +881,20 @@ impl AppRoot {
             Some(style) => crate::ui::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
         };
-        shortened_links(&html).0
+        tint_mentions(&shortened_links(&html).0, &self.my_name, &self.mention_tints)
+    }
+
+    /// The fills a mention sits on, as hex: one of you in the accent, one
+    /// of anyone else a neutral lift. Links being the text's colour, a
+    /// name is told from the words around it by its ground, as Slack and
+    /// Discord set a mention.
+    pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
+        let t = Theme::current(cx);
+        let hex = |c: Hsla| {
+            let c = gpui::Rgba::from(c);
+            format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8)
+        };
+        (hex(crate::theme::mix(t.canvas, t.accent, 0.42)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
     }
 
     /// Copied text with every shortened address in it written out whole:
@@ -1914,15 +1927,13 @@ impl AppRoot {
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
         // A label with a shape of its own, so yours are found without
-        // reading the names: a neutral fill inside a line of the accent
-        // (a fill of it read as something picked or to act on).
+        // reading the names: bold on a neutral fill (the accent is kept
+        // for what is unread, picked or to act on).
         let header_name = if msg.from_me {
             div()
                 .px(px(6.))
                 .rounded(px(5.))
                 .bg(t.overlay_strong)
-                .border_1()
-                .border_color(t.accent.opacity(0.55))
                 .text_size(px(12.5))
                 .line_height(px(17.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -2152,6 +2163,12 @@ mod link_tests {
             Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments"), None);
+        // A mention's name sits on your tint where it names you, the other's otherwise.
+        let tints = ("#aa0000".to_string(), "#333333".to_string());
+        assert_eq!(
+            super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
+            "<p><a href=\"mention:0\"><mark color=\"#aa0000\">Ada Byron</mark></a> and <a href=\"mention:1\"><mark color=\"#333333\">Julian</mark></a>, see <a href=\"https://x.io\">x</a></p>"
+        );
     }
 }
 
@@ -2265,6 +2282,35 @@ mod run_tests {
         let (before, after) = ((midnight - chrono::Duration::minutes(2)).to_rfc3339(), (midnight + chrono::Duration::minutes(1)).to_rfc3339());
         assert!(!own_run_continues(&ours(&before), &ours(&after)), "a new day ends it");
     }
+}
+
+/// A message's HTML with each mention's name on a fill: `tints.0` where it
+/// names you, `tints.1` anyone else.
+fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String {
+    const OPEN: &str = "<a href=\"mention:";
+    if !html.contains(OPEN) {
+        return html.to_string();
+    }
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(at) = rest.find(OPEN) {
+        let (before, tag) = rest.split_at(at);
+        out.push_str(before);
+        let parts = tag.find('>').and_then(|end| tag[end + 1..].find("</a>").map(|close| (end, end + 1 + close)));
+        let Some((tag_end, close)) = parts else {
+            out.push_str(tag);
+            rest = "";
+            break;
+        };
+        let inner = &tag[tag_end + 1..close];
+        let named = crate::util::html_to_text(inner);
+        let tint = if named.trim() == my_name { &tints.0 } else { &tints.1 };
+        out.push_str(&tag[..=tag_end]);
+        out.push_str(&format!("<mark color=\"{tint}\">{inner}</mark></a>"));
+        rest = &tag[close + 4..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The longest a web address is drawn (without its scheme) before it is

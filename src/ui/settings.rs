@@ -97,7 +97,9 @@ fn toggle_switch<E: 'static>(
         .flex_none()
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { theme.accent } else { theme.inset })
+        // On is a softened accent: a page of switches isn't a page of the
+        // colour kept for what to act on.
+        .bg(if on { crate::theme::mix(theme.raised, theme.accent, 0.62) } else { theme.inset })
         .border_1()
         .border_color(if on { theme.accent } else { theme.border_strong })
         .flex()
@@ -547,7 +549,7 @@ impl AppRoot {
         };
         // The first section's heading sits closer under the header than
         // one section does under another.
-        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-12.)).child(body);
+        let inner = div().w_full().max_w(px(SETTINGS_CONTENT_MAX_WIDTH)).mx_auto().mt(px(-4.)).child(body);
         let close_hover = theme.overlay;
         let header = div()
             .h(px(46.))
@@ -882,9 +884,20 @@ impl AppRoot {
             vec![note_row(theme, "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")]
         } else if agents.is_empty() {
             vec![
-                note_row(theme, "None yet. To connect one:"),
-                note_row(theme, "1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server."),
-                note_row(theme, "2. Sign in from the agent. A card at the top of the app's window asks whether to let it in."),
+                // One empty state, its steps a list in it.
+                div()
+                    .w_full()
+                    .px(px(16.))
+                    .py(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(theme.text_secondary)
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child("No agents connected yet"))
+                    .child("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.")
+                    .child("2. Sign in from the agent. A card at the top of the app's window asks whether to let it in."),
             ]
         } else {
             agents
@@ -913,16 +926,11 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "On. Each agent asks once to be let in, in a card at the top of the app's window."
+            "On. An agent you let in can read your chats, channels, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. It can't send anything. Each agent asks once, in a card at the top of the app's window."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
         let mut server_rows = vec![setting_row(theme, "MCP server", status, server_toggle)];
-        // What being let in allows, whichever state the server is in.
-        server_rows.push(note_row(
-            theme,
-            "An agent you let in can read your chats, channels, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. It can't send anything: no message, no mail.",
-        ));
         // The address an agent is given, with a button to copy it.
         if here && serving {
             let address = format!("http://127.0.0.1:{}/mcp", crate::mcp::port());

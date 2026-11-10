@@ -119,12 +119,12 @@ impl AppRoot {
             .active(|d| d.opacity(0.65))
             // A discussion to open in the link's tone; a post with none yet
             // just offers to start one, quietly.
-            .child(icon("reply", 14., if count > 0 { t.link() } else { t.text_secondary }))
+            .child(icon("reply", 14., t.text_secondary))
             .child(
                 div()
                     .text_size(px(13.))
                     .font_weight(if count > 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                    .text_color(if count > 0 { t.link() } else { t.text_secondary })
+                    .text_color(if count > 0 { t.text } else { t.text_secondary })
                     .child(label),
             )
             .children(last_time.map(|time| {

@@ -504,7 +504,7 @@ impl SidebarView {
                 .when(is_sel, |d| {
                 // Where you are: a stronger wash than a hover's, and the
                 // accent down the row's leading edge.
-                d.relative().bg(t.sidebar_row_active).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_r(px(2.)).bg(t.accent))
+                d.bg(t.sidebar_row_active)
             })
                 .hover(|d| d.bg(t.sidebar_row_hover))
                 .active(|e| e.opacity(0.7))
@@ -594,7 +594,7 @@ impl SidebarView {
             .when(is_sel, |d| {
                 // Where you are: a stronger wash than a hover's, and the
                 // accent down the row's leading edge.
-                d.relative().bg(t.sidebar_row_active).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_r(px(2.)).bg(t.accent))
+                d.bg(t.sidebar_row_active)
             })
             .hover(|d| d.bg(t.sidebar_row_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -694,31 +694,6 @@ impl SidebarView {
                     ),
             )
             .into_any_element()
-    }
-
-    /// Your picture with its presence dot.
-    fn render_me(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
-        let look = &self.data.look;
-        let me = self.data.my_id.clone();
-        let avatar = look.avatar_el(&look.shown_name(&self.data.my_name), &me, Some(&me), 24.);
-        let dot = super::app::presence_color(self.data.my_availability.as_deref(), &t);
-        div()
-            .relative()
-            .size(px(24.))
-            .flex_none()
-            .child(avatar)
-            .child(
-                div()
-                    .absolute()
-                    .right(px(-2.))
-                    .bottom(px(-2.))
-                    .size(px(10.))
-                    .rounded_full()
-                    .bg(dot)
-                    .border_2()
-                    .border_color(t.sidebar),
-            )
     }
 
     /// Chats | Teams: which part of the list shows, so a channel is a
@@ -882,47 +857,6 @@ impl SidebarView {
                 )
             }))
             .into_any_element()
-    }
-
-    /// The footer: you (your picture and name, which open the presence
-    /// menu) and Settings beside you, together in one place.
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::current(cx);
-        let name = self.data.look.shown_name(&self.data.my_name);
-        h_flex()
-            .h(px(48.))
-            .px(px(10.))
-            .items_center()
-            .gap(px(4.))
-            .child(
-                h_flex()
-                    .id("me-row")
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(34.))
-                    .px(px(6.))
-                    .gap(px(9.))
-                    .rounded(px(7.))
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(|e| e.bg(t.sidebar_item_background))
-                    .child(self.render_me(cx))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text).child(name))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                            let pos = e.position;
-                            this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
-                        }),
-                    ),
-            )
-            .child(
-                glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary), false, &t).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx))
-                    }),
-                ),
-            )
     }
 
     /// Unread activity as a stack of cards above the footer, the way Fluid
@@ -1298,20 +1232,6 @@ impl SidebarView {
                     .gap(px(8.))
                     .child(
                         div()
-                            .id("collapse-sidebar")
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|e| e.bg(t.overlay))
-                            .active(|e| e.opacity(0.7))
-                            .child(Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary))
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.collapse_sidebar(cx)))),
-                    )
-                    .child(
-                        div()
                             .id("sidebar-drag")
                             .flex_1()
                             .h_full()
@@ -1387,47 +1307,6 @@ impl SidebarView {
                                 )
                             }),
                     )
-            )
-            // The places besides the chats, as one list of labelled rows.
-            .child(
-                v_flex()
-                    .px(px(10.))
-                    .pb(px(4.))
-                    .gap(px(1.))
-                    .child(
-                        nav_row("open-activity", Icon::new(IconName::Bell).size(px(15.)).into_any_element(), "Activity", self.data.activity_active, &t)
-                            // How much is new there; the launcher's dot when
-                            // what's new is elsewhere (an unread chat, a meeting
-                            // about to start).
-                            .map(|r| match self.data.activity_count {
-                                0 => r.when(self.data.activity_badge, |r| r.child(div().ml_auto().size(px(7.)).rounded_full().bg(t.accent))),
-                                n => r.child(
-                                    div()
-                                        .ml_auto()
-                                        .h(px(18.))
-                                        .min_w(px(18.))
-                                        .px(px(5.))
-                                        .rounded(px(9.))
-                                        .bg(t.accent)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(11.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t.on_action)
-                                        .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
-                                ),
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
-                    )
-                    .child(
-                        nav_row("act-calendar", Icon::new(IconName::Calendar).size(px(15.)).into_any_element(), "Calendar", self.data.calendar_active, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
-                    )
-                    .child(
-                        nav_row("act-recordings", svg_icon("video", 15., t.text_secondary).into_any_element(), "Recordings", self.data.recordings_active, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
-                    ),
             )
             // The list's switch, in its place in every view (in the
             // calendar it is the way back to a list); the calendar's month
@@ -1508,7 +1387,6 @@ impl SidebarView {
                     }),
             ))
             .children(self.render_activity_stack(cx))
-            .child(self.render_footer(cx))
     }
 }
 

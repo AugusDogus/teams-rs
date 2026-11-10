@@ -345,14 +345,14 @@ impl AppRoot {
             today: chrono::Local::now().date_naive(),
             range_start,
             range_end,
-            open: !self.sidebar_is_rail() || self.prefs.calendar_month_open,
+            open: self.prefs.calendar_month_open,
         }
     }
 
     /// The calendar's agenda pane shown or put away (the week then has the
     /// window's width), and kept that way.
     pub(in crate::ui) fn toggle_calendar_agenda(&mut self, cx: &mut Context<Self>) {
-        self.prefs.calendar_agenda_hidden = !self.prefs.calendar_agenda_hidden;
+        self.prefs.calendar_agenda_open = !self.prefs.calendar_agenda_open;
         self.prefs.save();
         cx.notify();
     }
@@ -1838,16 +1838,25 @@ impl AppRoot {
                     .then(|| conflicts.iter().position(|(from, to, _)| sf >= *from && sf < *to))
                     .flatten()
                     .map(|ix| {
-                        // Its share of the block, with the lines that
-                        // holds at the cards' own size: a name too long
-                        // for them is cut at a word (the agenda has it whole).
+                        // The lines its name needs at the cards' own size,
+                        // and that share of the block; when the names need
+                        // more than the block holds, an even share each and
+                        // the name cut at a word (the agenda has it whole).
                         let (from, to, count) = conflicts[ix];
-                        let each = ((to - from) * HOUR_H - CONFLICT_HEAD_H - 2.) / count as f32;
+                        let room = (to - from) * HOUR_H - CONFLICT_HEAD_H - 2.;
+                        let need = |subject: &str| ((subject.chars().count() as f32 * 6.4) / (col_w - 14.).max(40.)).ceil().max(1.);
+                        let needs: Vec<f32> = laid.iter().filter(|(_, lanes, (s, _, _))| *lanes > 1 && *s >= from && *s < to).map(|(_, _, (_, _, e))| need(&e.subject)).collect();
+                        let total: f32 = needs.iter().sum::<f32>().max(1.);
                         let nth = stacked[ix];
                         stacked[ix] += 1;
-                        // Two rows stand a little apart, each with its lines.
-                        let lines = (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1);
-                        (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., lines)
+                        if total * CONFLICT_LINE_H + 3. * count as f32 <= room {
+                            let before: f32 = needs.iter().take(nth).sum();
+                            let own = needs.get(nth).copied().unwrap_or(1.);
+                            (from * HOUR_H + CONFLICT_HEAD_H + room * before / total + 1.5, room * own / total - 3., own as usize)
+                        } else {
+                            let each = room / count as f32;
+                            (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., (((each - 3.) / CONFLICT_LINE_H).floor() as usize).max(1))
+                        }
                     });
                 let at = match slot {
                     Some((top, height, lines)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines },
@@ -2139,7 +2148,7 @@ struct Placement {
 }
 
 /// The line height of a name in a conflict's block.
-const CONFLICT_LINE_H: f32 = 12.5;
+const CONFLICT_LINE_H: f32 = 14.;
 
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 17.;
@@ -2258,10 +2267,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         }
     };
     let start = {
-        use chrono::Timelike as _;
         e.start
             .filter(|_| one_row && !cramped)
-            .map(|s| s.format(if s.minute() == 0 { "%-I%P" } else { "%-I:%M%P" }).to_string())
+            .map(|s| s.format("%-I:%M %p").to_string())
     };
     // On one row, as on any card, the name comes first: the mark gives
     // way (the fill says how you answered), then the start (the grid says
@@ -2292,7 +2300,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // On one row the title has what the start and the mark
                 // leave, and they sit at the trailing edge, card after card.
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
-                .text_size(px(if in_conflict { 11.5 } else if cramped { 10.5 } else { 12. }))
+                .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(16.)))

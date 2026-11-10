@@ -703,24 +703,38 @@ impl AppRoot {
                         Some((before, _)) => before.trim().to_string(),
                         None => said,
                     };
+                    let open = self.activity_context_open;
                     v_flex()
+                        .id("activity-context")
                         .flex_none()
                         .px(px(16.))
-                        .py(px(7.))
-                        .gap(px(1.))
+                        .py(px(6.))
+                        .gap(px(2.))
                         .border_b_1()
                         .border_color(t.border)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        // One line: whose post, and what it is about. A
+                        // click opens what it goes on to say.
                         .child(
                             h_flex()
                                 .gap(px(7.))
                                 .items_center()
                                 .text_size(px(12.5))
                                 .child(icon("reply", 13., t.text_tertiary))
-                                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(format!("{who}'s post")))
-                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(post.time.clone())),
+                                .child(div().flex_none().text_color(t.text_secondary).child(format!("{who}'s post")))
+                                .child(div().flex_none().text_color(t.text_ghost).child("·"))
+                                .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject.clone().unwrap_or_else(|| excerpt.clone())))
+                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(post.time.clone()))
+                                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., t.text_tertiary)),
                         )
-                        .children(subject.map(|subject| div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject)))
-                        .when(!excerpt.is_empty(), |d| d.child(div().min_w_0().truncate().text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).child(excerpt)))
+                        .when(open && subject.is_some() && !excerpt.is_empty(), |d| {
+                            d.child(div().pl(px(20.)).text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).line_clamp(4).text_ellipsis().child(excerpt.clone()))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.activity_context_open = !this.activity_context_open;
+                            cx.notify();
+                        }))
                 });
                 let content = match thread {
                     Some(_) => {
@@ -1053,7 +1067,7 @@ impl AppRoot {
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
                                 .child(div().flex_1())
-                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(rel_time(&a.when))),
+                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
                         )
                         // A reaction is the least of them, two lines: where and
                         // what it was to, on one. The rest have a line for
@@ -1131,8 +1145,6 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
 fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
-        // Any row's, long enough: one anatomy down the list.
-        (_, letters) if letters > 40 => 2,
         _ => 1,
     }
 }
@@ -1154,6 +1166,18 @@ fn bold_heading(html: &str) -> Option<String> {
         rest = &after[open + close..];
     }
     None
+}
+
+/// A row's time as its day's heading has it: how long ago under Today, the
+/// time of day under Yesterday, the date under Earlier.
+fn feed_time(a: &ActivityVm) -> Option<String> {
+    let when = chrono::DateTime::from_timestamp_millis(a.when_ms)?.with_timezone(&chrono::Local);
+    let today = chrono::Local::now().date_naive();
+    match (today - when.date_naive()).num_days() {
+        0 => rel_time(&a.when),
+        1 => Some(when.format("%-I:%M %p").to_string()),
+        _ => Some(when.format("%b %-d").to_string()),
+    }
 }
 
 /// The feed's width as a list beside what its picked row is about.
