@@ -113,6 +113,9 @@ pub struct MiniMonth {
     pub today: chrono::NaiveDate,
     pub range_start: chrono::NaiveDate,
     pub range_end: chrono::NaiveDate,
+    /// Its grid of days is shown. In the calendar's pane it folds to its
+    /// title, the room going to the agenda (a click on the title opens it).
+    pub open: bool,
 }
 
 /// A chat row being dragged: rows above it take the drop before them,
@@ -219,18 +222,38 @@ impl SidebarView {
             .h(px(26.))
             .items_center()
             .justify_between()
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(m.month.format("%B %Y").to_string()))
             .child(
+                // In the pane the title opens and folds the month.
                 h_flex()
-                    .child(
-                        glyph_button("mini-prev", svg_icon("chevron-up", 14., t.text_secondary), false, t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(false, cx)))),
-                    )
-                    .child(
-                        glyph_button("mini-next", svg_icon("chevron-down", 14., t.text_secondary), false, t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(true, cx)))),
-                    ),
-            );
+                    .id("mini-title")
+                    .gap(px(5.))
+                    .items_center()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(m.month.format("%B %Y").to_string())
+                    .when(self.data.pane, |d| {
+                        d.cursor_pointer()
+                            .child(svg_icon(if m.open { "chevron-down" } else { "chevron-right" }, 13., t.text_tertiary))
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.toggle_calendar_month(cx))))
+                    }),
+            )
+            .when(m.open, |d| {
+                d.child(
+                    h_flex()
+                        .child(
+                            glyph_button("mini-prev", svg_icon("chevron-up", 14., t.text_secondary), false, t)
+                                .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(false, cx)))),
+                        )
+                        .child(
+                            glyph_button("mini-next", svg_icon("chevron-down", 14., t.text_secondary), false, t)
+                                .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(true, cx)))),
+                        ),
+                )
+            });
+        if !m.open {
+            return v_flex().px(px(18.)).pb(px(4.)).child(header).into_any_element();
+        }
         let mut grid = v_flex().gap(px(1.));
         grid = grid.child(h_flex().children(["S", "M", "T", "W", "T", "F", "S"].into_iter().map(|d| {
             div().w(px(cell_w)).h(px(18.)).flex().items_center().justify_center().text_size(px(10.)).text_color(t.text_tertiary).child(d)

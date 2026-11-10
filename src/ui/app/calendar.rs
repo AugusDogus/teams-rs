@@ -345,7 +345,15 @@ impl AppRoot {
             today: chrono::Local::now().date_naive(),
             range_start,
             range_end,
+            open: !self.sidebar_is_rail() || self.prefs.calendar_month_open,
         }
+    }
+
+    /// The calendar pane's month opened or folded, and kept that way.
+    pub(in crate::ui) fn toggle_calendar_month(&mut self, cx: &mut Context<Self>) {
+        self.prefs.calendar_month_open = !self.prefs.calendar_month_open;
+        self.prefs.save();
+        cx.notify();
     }
 
     // ---- Gestures on the time grid ----
@@ -2169,7 +2177,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
-    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
+    // A half-hour card is its title over its time, unless the title
+    // doesn't fit a line: then the title has both (the grid says when).
+    let title_long = width > 0. && e.subject.chars().count() as f32 * 7.0 > width - 14.;
+    let wrap_title = (!one_row && (height >= 48.0 || title_long) || in_conflict) && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
@@ -2186,7 +2197,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     } else if cramped {
         (((height - 8. - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
     } else {
-        2
+        // The lines its height holds, under its own padding and over its
+        // time's row: two in a half hour, a third in an hour.
+        let pad = if height < 40. { 4. } else { 8. };
+        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, 3)
     };
     let subject = if cramped && wrap_title && width > 0. { cut_at_word(&e.subject, ((width - 14.) / 6.1).floor() as usize, title_rows) } else { e.subject.clone() };
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
@@ -2244,8 +2258,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
                 .text_size(px(if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { 12.5 } else { 13. })))
-                // Two rows in a half-hour's height: the lines set close.
-                .when(!cramped && !one_row && height < 44., |d| d.line_height(px(16.)))
+                // A card's lines set close, so a long title has its rows.
+                .when(!cramped && !one_row, |d| d.line_height(px(16.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))

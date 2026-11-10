@@ -1910,7 +1910,13 @@ impl AppRoot {
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
-        let header_name = if msg.from_me { div().text_color(t.link()).child("You").into_any_element() } else { self.name_el(&sender_name) };
+        // A label with a shape of its own as well as the accent, so yours
+        // are found without reading the names.
+        let header_name = if msg.from_me {
+            div().px(px(6.)).rounded(px(5.)).bg(t.accent.opacity(0.22)).text_size(px(12.5)).line_height(px(18.)).text_color(t.link()).child("You").into_any_element()
+        } else {
+            self.name_el(&sender_name)
+        };
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
@@ -2006,14 +2012,8 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                .map(|d| if is_post {
-                                                    // A post has the reading column, as wide as
-                                                    // the composer under it.
-                                                    d.max_w(px(POST_W))
-                                                } else {
-                                                    // A reading width, the same as a bubble's.
-                                                    d.max_w(px(560.))
-                                                })
+                                                // A reading width, some 75 letters a line.
+                                                .max_w(px(560.))
                                                 // A recording card frames itself; no bubble around it.
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
@@ -2329,8 +2329,4 @@ fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
     out.push_str(rest);
     (out, pairs)
 }
-
-/// A channel post's width: the reading column less its gutters, the
-/// poster's picture and the gap beside it.
-const POST_W: f32 = crate::ui::composer::MAX_W - 40. - 32. - 10.;
 

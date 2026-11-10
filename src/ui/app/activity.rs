@@ -1067,7 +1067,7 @@ const ACTIVITY_ROW_H: f32 = 56.;
 fn activity_row_h(a: &ActivityVm) -> f32 {
     let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
     let preview = 19. * preview_lines(a) as f32;
-    let lines: f32 = 28. + place + preview;
+    let lines: f32 = 34. + place + preview;
     lines.max(ACTIVITY_ROW_H)
 }
 
@@ -1079,13 +1079,13 @@ fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
         // Any row's, long enough: one anatomy down the list.
-        (_, letters) if letters > 34 => 2,
+        (_, letters) if letters > 40 => 2,
         _ => 1,
     }
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 320.;
+const ACTIVITY_LIST_W: f32 = 364.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;

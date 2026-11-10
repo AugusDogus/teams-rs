@@ -1305,6 +1305,9 @@ pub struct Prefs {
     /// sets them; off (the default) they read down the one column with
     /// everyone's, under your name.
     pub own_bubbles: bool,
+    /// The month is open over the agenda in the calendar's pane (folded,
+    /// the agenda has the pane).
+    pub calendar_month_open: bool,
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
@@ -1439,6 +1442,7 @@ impl Default for Prefs {
             meeting_window: true,
             read_receipts: true,
             own_bubbles: false,
+            calendar_month_open: false,
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
