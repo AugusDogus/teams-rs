@@ -2138,9 +2138,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.34 })))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
-        // a raised card; tentative or not yet answered, unfilled inside a
-        // hairline, its bar faint.
-        .when(!e.cancelled && !answered, |d| d.bg(t.canvas).border_1().border_color(t.border))
+        // in its calendar's colour; tentative or not yet answered, a neutral
+        // card inside a hairline, its bar faint.
+        .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
         .pl(px(if cramped { 6. } else { 8. }))
         .pr(px(if cramped { 3. } else { 5. }))
         .py(px(if one_row { 2. } else { 4. }))

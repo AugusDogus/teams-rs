@@ -1018,8 +1018,10 @@ impl Theme {
             sidebar_text_muted: color("sidebar-muted-foreground", text_tertiary),
             raised: card,
             // Your own bubble tinted clearly enough to tell from theirs at a
-            // glance, not by its side alone.
-            message: color("message-surface", mix(card, primary, if dark { 0.3 } else { 0.18 })),
+            // glance, not by its side alone: the palette's message surface
+            // (T3 Code's, made for a chat where only you have a bubble, all
+            // but the canvas) taken toward its primary.
+            message: mix(color("message-surface", card), primary, if dark { 0.22 } else { 0.14 }),
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),
             on_action: color("message-action-foreground", color("primary-foreground", base.on_action)),

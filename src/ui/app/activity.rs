@@ -797,11 +797,19 @@ impl AppRoot {
                                     div()
                                         .flex_none()
                                         // Who: unread in full colour, read a step back.
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(if unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
-                                .child(div().flex_none().text_color(if unread || to_you { t.text } else { t.text_secondary }).child(verb))
+                                // What happened is what to scan by: a mention
+                                // or reply to you in bold, the rest plain.
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .when(to_you, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                        .text_color(if unread || to_you { t.text } else { t.text_secondary })
+                                        .child(verb),
+                                )
                                 .children(face)
                                 .children(place.map(|place| {
                                     let mut chars = place.chars();

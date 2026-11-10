@@ -1829,7 +1829,7 @@ impl AppRoot {
                                         div()
                                             .id(("seen", ix))
                                             .relative()
-                                            .text_size(px(10.))
+                                            .text_size(px(12.))
                                             .text_color(color)
                                             .child(label)
                                             .when(listed, |d| {
