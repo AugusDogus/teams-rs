@@ -823,7 +823,9 @@ impl SidebarView {
                     .rounded(px(7.))
                     .items_stretch()
                     .cursor_pointer()
-                    .when(in_conflict, |d| d.bg(t.warning.opacity(0.10)).mb(px(2.)))
+                    // (One of a group that shares a time: a thin rule in the
+                    // conflict's tone beside it, its own bar kept.)
+                    .when(in_conflict, |d| d.border_l_2().border_color(t.warning.opacity(0.7)).rounded_l_none())
                     .hover(|d| d.bg(t.sidebar_item_background))
                     .when(item.past, |d| d.opacity(0.7))
                     // The meeting's bar: its calendar's colour once
@@ -831,9 +833,7 @@ impl SidebarView {
                     .child({
                         let hue = if item.shared { t.success } else { t.calendar_own() };
                         let answered = matches!(item.response, "Accepted" | "Yours");
-                        div().w(px(3.)).flex_none().rounded(px(2.)).bg(if in_conflict {
-                            t.warning
-                        } else if item.cancelled {
+                        div().w(px(3.)).flex_none().rounded(px(2.)).bg(if item.cancelled {
                             // (Called off: no bar, as it has no card on the grid.)
                             gpui::transparent_black()
                         } else if answered {

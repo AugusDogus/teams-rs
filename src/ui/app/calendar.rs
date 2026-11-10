@@ -551,11 +551,13 @@ impl AppRoot {
         // Ctrl+Shift with comma and full stop: the hours shorter or taller
         // (kloq's keys), the time at the grid's top staying there.
         // (A shifted comma arrives as "<" with or without its Shift.)
-        if m.control && !m.alt && (matches!(ks.key.as_str(), "<" | ">") || (m.shift && matches!(ks.key.as_str(), "," | "."))) {
+        // (And with 0, back to the height it comes with.)
+        if m.control && !m.alt && (matches!(ks.key.as_str(), "<" | ">" | ")") || (m.shift && matches!(ks.key.as_str(), "," | "." | "0"))) {
             let taller = matches!(ks.key.as_str(), "." | ">");
+            let reset = matches!(ks.key.as_str(), "0" | ")");
             let now = hour_h();
             let at = HOUR_H_STEPS.iter().position(|step| *step >= now).unwrap_or(HOUR_H_STEPS.len() - 1);
-            let to = HOUR_H_STEPS[if taller { (at + 1).min(HOUR_H_STEPS.len() - 1) } else { at.saturating_sub(1) }];
+            let to = if reset { HOUR_H } else { HOUR_H_STEPS[if taller { (at + 1).min(HOUR_H_STEPS.len() - 1) } else { at.saturating_sub(1) }] };
             if to != now {
                 HOUR_H_NOW.store(to as u32, std::sync::atomic::Ordering::Relaxed);
                 self.prefs.calendar_hour_h = to;
@@ -735,7 +737,7 @@ impl AppRoot {
                     ("Find a meeting or go to a date", &["G", "/"]),
                     ("Day, 3 days", &["D", "3"]),
                     ("Work week, week, month", &["X", "W", "M"]),
-                    ("Shorter / taller hours", &["Ctrl", "Shift", ",", "."]),
+                    ("Hour height, 0 resets", &["Ctrl", "Shift", ",", ".", "0"]),
                     ("Previous / next period", &["PgUp", "PgDn"]),
                     ("The same, with no event focused", &["←", "→"]),
                     ("Show / hide agenda", &["A"]),
@@ -756,8 +758,7 @@ impl AppRoot {
                     ("Save it: sheet, dialog", &["Enter", "Ctrl+Enter"]),
                     ("Delete or cancel it (asks again)", &["Del"]),
                     ("Make another like it", &["Ctrl", "D"]),
-                    ("Undo a move or resize", &["Ctrl", "Z"]),
-                    ("Redo", &["Ctrl", "Shift", "Z"]),
+                    ("Undo, redo a move", &["Ctrl+Z", "Ctrl+Shift+Z"]),
                 ],
             ));
         let right = v_flex()
@@ -794,6 +795,8 @@ impl AppRoot {
             .id("cal-help")
             .w(px(680.))
             .max_w_full()
+            // (Clear of the window's edges, top and bottom alike.)
+            .max_h(px((self.window_h - 48.).max(320.)))
             .rounded(px(14.))
             .map(|d| t.glass_dialog(d))
             .border_1()
@@ -823,9 +826,9 @@ impl AppRoot {
                             .on_click(cx.listener(|this, _, _, cx| this.close_layer(overlay::Layer::CalHelp, cx))),
                     ),
             )
-            .child(h_flex().items_start().gap(px(32.)).px(px(20.)).pt(px(16.)).pb(px(14.)).child(left).child(right))
+            .child(div().id("cal-help-body").flex_1().min_h_0().overflow_y_scroll().child(h_flex().items_start().gap(px(32.)).px(px(20.)).pt(px(16.)).pb(px(14.)).child(left).child(right)))
             .child(
-                div().px(px(20.)).pb(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(t.text_tertiary).child(
+                div().px(px(20.)).pt(px(8.)).pb(px(14.)).text_size(px(12.)).line_height(px(18.)).text_color(t.text_tertiary).child(
                     "The keys work while the calendar has the keyboard: it has it when opened (Ctrl+4 from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved.",
                 ),
             );
@@ -1462,11 +1465,55 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let mut menu = menu::panel(&t).min_w(px(220.));
+        // The views, each with its key: beside the sidebar the bar has no
+        // button for 3 days, and this is its way by the pointer.
+        menu = menu.child(menu::heading(&t, "View"));
+        for (id, label, view, key) in [
+            ("cal-menu-d", "Day", CalView::Day, "D"),
+            ("cal-menu-3", "3 days", CalView::ThreeDays, "3"),
+            ("cal-menu-x", "Work week", CalView::WorkWeek, "X"),
+            ("cal-menu-w", "Week", CalView::Week, "W"),
+            ("cal-menu-m", "Month", CalView::Month, "M"),
+        ] {
+            let on = self.cal_view == view;
+            menu = menu.child(
+                h_flex()
+                    .id(id)
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(div().w(px(14.)).flex().justify_center().when(on, |d| d.child(icon("check", 12., t.text))))
+                    .child(label)
+                    .child(div().flex_1())
+                    .child(key_cap(key, &t))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_layer(overlay::Layer::CalendarsMenu, cx);
+                        this.cal_view = view;
+                        this.cal_mini_month = None;
+                        this.load_calendar(cx);
+                        if view != CalView::Month {
+                            this.scroll_cal_to_morning(cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        if !self.graph_calendars.is_empty() {
+            menu = menu.child(menu::separator(&t)).child(menu::heading(&t, "Calendars"));
+        }
+        // (A long list of colleagues' calendars scrolls in its own
+        // height: the views over it and the sheet's row under it stay.)
+        let mut cals = v_flex().id("cal-menu-calendars").max_h(px(264.)).overflow_y_scroll();
         for c in &self.graph_calendars {
             let shown = self.calendar_shown(c);
             let id = c.id.clone();
             let owner = c.owner.as_ref().map(|o| o.name.clone()).unwrap_or_default();
-            menu = menu.child(
+            cals = cals.child(
                 h_flex()
                     .gap(px(8.))
                     .items_center()
@@ -1505,7 +1552,7 @@ impl AppRoot {
             );
         }
         // The way to the sheet of keys and gestures.
-        let menu = menu.child(menu::separator(&t)).child(
+        let menu = menu.child(cals).child(menu::separator(&t)).child(
             h_flex()
                 .id("cal-menu-help")
                 .gap(px(8.))
@@ -2174,7 +2221,9 @@ impl AppRoot {
                     .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
                     .border_1()
-                    .border_color(t.border_strong)
+                    // (A firmer edge than a dialog's: it can lie over the
+                    // sidebar, whose ground is close to its own.)
+                    .border_color(t.text.opacity(0.24))
                     .overflow_hidden()
                     .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2561,7 +2610,7 @@ impl AppRoot {
                                     cx.notify();
                                 }))
                         })
-                        .child("all day"),
+                        .child("All day"),
                 )
                 .child(band)
         });
@@ -2587,7 +2636,7 @@ impl AppRoot {
             _ => Vec::new(),
         };
         for h in 0..24u32 {
-            let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25 || gesture_at.iter().any(|at| (h as f32 - at).abs() < 0.25);
+            let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25 || gesture_at.iter().any(|at| (h as f32 - at).abs() <= 0.3);
             gutter = gutter.child(
                 div().relative().h(px(hour_h())).w_full().when(h > 0 && !under_now, |d| {
                     d.child(
@@ -2719,6 +2768,13 @@ impl AppRoot {
                 Some(CalDrag::Move { event_id, start, end, moved: true, .. }) => Some((event_id.clone(), *start, *end)),
                 _ => None,
             };
+            // The now line, across today alone. A card it crosses draws
+            // it again over its own ground and under its words (see
+            // `event_block`): a meeting that is on is crossed by it, and
+            // its name is still read.
+            if is_today {
+                col = col.child(div().absolute().left_0().right_0().top(px(now_frac * hour_h())).h(px(2.)).bg(t.accent));
+            }
             let mut on_day: Vec<&EventVm> = self.events_on(day);
             // The slot it is leaving holds a ghost of it until it is
             // dropped (kloq's origin ghost, at 40%).
@@ -2902,7 +2958,7 @@ impl AppRoot {
                     )
             };
             // (The card the keyboard is on, or whose sheet is open, is
-            // drawn after the now line: its ring stands clear of it.)
+            // drawn last: its ring stands over its neighbours.)
             let mut on_top: Vec<AnyElement> = Vec::new();
             let mut stacked = vec![0usize; conflicts.len()];
             for &(lane, lanes, (sf, ef, e)) in &laid {
@@ -2997,11 +3053,6 @@ impl AppRoot {
                 } else {
                     col = col.child(block);
                 }
-            }
-            // The now line, across today alone, over the day's cards: a
-            // meeting that is on is crossed by it, not hiding it.
-            if is_today {
-                col = col.child(div().absolute().left_0().right_0().top(px(now_frac * hour_h())).h(px(2.)).bg(t.accent));
             }
             col = col.children(on_top);
             // The now line's dot marks today's column; the line itself
@@ -3191,7 +3242,8 @@ impl AppRoot {
                     // (What has ended stands back, as its card does on the grid.)
                     let past = e.end.is_some_and(|end| end < now);
                     let mark: AnyElement = match answer {
-                        _ if e.cancelled => div().size(px(6.)).rounded_full().bg(hue.opacity(0.4)).into_any_element(),
+                        // (Called off: nothing to answer, as in the agenda.)
+                        _ if e.cancelled => div().into_any_element(),
                         Some("Accepted") | Some("Organizer") => div().size(px(6.)).rounded_full().bg(hue).into_any_element(),
                         Some("TentativelyAccepted") => icon("circle-help", 10., t.text).into_any_element(),
                         Some("Declined") => icon("ban", 10., t.text_tertiary).into_any_element(),
@@ -3411,7 +3463,7 @@ pub(super) fn cal_now() -> chrono::DateTime<chrono::Local> {
 /// How the user answered a meeting, as the calendar draws it: the
 /// service's word, or in a test copy that asks for it one of the answers
 /// still owed in turn, so each can be looked at (see `cal_debug`).
-fn drawn_response(e: &EventVm) -> Option<&str> {
+pub(super) fn drawn_response(e: &EventVm) -> Option<&str> {
     let answer = e.response.as_deref();
     if !cal_debug("TEAMS_DEBUG_CAL_ANSWERS") {
         return answer;
@@ -3671,9 +3723,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // (Its start gives way before the name is left under ten letters'
     // room: the strip's own place on the grid says when.)
     // (Judged with a mark's room kept whatever the answer, so the
-    // strips of one meeting down a week read alike. Beside another
-    // meeting a strip keeps its start and gives up its name's letters.)
-    let start = start.filter(|time| cramped || width <= 0. || width - 13. - line_px(time) - 26. >= line_px(name).min(65.));
+    // strips of one meeting down a week read alike; beside another
+    // meeting too.)
+    let start = start.filter(|time| width <= 0. || width - 13. - line_px(time) - 26. >= line_px(name).min(65.));
     let join_pill = joinable
         .then(|| e.join_url.clone())
         .flatten()
@@ -3687,10 +3739,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .flex()
                 .items_center()
                 .rounded(px(5.))
-                .bg(t.accent)
                 .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::white())
+                // (On one you declined it stands back, outlined: still
+                // the way in, no longer the column's loudest thing.)
+                .map(|d| if declined { d.border_1().border_color(t.border_strong).text_color(t.text_secondary) } else { d.bg(t.accent).text_color(gpui::white()) })
                 .cursor_pointer()
                 .hover(|d| d.opacity(0.9))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -3705,7 +3758,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // A strip with a day's width to itself has its time beside its name,
     // not a column's width away; in a week's column the starts keep to
     // the trailing edge, where they line up.
-    let roomy_strip = one_row && width >= 300.;
+    let roomy_strip = one_row && width >= 200.;
     // (A strip with Join on it leaves its start to the grid.)
     let start = start.filter(|_| strip_join.is_none());
     // A card's line under its name: its time (never cut), then its
@@ -3786,6 +3839,15 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one surface, not a card of its own: the block is the time they
         // share.
         .when(!in_conflict, |d| d.bg(fill))
+        // The time now, where it falls in this card: the day's line
+        // carried across it, over its ground and under its words.
+        .children(e.start.zip(e.end).filter(|_| !in_conflict && !active).and_then(|(s, en)| {
+            let now = cal_now();
+            (s <= now && now < en).then(|| {
+                let y = (now - s).num_seconds() as f32 / 3600. * hour_h() - 1.5 - if hollow { 1. } else { 0. };
+                div().absolute().left_0().right_0().top(px(y)).h(px(2.)).bg(t.accent)
+            })
+        }))
         // (An outlined card stays hollow under the pointer, its outline
         // brighter: filled, it read as accepted.)
         .hover(|d| if in_conflict { d.bg(t.overlay) } else if hollow { d.border_color(crate::theme::mix(t.canvas, t.text, 0.6)) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })

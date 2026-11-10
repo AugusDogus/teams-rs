@@ -1437,12 +1437,10 @@ impl AppRoot {
                         ("cal-m", "Month", CalView::Month, "Month (M)"),
                     ] {
                         // (Beside the sidebar the bar has no room for a
-                        // fifth: three days is its key's there, and the
-                        // one shown when it is on.)
+                        // fifth: three days is its key's and the menu's
+                        // there, and has its button while it is on, the
+                        // other four staying where they are.)
                         if view == CalView::ThreeDays && self.chat_area_w < 860. && self.cal_view != CalView::ThreeDays {
-                            continue;
-                        }
-                        if view == CalView::Day && self.chat_area_w < 860. && self.cal_view == CalView::ThreeDays {
                             continue;
                         }
                         let on = self.cal_view == view;
@@ -1580,14 +1578,16 @@ impl AppRoot {
                                 let title = self.cal_title();
                                 let year = chrono::Local::now().format("%Y").to_string();
                                 let title = title.strip_suffix(&format!(", {year}")).or_else(|| title.strip_suffix(&format!(" {year}"))).unwrap_or(&title);
-                                let conflict = if self.cal_conflicts() > 0 { 66. } else { 0. };
+                                let conflict = if self.cal_conflicts() > 0 { 66. } else { 0. } + if self.cal_view == CalView::ThreeDays { 56. } else { 0. };
                                 480. + super::calendar::line_px(title) * 1.6 + conflict + 34. <= self.chat_area_w - 111.
                             },
                             |d| d.child("New"),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))),
                 )
-                .when(!self.graph_calendars.is_empty(), |d| {
+                // (Always there: its menu holds the views and the sheet
+                // of keys as well as the calendars.)
+                .map(|d| {
                     d.child(
                         div()
                             .id("cal-list")
@@ -1599,7 +1599,7 @@ impl AppRoot {
                             .cursor_pointer()
                             .when(self.calendars_menu.is_some(), |d| d.bg(t.sidebar_item_background))
                             .hover(|d| d.bg(t.sidebar_item_background))
-                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Calendars").build(window, cx))
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Views, calendars and shortcuts").build(window, cx))
                             .child(icon("sliders", 14., t.text_secondary))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,

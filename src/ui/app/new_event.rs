@@ -912,7 +912,7 @@ impl AppRoot {
                 let what = if invites { "Send" } else { "Save" };
                 move |window, cx| gpui_component::tooltip::Tooltip::new(format!("{what} ({key}, in the title)")).build(window, cx)
             })
-            .child(icon(if invites { "send" } else { "save" }, 15., gpui::white()))
+            .when(invites, |d| d.child(icon("send", 15., gpui::white())))
             .child(if sending {
                 "Sending…"
             } else if invites {
@@ -1134,7 +1134,32 @@ impl AppRoot {
                 .child(quiet("to"))
                 .when(!same_day || draft.all_day, |d| d.child(when_chip("ev-when-end-day", draft.end.format("%a, %b %-d").to_string(), EventPicker::EndDate)))
                 .when(!draft.all_day, |d| d.child(when_chip("ev-when-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime)))
-                .when(draft.all_day, |d| d.child(quiet("All day")))
+                // (All day: the times give way to the days alone.)
+                .child(
+                    h_flex()
+                        .id("ev-allday")
+                        .flex_none()
+                        .ml(px(4.))
+                        .gap(px(6.))
+                        .items_center()
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .h(px(16.))
+                                .rounded_full()
+                                .bg(if draft.all_day { t.accent } else { t.overlay_strong })
+                                .relative()
+                                .child(div().absolute().top(px(2.)).left(px(if draft.all_day { 14. } else { 2. })).size(px(12.)).rounded_full().bg(gpui::white())),
+                        )
+                        .child(div().text_size(px(12.5)).text_color(if draft.all_day { t.text } else { t.text_tertiary }).child("All day"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(d) = this.new_event.as_mut() {
+                                d.all_day = !d.all_day;
+                            }
+                            cx.notify();
+                        })),
+                )
                 .into_any_element(),
             Some(
                 h_flex()
@@ -1397,19 +1422,41 @@ impl AppRoot {
             let block: AnyElement = match item {
                 Some(e) => {
                     let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
-                    div()
+                    // As the grid draws it: filled with its calendar's
+                    // edge once accepted or yours; else hollow in a
+                    // hairline (dashed when declined) with its answer's
+                    // mark; a step back once it has ended.
+                    let answer = super::calendar::drawn_response(e);
+                    let settled = e.cancelled || matches!(answer, Some("Accepted") | Some("Organizer"));
+                    let declined = answer == Some("Declined");
+                    let past = e.end.is_some_and(|end| end < super::calendar::cal_now());
+                    let mark: Option<AnyElement> = match answer {
+                        _ if settled => None,
+                        Some("TentativelyAccepted") => Some(icon("circle-help", 10., t.text_secondary).into_any_element()),
+                        Some("Declined") => Some(icon("ban", 10., t.text_tertiary).into_any_element()),
+                        _ => Some(div().size(px(8.)).rounded_full().border_1().border_color(t.text_secondary).into_any_element()),
+                    };
+                    h_flex()
                         .size_full()
                         .px(px(6.))
+                        .gap(px(4.))
+                        .items_start()
                         .rounded(px(4.))
-                        .bg(t.overlay_strong)
-                        .border_l_2()
-                        .border_color(hue.opacity(if e.cancelled { 0.35 } else { 0.9 }))
+                        .map(|d| {
+                            if settled {
+                                d.bg(t.overlay_strong).border_l_2().border_color(hue.opacity(if e.cancelled { 0.35 } else { 0.9 }))
+                            } else {
+                                d.border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.24)).when(declined, |d| d.border_dashed())
+                            }
+                        })
+                        .when(past, |d| d.opacity(0.6))
                         .overflow_hidden()
                         .text_size(px(11.))
                         .line_height(px(14.))
-                        .text_color(if e.cancelled { t.text_tertiary } else { t.text_secondary })
+                        .text_color(if e.cancelled || declined { t.text_tertiary } else { t.text_secondary })
                         .when(e.cancelled, |d| d.line_through())
-                        .child(div().truncate().child(e.subject.clone()))
+                        .children(mark.map(|mark| div().flex_none().h(px(14.)).flex().items_center().child(mark)))
+                        .child(div().min_w_0().truncate().child(super::calendar::shown_subject(e).to_string()))
                         .into_any_element()
                 }
                 None => {
