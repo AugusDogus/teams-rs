@@ -141,15 +141,17 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
     div().w_full().px(px(16.)).py(px(12.)).text_size(px(13.)).line_height(px(18.)).text_color(theme.text_secondary).child(text)
 }
 
-/// A section's title over its card: 16 px semibold, in line with the
-/// rows' text (T3 Code's `SettingsSection`).
+/// A section's title over its card: 15 px semibold, out at the card's
+/// edge a tier above the rows' 14 px labels (T3 Code's `SettingsSection`).
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
-    div().mt(px(12.)).mb(px(6.)).px(px(16.)).text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(14.)).mb(px(8.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
 fn card(theme: Theme, rows: Vec<gpui::Div>) -> gpui::Div {
-    let mut c = div().w_full().flex().flex_col().rounded(px(12.)).border_1().border_color(theme.border).overflow_hidden().bg(theme.raised);
+    // The card a half step off the canvas: its rows and hairlines carry
+    // the structure, the fill only groups them.
+    let mut c = div().w_full().flex().flex_col().rounded(px(12.)).border_1().border_color(theme.border).overflow_hidden().bg(crate::theme::mix(theme.canvas, theme.raised, 0.6));
     let n = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         c = c.child(row);

@@ -27,6 +27,12 @@ impl PartialEq for Look {
 
 /// A meeting's avatar: the meeting is not its people, so the calendar
 /// glyph on a purple disc, as the official client draws it.
+/// The round tile a group's faces sit in: a mid grey that shows faintly
+/// on a dark sidebar and a light one alike.
+fn group_tile(size: f32) -> gpui::Div {
+    div().flex_shrink_0().size(px(size)).relative().rounded_full().bg(gpui::hsla(0., 0., 0.5, 0.2))
+}
+
 pub fn meeting_disc(size: f32) -> AnyElement {
     div()
         .flex_shrink_0()
@@ -99,9 +105,10 @@ impl Look {
         self.shown_name(&chat.title)
     }
 
-    /// A chat's avatar. Group chats with known members get two overlapping
-    /// member avatars, like Teams; everything else a single disc (picture,
-    /// or initials from the title).
+    /// A chat's avatar. Group chats with known members get their members'
+    /// faces inside one shared round tile, so a group reads as one thing the
+    /// size of a person's disc; everything else a single disc (picture, or
+    /// initials from the title).
     pub fn chat_avatar_el(&self, chat: &ChatVm, size: f32) -> AnyElement {
         if chat.is_meeting() {
             return meeting_disc(size);
@@ -113,7 +120,8 @@ impl Look {
             let names: Vec<&str> = chat.members_label.split(", ").collect();
             if chat.member_ids.len() >= 3 {
                 // Three discs: one below, two above.
-                let d = size * 0.58;
+                let d = size * 0.5;
+                let inset = size * 0.04;
                 let disc = |i: usize| {
                     self.avatar_el(
                         &self.shown_name(names.get(i).copied().unwrap_or("?")),
@@ -122,16 +130,14 @@ impl Look {
                         d,
                     )
                 };
-                return div()
-                    .flex_shrink_0()
-                    .size(px(size))
-                    .relative()
-                    .child(div().absolute().top_0().left_0().child(disc(1)))
-                    .child(div().absolute().top_0().right_0().child(disc(2)))
-                    .child(div().absolute().bottom_0().left(px((size - d) / 2.)).child(disc(0)))
+                return group_tile(size)
+                    .child(div().absolute().top(px(inset * 2.)).left(px(inset)).child(disc(1)))
+                    .child(div().absolute().top(px(inset * 2.)).right(px(inset)).child(disc(2)))
+                    .child(div().absolute().bottom(px(inset)).left(px((size - d) / 2.)).child(disc(0)))
                     .into_any_element();
             }
-            let d = size * 0.68;
+            let d = size * 0.6;
+            let inset = size * 0.06;
             let back = self.avatar_el(
                 &self.shown_name(names.get(1).copied().unwrap_or("?")),
                 &chat.member_ids[1],
@@ -144,12 +150,9 @@ impl Look {
                 Some(&chat.member_ids[0]),
                 d,
             );
-            return div()
-                .flex_shrink_0()
-                .size(px(size))
-                .relative()
-                .child(div().absolute().top_0().right_0().child(back))
-                .child(div().absolute().bottom_0().left_0().child(front))
+            return group_tile(size)
+                .child(div().absolute().top(px(inset)).right(px(inset)).child(back))
+                .child(div().absolute().bottom(px(inset)).left(px(inset)).child(front))
                 .into_any_element();
         }
         let color_key = chat.user_id.clone().unwrap_or_else(|| chat.id.clone());
