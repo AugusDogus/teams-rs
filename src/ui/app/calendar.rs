@@ -1029,9 +1029,11 @@ impl AppRoot {
             }
             toolbar = toolbar.child(respond);
         }
-        toolbar = toolbar.child(div().flex_1());
+        // The meeting's own actions head the sheet beside its title; the
+        // row under them is your answer alone.
+        let mut actions = h_flex().flex_none().gap(px(8.)).items_center();
         if let Some(url) = join_url.clone() {
-            toolbar = toolbar.child(
+            actions = actions.child(
                 h_flex()
                     .id("ev-dlg-join")
                     .gap(px(6.))
@@ -1053,7 +1055,7 @@ impl AppRoot {
             );
         }
         if e.chat_id.is_some() {
-            toolbar = toolbar.child(
+            actions = actions.child(
                 h_flex()
                     .id("ev-dlg-chat")
                     .px(px(14.))
@@ -1069,7 +1071,7 @@ impl AppRoot {
             );
         }
         if let Some(url) = join_url.clone() {
-            toolbar = toolbar.child(
+            actions = actions.child(
                 div()
                     .id("ev-dlg-copy")
                     .px(px(14.))
@@ -1280,9 +1282,13 @@ impl AppRoot {
                                             .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻"))),
                                     ),
                             )
+                            .child(div().flex_1().min_w(px(12.)))
+                            .child(actions)
                             .child(
                                 div()
                                     .id("ev-dlg-close")
+                                    .ml(px(10.))
+                                    .flex_none()
                                     .size(px(26.))
                                     .rounded(px(6.))
                                     .flex()
@@ -1808,7 +1814,7 @@ impl AppRoot {
                 );
             }
             let mut stacked = vec![0usize; conflicts.len()];
-            for (lane, lanes, (sf, ef, e)) in laid {
+            for &(lane, lanes, (sf, ef, e)) in &laid {
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 let room = match (days >= 7, lanes) {
@@ -1824,15 +1830,27 @@ impl AppRoot {
                     .then(|| conflicts.iter().position(|(from, to, _)| sf >= *from && sf < *to))
                     .flatten()
                     .map(|ix| {
-                        let (from, to, count) = conflicts[ix];
+                        let (from, to, _) = conflicts[ix];
+                        // Each name has the lines it needs, of the lines
+                        // the block has: a long name isn't cut for a short
+                        // one's unused room.
+                        let lines = |subject: &str| ((subject.chars().count() as f32 * 6.0) / (col_w - 16.).max(40.)).ceil().max(1.);
+                        let members: Vec<f32> = laid.iter().filter(|(_, lanes, (s, _, _))| *lanes > 1 && *s >= from && *s < to).map(|(_, _, (_, _, e))| lines(&e.subject)).collect();
+                        let total: f32 = members.iter().sum::<f32>().max(1.);
+                        let room = (to - from) * HOUR_H - CONFLICT_HEAD_H - 2.;
                         let nth = stacked[ix];
                         stacked[ix] += 1;
-                        let each = ((to - from) * HOUR_H - CONFLICT_HEAD_H - 2.) / count as f32;
-                        (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each, each)
+                        let before: f32 = members.iter().take(nth).sum();
+                        let own = members.get(nth).copied().unwrap_or(1.);
+                        // The lines it gets: its share of those the block
+                        // holds, never fewer than one.
+                        let held = (room / CONFLICT_LINE_H).floor();
+                        let lines = if total <= held { own } else { (own * held / total).floor().max(1.) };
+                        (from * HOUR_H + CONFLICT_HEAD_H + room * before / total, room * own / total, lines as usize)
                     });
                 let at = match slot {
-                    Some((top, height)) => Placement { top, height: height.max(16.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false },
+                    Some((top, height, lines)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0 },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -2115,10 +2133,15 @@ struct Placement {
     /// It overlaps another: its block's line gives the time, the card
     /// the meeting's name.
     in_conflict: bool,
+    /// The lines a conflict's label has for its name.
+    lines: usize,
 }
 
+/// The line height of a name in a conflict's block.
+const CONFLICT_LINE_H: f32 = 11.;
+
 /// The height of a conflict block's first line.
-const CONFLICT_HEAD_H: f32 = 16.;
+const CONFLICT_HEAD_H: f32 = 15.;
 
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2140,7 +2163,7 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room, width, in_conflict } = at;
+    let Placement { top, height, lane, lanes, room, width, in_conflict, lines } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2193,7 +2216,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // time's, and is cut at a word, not through one.
     // A conflict's label has its slot's lines, set close.
     let title_rows = if in_conflict {
-        (((height - 3.) / 12.5).floor() as usize).max(1)
+        lines.max(1)
     } else if cramped {
         (((height - 8. - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
     } else {
@@ -2235,14 +2258,22 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             .filter(|_| one_row && !cramped)
             .map(|s| s.format(if s.minute() == 0 { "%-I%P" } else { "%-I:%M%P" }).to_string())
     };
-    // On one row the mark gives way first (the fill says how you
-    // answered), then the title is cut: the start always shows. Widths
-    // are estimates from the letters.
-    let mark_fits = {
+    // On one row, as on any card, the name comes first: the mark gives
+    // way (the fill says how you answered), then the start (the grid says
+    // when), before the name is cut. Widths are estimates from the letters.
+    let (start, mark_fits) = {
         let inner = width - 13.;
-        let title_w = e.subject.chars().count() as f32 * 7.4;
-        let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 4.);
-        width <= 0. || !one_row || title_w + start_w + 16. <= inner
+        let title_w = e.subject.chars().count() as f32 * 7.2;
+        let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 6.);
+        if width <= 0. || !one_row {
+            (start, true)
+        } else if title_w + start_w + 16. <= inner {
+            (start, true)
+        } else if title_w + start_w <= inner {
+            (start, false)
+        } else {
+            (None, false)
+        }
     };
     let title_row = h_flex()
         .w_full()
@@ -2256,8 +2287,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // On one row the title has what the start and the mark
                 // leave, and they sit at the trailing edge, card after card.
                 .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
-                .text_size(px(if cramped { 10.5 } else { 12. }))
-                .when(cramped, |d| d.line_height(px(if in_conflict { 12.5 } else { 13. })))
+                .text_size(px(if in_conflict { 10. } else if cramped { 10.5 } else { 12. }))
+                .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(16.)))
                 .font_weight(FontWeight::MEDIUM)

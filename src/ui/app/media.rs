@@ -899,12 +899,16 @@ impl AppRoot {
                 let open_url = link.url.clone();
                 let (remove_id, remove_url) = (msg.id.clone(), link.url.clone());
                 let card_group = SharedString::from(format!("link-{}-{n}", msg.id));
-                div()
+                // A preview that is a title and a site alone (no picture,
+                // no description) says little its address doesn't: one
+                // quiet row, not a card.
+                let slim = picture.is_none() && link.description.is_empty();
+                let card = div()
                     .id(card_group.clone())
                     .group(card_group.clone())
                     .relative()
                     .mt(px(6.))
-                    .w(px(360.))
+                    .map(|d| if slim { d.max_w(px(420.)) } else { d.w(px(360.)) })
                     .max_w_full()
                     .rounded(px(8.))
                     .overflow_hidden()
@@ -923,8 +927,8 @@ impl AppRoot {
                             div()
                                 .id(SharedString::from(format!("link-x-{}-{n}", msg.id)))
                                 .absolute()
-                                .top(px(6.))
-                                .right(px(6.))
+                                .top(px(if slim { 3. } else { 6. }))
+                                .right(px(if slim { 4. } else { 6. }))
                                 .size(px(22.))
                                 .rounded_full()
                                 .flex()
@@ -950,7 +954,19 @@ impl AppRoot {
                             .bg(t.sidebar_item_background)
                             .child(gpui::img(img).size_full().object_fit(gpui::ObjectFit::Cover))
                     }))
-                    .child(
+                    .child(if slim {
+                        h_flex()
+                            .h(px(28.))
+                            .pl(px(9.))
+                            // Room for the cross on one of ours.
+                            .pr(px(if msg.from_me { 30. } else { 10. }))
+                            .gap(px(7.))
+                            .items_center()
+                            .min_w_0()
+                            .child(icon("globe", 13., t.text_tertiary))
+                            .child(div().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(link.title.clone()))
+                            .child(div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(link.site()))
+                    } else {
                         v_flex()
                             .px(px(10.))
                             .py(px(8.))
@@ -960,9 +976,10 @@ impl AppRoot {
                             .when(!link.description.is_empty(), |d| {
                                 d.child(div().text_size(px(12.)).text_color(t.text_secondary).line_clamp(2).child(link.description.clone()))
                             })
-                            .child(div().text_size(px(11.)).text_color(t.text_ghost).child(link.site())),
-                    )
-                    .into_any_element()
+                            .child(div().text_size(px(11.)).text_color(t.text_ghost).child(link.site()))
+                    });
+                // The row as wide as what it says.
+                if slim { h_flex().child(card).into_any_element() } else { card.into_any_element() }
             })
             .collect()
     }
