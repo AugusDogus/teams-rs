@@ -1033,6 +1033,11 @@ pub struct AppRoot {
     /// meetings found or that it failed).
     cal_find_seq: u64,
     cal_find_remote: Option<(String, Option<Vec<EventVm>>)>,
+    /// The series whose occurrences the find field lists out (its key).
+    cal_find_open: Option<String>,
+    /// An event written in the find field, to open as a small sheet at
+    /// the next frame (which has the window its fields need).
+    cal_quick_pending: Option<(String, chrono::NaiveDateTime, chrono::NaiveDateTime)>,
     /// The event the keyboard is on in the calendar: the arrows walk from
     /// it, Enter opens it, and its card is ringed.
     cal_focus: Option<String>,
@@ -2283,6 +2288,8 @@ impl AppRoot {
             cal_find_focus_pending: false,
             cal_find_seq: 0,
             cal_find_remote: None,
+            cal_find_open: None,
+            cal_quick_pending: None,
             cal_focus: None,
             cal_undo: None,
             cal_redo: None,
@@ -3374,6 +3381,9 @@ impl Render for AppRoot {
             let input = if optional { &self.event_optional_input } else { &self.event_attendee_input };
             let handle = input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
+        }
+        if let Some((title, start, end)) = self.cal_quick_pending.take() {
+            self.open_quick_event((start, end), Some(title), window, cx);
         }
         if self.cal_find && std::mem::take(&mut self.cal_find_focus_pending) {
             let handle = self.cal_find_input.read(cx).focus_handle(cx);

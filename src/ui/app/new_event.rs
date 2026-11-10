@@ -36,6 +36,9 @@ pub(super) struct NewEventDraft {
     /// Which of our calendars (its id); the default when `None`.
     pub(super) calendar: Option<String>,
     pub(super) view: EventView,
+    /// Where the small sheet is anchored beside the grid (centred in the
+    /// window when `None`).
+    pub(super) quick_at: Option<(gpui::Point<Pixels>, gpui::Anchor)>,
     pub(super) show_optional: bool,
     /// The open picker or menu and where it opened.
     pub(super) picker: Option<(EventPicker, gpui::Point<Pixels>)>,
@@ -54,7 +57,13 @@ pub(super) struct NewEventDraft {
 pub(super) enum EventView {
     Details,
     Scheduler,
+    /// The small sheet beside the grid: a title, the time, the Teams
+    /// switch and Save, with the way to the whole dialog.
+    Quick,
 }
+
+/// The small sheet's width.
+const QUICK_W: f32 = 340.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EventPicker {
@@ -179,6 +188,184 @@ impl AppRoot {
         self.open_new_event_at(None, window, cx);
     }
 
+    /// A small sheet for an event at a time chosen on the grid (a window
+    /// drawn there, a double click, `c`), beside that time, or written in
+    /// the find field (`title`), in the middle of the window: its title,
+    /// time and Teams switch, Save, and the way to the whole dialog.
+    pub(super) fn open_quick_event(&mut self, at: (chrono::NaiveDateTime, chrono::NaiveDateTime), title: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_event.is_some() {
+            return;
+        }
+        self.open_new_event_at(Some(at), window, cx);
+        // (One written in the find field may be in a week the grid has
+        // yet to lay out: no place to stand beside.)
+        let anchor = if title.is_none() { self.cal_anchor_beside(at.0, QUICK_W) } else { None };
+        if let Some(draft) = self.new_event.as_mut() {
+            draft.view = EventView::Quick;
+            draft.quick_at = anchor;
+        }
+        if let Some(title) = title {
+            self.event_title_input.update(cx, |input, cx| input.set_value(title, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// What the event being made runs into, in words ("Overlaps Interview
+    /// Schedule, 9:30 – 10:30 AM, and 1 more").
+    fn event_overlap_words(&self, draft: &NewEventDraft) -> Option<String> {
+        if draft.all_day {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        let overlaps: Vec<&EventVm> = self
+            .events
+            .iter()
+            .filter(|e| !e.all_day && !e.cancelled && seen.insert(e.id.as_str()))
+            .filter(|e| e.start.zip(e.end).is_some_and(|(s, en)| s.naive_local() < draft.end && en.naive_local() > draft.start))
+            .collect();
+        let first = overlaps.first()?;
+        let when = first.start.zip(first.end).map(|(s, en)| format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))).unwrap_or_default();
+        Some(match overlaps.len() - 1 {
+            0 => format!("Overlaps {}, {when}", first.subject),
+            rest => format!("Overlaps {}, {when}, and {rest} more", first.subject),
+        })
+    }
+
+    /// The small sheet (see `open_quick_event`).
+    fn render_quick_event(&self, draft: NewEventDraft, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_component::Sizable as _;
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let chip = |id: &'static str, text: String, which: EventPicker| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .h(px(28.))
+                .px(px(8.))
+                .items_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.border_strong)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .text_size(px(13.))
+                .text_color(t.text)
+                .child(text)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_event_picker(which, e.position, cx);
+                    }),
+                )
+        };
+        let online = draft.online;
+        let titled = !self.event_title_input.read(cx).value().trim().is_empty();
+        let panel = v_flex()
+            .id("quick-event")
+            .w(px(QUICK_W))
+            .rounded(px(12.))
+            .map(|d| t.glass_dialog(d))
+            .border_1()
+            .border_color(t.border_strong)
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().px(px(14.)).pt(px(12.)).pb(px(4.)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&self.event_title_input).appearance(false).with_size(gpui_component::Size::Size(px(19.)))))
+            .child(
+                h_flex()
+                    .px(px(14.))
+                    .py(px(6.))
+                    .gap(px(6.))
+                    .items_center()
+                    .flex_wrap()
+                    .child(chip("quick-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate))
+                    .child(chip("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime))
+                    .child(div().flex_none().text_size(px(13.)).text_color(t.text_tertiary).child("to"))
+                    .child(chip("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime)),
+            )
+            .children(self.event_overlap_words(&draft).map(|text| {
+                h_flex()
+                    .px(px(14.))
+                    .pb(px(4.))
+                    .gap(px(6.))
+                    .items_center()
+                    .text_size(px(12.))
+                    .text_color(t.warning)
+                    .child(div().flex_none().child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning)))
+                    .child(div().min_w_0().truncate().child(text))
+            }))
+            .child(
+                h_flex()
+                    .id("quick-online")
+                    .px(px(14.))
+                    .py(px(8.))
+                    .gap(px(10.))
+                    .items_center()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(36.))
+                            .h(px(20.))
+                            .rounded_full()
+                            .bg(if online { t.accent } else { t.overlay_strong })
+                            .relative()
+                            .child(div().absolute().top(px(2.)).left(px(if online { 18. } else { 2. })).size(px(16.)).rounded_full().bg(gpui::white())),
+                    )
+                    .child(div().text_size(px(13.)).text_color(t.text).child("Teams meeting"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(d) = this.new_event.as_mut() {
+                            d.online = !d.online;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                h_flex()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .gap(px(8.))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(t.border)
+                    // People, a place, a series and the rest: the whole dialog.
+                    .child(
+                        div()
+                            .id("quick-more")
+                            .h(px(28.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .text_size(px(12.5))
+                            .text_color(t.text_secondary)
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                            .child("More options")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(d) = this.new_event.as_mut() {
+                                    d.view = EventView::Details;
+                                    d.quick_at = None;
+                                    d.picker = None;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(self.event_primary_button(&draft, &t, cx)),
+            );
+        // Beside its time on the grid, or in the middle of the window. A
+        // press elsewhere puts it away, unless it has been given a title.
+        let sheet = match draft.quick_at {
+            Some((at, corner)) => overlay::Overlay::popover("quick-event", at, 60).anchor(corner),
+            None => overlay::Overlay::modal("quick-event").dim(0.35),
+        };
+        let sheet = if titled { sheet.keep_on_backdrop_click() } else { sheet };
+        let sheet = sheet.render(panel.into_any_element(), overlay::Layer::NewEventForm, cx);
+        // (A date or time picker opened from it is drawn over it.)
+        let picker = draft.picker.map(|(which, pos)| self.render_event_picker(&draft, which, pos, cx));
+        div().absolute().inset_0().child(sheet).children(picker).into_any_element()
+    }
+
     /// Open the dialog for a window chosen on the grid (a drag across
     /// empty time), or for the default one.
     pub(super) fn open_new_event_at(&mut self, at: Option<(chrono::NaiveDateTime, chrono::NaiveDateTime)>, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,6 +405,7 @@ impl AppRoot {
             allow_proposals: true,
             calendar: None,
             view: EventView::Details,
+            quick_at: None,
             show_optional: false,
             picker: None,
             picker_month: day.with_day(1).unwrap_or(day),
@@ -228,7 +416,8 @@ impl AppRoot {
         });
         self.new_event_focus_pending = true;
         // The day preview opens on the hour before the start.
-        let top = (start.time().hour().saturating_sub(1)) as f32 * 2. * PREVIEW_SLOT_H;
+        // (With room over it for that hour's label.)
+        let top = ((start.time().hour().saturating_sub(1)) as f32 * 2. * PREVIEW_SLOT_H - 10.).max(0.);
         self.event_preview_scroll.set_offset(gpui::point(px(0.), px(-top)));
         if self.my_email.is_none() {
             let client = self.client.clone();
@@ -602,23 +791,27 @@ impl AppRoot {
     // ---- The dialog ----
 
     pub(super) fn render_new_event(&self, draft: NewEventDraft, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if draft.view == EventView::Quick {
+            return self.render_quick_event(draft, cx);
+        }
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let viewport = window.viewport_size();
         let w = (viewport.width - px(120.)).min(px(1180.));
         let h = (viewport.height - px(60.)).min(px(920.));
         let body: AnyElement = match draft.view {
-            EventView::Details => self.render_event_details(&draft, &t, cx),
+            EventView::Details | EventView::Quick => self.render_event_details(&draft, &t, cx),
             EventView::Scheduler => self.render_event_scheduler(&draft, &t, cx),
         };
         let title_bar = h_flex()
-            .h(px(44.))
+            .h(px(52.))
             .pl(px(16.))
             .pr(px(10.))
             .items_center()
             .justify_between()
-            .child(div().text_size(px(13.5)).text_color(t.text).child("New event - Calendar"))
-            .child(
+            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("New event"))
+            // (Save beside the way out, over both of the dialog's views.)
+            .child(h_flex().gap(px(10.)).items_center().child(self.event_primary_button(&draft, &t, cx)).child(
                 div()
                     .id("ev-close")
                     .p(px(6.))
@@ -627,7 +820,7 @@ impl AppRoot {
                     .hover(move |d| d.bg(hover_bg))
                     .child(icon("x", 15., t.text_secondary))
                     .on_click(cx.listener(|this, _, _, cx| this.close_layer(overlay::Layer::NewEventForm, cx))),
-            );
+            ));
         let mut panel = v_flex()
             .id("new-event-dialog")
             .w(w)
@@ -717,68 +910,20 @@ impl AppRoot {
     fn render_event_details(&self, draft: &NewEventDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use gpui_component::Sizable as _;
         let hover_bg = t.overlay;
-        let series = draft.repeat != Repeat::Never;
-        let segment = |id: &'static str, glyph: &'static str, label: String, on: bool, which: EventPicker| {
-            h_flex()
-                .id(id)
-                .h(px(30.))
-                .px(px(10.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(t.overlay_strong))
-                .when(!on, |d| d.hover(move |d| d.bg(hover_bg)))
-                .child(icon(glyph, 15., if on { t.text } else { t.text_secondary }))
-                .child(div().text_size(px(13.)).text_color(t.text).child(label))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_event_picker(which, e.position, cx);
-                    }),
-                )
-        };
-        let rule = || div().w(px(1.)).h(px(20.)).bg(t.border);
-        let toolbar = h_flex()
-            .px(px(16.))
-            .h(px(48.))
-            .items_center()
-            .gap(px(4.))
-            .child(
-                h_flex()
-                    .p(px(2.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(t.border)
-                    .child(
-                        h_flex()
-                            .id("ev-event")
-                            .h(px(28.))
-                            .px(px(10.))
-                            .gap(px(6.))
-                            .items_center()
-                            .rounded(px(5.))
-                            .when(!series, |d| d.bg(t.overlay_strong))
-                            .child(icon("calendar", 14., t.text))
-                            .child(div().text_size(px(13.)).text_color(t.text).child("Event"))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(d) = this.new_event.as_mut() {
-                                    d.repeat = Repeat::Never;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(segment("ev-series", "repeat", "Series".into(), series, EventPicker::Repeat)),
-            )
-            .child(rule())
+        // What an event seldom needs changed, as one quiet row under the
+        // form's own: whether it repeats, how it shows, its reminder,
+        // category and sensitivity.
+        let options = h_flex()
+            .pl(px(42.))
+            .pr(px(16.))
+            .pt(px(2.))
+            .gap(px(2.))
+            .flex_wrap()
+            .child(self.event_menu_button("ev-series", "repeat", Some(draft.repeat.label(draft.start.date())), EventPicker::Repeat, t, cx))
             .child(self.event_menu_button("ev-showas", "calendar-check", Some(draft.show_as.label().into()), EventPicker::ShowAs, t, cx))
             .child(self.event_menu_button("ev-reminder", "bell", Some("Reminder".into()), EventPicker::Reminder, t, cx))
             .child(self.event_menu_button("ev-category", "tag", Some("Category".into()), EventPicker::Category, t, cx))
-            .child(self.event_menu_button("ev-sensitivity", "lock", Some(if draft.private { "Private".into() } else { "Sensitivity".into() }), EventPicker::Sensitivity, t, cx))
-            .child(div().flex_1())
-            .child(self.event_primary_button(draft, t, cx));
+            .child(self.event_menu_button("ev-sensitivity", "lock", Some(if draft.private { "Private".into() } else { "Sensitivity".into() }), EventPicker::Sensitivity, t, cx));
 
         // A row: its glyph, then its content, on a rule.
         let row = |glyph: &'static str, content: AnyElement, trailing: Option<AnyElement>| {
@@ -984,7 +1129,7 @@ impl AppRoot {
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover_bg))
                             .child(icon("calendar-check", 14., t.text_secondary))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Scheduler"))
+                            .child(div().text_size(px(13.)).text_color(t.text_secondary).child("Scheduler"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(d) = this.new_event.as_mut() {
                                     d.view = EventView::Scheduler;
@@ -1030,22 +1175,7 @@ impl AppRoot {
 
         // What it runs into, in words under its time (the day beside the
         // form shows it; saving is still allowed: an overlap can be meant).
-        let overlaps: Vec<&EventVm> = if draft.all_day {
-            Vec::new()
-        } else {
-            let mut seen = HashSet::new();
-            self.events
-                .iter()
-                .filter(|e| !e.all_day && !e.cancelled && seen.insert(e.id.as_str()))
-                .filter(|e| e.start.zip(e.end).is_some_and(|(s, en)| s.naive_local() < draft.end && en.naive_local() > draft.start))
-                .collect()
-        };
-        let overlap_note = overlaps.first().map(|first| {
-            let when = first.start.zip(first.end).map(|(s, en)| format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))).unwrap_or_default();
-            let text = match overlaps.len() - 1 {
-                0 => format!("Overlaps {}, {when}", first.subject),
-                rest => format!("Overlaps {}, {when}, and {rest} more", first.subject),
-            };
+        let overlap_note = self.event_overlap_words(draft).map(|text| {
             h_flex()
                 .pl(px(50.))
                 .pr(px(16.))
@@ -1070,6 +1200,7 @@ impl AppRoot {
             .children(overlap_note)
             .child(location)
             .child(teams)
+            .child(options)
             // Which calendar it goes on, last and quiet: it is seldom changed.
             .child(calendar);
         let details = h_flex()
@@ -1083,7 +1214,7 @@ impl AppRoot {
             .child(
                 div()
                     .flex_1()
-                    .min_h(px(200.))
+                    .min_h(px(96.))
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(6.))
@@ -1098,7 +1229,6 @@ impl AppRoot {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(toolbar)
             .child(
                 div().id("ev-details-scroll").flex_1().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(16.)).child(
                     h_flex().items_start().gap(px(14.)).child(left).child(right),
@@ -1385,7 +1515,7 @@ impl AppRoot {
             .child(div().w(px(1.)).h(px(20.)).bg(t.border))
             .child(self.event_menu_button("ev-options", "sliders", Some("Options".into()), EventPicker::Options, t, cx))
             .child(div().flex_1())
-            .child(self.event_primary_button(draft, t, cx));
+;
 
         let field = |id: &'static str, text: String, which: EventPicker, glyph: Option<&'static str>| {
             h_flex()

@@ -45,6 +45,11 @@ pub struct AgendaItem {
     pub cancelled: bool,
     /// How you answered it ("Accepted", "Not answered"), beside its time.
     pub response: &'static str,
+    /// Its join link, while it is on or within five minutes of starting:
+    /// its row has Join.
+    pub join: Option<String>,
+    /// The meeting's whole name, for the call it joins.
+    pub join_name: String,
     /// Its group's heading ("2 overlapping · 9:30 – 10:30 AM"), on the
     /// first of the meetings that overlap; and whether it is one of them.
     pub conflict: Option<String>,
@@ -821,6 +826,32 @@ impl SidebarView {
                                     .when(!item.response.is_empty(), |d| d.child(div().text_color(t.text_ghost).child("·")).child(div().min_w_0().truncate().text_color(t.text_tertiary).child(item.response))),
                             ),
                     )
+                    // On now, or about to be: the way in, on the row.
+                    .children(item.join.clone().map(|url| {
+                        let name = item.join_name.clone();
+                        div()
+                            .id(SharedString::from(format!("agenda-join-{}", item.id)))
+                            .flex_none()
+                            .my_auto()
+                            .h(px(22.))
+                            .px(px(9.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .bg(t.accent)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::white())
+                            .cursor_pointer()
+                            .hover(|d| d.opacity(0.9))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child("Join")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let (url, name) = (url.clone(), name.clone());
+                                this.with_app(cx, move |app, cx| app.start_call(&url, Some(name), cx));
+                            }))
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.with_app(cx, move |app, cx| app.open_event_by_id(&id, cx));

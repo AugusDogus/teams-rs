@@ -35,7 +35,7 @@ impl AppRoot {
     /// A meeting link was activated: open the pre-join screen (devices, mute)
     /// rather than joining blind. The actual join is [`Self::join_from_prejoin`].
     /// `name` is the meeting's, when the caller has its event.
-    pub(super) fn start_call(&mut self, url: &str, name: Option<String>, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn start_call(&mut self, url: &str, name: Option<String>, cx: &mut Context<Self>) {
         match crate::call::Target::parse(url) {
             Ok(target) => self.open_prejoin(url, target, name, cx),
             Err(e) => {

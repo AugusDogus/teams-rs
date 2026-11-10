@@ -546,6 +546,8 @@ impl AppRoot {
                     now: false,
                     cancelled: false,
                     response: "",
+                    join: None,
+                    join_name: String::new(),
                     conflict: None,
                     in_conflict: false,
                 });
@@ -607,6 +609,11 @@ impl AppRoot {
                         Some("Organizer") => "Yours",
                         _ => "Not answered",
                     },
+                    join: e.join_url.clone().filter(|_| {
+                        let now = super::calendar::cal_now();
+                        !e.cancelled && e.start.zip(e.end).is_some_and(|(s, en)| now >= s - chrono::Duration::minutes(5) && now < en)
+                    }),
+                    join_name: e.subject.clone(),
                     conflict: conflict_of[ix].0.clone(),
                     in_conflict: conflict_of[ix].1,
                 });
@@ -1097,6 +1104,7 @@ impl AppRoot {
         let retry = chat!(self).failed_send.is_some();
         // (A calendar move's own toast offers to take it back.)
         let undo = self.cal_undo.as_ref().is_some_and(|change| change.said == status);
+        let redo = self.cal_redo.as_ref().is_some_and(|change| change.said == status);
         let toast = h_flex()
             .id("toast")
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -1108,7 +1116,12 @@ impl AppRoot {
             .map(|d| t.glass(d))
             .text_size(px(12.5))
             .text_color(t.text)
-            .child(div().max_w(px(520.)).child(status))
+            // (A second line, where the words have one, is the reason:
+            // quieter, under what happened.)
+            .child({
+                let (head, reason) = status.split_once('\n').map_or((status.as_str(), None), |(head, reason)| (head, Some(reason)));
+                v_flex().max_w(px(520.)).gap(px(2.)).child(head.to_string()).children(reason.map(|reason| div().text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child(reason.to_string())))
+            })
             .when(retry, |d| {
                 d.child(
                     div()
@@ -1138,6 +1151,22 @@ impl AppRoot {
                         .active(|d| d.opacity(0.65))
                         .child("Undo")
                         .on_click(cx.listener(|this, _, _, cx| this.cal_undo_last(false, cx))),
+                )
+            })
+            .when(redo, |d| {
+                d.child(
+                    div()
+                        .id("toast-redo")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.link())
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .active(|d| d.opacity(0.65))
+                        .child("Redo")
+                        .on_click(cx.listener(|this, _, _, cx| this.cal_undo_last(true, cx))),
                 )
             })
             .child(
@@ -1248,11 +1277,14 @@ impl AppRoot {
                 None => title,
             },
         };
+        // (The calendar's bar beside the sidebar is short of room: its
+        // parts sit closer.)
+        let tight = self.view == AppView::Calendar && self.chat_area_w < 860.;
         h_flex()
             .h(px(44.))
-            .px(px(16.))
+            .px(px(if tight { 12. } else { 16. }))
             .items_center()
-            .gap(px(8.))
+            .gap(px(if tight { 4. } else { 8. }))
             .border_b_1()
             .border_color(t.border)
             // The chat list put away: the way to bring it back leads the bar.
@@ -1400,7 +1432,7 @@ impl AppRoot {
                             div()
                                 .id(id)
                                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
-                                .px(px(9.))
+                                .px(px(if self.chat_area_w < 860. { 6. } else { 9. }))
                                 .h(px(22.))
                                 .rounded(px(6.))
                                 .flex()
@@ -1425,7 +1457,7 @@ impl AppRoot {
                     }
                     views
                 })
-                .child(div().w(px(8.)))
+                .when(self.chat_area_w >= 860., |d| d.child(div().w(px(8.))))
                 // What needs settling in the days shown, apart from the way
                 // to the agenda: it opens the list, where each conflict is
                 // grouped.
@@ -1499,9 +1531,7 @@ impl AppRoot {
                         .when(roomy, |d| d.child("Agenda"))
                         // (Beside the sidebar, the conflicts it lists are counted on it.)
                         .when(!roomy && conflicts > 0, |d| {
-                            d.child(div().w(px(1.)).h(px(12.)).mx(px(2.)).bg(t.border_strong))
-                                .child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning))
-                                .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(conflicts.to_string()))
+                            d.child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(if conflicts == 1 { "1 conflict".to_string() } else { format!("{conflicts} conflicts") }))
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })

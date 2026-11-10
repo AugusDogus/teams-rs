@@ -25,7 +25,7 @@ if ! DISPLAY="$D" xdotool getdisplaygeometry >/dev/null 2>&1; then
   for _ in $(seq 1 20); do DISPLAY="$D" xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 0.2; done
 fi
 
-env -u WAYLAND_DISPLAY DISPLAY="$D" TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20 TEAMS_WINDOW_SIZE=1100x760 \
+env -u WAYLAND_DISPLAY DISPLAY="$D" TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:27 TEAMS_WINDOW_SIZE=1100x760 \
     TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 "$BIN" >/tmp/teams_cal_shots.log 2>&1 &
 APP=$!
 sleep 2
@@ -51,10 +51,15 @@ key Down; grab work-week-focus
 key Escape
 key question; grab shortcuts
 key Escape
-# The field for a date or a meeting's name, with a name typed.
+# The field for a date or a meeting's name, with a name typed, then with
+# an event written in a line (not taken: nothing is made).
 key g
 DISPLAY="$D" xdotool type --delay 60 'scrum'; sleep 4
 grab find
+key Escape
+key g
+DISPLAY="$D" xdotool type --delay 60 'lunch with Sam tomorrow 1pm'; sleep 2
+grab quick-add
 key Escape
 key a; grab work-week-agenda
 key a
@@ -62,7 +67,13 @@ key d; grab day
 key w; grab week
 key m; grab month
 key x
-key c; grab new-event
+# The small sheet for a new event (c: at the next hour), then the whole
+# dialog from the bar's New; neither is saved.
+key c; grab new-event-quick
+key Escape
+DISPLAY="$D" xdotool mousemove $((90 + 906)) $((30 + 21)) click 1; sleep 2.5
+python3 -I "$ROOT/scripts/xwarp.py" "$D" 1080 50; sleep 0.5
+grab new-event
 key Escape
 
 kill "$APP" 2>/dev/null
