@@ -993,15 +993,24 @@ impl AppRoot {
                 && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
         });
         let in_channel = chat!(self).selected.as_deref().is_some_and(teams_model::is_channel);
-        let divider = |label: String, color: gpui::Hsla, rule: gpui::Hsla| {
+        // (A day's label is a pill on its rule, the same pill that stays
+        // at the transcript's top once the rule has scrolled away.)
+        let divider = |label: String, color: gpui::Hsla, rule: gpui::Hsla, pill: bool| {
             h_flex()
                 .w_full()
                 .max_w(px(MAX_W))
                 .items_center()
-                .gap(px(10.))
+                .gap(px(if pill { 0. } else { 10. }))
                 .pt(px(if in_channel { 8. } else { 14. }))
                 .child(div().flex_1().h(px(1.)).bg(rule))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(color).child(label))
+                .child(
+                    div()
+                        .text_size(px(if pill { 11.5 } else { 12. }))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color)
+                        .when(pill, |d| d.h(px(22.)).px(px(10.)).flex().items_center().rounded_full().bg(t.raised).border_1().border_color(t.border_strong))
+                        .child(label),
+                )
                 .child(div().flex_1().h(px(1.)).bg(rule))
         };
         v_flex()
@@ -1011,8 +1020,8 @@ impl AppRoot {
             // the new-messages line keeps its colour throughout.
             // In a channel each post closes on its own rule: the day is a
             // label in the room between two posts, not a second rule.
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), crate::theme::mix(t.text_secondary, t.text, 0.5), t.border)))
-            .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent)))
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), crate::theme::mix(t.text_secondary, t.text, 0.5), t.border, true)))
+            .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent, false)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
     }
@@ -1628,8 +1637,11 @@ impl AppRoot {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(26.))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
+                            // (Solid for the pill's own height where a day
+                            // is pinned, then fading: the pill never sits
+                            // on half a line.)
+                            .h(px(if top_day.is_some() { 44. } else { 20. }))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, if top_day.is_some() { 0.6 } else { 0. }), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
                     )
                     // The day of what is at the top, once its divider has
                     // scrolled away: a heading gives the time alone, and

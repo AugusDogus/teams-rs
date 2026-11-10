@@ -797,7 +797,7 @@ impl AppRoot {
             .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
         // Said once, under the two it is true of.
         let devices_note = div().mt(px(8.)).px(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
-        div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Camera")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
+        div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Video")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
     }
 
     /// The camera card: the background, chosen as pills, and a preview
@@ -1115,9 +1115,9 @@ impl AppRoot {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
             let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
-                // The accent ring is the palette on screen now; one chosen
-                // for the other appearance has a plain ring. Both say they
-                // are chosen with the tick in their caption.
+                // The accent ring is the palette on screen now, and the only
+                // ring that stands out; one chosen for the other appearance
+                // says so with the tick in its caption alone.
                 let active = on && dark == theme.is_dark;
                 div()
                     .id(SharedString::from(key))
@@ -1127,7 +1127,7 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if active { theme.accent } else if on { theme.text_secondary } else { theme.border_strong })
+                    .border_color(if active { theme.accent } else { theme.border_strong })
                     .cursor_pointer()
                     .hover(|d| d.border_color(theme.text_tertiary))
                     .child(theme_swatch(&t))

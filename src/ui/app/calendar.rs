@@ -1274,6 +1274,7 @@ impl AppRoot {
                     .hover(move |d| d.bg(hover_bg))
                     .child(div().flex_none().child(icon("calendar-x", 13., t.text_tertiary)))
                     .child(div().min_w_0().truncate().child(format!("{name}, at this time, was canceled")))
+                    .child(div().flex_none().child(icon("chevron-right", 13., t.text_tertiary)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_event(o.clone(), cx)))
             }))
         });
@@ -2652,8 +2653,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 None => s.format("%-I:%M %p").to_string(),
             })
     };
-    // (A strip keeps its time whatever its name's length: the name is
-    // what is cut.)
+    // A strip with room for both shows both; without, its name has the
+    // room and its range is left to the axis and its sheet (never a
+    // shorter way of writing the range). Widths are from the letters.
+    let start = start.filter(|range| width <= 0. || e.subject.chars().count() as f32 * 6.7 + range.chars().count() as f32 * 5.7 + 8. <= width - 13.);
     let title_row = h_flex()
         .w_full()
         .min_w_0()
