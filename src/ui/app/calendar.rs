@@ -963,7 +963,7 @@ impl AppRoot {
     /// beside the card, into the days after it (or before it, where those
     /// haven't the room), level with its top. None where there is no card
     /// to open beside (another view, the month, an all-day event).
-    fn event_sheet_anchor(&self, e: &EventVm, viewport: gpui::Size<Pixels>) -> Option<(gpui::Point<Pixels>, gpui::Anchor)> {
+    fn event_sheet_anchor(&self, e: &EventVm, viewport: gpui::Size<Pixels>) -> Option<(gpui::Point<Pixels>, gpui::Anchor, f32)> {
         use chrono::Timelike as _;
         if self.view != AppView::Calendar || self.settings_page.is_some() || self.cal_view == CalView::Month || e.all_day {
             return None;
@@ -983,10 +983,14 @@ impl AppRoot {
         let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * HOUR_H;
         let top = px(card_top.clamp(f32::from(grid.origin.y) + 8., (f32::from(viewport.height) - 120.).max(f32::from(grid.origin.y) + 8.)));
         let after = col_left + col_w + 8.;
-        if after + EVENT_SHEET_W <= f32::from(viewport.width) - 8. {
-            Some((gpui::point(px(after), top), gpui::Anchor::TopLeft))
-        } else if col_left - 8. - EVENT_SHEET_W >= 8. {
-            Some((gpui::point(px(col_left - 8.), top), gpui::Anchor::TopRight))
+        // As wide as whole days, so it ends on a column's edge and no
+        // card shows as a sliver beside it.
+        let whole = (EVENT_SHEET_W / col_w).ceil() * col_w - 16.;
+        let w = if whole <= 640. { whole } else { EVENT_SHEET_W };
+        if after + w <= f32::from(viewport.width) - 4. {
+            Some((gpui::point(px(after), top), gpui::Anchor::TopLeft, w))
+        } else if col_left - 8. - w >= f32::from(grid.origin.x) {
+            Some((gpui::point(px(col_left - 8.), top), gpui::Anchor::TopRight, w))
         } else {
             None
         }
@@ -1213,9 +1217,7 @@ impl AppRoot {
                 .items_start()
                 .cursor_pointer()
                 .hover(|d| d.underline())
-                // The name is a way to that meeting; one still to answer
-                // carries the ring it has on the grid.
-                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().mt(px(5.)).size(px(10.)).rounded_full().border_1().border_color(t.text_secondary)))
+                // The name is a way to that meeting.
                 // Its name whole where two lines hold it, its time under it.
                 .child(
                     v_flex()
@@ -1400,11 +1402,13 @@ impl AppRoot {
                 &self.event_body_bar,
             ));
 
+        let placed = self.event_sheet_anchor(e, viewport);
+        let sheet_w = placed.map_or(EVENT_SHEET_W, |(.., w)| w);
         let panel =
                 v_flex()
                     // A sheet as tall as what it says: a short invitation
                     // makes a short one, a long one scrolls within it.
-                    .w(px(EVENT_SHEET_W))
+                    .w(px(sheet_w))
                     .max_w_full()
                     .max_h(px((f32::from(viewport.height) - 32.).max(240.)))
                     .map(|d| t.glass_dialog(d))
@@ -1474,8 +1478,8 @@ impl AppRoot {
         // Beside its card where the grid shows one (the card stays in
         // view, ringed, and the week round it undimmed); centred over a
         // dimmed window anywhere else.
-        match self.event_sheet_anchor(e, viewport) {
-            Some((at, corner)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+        match placed {
+            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
             None => overlay::Overlay::modal("event-modal").dim(0.55).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
         }
     }
@@ -2389,7 +2393,19 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // now line, a gridline) doesn't show through it.
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.125) };
+    // How you answered is the card's own treatment, with no colour and no
+    // glyph: accepted (or yours) a solid block under a semibold title; an
+    // answer still owed a faint ground inside a hairline, its title regular.
+    let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
+    let fill = if e.cancelled {
+        t.canvas
+    } else if active {
+        crate::theme::mix(t.raised, hue, 0.3)
+    } else if answered {
+        crate::theme::mix(t.canvas, t.text, 0.15)
+    } else {
+        crate::theme::mix(t.canvas, t.text, 0.045)
+    };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
@@ -2470,16 +2486,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // (your calendar's colour once accepted, a neutral outlined card while
     // an answer is owed) and a small mark at the trailing edge that says
     // the same: a check, or a hollow ring.
-    let answer_mark = || -> Option<AnyElement> {
-        match e.response.as_deref() {
-            _ if e.cancelled => None,
-            Some("Organizer") => None,
-            // Accepted is the card's solid ground and its edge; only an
-            // answer still owed is marked.
-            Some("Accepted") => None,
-            _ => Some(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary).into_any_element()),
-        }
-    };
     let start = {
         e.start
             .filter(|_| one_row && !cramped)
@@ -2488,7 +2494,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // On one row, as on any card, the name comes first: the mark gives
     // way (the fill says how you answered), then the start (the grid says
     // when), before the name is cut. Widths are estimates from the letters.
-    let (start, mark_fits) = {
+    let (start, _) = {
         let inner = width - 13.;
         let title_w = e.subject.chars().count() as f32 * 7.2;
         let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 6.);
@@ -2502,15 +2508,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             (None, false)
         }
     };
-    // An answer still owed is marked before the title, on a card of any
-    // height and on a conflict's row.
-    let marked = in_conflict || !one_row || (!cramped && mark_fits);
     let title_row = h_flex()
         .w_full()
         .min_w_0()
         .items_start()
         .gap(px(if one_row { 3. } else { 5. }))
-        .when(marked, |d| d.children(answer_mark().map(|mark| div().flex_none().h(px(16.)).flex().items_center().child(mark))))
         .child(
             div()
                 .min_w_0()
@@ -2523,7 +2525,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(16.)))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(if answered { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
@@ -2551,8 +2553,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        // Every meeting is the same solid neutral block, its calendar's
-        // colour down its edge.
+        .when(!answered && !e.cancelled && !in_conflict, |d| d.border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.3)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))

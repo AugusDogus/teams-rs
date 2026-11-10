@@ -1116,7 +1116,12 @@ impl AppRoot {
                 .child(div().flex_none().text_color(t.text_tertiary).font_weight(FontWeight::NORMAL).child("/"))
                 .child(div().min_w_0().child(title))
                 .into_any_element(),
-            None => title,
+            // A chat is headed by its picture: the person's, or the
+            // group's faces, as its row in the list has.
+            None => match (self.view == AppView::Chat).then(|| chat!(self).selected.as_deref().and_then(|id| self.find_chat(id))).flatten() {
+                Some(chat) => h_flex().min_w_0().gap(px(9.)).items_center().child(self.look().chat_avatar_el(chat, 24.)).child(div().min_w_0().child(title)).into_any_element(),
+                None => title,
+            },
         };
         h_flex()
             .h(px(44.))

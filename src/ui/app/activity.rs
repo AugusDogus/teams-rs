@@ -1110,7 +1110,7 @@ impl AppRoot {
                                     div()
                                         .flex_none()
                                         .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                                        .text_color(if weighty || unread { t.text } else { t.text_secondary })
+                                        .text_color(if unread { t.text } else { crate::theme::mix(t.text_secondary, t.text, 0.5) })
                                         .child(a.actor.clone()),
                                 )
                                 .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb))
@@ -1131,7 +1131,8 @@ impl AppRoot {
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                .text_color(if to_you { t.text } else { t.text_secondary })
+                                // Read, the words stand back with the name.
+                                .text_color(if unread { t.text } else { t.text_secondary })
                                 .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()

@@ -1554,7 +1554,9 @@ impl AppRoot {
                                 // Room below the last message for the composer
                                 // overlay and the fade over it, which holds the
                                 // typing line (see `render_typing`).
-                                .pb(px(composer_h + COMPOSER_FADE + 8.)),
+                                // (and clear room between the last message's
+                                // tail and that line).
+                                .pb(px(composer_h + COMPOSER_FADE + 22.)),
                             ),
                     )
                     .child(wheel_capture)
@@ -1574,15 +1576,24 @@ impl AppRoot {
                     // this says of which day.
                     .children(top_day.clone().map(|day| {
                         // A band docked under the header on the page's own
-                        // ground, over a short fade: what scrolls up goes
-                        // under it, never behind its words.
-                        v_flex()
+                        // ground, closed by a hairline: what scrolls up
+                        // goes under a clean edge, as it does the header's.
+                        div()
                             .absolute()
                             .top_0()
                             .left_0()
                             .right_0()
-                            .child(div().h(px(26.)).flex().items_center().justify_center().bg(t.canvas).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(day))
-                            .child(div().h(px(8.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))))
+                            .h(px(26.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.canvas)
+                            .border_b_1()
+                            .border_color(t.border)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child(day)
                     }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
                     // Painted after the rows: where they now are may name
