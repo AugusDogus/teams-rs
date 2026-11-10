@@ -620,9 +620,9 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            // Short: text stays readable to the edge, and the
-                            // scrollbar, always in view here, says there is more.
-                            .h(px(12.))
+                            // Tall enough to say the page goes on under a row
+                            // the edge cuts.
+                            .h(px(36.))
                             .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
                     )
                 }),

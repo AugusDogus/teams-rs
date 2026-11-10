@@ -726,7 +726,7 @@ impl AppRoot {
         };
         // The meeting this chat belongs to, where the calendar has it.
         // (Its next occurrence, or the one on now; else the last there was.)
-        let now = chrono::Local::now();
+        let now = super::calendar::cal_now();
         let details = chat
             .is_meeting()
             .then(|| {

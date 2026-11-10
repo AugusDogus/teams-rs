@@ -959,7 +959,40 @@ impl AppRoot {
     /// The double-click dialog: Teams' full event view, as far as the
     /// calendar feed goes (no attendee list: that needs the official
     /// client's per-event API, which we haven't captured yet).
-    pub(super) fn render_event_modal(&self, e: &EventVm, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Where an event's sheet opens when the grid is showing its card:
+    /// beside the card, into the days after it (or before it, where those
+    /// haven't the room), level with its top. None where there is no card
+    /// to open beside (another view, the month, an all-day event).
+    fn event_sheet_anchor(&self, e: &EventVm, viewport: gpui::Size<Pixels>) -> Option<(gpui::Point<Pixels>, gpui::Anchor)> {
+        use chrono::Timelike as _;
+        if self.view != AppView::Calendar || self.settings_page.is_some() || self.cal_view == CalView::Month || e.all_day {
+            return None;
+        }
+        let start = e.start?;
+        let (first, last) = self.cal_range();
+        let (days, day) = ((last - first).num_days(), (start.date_naive() - first).num_days());
+        if day < 0 || day >= days {
+            return None;
+        }
+        let grid = self.cal_scroll.bounds();
+        let col_w = (f32::from(grid.size.width) - GUTTER_W) / days as f32;
+        if col_w <= 0. {
+            return None;
+        }
+        let col_left = f32::from(grid.origin.x) + GUTTER_W + day as f32 * col_w;
+        let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * HOUR_H;
+        let top = px(card_top.clamp(f32::from(grid.origin.y) + 8., (f32::from(viewport.height) - 120.).max(f32::from(grid.origin.y) + 8.)));
+        let after = col_left + col_w + 8.;
+        if after + EVENT_SHEET_W <= f32::from(viewport.width) - 8. {
+            Some((gpui::point(px(after), top), gpui::Anchor::TopLeft))
+        } else if col_left - 8. - EVENT_SHEET_W >= 8. {
+            Some((gpui::point(px(col_left - 8.), top), gpui::Anchor::TopRight))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn render_event_modal(&self, e: &EventVm, viewport: gpui::Size<Pixels>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let (resp, resp_ok) = response_label(e.response.as_deref());
@@ -1190,7 +1223,12 @@ impl AppRoot {
         let details = v_flex()
             .px(px(4.))
             .gap(px(4.))
-            .when(!e.organizer.is_empty(), |d| d.child(fact("Organizer", self.name_el(&e.organizer))))
+            .when(!e.organizer.is_empty(), |d| {
+                // Their picture, as the attendees have theirs.
+                let id = self.names.iter().find(|(_, name)| **name == e.organizer).map(|(id, _)| id.clone());
+                let face = self.look().avatar_el(&self.shown_name(&e.organizer), id.as_deref().unwrap_or(&e.organizer), id.as_deref(), 20.);
+                d.child(fact("Organizer", h_flex().gap(px(8.)).items_center().child(face).child(self.name_el(&e.organizer)).into_any_element()))
+            })
             // (Not a place that only says it is a Teams meeting: Join says so.)
             .when(!(e.join_url.is_some() && e.location.trim().eq_ignore_ascii_case("Microsoft Teams Meeting")), |d| d.child(fact("Where", self.event_location_el(e, "dlg", t))))
             .when(!overlaps.is_empty(), |d| d.child(fact("Conflicts with", overlap_rows.into_any_element())));
@@ -1361,9 +1399,9 @@ impl AppRoot {
                 v_flex()
                     // A sheet as tall as what it says: a short invitation
                     // makes a short one, a long one scrolls within it.
-                    .w(px(480.))
+                    .w(px(EVENT_SHEET_W))
                     .max_w_full()
-                    .max_h_full()
+                    .max_h(px((f32::from(viewport.height) - 32.).max(240.)))
                     .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
                     .border_1()
@@ -1428,13 +1466,13 @@ impl AppRoot {
                 }
             }),
         );
-        // The calendar stays legible behind its sheet (dimmed, not frosted):
-        // where the meeting sits in the week is part of what it is.
-        overlay::Overlay::modal("event-modal").dim(0.55).render(
-            panel.into_any_element(),
-            overlay::Layer::EventModal,
-            cx,
-        )
+        // Beside its card where the grid shows one (the card stays in
+        // view, ringed, and the week round it undimmed); centred over a
+        // dimmed window anywhere else.
+        match self.event_sheet_anchor(e, viewport) {
+            Some((at, corner)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+            None => overlay::Overlay::modal("event-modal").dim(0.55).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+        }
     }
 
     pub(super) fn render_calendar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1759,12 +1797,16 @@ impl AppRoot {
                     .px(px(5.))
                     .h(px(18.))
                     .rounded(px(4.))
-                    .bg(t.inverse)
+                    // The line's own tone on the page's ground: not the
+                    // brightest thing on the grid.
+                    .bg(t.canvas)
+                    .border_1()
+                    .border_color(t.accent.opacity(0.55))
                     .flex()
                     .items_center()
                     .text_size(px(10.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.on_inverse)
+                    .text_color(t.link())
                     .child(now.format("%-I:%M %p").to_string()),
             );
         }
@@ -1996,9 +2038,10 @@ impl AppRoot {
                             (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each + 1.5, each - 3., 1, nth)
                         }
                     });
+                let picked = self.event_modal.as_ref().is_some_and(|open| open.id == e.id);
                 let at = match slot {
-                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0 },
+                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -2285,6 +2328,8 @@ struct Placement {
     lines: usize,
     /// Which of its conflict's rows it is, from the top.
     row: usize,
+    /// Its sheet is open beside it.
+    picked: bool,
 }
 
 /// The line height of a name in a conflict's block.
@@ -2292,13 +2337,15 @@ const CONFLICT_LINE_H: f32 = 14.;
 
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 17.;
+/// An event's sheet across.
+const EVENT_SHEET_W: f32 = 480.;
 /// The narrowest a lane is for meetings to stand side by side as cards.
 const SIDE_BY_SIDE_MIN_W: f32 = 92.;
 
 /// The time the calendar takes as now: the clock's, or in a test copy
 /// `TEAMS_DEBUG_NOW=HH:MM` today, so the now line can be looked at
 /// whatever the hour.
-fn cal_now() -> chrono::DateTime<chrono::Local> {
+pub(super) fn cal_now() -> chrono::DateTime<chrono::Local> {
     let now = chrono::Local::now();
     if crate::store::persists() {
         return now;
@@ -2330,9 +2377,10 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row } = at;
+    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
+    let edge = if e.calendar.is_some() { t.success } else { crate::theme::mix(t.canvas, t.text, 0.5) };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
     // now line, a gridline) doesn't show through it.
     // A neutral raised card, the calendar's colour in its leading bar
@@ -2535,13 +2583,16 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
         // The calendar's colour down the card's leading edge, the only
-        // place it is (faint on one that's cancelled). An answer still
-        // owed is the ring before the title, and that alone.
-        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
+        // place it is (faint on one that's cancelled): a neutral line for
+        // your own, so the accent is left to today and the time now. An
+        // answer still owed is the ring before the title, and that alone.
+        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(edge.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.
         .when(in_conflict && row > 0, |d| d.border_t_1().border_color(t.border_strong))
+        // The one whose sheet is open beside it.
+        .when(picked, |d| d.border_2().border_color(t.text.opacity(0.8)))
         .child(title_row)
         .when(shows_time, |d| {
             d.child(

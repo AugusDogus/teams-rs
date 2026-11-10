@@ -883,7 +883,15 @@ impl AppRoot {
         // Items order their text for window selection by index (plus what
         // was put in front since), stable across frames and scrolling.
         let base = chat!(self).transcript_order_base + ix as u64;
-        gpui_component::text::with_document_order_base(base, || self.render_message_item_inner(ix, cx))
+        let item = gpui_component::text::with_document_order_base(base, || self.render_message_item_inner(ix, cx));
+        // Where the row is painted is noted for the day label at the top.
+        let spans = chat!(self).row_spans.clone();
+        div()
+            .relative()
+            .w_full()
+            .child(item)
+            .child(gpui::canvas(|_, _, _| (), move |bounds, _, _, _| spans.borrow_mut().push((ix, f32::from(bounds.top()), f32::from(bounds.bottom())))).absolute().inset_0())
+            .into_any_element()
     }
 
     /// A message's body HTML as drawn: redacted under streamer mode.
@@ -1398,11 +1406,31 @@ impl AppRoot {
         .into_any_element()
     }
 
+    /// The day of the message at the top of `pane`'s transcript, when the
+    /// divider that names it is out of view above: read from where the
+    /// rows were last painted.
+    fn top_day_label(&self, pane: Pane) -> Option<String> {
+        let chat = self.chat_at(pane);
+        let top = f32::from(chat.transcript_zone.get()?.top());
+        let spans = chat.row_spans.borrow();
+        // The first row any of which shows under the top edge's fade.
+        let &(ix, row_top, _) = spans.iter().filter(|(_, _, bottom)| *bottom > top + 20.).min_by_key(|(ix, ..)| *ix)?;
+        let day = day_label(&chat.messages.get(ix)?.iso)?;
+        // The first of its day carries the divider, in view while the
+        // row's top is.
+        let heads_day = ix.checked_sub(1).and_then(|above| chat.messages.get(above)).is_none_or(|above| day_label(&above.iso).as_ref() != Some(&day));
+        (!heads_day || row_top < top - 4.).then_some(day)
+    }
+
     pub(super) fn render_transcript(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane;
         let has_selection = chat!(self).selected.is_some();
         let sending = chat!(self).sending;
         let t = Theme::current(cx);
+        // The day at the top, from where the rows were painted last frame;
+        // this frame's rows note themselves afresh.
+        let top_day = self.top_day_label(pane);
+        chat!(self).row_spans.borrow_mut().clear();
         // The thread panel slides open like the sidebar; frames keep coming
         // through `frame_expected` while the tween is live. In a window too
         // narrow to hold it and a usable transcript beside it, the thread
@@ -1536,7 +1564,46 @@ impl AppRoot {
                             .h(px(16.))
                             .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
                     )
+                    // The day of what is at the top, once its divider has
+                    // scrolled away: a heading gives the time alone, and
+                    // this says of which day.
+                    .children(top_day.clone().map(|day| {
+                        div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
+                            div()
+                                .h(px(22.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(t.raised)
+                                .border_1()
+                                .border_color(t.border)
+                                .text_size(px(11.5))
+                                .text_color(t.text_secondary)
+                                .child(day),
+                        )
+                    }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
+                    // Painted after the rows: where they now are may name
+                    // another day than the label drawn (the first frame, a
+                    // scroll); then one more frame is asked for.
+                    .child({
+                        let app = cx.entity().downgrade();
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |_, _, window, cx| {
+                                let now = app.upgrade().and_then(|app| app.read(cx).top_day_label(pane));
+                                if now != top_day {
+                                    let app = app.clone();
+                                    window.on_next_frame(move |_, cx| {
+                                        app.update(cx, |_, cx| cx.notify()).ok();
+                                    });
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_0()
+                    })
                     .child(crate::ui::scrollbar::vertical(&target, &chat!(self).transcript_bar))
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
@@ -1883,7 +1950,8 @@ impl AppRoot {
                                                     .text_size(px(14.))
                                                     .text_color(t.message_text)
                                                     // (The message directly above, quoted, would be
-                                                // the same words twice running: no card for it.)
+                                                // the same words twice running: no card for it,
+                                                // and nothing in its place.)
                                                 .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
@@ -1955,9 +2023,6 @@ impl AppRoot {
         // heads it, apart from its reactions; under a message that has no
         // such line.
         let mut delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
-        // A reply to the message directly above says so with a glyph on
-        // its time's line, in place of a quote of it.
-        let answers_above = msg.reply.as_ref().is_some_and(|r| self.quotes_message_above(ix, r));
         let (header_delivery, later_delivery) = match run {
             Run::Starts => (delivery.take(), None),
             Run::ContinuesLater => (None, delivery.take()),
@@ -2009,7 +2074,6 @@ impl AppRoot {
                                         .child(clock_time(msg)),
                                 )
                                 .children(header_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
-                                .when(answers_above, |d| d.child(icon("reply", 12., t.text_tertiary)))
                                 .into_any_element(),
                         ))
                     })
@@ -2020,8 +2084,7 @@ impl AppRoot {
                                 .gap(px(6.))
                                 .items_baseline()
                                 .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
-                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
-                                .when(answers_above, |d| d.child(icon("reply", 12., t.text_tertiary))),
+                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen))),
                         )
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
@@ -2067,7 +2130,8 @@ impl AppRoot {
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
                                                 // (The message directly above, quoted, would be
-                                                // the same words twice running: no card for it.)
+                                                // the same words twice running: no card for it,
+                                                // and nothing in its place.)
                                                 .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)

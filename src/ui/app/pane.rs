@@ -148,6 +148,10 @@ pub struct ChatPane {
     /// its edges (a bubble scrolled partly under the header still records
     /// its full bounds).
     pub(super) transcript_zone: Zone,
+    /// Where each transcript row was last painted (its message's index,
+    /// its top and its bottom in the window): which message is at the top
+    /// is read from these, the list not saying while it follows its end.
+    pub(super) row_spans: std::rc::Rc<std::cell::RefCell<Vec<(usize, f32, f32)>>>,
     /// The composer overlay's painted bounds: it floats over the bottom of
     /// the transcript, which keeps that much clear.
     pub(super) composer_zone: Zone,
@@ -266,6 +270,7 @@ impl ChatPane {
             pending_prefill: None,
             msg_hover: HoverIntent::default(),
             transcript_zone: Default::default(),
+            row_spans: Default::default(),
             composer_zone: Default::default(),
             typing_sent: None,
             sending: false,

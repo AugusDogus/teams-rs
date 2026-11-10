@@ -3559,7 +3559,7 @@ impl Render for AppRoot {
                     .child(main),
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
-            .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, cx)))
+            .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, window.viewport_size(), cx)))
             .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
             .children(self.render_chat_overlays(Pane::Main, window, cx))
             .children(self.render_chat_overlays(Pane::Thread, window, cx))

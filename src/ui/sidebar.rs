@@ -403,6 +403,11 @@ impl SidebarView {
                     .into_any_element()
             }
             SideRow::Team { id, name, expanded, unread, muted } => {
+                // The team the open channel is in: one of the channels
+                // listed under it is the one selected.
+                let current = self.data.selected.as_deref().is_some_and(|open| {
+                    self.data.rows.get(ix + 1..).unwrap_or_default().iter().take_while(|row| matches!(row, SideRow::Channel(_))).any(|row| matches!(row, SideRow::Channel(channel) if channel.id == open))
+                });
                 let (menu_id, menu_unread) = (id.clone(), unread);
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
@@ -439,11 +444,10 @@ impl SidebarView {
                             .min_w_0()
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.))
-                            // The team that is open heads its channels; the
-                            // rest stand back (one with something new doesn't).
-                            .text_color(if expanded || unread { t.text } else { t.text_secondary })
-                            .when(expanded, |d| d.font_weight(FontWeight::MEDIUM))
-                            .when(unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            // The team you are in stands out; the rest stand
+                            // back (one with something new doesn't).
+                            .text_color(if current || unread { t.text } else { t.text_secondary })
+                            .when(current || unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )
                     .when(muted, |d| d.child(svg_icon("bell-off", 12., t.text_ghost)))

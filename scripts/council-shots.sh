@@ -31,7 +31,7 @@ CHANNEL='19:JkKSV6jH6fg1ZE3EkmlVR8uMOrjTpKSGgMOyF0Az9vus@thread.tacv2'
 SCENES=(
   "chat-typing|TEAMS_OPEN=$KARL TEAMS_DEBUG_TYPING=Julian_Ashford"
   "group-chat|TEAMS_OPEN=$APP_DEV_TEAM"
-  "meeting-chat|TEAMS_OPEN=$SCRUM"
+  "meeting-chat|TEAMS_OPEN=$SCRUM TEAMS_DEBUG_NOW=09:20"
   "channel|TEAMS_OPEN=$CHANNEL"
   "calendar|TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20"
   "calendar-event|TEAMS_VIEW=calendar TEAMS_DEBUG_NOW=09:20 TEAMS_DEBUG_EVENT=Interview"

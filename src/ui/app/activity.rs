@@ -1046,6 +1046,12 @@ impl AppRoot {
             _ if a.preview.is_empty() => place.clone().unwrap_or_default(),
             _ => a.preview.clone(),
         };
+        // "Mentioned you" has said your name: the words start at what was
+        // said to you.
+        let words = match (&a.kind, words.strip_prefix(self.my_name.as_str())) {
+            (ActivityKind::Mention { .. }, Some(rest)) if !rest.trim().is_empty() => rest.trim_start_matches([' ', ',', ':']).to_string(),
+            _ => words,
+        };
         let picture = a.preview.eq_ignore_ascii_case("image");
         // Where, for what was said somewhere: it heads the second line.
         // Not in a chat with the person, whose name is on the row, nor on

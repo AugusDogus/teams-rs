@@ -652,8 +652,6 @@ pub struct Theme {
     pub code_bg: Hsla,
     pub code_text: Hsla,
 
-    pub inverse: Hsla,
-    pub on_inverse: Hsla,
 
     pub warning: Hsla,
     pub success: Hsla,
@@ -912,8 +910,6 @@ impl Theme {
             code_bg: rgb(0x1F1F1F).into(),
             code_text: rgb(0xEDEDED).into(),
 
-            inverse: rgb(0xE7E9EC).into(),
-            on_inverse: rgb(0x17181C).into(),
 
             warning: rgb(0xE0B36A).into(),
             success: rgb(0x62C987).into(),
@@ -963,8 +959,6 @@ impl Theme {
             code_bg: rgb(0xEDEDED).into(),
             code_text: rgb(0x242424).into(),
 
-            inverse: rgb(0x202227).into(),
-            on_inverse: rgb(0xF8F8F9).into(),
 
             warning: rgb(0xA66B20).into(),
             success: rgb(0x2F8F52).into(),
@@ -1046,8 +1040,6 @@ impl Theme {
             selection: Hsla { a: 0.45, ..color("ring", primary) },
             code_bg: color("code-background", mix(background, card, 0.9)),
             code_text: color("code-foreground", foreground),
-            inverse: foreground,
-            on_inverse: background,
             warning: color("warning", base.warning),
             success: base.success,
             favorite: base.favorite,
