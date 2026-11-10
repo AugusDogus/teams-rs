@@ -474,11 +474,10 @@ impl AppRoot {
     }
 
     /// A feed row's first line in parts: the event in a word or two, and
-    /// where it happened ("your chat" in a 1:1, whose title is the actor's
-    /// name; none when the event names it), so every row says where.
+    /// where it happened (the chat's own name, a 1:1's the person's; none
+    /// when the event names it), so every row says where.
     fn activity_line(&self, a: &ActivityVm) -> (String, Option<String>) {
-        let one_on_one = self.find_chat(&a.thread_id).is_some_and(|c| c.user_id.is_some());
-        let place = Some(if one_on_one { "your chat".to_string() } else { self.activity_place(a) });
+        let place = Some(self.activity_place(a));
         match &a.kind {
             ActivityKind::Mention { subtype } if subtype == "channel" || subtype == "team" => (format!("mentioned {}", self.activity_place(a)), None),
             ActivityKind::Mention { subtype } if subtype == "everyone" => ("mentioned everyone".into(), place),

@@ -994,7 +994,7 @@ impl Theme {
         let card = {
             let card = color("card", base.raised);
             let lift = if dark { card.l - background.l } else { background.l - card.l };
-            if dark && lift < 0.05 { mix(background, foreground, 0.055) } else { card }
+            if dark && lift < 0.04 { mix(background, foreground, 0.045) } else { card }
         };
         let primary = color("primary", base.accent);
         let sidebar = color("sidebar", base.sidebar);

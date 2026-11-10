@@ -293,9 +293,11 @@ impl SidebarView {
                     .items_center()
                     .gap(px(4.))
                     .cursor_pointer()
+                    // A section's heading, structure rather than a row:
+                    // heavier than the muted grey it was, still under a name.
                     .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.sidebar_text_muted)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_secondary)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let key = key.clone();
                         this.with_app(cx, |app, cx| app.toggle(&key, true, cx));

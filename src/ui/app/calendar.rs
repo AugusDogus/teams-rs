@@ -2100,9 +2100,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answer_mark = || -> Option<AnyElement> {
         match e.response.as_deref() {
             _ if e.cancelled => None,
-            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
+            Some("Accepted") => Some(icon("check", 12., t.text_secondary).into_any_element()),
             Some("Organizer") => None,
-            _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
+            _ => Some(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary).into_any_element()),
         }
     };
     let title_row = h_flex()
@@ -2143,7 +2143,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
         // What has ended steps back, as the sidebar's agenda dims it.
-        .when(!active && e.end.is_some_and(|end| end < chrono::Local::now()), |d| d.opacity(0.6))
+        .when(!active && e.end.is_some_and(|end| end < chrono::Local::now()), |d| d.opacity(0.78))
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.

@@ -429,8 +429,8 @@ impl AppRoot {
             .absolute()
             .top(px(20.))
             .bottom(px(20.))
-            .left(px(32.))
-            .right(px(32.))
+            .left(px(24.))
+            .right(px(24.))
             .flex()
             .rounded(px(12.))
             .border_1()
@@ -592,7 +592,8 @@ impl AppRoot {
                             cx.notify();
                         }))
                         .map(|d| self.autoscroll_on_middle_click(d, &super::scroll_target::ScrollTarget::from(&self.settings_scroll), cx))
-                        .pb(px(40.))
+                        // Room under the last control to clear the fade.
+                        .pb(px(64.))
                         .px(px(28.))
                         .child(inner),
                 )
