@@ -982,15 +982,16 @@ impl AppRoot {
         let col_left = f32::from(grid.origin.x) + GUTTER_W + day as f32 * col_w;
         let card_top = f32::from(grid.origin.y) + f32::from(self.cal_scroll.offset().y) + (start.hour() as f32 + start.minute() as f32 / 60.) * HOUR_H;
         let top = px(card_top.clamp(f32::from(grid.origin.y) + 8., (f32::from(viewport.height) - 120.).max(f32::from(grid.origin.y) + 8.)));
-        let after = col_left + col_w + 8.;
-        // As wide as whole days, so it ends on a column's edge and no
-        // card shows as a sliver beside it.
-        let whole = (EVENT_SHEET_W / col_w).ceil() * col_w - 16.;
-        let w = if whole <= 640. { whole } else { EVENT_SHEET_W };
-        if after + w <= f32::from(viewport.width) - 4. {
+        let after = col_left + col_w;
+        // As wide as whole days and laid on their gridlines, so it covers
+        // the days it is over to their edges and no card shows as a
+        // sliver beside it.
+        let whole = (EVENT_SHEET_W / col_w).ceil() * col_w;
+        let w = if whole <= 660. { whole } else { EVENT_SHEET_W };
+        if after + w <= f32::from(viewport.width) + 1. {
             Some((gpui::point(px(after), top), gpui::Anchor::TopLeft, w))
-        } else if col_left - 8. - w >= f32::from(grid.origin.x) {
-            Some((gpui::point(px(col_left - 8.), top), gpui::Anchor::TopRight, w))
+        } else if col_left - w >= f32::from(grid.origin.x) + GUTTER_W - 1. {
+            Some((gpui::point(px(col_left), top), gpui::Anchor::TopRight, w))
         } else {
             None
         }
@@ -1479,7 +1480,7 @@ impl AppRoot {
         // view, ringed, and the week round it undimmed); centred over a
         // dimmed window anywhere else.
         match placed {
-            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
+            Some((at, corner, _)) => overlay::Overlay::popover("event-modal", at, 60).anchor(corner).flush().render(panel.into_any_element(), overlay::Layer::EventModal, cx),
             None => overlay::Overlay::modal("event-modal").dim(0.55).render(panel.into_any_element(), overlay::Layer::EventModal, cx),
         }
     }
@@ -2432,7 +2433,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // client and Google's do: the title alone (its start beside it), then
     // the time under it, then the place.
     // A half-hour meeting has two rows, its title over its time.
-    let one_row = height < 34.0 && !in_conflict;
+    // (A half-hour's card too: two lines in it sat against its edges.)
+    let one_row = height < 40.0 && !in_conflict;
     let cramped = room == Room::Cramped;
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
@@ -2498,7 +2500,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         let inner = width - 13.;
         let title_w = e.subject.chars().count() as f32 * 7.2;
         let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6.6 + 6.);
-        if width <= 0. || !one_row {
+        // (A half-hour's card keeps its start, its title cut to make room:
+        // only a quarter-hour's strip gives the start up to the name.)
+        if width <= 0. || !one_row || height >= 34. {
             (start, true)
         } else if title_w + start_w + 16. <= inner {
             (start, true)

@@ -902,6 +902,8 @@ impl AppRoot {
                 .into_any_element()
         };
         let agents = self.linked_agents();
+        // No agents yet is an empty state, not a group of settings.
+        let none_yet = here && serving && agents.is_empty();
         let agent_rows: Vec<gpui::Div> = if !here {
             vec![note_row(theme, "None in this copy.")]
         } else if !serving {
@@ -1011,7 +1013,9 @@ impl AppRoot {
             );
         }
         let server = card(theme, server_rows);
-        div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
+        div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents"))
+            .child(if none_yet { div().w_full().rounded(px(12.)).border_1().border_dashed().border_color(theme.border_strong).children(agent_rows) } else { card(theme, agent_rows) })
+            .into_any_element()
     }
 
     /// Appearance, laid out as T3 Code's theme settings (adapted through

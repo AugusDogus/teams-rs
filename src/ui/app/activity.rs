@@ -985,8 +985,8 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
-                                    .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(t.text).child(first.actor.clone()))
+                                    .child(div().flex_none().text_color(t.text_secondary).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
                             )
@@ -1018,9 +1018,6 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
-        // What's addressed to you reads a step above what isn't.
-        let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
-        let weighty = to_you || matches!(a.kind, ActivityKind::App { .. });
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         // The place with its first letter capital, as a heading would be.
@@ -1102,18 +1099,19 @@ impl AppRoot {
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                // What is new is bold; once read, a mention,
-                                // a reply, an invitation or a cancellation
-                                // keeps the text's colour and a reaction
-                                // steps back.
+                                // What is new has a bold name and its words in
+                                // the text's colour; read, a regular name and
+                                // its words a step back.
                                 .child(
                                     div()
                                         .flex_none()
                                         .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                                        .text_color(if unread { t.text } else { crate::theme::mix(t.text_secondary, t.text, 0.5) })
+                                        .text_color(t.text)
                                         .child(a.actor.clone()),
                                 )
-                                .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb))
+                                // The verb is regular and a step back in every
+                                // row: the name carries the row's weight.
+                                .child(div().flex_none().text_color(t.text_secondary).child(verb))
                                 .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.

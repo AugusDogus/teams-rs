@@ -1119,7 +1119,7 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
     match row {
         SideRow::Section { .. } => 30.,
         SideRow::Conv(_) => 52.,
-        SideRow::Team { .. } => 38.,
+        SideRow::Team { .. } => 34.,
         SideRow::Channel(_) => 32.,
         SideRow::ShowMore { .. } => 34.,
     }

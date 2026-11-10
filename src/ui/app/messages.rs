@@ -1556,7 +1556,7 @@ impl AppRoot {
                                 // typing line (see `render_typing`).
                                 // (and clear room between the last message's
                                 // tail and that line).
-                                .pb(px(composer_h + COMPOSER_FADE + 22.)),
+                                .pb(px(composer_h + COMPOSER_FADE + 12.)),
                             ),
                     )
                     .child(wheel_capture)
