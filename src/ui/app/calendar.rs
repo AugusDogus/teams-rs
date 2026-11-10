@@ -1210,15 +1210,19 @@ impl AppRoot {
             h_flex()
                 .id(("ev-dlg-overlap", n))
                 .gap(px(7.))
-                .items_center()
+                .items_start()
                 .cursor_pointer()
                 .hover(|d| d.underline())
                 // The name is a way to that meeting; one still to answer
                 // carries the ring it has on the grid.
-                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary)))
-                // Its name whole where two lines hold it.
-                .child(div().min_w_0().line_clamp(2).text_ellipsis().child(o.subject.clone()))
-                .children(o.start.zip(o.end).map(|(s, en)| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")))))
+                .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().mt(px(5.)).size(px(10.)).rounded_full().border_1().border_color(t.text_secondary)))
+                // Its name whole where two lines hold it, its time under it.
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(div().min_w_0().line_clamp(2).text_ellipsis().child(o.subject.clone()))
+                        .children(o.start.zip(o.end).map(|(s, en)| div().text_size(px(12.)).line_height(px(17.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"))))),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
         }));
         let details = v_flex()

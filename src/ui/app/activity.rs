@@ -963,7 +963,6 @@ impl AppRoot {
                         })
                         .ok();
                     })
-                    .when(unread, |d| d.bg(t.accent.opacity(0.11)))
                     .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                     .child(
                         div()
@@ -1068,8 +1067,8 @@ impl AppRoot {
                 .on_click(move |_, _, cx| {
                     app.update(cx, |this, cx| this.peek_activity(ix, true, cx)).ok();
                 })
-                // Unread rows sit on a faint wash of the accent beside the dot.
-                .when(unread, |d| d.bg(t.accent.opacity(0.11)))
+                // Unread is the dot and the bold name: the one fill in the
+                // list is the row that is open.
                 // The one open beside the list.
                 .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| d.bg(t.overlay_strong))
                 .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
@@ -1216,7 +1215,7 @@ fn badge_disc(glyph: AnyElement, fill: Hsla, t: &Theme) -> AnyElement {
         .absolute()
         .right(px(-3.))
         .bottom(px(-3.))
-        .size(px(20.))
+        .size(px(22.))
         .rounded_full()
         .bg(fill)
         .border_2()

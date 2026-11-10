@@ -450,6 +450,8 @@ impl SidebarView {
                             .when(current || unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(look.name_el(&name)),
                     )
+                    // Something new in one of its channels.
+                    .when(unread, |d| d.child(div().flex_none().mr(px(4.)).size(px(7.)).rounded_full().bg(t.accent)))
                     .when(muted, |d| d.child(svg_icon("bell-off", 12., t.text_ghost)))
                     // The dot a chat row carries, so a glance down the list
                     // finds the team with something unread.

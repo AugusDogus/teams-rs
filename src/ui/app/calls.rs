@@ -1451,9 +1451,47 @@ impl AppRoot {
                 (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
                 _ => msg.time.clone(),
             };
+            // The call as recorded on this computer, where it was: the
+            // recording of this chat's that began within the meeting.
+            let recording = start.zip(end).and_then(|(s, e)| {
+                let thread = chat!(self).selected.as_deref()?;
+                // (A call joined from the calendar is recorded without its
+                // chat's id: that one is known by the meeting's name.)
+                let title = self.find_chat(thread).map(|chat| chat.title.clone());
+                self.recorded.entries.iter().find(|entry| {
+                    let of_chat = match entry.thread.as_deref() {
+                        Some(recorded_in) => recorded_in == thread,
+                        None => title.as_deref() == Some(entry.title.as_str()),
+                    };
+                    of_chat && local(&entry.started).is_some_and(|began| began >= s - chrono::Duration::minutes(10) && began <= e)
+                })
+            });
             band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting ended"))
                 .child(div().child(span))
                 .when_some(event.duration_secs, |r, secs| r.child("·").child(div().child(short_duration(secs))))
+                .children(recording.map(|entry| {
+                    let id = entry.id.clone();
+                    let hover_bg = t.overlay;
+                    h_flex()
+                        .id(SharedString::from(format!("call-recording-{}", entry.id)))
+                        .ml(px(4.))
+                        .h(px(22.))
+                        .px(px(8.))
+                        .gap(px(5.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .text_color(t.text)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .child(icon("play", 11., t.text_secondary))
+                        .child(if entry.has_transcript { "Recording and transcript" } else { "Recording" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_recordings(cx);
+                            this.open_recording(&id, cx);
+                        }))
+                }))
         } else {
             band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting started"))
                 .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))

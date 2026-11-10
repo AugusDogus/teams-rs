@@ -1006,7 +1006,7 @@ impl AppRoot {
             // the new-messages line keeps its colour throughout.
             // In a channel each post closes on its own rule: the day is a
             // label in the room between two posts, not a second rule.
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, if in_channel { gpui::transparent_black() } else { t.border })))
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, t.border)))
             .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
@@ -1427,6 +1427,11 @@ impl AppRoot {
         let has_selection = chat!(self).selected.is_some();
         let sending = chat!(self).sending;
         let t = Theme::current(cx);
+        // The calls recorded here, for a meeting's ended lines to lead to.
+        if !self.recorded.listed {
+            self.recorded.listed = true;
+            self.recorded.entries = crate::call::record::entries();
+        }
         // The day at the top, from where the rows were painted last frame;
         // this frame's rows note themselves afresh.
         let top_day = self.top_day_label(pane);
@@ -1577,7 +1582,7 @@ impl AppRoot {
                             .left_0()
                             .right_0()
                             .child(div().h(px(26.)).flex().items_center().justify_center().bg(t.canvas).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(day))
-                            .child(div().h(px(14.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))))
+                            .child(div().h(px(8.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))))
                     }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
                     // Painted after the rows: where they now are may name
@@ -2006,8 +2011,19 @@ impl AppRoot {
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
         // Yours are headed "You", set as any other author's name is.
         let header_name = if msg.from_me { self.name_el("You") } else { self.name_el(&sender_name) };
+        // A message inside a run has its time in the pictures' column,
+        // shown while the pointer is on the message.
+        let row_group = SharedString::from(format!("msg-row-{}", msg.id));
         let avatar = if continued {
-            div().w(px(32.)).flex_none().into_any_element()
+            let at = chrono::DateTime::parse_from_rfc3339(&msg.iso).ok().map(|d| d.with_timezone(&chrono::Local).format("%-I:%M").to_string()).unwrap_or_default();
+            div()
+                .w(px(32.))
+                .flex_none()
+                .pt(px(if run == Run::ContinuesLater { 12. } else { 7. }))
+                .flex()
+                .justify_end()
+                .child(div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at))
+                .into_any_element()
         } else {
             let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), 32., cx);
             div().pt(px(14.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
@@ -2015,20 +2031,14 @@ impl AppRoot {
         // The message a picked Activity row is about, marked while its
         // conversation shows beside the feed.
         let picked = self.view == AppView::Activity && self.activity_peek_msg.as_deref() == Some(msg.id.as_str());
-        // Whether ours went and was read: after its time on the line that
-        // heads it, apart from its reactions; under a message that has no
-        // such line.
-        let mut delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
-        let (header_delivery, later_delivery) = match run {
-            Run::Starts => (delivery.take(), None),
-            Run::ContinuesLater => (None, delivery.take()),
-            Run::Continues => (None, None),
-        };
+        // Whether ours went and was read: a quiet line of its own after the
+        // message (and its reactions), never between two messages.
+        let delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
         h_flex()
+            .group(row_group)
             .w_full()
             .gap(px(10.))
             .items_start()
-            // A hairline after a post, before the next.
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
             .when(is_post, |d| d.px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
@@ -2069,19 +2079,8 @@ impl AppRoot {
                                         .text_color(t.text_tertiary)
                                         .child(clock_time(msg)),
                                 )
-                                .children(header_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
                                 .into_any_element(),
                         ))
-                    })
-                    // The run is one day's, so the time alone.
-                    .when(run == Run::ContinuesLater, |col| {
-                        col.child(
-                            h_flex()
-                                .gap(px(6.))
-                                .items_baseline()
-                                .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg)))
-                                .children(later_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen))),
-                        )
                     })
                     .when_some(msg.forwarded.as_ref(), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
@@ -2145,12 +2144,10 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // One footer under a message: its reactions (and, where
-                    // it has no heading line, whether ours went and was read).
-                    .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
-                        let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        d.child(h_flex().mt(px(3.)).gap(px(8.)).items_center().children(reactions).children(delivery))
-                    }),
+                    // Under a message: its reactions, then whether ours went
+                    // and was read, each on a line of its own.
+                    .when(!msg.reactions.is_empty(), |d| d.child(div().mt(px(3.)).child(self.render_reactions(msg, t, cx))))
+                    .children(delivery.map(|seen| div().mt(px(2.)).child(seen))),
             )
             .into_any_element()
     }

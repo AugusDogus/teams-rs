@@ -747,6 +747,34 @@ impl AppRoot {
                 of_chat.iter().find(|e| e.end.is_some_and(|end| end > now)).or(of_chat.last()).map(|e| (*e).clone())
             })
             .flatten();
+        // From ten minutes before it starts, the way in is in the header.
+        let join = match (join, details.as_ref()) {
+            (None, Some(e)) if e.start.zip(e.end).is_some_and(|(start, end)| now >= start - chrono::Duration::minutes(10) && now < end) => e.join_url.clone().map(|url| {
+                let subject = e.subject.clone();
+                h_flex().child(
+                    div()
+                        .id("meeting-join-soon")
+                        .flex()
+                        .h(px(28.))
+                        .px(px(12.))
+                        .items_center()
+                        .rounded(px(7.))
+                        .bg(t.accent)
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .cursor_pointer()
+                        .active(|d| d.opacity(0.8))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.start_call(&url, Some(subject.clone()), cx);
+                        }))
+                        .child("Join"),
+                )
+            }),
+            (join, _) => join,
+        };
         // When it next is, beside its name.
         let next = details.as_ref().filter(|e| e.end.is_some_and(|end| end > now)).and_then(|e| e.start).map(|start| {
             if start <= now {

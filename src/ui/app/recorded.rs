@@ -24,6 +24,8 @@ pub(in crate::ui) struct Recorded {
     /// Transcripts read from disk, by id.
     pub transcripts: HashMap<String, Vec<crate::util::VttCue>>,
     pub tick_running: bool,
+    /// The recordings have been read from disk once.
+    pub listed: bool,
     /// The open transcript's scroll, and its bar.
     pub scroll: gpui::ScrollHandle,
     pub bar: std::rc::Rc<ScrollbarState>,
@@ -57,7 +59,7 @@ impl AppRoot {
         cx.notify();
     }
 
-    fn open_recording(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn open_recording(&mut self, id: &str, cx: &mut Context<Self>) {
         self.recorded.open = Some(id.to_string());
         self.recorded.scroll = gpui::ScrollHandle::new();
         self.recorded.followed = None;
