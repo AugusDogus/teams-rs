@@ -1100,7 +1100,7 @@ impl AppRoot {
                                     .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(first))),
                             )
                             // The latest of them in its words.
-                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t.text_tertiary))),
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(t.text_secondary).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t.text_tertiary))),
                     ),
             )
             .into_any_element()
@@ -1262,10 +1262,10 @@ impl AppRoot {
                                 // What was said to you is in the text's
                                 // colour, on two lines where it needs them;
                                 // the rest stands back on one.
-                                .text_color(if asks || (unread && !reaction) { t.text } else if unread { t.text_secondary } else { t.text_tertiary })
+                                .text_color(if asks { t.text } else { t.text_secondary })
                                 .map(|d| if words_wrap(a, lead.chars().count(), self.prefs.activity_list_w) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 // (Where it was is a step under what was said.)
-                                .child(placed_words(lead, &words, if asks { t.text_secondary } else { t.text_tertiary }))
+                                .child(placed_words(lead, &words, t.text_tertiary))
                                 .into_any_element()
                         }),
                 ),

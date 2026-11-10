@@ -95,7 +95,7 @@ pub struct TeamVm {
     pub channels: Vec<ChatVm>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct EventVm {
     /// The service's object id (unique per occurrence).
     pub id: String,

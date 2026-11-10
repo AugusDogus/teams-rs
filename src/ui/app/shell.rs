@@ -672,8 +672,11 @@ impl AppRoot {
         let (join, live_status, attending) = match (self.live_meeting(), chat.meeting_join_url.clone()) {
             (Some(live), Some(url)) => {
                 let elapsed = (chrono::Utc::now().timestamp_millis() - live.started_ms).max(0) / 1000;
-                let (h, m, s) = (elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60);
-                let clock = if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") };
+                let clock = match (elapsed / 3600, (elapsed % 3600) / 60) {
+                    (0, 0) => "just started".to_string(),
+                    (0, m) => format!("{m} min"),
+                    (h, m) => format!("{h} h {m} min"),
+                };
                 // Who's in it, from the roster peek: the first two faces and
                 // the count, as the official header shows.
                 let in_call: Vec<&crate::call::CallParticipant> = chat!(self).meeting_roster.iter().filter(|p| p.active).collect();
@@ -698,8 +701,7 @@ impl AppRoot {
                     .text_size(px(12.))
                     .font_weight(FontWeight::NORMAL)
                     .child(div().size(px(7.)).rounded_full().bg(t.success))
-                    .child(div().text_color(t.text_secondary).child("Live"))
-                    .child(div().text_color(t.text_tertiary).child(clock))
+                    .child(div().text_color(t.text_secondary).child(format!("Live · {clock}")))
                     .into_any_element();
                 // Who is in it: the one count the bar gives while it runs.
                 let attending = (!in_call.is_empty()).then(|| (faces, in_call.len()));
@@ -867,7 +869,7 @@ impl AppRoot {
                     let words = |text: String| div().text_size(px(12.5)).font_weight(FontWeight::NORMAL).text_color(t.text_secondary).child(text);
                     match attending {
                         Some((faces, n)) => d.child(h_flex().items_center().children(faces)).child(words(format!("{n} in call"))),
-                        None => d.child(icon("users", 15., t.text_secondary)).child(words(format!("{count} people"))),
+                        None => d.child(icon("users", 15., t.text_secondary)).child(words(format!("{count} members"))),
                     }
                 })
                 // The click is the button's: not a titlebar press (which

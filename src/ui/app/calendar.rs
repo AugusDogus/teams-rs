@@ -1026,6 +1026,7 @@ impl AppRoot {
             })
             .collect();
         timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (timed, _) = set_aside_cancelled(timed);
         let (lane, lanes) = lay_out_lanes(&timed).into_iter().find(|(_, _, (_, _, o))| o.id == e.id).map_or((0, 1), |(lane, lanes, _)| (lane, lanes.max(1)));
         let card_left = col_left + col_w * lane as f32 / lanes as f32;
         let card_right = card_left + col_w / lanes as f32;
@@ -1484,19 +1485,30 @@ impl AppRoot {
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()
-                            .items_center()
-                            .justify_between()
+                            .items_start()
                             .px(px(16.))
-                            .h(px(62.))
+                            .min_h(px(62.))
+                            .py(px(11.))
                             .border_b_1()
                             .border_color(t.border)
                             .child(
                                 // Which meeting this is and when, before
-                                // anything it asks of you.
+                                // anything it asks of you. Its name whole,
+                                // on the lines it needs (a card may have
+                                // cut it); Join and close keep to their
+                                // own corner.
                                 v_flex()
+                                    .flex_1()
                                     .min_w_0()
-                                    .gap(px(1.))
-                                    .child(div().map(|d| self.name_clip(d)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&e.subject)))
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .map(|d| if self.prefs.streamer_mode { self.name_clip(d) } else { d.line_height(px(21.)) })
+                                            .text_size(px(16.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text)
+                                            .child(self.name_el(&e.subject)),
+                                    )
                                     .child(
                                         h_flex()
                                             .gap(px(8.))
@@ -1506,7 +1518,7 @@ impl AppRoot {
                                             .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻"))),
                                     ),
                             )
-                            .child(div().flex_1().min_w(px(12.)))
+                            .child(div().flex_none().w(px(12.)))
                             .child(actions)
                             .child(
                                 div()
@@ -1983,6 +1995,7 @@ impl AppRoot {
                 })
                 .collect();
             timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let (timed, aside) = set_aside_cancelled(timed);
             let laid = lay_out_lanes(&timed);
             // Meetings that overlap stand on one ground, in the tone the
             // agenda lists them under: a conflict is one thing to settle,
@@ -2111,9 +2124,12 @@ impl AppRoot {
                     });
                 let picked = self.event_modal.as_ref().is_some_and(|open| open.id == e.id);
                 let shares_time = !e.cancelled && laid.iter().any(|&(_, _, (from, to, other))| other.id != e.id && !other.cancelled && from < ef && sf < to);
+                // (The last lane leaves the column's edge to a cancelled
+                // meeting's marker at its time.)
+                let inset = if lane + 1 == lanes && aside.iter().any(|(from, to, _)| *from < ef && sf < *to) { CANCELLED_W + 2. } else { 0. };
                 let at = match slot {
-                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked, shares_time: false },
-                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32, in_conflict: false, lines: 0, row: 0, picked, shares_time },
+                    Some((top, height, lines, row)) => Placement { top, height: height.max(14.), lane: 0, lanes: 1, room: Room::Cramped, width: col_w, in_conflict: true, lines, row, picked, shares_time: false, inset: 0. },
+                    None => Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32 - inset, in_conflict: false, lines: 0, row: 0, picked, shares_time, inset },
                 };
                 // A label isn't carried or stretched: where it sits isn't its time.
                 let ours = ours && slot.is_none();
@@ -2124,6 +2140,44 @@ impl AppRoot {
                     self.look().avatar_el(&self.shown_name(&e.organizer), id.unwrap_or(&e.organizer), id, 16.)
                 });
                 col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
+            }
+            // A cancelled meeting at the time of one still on: a marker at
+            // the column's edge, so the one still on keeps the column. Its
+            // name is under the pointer and its sheet a click away.
+            for &(sf, ef, e) in &aside {
+                let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                let picked = self.event_modal.as_ref().is_some_and(|open| open.id == e.id);
+                let name = e.subject.strip_prefix("Canceled: ").unwrap_or(&e.subject);
+                let tip = SharedString::from(match e.start.zip(e.end) {
+                    Some((s, en)) => format!("Canceled · {name} · {} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+                    None => format!("Canceled · {name}"),
+                });
+                let (app, ev) = (app.clone(), e.clone());
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("evx-{}", e.id)))
+                        .absolute()
+                        .right(px(2.))
+                        .top(px(sf * HOUR_H + 1.5))
+                        .w(px(CANCELLED_W))
+                        .h(px(((ef - sf) * HOUR_H - 3.).max(16.)))
+                        .rounded(px(4.))
+                        .bg(t.canvas)
+                        .border_1()
+                        .border_color(if picked { t.text.opacity(0.8) } else { hue.opacity(0.35) })
+                        .flex()
+                        .justify_center()
+                        .pt(px(3.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(crate::theme::mix(t.canvas, t.text, 0.08)))
+                        .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
+                        .child(icon("x", 10., t.text_tertiary))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            app.update(cx, |this, cx| this.open_event(ev.clone(), cx));
+                        }),
+                );
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
@@ -2425,6 +2479,9 @@ struct Placement {
     /// Another meeting that is still on is at its time (a cancelled one
     /// beside it is no conflict).
     shares_time: bool,
+    /// Room kept clear at the column's trailing edge, for the marker of a
+    /// cancelled meeting at its time.
+    inset: f32,
 }
 
 /// The line height of a name in a conflict's block.
@@ -2472,7 +2529,7 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked, shares_time } = at;
+    let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked, shares_time, inset } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2593,7 +2650,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         e.start
             .filter(|_| one_row && !cramped)
             .map(|s| match e.end {
-                Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M")),
+                Some(en) => format!("{}–{}", s.format("%-I:%M"), en.format("%-I:%M")),
                 None => s.format("%-I:%M %p").to_string(),
             })
     };
@@ -2642,7 +2699,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         )
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
-        .children(start.map(|s| div().flex_none().w(px(70.)).flex().justify_end().text_size(px(12.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
+        .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
         ;
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
@@ -2674,8 +2731,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
-        .pr(px(if cramped { 2. } else { 4. }))
+        .pl(px(if in_conflict { 8. } else if cramped { 5. } else if one_row { 6. } else { 7. }))
+        .pr(px(if cramped { 2. } else if one_row { 3. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
         .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
@@ -2768,9 +2825,45 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .h(px((height - 3.).max(20.)))
         // Side by side, a wider gap between the cards, taken from their
         // own padding: two meetings, not one block.
-        .px(px(if lanes > 1. { 3. } else { 2. }))
+        .pl(px(if lanes > 1. { 3. } else { 2. }))
+        .pr(px(if lanes > 1. { 3. } else { 2. } + inset))
         .child(card)
         .into_any_element()
+}
+
+/// The width of a cancelled meeting's marker at a day column's edge.
+const CANCELLED_W: f32 = 14.;
+
+/// A day's timed meetings as the grid lays them: those that stand in
+/// lanes, and the cancelled ones at the time of a meeting still on, which
+/// are set aside as markers at the column's edge so that they take no
+/// room from it. (A cancelled meeting with the time to itself keeps its
+/// card.)
+fn set_aside_cancelled<'a>(timed: Vec<(f32, f32, &'a EventVm)>) -> (Vec<(f32, f32, &'a EventVm)>, Vec<(f32, f32, &'a EventVm)>) {
+    let (aside, kept): (Vec<_>, Vec<_>) = timed
+        .iter()
+        .copied()
+        .partition(|(sf, ef, e)| e.cancelled && timed.iter().any(|(from, to, other)| !other.cancelled && *from < *ef && *sf < *to));
+    (kept, aside)
+}
+
+#[cfg(test)]
+mod set_aside_tests {
+    use super::*;
+
+    fn event(id: &str, cancelled: bool) -> EventVm {
+        EventVm { id: id.into(), cancelled, ..Default::default() }
+    }
+
+    /// A cancelled meeting gives up its lane only to a meeting still on at
+    /// its time.
+    #[test]
+    fn a_cancelled_meeting_is_set_aside_only_beside_one_still_on() {
+        let (hold, interview, alone) = (event("hold", true), event("interview", false), event("alone", true));
+        let (kept, aside) = set_aside_cancelled(vec![(9.5, 10.5, &hold), (9.5, 10.5, &interview), (13., 14., &alone)]);
+        assert_eq!(kept.iter().map(|(_, _, e)| e.id.as_str()).collect::<Vec<_>>(), ["interview", "alone"]);
+        assert_eq!(aside.iter().map(|(_, _, e)| e.id.as_str()).collect::<Vec<_>>(), ["hold"]);
+    }
 }
 
 /// A week's dates as briefly as they read: "Oct 26 – 30, 2026", or
