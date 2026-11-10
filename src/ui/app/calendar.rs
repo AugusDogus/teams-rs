@@ -239,7 +239,23 @@ impl AppRoot {
         events.extend(extra);
         events.sort_by_key(|e| e.start);
         self.events = events;
+        self.debug_open_event(cx);
         cx.notify();
+    }
+
+    /// Dev hook: `TEAMS_DEBUG_EVENT=<words>` opens, once, the first event
+    /// whose title has them, in a test copy (for a screenshot of an
+    /// event's details, which otherwise take a click).
+    fn debug_open_event(&mut self, cx: &mut Context<Self>) {
+        static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if crate::store::persists() || OPENED.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Ok(words) = std::env::var("TEAMS_DEBUG_EVENT") else { return };
+        if let Some(e) = self.events.iter().find(|e| e.subject.contains(&words)).cloned() {
+            OPENED.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.open_event(e, cx);
+        }
     }
 
     pub(super) fn toggle_calendar(&mut self, id: String, cx: &mut Context<Self>) {
@@ -667,12 +683,20 @@ impl AppRoot {
     }
 
     pub(super) fn event_when(e: &EventVm) -> String {
+        // "Tue, Nov 10 · 9:30 – 10:30 AM", the year only when it isn't this one.
+        use chrono::Datelike as _;
+        let day = |s: &chrono::DateTime<chrono::Local>| {
+            if s.year() == chrono::Local::now().year() { s.format("%a, %b %-d").to_string() } else { s.format("%a, %b %-d, %Y").to_string() }
+        };
         if e.all_day {
-            return e.start.map(|s| format!("{} · all day", s.format("%a %-m/%-d/%Y"))).unwrap_or_default();
+            return e.start.map(|s| format!("{} · all day", day(&s))).unwrap_or_default();
         }
         match (e.start, e.end) {
-            (Some(s), Some(en)) => format!("{} – {}", s.format("%a %-m/%-d/%Y %-I:%M %p"), en.format("%-I:%M %p")),
-            (Some(s), None) => s.format("%a %-m/%-d/%Y %-I:%M %p").to_string(),
+            (Some(s), Some(en)) => {
+                let same_half = s.format("%p").to_string() == en.format("%p").to_string();
+                format!("{} · {} – {}", day(&s), s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+            }
+            (Some(s), None) => format!("{} · {}", day(&s), s.format("%-I:%M %p")),
             _ => String::new(),
         }
     }
@@ -1069,13 +1093,11 @@ impl AppRoot {
                     .when(e.series, |d| d.child(div().text_color(t.text_tertiary).child("Series ↻")))
                     .into_any_element(),
             ))
+            // Where it is: the Join button above says a Teams meeting is
+            // one, so no row repeats it.
             .child(detail_row(
                 "Where",
                 self.event_location_el(e, "dlg", t),
-            ))
-            .child(detail_row(
-                "Teams meeting",
-                div().text_color(if e.online { t.text } else { t.text_tertiary }).child(if e.online { "Yes" } else { "No" }).into_any_element(),
             ));
 
         // The invitation's body scrolls within its card, under a scrollbar;
@@ -1263,8 +1285,9 @@ impl AppRoot {
                                     .gap(px(4.))
                                     .text_size(px(13.))
                                     .text_color(t.text_secondary)
-                                    .child(div().map(|d| self.name_clip(d)).child(self.name_el(&e.subject)))
-                                    .child(if e.series { " - Event instance - Calendar" } else { " - Event - Calendar" }),
+                                    // The title is the card's heading below:
+                                    // the bar says only what this is.
+                                    .child(if e.series { "Event in a series" } else { "Event" }),
                             )
                             .child(
                                 div()

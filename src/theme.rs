@@ -1024,7 +1024,7 @@ impl Theme {
             message: {
                 let surface = color("message-surface", card);
                 let lift = if dark { surface.l - background.l } else { background.l - surface.l };
-                if lift < 0.06 { mix(background, foreground, if dark { 0.11 } else { 0.06 }) } else { surface }
+                if lift < 0.06 { mix(background, foreground, if dark { 0.095 } else { 0.06 }) } else { surface }
             },
             message_text: color("message-foreground", foreground),
             action: color("message-action", primary),

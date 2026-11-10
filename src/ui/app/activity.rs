@@ -776,6 +776,7 @@ impl AppRoot {
         };
         // What's addressed to you reads a step above what isn't.
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
+        let weighty = to_you || matches!(a.kind, ActivityKind::App { .. });
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
         // The place with its first letter capital, as a heading would be.
@@ -832,12 +833,23 @@ impl AppRoot {
                                 .text_size(px(13.))
                                 // One anatomy for every row: who and what,
                                 // then where, then what was said.
-                                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.actor.clone()))
+                                // What happened to you leads: a mention, a
+                                // reply, an invitation or a cancellation
+                                // has its verb in the text's colour beside
+                                // a bold name; a reaction's name and verb
+                                // both step back.
                                 .child(
                                     div()
                                         .flex_none()
-                                        .when(to_you, |d| d.font_weight(FontWeight::MEDIUM))
-                                        .text_color(if unread || to_you { t.text } else { t.text_secondary })
+                                        .font_weight(if weighty { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .text_color(if weighty || unread { t.text } else { t.text_secondary })
+                                        .child(a.actor.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .when(weighty, |d| d.font_weight(FontWeight::MEDIUM))
+                                        .text_color(if unread || weighty { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
                                 .children(face),

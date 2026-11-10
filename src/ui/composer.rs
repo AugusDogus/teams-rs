@@ -286,8 +286,8 @@ impl Render for ComposerView {
                                                         .overflow_hidden()
                                                         .whitespace_nowrap()
                                                         .text_ellipsis()
-                                                        .text_size(px(11.))
-                                                        .text_color(t.text_tertiary)
+                                                        .text_size(px(12.))
+                                                        .text_color(t.text_secondary.opacity(0.85))
                                                         .child("Enter to send · Shift+Enter for a new line"),
                                                 )
                                             }),
