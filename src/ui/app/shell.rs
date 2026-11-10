@@ -138,6 +138,11 @@ impl AppRoot {
             activity_badge: self.unread_badge_count() > 0 || self.meeting_alerts.iter().any(|a| a.snoozed_until.is_none()),
             activity_count: self.activity_unread(),
             space,
+            agenda_upcoming: {
+                let (first, last) = self.cal_range();
+                let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
+                day == chrono::Local::now().date_naive()
+            },
             // The agenda takes the list's place under the month, when asked for.
             agenda: (home && self.view == AppView::Calendar && self.prefs.calendar_agenda_open).then(|| self.today_agenda()),
             // The day the agenda starts from: the one picked in the days
@@ -147,7 +152,14 @@ impl AppRoot {
                 let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
                 // The days it covers ("Tue, Nov 10 – Fri, Nov 13"), beside its name.
                 let last = last - chrono::Duration::days(1);
-                if day == last { day.format("%a, %b %-d").to_string() } else { format!("{} – {}", day.format("%a, %b %-d"), last.format("%a, %b %-d")) }
+                // (From today it is what is left: "from now", said so.)
+                if day == chrono::Local::now().date_naive() {
+                    if day == last { "from now, today".to_string() } else { format!("from now to {}", last.format("%a, %b %-d")) }
+                } else if day == last {
+                    day.format("%a, %b %-d").to_string()
+                } else {
+                    format!("{} – {}", day.format("%a, %b %-d"), last.format("%a, %b %-d"))
+                }
             },
             // Meetings about to start, which can't wait for a look at
             // Activity; the rest of the activity is there, the bell's dot
@@ -1083,6 +1095,8 @@ impl AppRoot {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
         let retry = chat!(self).failed_send.is_some();
+        // (A calendar move's own toast offers to take it back.)
+        let undo = self.cal_undo.as_ref().is_some_and(|change| change.said == status);
         let toast = h_flex()
             .id("toast")
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -1108,6 +1122,22 @@ impl AppRoot {
                         .active(|d| d.opacity(0.65))
                         .child("Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_failed_send(cx))),
+                )
+            })
+            .when(undo, |d| {
+                d.child(
+                    div()
+                        .id("toast-undo")
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.link())
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .active(|d| d.opacity(0.65))
+                        .child("Undo")
+                        .on_click(cx.listener(|this, _, _, cx| this.cal_undo_last(false, cx))),
                 )
             })
             .child(
@@ -1175,8 +1205,16 @@ impl AppRoot {
                 .gap(px(6.))
                 .items_center()
                 .cursor_pointer()
-                .child(self.cal_title())
-                // (Beside the sidebar the bar is short of room: no chevron.)
+                // (Beside the sidebar the bar is short of room: this year's
+                // dates go without their year, and there is no chevron.)
+                .child({
+                    let title = self.cal_title();
+                    let year = chrono::Local::now().format("%Y").to_string();
+                    match title.strip_suffix(&format!(", {year}")).or_else(|| title.strip_suffix(&format!(" {year}"))) {
+                        Some(short) if self.chat_area_w < 860. => short.to_string(),
+                        _ => title,
+                    }
+                })
                 .when(self.chat_area_w >= 860., |d| d.child(icon("chevron-down", 14., t.text_tertiary)))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 .into_any_element(),
@@ -1351,13 +1389,17 @@ impl AppRoot {
                     // The views as one segmented control, the one shown
                     // raised in it.
                     let mut views = h_flex().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.overlay);
-                    // (Beside the sidebar the bar is short of room: "Work" for the work week.)
-                    let work_week = if self.chat_area_w < 860. { "Work" } else { "Work week" };
-                    for (id, label, view) in [("cal-d", "Day", CalView::Day), ("cal-ww", work_week, CalView::WorkWeek), ("cal-w", "Week", CalView::Week), ("cal-m", "Month", CalView::Month)] {
+                    for (id, label, view, tip) in [
+                        ("cal-d", "Day", CalView::Day, "Day (D)"),
+                        ("cal-ww", "Work week", CalView::WorkWeek, "Work week (X)"),
+                        ("cal-w", "Week", CalView::Week, "Week (W)"),
+                        ("cal-m", "Month", CalView::Month, "Month (M)"),
+                    ] {
                         let on = self.cal_view == view;
                         views = views.child(
                             div()
                                 .id(id)
+                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
                                 .px(px(9.))
                                 .h(px(22.))
                                 .rounded(px(6.))
@@ -1428,7 +1470,7 @@ impl AppRoot {
                         .cursor_pointer()
                         .when(open, |d| d.bg(t.sidebar_item_background))
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda" } else { "Show agenda" }).build(window, cx))
+                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda (A)" } else { "Show agenda (A)" }).build(window, cx))
                         .child(icon("align-left", 13., t.text_secondary))
                         .when(roomy, |d| d.child("Agenda"))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
@@ -1447,7 +1489,7 @@ impl AppRoot {
                         .text_color(t.text_secondary)
                         .cursor_pointer()
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
-                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New event").build(window, cx))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New event (C)").build(window, cx))
                         .child(icon("plus", 13., t.text_secondary))
                         .when(self.chat_area_w >= 860., |d| d.child("New"))
                         .on_click(cx.listener(|this, _, window, cx| this.open_new_event(window, cx))),

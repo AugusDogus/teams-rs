@@ -108,6 +108,9 @@ pub struct SidebarData {
     /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
     pub agenda_span: String,
+    /// It starts from now (today is its first day, what has ended left
+    /// out): headed "Upcoming", not "Agenda".
+    pub agenda_upcoming: bool,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -766,7 +769,7 @@ impl SidebarView {
             .pt(px(10.))
             .gap(px(8.))
             .items_baseline()
-            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child("Agenda"))
+            .child(div().flex_none().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(if self.data.agenda_upcoming { "Upcoming" } else { "Agenda" }))
             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(self.data.agenda_span.clone()));
         let mut list = v_flex().id("agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
         for item in items {

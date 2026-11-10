@@ -45,6 +45,11 @@ DISPLAY="$D" xdotool mousemove 210 352 click 1; sleep 0.5
 python3 -I "$ROOT/scripts/xwarp.py" "$D" 1080 50; sleep 1
 
 grab work-week
+# The keyboard on an event (Down takes the first to come), then let go.
+key Down; grab work-week-focus
+key Escape
+key question; grab shortcuts
+key Escape
 key a; grab work-week-agenda
 key a
 key d; grab day

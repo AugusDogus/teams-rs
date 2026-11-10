@@ -80,13 +80,6 @@ impl Overlay {
         Self { backdrop: false, dismiss_on_click: false, ..Self::popover(id, at, priority) }
     }
 
-    /// No backdrop: whatever is under the popover handles presses itself
-    /// (a menu over a deferred panel, which would paint above the backdrop).
-    pub(super) fn no_backdrop(mut self) -> Self {
-        self.backdrop = false;
-        self
-    }
-
     /// The backdrop ignores clicks: the overlay closes only by its own
     /// controls (a form with a draft in it).
     pub(super) fn keep_on_backdrop_click(mut self) -> Self {
@@ -221,7 +214,7 @@ pub(in crate::ui) enum Layer {
     SidebarMenu,
     MsgMenu,
     ReactionPicker,
-    EventFlyout,
+    CalHelp,
     EventModal,
     ProfileCard,
     GifPicker,
@@ -268,7 +261,7 @@ impl Layer {
         Layer::GifPicker,
         Layer::ProfileCard,
         Layer::EventMenu,
-        Layer::EventFlyout,
+        Layer::CalHelp,
         Layer::EventModal,
         Layer::Settings,
     ];
@@ -291,7 +284,7 @@ impl AppRoot {
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::MsgMenu => chat!(self).msg_menu.is_some(),
             Layer::ReactionPicker => chat!(self).reaction_picker.is_some(),
-            Layer::EventFlyout => self.event_flyout.is_some(),
+            Layer::CalHelp => self.cal_help,
             Layer::EventMenu => self.event_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
             Layer::SnoozeMenu => self.snooze_menu.is_some(),
@@ -374,7 +367,7 @@ impl AppRoot {
                 chat!(self).reaction_picker = None;
                 chat!(self).autoscroll = None;
             }
-            Layer::EventFlyout => self.event_flyout = None,
+            Layer::CalHelp => self.cal_help = false,
             Layer::EventMenu => self.event_menu = None,
             Layer::LinkMenu => self.link_menu = None,
             Layer::SnoozeMenu => self.snooze_menu = None,

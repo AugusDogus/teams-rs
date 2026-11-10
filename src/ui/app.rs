@@ -1020,7 +1020,17 @@ pub struct AppRoot {
     /// The event whose RSVP is on its way, while it is.
     event_response_pending: Option<String>,
     /// Calendar event whose flyout is open (single click), and where.
-    event_flyout: Option<(EventVm, gpui::Point<Pixels>)>,
+    /// The calendar's sheet of keys and gestures is open (`?`).
+    cal_help: bool,
+    /// The event the keyboard is on in the calendar: the arrows walk from
+    /// it, Enter opens it, and its card is ringed.
+    cal_focus: Option<String>,
+    /// The last move or resize, to take back (Ctrl+Z, or the toast's
+    /// Undo), and the last one taken back, to do again.
+    cal_undo: Option<calendar::CalChange>,
+    cal_redo: Option<calendar::CalChange>,
+    /// The window's height, for what a month's cell has room for.
+    window_h: f32,
     /// Every calendar Graph shows us (ours plus shared ones).
     graph_calendars: Vec<crate::api::models::GraphCalendar>,
     /// Graph event details (attendees, full body) by event id.
@@ -1805,6 +1815,7 @@ impl AppRoot {
                 activity_active: false,
                 activity_badge: false,
                 activity_count: 0,
+                agenda_upcoming: false,
                 space: Default::default(),
                 team_name: None,
                 waiting: Vec::new(),
@@ -2247,7 +2258,11 @@ impl AppRoot {
             notify_row_zone: Default::default(),
             event_modal: None,
             event_response_pending: None,
-            event_flyout: None,
+            cal_help: false,
+            cal_focus: None,
+            cal_undo: None,
+            cal_redo: None,
+            window_h: 0.,
             graph_calendars: Vec::new(),
             event_details: HashMap::new(),
             event_details_pending: HashSet::new(),
@@ -3146,6 +3161,7 @@ impl Render for AppRoot {
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
         self.chat_area_w = f32::from(window.viewport_size().width) - STRIP_W - self.sidebar_target_w();
+        self.window_h = f32::from(window.viewport_size().height);
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !chat!(self).upload_progress.is_empty() {
@@ -3265,7 +3281,11 @@ impl Render for AppRoot {
         }
         let t = Theme::current(cx);
         let body = match self.view {
-            AppView::Calendar => self.render_calendar(cx).into_any_element(),
+            // (With the status toast over it: a move's Undo, a refusal.)
+            AppView::Calendar => {
+                let calendar = self.render_calendar(cx).into_any_element();
+                div().relative().size_full().child(calendar).children(self.render_toast(cx)).into_any_element()
+            }
             AppView::Activity => self.render_activity_view(cx),
             AppView::Recordings => self.render_recordings(cx),
             AppView::Chat if chat!(self).channel_files.is_some() => self.render_files_panel(cx).into_any_element(),
@@ -3565,10 +3585,9 @@ impl Render for AppRoot {
                 } else if this.view == AppView::Calendar
                     && this.settings_page.is_none()
                     && this.top_layer().is_none()
-                    && !ks.modifiers.modified()
                     && this.focus_handle.is_focused(window)
                     && this.cal_drag.is_none()
-                    && this.cal_key(ks.key.as_str(), window, cx)
+                    && this.cal_key(&ks, window, cx)
                 {
                     // The calendar's own keys, with nothing else focused.
                     cx.stop_propagation();
@@ -3607,7 +3626,7 @@ impl Render for AppRoot {
             )
             .when(self.search_open, |d| d.child(self.render_search_overlay(cx)))
             .when_some(self.event_modal.clone(), |d, e| d.child(self.render_event_modal(&e, window.viewport_size(), cx)))
-            .when_some(self.event_flyout.clone(), |d, (e, pos)| d.child(self.render_event_flyout(e, pos, cx)))
+            .when(self.cal_help, |d| d.child(self.render_cal_help(cx)))
             .children(self.render_chat_overlays(Pane::Main, window, cx))
             .children(self.render_chat_overlays(Pane::Thread, window, cx))
             .children(if self.call.is_some() && !self.call_in_own_window() { self.render_chat_overlays(Pane::Meeting, window, cx) } else { Vec::new() })

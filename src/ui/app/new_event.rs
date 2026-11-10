@@ -938,37 +938,57 @@ impl AppRoot {
             row("user-cog", chips(&draft.optional, &self.event_optional_input, &self.optional_zone, cx).into_any_element(), None)
         });
 
-        // The time line and the Scheduler.
-        let when = if draft.all_day {
-            format!("{} - {}  All day", draft.start.format("%a %-m/%-d/%Y"), draft.end.format("%a %-m/%-d/%Y"))
-        } else if draft.start.date() == draft.end.date() {
-            format!("{} {} - {}", draft.start.format("%a %-m/%-d/%Y"), draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))
-        } else {
-            format!("{} - {}", draft.start.format("%a %-m/%-d/%Y %-I:%M %p"), draft.end.format("%a %-m/%-d/%Y %-I:%M %p"))
+        // The time line and the Scheduler: the day, the start and the end
+        // each a control of its own (the end's day too when it is another
+        // day's), then the time zone by name.
+        let when_chip = |id: &'static str, text: String, which: EventPicker| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .h(px(28.))
+                .px(px(8.))
+                .items_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.border_strong)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .text_size(px(13.))
+                .text_color(t.text)
+                .child(text)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_event_picker(which, e.position, cx);
+                    }),
+                )
         };
+        let quiet = |text: &'static str| div().flex_none().text_size(px(13.)).text_color(t.text_tertiary).child(text);
+        let same_day = draft.start.date() == draft.end.date();
+        let zone = local_time_zone();
+        let zone = zone.rsplit('/').next().unwrap_or(&zone).replace('_', " ");
         let time = row(
             "clock",
             h_flex()
                 .id("ev-when")
-                .h(px(30.))
+                .min_h(px(30.))
+                .py(px(1.))
+                .gap(px(6.))
                 .items_center()
-                .cursor_pointer()
-                .text_size(px(13.5))
-                .text_color(t.text)
-                .child(when)
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_event_picker(EventPicker::StartTime, e.position, cx);
-                    }),
-                )
+                .flex_wrap()
+                .child(when_chip("ev-when-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate))
+                .when(!draft.all_day, |d| d.child(when_chip("ev-when-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime)))
+                .child(quiet("to"))
+                .when(!same_day || draft.all_day, |d| d.child(when_chip("ev-when-end-day", draft.end.format("%a, %b %-d").to_string(), EventPicker::EndDate)))
+                .when(!draft.all_day, |d| d.child(when_chip("ev-when-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime)))
+                .when(draft.all_day, |d| d.child(quiet("All day")))
                 .into_any_element(),
             Some(
                 h_flex()
                     .gap(px(4.))
                     .items_center()
-                    .child(div().p(px(6.)).child(icon("globe", 14., t.text_secondary)))
+                    .when(!draft.all_day, |d| d.child(h_flex().flex_none().gap(px(5.)).items_center().px(px(4.)).child(icon("globe", 13., t.text_tertiary)).child(div().text_size(px(12.)).text_color(t.text_tertiary).child(zone))))
                     .child(
                         h_flex()
                             .id("ev-scheduler")
@@ -1167,31 +1187,43 @@ impl AppRoot {
                 );
             }
         }
-        // What is already on the day.
-        for e in self.events_on(day) {
-            let (Some(s), Some(en)) = (e.start, e.end) else { continue };
-            if e.all_day {
-                continue;
-            }
-            let (s, en) = (s.with_timezone(&chrono::Local).naive_local(), en.with_timezone(&chrono::Local).naive_local());
-            let top = minutes_into(day, s) as f32 / 30. * PREVIEW_SLOT_H;
-            let height = ((en - s).num_minutes().max(15) as f32 / 30. * PREVIEW_SLOT_H).max(14.);
+        // What is already on the day, laid out as the grid lays it:
+        // meetings at one time side by side, a cancelled one set aside
+        // where another is on (struck through where it has the time to
+        // itself), each name on one line inside its own bounds.
+        let mut timed: Vec<(f32, f32, &EventVm)> = self
+            .events_on(day)
+            .into_iter()
+            .filter(|e| !e.all_day)
+            .filter_map(|e| {
+                let (s, en) = (e.start?.naive_local(), e.end?.naive_local());
+                let from = minutes_into(day, s) as f32 / 60.;
+                Some((from, (minutes_into(day, en) as f32 / 60.).max(from + 0.25), e))
+            })
+            .collect();
+        timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (timed, _) = super::calendar::set_aside_cancelled(timed);
+        for (lane, lanes, (from, to, e)) in super::calendar::lay_out_lanes(&timed) {
+            let lanes = lanes.max(1) as f32;
+            let hue = if e.calendar.is_some() { t.success } else { t.accent };
             column = column.child(
-                div()
-                    .absolute()
-                    .top(px(top))
-                    .left(px(50.))
-                    .right(px(4.))
-                    .h(px(height))
-                    .px(px(6.))
-                    .rounded(px(4.))
-                    .bg(t.overlay_strong)
-                    .border_l_2()
-                    .border_color(t.text_tertiary)
-                    .overflow_hidden()
-                    .text_size(px(11.))
-                    .text_color(t.text_secondary)
-                    .child(e.subject.clone()),
+                div().absolute().top(px(from * 2. * PREVIEW_SLOT_H)).left(px(50.)).right(px(4.)).h(px(((to - from) * 2. * PREVIEW_SLOT_H).max(14.))).child(
+                    div().absolute().top_0().bottom_0().left(gpui::relative(lane as f32 / lanes)).w(gpui::relative(1. / lanes)).pr(px(2.)).pb(px(1.)).child(
+                        div()
+                            .size_full()
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .bg(t.overlay_strong)
+                            .border_l_2()
+                            .border_color(hue.opacity(if e.cancelled { 0.35 } else { 0.9 }))
+                            .overflow_hidden()
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .text_color(if e.cancelled { t.text_tertiary } else { t.text_secondary })
+                            .when(e.cancelled, |d| d.line_through())
+                            .child(div().truncate().child(e.subject.clone())),
+                    ),
+                ),
             );
         }
         // The event itself.
@@ -1206,7 +1238,9 @@ impl AppRoot {
         if !draft.all_day && draft.start.date() == day {
             let top = minutes_into(day, draft.start) as f32 / 30. * PREVIEW_SLOT_H;
             let height = ((draft.end - draft.start).num_minutes().max(15) as f32 / 30. * PREVIEW_SLOT_H).max(18.);
-            let color = if clash > 0 { t.danger } else { t.success };
+            // (The accent, as what is being edited is everywhere; red
+            // only when someone invited isn't free then.)
+            let color = if clash > 0 { t.danger } else { t.accent };
             column = column.child(
                 h_flex()
                     .absolute()
@@ -1222,7 +1256,7 @@ impl AppRoot {
                     .overflow_hidden()
                     .text_size(px(12.))
                     .text_color(gpui::white())
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} - {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"))))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} – {}", draft.start.format("%-I:%M"), draft.end.format("%-I:%M %p"))))
                     .when(clash > 0, |d| d.child(div().text_size(px(11.)).child(format!("{clash} {} available", if clash == 1 { "person isn't" } else { "people aren't" })))),
             );
         }
