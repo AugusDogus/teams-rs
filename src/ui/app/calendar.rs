@@ -980,9 +980,16 @@ impl AppRoot {
                     .child(resp),
             );
         } else {
-            // RSVP, as the web client's event view offers it: the one given
-            // is lit; a press sends the response to the organizer.
+            // RSVP, as the web client's event view offers it: how you've
+            // answered, then the answers, the one given lit; a press sends
+            // the response to the organizer.
             let pending = self.event_response_pending.as_deref() == Some(e.id.as_str());
+            toolbar = toolbar.child(div().mr(px(4.)).text_size(px(13.)).text_color(t.text_secondary).child(match e.response.as_deref() {
+                Some("Accepted") => "You accepted",
+                Some("TentativelyAccepted") => "You answered tentative",
+                Some("Declined") => "You declined",
+                _ => "You haven't responded",
+            }));
             for (answer, label, current) in [
                 ("Accept", "Accept", e.response.as_deref() == Some("Accepted")),
                 ("Tentative", "Tentative", e.response.as_deref() == Some("TentativelyAccepted")),
@@ -1076,14 +1083,7 @@ impl AppRoot {
             .bg(t.canvas)
             .border_1()
             .border_color(t.border)
-            .child(
-                div()
-                    .map(|d| self.name_clip(d))
-                    .pb(px(8.))
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.name_el(&e.subject)),
-            )
+            // The title heads the dialog, in its bar.
             .when(!e.organizer.is_empty(), |d| d.child(detail_row("Organizer", self.name_el(&e.organizer))))
             .child(detail_row(
                 "When",
@@ -1188,13 +1188,8 @@ impl AppRoot {
             .p(px(16.))
             .gap(px(10.))
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
-            // Your own answer first, then who else answered how; the
-            // organizer is named once, in the event's details beside this.
-            .child(div().text_size(px(13.)).child(match e.response.as_deref() {
-                Some("Organizer") => "You're the organizer".to_string(),
-                Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") => format!("You responded \"{resp}\""),
-                _ => "You haven't responded".to_string(),
-            }))
+            // Who else answered how: your own answer is beside its buttons
+            // above, the organizer in the event's details beside this.
             .map(|panel| match detail {
                 None => panel.child(div().text_size(px(12.)).text_color(t.text_ghost).child("Loading attendees…")),
                 Some(d) => {
@@ -1285,18 +1280,19 @@ impl AppRoot {
                             .items_center()
                             .justify_between()
                             .px(px(16.))
-                            .h(px(40.))
+                            .h(px(46.))
                             .border_b_1()
                             .border_color(t.border)
                             .child(
                                 h_flex()
                                     .min_w_0()
                                     .gap(px(4.))
-                                    .text_size(px(13.))
-                                    .text_color(t.text_secondary)
-                                    // The title is the card's heading below:
-                                    // the bar says only what this is.
-                                    .child(if e.series { "Event in a series" } else { "Event" }),
+                                    .items_baseline()
+                                    .gap(px(8.))
+                                    // Which meeting this is, before anything
+                                    // it asks of you.
+                                    .child(div().map(|d| self.name_clip(d)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&e.subject)))
+                                    .when(e.series, |d| d.child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child("Series"))),
                             )
                             .child(
                                 div()
@@ -2143,9 +2139,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Side by side, a long title takes the line its time would have:
     // the title is what tells the card from its neighbour, and the grid
     // says when it starts.
-    let title_lines = if cramped && width > 0. { (e.subject.chars().count() as f32 * 6.2 / (width - 9.).max(1.)).ceil() } else { 0. };
-    let title_takes_all = cramped && title_lines > 3. && height >= 60.0;
-    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !title_takes_all;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0);
+    // Side by side, the title has the lines its height leaves over the
+    // time's, and is cut at a word, not through one.
+    let title_rows = if cramped { (((height - 8. - if shows_time { 16. } else { 0. }) / 14.).floor() as usize).max(1) } else { 2 };
+    let subject = if cramped && wrap_title && width > 0. { cut_at_word(&e.subject, ((width - 10.) / 6.3).floor() as usize, title_rows) } else { e.subject.clone() };
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
     // The organizer's picture where the card has a third row's height: on
     // two rows the time line is the time's and the mark's.
@@ -2175,22 +2173,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             .filter(|_| one_row && !cramped)
             .map(|s| s.format(if s.minute() == 0 { "%-I%P" } else { "%-I:%M%P" }).to_string())
     };
-    // On one row the title comes first: the mark, then the start, give
-    // way before the title is cut (the grid's lines say when it starts,
-    // the fill how you answered). Widths are estimates from the letters.
-    let (start, mark_fits) = {
+    // On one row the mark gives way first (the fill says how you
+    // answered), then the title is cut: the start always shows. Widths
+    // are estimates from the letters.
+    let mark_fits = {
         let inner = width - 13.;
         let title_w = e.subject.chars().count() as f32 * 6.9;
         let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6. + 4.);
-        if width <= 0. || !one_row {
-            (start, true)
-        } else if title_w + start_w + 16. <= inner {
-            (start, true)
-        } else if title_w + start_w <= inner {
-            (start, false)
-        } else {
-            (None, false)
-        }
+        width <= 0. || !one_row || title_w + start_w + 16. <= inner
     };
     let title_row = h_flex()
         .w_full()
@@ -2201,13 +2191,13 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .min_w_0()
                 // Side by side, a size down and a third line: a narrow
                 // card's title is what tells it from its neighbour.
-                .map(|d| if wrap_title { d.flex_1().line_clamp(if title_takes_all { ((height - 8.) / 14.).floor() as usize } else if cramped { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
+                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer) })
                 .text_size(px(if cramped { 11. } else { 12. }))
                 .when(cramped, |d| d.line_height(px(14.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
-                .child(title_el(&e.subject, streamer)),
+                .child(title_el(&subject, streamer)),
         )
         .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
         .when(one_row && !cramped && mark_fits, |d| d.child(div().flex_1()).children(answer_mark()));
@@ -2329,6 +2319,50 @@ fn span_title(first: chrono::NaiveDate, last: chrono::NaiveDate) -> String {
         format!("{} – {}", first.format("%b %-d"), last.format("%b %-d, %Y"))
     } else {
         format!("{} – {}", first.format("%b %-d"), last.format("%-d, %Y"))
+    }
+}
+
+/// `text` as it fits `rows` lines of `per_line` letters when wrapped at
+/// its spaces: whole when it fits, else its words up to the last that
+/// does, then an ellipsis (a word longer than a line is left to the
+/// renderer's own clipping).
+fn cut_at_word(text: &str, per_line: usize, rows: usize) -> String {
+    let per_line = per_line.max(4);
+    let (mut row, mut used, mut kept) = (1, 0, 0);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    for (ix, word) in words.iter().enumerate() {
+        let len = word.chars().count();
+        // The last word kept shares its line with the ellipsis.
+        let room = if ix + 1 < words.len() { per_line - 1 } else { per_line };
+        if used > 0 && used + 1 + len > room {
+            row += 1;
+            used = 0;
+        }
+        if row > rows || len > room {
+            break;
+        }
+        used += if used > 0 { 1 + len } else { len };
+        kept = ix + 1;
+    }
+    if kept == words.len() || kept == 0 {
+        return text.to_string();
+    }
+    format!("{}…", words[..kept].join(" "))
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::cut_at_word;
+
+    /// A title too long for its lines ends at a word; one that fits, or
+    /// whose first word alone is too long, is left as it is.
+    #[test]
+    fn a_long_title_is_cut_at_a_word() {
+        let title = "Interview Schedule l Shahezad Chaudhari l Web Engineer";
+        assert_eq!(cut_at_word(title, 11, 4), "Interview Schedule l Shahezad Chaudhari…");
+        assert_eq!(cut_at_word(title, 11, 2), "Interview Schedule l…");
+        assert_eq!(cut_at_word("[Hold] EXO Edge Interview", 11, 4), "[Hold] EXO Edge Interview");
+        assert_eq!(cut_at_word("Supercalifragilistic meeting", 8, 2), "Supercalifragilistic meeting");
     }
 }
 

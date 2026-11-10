@@ -1934,6 +1934,21 @@ impl AppRoot {
                                         .text_color(t.text)
                                         .child(self.name_el(&sender_name)),
                                 )
+                                // Yours, marked: in one column the name
+                                // alone took a second look.
+                                .when(msg.from_me, |d| {
+                                    d.child(
+                                        div()
+                                            .px(px(5.))
+                                            .rounded(px(4.))
+                                            .bg(t.overlay_strong)
+                                            .text_size(px(10.5))
+                                            .line_height(px(15.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(t.text_secondary)
+                                            .child("You"),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .text_size(px(12.))
@@ -2109,7 +2124,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-kai…-larkspur.vercel.app/…e7d7f";
+        let short = "ask-git-t3-kai…-larkspur.vercel.app/chat/8572d…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
         assert_eq!(
             shown,
@@ -2118,6 +2133,13 @@ mod link_tests {
             )
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
+        // A long site name with no path, and a long path on a short site.
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-kai…-larkspur.vercel.app"));
+        assert_eq!(
+            super::short_address("https://ask.larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66").as_deref(),
+            Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
+        );
+        assert_eq!(super::short_address("https://larkspur.example/apartments"), None);
     }
 }
 
@@ -2233,13 +2255,41 @@ mod run_tests {
     }
 }
 
-/// The longest a web address is drawn before it is shortened.
-const LINK_SHOWN: usize = 56;
+/// The longest a web address is drawn (without its scheme) before it is
+/// shortened, and the longest a site's name is.
+const LINK_SHOWN: usize = 48;
+const SITE_SHOWN: usize = 34;
+
+/// A web address drawn short, when it is long: the scheme off, a very
+/// long site name as its start and its end (the end says whose site it
+/// is), then the first of the path, an ellipsis and its last few letters.
+/// `None` for an address short enough to show as it is.
+fn short_address(address: &str) -> Option<String> {
+    let shown = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://")).unwrap_or(address);
+    let shown = shown.strip_prefix("www.").unwrap_or(shown).trim_end_matches('/');
+    let (site, path) = shown.split_once('/').unwrap_or((shown, ""));
+    let (site_len, path_len) = (site.chars().count(), path.chars().count());
+    if shown.chars().count() <= LINK_SHOWN && site_len <= SITE_SHOWN {
+        return None;
+    }
+    let letters = |text: &str, skip: usize, take: usize| text.chars().skip(skip).take(take).collect::<String>();
+    let site = if site_len > SITE_SHOWN { format!("{}…{}", letters(site, 0, 14), letters(site, site_len - 16, 16)) } else { site.to_string() };
+    let site_len = site.chars().count();
+    if path.is_empty() {
+        return Some(site);
+    }
+    if site_len + 1 + path_len <= LINK_SHOWN {
+        return Some(format!("{site}/{path}"));
+    }
+    // What's left for the path's start once its last five letters and the
+    // ellipsis are set aside.
+    let head = LINK_SHOWN.saturating_sub(site_len + 1 + 6);
+    Some(if head < 4 { format!("{site}/…{}", letters(path, path_len.saturating_sub(5), 5)) } else { format!("{site}/{}…{}", letters(path, 0, head), letters(path, path_len - 5, 5)) })
+}
 
 /// A message's HTML with each long bare web address (a link whose text is
-/// its own address) drawn short: the scheme off, the first of it (the
-/// site's name whole), an ellipsis and its last few letters
-/// ("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-d…e6b66").
+/// its own address) drawn short (see `short_address`:
+/// "ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66").
 /// With it, each short form beside the address it stands for, so a copy
 /// can put the address back.
 fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
@@ -2263,33 +2313,14 @@ fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
         let (open, inner) = (&tag[..=tag_end], &tag[tag_end + 1..close]);
         let href = open.find("href=\"").map(|h| &open[h + 6..]).and_then(|h| h.find('"').map(|q| plain(&h[..q])));
         let text = plain(inner);
-        let bare = href.as_deref().is_some_and(|href| {
-            !inner.contains('<') && text.starts_with("http") && text.trim_end_matches('/') == href.trim_end_matches('/') && text.chars().count() > LINK_SHOWN
-        });
+        let bare = href.as_deref().is_some_and(|href| !inner.contains('<') && text.starts_with("http") && text.trim_end_matches('/') == href.trim_end_matches('/'));
         out.push_str(open);
-        if bare {
-            let shown = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")).unwrap_or(&text);
-            let shown = shown.strip_prefix("www.").unwrap_or(shown);
-            let count = shown.chars().count();
-            // The site's name is never cut: a long one is shown whole, up
-            // to its first slash.
-            let host = shown.split('/').next().unwrap_or(shown).chars().count() + 1;
-            let head: String = shown.chars().take(host.max(LINK_SHOWN - 14)).collect();
-            // A very long site name keeps its start and its end (the part
-            // that says whose site it is).
-            let head = if host > 34 {
-                let name: Vec<char> = head.chars().take(host - 1).collect();
-                let tail: String = head.chars().skip(host - 1).collect();
-                format!("{}…{}{tail}", name[..14].iter().collect::<String>(), name[name.len() - 16..].iter().collect::<String>())
-            } else {
-                head
-            };
-            let tail: String = shown.chars().skip(count.saturating_sub(5)).collect();
-            let short = format!("{head}…{tail}");
-            out.push_str(&short.replace('&', "&amp;"));
-            pairs.push((short, text));
-        } else {
-            out.push_str(inner);
+        match bare.then(|| short_address(&text)).flatten() {
+            Some(short) => {
+                out.push_str(&short.replace('&', "&amp;"));
+                pairs.push((short, text));
+            }
+            None => out.push_str(inner),
         }
         out.push_str("</a>");
         rest = &tag[close + 4..];
