@@ -316,7 +316,9 @@ impl AppRoot {
         let now = chrono::Local::now();
         let today = now.date_naive();
         let (first, last) = self.cal_range();
-        let from = if (first..last).contains(&today) { today } else { first };
+        // From the day picked in the days shown (today, until another is
+        // picked): a crowded day's meetings are then the ones listed.
+        let from = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
         let mut items = Vec::new();
         for day in from.iter_days().take_while(|d| *d < last) {
             let offset = (day - today).num_days();

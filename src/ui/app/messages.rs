@@ -205,7 +205,7 @@ impl AppRoot {
         let row = |label: &str| menu::row(&t, SharedString::from(format!("msg-menu-{label}")), label.to_string());
         // Asked from inside this view's own update: the gaps are filled
         // here rather than by the registered filler, which reads the view.
-        let selection = gpui_base::TextSelection::selected_text_filled(window, cx, |gap, _| self.fill_copy_gap(gap)).trim().to_string();
+        let selection = self.expand_short_links(gpui_base::TextSelection::selected_text_filled(window, cx, |gap, _| self.fill_copy_gap(gap)).trim());
         let mut menu = menu::panel(&t).min_w(px(170.));
         // Quick reactions up top, like Discord's context menu.
         {
@@ -491,6 +491,40 @@ impl AppRoot {
     /// delivered, or `None` if we have no read-position data yet.
     /// The "Seen by" list over a group's receipt: everyone whose read
     /// position covers the message, with their avatars.
+    /// Sending, Not sent, Sent or Seen for one of our messages; in a group
+    /// Seen lists who has read this far when pointed at.
+    fn receipt_el(&self, receipt: Receipt, seen_by: &[(String, String)], ix: usize, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (label, color) = match receipt {
+            Receipt::Seen => ("Seen", t.text_secondary),
+            Receipt::Sent => ("Sent", t.text_tertiary),
+            Receipt::Sending => ("Sending", t.text_tertiary),
+            Receipt::Failed => ("Not sent", t.danger),
+        };
+        let listed = !seen_by.is_empty();
+        div()
+            .id(("seen", ix))
+            .relative()
+            .text_size(px(12.))
+            .text_color(color)
+            .child(label)
+            .when(listed, |d| {
+                d.cursor_pointer()
+                    .child(zone_recorder(&chat!(self).seen_hover.anchor_zone))
+                    .on_hover(cx.listener(|this, h: &bool, _, cx| {
+                        if chat!(this).seen_hover.note_anchor(*h, false) {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, _, _, cx| {
+                        if chat!(this).seen_hover.note_anchor(true, false) {
+                            cx.notify();
+                        }
+                    }))
+            })
+            .when(listed && chat!(self).seen_hover.is_open(), |d| d.child(self.render_seen_by(seen_by, t, cx)))
+            .into_any_element()
+    }
+
     pub(super) fn render_seen_by(&self, people: &[(String, String)], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut list = v_flex()
             .p(px(4.))
@@ -842,10 +876,31 @@ impl AppRoot {
 
     /// A message's body HTML as drawn: redacted under streamer mode.
     pub(super) fn body_html(&self, msg: &MessageVm) -> String {
-        match &self.body_smudge {
+        let html = match &self.body_smudge {
             Some(style) => crate::ui::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
+        };
+        shortened_links(&html).0
+    }
+
+    /// Copied text with every shortened address in it written out whole:
+    /// a long address is drawn short (see `shortened_links`), and what is
+    /// copied is the address itself.
+    pub(super) fn expand_short_links(&self, text: &str) -> String {
+        if !text.contains('…') {
+            return text.to_string();
         }
+        let mut out = text.to_string();
+        for pane in &self.panes {
+            for msg in pane.messages.iter().filter(|m| m.html.contains("<a ")) {
+                for (short, full) in shortened_links(&msg.html).1 {
+                    if out.contains(&short) {
+                        out = out.replace(&short, &full);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Create or refresh the text states of a message's body segments (see
@@ -1704,7 +1759,11 @@ impl AppRoot {
 
         // An image-only message is just its images: no empty bubble, and the
         // images themselves are the hover and right-click target.
-        let align_end = msg.from_me;
+        // Your own messages read down the same column as everyone's,
+        // under your name, unless you'd rather have them on the right in
+        // bubbles (Settings, Appearance).
+        let own_bubble = msg.from_me && self.prefs.own_bubbles;
+        let align_end = own_bubble;
         // Pictures the text has no place for (sent after it, or by an
         // older client) go inside the bubble under the text, or stand
         // alone when there is no text; a little air above them either
@@ -1719,7 +1778,7 @@ impl AppRoot {
             if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
         let mut file_cards = self.render_file_cards(msg, &t, cx);
         file_cards.extend(self.render_link_cards(msg, &t, cx));
-        if msg.from_me {
+        if own_bubble {
             // Our messages sent within minutes of each other are one run:
             // close together, timed once under the last.
             let messages = &chat!(self).messages;
@@ -1817,40 +1876,7 @@ impl AppRoot {
                                         .child(clock_time(msg))
                                         .into_any_element(),
                                 ))
-                                .when_some(receipt, |d, receipt| {
-                                    let (label, color) = match receipt {
-                                        Receipt::Seen => ("Seen", t.text_secondary),
-                                        Receipt::Sent => ("Sent", t.text_tertiary),
-                                        Receipt::Sending => ("Sending", t.text_tertiary),
-                                        Receipt::Failed => ("Not sent", t.danger),
-                                    };
-                                    let listed = !seen_by.is_empty();
-                                    d.child(
-                                        div()
-                                            .id(("seen", ix))
-                                            .relative()
-                                            .text_size(px(12.))
-                                            .text_color(color)
-                                            .child(label)
-                                            .when(listed, |d| {
-                                                d.cursor_pointer()
-                                                    .child(zone_recorder(&chat!(self).seen_hover.anchor_zone))
-                                                    .on_hover(cx.listener(|this, h: &bool, _, cx| {
-                                                        if chat!(this).seen_hover.note_anchor(*h, false) {
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                                    .on_mouse_move(cx.listener(|this, _, _, cx| {
-                                                        if chat!(this).seen_hover.note_anchor(true, false) {
-                                                            cx.notify();
-                                                        }
-                                                    }))
-                                            })
-                                            .when(listed && chat!(self).seen_hover.is_open(), |d| {
-                                                d.child(self.render_seen_by(&seen_by, &t, cx))
-                                            }),
-                                    )
-                                }),
+                                .when_some(receipt, |d, receipt| d.child(self.receipt_el(receipt, &seen_by, ix, &t, cx))),
                         )),
                 )
                 .into_any_element();
@@ -1863,22 +1889,18 @@ impl AppRoot {
         let continued = run != Run::Starts;
         // A channel's post: its replies make the foot of its card.
         let post_footer = self.render_thread_pill(msg, &t, cx);
-        // Someone else's message is its words under their name, on the
-        // transcript itself, as Slack, Discord and T3 Code set them: only
-        // your own are in a bubble, so a conversation isn't a column of
-        // tinted boxes. A channel's post keeps its card.
-        let flat = !msg.from_me && post_footer.is_none();
+        // A message is its words under its sender's name, on the transcript
+        // itself, as Slack and Discord set them: one column to read down,
+        // not a column of tinted boxes on two sides. A channel's post keeps
+        // its card.
+        let flat = post_footer.is_none();
+        let (sender_name, sender_id) =
+            if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {
-            let avatar = self.avatar_el(
-                &self.shown_name(&msg.sender),
-                msg.sender_id.as_deref().unwrap_or(&msg.sender),
-                msg.sender_id.as_deref(),
-                32.,
-                cx,
-            );
-            div().pt(px(14.)).child(self.person_anchor(avatar, msg.sender_id.clone().unwrap_or_default(), msg.sender.clone(), &msg.id, cx)).into_any_element()
+            let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), 32., cx);
+            div().pt(px(14.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
         };
         h_flex()
             .w_full()
@@ -1910,7 +1932,7 @@ impl AppRoot {
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(t.text)
-                                        .child(self.name_el(&msg.sender)),
+                                        .child(self.name_el(&sender_name)),
                                 )
                                 .child(
                                     div()
@@ -2005,7 +2027,9 @@ impl AppRoot {
                         let reactions = self.render_reactions(msg, t, cx);
                         // Under flat words there's no bubble edge to sit on.
                         d.child(if flat { div().mt(px(3.)).child(reactions) } else { reactions_on_edge(reactions, &t, false) })
-                    }),
+                    })
+                    // Whether ours went and was read, on a quiet line under it.
+                    .when_some(receipt.filter(|_| msg.from_me), |d, receipt| d.child(div().pt(px(1.)).child(self.receipt_el(receipt, &seen_by, ix, &t, cx)))),
             )
             .into_any_element()
     }
@@ -2072,6 +2096,31 @@ fn clock_time(msg: &MessageVm) -> String {
     }
 }
 
+#[cfg(test)]
+mod link_tests {
+    use super::shortened_links;
+
+    /// A long bare address is drawn short and paired with the whole of it;
+    /// a short one, and a link with words of its own, are left alone.
+    #[test]
+    fn long_bare_addresses_are_drawn_short_and_copied_whole() {
+        let long = "https://ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/00000000-0000-4000-8000-0000000e7d7f";
+        let html = format!(
+            "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
+        );
+        let (shown, pairs) = shortened_links(&html);
+        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/…e7d7f";
+        assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
+        assert_eq!(
+            shown,
+            format!(
+                "<p>See <a href=\"{long}\" title=\"{long}\">{short}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
+            )
+        );
+        assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
+    }
+}
+
 /// Whether `next` is ours and follows our `prev` within five minutes the
 /// same day: the two are one run, timed once, under its last message.
 fn own_run_continues(prev: &RunPoint, next: &RunPoint) -> bool {
@@ -2120,7 +2169,9 @@ enum Run {
 /// person within a quarter of an hour, with nothing between them (a
 /// meeting's line, the new-messages line past `unread_after`).
 fn run_of(prev: &RunPoint, msg: &RunPoint, unread_after: Option<i64>) -> Run {
-    if msg.from_me || prev.from_me || prev.event || msg.event || msg.sender.is_none() || prev.sender != msg.sender {
+    // Ours are one sender (they carry no id of their own), anyone else's
+    // by their id.
+    if prev.event || msg.event || prev.from_me != msg.from_me || (!msg.from_me && (msg.sender.is_none() || prev.sender != msg.sender)) {
         return Run::Starts;
     }
     if unread_after.is_some_and(|after| prev.at <= after && msg.at > after) {
@@ -2180,6 +2231,62 @@ mod run_tests {
         let (before, after) = ((midnight - chrono::Duration::minutes(2)).to_rfc3339(), (midnight + chrono::Duration::minutes(1)).to_rfc3339());
         assert!(!own_run_continues(&ours(&before), &ours(&after)), "a new day ends it");
     }
+}
+
+/// The longest a web address is drawn before it is shortened.
+const LINK_SHOWN: usize = 56;
+
+/// A message's HTML with each long bare web address (a link whose text is
+/// its own address) drawn short: the scheme off, the first of it (the
+/// site's name whole), an ellipsis and its last few letters
+/// ("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-d…e6b66").
+/// With it, each short form beside the address it stands for, so a copy
+/// can put the address back.
+fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
+    if !html.contains("<a ") {
+        return (html.to_string(), Vec::new());
+    }
+    let plain = |s: &str| s.replace("&amp;", "&");
+    let mut out = String::with_capacity(html.len());
+    let mut pairs = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<a ") {
+        let (before, tag) = rest.split_at(at);
+        out.push_str(before);
+        // The tag, its text and its close; anything unexpected is kept as is.
+        let parts = tag.find('>').and_then(|end| tag[end + 1..].find("</a>").map(|close| (end, end + 1 + close)));
+        let Some((tag_end, close)) = parts else {
+            out.push_str(tag);
+            rest = "";
+            break;
+        };
+        let (open, inner) = (&tag[..=tag_end], &tag[tag_end + 1..close]);
+        let href = open.find("href=\"").map(|h| &open[h + 6..]).and_then(|h| h.find('"').map(|q| plain(&h[..q])));
+        let text = plain(inner);
+        let bare = href.as_deref().is_some_and(|href| {
+            !inner.contains('<') && text.starts_with("http") && text.trim_end_matches('/') == href.trim_end_matches('/') && text.chars().count() > LINK_SHOWN
+        });
+        out.push_str(open);
+        if bare {
+            let shown = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")).unwrap_or(&text);
+            let shown = shown.strip_prefix("www.").unwrap_or(shown);
+            let count = shown.chars().count();
+            // The site's name is never cut: a long one is shown whole, up
+            // to its first slash.
+            let host = shown.split('/').next().unwrap_or(shown).chars().count() + 1;
+            let head: String = shown.chars().take(host.max(LINK_SHOWN - 14)).collect();
+            let tail: String = shown.chars().skip(count.saturating_sub(5)).collect();
+            let short = format!("{head}…{tail}");
+            out.push_str(&short.replace('&', "&amp;"));
+            pairs.push((short, text));
+        } else {
+            out.push_str(inner);
+        }
+        out.push_str("</a>");
+        rest = &tag[close + 4..];
+    }
+    out.push_str(rest);
+    (out, pairs)
 }
 
 /// A channel post's width: the reading column less its gutters, the

@@ -311,11 +311,17 @@ impl AppRoot {
         };
         let ui_font = font_select(&self.ui_font_select);
         let mono_font = font_select(&self.mono_font_select);
+        let own_bubbles = self.prefs.own_bubbles;
+        let bubbles_toggle = toggle_switch("own-bubbles-toggle", own_bubbles, self.toggle_just_flipped("own-bubbles-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("own-bubbles-toggle");
+            this.toggle_own_bubbles_pref(cx)
+        });
         vec![
             label("Interface").into_any_element(),
             card(
                 theme,
                 vec![
+                    setting_row(theme, "Your messages on the right", "In bubbles on the right, as official Teams sets them. Off, every message reads down one column.", bubbles_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
                     setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
                 ],

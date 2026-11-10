@@ -53,14 +53,6 @@ for scene in "${SCENES[@]}"; do
   if env "${envs[@]}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=1080,50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
     # The 1100x760 window, centred in the 1280x820 framebuffer.
     ffmpeg -loglevel error -y -i "$frame" -vf crop=1100:760:90:30 "$OUT/$name.png" && rm -f "$frame"
-    # An event's invitation text holds its meeting link and passcode: a
-    # reviewer gets the dialog with that card blanked. The card's place is
-    # the dialog's at this window size; check the image if the dialog changes.
-    if [ "$name" = calendar-event ]; then
-      magick "$OUT/$name.png" -fill 'srgb(31,26,36)' -stroke 'srgb(60,52,66)' -draw 'roundrectangle 86,392 766,626 8,8' \
-        -stroke none -fill 'srgb(150,142,158)' -font DejaVu-Sans -pointsize 13 \
-        -annotate +104+424 'Invitation text (hidden in this capture: it holds the meeting link)' "$OUT/$name.png"
-    fi
     echo "$name"
   else
     echo "$name: capture failed" >&2

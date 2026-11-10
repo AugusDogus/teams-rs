@@ -1286,6 +1286,10 @@ pub struct Prefs {
     /// Tell the service what we've read (others then see "Seen"); off means
     /// chats we read here stay unread elsewhere.
     pub read_receipts: bool,
+    /// Your own messages on the right in bubbles, as the official client
+    /// sets them; off (the default) they read down the one column with
+    /// everyone's, under your name.
+    pub own_bubbles: bool,
     /// Hide who you talk to: names are smudged and profile pictures give way
     /// to initials, for screen sharing or recording.
     pub streamer_mode: bool,
@@ -1419,6 +1423,7 @@ impl Default for Prefs {
             imported_themes: Vec::new(),
             meeting_window: true,
             read_receipts: true,
+            own_bubbles: false,
             always_active: false,
             streamer_mode: false,
             anonymise_file_names: true,
@@ -2347,6 +2352,28 @@ impl AppRoot {
                 cx,
             );
         }
+        // Ctrl+C over a selection with a shortened address in it copies the
+        // address whole (see `shortened_links`). Taken ahead of the copy
+        // itself, which belongs to whichever of the window and the text
+        // under the selection has the keys; a copy in a text box, or of
+        // anything with no shortened address in it, is left alone.
+        {
+            let app = cx.entity().downgrade();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let key = &event.keystroke;
+                let copies = key.key == "c" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.shift && !key.modifiers.alt;
+                if !copies || event.context_stack.iter().any(|context| context.contains("Input")) {
+                    return;
+                }
+                let text = gpui_base::TextSelection::selected_text(window, cx).trim().to_string();
+                let Some(whole) = app.upgrade().map(|app| app.read(cx).expand_short_links(&text)) else { return };
+                if whole != text {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(whole));
+                    cx.stop_propagation();
+                }
+            })
+            .detach();
+        }
         this.debug_meeting_alert();
         this.debug_typing();
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
@@ -2997,6 +3024,12 @@ impl AppRoot {
                 .with_priority(100),
             )
         })
+    }
+
+    pub(super) fn toggle_own_bubbles_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.own_bubbles = !self.prefs.own_bubbles;
+        self.prefs.save();
+        cx.notify();
     }
 
     pub(super) fn toggle_read_receipts_pref(&mut self, cx: &mut Context<Self>) {

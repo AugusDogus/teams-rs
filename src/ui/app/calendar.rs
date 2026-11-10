@@ -1134,7 +1134,15 @@ impl AppRoot {
             }
         }
         let detail = self.event_details.get(&e.id);
+        // A test copy opened on an event for a screenshot (see
+        // `debug_open_event`) leaves the invitation's text out: it holds
+        // the meeting's link and passcode, and the picture goes to a
+        // reviewer.
+        let for_screenshot = !crate::store::persists() && std::env::var_os("TEAMS_DEBUG_EVENT").is_some();
         match detail.and_then(|d| d.body.as_ref()).filter(|b| b.content_type.eq_ignore_ascii_case("html") && !b.content.trim().is_empty()) {
+            _ if for_screenshot => {
+                body = body.child(div().text_color(t.text_tertiary).child("The invitation's text is left out of this capture: it holds the meeting's link."));
+            }
             // The whole invitation, as Graph hands it over.
             Some(b) => {
                 let html = match &self.body_smudge {
@@ -1180,16 +1188,8 @@ impl AppRoot {
             .p(px(16.))
             .gap(px(10.))
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Tracking"))
-            .when(!e.organizer.is_empty(), |d| {
-                d.child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Organizer")).child(
-                    h_flex()
-                        .gap(px(8.))
-                        .items_center()
-                        .child(self.look().avatar_el(&self.shown_name(&e.organizer), &e.organizer, None, 28.))
-                        .child(div().text_size(px(13.)).child(self.name_el(&e.organizer))),
-                )
-            })
-            .child(div().text_size(px(12.)).text_color(t.text_tertiary).pt(px(4.)).child("Attendees"))
+            // Your own answer first, then who else answered how; the
+            // organizer is named once, in the event's details beside this.
             .child(div().text_size(px(13.)).child(match e.response.as_deref() {
                 Some("Organizer") => "You're the organizer".to_string(),
                 Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") => format!("You responded \"{resp}\""),
