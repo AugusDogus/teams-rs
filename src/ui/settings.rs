@@ -622,8 +622,8 @@ impl AppRoot {
                             .bottom_0()
                             // Tall enough to say the page goes on under a row
                             // the edge cuts.
-                            .h(px(36.))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 1.))),
+                            .h(px(56.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..theme.canvas }, 0.), gpui::linear_color_stop(theme.canvas, 0.85))),
                     )
                 }),
             )

@@ -1216,7 +1216,8 @@ impl AppRoot {
                 // The name is a way to that meeting; one still to answer
                 // carries the ring it has on the grid.
                 .when(!matches!(o.response.as_deref(), Some("Accepted") | Some("Organizer")), |d| d.child(div().flex_none().size(px(10.)).rounded_full().border_1().border_color(t.text_secondary)))
-                .child(div().min_w_0().truncate().child(o.subject.clone()))
+                // Its name whole where two lines hold it.
+                .child(div().min_w_0().line_clamp(2).text_ellipsis().child(o.subject.clone()))
                 .children(o.start.zip(o.end).map(|(s, en)| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")))))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
         }));
@@ -2380,7 +2381,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
-    let edge = if e.calendar.is_some() { t.success } else { crate::theme::mix(t.canvas, t.text, 0.5) };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
     // now line, a gridline) doesn't show through it.
     // A neutral raised card, the calendar's colour in its leading bar
@@ -2582,11 +2582,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        // The calendar's colour down the card's leading edge, the only
-        // place it is (faint on one that's cancelled): a neutral line for
-        // your own, so the accent is left to today and the time now. An
-        // answer still owed is the ring before the title, and that alone.
-        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(edge.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
+        // A shared calendar's colour down its cards' leading edge (faint on
+        // one that's cancelled); your own calendar's cards have none, so
+        // an edge means something and the accent is left to today and the
+        // time now. An answer still owed is the ring before the title.
+        .when(!in_conflict && e.calendar.is_some(), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.success.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.

@@ -208,15 +208,27 @@ impl AppRoot {
             .bg(t.sidebar)
             .border_r_1()
             .border_color(t.sidebar_border)
-            .child(div().h(px(40.)).flex().items_center().when(!self.sidebar_is_rail(), |d| {
+            // One button, in one place, for the pane beside a view: the
+            // list of conversations, or the calendar's agenda and month.
+            .child(div().h(px(40.)).flex().items_center().when(!self.sidebar_is_rail() || in_calendar, |d| {
                 d.child(
-                    slot("rail-list", Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(), false, "Show or hide the list").size(px(26.)).rounded(px(6.)).on_click(cx.listener(
-                        |this, _, _, cx| {
+                    slot(
+                        "rail-list",
+                        Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(),
+                        false,
+                        if in_calendar { "Show or hide the agenda" } else { "Show or hide the list" },
+                    )
+                    .size(px(26.))
+                    .rounded(px(6.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.view == AppView::Calendar && this.settings_page.is_none() {
+                            this.toggle_calendar_agenda(cx);
+                        } else {
                             this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
                             this.sidebar_collapsed = !this.sidebar_collapsed;
                             cx.notify();
-                        },
-                    )),
+                        }
+                    })),
                 )
             }))
             .child(
@@ -1323,25 +1335,8 @@ impl AppRoot {
                             ),
                     )
                 })
-                // The agenda pane, shown or put away for a wider week.
-                .map(|d| {
-                    let hidden = !self.prefs.calendar_agenda_open;
-                    d.child(
-                        div()
-                            .id("cal-agenda-toggle")
-                            .size(px(26.))
-                            .rounded(px(7.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(!hidden, |d| d.bg(t.sidebar_item_background))
-                            .hover(|d| d.bg(t.sidebar_item_background))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if hidden { "Show the agenda" } else { "Hide the agenda" }).build(window, cx))
-                            .child(Icon::new(IconName::PanelRight).size(px(15.)).text_color(t.text_secondary))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx))),
-                    )
-                })
+                // (The agenda pane is shown and put away from the rail's
+                // first button, as the list of conversations is.)
             })
             // The window's own controls set apart from the view's.
             .when(!cfg!(target_os = "macos"), |d| d.child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(10.)).bg(t.border)))

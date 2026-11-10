@@ -334,7 +334,19 @@ impl AppRoot {
     }
 
     fn is_unread(&self, a: &ActivityVm) -> bool {
-        !a.read
+        !a.read || self.debug_unread(a)
+    }
+
+    /// Dev hook: `TEAMS_DEBUG_UNREAD=<n>` draws the feed's first n rows as
+    /// unread in a test copy (which never marks the real feed), so the
+    /// unread look can be seen.
+    fn debug_unread(&self, a: &ActivityVm) -> bool {
+        if crate::store::persists() {
+            return false;
+        }
+        static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let rows = *ROWS.get_or_init(|| std::env::var("TEAMS_DEBUG_UNREAD").ok().and_then(|n| n.parse().ok()).unwrap_or(0));
+        self.activity.iter().take(rows).any(|row| row.id == a.id)
     }
 
     pub(super) fn activity_unread(&self) -> usize {
@@ -611,12 +623,10 @@ impl AppRoot {
                 .px(px(10.))
                 .items_center()
                 .rounded(px(7.))
-                .border_1()
-                .border_color(t.border_strong)
                 .text_size(px(12.5))
-                .text_color(t.text)
+                .text_color(t.text_secondary)
                 .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
+                .hover(move |d| d.bg(hover_bg).text_color(t.text))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_activity(ix, cx)))
         };
@@ -632,7 +642,7 @@ impl AppRoot {
                 .child(crate::ui::look::meeting_disc(44.))
                 .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(a.preview.clone()))
                 .child(div().text_size(px(13.)).text_color(t.text_secondary).child(format!("{} {}", a.actor, self.activity_line(&a).0)))
-                .child(div().pt(px(4.)).child(open_button("Open in Calendar", ix, cx)))
+                .child(div().pt(px(4.)).child(open_button("Open in Calendar", ix, cx).border_1().border_color(t.border_strong)))
                 .into_any_element(),
             // Its conversation, on the message, under a line that names it.
             Some((ix, a)) if chat!(self).selected.as_deref() == Some(a.thread_id.as_str()) => {
@@ -672,26 +682,7 @@ impl AppRoot {
                                 d.child(div().flex_none().text_color(t.text_ghost).child("·")).child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(about.clone().unwrap_or_else(|| "Thread".to_string())))
                             }),
                     )
-                    // Following a thread, from the one line that heads it.
-                    .children(thread.clone().map(|root| {
-                        let following = self.thread_follow.get(&root).is_some_and(|f| f.following());
-                        div()
-                            .id("activity-pane-follow")
-                            .flex()
-                            .flex_none()
-                            .size(px(28.))
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .when(following, |d| d.bg(t.overlay_strong))
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover_bg))
-                            .active(|d| d.opacity(0.65))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if following { "Following this thread: press to stop" } else { "Follow this thread" }).build(window, cx))
-                            // One glyph, lit while the thread is followed.
-                            .child(icon("bell", 15., if following { t.text } else { t.text_tertiary }))
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_thread_follow(&root, cx)))
-                    }))
+                    // (Following the thread is in its own panel, a press away.)
                     .child(open_button("Open conversation", ix, cx));
                 // A thread's reply shows in its thread: the thread's own
                 // pane, under this one header.
@@ -995,7 +986,7 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
                                     .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
@@ -1119,7 +1110,7 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .flex_none()
-                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                                         .text_color(if weighty || unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )

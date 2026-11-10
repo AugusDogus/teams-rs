@@ -1414,7 +1414,7 @@ impl AppRoot {
         let top = f32::from(chat.transcript_zone.get()?.top());
         let spans = chat.row_spans.borrow();
         // The first row any of which shows under the top edge's fade.
-        let &(ix, row_top, _) = spans.iter().filter(|(_, _, bottom)| *bottom > top + 20.).min_by_key(|(ix, ..)| *ix)?;
+        let &(ix, row_top, _) = spans.iter().filter(|(_, _, bottom)| *bottom > top + 30.).min_by_key(|(ix, ..)| *ix)?;
         let day = day_label(&chat.messages.get(ix)?.iso)?;
         // The first of its day carries the divider, in view while the
         // row's top is.
@@ -1568,20 +1568,16 @@ impl AppRoot {
                     // scrolled away: a heading gives the time alone, and
                     // this says of which day.
                     .children(top_day.clone().map(|day| {
-                        div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
-                            div()
-                                .h(px(22.))
-                                .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .bg(t.raised)
-                                .border_1()
-                                .border_color(t.border)
-                                .text_size(px(11.5))
-                                .text_color(t.text_secondary)
-                                .child(day),
-                        )
+                        // A band docked under the header on the page's own
+                        // ground, over a short fade: what scrolls up goes
+                        // under it, never behind its words.
+                        v_flex()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(div().h(px(26.)).flex().items_center().justify_center().bg(t.canvas).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(day))
+                            .child(div().h(px(14.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))))
                     }))
                     .child(zone_recorder(&chat!(self).transcript_zone))
                     // Painted after the rows: where they now are may name
