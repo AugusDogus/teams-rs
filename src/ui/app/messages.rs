@@ -2057,7 +2057,7 @@ impl AppRoot {
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
             // (As wide as its reading column: the card ends where its words do.)
-            .when(is_post, |d| d.max_w(px(560. + 42. + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
+            .when(is_post, |d| d.max_w(px(READING_W + 42. + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
                 // (The feed's open row has the same bar down its edge.)
                 d.relative()
@@ -2137,8 +2137,8 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                // A reading width, some 75 letters a line.
-                                                .max_w(px(560.))
+                                                // A reading width, some 70 letters a line.
+                                                .max_w(px(READING_W))
                                                 // A recording card frames itself; no bubble around it.
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
@@ -2474,6 +2474,9 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
     out.push_str(rest);
     out
 }
+
+/// The widest a message's words run: a line of some 70 letters.
+const READING_W: f32 = 520.;
 
 /// The longest a site's name is drawn whole.
 const SITE_SHOWN: usize = 34;

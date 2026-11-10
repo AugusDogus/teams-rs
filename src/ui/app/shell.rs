@@ -1291,8 +1291,12 @@ impl AppRoot {
                 // The days' meetings as a list, for a crowded day.
                 .child({
                     let open = self.prefs.calendar_agenda_open;
+                    // Where meetings overlap and the grid is short of room
+                    // for their names, the agenda says so on its button.
+                    let overlapping = if open { 0 } else { self.cal_overlapping() };
                     div()
                         .id("cal-agenda")
+                        .when(overlapping > 0, |d| d.border_1().border_color(t.warning.opacity(0.6)))
                         .px(px(9.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1307,6 +1311,7 @@ impl AppRoot {
                         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda" } else { "Show agenda" }).build(window, cx))
                         .child(icon("align-left", 13., t.text_secondary))
                         .child("Agenda")
+                        .when(overlapping > 0, |d| d.child(div().text_color(t.warning).child(format!("· {overlapping} overlap"))))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })
                 .child(

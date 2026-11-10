@@ -361,6 +361,8 @@ impl AppRoot {
                     None => "Reply to this thread".to_string(),
                 },
                 (_, Some(id)) if teams_model::is_channel(id) => "Start a new post".to_string(),
+                // A chat's box names who it writes to.
+                (_, Some(_)) if !chat.selected_title.is_empty() => format!("Message {}", self.shown_name(&chat.selected_title)),
                 _ => COMPOSER_PLACEHOLDER.to_string(),
             };
             if chat.placeholder != wanted {

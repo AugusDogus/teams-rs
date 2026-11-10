@@ -635,7 +635,7 @@ impl AppRoot {
         let unread = self.activity_unread() > 0;
         let marks = matches!(self.activity_tab, ActivityTab::Feed | ActivityTab::Mentions);
         h_flex()
-            .h(px(40.))
+            .h(px(ACTIVITY_HEAD_H))
             .flex_none()
             .px(px(12.))
             .gap(px(2.))
@@ -647,24 +647,22 @@ impl AppRoot {
             .child(tab("activity-tab-unread", count(self.unread_chats().len(), "Unread"), ActivityTab::Unread, cx))
             .child(tab("activity-tab-alerts", count(self.ringing_alert_count(), "Reminders"), ActivityTab::Alerts, cx))
             .child(div().flex_1())
-            // Mark all as read, dimmed while there is nothing to mark: the
-            // two ticks that mean it, in a button's outline (the column is
-            // a list's width), named under the pointer.
+            // Mark all as read, in words, dimmed while there is nothing to mark.
             .when(marks, |d| {
                 d.child(
-                    div()
+                    h_flex()
                         .id("activity-mark-read")
                         .flex_none()
-                        .size(px(28.))
-                        .rounded(px(7.))
-                        .border_1()
-                        .border_color(if unread { t.border_strong } else { t.border })
-                        .flex()
+                        .h(px(26.))
+                        .px(px(8.))
+                        .gap(px(5.))
                         .items_center()
-                        .justify_center()
-                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Mark all as read").build(window, cx))
-                        .child(icon("check-check", 15., if unread { t.text_secondary } else { t.text_ghost }))
-                        .when(unread, |d| d.cursor_pointer().hover(|d| d.bg(t.overlay)).on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))),
+                        .rounded(px(7.))
+                        .text_size(px(12.))
+                        .text_color(if unread { t.text_secondary } else { t.text_ghost })
+                        .child(icon("check-check", 14., if unread { t.text_secondary } else { t.text_ghost }))
+                        .child("Mark all read")
+                        .when(unread, |d| d.cursor_pointer().hover(|d| d.bg(t.overlay).text_color(t.text)).on_click(cx.listener(|this, _, _, cx| this.mark_all_activity_read(cx)))),
                 )
             })
             .into_any_element()
@@ -726,30 +724,35 @@ impl AppRoot {
                 });
                 // A channel with its team, as the chat view's header names it.
                 let team = self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == a.thread_id)).map(|team| team.name.clone());
+                let in_team = self.teams.iter().any(|team| team.channels.iter().any(|c| c.id == a.thread_id));
+                let context = h_flex()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(t.text_secondary)
+                    .children(team.map(|team| div().flex_none().child(self.name_el(&team))))
+                    .when(in_team, |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")))
+                    .child(div().min_w_0().truncate().child(self.name_el(&place)));
                 let header = h_flex()
-                    .h(px(40.))
+                    .h(px(ACTIVITY_HEAD_H))
                     .flex_none()
                     .px(px(16.))
                     .gap(px(10.))
                     .items_center()
                     .border_b_1()
                     .border_color(t.border)
-                    .child(
-                        h_flex()
+                    .child(match (thread.is_some(), about.clone()) {
+                        // A thread: what it is about heads the pane, where
+                        // it is on a quieter line over it.
+                        (true, Some(about)) => v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(6.))
-                            .text_size(px(13.5))
-                            .children(team.map(|team| div().flex_none().text_color(t.text_secondary).child(self.name_el(&team))))
-                            .when(self.teams.iter().any(|team| team.channels.iter().any(|c| c.id == a.thread_id)), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")))
-                            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
-                            // A reply's thread, named by what its post is
-                            // about (the post itself heads the replies
-                            // under this line).
-                            .when(thread.is_some(), |d| {
-                                d.child(div().flex_none().text_color(t.text_ghost).child("·")).child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(about.clone().unwrap_or_else(|| "Thread".to_string())))
-                            }),
-                    )
+                            .child(context)
+                            .child(div().min_w_0().truncate().text_size(px(14.)).line_height(px(19.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(about))
+                            .into_any_element(),
+                        _ => div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)).into_any_element(),
+                    })
                     // (Following the thread is in its own panel, a press away.)
                     .child(open_button("Open conversation", ix, cx));
                 // A thread's reply shows in its thread: the thread's own
@@ -1052,8 +1055,8 @@ impl AppRoot {
                                     .items_center()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
-                                    .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(t.text).child(first.actor.clone()))
-                                    .child(div().flex_none().text_color(t.text_secondary).child(format!("reacted ×{}", rows.len())))
+                                    .child(div().flex_none().text_color(t.text_secondary).child(first.actor.clone()))
+                                    .child(div().flex_none().when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if unread { t.text } else { t.text_secondary }).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
                                     .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(first))),
                             )
@@ -1073,10 +1076,11 @@ impl AppRoot {
         place.filter(|_| !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| if place.eq_ignore_ascii_case(&a.actor) { "Chat with you".to_string() } else { place })
     }
 
-    /// A row's height: two lines, whatever it is, so the list reads down
-    /// one rhythm (the open thread has the words whole).
-    fn activity_row_h(&self, _: &ActivityVm) -> f32 {
-        ACTIVITY_ROW_H
+    /// A row's height: two lines, or three where a mention or a reply's
+    /// words (the reason to act) need a second line of their own.
+    fn activity_row_h(&self, a: &ActivityVm) -> f32 {
+        let lead = self.row_place(a).map_or(0, |place| place.chars().count() + 3);
+        if words_wrap(a, lead) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
     }
 
     /// One feed row: who did what and when, over where and the words.
@@ -1085,6 +1089,8 @@ impl AppRoot {
         let hover_bg = t.overlay;
         let unread = self.is_unread(a);
         let (verb, place) = self.activity_line(a);
+        // What was said to you, as against what happened round you.
+        let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         // (A notice from the calendar names its sender without their id:
         // found by the name, for their picture.)
         let avatar_id = a.actor_id.clone().or_else(|| self.names.iter().find(|(_, name)| **name == a.actor).map(|(id, _)| id.clone())).unwrap_or_default();
@@ -1173,19 +1179,18 @@ impl AppRoot {
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                // What is new has a bold name and its words in
-                                // the text's colour; read, a regular name and
-                                // its words a step back.
+                                // Who, compactly, then what they did, which
+                                // is the reason to look: in the text's colour
+                                // and a step heavier where it was said to
+                                // you, bold while it is new.
+                                .child(div().flex_none().text_color(t.text_secondary).child(a.actor.clone()))
                                 .child(
                                     div()
                                         .flex_none()
-                                        .font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                                        .text_color(t.text)
-                                        .child(a.actor.clone()),
+                                        .font_weight(if unread { FontWeight::SEMIBOLD } else if to_you { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+                                        .text_color(if to_you || unread { t.text } else { t.text_secondary })
+                                        .child(verb),
                                 )
-                                // The verb is regular and a step back in every
-                                // row: the name carries the row's weight.
-                                .child(div().flex_none().text_color(t.text_secondary).child(verb))
                                 .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
@@ -1203,9 +1208,11 @@ impl AppRoot {
                                 .min_w_0()
                                 .text_size(px(13.))
                                 .line_height(px(19.))
-                                // Read, the words stand back with the name.
-                                .text_color(if unread { t.text } else { t.text_tertiary })
-                                .truncate()
+                                // What was said to you is in the text's
+                                // colour, on two lines where it needs them;
+                                // the rest stands back on one.
+                                .text_color(if unread || to_you { t.text } else { t.text_tertiary })
+                                .map(|d| if words_wrap(a, lead.chars().count()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 .child(placed_words(lead, &words, t))
                                 .into_any_element()
                         }),
@@ -1215,8 +1222,16 @@ impl AppRoot {
     }
 }
 
-/// A feed row's height; the list is virtualized over these.
+/// A feed row's height, unless its words get a second line
+/// (`activity_row_h`); the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 52.;
+
+/// Whether a row's words get two lines: what was said to you, too long
+/// for one after the `lead` letters of where it was. By its letters: a
+/// row's height is set before it is drawn.
+fn words_wrap(a: &ActivityVm, lead: usize) -> bool {
+    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > ACTIVITY_LIST_W - 110.
+}
 
 /// A row's words after where it was: one run of text, the place in the
 /// context's tone (the verb's) at its head.
@@ -1259,7 +1274,9 @@ fn feed_time(a: &ActivityVm) -> Option<String> {
 }
 
 /// The feed's width as a list beside what its picked row is about.
-const ACTIVITY_LIST_W: f32 = 400.;
+const ACTIVITY_LIST_W: f32 = 432.;
+/// The height of the header over the list and over what is open beside it.
+const ACTIVITY_HEAD_H: f32 = 52.;
 
 /// A day heading's height in the feed.
 const ACTIVITY_HEADING_H: f32 = 34.;

@@ -795,9 +795,10 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .rounded(px(7.))
-                    .map(|d| if is_sel { crate::ui::look::lit_segment(d, &theme) } else { d })
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
+                    .gap(px(5.))
+                    .map(|d| if is_sel { crate::ui::look::lit_segment(d, &theme).child(icon("check", 12., theme.text)) } else { d })
                     .text_color(if is_sel { theme.text } else { theme.text_secondary })
                     .whitespace_nowrap()
                     .cursor_pointer()
@@ -994,6 +995,18 @@ impl AppRoot {
                             .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Address"))
                             .child(div().mt(px(2.)).font_family(mono).text_size(px(12.5)).line_height(px(18.)).text_color(theme.text_secondary).child(address)),
                     )
+                    // Whether it is in fact taking connections there.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap(px(6.))
+                            .items_center()
+                            .text_size(px(12.))
+                            .text_color(theme.text_secondary)
+                            .child(div().size(px(7.)).rounded_full().bg(if running { theme.success } else { theme.danger }))
+                            .child(if running { "Listening" } else { "Not listening" }),
+                    )
                     .child(copy),
             );
         }
@@ -1110,12 +1123,7 @@ impl AppRoot {
                             .line_height(px(16.))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if on { theme.text } else { theme.text_tertiary })
-                            .child(match (dark, on) {
-                                (false, true) => "Light · in use",
-                                (true, true) => "Dark · in use",
-                                (false, false) => "Light",
-                                (true, false) => "Dark",
-                            }),
+                            .child(if dark { "Dark palette" } else { "Light palette" }),
                     )
             };
             div()
@@ -1271,7 +1279,11 @@ impl AppRoot {
                         ),
                     )
                     // How the two are chosen, in a line.
-                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for light and one for dark. They needn't be the same theme."))
+                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child(format!(
+                        "Light palette: {} · Dark palette: {}. Pick each from the previews below.",
+                        palette_name(light_choice.as_deref(), &self.prefs.imported_themes),
+                        palette_name(dark_choice.as_deref(), &self.prefs.imported_themes)
+                    )))
                     .child(library),
             )
             // Its sections spaced as every other page's are (the gap above
@@ -1707,3 +1719,13 @@ fn theme_swatch(t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// A chosen palette's name, as its card shows it: the app's own is "Teams".
+fn palette_name(id: Option<&str>, imported: &[crate::theme::ImportedTheme]) -> String {
+    let Some(id) = id else { return "Teams".to_string() };
+    crate::theme::built_in_palettes()
+        .iter()
+        .find(|p| p.theme_id(false) == id || p.theme_id(true) == id)
+        .map(|p| p.name.clone())
+        .or_else(|| imported.iter().find(|t| t.id == id).map(|t| t.name.clone()))
+        .unwrap_or_else(|| "Teams".to_string())
+}

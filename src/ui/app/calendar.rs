@@ -351,6 +351,20 @@ impl AppRoot {
 
     /// The calendar's agenda pane shown or put away (the week then has the
     /// window's width), and kept that way.
+    /// How many of the meetings in the days shown share their time with
+    /// another: what the Agenda is most use for.
+    pub(super) fn cal_overlapping(&self) -> usize {
+        let (first, last) = self.cal_range();
+        first
+            .iter_days()
+            .take_while(|day| *day < last)
+            .map(|day| {
+                let timed: Vec<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> = self.events_on(day).into_iter().filter(|e| !e.all_day && !e.cancelled).filter_map(|e| e.start.zip(e.end)).collect();
+                timed.iter().enumerate().filter(|(i, (s, en))| timed.iter().enumerate().any(|(j, (s2, en2))| *i != j && s < en2 && s2 < en)).count()
+            })
+            .sum()
+    }
+
     pub(in crate::ui) fn toggle_calendar_agenda(&mut self, cx: &mut Context<Self>) {
         self.prefs.calendar_agenda_open = !self.prefs.calendar_agenda_open;
         self.prefs.save();
@@ -2156,7 +2170,7 @@ impl AppRoot {
                     div().relative().w(px(18.)).h(px(11.)).rounded(px(3.)).overflow_hidden().bg(fill).children(edge.map(|edge| div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(edge)))
                 };
                 let key = |mark: AnyElement, label: &'static str| h_flex().gap(px(6.)).items_center().child(mark).child(label);
-                let accepted = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.12), t.accent, 0.16);
+                let accepted = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.accent, 0.07);
                 h_flex()
                     .h(px(26.))
                     .flex_none()
@@ -2459,10 +2473,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     } else if active {
         crate::theme::mix(t.raised, hue, 0.3)
     } else if answered {
-        // A faint tint of its calendar's colour over the neutral block.
-        crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.12), hue, 0.16)
+        // The faintest tint of its calendar's colour over the neutral
+        // block: its edge is the mark, its name what is read.
+        crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), hue, 0.07)
     } else {
-        crate::theme::mix(t.canvas, t.text, 0.045)
+        crate::theme::mix(t.canvas, t.text, 0.08)
     };
     let fill = if past { crate::theme::mix(t.canvas, fill, 0.5) } else { fill };
     // Beside another meeting, a card is half a column: its title has two
@@ -2492,14 +2507,20 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // the time under it, then the place.
     // A half-hour meeting has two rows, its title over its time.
     // (A half-hour's card too: two lines in it sat against its edges.)
-    let one_row = height < 40.0 && !in_conflict;
+    // A half-hour's card whose name doesn't fit a line with its start gives
+    // both its lines to the name (the grid says when); so does a narrow
+    // card beside another, on as many lines as it has.
+    let narrow_side = lanes > 1 && !in_conflict && room != Room::Cramped && width > 0. && width < 120.;
+    let long_name = width > 0. && e.subject.chars().count() as f32 * 6.7 + 64. > width - 13.;
+    let two_line_half = height >= 34. && height < 40. && long_name && !in_conflict && room != Room::Cramped;
+    let one_row = height < 40.0 && !in_conflict && !two_line_half;
     let cramped = room == Room::Cramped;
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
     // organizer's picture left to the flyout.
     // A half-hour card is one form: its title on a line, its time under it.
-    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
+    let wrap_title = (!one_row && height >= 48.0 || in_conflict || two_line_half) && !streamer;
     // A line for its time wherever the card has the height (side by side,
     // the start alone).
     // Side by side, the card's width goes to its title, a third line
@@ -2507,7 +2528,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // Side by side, a long title takes the line its time would have:
     // the title is what tells the card from its neighbour, and the grid
     // says when it starts.
-    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict;
+    let shows_time = !one_row && (!wrap_title || height >= 56.0) && !in_conflict && !narrow_side && !two_line_half;
     // Side by side, the title has the lines its height leaves over the
     // time's, and is cut at a word, not through one.
     // A conflict's label has its slot's lines, set close.
@@ -2521,8 +2542,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         let pad = if height < 40. { 4. } else { 8. };
         // (Beside another meeting its lines are set a pixel closer, so an
         // hour's card holds three of its name over its time.)
-        let line = if side { 15. } else { 16. };
-        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, if side { 2 } else { 3 })
+        let line = if side || two_line_half { 15. } else { 16. };
+        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, if narrow_side { 4 } else { 3 })
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2598,8 +2619,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
-                .when(!cramped && !one_row, |d| d.line_height(px(if side { 15. } else { 16. })))
-                .font_weight(if answered { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .when(!cramped && !one_row, |d| d.line_height(px(if side || two_line_half { 15. } else { 16. })))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if past { t.text_secondary } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
