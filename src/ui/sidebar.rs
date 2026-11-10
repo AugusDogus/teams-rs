@@ -84,6 +84,9 @@ pub struct SidebarData {
     /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
     pub agenda_span: String,
+    /// Drawn as the calendar's pane beside its grid: the month and the
+    /// agenda alone (the app's places are a rail there).
+    pub pane: bool,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -1195,7 +1198,34 @@ fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: b
 pub(crate) const PINNED_HEADING_H: f32 = 28.;
 
 impl Render for SidebarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.data.pane {
+            return self.render_calendar_pane(cx);
+        }
+        self.render_whole(window, cx).into_any_element()
+    }
+}
+
+impl SidebarView {
+    /// The calendar's pane beside its grid: the month to pick a day in,
+    /// and that day's agenda under it.
+    fn render_calendar_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.last_render = Instant::now();
+        let t = Theme::current(cx);
+        v_flex()
+            .w(px(self.width))
+            .h_full()
+            .flex_none()
+            .bg(t.sidebar)
+            .border_l_1()
+            .border_color(t.sidebar_border)
+            .pt(px(10.))
+            .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+            .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
+            .into_any_element()
+    }
+
+    fn render_whole(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         let w = self.width;

@@ -180,6 +180,8 @@ enum CalView {
 /// Height of one hour row in the calendar time grid: a half-hour
 /// meeting has room for its title and its time.
 const HOUR_H: f32 = 76.0;
+/// The calendar's pane of its month and agenda, beside the grid.
+const CALENDAR_PANE_W: f32 = 264.;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 
@@ -1049,6 +1051,9 @@ pub struct AppRoot {
     /// The feed row picked in the Activity view (its id): what it is about
     /// shows beside the list.
     activity_peek: Option<String>,
+    /// The whole sidebar asked for while the Activity view is open, where
+    /// it is otherwise a rail of the app's places.
+    activity_sidebar_open: bool,
     /// The message the picked row is about, marked in the conversation
     /// beside the feed.
     activity_peek_msg: Option<String>,
@@ -1757,6 +1762,7 @@ impl AppRoot {
                 chat_view: true,
                 calendar_active: false,
                 mini_month: None,
+                pane: false,
                 activity_active: false,
                 activity_badge: false,
                 activity_count: 0,
@@ -2207,6 +2213,7 @@ impl AppRoot {
             mention_rows: HashMap::new(),
             activity_scroll: VirtualListScrollHandle::new(),
             activity_peek: None,
+            activity_sidebar_open: false,
             activity_peek_msg: None,
             peeking: false,
             activity_smooth: SmoothScroll::default(),
@@ -3084,7 +3091,7 @@ impl Render for AppRoot {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
-        self.chat_area_w = f32::from(window.viewport_size().width) - if self.sidebar_collapsed { 0. } else { self.prefs.sidebar_w };
+        self.chat_area_w = f32::from(window.viewport_size().width) - self.sidebar_target_w();
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
         if !chat!(self).upload_progress.is_empty() {
@@ -3202,6 +3209,13 @@ impl Render for AppRoot {
         }
         let t = Theme::current(cx);
         let body = match self.view {
+            // In its rail layout the calendar has its month and agenda in
+            // a pane of their own beside the grid.
+            AppView::Calendar if self.sidebar_is_rail() => {
+                let grid = self.render_calendar(cx).into_any_element();
+                let pane = self.render_sidebar_view(cx);
+                h_flex().size_full().child(div().flex_1().min_w_0().h_full().child(grid)).child(div().w(px(CALENDAR_PANE_W)).flex_none().h_full().overflow_hidden().child(pane)).into_any_element()
+            }
             AppView::Calendar => self.render_calendar(cx).into_any_element(),
             AppView::Activity => self.render_activity_view(cx),
             AppView::Recordings => self.render_recordings(cx),
@@ -3220,7 +3234,7 @@ impl Render for AppRoot {
 
         // Waku-style panel slide: ease the sidebar's rendered width toward its
         // target; while a tween is live, keep frames coming.
-        let target = if self.sidebar_collapsed { 0.0 } else { self.prefs.sidebar_w };
+        let target = self.sidebar_target_w();
         let width = match self.sidebar_slide.as_ref().and_then(|s| s.width_toward(target)) {
             Some(w) => {
                 window.request_animation_frame();
@@ -3533,7 +3547,7 @@ impl Render for AppRoot {
                                 .h_full()
                                 .flex_none()
                                 .overflow_hidden()
-                                .child(self.render_sidebar_view(cx)),
+                                .child(if self.sidebar_is_rail() { self.render_rail(cx) } else { self.render_sidebar_view(cx) }),
                         )
                     })
                     .child(main),

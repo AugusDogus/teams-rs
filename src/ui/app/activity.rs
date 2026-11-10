@@ -643,6 +643,7 @@ impl AppRoot {
             // Its conversation, on the message, under a line that names it.
             Some((ix, a)) if chat!(self).selected.as_deref() == Some(a.thread_id.as_str()) => {
                 let place = self.activity_place(&a);
+                let thread = chat!(self).open_thread.clone();
                 // A channel with its team, as the chat view's header names it.
                 let team = self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == a.thread_id)).map(|team| team.name.clone());
                 let header = h_flex()
@@ -661,13 +662,41 @@ impl AppRoot {
                             .text_size(px(13.5))
                             .children(team.map(|team| div().flex_none().text_color(t.text_secondary).child(self.name_el(&team))))
                             .when(self.teams.iter().any(|team| team.channels.iter().any(|c| c.id == a.thread_id)), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")))
-                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place))),
+                            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_el(&place)))
+                            // A reply's thread, named after its channel.
+                            .when(thread.is_some(), |d| d.child(div().flex_none().text_color(t.text_tertiary).child("/")).child(div().flex_none().text_color(t.text_secondary).child("Thread"))),
                     )
+                    // Following a thread, from the one line that heads it.
+                    .children(thread.clone().map(|root| {
+                        let following = self.thread_follow.get(&root).is_some_and(|f| f.following());
+                        div()
+                            .id("activity-pane-follow")
+                            .flex()
+                            .flex_none()
+                            .h(px(28.))
+                            .px(px(10.))
+                            .items_center()
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(if following { t.accent } else { t.border_strong })
+                            .text_size(px(12.5))
+                            .text_color(if following { t.link() } else { t.text })
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(if following { "Following" } else { "Follow" })
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_thread_follow(&root, cx)))
+                    }))
                     .child(open_button("Open conversation", ix, cx));
-                // A thread's reply shows in its thread, which takes the pane
-                // as it takes a narrow window; its close gives the channel.
-                let content = match chat!(self).open_thread.clone() {
-                    Some(root) => self.render_thread_panel(&root, (self.chat_area_w - ACTIVITY_LIST_W).max(320.), true, cx),
+                // A thread's reply shows in its thread: the thread's own
+                // pane, under this one header.
+                let content = match thread {
+                    Some(_) => {
+                        let prev = self.pane;
+                        self.enter(Pane::Thread);
+                        let body = self.render_transcript(cx).into_any_element();
+                        self.enter(prev);
+                        body
+                    }
                     None => self.render_transcript(cx).into_any_element(),
                 };
                 v_flex().size_full().child(header).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
@@ -1049,7 +1078,8 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
 fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 32 => 2,
+        // Any row's, long enough: one anatomy down the list.
+        (_, letters) if letters > 34 => 2,
         _ => 1,
     }
 }

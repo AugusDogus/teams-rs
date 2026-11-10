@@ -43,7 +43,7 @@ impl AppRoot {
         let offset = self.sidebar_scroll.base_handle().offset().y;
         let moved = offset != self.sidebar_offset_seen;
         self.sidebar_offset_seen = offset;
-        let w = self.prefs.sidebar_w;
+        let w = if data.pane { CALENDAR_PANE_W } else { self.prefs.sidebar_w };
         self.sidebar.update(cx, |v, cx| {
             v.set_width(w, cx);
             v.set_data(data, cx);
@@ -120,6 +120,7 @@ impl AppRoot {
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
             mini_month: (self.view == AppView::Calendar).then(|| self.mini_month()),
+            pane: self.view == AppView::Calendar && self.sidebar_is_rail(),
             activity_active: self.view == AppView::Activity,
             recordings_active: self.view == AppView::Recordings,
             // The bell's dot: something a tab lists, or a meeting card in
@@ -163,8 +164,113 @@ impl AppRoot {
 
     pub(in crate::ui) fn collapse_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_slide = Some(WidthTween::new(self.sidebar_rendered_width));
-        self.sidebar_collapsed = true;
+        // In the Activity and Calendar views the sidebar folds to its rail.
+        if matches!(self.view, AppView::Activity | AppView::Calendar) && self.activity_sidebar_open {
+            self.activity_sidebar_open = false;
+        } else {
+            self.sidebar_collapsed = true;
+        }
         cx.notify();
+    }
+
+    /// In the Activity and Calendar views the sidebar is a rail of the
+    /// app's places: the feed is the list in one, and in both what the
+    /// view is for has the width the chat list would take (as the official
+    /// client lays them out). The rail's first button brings the whole
+    /// sidebar back.
+    pub(super) fn sidebar_is_rail(&self) -> bool {
+        matches!(self.view, AppView::Activity | AppView::Calendar) && self.settings_page.is_none() && !self.activity_sidebar_open && !self.sidebar_collapsed
+    }
+
+    /// The width the sidebar is, or is sliding to.
+    pub(super) fn sidebar_target_w(&self) -> f32 {
+        if self.sidebar_collapsed {
+            0.
+        } else if self.sidebar_is_rail() {
+            RAIL_W
+        } else {
+            self.prefs.sidebar_w
+        }
+    }
+
+    /// The rail: the sidebar's places as glyphs, you and Settings at its foot.
+    pub(super) fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let hover_bg = t.overlay;
+        let slot = |id: &'static str, glyph: AnyElement, lit: bool, tip: &'static str| {
+            div()
+                .id(id)
+                .relative()
+                .size(px(36.))
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(lit, |d| d.bg(t.sidebar_row_active))
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.7))
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+                .child(glyph)
+        };
+        let unread = self.activity_unread() > 0;
+        let in_activity = self.view == AppView::Activity;
+        let me = self.look().avatar_el(&self.shown_name(&self.my_name), &self.my_id, Some(&self.my_id), 26.);
+        v_flex()
+            .w(px(RAIL_W))
+            .h_full()
+            .flex_none()
+            .items_center()
+            .bg(t.sidebar)
+            .border_r_1()
+            .border_color(t.sidebar_border)
+            .child(
+                div().h(px(40.)).flex().items_center().child(
+                    slot("rail-expand", Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(), false, "Show the sidebar").size(px(26.)).rounded(px(6.)).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
+                            this.activity_sidebar_open = true;
+                            cx.notify();
+                        },
+                    )),
+                ),
+            )
+            .child(
+                v_flex()
+                    .pt(px(6.))
+                    .gap(px(4.))
+                    .child(
+                        slot("rail-chats", icon("message-square", 17., t.text_secondary).into_any_element(), false, "Chats")
+                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Chat, cx))),
+                    )
+                    .child(
+                        slot("rail-activity", Icon::new(IconName::Bell).size(px(17.)).text_color(if in_activity { t.text } else { t.text_secondary }).into_any_element(), in_activity, "Activity")
+                            // What's new there, as the sidebar's row counts it.
+                            .when(unread, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).size(px(7.)).rounded_full().bg(t.accent)))
+                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Activity, cx))),
+                    )
+                    .child(
+                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_activity { t.text_secondary } else { t.text }).into_any_element(), !in_activity, "Calendar")
+                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Calendar, cx))),
+                    )
+                    .child(
+                        slot("rail-recordings", icon("video", 17., t.text_secondary).into_any_element(), false, "Recordings")
+                            .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Recordings, cx))),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                v_flex()
+                    .pb(px(10.))
+                    .gap(px(6.))
+                    .items_center()
+                    .child(
+                        slot("rail-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary).into_any_element(), false, "Settings")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(crate::ui::settings::SettingsPage::General, cx))),
+                    )
+                    .child(div().size(px(36.)).flex().items_center().justify_center().child(me)),
+            )
+            .into_any_element()
     }
 
     pub(in crate::ui) fn sidebar_wheel(&mut self, e: &gpui::ScrollWheelEvent, window: gpui::Size<Pixels>, cx: &mut Context<Self>) {
@@ -1180,3 +1286,6 @@ impl AppRoot {
             .child(window_controls(window, cx))
     }
 }
+
+/// The sidebar's width as a rail of glyphs.
+const RAIL_W: f32 = 56.;
