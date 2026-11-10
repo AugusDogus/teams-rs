@@ -894,7 +894,7 @@ impl AppRoot {
         msg.links
             .iter()
             .enumerate()
-            .map(|(n, link)| {
+            .filter_map(|(n, link)| {
                 let picture = link.picture_url().and_then(|p| self.link_thumbs.get(&p).cloned().flatten());
                 let open_url = link.url.clone();
                 let (remove_id, remove_url) = (msg.id.clone(), link.url.clone());
@@ -903,6 +903,11 @@ impl AppRoot {
                 // no description) says little its address doesn't: one
                 // quiet row, not a card.
                 let slim = picture.is_none() && link.description.is_empty();
+                // The message's own words already give this address: a row
+                // of its title and site would say the destination twice.
+                if slim && (msg.html.contains(&link.url) || msg.html.contains(&link.url.replace('&', "&amp;"))) {
+                    return None;
+                }
                 let card = div()
                     .id(card_group.clone())
                     .group(card_group.clone())
@@ -979,7 +984,7 @@ impl AppRoot {
                             .child(div().text_size(px(11.)).text_color(t.text_ghost).child(link.site()))
                     });
                 // The row as wide as what it says.
-                if slim { h_flex().child(card).into_any_element() } else { card.into_any_element() }
+                Some(if slim { h_flex().child(card).into_any_element() } else { card.into_any_element() })
             })
             .collect()
     }

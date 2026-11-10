@@ -2138,10 +2138,10 @@ struct Placement {
 }
 
 /// The line height of a name in a conflict's block.
-const CONFLICT_LINE_H: f32 = 14.;
+const CONFLICT_LINE_H: f32 = 13.5;
 
 /// The height of a conflict block's first line.
-const CONFLICT_HEAD_H: f32 = 19.;
+const CONFLICT_HEAD_H: f32 = 18.;
 
 /// How much width an event's card has across.
 #[derive(Clone, Copy, PartialEq, Eq)]

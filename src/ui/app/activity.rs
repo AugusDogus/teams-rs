@@ -709,9 +709,13 @@ impl AppRoot {
                                 .text_size(px(12.5))
                                 .child(icon("reply", 13., t.text_tertiary))
                                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(format!("{who}'s post")))
-                                // Its subject, where the post has one.
-                                .children(post.subject.clone().filter(|s| !s.is_empty()).map(|subject| div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(t.text).child(subject))),
+                                .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(post.time.clone())),
                         )
+                        // What it is about, on a line of its own: its
+                        // subject, or the bold line it opens a topic with.
+                        .children(post.subject.clone().filter(|s| !s.is_empty()).or_else(|| bold_heading(&post.html)).map(|subject| {
+                            div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(subject)
+                        }))
                         // Enough of what it says to know the thread by.
                         .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(t.text_secondary).line_clamp(2).text_ellipsis().child(said))
                 });
@@ -1130,6 +1134,25 @@ fn preview_lines(a: &ActivityVm) -> usize {
     }
 }
 
+/// A post's first bold run that reads as a heading (a dozen letters or
+/// more, not a label ending in a colon): what a post with no subject of
+/// its own is about, for a line that sums it up.
+fn bold_heading(html: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(at) = rest.find("<strong").or_else(|| rest.find("<b>")) {
+        let after = &rest[at..];
+        let open = after.find('>')? + 1;
+        let close = after[open..].find("</strong>").or_else(|| after[open..].find("</b>"))?;
+        let text: String = crate::util::html_to_text(&after[open..open + close]).split_whitespace().collect::<Vec<_>>().join(" ");
+        let letters = text.chars().count();
+        if (12..=90).contains(&letters) && !text.ends_with(':') {
+            return Some(text);
+        }
+        rest = &after[open + close..];
+    }
+    None
+}
+
 /// The feed's width as a list beside what its picked row is about.
 const ACTIVITY_LIST_W: f32 = 364.;
 
@@ -1177,6 +1200,16 @@ mod activity_tests {
             properties: Some(serde_json::json!({ "activity": activity })),
             ..Message::default()
         }
+    }
+
+    /// A post with no subject of its own is summed up by the bold line it
+    /// opens a topic with, not by a label or a bold word.
+    #[test]
+    fn a_post_is_summed_up_by_its_bold_heading() {
+        let html = "<p>Jasper / Oliver - can y'all validate?</p><p><strong>Margot: pending TOLs (#263)</strong></p><ul><li><strong>User story:</strong> ADO 5978</li></ul>";
+        assert_eq!(bold_heading(html).as_deref(), Some("Margot: pending TOLs (#263)"));
+        assert_eq!(bold_heading("<p><b>Note:</b> short labels and <strong>tiny</strong> runs are no heading</p>"), None);
+        assert_eq!(bold_heading("<p>nothing bold</p>"), None);
     }
 
     /// The feed's rows under one heading per stretch of days, newest first.
