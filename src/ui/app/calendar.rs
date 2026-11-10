@@ -2135,8 +2135,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .child(
             div()
                 .min_w_0()
-                .map(|d| if wrap_title { d.flex_1().line_clamp(if cramped && height >= 74.0 { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
-                .text_size(px(12.))
+                // Side by side, a size down and a third line: a narrow
+                // card's title is what tells it from its neighbour.
+                .map(|d| if wrap_title { d.flex_1().line_clamp(if cramped { 3 } else { 2 }).text_ellipsis() } else { clip_name(d, streamer) })
+                .text_size(px(if cramped { 11. } else { 12. }))
+                .when(cramped, |d| d.line_height(px(14.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
@@ -2144,7 +2147,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         )
         .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
         .when(one_row && !cramped, |d| d.child(div().flex_1()).children(answer_mark()));
-    let detail = |text: String| div().min_w_0().truncate().text_size(px(11.5)).text_color(t.text_secondary).child(text);
+    let detail = |text: String| div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).text_color(t.text_secondary).child(text);
+    // The whole title and time under the pointer, whatever the card had
+    // room for.
+    let tip = SharedString::from(if range.is_empty() { e.subject.clone() } else { format!("{} · {}", e.subject, range) });
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())
@@ -2155,6 +2161,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .rounded(px(5.))
         .bg(fill)
         .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })))
+        .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
         // in its calendar's colour; tentative or not yet answered, a neutral

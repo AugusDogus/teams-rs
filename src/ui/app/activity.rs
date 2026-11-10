@@ -508,7 +508,19 @@ impl AppRoot {
             ActivityKind::Mention { .. } => ("mentioned you".into(), place),
             ActivityKind::Reaction { .. } => ("reacted".into(), place),
             ActivityKind::Reply => ("replied".into(), place),
-            ActivityKind::App { .. } | ActivityKind::Other(_) => (self.activity_verb(a).0, None),
+            // A notice from an app (the Calendar's mostly) reads as the
+            // rest do: what happened, then the app as its place.
+            ActivityKind::App { app, subtype } => (
+                match subtype.as_str() {
+                    "privateMeetingCreated" => "invited you to a meeting",
+                    "privateMeetingUpdated" | "delegateMeetingUpdated" => "updated a meeting",
+                    "privateMeetingCanceled" => "canceled a meeting",
+                    _ => "sent a notice",
+                }
+                .into(),
+                Some(app.clone()),
+            ),
+            ActivityKind::Other(_) => (self.activity_verb(a).0, None),
         }
     }
 
@@ -862,7 +874,7 @@ const ACTIVITY_ROW_H: f32 = 56.;
 /// names one, then what was said: one line of it, two for a mention or
 /// a reply.
 fn activity_row_h(a: &ActivityVm) -> f32 {
-    let place = if matches!(a.kind, ActivityKind::App { .. } | ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
+    let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
     let preview = match (&a.kind, a.preview.is_empty()) {
         (_, true) => 0.,
         (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 38.,

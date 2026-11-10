@@ -429,8 +429,8 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(20.))
-            .bottom(px(20.))
+            .top(px(12.))
+            .bottom(px(12.))
             .left(px(24.))
             .right(px(24.))
             .flex()
@@ -679,7 +679,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
-                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type. Ctrl+B, Ctrl+I and Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Formatting shows as you type. Ctrl+B, Ctrl+I and Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
             ],
         );
         let meetings = card(
@@ -690,7 +690,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Anonymise file names", "Attachments go out under a made-up name, keeping the extension.", anonymise_toggle.into_any_element()),
-                setting_row(theme, "Streamer mode", "Blur names and show initials for pictures, so a stream or recording doesn't show who you talk to.", streamer_toggle.into_any_element()),
+                setting_row(theme, "Streamer mode", "Blur names and pictures, so a stream or recording doesn't show who you talk to.", streamer_toggle.into_any_element()),
             ],
         );
         div()
