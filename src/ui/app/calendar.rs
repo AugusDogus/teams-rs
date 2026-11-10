@@ -1157,47 +1157,33 @@ impl AppRoot {
         }
         // The meeting's chat and its link: quiet glyphs beside Join, named
         // under the pointer.
-        let quiet = |id: &'static str, glyph: &'static str, tip: &'static str| {
-            div()
+        let quiet = |id: &'static str, glyph: &'static str, label: &'static str| {
+            h_flex()
                 .id(id)
-                .size(px(30.))
-                .flex()
+                .h(px(28.))
+                .px(px(9.))
+                .gap(px(6.))
                 .items_center()
-                .justify_center()
                 .rounded(px(7.))
+                .text_size(px(12.5))
+                .text_color(t.text_secondary)
                 .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
+                .hover(move |d| d.bg(hover_bg).text_color(t.text))
                 .active(|d| d.opacity(0.65))
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
-                .child(icon(glyph, 15., t.text_secondary))
+                .child(icon(glyph, 14., t.text_secondary))
+                .child(label)
         };
+        // What else there is to do with it, labelled, in a quiet row under
+        // its facts: Join has the header to itself.
+        let mut secondary = h_flex().flex_none().gap(px(4.)).ml(px(-5.));
+        let mut has_secondary = false;
         if e.chat_id.is_some() {
-            // Once it is over, its chat is what there is to open: labelled,
-            // where Join was.
-            let chat = if ended {
-                h_flex()
-                    .id("ev-dlg-chat")
-                    .gap(px(6.))
-                    .items_center()
-                    .px(px(14.))
-                    .py(px(6.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(icon("message-square", 14., t.text_secondary))
-                    .child("Open chat")
-            } else {
-                quiet("ev-dlg-chat", "message-square", "Open the meeting's chat")
-            };
-            actions = actions.child(chat.on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))));
+            has_secondary = true;
+            secondary = secondary.child(quiet("ev-dlg-chat", "message-square", "Open chat").on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))));
         }
         if let Some(url) = join_url.clone() {
-            actions = actions.child(quiet("ev-dlg-copy", "link", "Copy the meeting's link").on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))));
+            has_secondary = true;
+            secondary = secondary.child(quiet("ev-dlg-copy", "link", "Copy link").on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))));
         }
 
         // The meetings it shares its time with.
@@ -1492,7 +1478,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).child(body));
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).child(body).when(has_secondary, |d| d.child(secondary)));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
@@ -2148,6 +2134,27 @@ impl AppRoot {
                     .map(|d| self.autoscroll_on_middle_click(d, &ScrollTarget::from(&self.cal_scroll), cx))
                     .child(grid),
             )
+            // What a card's treatment means, in words under the grid.
+            .child({
+                let swatch = |fill: Hsla, edge: Option<Hsla>| {
+                    div().relative().w(px(18.)).h(px(11.)).rounded(px(3.)).overflow_hidden().bg(fill).children(edge.map(|edge| div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(edge)))
+                };
+                let key = |mark: AnyElement, label: &'static str| h_flex().gap(px(6.)).items_center().child(mark).child(label);
+                let accepted = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.12), t.accent, 0.16);
+                h_flex()
+                    .h(px(26.))
+                    .flex_none()
+                    .px(px(16.))
+                    .gap(px(18.))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .text_size(px(11.5))
+                    .text_color(t.text_tertiary)
+                    .child(key(swatch(accepted, Some(t.accent)).into_any_element(), "Accepted"))
+                    .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary).into_any_element(), "Awaiting your answer"))
+                    .child(key(swatch(accepted, Some(t.accent)).opacity(0.5).into_any_element(), "Ended"))
+            })
     }
 
     pub(super) fn render_month_grid(
@@ -2489,9 +2496,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // The lines its height holds, under its own padding and over its
         // time's row: two in a half hour, a third in an hour.
         let pad = if height < 40. { 4. } else { 8. };
-        // (Beside another meeting, two at most: half a column's lines
-        // are short, and a third is one cut short again.)
-        (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, if side { 2 } else { 3 })
+        // (Beside another meeting its lines are set a pixel closer, so an
+        // hour's card holds three of its name over its time.)
+        let line = if side { 15. } else { 16. };
+        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, 3)
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2567,7 +2575,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
-                .when(!cramped && !one_row, |d| d.line_height(px(16.)))
+                .when(!cramped && !one_row, |d| d.line_height(px(if side { 15. } else { 16. })))
                 .font_weight(if answered { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .text_color(t.text)
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
@@ -2576,11 +2584,20 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
         ;
     let detail = |text: String| {
-        div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
+        div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
     // The whole title and time under the pointer, whatever the card had
     // room for.
-    let tip = SharedString::from(if range.is_empty() { e.subject.clone() } else { format!("{} · {}", e.subject, range) });
+    // (And how you answered, in words: not told by colour alone.)
+    let answer = match e.response.as_deref() {
+        _ if e.cancelled => "Cancelled",
+        Some("Organizer") => "Your meeting",
+        Some("Accepted") => "Accepted",
+        Some("TentativelyAccepted") => "Tentative",
+        Some("Declined") => "Declined",
+        _ => "Awaiting your answer",
+    };
+    let tip = SharedString::from(if range.is_empty() { format!("{} · {answer}", e.subject) } else { format!("{} · {} · {answer}", e.subject, range) });
     let card = v_flex()
         .id(group.clone())
         .group(group.clone())

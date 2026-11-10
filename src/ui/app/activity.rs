@@ -1227,7 +1227,7 @@ fn placed_words(lead: String, words: &str, t: &Theme) -> gpui::StyledText {
 /// A post's first bold run that reads as a heading (a dozen letters or
 /// more, not a label ending in a colon): what a post with no subject of
 /// its own is about, for a line that sums it up.
-fn bold_heading(html: &str) -> Option<String> {
+pub(super) fn bold_heading(html: &str) -> Option<String> {
     let mut rest = html;
     while let Some(at) = rest.find("<strong").or_else(|| rest.find("<b>")) {
         let after = &rest[at..];

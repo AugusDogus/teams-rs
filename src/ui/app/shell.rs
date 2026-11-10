@@ -179,21 +179,27 @@ impl AppRoot {
     pub(super) fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
-        let slot = |id: &'static str, glyph: AnyElement, lit: bool, tip: &'static str| {
+        // A place on the rail: its glyph over its name (and its name again,
+        // with what it does, under the pointer).
+        let slot = |id: &'static str, glyph: AnyElement, lit: bool, tip: &'static str, label: &'static str| {
             div()
                 .id(id)
                 .relative()
-                .size(px(36.))
+                .w(px(RAIL_W - 8.))
+                .h(px(46.))
                 .rounded(px(8.))
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(3.))
                 .cursor_pointer()
                 .when(lit, |d| d.bg(t.sidebar_row_active))
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.7))
                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
                 .child(glyph)
+                .child(div().text_size(px(10.)).line_height(px(12.)).text_color(if lit { t.text } else { t.text_tertiary }).child(label))
         };
         let unread = self.activity_unread() > 0;
         let unread_chats = self.unread_chats().len();
@@ -208,42 +214,42 @@ impl AppRoot {
             .bg(t.sidebar)
             .border_r_1()
             .border_color(t.sidebar_border)
-            // One button, in one place, for the pane beside a view: the
-            // list of conversations, or the calendar's agenda and month.
-            .child(div().h(px(40.)).flex().items_center().when(!self.sidebar_is_rail() || in_calendar, |d| {
-                d.child(
-                    slot(
-                        "rail-list",
-                        Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_tertiary).into_any_element(),
-                        false,
-                        if in_calendar { "Show or hide the agenda" } else { "Show or hide the list" },
-                    )
-                    .size(px(26.))
-                    .rounded(px(6.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.view == AppView::Calendar && this.settings_page.is_none() {
-                            this.toggle_calendar_agenda(cx);
-                        } else {
-                            this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
-                            this.sidebar_collapsed = !this.sidebar_collapsed;
-                            cx.notify();
-                        }
-                    })),
-                )
-            }))
             .child(
                 v_flex()
                     .pt(px(6.))
-                    .gap(px(4.))
+                    .gap(px(2.))
+                    // One button, in one place, for the pane beside a view:
+                    // the list of conversations, or the calendar's agenda
+                    // and month.
+                    .when(!self.sidebar_is_rail() || in_calendar, |d| {
+                        d.child(
+                            slot(
+                                "rail-list",
+                                Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_secondary).into_any_element(),
+                                false,
+                                if in_calendar { "Show or hide the agenda" } else { "Show or hide the list" },
+                                if in_calendar { "Agenda" } else { "List" },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.view == AppView::Calendar && this.settings_page.is_none() {
+                                    this.toggle_calendar_agenda(cx);
+                                } else {
+                                    this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
+                                    this.sidebar_collapsed = !this.sidebar_collapsed;
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    })
                     .child(
-                        slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams")
+                        slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams", "Chat")
                             // How many chats have something new.
                             .when(unread_chats > 0, |d| {
                                 d.child(
                                     div()
                                         .absolute()
                                         .top(px(2.))
-                                        .right(px(1.))
+                                        .right(px(8.))
                                         .min_w(px(15.))
                                         .h(px(15.))
                                         .px(px(4.))
@@ -261,17 +267,17 @@ impl AppRoot {
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Chat, cx))),
                     )
                     .child(
-                        slot("rail-activity", Icon::new(IconName::Bell).size(px(17.)).text_color(if in_activity { t.text } else { t.text_secondary }).into_any_element(), in_activity, "Activity")
+                        slot("rail-activity", Icon::new(IconName::Bell).size(px(17.)).text_color(if in_activity { t.text } else { t.text_secondary }).into_any_element(), in_activity, "Activity", "Activity")
                             // What's new there, as the sidebar's row counts it.
-                            .when(unread, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).size(px(7.)).rounded_full().bg(t.accent)))
+                            .when(unread, |d| d.child(div().absolute().top(px(6.)).right(px(15.)).size(px(7.)).rounded_full().bg(t.accent)))
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Activity, cx))),
                     )
                     .child(
-                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_calendar { t.text } else { t.text_secondary }).into_any_element(), in_calendar, "Calendar")
+                        slot("rail-calendar", Icon::new(IconName::Calendar).size(px(17.)).text_color(if in_calendar { t.text } else { t.text_secondary }).into_any_element(), in_calendar, "Calendar", "Calendar")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Calendar, cx))),
                     )
                     .child(
-                        slot("rail-recordings", icon("record", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Recordings")
+                        slot("rail-recordings", icon("record", 17., if in_recordings { t.text } else { t.text_secondary }).into_any_element(), in_recordings, "Calls recorded on this computer", "Recordings")
                             .on_click(cx.listener(|this, _, _, cx| this.view_button(AppView::Recordings, cx))),
                     ),
             )
@@ -282,7 +288,7 @@ impl AppRoot {
                     .gap(px(6.))
                     .items_center()
                     .child(
-                        slot("rail-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary).into_any_element(), false, "Settings")
+                        slot("rail-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary).into_any_element(), false, "Settings", "Settings")
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(crate::ui::settings::SettingsPage::General, cx))),
                     )
                     .child(
@@ -1272,6 +1278,26 @@ impl AppRoot {
                     views
                 })
                 .child(div().w(px(8.)))
+                // The days' meetings as a list, for a crowded day.
+                .child({
+                    let open = self.prefs.calendar_agenda_open;
+                    div()
+                        .id("cal-agenda")
+                        .px(px(9.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(px(12.5))
+                        .text_color(if open { t.text } else { t.text_secondary })
+                        .cursor_pointer()
+                        .when(open, |d| d.bg(t.sidebar_item_background))
+                        .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .child(icon("align-left", 13., t.text_secondary))
+                        .child("Agenda")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
+                })
                 .child(
                     div()
                         .id("cal-new")

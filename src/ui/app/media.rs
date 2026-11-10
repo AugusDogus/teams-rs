@@ -1414,7 +1414,25 @@ impl AppRoot {
                             .rounded(px(8.))
                             .border_1()
                             .border_color(t.border_strong)
+                            .relative()
+                            .group(SharedString::from(format!("img-open-{}", im.id)))
                             .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
+                            // Under the pointer, a mark that it opens larger.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(6.))
+                                    .right(px(6.))
+                                    .size(px(24.))
+                                    .rounded(px(6.))
+                                    .bg(gpui::black().opacity(0.6))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .invisible()
+                                    .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.visible())
+                                    .child(icon("maximize-2", 13., gpui::white())),
+                            )
                             .into_any_element(),
                     ),
                     None => Some(

@@ -183,7 +183,7 @@ const HOUR_H: f32 = 76.0;
 /// The calendar's pane of its month and agenda, beside the grid.
 const CALENDAR_PANE_W: f32 = 248.;
 /// The rail of the app's places, down the window's leading edge.
-const RAIL_W: f32 = 56.;
+const RAIL_W: f32 = 68.;
 /// Width of the left-hand hour-label gutter.
 const GUTTER_W: f32 = 56.0;
 

@@ -121,9 +121,9 @@ fn setting_row(theme: Theme, title: &'static str, description: &'static str, con
 fn agent_row(theme: Theme, title: String, description: String, control: AnyElement) -> gpui::Div {
     div()
         .w_full()
-        .min_h(px(52.))
+        .min_h(px(50.))
         .px(px(16.))
-        .py(px(8.))
+        .py(px(7.))
         .flex()
         .items_center()
         .gap(px(24.))
@@ -147,7 +147,7 @@ fn note_row(theme: Theme, text: &'static str) -> gpui::Div {
 fn section_title(theme: Theme, text: &'static str) -> gpui::Div {
     // Room above a group's heading, so a page's groups read apart (the
     // page scrolls where they don't all fit).
-    div().mt(px(20.)).mb(px(8.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
+    div().mt(px(14.)).mb(px(7.)).px(px(4.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(text)
 }
 
 /// A bordered card of rows separated by hairlines.
@@ -440,8 +440,8 @@ impl AppRoot {
         let panel = div()
             .id("settings-panel")
             .absolute()
-            .top(px(28.))
-            .bottom(px(28.))
+            .top(px(16.))
+            .bottom(px(16.))
             .left(px(44.))
             .right(px(44.))
             .flex()
@@ -668,7 +668,7 @@ impl AppRoot {
             vec![
                 setting_row(theme, "Desktop notifications", "One for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
                 setting_row(theme, "Notification sound", "Play Teams' notification sound with each notification.", sound_toggle.into_any_element()),
-                setting_row(theme, "Keep this computer active", "Notifications stay here when the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
+                setting_row(theme, "Keep notifications on this computer", "They stay here while the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
             ],
         );
         let messages = card(
@@ -729,8 +729,8 @@ impl AppRoot {
         let devices = card(
             theme,
             vec![
-                setting_row(theme, "Microphone", "What meetings and calls start on.", device_select(&self.mic_select)),
-                setting_row(theme, "Speaker", "Where meetings and calls play.", device_select(&self.speaker_select)),
+                setting_row(theme, "Microphone", "Default microphone for calls.", device_select(&self.mic_select)),
+                setting_row(theme, "Speaker", "Default speaker for calls.", device_select(&self.speaker_select)),
             ],
         );
         let camera = self.render_camera_settings(theme, cx);
@@ -829,7 +829,7 @@ impl AppRoot {
             setting_row(
                 theme,
                 "Preview",
-                if allowed { "A look through the camera with the background applied, seen only here." } else { "A call has the camera now: its camera menu has a preview." },
+                if allowed { "Preview your camera and background. Only you see it." } else { "A call has the camera now: its camera menu has a preview." },
                 switch.into_any_element(),
             ),
         ];
@@ -908,7 +908,7 @@ impl AppRoot {
                     .text_color(theme.text_secondary)
                     .child(div().mb(px(2.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("No agents connected yet"))
                     .child("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server.")
-                    .child("2. Sign in from the agent. A card at the top of the app's window asks whether to let it in."),
+                    .child("2. Connect from the agent. A card headed \u{201c}An agent wants in\u{201d} appears at the top of this app's window: choose Allow."),
             ]
         } else {
             agents
@@ -1061,7 +1061,7 @@ impl AppRoot {
         let card_for = |id: String, name: String, light: Theme, dark: Theme, light_id: Option<String>, dark_id: Option<String>, cx: &mut Context<Self>| {
             let light_on = light_choice == light_id;
             let dark_on = dark_choice == dark_id;
-            let orb = |key: String, t: Theme, dark: bool, pick: Option<String>, cx: &mut Context<Self>| {
+            let orb = |key: String, t: Theme, dark: bool, on: bool, pick: Option<String>, cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(key))
                     .relative()
@@ -1070,7 +1070,7 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(gpui::transparent_black())
+                    .border_color(if on { theme.accent } else { gpui::transparent_black() })
                     .cursor_pointer()
                     .child(theme_swatch(&t))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
@@ -1082,17 +1082,25 @@ impl AppRoot {
                     .items_center()
                     .gap(px(2.))
                     .child(orb)
-                    // Named only where it is in use (its ground says which
-                    // it is): one caption or two on the page, not twelve.
-                    .child(div().h(px(16.)).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).when(on, |d| d.child(if dark { "Dark" } else { "Light" })))
+                    // Each is named for the appearance it is for, the one
+                    // in use there in the text's colour.
+                    .child(
+                        div()
+                            .h(px(16.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if on { theme.text } else { theme.text_tertiary })
+                            .child(if dark { "Dark" } else { "Light" }),
+                    )
             };
             div()
                 .min_w_0()
                 .rounded(px(12.))
-                // A theme in use has the ring the colour scheme's choice
-                // has, round its card; its captions say for which.
+                // (What is in use is ringed on the preview itself: a light
+                // palette and a dark one are chosen apart.)
                 .border_1()
-                .border_color(if light_on || dark_on { theme.accent } else { theme.border })
+                .border_color(theme.border)
                 .bg(theme.raised)
                 // The theme's name heads its card, over its two previews.
                 .child(div().h(px(28.)).px(px(14.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
@@ -1105,8 +1113,8 @@ impl AppRoot {
                         .items_center()
                         .justify_center()
                         .gap(px(12.))
-                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_id.clone(), cx), false, light_on))
-                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_id.clone(), cx), true, dark_on)),
+                        .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
+                        .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
@@ -1238,6 +1246,8 @@ impl AppRoot {
                                 .on_click(cx.listener(|this, _, _, cx| this.open_add_theme(cx))),
                         ),
                     )
+                    // How the two are chosen, in a line.
+                    .child(div().mt(px(-4.)).px(px(4.)).text_size(px(13.)).text_color(theme.text_secondary).child("Pick one palette for light and one for dark. They needn't be the same theme."))
                     .child(library),
             )
             // Its sections spaced as every other page's are (the gap above

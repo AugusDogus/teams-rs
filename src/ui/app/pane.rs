@@ -79,7 +79,7 @@ pub struct ChatPane {
     pub(super) menu_link: Option<String>,
     /// What the composer says while empty, as last set (see
     /// `sync_composer_placeholders`).
-    pub(super) placeholder: &'static str,
+    pub(super) placeholder: String,
     pub(super) loading_messages_since: Option<std::time::Instant>,
     /// Message being replied to, shown as a chip over the composer.
     pub(super) composing_reply: Option<ReplyTo>,
@@ -245,7 +245,7 @@ impl ChatPane {
             reaction_picker: None,
             msg_menu: None,
             menu_link: None,
-            placeholder: COMPOSER_PLACEHOLDER,
+            placeholder: COMPOSER_PLACEHOLDER.to_string(),
             loading_messages_since: None,
             composing_reply: None,
             pending_images: Vec::new(),
@@ -338,18 +338,33 @@ impl AppRoot {
         &self.panes[pane as usize]
     }
 
+    /// What the open thread's post is about, briefly: its subject, the
+    /// bold line it opens with, or how it begins.
+    fn thread_about(&self) -> Option<String> {
+        let main = &self.panes[Pane::Main as usize];
+        let root = main.open_thread.as_deref()?;
+        let post = main.messages.iter().find(|m| m.id == root)?;
+        let about = post.subject.clone().filter(|s| !s.is_empty()).or_else(|| super::activity::bold_heading(&post.html)).unwrap_or_else(|| crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" "));
+        let short: String = about.chars().take(44).collect();
+        Some(if short.len() < about.len() { format!("{}…", short.trim_end()) } else { short }).filter(|s| !s.is_empty())
+    }
+
     /// Each composer says where its message goes while it's empty: a new
     /// post in a channel, a reply in a thread, a message anywhere else.
     pub(super) fn sync_composer_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
             let chat = &self.panes[pane as usize];
             let wanted = match (pane, chat.selected.as_deref()) {
-                (Pane::Thread, _) => "Reply",
-                (_, Some(id)) if teams_model::is_channel(id) => "Start a new post",
-                _ => COMPOSER_PLACEHOLDER,
+                // A thread's box names the post it answers.
+                (Pane::Thread, _) => match self.thread_about() {
+                    Some(about) => format!("Reply to this thread: {about}"),
+                    None => "Reply to this thread".to_string(),
+                },
+                (_, Some(id)) if teams_model::is_channel(id) => "Start a new post".to_string(),
+                _ => COMPOSER_PLACEHOLDER.to_string(),
             };
             if chat.placeholder != wanted {
-                self.panes[pane as usize].placeholder = wanted;
+                self.panes[pane as usize].placeholder = wanted.clone();
                 self.panes[pane as usize].input.update(cx, |input, cx| input.set_placeholder(wanted, window, cx));
             }
         }

@@ -512,31 +512,14 @@ impl AppRoot {
             Receipt::Failed => ("Not sent", t.danger),
         };
         let listed = !seen_by.is_empty();
-        // Read is the faces of who read it (the person, in a chat of two),
-        // small: a mark, not a line of words under the message.
-        let readers: Vec<(String, String)> = match receipt {
-            Receipt::Seen if listed => seen_by.iter().take(3).cloned().collect(),
-            Receipt::Seen => chat!(self).selected.as_deref().and_then(|id| self.find_chat(id)).and_then(|chat| Some((chat.user_id.clone()?, chat.title.clone()))).into_iter().collect(),
-            _ => Vec::new(),
-        };
+        // In a group, how many have read it; who they are is under the pointer.
+        let label = if listed && receipt == Receipt::Seen { format!("Seen by {}", seen_by.len()) } else { label.to_string() };
         div()
             .id(("seen", ix))
             .relative()
             .text_size(px(12.))
             .text_color(color)
-            .map(|d| {
-                if readers.is_empty() {
-                    d.child(label)
-                } else {
-                    let more = seen_by.len().saturating_sub(readers.len());
-                    d.flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Seen").build(window, cx))
-                        .children(readers.iter().map(|(id, name)| self.look().avatar_el(&self.shown_name(name), id, Some(id), 14.)))
-                        .when(more > 0, |d| d.child(div().ml(px(2.)).text_size(px(11.)).text_color(t.text_tertiary).child(format!("+{more}"))))
-                }
-            })
+            .child(label)
             .when(listed, |d| {
                 d.cursor_pointer()
                     .child(zone_recorder(&chat!(self).seen_hover.anchor_zone))
@@ -2175,16 +2158,11 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // One footer under a message: its reactions at its start,
-                    // and at the reading column's far edge, well apart from
-                    // them, whether ours went and who has read it.
+                    // One footer under a message: its reactions, then whether
+                    // ours went and was read, in words beside them.
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        // (The readers sit at the reading column's own edge,
-                        // the same place under every message, however wide
-                        // its words or its picture.)
-                        let read = delivery.is_some();
-                        d.child(h_flex().mt(px(3.)).map(|d| if read { d.w(px(560.)).max_w_full() } else { d.w_full() }).gap(px(8.)).items_center().children(reactions).child(div().flex_1()).children(delivery))
+                        d.child(h_flex().mt(px(3.)).gap(px(10.)).items_center().children(reactions).children(delivery))
                     }),
             )
             .into_any_element()
@@ -2266,27 +2244,28 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/8572…e7d7f";
-        assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
+        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
+        assert_eq!(pairs, vec![(short.to_string(), long.to_string()), ("larkspur.example/a?b=1&c=2".to_string(), "https://larkspur.example/a?b=1&c=2".to_string())]);
         assert_eq!(
             shown,
             format!(
-                "<p>See <a href=\"{long}\" title=\"{long}\">{short}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
+                "<p>See <a href=\"{long}\" title=\"{long}\">{short}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
             )
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
         // A site's name is whole where a line has room for it; a longer one is cut between its words.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app"), None);
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-tols-larkspur.vercel.app"));
         assert_eq!(
             super::short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
             Some("ask-git-t3-margot-…-larkspur.vercel.app")
         );
         assert_eq!(
             super::short_address("https://ask.larkspur.example/chat/00000000-0000-4000-8000-0000000e6b66").as_deref(),
-            Some("ask.larkspur.example/chat/19f5e03e-86de-4310-8df7-…e6b66")
+            Some("ask.larkspur.example/chat/…e6b66")
         );
-        assert_eq!(super::short_address("https://larkspur.example/apartments"), None);
+        assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
+        assert_eq!(super::short_address("larkspur.example/apartments"), None);
         // A mention's name sits on your tint where it names you, and on nothing otherwise.
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
@@ -2491,10 +2470,10 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
     out
 }
 
-/// The longest a web address is drawn (without its scheme) before it is
-/// shortened, and the longest a site's name is.
-const LINK_SHOWN: usize = 48;
+/// The longest a site's name is drawn whole.
 const SITE_SHOWN: usize = 48;
+/// The longest a path is shown whole after its site.
+const PATH_SHOWN: usize = 16;
 
 /// A web address drawn short, when it is long: the scheme off, a very
 /// long site name as its start and its end (the end says whose site it
@@ -2504,10 +2483,7 @@ fn short_address(address: &str) -> Option<String> {
     let shown = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://")).unwrap_or(address);
     let shown = shown.strip_prefix("www.").unwrap_or(shown).trim_end_matches('/');
     let (site, path) = shown.split_once('/').unwrap_or((shown, ""));
-    let (site_len, path_len) = (site.chars().count(), path.chars().count());
-    if shown.chars().count() <= LINK_SHOWN && site_len <= SITE_SHOWN {
-        return None;
-    }
+    let site_len = site.chars().count();
     let letters = |text: &str, skip: usize, take: usize| text.chars().skip(skip).take(take).collect::<String>();
     // A very long site name keeps most of its start (what tells one
     // deployment from another) and its end (whose site it is).
@@ -2534,19 +2510,19 @@ fn short_address(address: &str) -> Option<String> {
     } else {
         site.to_string()
     };
-    let site_len = site.chars().count();
-    if path.is_empty() {
-        return Some(site);
-    }
-    // Room for some of the path whatever the site's length.
-    let budget = LINK_SHOWN.max(site_len + 16);
-    if site_len + 1 + path_len <= budget {
-        return Some(format!("{site}/{path}"));
-    }
-    // What's left for the path's start once its last five letters and the
-    // ellipsis are set aside.
-    let head = budget.saturating_sub(site_len + 1 + 6);
-    Some(if head < 4 { format!("{site}/…{}", letters(path, path_len.saturating_sub(5), 5)) } else { format!("{site}/{}…{}", letters(path, 0, head), letters(path, path_len - 5, 5)) })
+    // A long path is its first part and its last few letters ("chat/…e6b66"):
+    // enough to tell one address from another, the whole of it in the link.
+    let path_len = path.chars().count();
+    let short = if path.is_empty() {
+        site
+    } else if path_len <= PATH_SHOWN {
+        format!("{site}/{path}")
+    } else {
+        let first = path.split(['/', '?', '#']).next().unwrap_or_default();
+        let tail = letters(path, path_len - 5, 5);
+        if first.chars().count() <= 12 && first.len() < path.len() { format!("{site}/{first}/…{tail}") } else { format!("{site}/…{tail}") }
+    };
+    (short != address).then_some(short)
 }
 
 /// A message's HTML with each long bare web address (a link whose text is
