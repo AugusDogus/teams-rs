@@ -958,7 +958,7 @@ impl AppRoot {
                 ThemePreference::Light => vec![(resolved(false), None)],
                 ThemePreference::Dark => vec![(resolved(true), None)],
             };
-            let mut frame = div().relative().w_full().h(px(112.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme.border);
+            let mut frame = div().relative().w_full().h(px(72.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme.border);
             for (t, half) in panes {
                 frame = frame.child(wireframe(&t, half));
             }
@@ -1034,7 +1034,7 @@ impl AppRoot {
             let captioned = |orb: gpui::Stateful<gpui::Div>, dark: bool, on: bool| {
                 div().flex().flex_col()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(2.))
                     .child(orb)
                     .child(
                         div()
@@ -1052,7 +1052,7 @@ impl AppRoot {
                 .bg(theme.raised)
                 .child(
                     div()
-                        .h(px(100.))
+                        .h(px(86.))
                         .px(px(12.))
                         .pt(px(6.))
                         .flex()
@@ -1062,7 +1062,7 @@ impl AppRoot {
                         .child(captioned(orb(format!("orb-{id}-light"), light, false, light_on, light_id.clone(), cx), false, light_on))
                         .child(captioned(orb(format!("orb-{id}-dark"), dark, true, dark_on, dark_id.clone(), cx), true, dark_on)),
                 )
-                .child(div().h(px(32.)).px(px(12.)).pb(px(6.)).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
+                .child(div().h(px(24.)).px(px(12.)).pb(px(6.)).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(name))
         };
         cards.push(card_for("default".into(), "Teams".into(), Theme::light(), Theme::dark(), None, None, cx));
         for p in crate::theme::built_in_palettes() {
@@ -1117,10 +1117,10 @@ impl AppRoot {
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.raised)
-                    .child(div().h(px(96.)).px(px(12.)).pt(px(8.)).flex().items_center().justify_center().child(orb))
+                    .child(div().h(px(80.)).px(px(12.)).pt(px(8.)).flex().items_center().justify_center().child(orb))
                     .child(
                         div()
-                            .h(px(36.))
+                            .h(px(30.))
                             .px(px(12.))
                             .pb(px(6.))
                             .flex()
@@ -1586,8 +1586,8 @@ fn wireframe(t: &Theme, half: Option<bool>) -> AnyElement {
 /// A palette's swatch: a piece of the interface in its colours (the
 /// sidebar with its selected row, text, a message, the accent), so a
 /// choice shows what the app will look like rather than a colour alone.
-const SWATCH_W: f32 = 96.;
-const SWATCH_H: f32 = 60.;
+const SWATCH_W: f32 = 88.;
+const SWATCH_H: f32 = 52.;
 
 fn theme_swatch(t: &Theme) -> AnyElement {
     let line = |w: f32, color: gpui::Hsla| div().h(px(3.)).w(px(w)).rounded(px(2.)).bg(color);

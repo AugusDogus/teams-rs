@@ -806,7 +806,7 @@ impl SidebarView {
             );
         }
         if empty {
-            list = list.child(heading("Today".into())).child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing in the next three days."));
+            list = list.child(heading("Agenda".into())).child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing in the days shown."));
         }
         list.into_any_element()
     }

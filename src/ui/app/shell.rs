@@ -296,14 +296,18 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The calendar's sidebar agenda: today's meetings and the next two
-    /// days', each day in order (all-day ones first) under its heading, with
-    /// the whole title and time range a narrow card in the grid can't hold.
+    /// The calendar's sidebar agenda: every meeting in the days shown,
+    /// from today on when today is among them, each day in order (all-day
+    /// ones first) under its heading, with the whole title and time range
+    /// a narrow card in the grid can't hold.
     fn today_agenda(&self) -> Vec<crate::ui::sidebar::AgendaItem> {
         let now = chrono::Local::now();
         let today = now.date_naive();
+        let (first, last) = self.cal_range();
+        let from = if (first..last).contains(&today) { today } else { first };
         let mut items = Vec::new();
-        for (offset, day) in today.iter_days().take(3).enumerate() {
+        for day in from.iter_days().take_while(|d| *d < last) {
+            let offset = (day - today).num_days();
             let mut events: Vec<&EventVm> = self.events.iter().filter(|e| e.start.is_some_and(|s| s.date_naive() == day)).collect();
             events.sort_by_key(|e| (!e.all_day, e.start));
             events.dedup_by(|a, b| a.id == b.id);
@@ -312,6 +316,7 @@ impl AppRoot {
                 1 => format!("Tomorrow · {}", day.format("%a, %b %-d")),
                 _ => day.format("%A, %b %-d").to_string(),
             };
+            let now_or_later = offset >= 0;
             for (ix, e) in events.into_iter().enumerate() {
                 let when = match (e.all_day, e.start, e.end) {
                     (true, _, _) => "All day".to_string(),
@@ -327,7 +332,7 @@ impl AppRoot {
                     heading: (ix == 0).then(|| heading.clone()),
                     when,
                     title: e.subject.clone(),
-                    past: !e.all_day && e.end.is_some_and(|end| end <= now),
+                    past: !now_or_later || (!e.all_day && e.end.is_some_and(|end| end <= now)),
                     now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
                     cancelled: e.cancelled,
                 });
@@ -388,24 +393,16 @@ impl AppRoot {
                     .items_center()
                     // Their presence when the service gives one; nothing in
                     // its place when it doesn't (no "Unknown" as if a state).
-                    // While they type to you it says so: they are here,
-                    // whatever the service's presence (it lags, or they
-                    // appear offline).
+                    // Nor "Offline" over someone who is typing to you (the
+                    // service's presence lags, or they appear offline): the
+                    // typing line above the composer says they are here.
                     .map(|d| {
-                        let typing = self.typing_line().is_some();
                         let label = availability_label(availability.as_deref());
-                        if !typing && label == "Unknown" {
+                        if label == "Unknown" || (label == "Offline" && self.typing_line().is_some()) {
                             return d;
                         }
-                        let here = typing && matches!(label, "Unknown" | "Offline");
-                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(if here { Some("Available") } else { availability.as_deref() }, &t)))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(t.text_tertiary)
-                                    .child(if typing { "Typing…" } else { label }),
-                            )
+                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(label))
                     })
                     .child(div().flex_1().min_w(px(12.)))
                     // Call them: a direct audio call, through the pre-join
