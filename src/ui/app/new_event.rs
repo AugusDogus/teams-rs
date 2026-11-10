@@ -893,6 +893,13 @@ impl AppRoot {
             .cursor_pointer()
             .hover(|d| d.opacity(0.9))
             .when(sending, |d| d.opacity(0.6))
+            // (Its key: Enter in the small sheet's title, Ctrl+Enter in
+            // the whole dialog's.)
+            .tooltip({
+                let key = if draft.view == EventView::Quick { "Enter" } else { "Ctrl+Enter" };
+                let what = if invites { "Send" } else { "Save" };
+                move |window, cx| gpui_component::tooltip::Tooltip::new(format!("{what} ({key}, in the title)")).build(window, cx)
+            })
             .child(icon(if invites { "send" } else { "save" }, 15., gpui::white()))
             .child(if sending {
                 "Sending…"
@@ -1372,7 +1379,7 @@ impl AppRoot {
             let lanes = lanes.max(1) as f32;
             let block: AnyElement = match item {
                 Some(e) => {
-                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                    let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
                     div()
                         .size_full()
                         .px(px(6.))

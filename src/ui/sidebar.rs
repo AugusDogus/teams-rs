@@ -43,6 +43,9 @@ pub struct AgendaItem {
     /// It is on now.
     pub now: bool,
     pub cancelled: bool,
+    /// It is on a shared calendar, not the user's own: its bar is that
+    /// calendar's colour, as its card's edge is on the grid.
+    pub shared: bool,
     /// How you answered it ("Accepted", "Not answered"), beside its time.
     pub response: &'static str,
     /// Its join link, while it is on or within five minutes of starting:
@@ -761,8 +764,10 @@ impl SidebarView {
     }
 
     /// Today's meetings under the calendar's month: each one's time and
-    /// title, a click opening it; what has ended dimmed, what's on now in
-    /// the accent.
+    /// title, a click opening it; what has ended dimmed, what's on now
+    /// said as "Now". A row is marked as its card is on the grid: its
+    /// calendar's colour down its bar once accepted (or yours), a hairline
+    /// while an answer is owed, with the answer's own mark before its word.
     fn render_agenda(&self, items: Vec<AgendaItem>, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let heading = |text: String| div().px(px(8.)).pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text_muted).child(text);
         let empty = items.is_empty();
@@ -796,9 +801,21 @@ impl SidebarView {
                     .when(in_conflict, |d| d.bg(t.warning.opacity(0.10)).mb(px(2.)))
                     .hover(|d| d.bg(t.sidebar_item_background))
                     .when(item.past, |d| d.opacity(0.7))
-                    // The meeting's bar: the accent while it is on, the
-                    // conflict's tone in a group.
-                    .child(div().w(px(3.)).flex_none().rounded(px(2.)).bg(if in_conflict { t.warning } else if item.now { t.accent } else { t.border_strong }))
+                    // The meeting's bar: its calendar's colour once
+                    // accepted, the conflict's tone in a group.
+                    .child({
+                        let hue = if item.shared { t.success } else { t.calendar_own() };
+                        let answered = matches!(item.response, "Accepted" | "Yours");
+                        div().w(px(3.)).flex_none().rounded(px(2.)).bg(if in_conflict {
+                            t.warning
+                        } else if item.cancelled {
+                            hue.opacity(0.4)
+                        } else if answered {
+                            hue
+                        } else {
+                            t.border_strong
+                        })
+                    })
                     .child(
                         v_flex()
                             .flex_1()
@@ -822,8 +839,21 @@ impl SidebarView {
                                     .gap(px(5.))
                                     .text_size(px(12.))
                                     .line_height(px(16.))
-                                    .child(div().flex_none().text_color(if item.now { t.link() } else { t.text_secondary }).child(item.when))
-                                    .when(!item.response.is_empty(), |d| d.child(div().text_color(t.text_ghost).child("·")).child(div().min_w_0().truncate().text_color(t.text_tertiary).child(item.response))),
+                                    .items_center()
+                                    // (On now: said, not left to a colour.)
+                                    .when(item.now, |d| d.child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.link()).child("Now")).child(div().text_color(t.text_ghost).child("·")))
+                                    .child(div().flex_none().text_color(t.text_secondary).child(item.when))
+                                    .when(!item.response.is_empty(), |d| {
+                                        // (The grid's mark for an answer still owed.)
+                                        let mark: Option<AnyElement> = match item.response {
+                                            _ if item.past => None,
+                                            "Not answered" => Some(div().size(px(7.)).rounded_full().bg(t.text).into_any_element()),
+                                            "Tentative" => Some(svg_icon("circle-help", 11., t.text).into_any_element()),
+                                            "Declined" => Some(svg_icon("ban", 11., t.text_secondary).into_any_element()),
+                                            _ => None,
+                                        };
+                                        d.child(div().text_color(t.text_ghost).child("·")).children(mark.map(|mark| div().flex_none().child(mark))).child(div().min_w_0().truncate().text_color(t.text_tertiary).child(item.response))
+                                    }),
                             ),
                     )
                     // On now, or about to be: the way in, on the row.

@@ -68,12 +68,10 @@ key w; grab week
 key m; grab month
 key x
 # The small sheet for a new event (c: at the next hour), then the whole
-# dialog from the bar's New; neither is saved.
+# dialog (n, as the bar's New opens it); neither is saved.
 key c; grab new-event-quick
 key Escape
-DISPLAY="$D" xdotool mousemove $((90 + 906)) $((30 + 21)) click 1; sleep 2.5
-python3 -I "$ROOT/scripts/xwarp.py" "$D" 1080 50; sleep 0.5
-grab new-event
+key n; grab new-event
 key Escape
 
 kill "$APP" 2>/dev/null

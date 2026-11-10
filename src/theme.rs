@@ -730,6 +730,13 @@ impl Theme {
         if self.is_dark { mix(self.accent, gpui::white(), 0.42) } else { mix(self.accent, gpui::black(), 0.15) }
     }
 
+    /// The colour of the user's own calendar on its events: the accent
+    /// taken half of the way to the quietest text's grey, so that the
+    /// accent itself is left to today, the time now and what is pressed.
+    pub fn calendar_own(&self) -> Hsla {
+        mix(self.accent, self.text_tertiary, 0.5)
+    }
+
     /// The frosted glass the composer is made of (T3 Code's composer's):
     /// its surface at the glass opacity, in the dark a little lighter than
     /// the canvas with a hair of light along its top edge, in the light the

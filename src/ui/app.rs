@@ -1024,6 +1024,9 @@ pub struct AppRoot {
     cal_help: bool,
     /// The event menu's Delete was pressed once: the next press deletes.
     event_delete_armed: bool,
+    /// The event Delete was pressed on once, and the toast that asked for
+    /// the second press: while it is still shown, that press deletes.
+    cal_delete_asked: Option<(String, String)>,
     /// The calendar's field for going to a date or finding a meeting.
     cal_find: bool,
     cal_find_input: Entity<InputState>,
@@ -1961,6 +1964,17 @@ impl AppRoot {
         })
         .detach();
         let event_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add title"));
+        // Enter in the small sheet's title saves it; in the whole dialog,
+        // where there is more to fill in, Ctrl+Enter does.
+        cx.subscribe(&event_title_input, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { secondary, .. } = event {
+                let quick = this.new_event.as_ref().is_some_and(|draft| draft.view == new_event::EventView::Quick);
+                if quick || *secondary {
+                    this.send_new_event(cx);
+                }
+            }
+        })
+        .detach();
         let event_attendee_input = cx.new(|cx| InputState::new(window, cx).placeholder("Invite required attendees"));
         cx.subscribe(&event_attendee_input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => this.attendee_query_changed(false, cx),
@@ -2283,6 +2297,7 @@ impl AppRoot {
             event_response_pending: None,
             cal_help: false,
             event_delete_armed: false,
+            cal_delete_asked: None,
             cal_find: false,
             cal_find_input,
             cal_find_focus_pending: false,

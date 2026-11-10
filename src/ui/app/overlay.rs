@@ -356,6 +356,9 @@ impl AppRoot {
             Layer::NewEventForm => {
                 self.new_event = None;
                 self.attendee_results.clear();
+                // (The keyboard back to the window: it was in the form's
+                // title, and the calendar's keys would else go nowhere.)
+                chat!(self).composer_focus_pending = true;
             }
             Layer::OrgModal => {
                 self.org_modal = None;

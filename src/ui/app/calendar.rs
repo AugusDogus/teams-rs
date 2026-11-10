@@ -343,30 +343,29 @@ impl AppRoot {
     /// share a time (two meetings at once are one conflict).
     pub(super) fn cal_conflicts(&self) -> usize {
         let (first, last) = self.cal_range();
-        first
-            .iter_days()
-            .take_while(|day| *day < last)
-            .map(|day| {
-                let mut timed: Vec<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> =
-                    self.events_on(day).into_iter().filter(|e| !e.all_day && !e.cancelled).filter_map(|e| e.start.zip(e.end)).collect();
-                timed.sort();
-                let (mut groups, mut size, mut until) = (0, 0, None);
-                for (start, end) in timed {
-                    match until {
-                        Some(busy) if start < busy => {
-                            size += 1;
-                            until = Some(busy.max(end));
-                        }
-                        _ => {
-                            groups += usize::from(size > 1);
-                            size = 1;
-                            until = Some(end);
-                        }
-                    }
+        first.iter_days().take_while(|day| *day < last).map(|day| self.day_conflicts(day)).sum()
+    }
+
+    /// The conflicts one day holds.
+    fn day_conflicts(&self, day: chrono::NaiveDate) -> usize {
+        let mut timed: Vec<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> =
+            self.events_on(day).into_iter().filter(|e| !e.all_day && !e.cancelled).filter_map(|e| e.start.zip(e.end)).collect();
+        timed.sort();
+        let (mut groups, mut size, mut until) = (0, 0, None);
+        for (start, end) in timed {
+            match until {
+                Some(busy) if start < busy => {
+                    size += 1;
+                    until = Some(busy.max(end));
                 }
-                groups + usize::from(size > 1)
-            })
-            .sum()
+                _ => {
+                    groups += usize::from(size > 1);
+                    size = 1;
+                    until = Some(end);
+                }
+            }
+        }
+        groups + usize::from(size > 1)
     }
 
     pub(in crate::ui) fn toggle_calendar_agenda(&mut self, cx: &mut Context<Self>) {
@@ -547,6 +546,7 @@ impl AppRoot {
             "m" => view(self, CalView::Month, cx),
             "a" => self.toggle_calendar_agenda(cx),
             "g" | "/" => self.open_cal_find(window, cx),
+            "n" => self.open_new_event(window, cx),
             "c" => {
                 // The next hour on the day shown (today, when it is among them).
                 use chrono::Timelike as _;
@@ -572,6 +572,10 @@ impl AppRoot {
                 self.cal_focus = None;
                 cx.notify();
             }
+            "delete" | "backspace" => match self.cal_focus.clone().and_then(|id| self.events.iter().find(|e| e.id == id).cloned()) {
+                Some(event) => self.cal_delete_key(event, cx),
+                None => return false,
+            },
             "left" | "pageup" => self.cal_shift(false, cx),
             "right" | "pagedown" => self.cal_shift(true, cx),
             _ => return false,
@@ -662,7 +666,7 @@ impl AppRoot {
             col
         };
         let look = |mark: AnyElement, label: &'static str| h_flex().h(px(26.)).gap(px(10.)).items_center().child(div().w(px(22.)).flex().justify_center().child(mark)).child(div().text_size(px(13.)).text_color(t.text).child(label));
-        let filled = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.accent, 0.07);
+        let filled = crate::theme::mix(crate::theme::mix(t.canvas, t.text, 0.11), t.calendar_own(), 0.07);
         let left = v_flex()
             .flex_1()
             .min_w_0()
@@ -672,10 +676,10 @@ impl AppRoot {
                 &[
                     ("Open the calendar, from anywhere", &["Ctrl", "4"]),
                     ("Today", &["T"]),
-                    ("Find a meeting or go to a date", &["G"]),
+                    ("Find a meeting or go to a date", &["G", "/"]),
                     ("Day, work week, week, month", &["D", "X", "W", "M"]),
                     ("Previous / next period", &["←", "→"]),
-                    ("The same, while an event is focused", &["PgUp", "PgDn"]),
+                    ("Previous / next period, any focus", &["PgUp", "PgDn"]),
                     ("Show / hide agenda", &["A"]),
                 ],
             ))
@@ -689,6 +693,8 @@ impl AppRoot {
                     ("Change its end", &["Alt", "Shift", "↑↓"]),
                     ("Change its start", &["Alt", "Shift", "Ctrl", "↑↓"]),
                     ("New event at the next hour", &["C"]),
+                    ("New event, the whole dialog", &["N"]),
+                    ("Delete or cancel it (asks again)", &["Del"]),
                     ("Undo a move or resize", &["Ctrl", "Z"]),
                     ("Redo", &["Ctrl", "Shift", "Z"]),
                 ],
@@ -714,12 +720,15 @@ impl AppRoot {
                 v_flex()
                     .gap(px(1.))
                     .child(div().pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child("ON A CARD"))
-                    .child(look(div().relative().w(px(20.)).h(px(12.)).rounded(px(3.)).overflow_hidden().bg(filled).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.accent)).into_any_element(), "Filled: you accepted, or it is yours"))
-                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.42))).child(div().size(px(8.)).rounded_full().bg(t.link())).into_any_element(), "Outlined with a dot: not answered yet"))
+                    .child(look(div().relative().w(px(20.)).h(px(12.)).rounded(px(3.)).overflow_hidden().bg(filled).child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.calendar_own())).into_any_element(), "Filled: you accepted, or it is yours"))
+                    .child(look(h_flex().gap(px(3.)).items_center().child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).border_1().border_color(crate::theme::mix(t.canvas, t.text, 0.24))).child(div().size(px(8.)).rounded_full().bg(t.text)).into_any_element(), "Outlined with a dot: not answered yet"))
                     .child(look(icon("circle-help", 13., t.text).into_any_element(), "Outlined with a question: tentative"))
                     .child(look(icon("ban", 13., t.text_secondary).into_any_element(), "Outlined with a barred circle: declined"))
                     .child(look(div().w(px(20.)).h(px(12.)).rounded(px(3.)).bg(crate::theme::mix(t.canvas, filled, 0.35)).into_any_element(), "Muted: it has ended"))
-                    .child(look(div().w(px(18.)).h(px(2.)).bg(t.warning).into_any_element(), "Amber top: it shares its time with another")),
+                    .child(look(div().text_size(px(11.)).line_through().text_color(t.text_tertiary).child("Abc").into_any_element(), "Struck through: canceled"))
+                    .child(look(div().h(px(14.)).px(px(4.)).flex().items_center().rounded(px(4.)).bg(t.accent).text_size(px(9.)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child("Join").into_any_element(), "Join: on now, or starts within 5 minutes"))
+                    .child(look(h_flex().gap(px(4.)).items_center().child(div().w(px(10.)).h(px(2.)).bg(t.warning)).child(div().size(px(6.)).rounded_full().bg(t.warning)).into_any_element(), "Amber (a dot on a month's day): shared time"))
+                    .child(look(div().size(px(8.)).rounded_full().border_1().border_color(t.text).into_any_element(), "In the month, a ring: not answered yet")),
             );
         let panel = v_flex()
             .id("cal-help")
@@ -776,7 +785,7 @@ impl AppRoot {
         self.cal_set_times(&change.event_id, go_to);
         // (Its toast offers the way back the other way: Redo after an
         // undo, Undo after a redo.)
-        let said = format!("Moved \"{}\" {}to {}.", change.subject, if redo { "" } else { "back " }, when_words(go_to));
+        let said = format!("Moved \u{201c}{}\u{201d} {}to {}.", change.subject, if redo { "" } else { "back " }, moved_words(was, go_to));
         self.status = Some(said.clone());
         let change = CalChange { said, ..change };
         let (client, id) = (self.client.clone(), change.event_id.clone());
@@ -795,7 +804,7 @@ impl AppRoot {
                 this.cal_set_times(&kept.event_id, was);
                 this.cal_undo = None;
                 this.cal_redo = None;
-                this.status = Some(format!("Couldn't move \"{}\". It's back at {}.\n{e:#}", kept.subject, when_words(was)));
+                this.status = Some(format!("Couldn't move \u{201c}{}\u{201d}. It's back at {}.\n{}", kept.subject, when_words(was), as_sentence(&format!("{e:#}"))));
             }
             this.calendar_changed(cx);
             cx.notify();
@@ -809,6 +818,43 @@ impl AppRoot {
             event.start = start.and_local_timezone(chrono::Local).single();
             event.end = end.and_local_timezone(chrono::Local).single();
         }
+    }
+
+    /// Whether taking an event away cancels it for other people: a meeting
+    /// with people invited. (Who is invited comes with its details; until
+    /// they are in, a Teams meeting is taken to have people in it.)
+    fn event_has_people(&self, event: &EventVm) -> bool {
+        match self.event_details.get(&event.id) {
+            Some(details) => !details.attendees.is_empty(),
+            None => event.online || event.join_url.is_some(),
+        }
+    }
+
+    /// Delete on the focused event: the first press says what a second
+    /// would do, and the second, while that is still said, does it (the
+    /// menu's Delete asks twice the same way).
+    fn cal_delete_key(&mut self, event: EventVm, cx: &mut Context<Self>) {
+        if !self.event_is_ours(&event) {
+            self.status = Some(format!("\u{201c}{}\u{201d} isn't yours to delete: only its organizer can.", event.subject));
+            cx.notify();
+            return;
+        }
+        let asked = self.cal_delete_asked.take();
+        if asked.is_some_and(|(id, said)| id == event.id && self.status.as_deref() == Some(said.as_str())) {
+            self.status = None;
+            self.cal_focus = None;
+            self.delete_event(event.id, cx);
+            return;
+        }
+        self.ensure_event_detail(&event.id, cx);
+        let said = if self.event_has_people(&event) {
+            format!("Press Delete again to cancel \u{201c}{}\u{201d} for everyone.\nEveryone invited is told, and it leaves every calendar. It can't be undone here.", event.subject)
+        } else {
+            format!("Press Delete again to delete \u{201c}{}\u{201d}.\nIt is taken off your calendar. It can't be undone here.", event.subject)
+        };
+        self.cal_delete_asked = Some((event.id, said.clone()));
+        self.status = Some(said);
+        cx.notify();
     }
 
     /// The right-click menu on one of our events.
@@ -829,7 +875,7 @@ impl AppRoot {
         let client = self.client.clone();
         self.spawn_api(cx, async move { client.delete_event(calendar_id.as_deref(), &id).await }, |this, result, cx| {
             if let Err(e) = result {
-                this.status = Some(format!("Couldn't delete the event: {e:#}"));
+                this.status = Some(format!("Couldn't delete the event. It is still on the calendar.\n{}", as_sentence(&format!("{e:#}"))));
             }
             this.calendar_changed(cx);
             cx.notify();
@@ -841,13 +887,8 @@ impl AppRoot {
         let t = Theme::current(cx);
         let id = event.id.clone();
         // A meeting with people invited is cancelled for them all; an
-        // appointment of one's own is only taken off the calendar. (Who is
-        // invited comes with its details; until they are in, a Teams
-        // meeting is taken to have people in it.)
-        let shared = match self.event_details.get(&event.id) {
-            Some(details) => !details.attendees.is_empty(),
-            None => event.online || event.join_url.is_some(),
-        };
+        // appointment of one's own is only taken off the calendar.
+        let shared = self.event_has_people(&event);
         let (label, armed, consequence) = if shared {
             ("Cancel meeting…", "Cancel it for everyone? Click again", "Everyone invited is told the meeting is canceled, and it leaves every calendar. It can't be undone here.")
         } else {
@@ -990,7 +1031,7 @@ impl AppRoot {
     ) {
         self.cal_set_times(&event_id, (start, end));
         let subject = self.events.iter().find(|e| e.id == event_id).map(|e| e.subject.clone()).unwrap_or_default();
-        let said = format!("Moved \"{subject}\" to {}.", when_words((start, end)));
+        let said = format!("Moved \u{201c}{subject}\u{201d} to {}.", moved_words(original, (start, end)));
         let moved_subject = subject.clone();
         self.cal_undo = Some(CalChange { event_id: event_id.clone(), subject, from: original, to: (start, end), said: said.clone() });
         self.cal_redo = None;
@@ -1010,7 +1051,7 @@ impl AppRoot {
                 this.cal_undo = None;
                 // (What happened and where it is now, then the reason on a
                 // line of its own.)
-                this.status = Some(format!("Couldn't move \"{moved_subject}\". It's back at {}.\n{e:#}", when_words(original)));
+                this.status = Some(format!("Couldn't move \u{201c}{moved_subject}\u{201d}. It's back at {}.\n{}", when_words(original), as_sentence(&format!("{e:#}"))));
             }
             this.calendar_changed(cx);
             cx.notify();
@@ -1025,7 +1066,7 @@ impl AppRoot {
         let Some(event) = self.cal_focus.clone().and_then(|id| self.events.iter().find(|e| e.id == id).cloned()) else { return false };
         let (Some(start), Some(end)) = (event.start.map(|s| s.naive_local()), event.end.map(|e| e.naive_local())) else { return true };
         if !self.event_is_ours(&event) {
-            self.status = Some(format!("\"{}\" isn't yours to move: only its organizer can.", event.subject));
+            self.status = Some(format!("\u{201c}{}\u{201d} isn't yours to move: only its organizer can.", event.subject));
             cx.notify();
             return true;
         }
@@ -1153,7 +1194,9 @@ impl AppRoot {
         });
         // A series is one row, its next occurrence (or its latest), the
         // rest folded under it until asked for.
-        let key_of = |e: &EventVm| e.series.then(|| format!("{}|{}", e.subject.to_lowercase(), e.start.map(|s| s.format("%H:%M").to_string()).unwrap_or_default()));
+        // (By its name as shown: an occurrence called off is "Canceled:
+        // …" to the service and still one of its series here.)
+        let key_of = |e: &EventVm| e.series.then(|| format!("{}|{}", shown_subject(e).to_lowercase(), e.start.map(|s| s.format("%H:%M").to_string()).unwrap_or_default()));
         let mut groups: Vec<(Option<String>, Vec<&EventVm>)> = Vec::new();
         for e in events {
             let key = key_of(e);
@@ -1162,9 +1205,13 @@ impl AppRoot {
                 None => groups.push((key, vec![e])),
             }
         }
-        for (key, held) in groups.into_iter().take(8) {
+        for (key, mut held) in groups.into_iter().take(8) {
             let open = key.is_some() && self.cal_find_open == key;
             let more = held.len() - 1;
+            // (A series is headed by an occurrence still on, where it has one.)
+            if let Some(live) = held.iter().position(|e| !e.cancelled) {
+                held[..=live].rotate_right(1);
+            }
             let mut held = held.into_iter();
             if let Some(first) = held.next() {
                 hits.push(FindHit::Event { event: first.clone(), more, key, nested: false });
@@ -1242,7 +1289,7 @@ impl AppRoot {
                     )
                     .when(ix == 0, |d| d.child(key_cap("Enter", &t))),
                 FindHit::Event { event: e, more, key, nested } => {
-                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                    let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
                     let when = match (e.start, e.end) {
                         (Some(s), _) if e.all_day => format!("{} · all day", day_words(s.date_naive())),
                         (Some(s), Some(en)) => format!("{} · {} – {}", day_words(s.date_naive()), s.format("%-I:%M"), en.format("%-I:%M %p")),
@@ -1252,6 +1299,8 @@ impl AppRoot {
                     // (A series' row says which occurrence it is.)
                     let upcoming = e.end.is_some_and(|end| end >= chrono::Local::now());
                     let when = if *more > 0 { format!("{} {when} · repeats", if upcoming { "Next:" } else { "Last:" }) } else { when };
+                    // (One called off, under its series: said in words too.)
+                    let when = if *nested && e.cancelled { format!("{when} · canceled") } else { when };
                     let open = key.is_some() && self.cal_find_open == *key;
                     let unfold = key.clone().filter(|_| *more > 0).map(|key| {
                         div()
@@ -1286,7 +1335,7 @@ impl AppRoot {
                                 .min_w_0()
                                 // (An occurrence under its series is its day and time alone.)
                                 .when(!*nested, |d| d.child(div().map(|d| self.name_clip(d)).text_size(px(13.5)).text_color(t.text).when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary)).child(self.name_el(shown_subject(e)))))
-                                .child(div().text_size(px(12.)).text_color(if *nested { t.text_secondary } else { t.text_tertiary }).child(when)),
+                                .child(div().text_size(px(12.)).text_color(if *nested && !e.cancelled { t.text_secondary } else { t.text_tertiary }).when(*nested && e.cancelled, |d| d.line_through()).child(when)),
                         )
                         .children(unfold)
                         .when(ix == 0, |d| d.child(key_cap("Enter", &t)))
@@ -1330,7 +1379,7 @@ impl AppRoot {
         overlay::Overlay::modal("cal-find").dim(0.4).render(panel.into_any_element(), overlay::Layer::CalFind, cx)
     }
 
-    /// Whether an event is ours to stretch, move or delete: one we    /// Whether an event is ours to stretch, move or delete: one we
+    /// Whether an event is ours to stretch, move or delete: one we
     /// organised on our own calendar, or any on a shared calendar we have
     /// editor rights to (a department's), as the official client lets
     /// an editor move what anyone put there.
@@ -2441,8 +2490,23 @@ impl AppRoot {
         // Each hour's label sits on its line (midnight's, at the very top,
         // goes without, as does one the time-now pill would cover).
         let mut gutter = v_flex().w(px(GUTTER_W)).flex_none().relative();
+        // What a gesture is changing, as hours of the day: the start of a
+        // meeting being carried, the edge being stretched, both ends of a
+        // window being drawn. Said on the axis, where the pointer isn't
+        // over it.
+        let hours = |at: chrono::NaiveDateTime| at.hour() as f32 + at.minute() as f32 / 60.;
+        let gesture_at: Vec<f32> = match &self.cal_drag {
+            Some(CalDrag::Move { start, moved: true, .. }) => vec![hours(*start)],
+            Some(CalDrag::Resize { top: true, start, .. }) => vec![hours(*start)],
+            Some(CalDrag::Resize { top: false, start, end, .. }) => vec![if end.date() > start.date() { 24. } else { hours(*end) }],
+            Some(CalDrag::Create { anchor_min, cur_min, .. }) if anchor_min != cur_min => {
+                let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
+                vec![a as f32 / 60., b.max(a + 30) as f32 / 60.]
+            }
+            _ => Vec::new(),
+        };
         for h in 0..24u32 {
-            let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25;
+            let under_now = range_has_today && (h as f32 - now_frac).abs() < 0.25 || gesture_at.iter().any(|at| (h as f32 - at).abs() < 0.25);
             gutter = gutter.child(
                 div().relative().h(px(HOUR_H)).w_full().when(h > 0 && !under_now, |d| {
                     d.child(
@@ -2477,6 +2541,26 @@ impl AppRoot {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(gpui::white())
                     .child(now.format("%-I:%M").to_string()),
+            );
+        }
+
+        for at in &gesture_at {
+            gutter = gutter.child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .top(px((at * HOUR_H - 9.).min(24. * HOUR_H - 18.)))
+                    .px(px(5.))
+                    .h(px(18.))
+                    .rounded(px(4.))
+                    // (The text's colour, not the accent's: that one is now.)
+                    .bg(t.text)
+                    .flex()
+                    .items_center()
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.canvas)
+                    .child(format_minute((at * 60.).round() as i64).trim_end_matches(" AM").trim_end_matches(" PM").to_string()),
             );
         }
 
@@ -2563,7 +2647,7 @@ impl AppRoot {
             // dropped (kloq's origin ghost, at 40%).
             let ghost = match &self.cal_drag {
                 Some(CalDrag::Resize { event_id, original, .. }) | Some(CalDrag::Move { event_id, original, moved: true, .. }) if original.0.date() == day => {
-                    self.events.iter().find(|e| e.id == *event_id).map(|e| (e.subject.clone(), if e.calendar.is_some() { t.success } else { t.accent }, *original))
+                    self.events.iter().find(|e| e.id == *event_id).map(|e| (e.subject.clone(), if e.calendar.is_some() { t.success } else { t.calendar_own() }, *original))
                 }
                 _ => None,
             };
@@ -2618,14 +2702,41 @@ impl AppRoot {
                 .collect();
             timed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             let (timed, _) = set_aside_cancelled(timed);
-            let laid = lay_out_lanes(&timed);
+            // The window being blocked out (once the pointer has drawn
+            // something: a press alone shows nothing), held there while
+            // its small sheet is open.
+            let drawing: Option<(i64, i64)> = match (&self.cal_drag, self.new_event.as_ref()) {
+                (Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }), _) if *drag_col == col_ix && cur_min != anchor_min => {
+                    let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
+                    Some((a, b.max(a + 30)))
+                }
+                (None, Some(draft)) if draft.view == super::new_event::EventView::Quick && !draft.all_day && draft.start.date() == day => {
+                    Some((minutes_into(day, draft.start), minutes_into(day, draft.end).max(minutes_into(day, draft.start) + 15)))
+                }
+                _ => None,
+            };
+            // It takes a lane among the day's meetings, so a meeting it
+            // runs into is still read beside it, in its own half. (While
+            // it is being made the day's overlapping meetings stand side
+            // by side whatever the column's width, not stacked in a block.)
+            let draft = EventVm { id: DRAFT_ID.into(), ..Default::default() };
+            let too_narrow = |laid: &[(usize, usize, (f32, f32, &EventVm))]| laid.iter().map(|(_, lanes, _)| *lanes).max().is_some_and(|most| most > 1 && col_w > 0. && col_w / (most as f32) < SIDE_BY_SIDE_MIN_W);
+            let laid = match drawing {
+                Some((a, b)) => {
+                    let mut all = timed.clone();
+                    all.push((a as f32 / 60., b as f32 / 60., &draft));
+                    all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    lay_out_lanes(&all)
+                }
+                None => lay_out_lanes(&timed),
+            };
             // Meetings that overlap stand on one ground, in the tone the
             // agenda lists them under: a conflict is one thing to settle,
             // not two small cards to read.
             // Where the column has the width, they stand side by side, each
             // a card of its own (solid once accepted, dashed while an answer
             // is owed); only lanes too narrow to read stack in one block.
-            let stack = laid.iter().map(|(_, lanes, _)| *lanes).max().is_some_and(|most| most > 1 && col_w > 0. && col_w / (most as f32) < SIDE_BY_SIDE_MIN_W);
+            let stack = drawing.is_none() && too_narrow(&laid);
             let mut conflicts: Vec<(f32, f32, usize)> = Vec::new();
             for (_, _, (sf, ef, _)) in laid.iter().filter(|(_, lanes, _)| stack && *lanes > 1) {
                 match conflicts.last_mut() {
@@ -2679,8 +2790,48 @@ impl AppRoot {
                         ),
                 );
             }
+            // The window being made, in the lane it has.
+            let draft_block = |lane: usize, lanes: usize, (a, b): (i64, i64)| {
+                let lanes = lanes.max(1) as f32;
+                div()
+                    .absolute()
+                    .left(gpui::relative(lane as f32 / lanes))
+                    .w(gpui::relative(1. / lanes))
+                    .top(px(a as f32 / 60. * HOUR_H))
+                    .h(px((b - a) as f32 / 60. * HOUR_H))
+                    .px(px(2.))
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(5.))
+                            // (Opaque, so what is under it doesn't read through
+                            // its own words.)
+                            .bg(crate::theme::mix(t.canvas, t.accent, 0.3))
+                            .border_1()
+                            .border_color(t.accent)
+                            .overflow_hidden()
+                            .px_1()
+                            .py(px(1.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            // (Its range where that fits, else its start whole:
+                            // never a time cut short, as on a saved card.)
+                            .child(div().truncate().child({
+                                let whole = format!("{} – {}", format_minute(a), format_minute(b));
+                                let room = col_w / lanes - 18.;
+                                if col_w <= 0. || line_px(&whole) <= room { whole } else { format_minute(a) }
+                            })),
+                    )
+            };
             let mut stacked = vec![0usize; conflicts.len()];
             for &(lane, lanes, (sf, ef, e)) in &laid {
+                if e.id == DRAFT_ID {
+                    if let Some(window) = drawing {
+                        col = col.child(draft_block(lane, lanes, window));
+                    }
+                    continue;
+                }
                 let ours = self.event_is_ours(e);
                 let active = stretching.as_ref().is_some_and(|(id, ..)| *id == e.id);
                 let room = match (days >= 7, lanes) {
@@ -2761,51 +2912,6 @@ impl AppRoot {
                 });
                 col = col.child(event_block(e, &t, at, &app, self.prefs.streamer_mode, ours.then_some(col_ix), active, avatar));
             }
-            // The window being blocked out.
-            // (Once the pointer has drawn something: a press alone shows
-            // nothing. And held there while its small sheet is open.)
-            let drawing: Option<(i64, i64)> = match (&self.cal_drag, self.new_event.as_ref()) {
-                (Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }), _) if *drag_col == col_ix && cur_min != anchor_min => {
-                    let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
-                    Some((a, b.max(a + 30)))
-                }
-                (None, Some(draft)) if draft.view == super::new_event::EventView::Quick && !draft.all_day && draft.start.date() == day => {
-                    Some((minutes_into(day, draft.start), minutes_into(day, draft.end).max(minutes_into(day, draft.start) + 15)))
-                }
-                _ => None,
-            };
-            if let Some((a, b)) = drawing {
-                // (Where it runs into a meeting it stands in the
-                // column's trailing half, the meeting still read beside it.)
-                let (from, to) = (a as f32 / 60., b as f32 / 60.);
-                let beside = laid.iter().any(|&(_, _, (s, en, other))| !other.cancelled && s < to && from < en);
-                col = col.child(
-                    div()
-                        .absolute()
-                        .map(|d| if beside { d.left(gpui::relative(0.5)) } else { d.left(px(2.)) })
-                        .right(px(2.))
-                        .top(px(a as f32 / 60. * HOUR_H))
-                        .h(px((b - a) as f32 / 60. * HOUR_H))
-                        .rounded(px(5.))
-                        // (Opaque, so what is under it doesn't read through
-                        // its own words.)
-                        .bg(crate::theme::mix(t.canvas, t.accent, 0.3))
-                        .border_1()
-                        .border_color(t.accent)
-                        .overflow_hidden()
-                        .px_1()
-                        .py(px(1.))
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text)
-                        .child(div().truncate().child(if beside {
-                            // (In half a column: its two times alone.)
-                            format!("{} – {}", format_minute(a).trim_end_matches(" AM").trim_end_matches(" PM"), format_minute(b).trim_end_matches(" AM").trim_end_matches(" PM"))
-                        } else {
-                            format!("{} – {}", format_minute(a), format_minute(b))
-                        })),
-                );
-            }
             // The now line's dot marks today's column; the line itself
             // runs across every day, below.
             if is_today {
@@ -2860,7 +2966,7 @@ impl AppRoot {
         let room = (((row_h - 10. - 24.) / 18.).floor() as usize).max(2);
         // A weekend with nothing on it gives its width to the working days.
         let weekend_empty = (0..weeks).all(|week| [0, 6].iter().all(|dow| self.events_on(grid_start + chrono::Duration::days(week * 7 + dow)).is_empty()));
-        let weekend_w = if weekend_empty { self.chat_area_w * 0.55 / 6.1 } else { self.chat_area_w / 7. };
+        let weekend_w = if weekend_empty { 48. } else { self.chat_area_w / 7. };
         let weekday_w = (self.chat_area_w - 2. * weekend_w) / 5.;
         let col_w = |dow: i64| if dow == 0 || dow == 6 { weekend_w } else { weekday_w };
         let mut grid = v_flex().h_full();
@@ -2917,77 +3023,103 @@ impl AppRoot {
                 // the date, so it takes no line from a name. Widths are
                 // judged by the letters.
                 let cell_w = col_w(dow);
-                // (Of a row: the cell's padding and its own, its dot and
+                // (Of a row: the cell's padding and its own, its mark and
                 // gaps; then its start's.)
-                let (row_over, time_w) = (30., 34.);
+                let (row_over, time_w) = (26., 31.);
                 let name_px = |e: &EventVm| line_px(shown_subject(e)) * 0.92;
-                // (Whether a name and its start share a line.)
-                let beside = |e: &EventVm| e.all_day || name_px(e) + time_w <= cell_w - row_over;
+                // One line a meeting, its start in quieter text at the
+                // row's end: left out only where the name would be left
+                // under eight letters' room and doesn't fit beside it
+                // (its time is then under the pointer).
+                let timed_row = |e: &EventVm| !e.all_day && (name_px(e) + time_w <= cell_w - row_over || cell_w - row_over - time_w >= 46.);
                 let live_n = evs.iter().filter(|e| !e.cancelled).count();
-                let mut plan: Vec<(&EventVm, bool)> = Vec::new();
-                let mut spare = room.saturating_sub(live_n);
-                for e in evs.iter().filter(|e| !e.cancelled).take(room) {
-                    let second = spare > 0 && !beside(e);
-                    if second {
-                        spare -= 1;
-                    }
-                    plan.push((*e, second));
-                }
-                plan.extend(evs.iter().filter(|e| e.cancelled).take(spare).map(|e| (*e, false)));
+                let mut plan: Vec<&EventVm> = evs.iter().filter(|e| !e.cancelled).take(room).copied().collect();
+                let spare = room.saturating_sub(plan.len());
+                plan.extend(evs.iter().filter(|e| e.cancelled).take(spare).copied());
                 let more = evs.len() - plan.len();
                 // (Only cancelled ones left out: said as that.)
                 let more_words = if live_n <= room { format!("+{more} canceled") } else { format!("+{more} more") };
-                cell = cell.child(h_flex().items_center().justify_between().child(date).children((more > 0).then(|| {
-                    // (The rest are a click away, in the day.)
-                    div()
-                        .id(SharedString::from(format!("month-more-{day}")))
-                        .px_1()
-                        .rounded_sm()
-                        .text_size(px(10.5))
-                        .text_color(t.text_tertiary)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay).text_color(t.text))
-                        .child(more_words)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
-                })));
+                // Meetings that share a time on it: the conflict's own
+                // colour beside its date, as the bar counts them.
+                let clashes = self.day_conflicts(day);
+                cell = cell.child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(date)
+                        .children((clashes > 0).then(|| {
+                            let tip = SharedString::from(if clashes == 1 { "Meetings here share a time".to_string() } else { format!("{clashes} groups of meetings here share a time") });
+                            div()
+                                .id(SharedString::from(format!("month-clash-{day}")))
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(t.warning)
+                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        }))
+                        .child(div().flex_1())
+                        .children((more > 0).then(|| {
+                            // (The rest are a click away, in the day.)
+                            div()
+                                .id(SharedString::from(format!("month-more-{day}")))
+                                .px_1()
+                                .rounded_sm()
+                                .text_size(px(10.5))
+                                .text_color(t.text_tertiary)
+                                .cursor_pointer()
+                                .hover(|d| d.bg(t.overlay).text_color(t.text))
+                                .child(more_words)
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
+                        })),
+                );
                 // As Google's month reads: an all-day event a bar in its
-                // calendar's colour, a timed one its colour's dot, its
-                // name, then its start.
-                for (e, second) in plan {
+                // calendar's colour, a timed one a mark, its name, then
+                // its start. The mark is how you answered, as the grid's
+                // cards say it: its calendar's dot once accepted (or
+                // yours), a ring while an answer is owed, a question for
+                // tentative, a barred circle for declined.
+                for e in plan {
                     let ev = e.clone();
-                    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+                    let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
                     let focused = self.cal_focus.as_deref() == Some(e.id.as_str());
                     let name = shown_subject(e);
-                    let time = e.start.filter(|_| !e.all_day).map(|s| s.format("%-I:%M").to_string());
-                    // On one line its start ends the row, unless that
-                    // would leave the name under ten letters' room: then
-                    // the name has the row (its time is under the
-                    // pointer). With a second line the name is whole on
-                    // the first and its start under it, or a long name
-                    // has both.
-                    let time_beside = !second && (beside(e) || cell_w - row_over - time_w >= 65.);
-                    let time_under = second && name_px(e) <= cell_w - row_over + 4.;
+                    let time = e.start.filter(|_| timed_row(e)).map(|s| s.format("%-I:%M").to_string());
+                    let answer = drawn_response(e);
+                    let declined = !e.cancelled && answer == Some("Declined");
+                    let mark: AnyElement = match answer {
+                        _ if e.cancelled => div().size(px(6.)).rounded_full().bg(hue.opacity(0.4)).into_any_element(),
+                        Some("Accepted") | Some("Organizer") => div().size(px(6.)).rounded_full().bg(hue).into_any_element(),
+                        Some("TentativelyAccepted") => icon("circle-help", 10., t.text).into_any_element(),
+                        Some("Declined") => icon("ban", 10., t.text_tertiary).into_any_element(),
+                        _ => div().size(px(7.)).rounded_full().border_1().border_color(t.text).into_any_element(),
+                    };
+                    let said = match answer {
+                        _ if e.cancelled => "Canceled",
+                        Some("Organizer") => "Your meeting",
+                        Some("Accepted") => "Accepted",
+                        Some("TentativelyAccepted") => "Tentative",
+                        Some("Declined") => "Declined",
+                        _ => "Awaiting your answer",
+                    };
                     let tip = SharedString::from(match (e.start, e.end) {
-                        (Some(s), Some(en)) if !e.all_day => format!("{name} · {} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+                        (Some(s), Some(en)) if !e.all_day => format!("{name} · {} – {} · {said}", s.format("%-I:%M"), en.format("%-I:%M %p")),
                         _ => name.to_string(),
                     });
-                    let time_el = |time: String| div().flex_none().text_size(px(10.5)).text_color(t.text_tertiary).child(time);
                     cell = cell.child(
                         h_flex()
                             .id(SharedString::from(format!("evm-{}", e.id)))
-                            .map(|d| if second { d.items_start().overflow_hidden().line_height(px(15.)) } else { self.name_clip(d) })
-                            .gap(px(4.))
+                            .map(|d| self.name_clip(d))
+                            .gap(px(3.))
                             .text_size(px(11.))
-                            .px_1()
+                            .px(px(2.))
                             .rounded_sm()
-                            .text_color(t.text)
+                            .text_color(if declined { t.text_tertiary } else { t.text })
                             .when(e.all_day, |d| d.bg(hue.opacity(0.18)))
                             .hover(|d| d.bg(hue.opacity(0.26)))
                             // (The one the keyboard is on.)
                             .when(focused, |d| d.bg(t.overlay_strong).border_1().border_color(t.accent))
                             .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                             .when(!self.prefs.streamer_mode, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
-                            .when(!e.all_day, |d| d.child(div().flex_none().size(px(6.)).rounded_full().bg(hue).when(second, |d| d.mt(px(4.5)))))
+                            .when(!e.all_day, |d| d.child(div().flex_none().w(px(9.)).flex().justify_center().child(mark)))
                             .cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, {
                                 let ev = ev.clone();
@@ -2998,14 +3130,8 @@ impl AppRoot {
                                 })
                             })
                             .on_click(cx.listener(move |this, c: &gpui::ClickEvent, _, cx| this.event_clicked(ev.clone(), c, cx)))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().min_w_0().map(|d| if second && !time_under && !self.prefs.streamer_mode { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(self.name_el(name)))
-                                    .children(time.clone().filter(|_| time_under).map(&time_el)),
-                            )
-                            .children(time.filter(|_| time_beside).map(&time_el)),
+                            .child(div().flex_1().min_w_0().truncate().child(self.name_el(name)))
+                            .children(time.map(|time| div().flex_none().text_size(px(10.)).text_color(t.text_tertiary).child(time))),
                     );
                 }
                 row = row.child(cell);
@@ -3050,7 +3176,7 @@ fn all_day_span(e: &EventVm) -> (chrono::NaiveDate, chrono::NaiveDate) {
 /// cards have it), and an edge mark where it continues past the visible
 /// days.
 fn allday_chip(e: &EventVm, continues_before: bool, continues_after: bool, t: &Theme, streamer: bool) -> AnyElement {
-    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+    let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
     h_flex()
         .size_full()
         .map(|d| clip_name(d, streamer))
@@ -3143,6 +3269,8 @@ const CONFLICT_HEAD_H: f32 = 17.;
 const EVENT_SHEET_W: f32 = 460.;
 /// The narrowest a lane is for meetings to stand side by side as cards.
 const SIDE_BY_SIDE_MIN_W: f32 = 92.;
+/// The id the window being made has among a day's meetings, for its lane.
+const DRAFT_ID: &str = "\u{0}draft";
 
 /// The time the calendar takes as now: the clock's, or in a test copy
 /// `TEAMS_DEBUG_NOW=HH:MM` today, so the now line can be looked at
@@ -3157,6 +3285,17 @@ pub(super) fn cal_now() -> chrono::DateTime<chrono::Local> {
         .and_then(|at| chrono::NaiveTime::parse_from_str(&at, "%H:%M").ok())
         .and_then(|at| now.date_naive().and_time(at).and_local_timezone(chrono::Local).single())
         .unwrap_or(now)
+}
+
+/// How the user answered a meeting, as the calendar draws it: the
+/// service's word, or in a test copy that asks for it one of the answers
+/// still owed in turn, so each can be looked at (see `cal_debug`).
+fn drawn_response(e: &EventVm) -> Option<&str> {
+    let answer = e.response.as_deref();
+    if !matches!(answer, Some("Accepted") | Some("Organizer")) && cal_debug("TEAMS_DEBUG_CAL_ANSWERS") {
+        return [None, Some("TentativelyAccepted"), Some("Declined")][e.subject.len() % 3];
+    }
+    answer
 }
 
 /// How much width an event's card has across.
@@ -3180,16 +3319,16 @@ enum Room {
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
     let Placement { top, height, lane, lanes, room, width, in_conflict, lines, row, picked, shares_time } = at;
-    // (A test copy's look at every answer: see `cal_debug`.)
+    // (A test copy's look at every answer: see `drawn_response`.)
     let stand_in;
-    let e = if !matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer")) && cal_debug("TEAMS_DEBUG_CAL_ANSWERS") {
-        stand_in = EventVm { response: [None, Some("TentativelyAccepted"), Some("Declined")][e.subject.len() % 3].map(String::from), ..e.clone() };
+    let e = if drawn_response(e) != e.response.as_deref() {
+        stand_in = EventVm { response: drawn_response(e).map(String::from), ..e.clone() };
         &stand_in
     } else {
         e
     };
     // Shared calendars get the second hue so they read apart from your own.
-    let hue = if e.calendar.is_some() { t.success } else { t.accent };
+    let hue = if e.calendar.is_some() { t.success } else { t.calendar_own() };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
     // now line, a gridline) doesn't show through it.
     // A neutral raised card, the calendar's colour in its leading bar
@@ -3289,6 +3428,21 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // is its name over its time's range.
     let one_row = height < 34.0 && !in_conflict;
     let cramped = room == Room::Cramped;
+    // A meeting that is on, or starts within five minutes, has Join on
+    // its card: the pre-join screen, as its sheet's Join opens.
+    let joinable = !e.cancelled
+        && !in_conflict
+        && e.join_url.is_some()
+        && e.start.zip(e.end).is_some_and(|(s, en)| {
+            let now = cal_now();
+            now >= s - chrono::Duration::minutes(5) && now < en
+        });
+    // Join and the card's time share the line under its name where the
+    // time (its start, at the least) fits beside the button; in a
+    // narrower card the time keeps its line and Join has one under it.
+    let beside_join = |text: &str| width <= 0. || line_px(text) + 44. <= width - 20.;
+    let join_under = joinable && !one_row && !e.start.is_some_and(|s| beside_join(&s.format("%-I:%M %p").to_string()));
+    let join_line = if join_under { 20. } else { 0. };
     // The title comes first: it wraps to a second line where there's
     // height, the time and place take the rows left under it, and side by
     // side a card is the title and its start alone, the place and the
@@ -3309,20 +3463,23 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let title_rows = if in_conflict {
         lines.max(1)
     } else if cramped {
-        (((height - 8. - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
+        (((height - 8. - join_line - if shows_time { 16. } else { 0. }) / 13.).floor() as usize).max(1)
     } else {
         // The lines its height holds, under its own padding and over its
         // time's row: two in a half hour, a third in an hour.
         let pad = if height < 40. { 4. } else { 8. };
         // (Beside another meeting its lines are set a pixel closer, so an
         // hour's card holds three of its name over its time.)
-        let line = if side || height < 48. { 15. } else { 16. };
-        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, 3)
+        let line = if side || height < 48. || join_under { 15. } else { 16. };
+        // (With Join on the card the line under the name is taller, and
+        // the name has two lines at most: Join and the time are whole.)
+        (((height - 2. - pad - join_line - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, if joinable { 2 } else { 3 })
     };
     // (What was cancelled is struck through: it needn't say "Canceled:" too.)
     let name = shown_subject(e);
     let subject = if cramped && wrap_title && width > 0. {
-        cut_at_word(name, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
+        // (Less the room its answer's mark has in its corner.)
+        cut_at_word(name, ((width - if in_conflict { 30. } else if unanswered { 29. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
     } else {
         name.to_string()
     };
@@ -3357,17 +3514,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // (Its start gives way before the name is left under ten letters'
     // room: the strip's own place on the grid says when.)
     let start = start.filter(|time| width <= 0. || width - 13. - line_px(time) - if unanswered { 26. } else { 10. } >= line_px(name).min(65.));
-    // A meeting that is on, or starts within five minutes, has Join on
-    // its card: the pre-join screen, as its sheet's Join opens.
-    let join_pill = (!e.cancelled && !in_conflict)
+    let join_pill = joinable
         .then(|| e.join_url.clone())
         .flatten()
-        .filter(|_| {
-            e.start.zip(e.end).is_some_and(|(s, en)| {
-                let now = cal_now();
-                now >= s - chrono::Duration::minutes(5) && now < en
-            })
-        })
         .map(|url| {
             let (app, subject) = (app.clone(), e.subject.clone());
             div()
@@ -3393,15 +3542,28 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .into_any_element()
         });
     let (strip_join, card_join) = if one_row { (join_pill, None) } else { (None, join_pill) };
+    // A strip with a day's width to itself has its time beside its name,
+    // not a column's width away; in a week's column the starts keep to
+    // the trailing edge, where they line up.
+    let roomy_strip = one_row && width >= 300.;
     // (A strip with Join on it leaves its start to the grid.)
     let start = start.filter(|_| strip_join.is_none());
     // A card's line under its name: its time (never cut), then its
     // answer in words where the whole line still fits. Beside Join the
-    // time gives way where the two don't fit: it is on now.
-    let time_line = match &card_join {
-        Some(_) => (width <= 0. || line_px(&range) + 44. <= width - 20.).then(|| range.clone()),
-        None => Some(cue.map(|cue| format!("{range} · {cue}")).filter(|line| fits(line)).unwrap_or_else(|| range.clone())),
+    // time is still whole: its range where that fits beside the button,
+    // else its two times alone, else its start.
+    let time_line = match (&card_join, e.start, e.end) {
+        // (Over Join: the card's usual time, where it has the height for
+        // the name, the time and the button.)
+        (Some(_), ..) if join_under => (height >= 58.).then(|| range.clone()),
+        (Some(_), Some(s), Some(en)) => {
+            let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
+            Some(if beside_join(&whole_range) { whole_range.clone() } else if beside_join(&bare) { bare } else { s.format("%-I:%M %p").to_string() })
+        }
+        (Some(_), ..) => Some(range.clone()),
+        (None, ..) => Some(cue.map(|cue| format!("{range} · {cue}")).filter(|line| fits(line)).unwrap_or_else(|| range.clone())),
     };
+    let (join_beside, join_below) = if join_under { (None, card_join) } else { (card_join, None) };
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -3417,11 +3579,11 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // card's title is what tells it from its neighbour.
                 // On one row the title has what the start and the mark
                 // leave, and they sit at the trailing edge, card after card.
-                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped, |d| d.flex_1()) })
+                .map(|d| if wrap_title { d.flex_1().line_clamp(title_rows).text_ellipsis() } else { clip_name(d, streamer).when(one_row && !cramped && !roomy_strip, |d| d.flex_1()) })
                 .text_size(px(if in_conflict { 12. } else if cramped { 10.5 } else { 12. }))
                 .when(cramped, |d| d.line_height(px(if in_conflict { CONFLICT_LINE_H } else { 13. })))
                 // A card's lines set close, so a long title has its rows.
-                .when(!cramped && !one_row, |d| d.line_height(px(if side || height < 48. { 15. } else { 16. })))
+                .when(!cramped && !one_row, |d| d.line_height(px(if side || height < 48. || join_under { 15. } else { 16. })))
                 .font_weight(FontWeight::MEDIUM)
                 // (Ended: its name a little back, still the text's colour
                 // in the main; its ground and its time are what dim.)
@@ -3435,10 +3597,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(unanswered && !one_row, |d| d.pr(px(15.)))
         // (Its start in a column of its own width at the card's end, so
         // starts line up down a day and a title is cut the same way.)
-        .children(start.map(|s| div().flex_none().pl(px(2.)).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
+        .children(start.map(|s| div().flex_none().pl(px(if roomy_strip { 6. } else { 2. })).text_size(px(11.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.7) }).child(s)))
         .children(strip_join);
     let detail = |text: String| {
-        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
+        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side || join_under, |d| d.line_height(px(15.))).text_color(if past { t.text_tertiary } else { t.text_secondary }).child(text)
     };
     // The whole title and time under the pointer, whatever the card had
     // room for.
@@ -3522,11 +3684,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                     .w_full()
                     .gap(px(4.))
                     .items_center()
-                    .children(card_join)
+                    .children(join_beside)
                     .children(time_line.map(|line| detail(line)))
                     .child(div().flex_1())
                     .children(avatar),
             )
+            .children(join_below.map(|join| h_flex().child(join)))
         })
         .when(shows_place, |d| d.child(detail(place)))
         .when_some(ours, |d, col| {
@@ -3571,7 +3734,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // the accent, a pixel clear of the card.
         .when(picked, |d| {
             let side = if lanes > 1. { 0. } else { -1. };
-            d.child(div().absolute().top(px(-3.)).bottom(px(-3.)).left(px(side)).right(px(side)).rounded(px(8.)).border_2().border_color(t.accent))
+            // (On a band of the canvas, so that where it crosses the now
+            // line the two don't read as one shape.)
+            d.child(div().absolute().top(px(-5.)).bottom(px(-5.)).left(px(side - 2.)).right(px(side - 2.)).rounded(px(10.)).border_2().border_color(t.canvas))
+                .child(div().absolute().top(px(-3.)).bottom(px(-3.)).left(px(side)).right(px(side)).rounded(px(8.)).border_2().border_color(t.accent))
         })
         .into_any_element()
 }
@@ -3634,8 +3800,15 @@ fn cut_at_word(text: &str, per_line: usize, rows: usize) -> String {
     let mut used = 0;
     for word in &words {
         let len = word.chars().count();
+        // A word longer than a line is cut there, after what came before
+        // it: never left to break across lines.
         if len > per_line {
-            return text.to_string();
+            let kept = lines.concat().join(" ");
+            if lines.len() >= rows.max(1) {
+                return format!("{kept}…");
+            }
+            let head: String = word.chars().take(per_line - 1).collect();
+            return format!("{kept}{}{head}…", if kept.is_empty() { "" } else { " " });
         }
         match lines.last_mut() {
             Some(line) if used + 1 + len <= per_line => {
@@ -3671,15 +3844,21 @@ fn cut_at_word(text: &str, per_line: usize, rows: usize) -> String {
 mod cut_tests {
     use super::cut_at_word;
 
-    /// A title too long for its lines ends at a word; one that fits, or
-    /// whose first word alone is too long, is left as it is.
+    /// A title too long for its lines ends at a word; one that fits is
+    /// left as it is.
+    #[test]
+    fn a_word_longer_than_a_line_is_cut_and_not_broken() {
+        assert_eq!(cut_at_word("Interview Schedule", 6, 2), "Inter…");
+        assert_eq!(cut_at_word("Ask Contributions today", 8, 2), "Ask Contrib…");
+    }
+
     #[test]
     fn a_long_title_is_cut_at_a_word() {
         let title = "Interview Schedule l Shahezad Chaudhari l Web Engineer";
         assert_eq!(cut_at_word(title, 11, 4), "Interview Schedule l Shahezad Chaudhari…");
         assert_eq!(cut_at_word(title, 11, 2), "Interview Schedule…");
         assert_eq!(cut_at_word("[Hold] EXO Edge Interview", 11, 4), "[Hold] EXO Edge Interview");
-        assert_eq!(cut_at_word("Supercalifragilistic meeting", 8, 2), "Supercalifragilistic meeting");
+        assert_eq!(cut_at_word("Supercalifragilistic meeting", 8, 2), "Superca…");
     }
 }
 
@@ -3936,7 +4115,7 @@ fn line_px(text: &str) -> f32 {
 
 /// A meeting's name as a card or a month's row shows it: one that was
 /// cancelled is struck through there, so its "Canceled: " is left off.
-fn shown_subject(e: &EventVm) -> &str {
+pub(super) fn shown_subject(e: &EventVm) -> &str {
     if !e.cancelled {
         return &e.subject;
     }
@@ -3964,6 +4143,25 @@ fn key_cap(key: &str, t: &Theme) -> gpui::Div {
 /// A span of time as a toast says it: "Tue, Nov 10, 2:30 – 3:00 PM".
 fn when_words((start, end): (chrono::NaiveDateTime, chrono::NaiveDateTime)) -> String {
     format!("{}, {} – {}", start.format("%a, %b %-d"), start.format("%-I:%M"), end.format("%-I:%M %p"))
+}
+
+/// Where a move went, as its toast says it: the time alone when it stayed
+/// in its day ("12:00 – 12:30 PM"), its day too when it changed.
+fn moved_words(from: (chrono::NaiveDateTime, chrono::NaiveDateTime), to: (chrono::NaiveDateTime, chrono::NaiveDateTime)) -> String {
+    if from.0.date() == to.0.date() { format!("{} – {}", to.0.format("%-I:%M"), to.1.format("%-I:%M %p")) } else { when_words(to) }
+}
+
+/// A reason as a toast's second line says it, whatever its source: its
+/// first letter a capital, a full stop at its end.
+fn as_sentence(reason: &str) -> String {
+    let reason = reason.trim();
+    let mut letters = reason.chars();
+    let Some(first) = letters.next() else { return String::new() };
+    let mut sentence: String = first.to_uppercase().chain(letters).collect();
+    if !sentence.ends_with(['.', '!', '?']) {
+        sentence.push('.');
+    }
+    sentence
 }
 
 /// A gesture's step in minutes, and its finer one with Alt held (kloq's
@@ -4043,6 +4241,16 @@ mod drag_tests {
         assert!(super::line_px("10:30 – 11:30") <= 100. - 20.);
         assert!(super::line_px("2:00 – 3:00 PM") > 100. - 20.);
         assert!(super::line_px("9:30 – 10:30 AM") <= 140. - 20.);
+    }
+
+    #[test]
+    fn a_reason_reads_as_a_sentence_and_a_move_in_its_day_says_the_time_alone() {
+        assert_eq!(super::as_sentence("write gate: refused"), "Write gate: refused.");
+        assert_eq!(super::as_sentence("Already one. "), "Already one.");
+        assert_eq!(super::as_sentence(""), "");
+        let at = |day: u32, h: u32, m: u32| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap().and_hms_opt(h, m, 0).unwrap();
+        assert_eq!(super::moved_words((at(10, 13, 0), at(10, 13, 30)), (at(10, 12, 0), at(10, 12, 30))), "12:00 – 12:30 PM");
+        assert_eq!(super::moved_words((at(10, 13, 0), at(10, 13, 30)), (at(11, 12, 0), at(11, 12, 30))), "Wed, Nov 11, 12:00 – 12:30 PM");
     }
 
     #[test]

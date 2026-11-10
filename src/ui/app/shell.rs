@@ -512,7 +512,8 @@ impl AppRoot {
     /// ones first) under its heading, with the whole title and time range
     /// a narrow card in the grid can't hold.
     fn today_agenda(&self) -> Vec<crate::ui::sidebar::AgendaItem> {
-        let now = chrono::Local::now();
+        // (The grid's own clock, so the two agree about what is left today.)
+        let now = super::calendar::cal_now();
         let today = now.date_naive();
         let (first, last) = self.cal_range();
         // From the day picked in the days shown (today, until another is
@@ -545,6 +546,7 @@ impl AppRoot {
                     past: true,
                     now: false,
                     cancelled: false,
+                    shared: false,
                     response: "",
                     join: None,
                     join_name: String::new(),
@@ -557,7 +559,8 @@ impl AppRoot {
             // first and whether each is in one.
             let mut conflict_of: Vec<(Option<String>, bool)> = vec![(None, false); events.len()];
             {
-                let span = |e: &EventVm| (!e.all_day).then_some(()).and_then(|_| Some((e.start?, e.end?)));
+                // (A cancelled meeting is at no one's time: no conflict, as on the grid.)
+                let span = |e: &EventVm| (!e.all_day && !e.cancelled).then_some(()).and_then(|_| Some((e.start?, e.end?)));
                 let mut group: Vec<usize> = Vec::new();
                 let mut group_span: Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)> = None;
                 let mut close = |group: &mut Vec<usize>, span: Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>)>| {
@@ -597,10 +600,11 @@ impl AppRoot {
                     id: e.id.clone(),
                     heading: heading.clone().filter(|_| ix == 0),
                     when,
-                    title: e.subject.clone(),
+                    title: super::calendar::shown_subject(e).to_string(),
                     past: !now_or_later || (!e.all_day && e.end.is_some_and(|end| end <= now)),
                     now: !e.all_day && e.start.is_some_and(|s| s <= now) && e.end.is_some_and(|end| end > now),
                     cancelled: e.cancelled,
+                    shared: e.calendar.is_some(),
                     response: match e.response.as_deref() {
                         _ if e.cancelled => "Canceled",
                         Some("Accepted") => "Accepted",
@@ -1527,7 +1531,7 @@ impl AppRoot {
                             })
                             .build(window, cx)
                         })
-                        .child(icon("align-left", 13., t.text_secondary))
+                        .child(icon("layout-list", 13., t.text_secondary))
                         .when(roomy, |d| d.child("Agenda"))
                         // (Beside the sidebar, the conflicts it lists are counted on it.)
                         .when(!roomy && conflicts > 0, |d| {
