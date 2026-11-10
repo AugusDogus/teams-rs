@@ -954,6 +954,7 @@ impl AppRoot {
                 && msg_at > after
                 && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
         });
+        let in_channel = chat!(self).selected.as_deref().is_some_and(teams_model::is_channel);
         let divider = |label: String, color: gpui::Hsla, rule: gpui::Hsla| {
             h_flex()
                 .w_full()
@@ -970,7 +971,9 @@ impl AppRoot {
             .items_center()
             // A day's rules in the faint border tone, its label carrying it;
             // the new-messages line keeps its colour throughout.
-            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, t.border)))
+            // In a channel each post closes on its own rule: the day is a
+            // label in the room between two posts, not a second rule.
+            .when(new_day, |col| col.child(divider(day.clone().unwrap_or_default(), t.text_tertiary, if in_channel { gpui::transparent_black() } else { t.border })))
             .when(unread_line, |col| col.child(divider("New messages".into(), t.accent, t.accent)))
             .child(div().w_full().max_w(px(MAX_W)).child(self.render_message(msg, ix, is_last_own || is_last_seen_own, cx)))
             .into_any_element()
@@ -1910,10 +1913,11 @@ impl AppRoot {
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
-        // A label with a shape of its own as well as the accent, so yours
-        // are found without reading the names.
+        // A label with a shape of its own, so yours are found without
+        // reading the names; neutral, the accent being for what's picked
+        // or to act on.
         let header_name = if msg.from_me {
-            div().px(px(6.)).rounded(px(5.)).bg(t.accent.opacity(0.22)).text_size(px(12.5)).line_height(px(18.)).text_color(t.link()).child("You").into_any_element()
+            div().px(px(6.)).rounded(px(5.)).bg(t.overlay_strong).text_size(px(12.5)).line_height(px(18.)).text_color(t.text).child("You").into_any_element()
         } else {
             self.name_el(&sender_name)
         };

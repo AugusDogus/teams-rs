@@ -1845,7 +1845,7 @@ impl AppRoot {
                         let each = ((to - from) * HOUR_H - CONFLICT_HEAD_H - 2.) / count as f32;
                         let nth = stacked[ix];
                         stacked[ix] += 1;
-                        let lines = (((each - 4.) / CONFLICT_LINE_H).floor() as usize).max(1);
+                        let lines = ((each / CONFLICT_LINE_H).floor() as usize).max(1);
                         (from * HOUR_H + CONFLICT_HEAD_H + nth as f32 * each, each, lines)
                     });
                 let at = match slot {
@@ -2138,7 +2138,7 @@ struct Placement {
 }
 
 /// The line height of a name in a conflict's block.
-const CONFLICT_LINE_H: f32 = 15.;
+const CONFLICT_LINE_H: f32 = 14.5;
 
 /// The height of a conflict block's first line.
 const CONFLICT_HEAD_H: f32 = 15.;
@@ -2226,7 +2226,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         (((height - 2. - pad - if shows_time { 16. } else { 0. }) / 16.).floor() as usize).clamp(1, 3)
     };
     let subject = if cramped && wrap_title && width > 0. {
-        cut_at_word(&e.subject, ((width - 14.) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
+        cut_at_word(&e.subject, ((width - if in_conflict { 10. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
     } else {
         e.subject.clone()
     };
@@ -2316,14 +2316,17 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .overflow_hidden()
         .cursor_pointer()
         .rounded(px(5.))
-        .bg(fill)
-        .hover(|d| d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })))
+        // In a conflict's block a meeting is a plain row on the block's
+        // one surface, not a card of its own: the block is the time they
+        // share.
+        .when(!in_conflict, |d| d.bg(fill))
+        .hover(|d| if in_conflict { d.bg(t.warning.opacity(0.14)) } else { d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
-        .when(e.cancelled, |d| d.border_1().border_color(hue.opacity(0.35)))
+        .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
         // in its calendar's colour; tentative or not yet answered, a neutral
         // card inside a hairline, its bar faint.
-        .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
+        .when(!e.cancelled && !answered && !in_conflict, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
         .pl(px(if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
@@ -2359,7 +2362,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         })
         // The calendar's colour down the card's leading edge: full once
         // answered, faint while an answer is owed (or it's cancelled).
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 })))
+        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 }))))
+        // A conflict's row starts at a short tick in the block's tone, so
+        // two names don't read as one.
+        .when(in_conflict, |d| d.child(div().absolute().left(px(1.)).top(px(3.)).bottom(px(3.)).w(px(2.)).rounded(px(1.)).bg(t.warning.opacity(0.75))))
         .child(title_row)
         .when(shows_time, |d| {
             d.child(

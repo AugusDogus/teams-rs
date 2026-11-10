@@ -689,6 +689,25 @@ impl AppRoot {
                     .child(open_button("Open conversation", ix, cx));
                 // A thread's reply shows in its thread: the thread's own
                 // pane, under this one header.
+                // What the thread is about: its post, in a line, over the
+                // replies the picked one is among.
+                let parent = thread.as_ref().and_then(|root| self.chat_at(Pane::Main).messages.iter().find(|m| &m.id == root)).map(|post| {
+                    let said: String = crate::util::html_to_text(&post.html).split_whitespace().collect::<Vec<_>>().join(" ");
+                    let who = if post.from_me { "You".to_string() } else { self.shown_name(&post.sender) };
+                    h_flex()
+                        .flex_none()
+                        .h(px(34.))
+                        .px(px(16.))
+                        .gap(px(8.))
+                        .items_center()
+                        .border_b_1()
+                        .border_color(t.border)
+                        .bg(t.overlay)
+                        .text_size(px(12.5))
+                        .child(icon("reply", 13., t.text_tertiary))
+                        .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(format!("{who}'s post")))
+                        .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(said))
+                });
                 let content = match thread {
                     Some(_) => {
                         let prev = self.pane;
@@ -699,7 +718,7 @@ impl AppRoot {
                     }
                     None => self.render_transcript(cx).into_any_element(),
                 };
-                v_flex().size_full().child(header).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
+                v_flex().size_full().child(header).children(parent).child(div().flex_1().min_h_0().flex().child(content)).into_any_element()
             }
             Some(_) => note("Pick it again to see it in its conversation."),
             None => note("Pick a notification to read it in its conversation."),

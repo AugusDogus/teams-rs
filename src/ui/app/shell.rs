@@ -135,11 +135,9 @@ impl AppRoot {
             agenda_span: {
                 let (first, last) = self.cal_range();
                 let day = if (first..last).contains(&self.cal_anchor) { self.cal_anchor } else { first };
-                match (day - chrono::Local::now().date_naive()).num_days() {
-                    0 => format!("Today · {}", day.format("%a, %b %-d")),
-                    1 => format!("Tomorrow · {}", day.format("%a, %b %-d")),
-                    _ => day.format("%A, %b %-d").to_string(),
-                }
+                // The days it covers ("Tue, Nov 10 – Fri, Nov 13"), beside its name.
+                let last = last - chrono::Duration::days(1);
+                if day == last { day.format("%a, %b %-d").to_string() } else { format!("{} – {}", day.format("%a, %b %-d"), last.format("%a, %b %-d")) }
             },
             // Meetings about to start, which can't wait for a look at
             // Activity; the rest of the activity is there, the bell's dot
@@ -441,7 +439,7 @@ impl AppRoot {
             // Today with nothing left still has its heading, so the list
             // doesn't open on tomorrow as if it were today.
             // The first day is the agenda's own heading.
-            let heading = (day != from).then_some(heading);
+            let heading = Some(heading);
             if offset == 0 && events.is_empty() {
                 items.push(crate::ui::sidebar::AgendaItem {
                     id: String::new(),

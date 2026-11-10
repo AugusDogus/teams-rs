@@ -799,14 +799,14 @@ impl SidebarView {
         let empty = items.is_empty();
         // More than the sidebar has room for: the list fades at its foot.
         let long = items.len() > 5;
-        let title = div()
+        // What the pane is, and the days it covers.
+        let title = h_flex()
             .px(px(18.))
             .pt(px(10.))
-            .pb(px(2.))
-            .text_size(px(13.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(t.sidebar_text)
-            .child(self.data.agenda_span.clone());
+            .gap(px(8.))
+            .items_baseline()
+            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child("Agenda"))
+            .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(self.data.agenda_span.clone()));
         let mut list = v_flex().id("agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
         for item in items {
             let id = item.id.clone();
