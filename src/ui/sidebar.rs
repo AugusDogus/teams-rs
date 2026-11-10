@@ -707,7 +707,7 @@ impl SidebarView {
                         chat.last_time
                             .as_deref()
                             .and_then(rel_time)
-                            .map(|age| div().text_size(px(12.)).text_color(t.text_tertiary).child(age)),
+                            .map(|age| div().text_size(px(12.)).text_color(t.text_secondary).child(age)),
                     ),
             )
             .into_any_element()
@@ -1284,7 +1284,14 @@ impl SidebarView {
                     .when(self.data.loading, |d| d.child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                     .child(
                         glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New chat").build(window, cx))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
+                    )
+                    // The list's own way out, in its own header.
+                    .child(
+                        glyph_button("act-hide-list", Icon::new(IconName::PanelLeft).size(px(15.)).text_color(t.text_secondary), false, &t)
+                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Hide chat list").build(window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.toggle_chat_list(cx)))),
                     ),
             )
             // The list's switch, in its place in every view (in the

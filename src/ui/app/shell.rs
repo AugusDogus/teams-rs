@@ -176,6 +176,13 @@ impl AppRoot {
     /// places as glyphs, Settings and you (your picture opens the presence
     /// menu) at its foot. Its first button shows and hides the list of
     /// conversations where a view has one.
+    /// Show or put away the list of conversations beside a chat.
+    pub(in crate::ui) fn toggle_chat_list(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_slide = Some(WidthTween::new(self.sidebar_rendered_width));
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        cx.notify();
+    }
+
     pub(super) fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current(cx);
         let hover_bg = t.overlay;
@@ -199,7 +206,7 @@ impl AppRoot {
                 .active(|d| d.opacity(0.7))
                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
                 .child(glyph)
-                .child(div().text_size(px(10.)).line_height(px(12.)).text_color(if lit { t.text } else { t.text_tertiary }).child(label))
+                .child(div().text_size(px(11.)).line_height(px(13.)).text_color(if lit { t.text } else { t.text_secondary }).child(label))
         };
         let unread = self.activity_unread() > 0;
         let unread_chats = self.unread_chats().len();
@@ -218,29 +225,8 @@ impl AppRoot {
                 v_flex()
                     .pt(px(6.))
                     .gap(px(2.))
-                    // One button, in one place, for the pane beside a view:
-                    // the list of conversations, or the calendar's agenda
-                    // and month.
-                    .when(!self.sidebar_is_rail() || in_calendar, |d| {
-                        d.child(
-                            slot(
-                                "rail-list",
-                                Icon::new(IconName::PanelLeft).size(px(16.)).text_color(t.text_secondary).into_any_element(),
-                                false,
-                                if in_calendar { "Show or hide the agenda" } else { "Show or hide the list" },
-                                if in_calendar { "Agenda" } else { "List" },
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.view == AppView::Calendar && this.settings_page.is_none() {
-                                    this.toggle_calendar_agenda(cx);
-                                } else {
-                                    this.sidebar_slide = Some(WidthTween::new(this.sidebar_rendered_width));
-                                    this.sidebar_collapsed = !this.sidebar_collapsed;
-                                    cx.notify();
-                                }
-                            })),
-                        )
-                    })
+                    // (Places alone, the same in every view: a view's own
+                    // pane is shown and hidden from that view's header.)
                     .child(
                         slot("rail-chats", icon("message-square", 17., if in_chat { t.text } else { t.text_secondary }).into_any_element(), in_chat, "Chats and teams", "Chat")
                             // How many chats have something new.
@@ -1136,6 +1122,30 @@ impl AppRoot {
             .gap(px(8.))
             .border_b_1()
             .border_color(t.border)
+            // The chat list put away: the way to bring it back leads the bar.
+            .when(self.view == AppView::Chat && self.sidebar_collapsed, |bar| {
+                bar.child(
+                    h_flex()
+                        .id("show-chat-list")
+                        .h(px(26.))
+                        .px(px(8.))
+                        .gap(px(6.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.text_secondary)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(t.overlay).text_color(t.text))
+                        .child(Icon::new(IconName::PanelLeft).size(px(15.)).text_color(t.text_secondary))
+                        .child("Show chat list")
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_chat_list(cx);
+                        })),
+                )
+            })
             // The calendar's date controls lead, ahead of the title, so a
             // title of another width never moves them under the pointer.
             .when(self.view == AppView::Calendar, |bar| {
@@ -1294,6 +1304,7 @@ impl AppRoot {
                         .cursor_pointer()
                         .when(open, |d| d.bg(t.sidebar_item_background))
                         .hover(|d| d.bg(t.sidebar_item_background).text_color(t.text))
+                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(if open { "Hide agenda" } else { "Show agenda" }).build(window, cx))
                         .child(icon("align-left", 13., t.text_secondary))
                         .child("Agenda")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))

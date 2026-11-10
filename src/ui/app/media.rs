@@ -1325,7 +1325,7 @@ impl AppRoot {
                 // dimensions (available once bytes arrive), else a fixed guess —
                 // never zero, so late loads can't insert unreserved height.
                 let fit = |(w, h): (f32, f32)| {
-                    let scale = (max_w / w).min(320. / h).min(1.0);
+                    let scale = (max_w / w).min(420. / h).min(1.0);
                     (w * scale, h * scale)
                 };
                 let (w, h) = im
@@ -1417,7 +1417,7 @@ impl AppRoot {
                             .relative()
                             .group(SharedString::from(format!("img-open-{}", im.id)))
                             .child(gpui::img(image.clone()).rounded(px(8.)).size_full())
-                            // Under the pointer, a mark that it opens larger.
+                            // A mark in its corner that it opens larger.
                             .child(
                                 div()
                                     .absolute()
@@ -1425,12 +1425,12 @@ impl AppRoot {
                                     .right(px(6.))
                                     .size(px(24.))
                                     .rounded(px(6.))
-                                    .bg(gpui::black().opacity(0.6))
+                                    .bg(gpui::black().opacity(0.45))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .invisible()
-                                    .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.visible())
+                                    // Always there, quietly; firmer under the pointer.
+                                    .group_hover(SharedString::from(format!("img-open-{}", im.id)), |d| d.bg(gpui::black().opacity(0.75)))
                                     .child(icon("maximize-2", 13., gpui::white())),
                             )
                             .into_any_element(),

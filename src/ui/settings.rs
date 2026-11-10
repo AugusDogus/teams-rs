@@ -666,30 +666,30 @@ impl AppRoot {
         let notifications = card(
             theme,
             vec![
-                setting_row(theme, "Desktop notifications", "One for each new message outside the chat you're in. Muted chats and Do not disturb stay quiet.", notifications_toggle.into_any_element()),
-                setting_row(theme, "Notification sound", "Play Teams' notification sound with each notification.", sound_toggle.into_any_element()),
-                setting_row(theme, "Keep notifications on this computer", "They stay here while the computer sits idle. Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
+                setting_row(theme, "Desktop notifications", "For new messages outside the open chat. Muted chats stay quiet.", notifications_toggle.into_any_element()),
+                setting_row(theme, "Notification sound", "Play a sound with each notification.", sound_toggle.into_any_element()),
+                setting_row(theme, "Keep notifications on this computer", "Off, your phone takes over after five idle minutes.", always_active_toggle.into_any_element()),
             ],
         );
         let messages = card(
             theme,
             vec![
-                setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
-                setting_row(theme, "Rich text composer", "Bold, italic, underline, strikethrough, code and links take their look as you type (Ctrl+B, Ctrl+I, Ctrl+U).", rich_text_toggle.into_any_element()),
+                setting_row(theme, "Read receipts", "Tell people when you've read their messages, and keep your other Teams apps in step.", receipts_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).", rich_text_toggle.into_any_element()),
             ],
         );
         let meetings = card(
             theme,
             vec![
-                setting_row(theme, "Meeting reminders", "A notification when a meeting's reminder comes due, with Join and Dismiss.", reminders_toggle.into_any_element()),
-                setting_row(theme, "Open meetings in a separate window", "Meetings and calls get their own window. Off, they show over the main window.", meeting_toggle.into_any_element()),
+                setting_row(theme, "Meeting reminders", "A notification with Join and Dismiss when a reminder is due.", reminders_toggle.into_any_element()),
+                setting_row(theme, "Open meetings in a separate window", "Off, meetings and calls show over the main window.", meeting_toggle.into_any_element()),
             ],
         );
         let privacy = card(
             theme,
             vec![
-                setting_row(theme, "Anonymise file names", "Attachments go out under a made-up name, keeping the extension. The file on your computer keeps its own.", anonymise_toggle.into_any_element()),
-                setting_row(theme, "Streamer mode", "Blur names and pictures, so a stream or recording doesn't show who you talk to.", streamer_toggle.into_any_element()),
+                setting_row(theme, "Anonymise file names", "Send attachments under a made-up name. Your own file keeps its name.", anonymise_toggle.into_any_element()),
+                setting_row(theme, "Streamer mode", "Blur names and pictures while you stream or record.", streamer_toggle.into_any_element()),
             ],
         );
         div()
@@ -937,7 +937,7 @@ impl AppRoot {
         let status: &'static str = if !here {
             "Not serving: this is a test copy of the app. Agents connect to the copy you run."
         } else if self.mcp_serving() {
-            "Agents you let in can read your Teams, calendar, mail, files and recorded calls, and can save mail drafts, file mail and manage inbox rules. They can't send anything."
+            "Read: Teams, calendar, mail, files, recorded calls. Write: mail drafts, filing, inbox rules. Never sends."
         } else {
             "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
         };
@@ -1070,9 +1070,28 @@ impl AppRoot {
                     .p(px(2.))
                     .rounded(px(10.))
                     .border_2()
-                    .border_color(if on { theme.accent } else { gpui::transparent_black() })
+                    .border_color(if on { theme.accent } else { theme.border_strong })
                     .cursor_pointer()
+                    .hover(|d| d.border_color(theme.text_tertiary))
                     .child(theme_swatch(&t))
+                    // The one in use says so with a tick, not its ring alone.
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-6.))
+                                .top(px(-6.))
+                                .size(px(19.))
+                                .rounded_full()
+                                .bg(theme.accent)
+                                .border_2()
+                                .border_color(theme.raised)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("check", 11., gpui::white())),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_palette(dark, pick.clone(), window, cx)))
             };
             // A preview in use is captioned with the appearance it is in
@@ -1091,7 +1110,12 @@ impl AppRoot {
                             .line_height(px(16.))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if on { theme.text } else { theme.text_tertiary })
-                            .child(if dark { "Dark" } else { "Light" }),
+                            .child(match (dark, on) {
+                                (false, true) => "Light · in use",
+                                (true, true) => "Dark · in use",
+                                (false, false) => "Light",
+                                (true, false) => "Dark",
+                            }),
                     )
             };
             div()

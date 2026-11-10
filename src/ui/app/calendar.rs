@@ -1204,9 +1204,7 @@ impl AppRoot {
                 .min_w_0()
                 .gap(px(12.))
                 .items_start()
-                // (A conflict's label is in the warning's tone: it is what
-                // the answer above turns on.)
-                .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(if name == "Conflicts with" { t.warning } else { t.text_tertiary }).child(name))
+                .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_secondary).child(name))
                 .child(div().min_w_0().flex_1().text_size(px(13.5)).line_height(px(20.)).child(body))
         };
         let overlap_rows = v_flex().children(overlaps.iter().enumerate().map(|(n, o)| {
@@ -1238,7 +1236,25 @@ impl AppRoot {
             })
             // (Not a place that only says it is a Teams meeting: Join says so.)
             .when(!(e.join_url.is_some() && e.location.trim().eq_ignore_ascii_case("Microsoft Teams Meeting")), |d| d.child(fact("Where", self.event_location_el(e, "dlg", t))))
-            .when(!overlaps.is_empty(), |d| d.child(fact("Conflicts with", overlap_rows.into_any_element())));
+            ;
+        // What it runs into, as one block in the warning's tone: its label,
+        // then each meeting with its time.
+        let conflict = (!overlaps.is_empty()).then(|| {
+            v_flex()
+                .flex_none()
+                .relative()
+                .pl(px(12.))
+                .pr(px(10.))
+                .py(px(8.))
+                .gap(px(2.))
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(t.warning.opacity(0.1))
+                .text_size(px(13.5))
+                .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(t.warning))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.warning).child(if overlaps.len() == 1 { "Conflicts with another meeting" } else { "Conflicts with other meetings" }))
+                .child(overlap_rows)
+        });
 
         // The invitation's body scrolls within its card, under a scrollbar;
         // the details card above it stays put.
@@ -1478,7 +1494,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).child(body).when(has_secondary, |d| d.child(secondary)));
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).children(conflict).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).child(body).when(has_secondary, |d| d.child(secondary)));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
@@ -2145,15 +2161,17 @@ impl AppRoot {
                     .h(px(26.))
                     .flex_none()
                     .px(px(16.))
-                    .gap(px(18.))
+                    .gap(px(14.))
                     .items_center()
                     .border_t_1()
                     .border_color(t.border)
-                    .text_size(px(11.5))
+                    .text_size(px(12.))
                     .text_color(t.text_tertiary)
+                    .child(div().text_color(t.text_secondary).child("Your answer"))
                     .child(key(swatch(accepted, Some(t.accent)).into_any_element(), "Accepted"))
                     .child(key(div().size(px(11.)).rounded_full().border_2().border_color(t.text_secondary).into_any_element(), "Awaiting your answer"))
-                    .child(key(swatch(accepted, Some(t.accent)).opacity(0.5).into_any_element(), "Ended"))
+                    .child(div().flex_1())
+                    .child("Meetings that have ended are dimmed")
             })
     }
 
@@ -2432,6 +2450,10 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     // edge, under a semibold title; an answer still owed a faint neutral
     // ground inside a hairline, a ring before its regular title.
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
+    // What has ended is told apart from how you answered: the same
+    // treatment for its answer, its ground and edge at half strength and
+    // its words a step back, still easy to read.
+    let past = !active && e.end.is_some_and(|end| end < cal_now());
     let fill = if e.cancelled {
         t.canvas
     } else if active {
@@ -2442,6 +2464,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     } else {
         crate::theme::mix(t.canvas, t.text, 0.045)
     };
+    let fill = if past { crate::theme::mix(t.canvas, fill, 0.5) } else { fill };
     // Beside another meeting, a card is half a column: its title has two
     // lines at most, and where it is narrow its time is its start alone,
     // written as every card writes one (the sheet has the range).
@@ -2499,7 +2522,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // (Beside another meeting its lines are set a pixel closer, so an
         // hour's card holds three of its name over its time.)
         let line = if side { 15. } else { 16. };
-        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, 3)
+        (((height - 2. - pad - if shows_time { line } else { 0. }) / line).floor() as usize).clamp(1, if side { 2 } else { 3 })
     };
     let subject = if cramped && wrap_title && width > 0. {
         cut_at_word(&e.subject, ((width - if in_conflict { 30. } else { 14. }) / if in_conflict { 6.3 } else { 6.1 }).floor() as usize, title_rows)
@@ -2577,14 +2600,16 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 // A card's lines set close, so a long title has its rows.
                 .when(!cramped && !one_row, |d| d.line_height(px(if side { 15. } else { 16. })))
                 .font_weight(if answered { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                .text_color(t.text)
+                .text_color(if past { t.text_secondary } else { t.text })
                 .when(e.cancelled, |d| d.line_through().text_color(t.text_tertiary))
                 .child(title_el(&subject, streamer)),
         )
-        .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
+        // (Its start in a column of its own width at the card's end, so
+        // starts line up down a day and a title is cut the same way.)
+        .children(start.map(|s| div().flex_none().w(px(58.)).flex().justify_end().text_size(px(12.)).text_color(if past { t.text_tertiary } else { crate::theme::mix(t.text_secondary, t.text, 0.45) }).child(s)))
         ;
     let detail = |text: String| {
-        div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
+        div().min_w_0().truncate().text_size(px(if cramped { 11. } else { 12. })).when(height < 44. || side, |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
     // The whole title and time under the pointer, whatever the card had
     // room for.
@@ -2620,8 +2645,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
-        // What has ended stands back, earlier today as on the days before.
-        .when(!active && e.end.is_some_and(|end| end < cal_now()), |d| d.opacity(0.68))
+        // (What has ended stands back in its ground and edge alone: see `past`.)
         // A double-click's second press can land before the flyout from the
         // first has painted; take it here as well as at the flyout's scrim.
         // A single press on one of ours picks it up to move.
@@ -2651,7 +2675,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one that's cancelled); your own calendar's cards have none, so
         // an edge means something and the accent is left to today and the
         // time now. An answer still owed is the ring before the title.
-        .when(!in_conflict && (answered || e.calendar.is_some()), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
+        .when(!in_conflict && (answered || e.calendar.is_some()), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || past { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.

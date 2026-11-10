@@ -758,7 +758,9 @@ impl AppRoot {
         // is unread, yours, picked or the thing to press, and a message full
         // of links reads as text. Hovering one brings up the link tone,
         // which is also what a mention's name is drawn in.
-        let soft = t.text;
+        // (A restrained tint of the link tone, so a link is told from the
+        // words round it by more than its underline.)
+        let soft = crate::theme::mix(t.text, t.link(), 0.45);
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
         theme.link_hover = t.link();
@@ -2057,7 +2059,10 @@ impl AppRoot {
             // (As wide as its reading column: the card ends where its words do.)
             .when(is_post, |d| d.max_w(px(560. + 42. + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
-                d.relative().child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(crate::theme::mix(t.canvas, t.text, 0.08)).border_1().border_color(t.border_strong))
+                // (The feed's open row has the same bar down its edge.)
+                d.relative()
+                    .child(div().absolute().top(px(8.)).bottom(px(-5.)).left(px(-10.)).right(px(-10.)).rounded(px(8.)).bg(crate::theme::mix(t.canvas, t.text, 0.07)))
+                    .child(div().absolute().top(px(12.)).bottom(px(-1.)).left(px(-10.)).w(px(3.)).rounded(px(2.)).bg(t.text))
             })
             .child(avatar)
             .child(
@@ -2090,7 +2095,7 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .text_size(px(12.))
-                                        .text_color(t.text_tertiary)
+                                        .text_color(t.text_secondary)
                                         .child(clock_time(msg)),
                                 )
                                 .into_any_element(),
@@ -2244,7 +2249,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
+        let short = "ask-git-t3-margot-…-larkspur.vercel.app/chat/…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string()), ("larkspur.example/a?b=1&c=2".to_string(), "https://larkspur.example/a?b=1&c=2".to_string())]);
         assert_eq!(
             shown,
@@ -2255,7 +2260,7 @@ mod link_tests {
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
         // A site's name is whole where a line has room for it; a longer one is cut between its words.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-tols-larkspur.vercel.app"));
+        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-…-larkspur.vercel.app"));
         assert_eq!(
             super::short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
             Some("ask-git-t3-margot-…-larkspur.vercel.app")
@@ -2471,7 +2476,7 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
 }
 
 /// The longest a site's name is drawn whole.
-const SITE_SHOWN: usize = 48;
+const SITE_SHOWN: usize = 34;
 /// The longest a path is shown whole after its site.
 const PATH_SHOWN: usize = 16;
 

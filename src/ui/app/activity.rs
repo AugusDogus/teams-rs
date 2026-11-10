@@ -1055,7 +1055,7 @@ impl AppRoot {
                                     .child(div().flex_none().font_weight(if unread { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(t.text).child(first.actor.clone()))
                                     .child(div().flex_none().text_color(t.text_secondary).child(format!("reacted ×{}", rows.len())))
                                     .child(div().flex_1().min_w(px(4.)))
-                                    .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_ghost }).children(feed_time(first))),
+                                    .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(first))),
                             )
                             // The latest of them in its words.
                             .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if unread { t.text } else { t.text_tertiary }).child(placed_words(place.map(|place| format!("{place} · ")).unwrap_or_default(), &latest, t))),
@@ -1135,8 +1135,11 @@ impl AppRoot {
                 })
                 // Unread is the dot and the bold name: the one fill in the
                 // list is the row that is open.
-                // The one open beside the list.
-                .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| d.bg(t.overlay_strong))
+                // The one open beside the list: its ground and a bar down
+                // its leading edge (what is unread keeps its dot).
+                .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| {
+                    d.relative().bg(t.overlay_strong).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded(px(2.)).bg(t.text))
+                })
                 .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                 .child(
                     div()
@@ -1186,7 +1189,7 @@ impl AppRoot {
                                 .child(div().flex_1().min_w(px(4.)))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
-                                .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_ghost }).children(feed_time(a))),
+                                .child(div().flex_none().text_size(px(12.)).text_color(if unread { t.text_secondary } else { t.text_tertiary }).children(feed_time(a))),
                         )
                         // Where it was heads the words, quietly, and runs on
                         // into them; words said to you have a second line
