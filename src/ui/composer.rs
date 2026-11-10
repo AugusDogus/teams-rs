@@ -126,7 +126,7 @@ pub(super) fn composer_column(el: impl IntoElement) -> gpui::Div {
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         if !self.visible {
@@ -134,6 +134,9 @@ impl Render for ComposerView {
         }
         let value = self.input.read(cx).value();
         let has_text = !value.trim().is_empty();
+        // Which key sends is said where it is of use: in the box you are
+        // in, before you have typed.
+        let hinting = !has_text && gpui::Focusable::focus_handle(self.input.read(cx), cx).is_focused(window);
         let glass = t.glass_surface();
         let pane = self.pane;
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
@@ -251,16 +254,9 @@ impl Render for ComposerView {
                                                     // The same weight as the icons beside it:
                                                     // a small framed label, as an icon would be.
                                                     .child(
-                                                        div()
-                                                            .px(px(3.5))
-                                                            .rounded(px(4.))
-                                                            .border_1()
-                                                            .border_color(t.text_secondary)
-                                                            .text_size(px(10.))
-                                                            .line_height(px(15.))
-                                                            .font_weight(gpui::FontWeight::BOLD)
-                                                            .text_color(t.text_secondary)
-                                                            .child("GIF"),
+                                                        // The letters drawn as the glyphs beside
+                                                        // them are: one line weight, no box.
+                                                        icon("gif", 19., t.text_secondary),
                                                     )
                                                     .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
                                                         let pos = e.position();
@@ -276,9 +272,9 @@ impl Render for ComposerView {
                                             .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
                                                 |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
                                             )))
-                                            // Which key sends, always: a quiet line
-                                            // beside the tools.
-                                            .when(!narrow, |row| {
+                                            // Which key sends: a quiet line beside
+                                            // the tools while the box is yours and empty.
+                                            .when(!narrow && hinting, |row| {
                                                 row.child(
                                                     div()
                                                         .ml(px(10.))

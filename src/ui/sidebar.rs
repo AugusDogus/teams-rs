@@ -440,11 +440,12 @@ impl SidebarView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            // A tint of the team's colour with the letters in
-                            // it, as T3 Code's project tiles: full-strength
-                            // squares had been the loudest thing in the list.
-                            .bg(gpui::Hsla { a: 0.22, ..bg })
-                            .text_color(crate::theme::mix(bg, gpui::white(), 0.45))
+                            // One neutral ground for every team, its colour
+                            // kept, quietly, in its letters: a column of
+                            // tinted squares pulled the eye off the channel
+                            // that is open.
+                            .bg(t.overlay_strong)
+                            .text_color(crate::theme::mix(bg, t.text, 0.55))
                             .text_size(px(10.))
                             .font_weight(FontWeight::BOLD)
                             .child(super::app::initials(&look.shown_name(&name))),

@@ -134,12 +134,6 @@ impl ActivityVm {
     pub(super) fn in_channel(&self) -> bool {
         self.thread_id.ends_with("@thread.tacv2") || self.thread_id.ends_with("@thread.skype")
     }
-
-    /// A mention of a whole channel or team: its row names the place in
-    /// its sentence ("mentioned Previews"), with no line for it under.
-    fn is_broad_mention(&self) -> bool {
-        matches!(&self.kind, ActivityKind::Mention { subtype } if subtype == "channel" || subtype == "team")
-    }
 }
 
 /// A web address in a preview as its site alone ("ask.larkspur.example/…"): the
@@ -836,7 +830,7 @@ impl AppRoot {
                         px(match item {
                             FeedItem::Heading(_) => ACTIVITY_HEADING_H,
                             FeedItem::Row(ix) => self.activity.get(*ix).map_or(ACTIVITY_ROW_H, activity_row_h),
-                            FeedItem::Run(_) => REACTION_ROW_H,
+                            FeedItem::Run(_) => ACTIVITY_ROW_H,
                         }),
                     )
                 })
@@ -986,7 +980,7 @@ impl AppRoot {
     /// A run of one person's reactions as one row: who, the faces, and to
     /// how many messages; a click opens it into its rows.
     fn render_activity_run(&self, rows: &[usize], t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
-        let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(REACTION_ROW_H)).into_any_element() };
+        let Some(first) = rows.first().and_then(|ix| self.activity.get(*ix)) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let unread = rows.iter().filter_map(|ix| self.activity.get(*ix)).any(|a| self.is_unread(a));
         // The faces given, each once, newest first.
         let mut keys: Vec<String> = Vec::new();
@@ -1002,7 +996,7 @@ impl AppRoot {
         let avatar_id = first.actor_id.clone().unwrap_or_default();
         let (app, run) = (app.clone(), first.id.clone());
         div()
-            .h(px(REACTION_ROW_H))
+            .h(px(ACTIVITY_ROW_H))
             .px(px(8.))
             .py(px(2.))
             .child(
@@ -1027,26 +1021,30 @@ impl AppRoot {
                     // Where a row has its unread dot, a run has the mark
                     // that it opens (in the accent while any of it is unread).
                     .child(div().size(px(8.)).flex_none().flex().items_center().justify_center().child(icon("chevron-right", 11., if unread { t.accent } else { t.text_tertiary })))
-                    .child(div().w(px(ACTIVITY_AVATAR_W)).flex_none().flex().justify_center().child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), 24.)))
+                    .child(div().w(px(ACTIVITY_AVATAR_W)).flex_none().flex().justify_center().child(self.look().avatar_el(&first.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)))
                     .child(
-                        h_flex()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(5.))
-                            .items_center()
-                            .text_size(px(13.))
-                            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
-                            .child(div().flex_none().text_color(if unread { t.text } else { t.text_secondary }).child("reacted"))
-                            .children(keys.iter().take(3).map(|key| self.reaction_face(key, 16.)))
-                            .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_tertiary).child(format!("to {} messages", rows.len())))
-                            .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
+                            .gap(px(1.))
+                            .child(
+                                h_flex()
+                                    .gap(px(5.))
+                                    .items_center()
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
+                                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if unread { t.text } else { t.text_secondary }).child(first.actor.clone()))
+                                    .children(keys.iter().take(4).map(|key| self.reaction_face(key, 16.)))
+                                    .child(div().flex_1())
+                                    .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(first))),
+                            )
+                            .child(div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(t.text_secondary).child(format!("{} messages", rows.len()))),
                     ),
             )
             .into_any_element()
     }
 
-    /// One feed row, 56 px tall, or taller where a mention or reply's
-    /// words get a second line.
+    /// One feed row: two lines, as every row is.
     fn render_activity_row(&self, ix: usize, t: &Theme, app: &gpui::WeakEntity<Self>) -> AnyElement {
         let Some(a) = self.activity.get(ix) else { return div().h(px(ACTIVITY_ROW_H)).into_any_element() };
         let hover_bg = t.overlay;
@@ -1068,15 +1066,15 @@ impl AppRoot {
             let mut chars = place.chars();
             chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
         });
-        // What a reaction was to, in the message's own words (its place where
-        // it has none).
-        let compact_text = if a.preview.eq_ignore_ascii_case("image") {
-            "A picture".to_string()
-        } else if a.preview.is_empty() {
-            place.clone().unwrap_or_default()
-        } else {
-            a.preview.clone()
+        // The words the row is about: what was said, or what a reaction was
+        // to (the place where there are none). A cancellation's verb has
+        // said "canceled" already.
+        let words = match a.preview.strip_prefix("Canceled: ") {
+            Some(rest) if verb == "canceled" => rest.to_string(),
+            _ if a.preview.is_empty() => place.clone().unwrap_or_default(),
+            _ => a.preview.clone(),
         };
+        let picture = a.preview.eq_ignore_ascii_case("image");
         div()
             .h(px(activity_row_h(a)))
             .px(px(8.))
@@ -1110,9 +1108,9 @@ impl AppRoot {
                         .flex()
                         .justify_center()
                         .child(if a.meeting.is_some() {
-                            crate::ui::look::meeting_disc(36.)
+                            crate::ui::look::meeting_disc(ACTIVITY_AVATAR_W)
                         } else {
-                            self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), if compact { 24. } else { 36. })
+                            self.look().avatar_el(&a.actor, &avatar_id, Some(&avatar_id), ACTIVITY_AVATAR_W)
                         })
                         .children(self.activity_badge(a, t).filter(|_| !compact)),
                 )
@@ -1121,19 +1119,20 @@ impl AppRoot {
                         .flex_1()
                         .min_w_0()
                         .gap(px(1.))
+                        // Two lines to every row: who, what and where, with
+                        // when; then the words it is about.
                         .child(
                             h_flex()
                                 .gap(px(5.))
                                 .items_center()
                                 .min_w_0()
                                 .text_size(px(13.))
-                                // One anatomy for every row: who and what,
-                                // then where, then what was said.
+                                .line_height(px(19.))
                                 // What happened to you leads: a mention, a
-                                // reply, an invitation or a cancellation
-                                // has its verb in the text's colour beside
-                                // a bold name; a reaction's name and verb
-                                // both step back.
+                                // reply, an invitation or a cancellation has
+                                // a bold name and its verb in the text's
+                                // colour; a reaction's name steps back, and
+                                // its face is its verb.
                                 .child(
                                     div()
                                         .flex_none()
@@ -1141,53 +1140,24 @@ impl AppRoot {
                                         .text_color(if weighty || unread { t.text } else { t.text_secondary })
                                         .child(a.actor.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .when(weighty, |d| d.font_weight(FontWeight::MEDIUM))
-                                        .when(compact, |d| d.flex_none())
-                                        .text_color(if unread || weighty { t.text } else { t.text_secondary })
-                                        .child(verb),
-                                )
+                                .when(!compact, |d| d.child(div().flex_none().when(weighty, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if unread || weighty { t.text } else { t.text_secondary }).child(verb)))
                                 .children(face)
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary)// Where, for what was said somewhere (a notice from the
+                                // calendar says so with its picture and its verb).
+                                .children(place.filter(|_| !compact && !a.preview.is_empty() && !matches!(a.kind, ActivityKind::App { .. })).map(|place| format!("· {place}"))))
                                 // When, at the row's trailing edge: one
                                 // column of times down the list.
-                                // A reaction is one line: where and what it
-                                // was to follow on it, quietly.
-                                .when(compact, |d| {
-                                    d.child(div().flex_none().text_color(t.text_ghost).child("·")).child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_tertiary).child(compact_text.clone()))
-                                })
-                                .when(!compact, |d| d.child(div().flex_1()))
                                 .child(div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).children(feed_time(a))),
                         )
-                        .children(place.filter(|_| !compact).map(|place| div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)))
                         // A message that was a picture alone comes as the
                         // bare word "image": said as what it was, with its glyph.
-                        .when(!compact && a.preview.eq_ignore_ascii_case("image"), |d| {
-                            d.child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .items_center()
-                                    .h(px(19.))
-                                    .text_size(px(13.))
-                                    .text_color(t.text_secondary)
-                                    .child(icon("image", 13., t.text_secondary))
-                                    .child("A picture"),
-                            )
-                        })
-                        .when(!compact && !a.preview.is_empty() && !a.preview.eq_ignore_ascii_case("image"), |d| {
-                            d.child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(19.))
-                                    .text_color(if to_you { t.text } else { t.text_secondary })
-                                    .map(|d| if preview_lines(a) > 1 { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
-                                    .child(a.preview.clone()),
-                            )
+                        .child(if picture {
+                            h_flex().gap(px(6.)).items_center().h(px(19.)).text_size(px(13.)).text_color(t.text_secondary).child(icon("image", 13., t.text_secondary)).child("A picture")
+                        } else {
+                            div().min_w_0().truncate().text_size(px(13.)).line_height(px(19.)).text_color(if to_you { t.text } else { t.text_secondary }).child(words)
                         }),
                 )
+
 
         )
         .into_any_element()
@@ -1196,31 +1166,11 @@ impl AppRoot {
 
 /// A feed row's height, unless its words get a second line
 /// (`activity_row_h`); the list is virtualized over these.
-const ACTIVITY_ROW_H: f32 = 56.;
+const ACTIVITY_ROW_H: f32 = 52.;
 
-/// A row's height: who and what, a line for the place where the row
-/// names one, then what was said: one line of it, two for a mention or
-/// a reply.
-fn activity_row_h(a: &ActivityVm) -> f32 {
-    // A reaction's one line.
-    if matches!(a.kind, ActivityKind::Reaction { .. }) {
-        return REACTION_ROW_H;
-    }
-    let place = if matches!(a.kind, ActivityKind::Other(_)) || a.is_broad_mention() { 0. } else { 16. };
-    let preview = 19. * preview_lines(a) as f32;
-    let lines: f32 = 34. + place + preview;
-    lines.max(ACTIVITY_ROW_H)
-}
-
-/// The lines a row gives what was said: none, one, or two for a mention
-/// or a reply too long for one (by its letters: the row's height is set
-/// before it is drawn), so every row ends the same distance under its
-/// last line.
-fn preview_lines(a: &ActivityVm) -> usize {
-    match (&a.kind, a.preview.chars().count()) {
-        (_, 0) => 0,
-        _ => 1,
-    }
+/// A row's height: two lines, whatever it is.
+fn activity_row_h(_: &ActivityVm) -> f32 {
+    ACTIVITY_ROW_H
 }
 
 /// A post's first bold run that reads as a heading (a dozen letters or
@@ -1270,8 +1220,6 @@ enum FeedItem {
     Run(Vec<usize>),
 }
 
-/// A reaction's row, and a run of them folded.
-const REACTION_ROW_H: f32 = 36.;
 /// The column every row's picture sits in.
 const ACTIVITY_AVATAR_W: f32 = 36.;
 

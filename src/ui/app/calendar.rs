@@ -976,13 +976,13 @@ impl AppRoot {
         let e_chat = e.clone();
         let join_url = e.join_url.clone();
 
-        // Join leads when the meeting is on or about to be, or once you've
-        // answered; an invitation still to answer leads with Accept.
+        // Join is the filled action when the meeting is on or about to be;
+        // before then an invitation still to answer leads with Accept.
         let near = e.start.zip(e.end).is_some_and(|(start, end)| {
             let now = chrono::Local::now();
             now >= start - chrono::Duration::minutes(15) && now < end
         });
-        let join_leads = near || matches!(e.response.as_deref(), Some("Accepted") | Some("TentativelyAccepted") | Some("Declined") | Some("Organizer"));
+        let join_leads = near;
         let mut toolbar = h_flex().gap(px(8.)).items_center().px(px(16.)).py(px(10.)).border_b_1().border_color(t.border);
         if e.response.as_deref() == Some("Organizer") {
             toolbar = toolbar.child(
@@ -1077,7 +1077,7 @@ impl AppRoot {
         }
         // The meeting's own actions head the sheet beside its title; the
         // row under them is your answer alone.
-        let mut actions = h_flex().flex_none().gap(px(8.)).items_center();
+        let mut actions = h_flex().flex_none().gap(px(4.)).items_center();
         if let Some(url) = join_url.clone() {
             actions = actions.child(
                 h_flex()
@@ -1101,37 +1101,27 @@ impl AppRoot {
                     })),
             );
         }
+        // The meeting's chat and its link: quiet glyphs beside Join, named
+        // under the pointer.
+        let quiet = |id: &'static str, glyph: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .active(|d| d.opacity(0.65))
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+                .child(icon(glyph, 15., t.text_secondary))
+        };
         if e.chat_id.is_some() {
-            actions = actions.child(
-                h_flex()
-                    .id("ev-dlg-chat")
-                    .px(px(14.))
-                    .py(px(6.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child("Chat")
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))),
-            );
+            actions = actions.child(quiet("ev-dlg-chat", "message-square", "Open the meeting's chat").on_click(cx.listener(move |this, _, _, cx| this.open_event_chat(&e_chat, cx))));
         }
         if let Some(url) = join_url.clone() {
-            actions = actions.child(
-                div()
-                    .id("ev-dlg-copy")
-                    .px(px(14.))
-                    .py(px(6.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child("Copy link")
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))),
-            );
+            actions = actions.child(quiet("ev-dlg-copy", "copy", "Copy the meeting's link").on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))));
         }
 
         // The meetings it shares its time with.
@@ -1283,23 +1273,32 @@ impl AppRoot {
                 );
             }
         }
+        // Their faces beside the heading: who is coming is seen before the
+        // list is opened.
+        let faces: Vec<AnyElement> = detail
+            .map(|d| {
+                d.attendees
+                    .iter()
+                    .filter(|a| a.email_address.name != self.my_name && !a.email_address.name.is_empty())
+                    .take(6)
+                    .map(|a| self.look().avatar_el(&self.shown_name(&a.email_address.name), &a.email_address.address, None, 22.))
+                    .collect()
+            })
+            .unwrap_or_default();
         let tracking = v_flex()
             .relative()
-            .rounded(px(8.))
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
-            .overflow_hidden()
             .child(
                 h_flex()
                     .id("ev-dlg-tracking-toggle")
-                    .h(px(38.))
-                    .px(px(12.))
+                    .h(px(34.))
+                    .px(px(4.))
                     .gap(px(10.))
                     .items_center()
+                    .rounded(px(7.))
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
                     .child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Attendees"))
+                    .when(!faces.is_empty(), |d| d.child(h_flex().flex_none().gap(px(2.)).children(faces)))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(summary))
                     .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text_secondary))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2290,7 +2289,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
     // A neutral raised card, the calendar's colour in its leading bar
     // alone, so a week of events isn't one colour.
-    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.raised, hue, 0.18) };
+    let fill = if e.cancelled { t.canvas } else if active { crate::theme::mix(t.raised, hue, 0.3) } else { crate::theme::mix(t.canvas, t.text, 0.09) };
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) => {
@@ -2369,7 +2368,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         match e.response.as_deref() {
             _ if e.cancelled => None,
             Some("Organizer") => None,
-            Some("Accepted") => Some(icon("check", 11., t.text_tertiary).into_any_element()),
+            // Accepted is the card's solid ground and its edge; only an
+            // answer still owed is marked.
+            Some("Accepted") => None,
             _ => Some(div().flex_none().size(px(9.)).rounded_full().border_1().border_color(t.text_tertiary).into_any_element()),
         }
     };
@@ -2417,9 +2418,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .child(title_el(&subject, streamer)),
         )
         .children(start.map(|s| div().flex_none().text_size(px(11.5)).text_color(crate::theme::mix(t.text_secondary, t.text, 0.45)).child(s)))
-        .when(one_row && !cramped && mark_fits, |d| d.children(answer_mark()))
-        // Each of a conflict's meetings says how you answered it.
-        .when(in_conflict, |d| d.children(answer_mark()));
+        // An answer still owed is marked beside the title, on a card of
+        // any height and on a conflict's row.
+        .when(in_conflict || !one_row || (!cramped && mark_fits), |d| d.children(answer_mark()));
     let detail = |text: String| {
         div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).when(height < 44., |d| d.line_height(px(15.))).text_color(t.text_secondary).child(text)
     };
@@ -2438,13 +2439,14 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // one surface, not a card of its own: the block is the time they
         // share.
         .when(!in_conflict, |d| d.bg(fill))
-        .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.raised, hue, if e.cancelled { 0.06 } else { 0.26 })) })
+        .hover(|d| if in_conflict { d.bg(t.overlay) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         // How you've answered, on the card at any size: accepted (or yours)
-        // in its calendar's colour; tentative or not yet answered, a neutral
-        // card inside a hairline, its bar faint.
-        .when(!e.cancelled && !answered && !in_conflict, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
+        // a solid neutral block with its calendar's colour down its edge;
+        // tentative or not yet answered, an outline with nothing in it,
+        // not yet a commitment.
+        .when(!e.cancelled && !answered && !in_conflict, |d| d.bg(t.canvas).border_1().border_dashed().border_color(crate::theme::mix(t.canvas, t.text, 0.36)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
@@ -2478,9 +2480,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .on_click(move |c: &gpui::ClickEvent, _, cx| {
             app.update(cx, |this, cx| this.event_clicked(ev.clone(), c, cx));
         })
-        // The calendar's colour down the card's leading edge: full once
-        // answered, faint while an answer is owed (or it's cancelled).
-        .when(!in_conflict, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled || !answered { 0.4 } else { 1.0 }))))
+        // The calendar's colour down the card's leading edge once it is
+        // answered (faint on one that's cancelled); the only place it is.
+        .when(!in_conflict && (answered || e.cancelled), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(hue.opacity(if e.cancelled { 0.4 } else { 1.0 }))))
         // A conflict's row starts at a short tick in the block's tone, so
         // two names don't read as one.
         // A hairline between a conflict's rows: two meetings, not one long name.
@@ -2494,7 +2496,6 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                     .items_center()
                     .child(detail(range))
                     .child(div().flex_1())
-                    .children(answer_mark())
                     .children(avatar),
             )
         })

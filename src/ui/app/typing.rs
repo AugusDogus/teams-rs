@@ -141,7 +141,8 @@ impl AppRoot {
                 .flex()
                 .justify_center()
                 .child(
-                    div().w_full().max_w(px(crate::ui::composer::MAX_W)).px(px(20.)).flex().child(
+                    // Its left edge is the messages' text column (past their pictures).
+                    div().w_full().max_w(px(crate::ui::composer::MAX_W)).pl(px(42.)).pr(px(20.)).flex().child(
                         div()
                             .map(|d| t.glass(d))
                             .h(px(24.))

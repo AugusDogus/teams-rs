@@ -1939,6 +1939,11 @@ impl AppRoot {
         // The message a picked Activity row is about, marked while its
         // conversation shows beside the feed.
         let picked = self.view == AppView::Activity && self.activity_peek_msg.as_deref() == Some(msg.id.as_str());
+        // Whether ours went and was read: after its time on the line that
+        // heads it, apart from its reactions; under a message that has no
+        // such line.
+        let mut delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
+        let header_delivery = if continued { None } else { delivery.take() };
         h_flex()
             .w_full()
             .gap(px(10.))
@@ -1984,6 +1989,7 @@ impl AppRoot {
                                         .text_color(t.text_tertiary)
                                         .child(clock_time(msg)),
                                 )
+                                .children(header_delivery.map(|seen| h_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text_ghost).child("·")).child(seen)))
                                 .into_any_element(),
                         ))
                     })
@@ -2050,11 +2056,10 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
-                    // One footer under a message: its reactions, and whether
-                    // ours went and was read, on a line together.
-                    .when(!msg.reactions.is_empty() || (msg.from_me && receipt.is_some()), |d| {
+                    // One footer under a message: its reactions (and, where
+                    // it has no heading line, whether ours went and was read).
+                    .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        let delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
                         d.child(h_flex().mt(px(3.)).gap(px(8.)).items_center().children(reactions).children(delivery))
                     }),
             )
