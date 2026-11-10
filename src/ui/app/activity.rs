@@ -134,6 +134,12 @@ impl ActivityVm {
     pub(super) fn in_channel(&self) -> bool {
         self.thread_id.ends_with("@thread.tacv2") || self.thread_id.ends_with("@thread.skype")
     }
+
+    /// A mention of a whole channel or team: its row names the place in
+    /// its sentence ("mentioned Previews"), with no line for it under.
+    fn is_broad_mention(&self) -> bool {
+        matches!(&self.kind, ActivityKind::Mention { subtype } if subtype == "channel" || subtype == "team")
+    }
 }
 
 /// Feed messages to rows, newest first; deleted ones and ones without an
@@ -749,7 +755,7 @@ impl AppRoot {
         let to_you = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         let avatar_id = a.actor_id.clone().unwrap_or_default();
         let app = app.clone();
-        let two_line_preview = activity_row_h(a) > ACTIVITY_ROW_H;
+        let two_line_preview = matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply);
         div().h(px(activity_row_h(a))).px(px(8.)).py(px(2.)).child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
@@ -783,10 +789,7 @@ impl AppRoot {
                         .flex_1()
                         .min_w_0()
                         .max_w(px(680.))
-                        .gap(px(2.))
-                        // Who and what, where it happened quieter after
-                        // them; under it what was said, two lines of it for
-                        // what's addressed to you.
+                        .gap(px(1.))
                         .child(
                             h_flex()
                                 .gap(px(5.))
@@ -810,24 +813,22 @@ impl AppRoot {
                                         .text_color(if unread || to_you { t.text } else { t.text_secondary })
                                         .child(verb),
                                 )
-                                .children(face)
-                                // Where, in a column of its own at the row's
-                                // trailing edge beside the time, so a feed can
-                                // be scanned by place.
-                                .child(div().flex_1())
-                                .children(place.map(|place| {
-                                    let mut chars = place.chars();
-                                    let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-                                    div().flex_none().max_w(px(220.)).truncate().text_size(px(12.)).text_color(t.text_tertiary).child(place)
-                                })),
+                                .children(face),
                         )
+                        // Where it happened, under who and what and over
+                        // what was said: the three read as one notice.
+                        .children(place.map(|place| {
+                            let mut chars = place.chars();
+                            let place: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+                            div().min_w_0().truncate().text_size(px(12.)).line_height(px(16.)).text_color(t.text_tertiary).child(place)
+                        }))
                         .when(!a.preview.is_empty(), |d| {
                             d.child(
                                 div()
                                     .min_w_0()
                                     .text_size(px(13.))
-                                    .line_height(px(18.))
-                                    .text_color(if to_you { t.text_secondary } else { t.text_tertiary })
+                                    .line_height(px(19.))
+                                    .text_color(if to_you { t.text } else { t.text_secondary })
                                     .map(|d| if two_line_preview { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                     .child(a.preview.clone()),
                             )
@@ -845,10 +846,17 @@ impl AppRoot {
 /// (`activity_row_h`); the list is virtualized over these.
 const ACTIVITY_ROW_H: f32 = 56.;
 
-/// A row's height: a mention or reply with words to show gets a second
-/// line for them.
+/// A row's height: who and what, then a line for the place where the row
+/// names one, then what was said, two lines of it for a mention or reply.
 fn activity_row_h(a: &ActivityVm) -> f32 {
-    if matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && !a.preview.is_empty() { ACTIVITY_ROW_H + 18. } else { ACTIVITY_ROW_H }
+    let place = !matches!(a.kind, ActivityKind::App { .. } | ActivityKind::Other(_)) && !a.is_broad_mention();
+    let preview: f32 = match (&a.kind, a.preview.is_empty()) {
+        (_, true) => 0.,
+        (ActivityKind::Mention { .. } | ActivityKind::Reply, false) => 2.,
+        _ => 1.,
+    };
+    let lines: f32 = 38. + if place { 17. } else { 0. } + 19. * preview;
+    lines.max(ACTIVITY_ROW_H)
 }
 
 /// A day heading's height in the feed.

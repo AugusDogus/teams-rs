@@ -869,7 +869,7 @@ impl AppRoot {
     }
 
     pub(super) fn render_message_item_inner(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        const MAX_W: f32 = 900.;
+        const MAX_W: f32 = crate::ui::composer::MAX_W;
         const GAP: f32 = 12.;
         let Some(msg) = chat!(self).messages.get(ix) else {
             return div().into_any_element();
@@ -1956,7 +1956,11 @@ impl AppRoot {
                                                 .map(|d| if flat {
                                                     // A reading width, the same as a bubble's.
                                                     d.max_w(px(560.))
-                                                } else if msg.html.contains("<li") || post_footer.is_some() {
+                                                } else if post_footer.is_some() {
+                                                    // A post fills the reading column, as wide as
+                                                    // the composer under it.
+                                                    d.w(px(POST_W)).max_w_full()
+                                                } else if msg.html.contains("<li") {
                                                     d.w(px(560.)).max_w_full()
                                                 } else {
                                                     d.max_w(px(560.))
@@ -1982,7 +1986,7 @@ impl AppRoot {
                                     // The post's replies, the foot of its card.
                                     .children(post_footer.map(|pill| {
                                         div()
-                                            .w(px(560.))
+                                            .w(px(POST_W))
                                             .max_w_full()
                                             .mt(px(-6.))
                                             .px(px(4.))
@@ -2177,6 +2181,10 @@ mod run_tests {
         assert!(!own_run_continues(&ours(&before), &ours(&after)), "a new day ends it");
     }
 }
+
+/// A channel post's width: the reading column less its gutters, the
+/// poster's picture and the gap beside it.
+const POST_W: f32 = crate::ui::composer::MAX_W - 40. - 32. - 10.;
 
 /// A channel post's card: a neutral step off the transcript, the canvas
 /// lifted toward the text rather than the palette's card (which a tinted

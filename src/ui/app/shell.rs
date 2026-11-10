@@ -868,7 +868,7 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .map(|d| self.name_clip(d))
-                    .text_size(px(15.))
+                    .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
                     .on_double_click(cx.listener(|_, _, window, cx| {

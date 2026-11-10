@@ -95,8 +95,10 @@ pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker,
     list
 }
 
-/// Matches the transcript column's cap.
-pub(super) const MAX_W: f32 = 900.;
+/// The reading column the transcript and the composer share, centred in
+/// the pane as T3 Code's is: others' words and your bubbles keep to it, so
+/// a wide window doesn't put them a screen apart.
+pub(super) const MAX_W: f32 = 720.;
 
 
 /// Lay `el` out as the composer box is: centred, at most `MAX_W` wide with

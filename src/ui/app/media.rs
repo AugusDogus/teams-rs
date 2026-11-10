@@ -898,8 +898,10 @@ impl AppRoot {
                 let picture = link.picture_url().and_then(|p| self.link_thumbs.get(&p).cloned().flatten());
                 let open_url = link.url.clone();
                 let (remove_id, remove_url) = (msg.id.clone(), link.url.clone());
+                let card_group = SharedString::from(format!("link-{}-{n}", msg.id));
                 div()
-                    .id(SharedString::from(format!("link-{}-{n}", msg.id)))
+                    .id(card_group.clone())
+                    .group(card_group.clone())
                     .relative()
                     .mt(px(6.))
                     .w(px(360.))
@@ -914,7 +916,8 @@ impl AppRoot {
                     .on_click(move |_, _, cx| cx.open_url(&open_url))
                     // On one of ours, a cross in the corner takes the
                     // preview off the message (for everyone), as the
-                    // official client's does.
+                    // official client's does; under the pointer only, so a
+                    // sent message doesn't read as a draft.
                     .when(msg.from_me && !msg.pending, |d| {
                         d.child(
                             div()
@@ -930,6 +933,8 @@ impl AppRoot {
                                 .bg(t.raised.opacity(0.85))
                                 .text_color(t.text_secondary)
                                 .hover(|d| d.text_color(t.text))
+                                .opacity(0.)
+                                .group_hover(card_group.clone(), |d| d.opacity(1.))
                                 .child(icon("x", 12., t.text_secondary))
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _, cx| {
