@@ -2226,8 +2226,8 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         // in its calendar's colour; tentative or not yet answered, a neutral
         // card inside a hairline, its bar faint.
         .when(!e.cancelled && !answered, |d| d.bg(crate::theme::mix(t.canvas, t.text, 0.07)).border_1().border_color(t.border_strong))
-        .pl(px(if cramped { 6. } else { 7. }))
-        .pr(px(if cramped { 3. } else { 4. }))
+        .pl(px(if cramped { 5. } else { 7. }))
+        .pr(px(if cramped { 2. } else { 4. }))
         .py(px(if one_row || height < 40. { 2. } else { 4. }))
         .gap(px(1.))
         .when(one_row, |d| d.justify_center())
@@ -2308,7 +2308,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .left(gpui::relative(lane as f32 / lanes))
         .w(gpui::relative(1.0 / lanes))
         .h(px((height - 2.).max(20.)))
-        .px(px(2.))
+        // Side by side, a wider gap between the cards, taken from their
+        // own padding: two meetings, not one block.
+        .px(px(if lanes > 1. { 3. } else { 2. }))
         .child(card)
         .into_any_element()
 }

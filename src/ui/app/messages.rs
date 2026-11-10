@@ -1898,7 +1898,7 @@ impl AppRoot {
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
             if msg.from_me { (self.my_name.clone(), Some(self.my_id.clone())) } else { (msg.sender.clone(), msg.sender_id.clone()) };
-        let header_name = if msg.from_me { div().child("You").into_any_element() } else { self.name_el(&sender_name) };
+        let header_name = if msg.from_me { div().text_color(t.link()).child("You").into_any_element() } else { self.name_el(&sender_name) };
         let avatar = if continued {
             div().w(px(32.)).flex_none().into_any_element()
         } else {

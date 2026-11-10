@@ -792,9 +792,8 @@ impl AppRoot {
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
-                // A bounded row: the time ends it beside the words, not
-                // across a wide pane from them.
-                .max_w(px(680.))
+                // A bounded row, for a reading width in a wide pane.
+                .max_w(px(820.))
                 .px(px(10.))
                 .gap(px(10.))
                 .items_center()
@@ -823,7 +822,6 @@ impl AppRoot {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .max_w(px(680.))
                         .gap(px(1.))
                         .child(
                             h_flex()
@@ -914,7 +912,7 @@ fn activity_row_h(a: &ActivityVm) -> f32 {
 fn preview_lines(a: &ActivityVm) -> usize {
     match (&a.kind, a.preview.chars().count()) {
         (_, 0) => 0,
-        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 84 => 2,
+        (ActivityKind::Mention { .. } | ActivityKind::Reply, letters) if letters > 96 => 2,
         _ => 1,
     }
 }
