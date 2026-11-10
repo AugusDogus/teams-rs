@@ -274,7 +274,9 @@ impl AppRoot {
                     .text_color(theme.text)
                     .child(value_label),
             )
-            .child(div().w(px(150.)).child(Slider::new(state)))
+            // The filled stretch in the accent under a white thumb: where it
+            // stands shows without reading the number beside it.
+            .child(div().w(px(150.)).child(Slider::new(state).bg(theme.accent).text_color(gpui::white())))
             .into_any_element()
     }
 

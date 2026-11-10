@@ -1200,8 +1200,14 @@ impl AppRoot {
                 Some(d) => {
                     let mut panel = panel;
                     for group in ["Accepted", "Tentative", "Declined", "Didn't respond"] {
-                        let members: Vec<&crate::api::models::GraphAttendee> =
-                            d.attendees.iter().filter(|a| response_group(&a.status.response) == group).collect();
+                        // The organizer is named in the details and your
+                        // own answer leads this panel: neither is listed again.
+                        let members: Vec<&crate::api::models::GraphAttendee> = d
+                            .attendees
+                            .iter()
+                            .filter(|a| response_group(&a.status.response) == group)
+                            .filter(|a| a.email_address.name != e.organizer && a.email_address.name != self.my_name)
+                            .collect();
                         if members.is_empty() {
                             continue;
                         }
@@ -1263,7 +1269,10 @@ impl AppRoot {
                 v_flex()
                     .w(px(960.))
                     .max_w_full()
-                    .max_h(px(720.))
+                    // A height of its own, not its lists': a short attendee
+                    // list left the invitation under the details no room.
+                    .h(px(560.))
+                    .max_h_full()
                     .map(|d| t.glass_dialog(d))
                     .rounded(px(12.))
                     .border_1()
@@ -1375,28 +1384,31 @@ impl AppRoot {
                 let today_shown = (first..last).contains(&now.date_naive());
                 let now_h = now.hour() as f32 + now.minute() as f32 / 60.;
                 let view_h = f32::from(this.cal_scroll.bounds().size.height) / HOUR_H;
-                let fits = |from: f32| !today_shown || now_h < from + view_h - 0.5;
-                let top = if fits(7.0) {
-                    7.0 * HOUR_H - 10.
-                } else if fits(8.0) {
-                    8.0 * HOUR_H - 10.
+                // The days' timed meetings as hours of the day: where the
+                // working day starts and ends for what is shown.
+                let hours = |t: chrono::DateTime<chrono::Local>| t.hour() as f32 + t.minute() as f32 / 60.;
+                let timed: Vec<(f32, f32)> = first
+                    .iter_days()
+                    .take_while(|d| *d < last)
+                    .flat_map(|d| this.events_on(d))
+                    .filter(|e| !e.all_day)
+                    .filter_map(|e| Some((hours(e.start?.with_timezone(&chrono::Local)), hours(e.end?.with_timezone(&chrono::Local)))))
+                    .collect();
+                // From 8 when the days hold nothing timed.
+                let earliest = timed.iter().map(|t| t.0).reduce(f32::min).unwrap_or(8.).floor();
+                let latest = timed.iter().map(|t| t.1).fold(17.0_f32, f32::max);
+                // In the working day, now a third of the way down; outside
+                // it (an evening, another week) the day from its first
+                // meeting, so what the week holds is what shows.
+                let hour = if today_shown && now_h > earliest && now_h < latest {
+                    (now_h - view_h / 3.).clamp(earliest, (latest - view_h).max(earliest)).floor()
                 } else {
-                    // On a whole hour, then up to the start of any event
-                    // that edge would cut through, so no card is shown
-                    // from its middle.
-                    let hour = (now_h - view_h / 3.).clamp(8.0, (20.0 - view_h).max(8.0)).floor();
-                    let hours = |t: chrono::DateTime<chrono::Local>| t.hour() as f32 + t.minute() as f32 / 60.;
-                    let cut = first
-                        .iter_days()
-                        .take_while(|d| *d < last)
-                        .flat_map(|d| this.events_on(d))
-                        .filter(|e| !e.all_day)
-                        .filter_map(|e| Some((hours(e.start?.with_timezone(&chrono::Local)), hours(e.end?.with_timezone(&chrono::Local)))))
-                        .filter(|(start, end)| *start < hour && *end > hour)
-                        .map(|(start, _)| start)
-                        .fold(hour, f32::min);
-                    cut * HOUR_H - 10.
+                    earliest
                 };
+                // On a whole hour, then up to the start of any event that
+                // edge would cut through, so no card is shown from its middle.
+                let cut = timed.iter().filter(|(start, end)| *start < hour && *end > hour).map(|(start, _)| *start).fold(hour, f32::min);
+                let top = cut * HOUR_H - 10.;
                 this.cal_scroll.set_offset(gpui::point(px(0.), px(-top)));
                 cx.notify();
             });
@@ -2135,7 +2147,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let title_takes_all = cramped && title_lines > 3. && height >= 60.0;
     let shows_time = !one_row && (!wrap_title || height >= 56.0) && !title_takes_all;
     let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
-    let avatar = avatar.filter(|_| !cramped);
+    // The organizer's picture where the card has a third row's height: on
+    // two rows the time line is the time's and the mark's.
+    let avatar = avatar.filter(|_| !cramped && height >= 56.0);
     let ev = e.clone();
     let grips_app = app.clone();
     let app = app.clone();

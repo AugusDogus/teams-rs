@@ -333,6 +333,19 @@ impl AppRoot {
             let now_or_later = offset >= 0;
             // What has ended today is behind you: the agenda is what's left.
             let events: Vec<&EventVm> = events.into_iter().filter(|e| offset != 0 || e.all_day || e.end.is_none_or(|end| end > now)).collect();
+            // Today with nothing left still has its heading, so the list
+            // doesn't open on tomorrow as if it were today.
+            if offset == 0 && events.is_empty() {
+                items.push(crate::ui::sidebar::AgendaItem {
+                    id: String::new(),
+                    heading: Some(heading.clone()),
+                    when: String::new(),
+                    title: "Nothing left today".into(),
+                    past: true,
+                    now: false,
+                    cancelled: false,
+                });
+            }
             for (ix, e) in events.into_iter().enumerate() {
                 let when = match (e.all_day, e.start, e.end) {
                     (true, _, _) => "All day".to_string(),

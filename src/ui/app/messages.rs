@@ -2109,7 +2109,7 @@ mod link_tests {
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/…e7d7f";
+        let short = "ask-git-t3-kai…-larkspur.vercel.app/…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string())]);
         assert_eq!(
             shown,
@@ -2275,6 +2275,15 @@ fn shortened_links(html: &str) -> (String, Vec<(String, String)>) {
             // to its first slash.
             let host = shown.split('/').next().unwrap_or(shown).chars().count() + 1;
             let head: String = shown.chars().take(host.max(LINK_SHOWN - 14)).collect();
+            // A very long site name keeps its start and its end (the part
+            // that says whose site it is).
+            let head = if host > 34 {
+                let name: Vec<char> = head.chars().take(host - 1).collect();
+                let tail: String = head.chars().skip(host - 1).collect();
+                format!("{}…{}{tail}", name[..14].iter().collect::<String>(), name[name.len() - 16..].iter().collect::<String>())
+            } else {
+                head
+            };
             let tail: String = shown.chars().skip(count.saturating_sub(5)).collect();
             let short = format!("{head}…{tail}");
             out.push_str(&short.replace('&', "&amp;"));
