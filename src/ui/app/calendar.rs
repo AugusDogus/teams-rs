@@ -1667,6 +1667,9 @@ impl AppRoot {
                     .bg(t.accent),
             );
         }
+        // A day column's width as last laid out (0 before the first
+        // layout): what a one-row card has for its title, start and mark.
+        let col_w = ((f32::from(self.cal_scroll.bounds().size.width) - GUTTER_W) / days as f32).max(0.);
         for i in 0..days {
             let day = start + Duration::days(i);
             let is_today = day == today;
@@ -1762,7 +1765,7 @@ impl AppRoot {
                     (true, _) => Room::Narrow,
                     _ => Room::Wide,
                 };
-                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room };
+                let at = Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room, width: col_w / lanes.max(1) as f32 };
                 // A shared calendar's own events (the department's PTO) are
                 // organized by the calendar itself: its picture says nothing.
                 let avatar = (room != Room::Cramped && !e.organizer.is_empty() && e.calendar.as_deref() != Some(e.organizer.as_str())).then(|| {
@@ -2037,6 +2040,8 @@ struct Placement {
     lane: usize,
     lanes: usize,
     room: Room,
+    /// The card's width in px, 0 when not yet known.
+    width: f32,
 }
 
 /// How much width an event's card has across.
@@ -2059,7 +2064,7 @@ enum Room {
 /// edges (a grip shows on hover); `active` draws it as the one being
 /// stretched or carried, its time reading where it is going.
 fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, streamer: bool, ours: Option<usize>, active: bool, avatar: Option<AnyElement>) -> AnyElement {
-    let Placement { top, height, lane, lanes, room } = at;
+    let Placement { top, height, lane, lanes, room, width } = at;
     // Shared calendars get the second hue so they read apart from your own.
     let hue = if e.calendar.is_some() { t.success } else { t.accent };
     // Opaque, the canvas tinted with the hue, so what is under a card (the
@@ -2128,6 +2133,23 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             .filter(|_| one_row && !cramped)
             .map(|s| s.format(if s.minute() == 0 { "%-I%P" } else { "%-I:%M%P" }).to_string())
     };
+    // On one row the title comes first: the mark, then the start, give
+    // way before the title is cut (the grid's lines say when it starts,
+    // the fill how you answered). Widths are estimates from the letters.
+    let (start, mark_fits) = {
+        let inner = width - 13.;
+        let title_w = e.subject.chars().count() as f32 * 6.9;
+        let start_w = start.as_ref().map_or(0., |s| s.chars().count() as f32 * 6. + 4.);
+        if width <= 0. || !one_row {
+            (start, true)
+        } else if title_w + start_w + 16. <= inner {
+            (start, true)
+        } else if title_w + start_w <= inner {
+            (start, false)
+        } else {
+            (None, false)
+        }
+    };
     let title_row = h_flex()
         .w_full()
         .min_w_0()
@@ -2146,7 +2168,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
                 .child(title_el(&e.subject, streamer)),
         )
         .children(start.map(|s| div().flex_none().text_size(px(10.5)).text_color(t.text_secondary).child(s)))
-        .when(one_row && !cramped, |d| d.child(div().flex_1()).children(answer_mark()));
+        .when(one_row && !cramped && mark_fits, |d| d.child(div().flex_1()).children(answer_mark()));
     let detail = |text: String| div().min_w_0().truncate().text_size(px(if cramped { 10.5 } else { 11.5 })).text_color(t.text_secondary).child(text);
     // The whole title and time under the pointer, whatever the card had
     // room for.

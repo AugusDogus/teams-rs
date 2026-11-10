@@ -74,8 +74,10 @@ pub struct SidebarData {
     /// The part of the list shown, and whether there are teams to switch to.
     pub part: SidebarPart,
     pub has_teams: bool,
-    /// Today's meetings, in the calendar's sidebar (none outside it).
+    /// The meetings of the days shown, in the calendar's sidebar (none
+    /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
+    pub agenda_span: String,
     pub recordings_active: bool,
     /// Unread activities for the notification stack, newest first.
     pub activity_cards: Vec<ActivityCard>,
@@ -763,7 +765,16 @@ impl SidebarView {
     fn render_agenda(&self, items: Vec<AgendaItem>, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let heading = |text: String| div().px(px(8.)).pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.sidebar_text_muted).child(text);
         let empty = items.is_empty();
-        let mut list = v_flex().id("agenda").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pb(px(8.));
+        // More than the sidebar has room for: the list fades at its foot.
+        let long = items.len() > 5;
+        let title = div()
+            .px(px(18.))
+            .pt(px(10.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.sidebar_text)
+            .child(format!("Agenda · {}", self.data.agenda_span));
+        let mut list = v_flex().id("agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
         for item in items {
             let id = item.id.clone();
             list = list.children(item.heading.clone().map(heading));
@@ -806,9 +817,24 @@ impl SidebarView {
             );
         }
         if empty {
-            list = list.child(heading("Agenda".into())).child(div().px(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing in the days shown."));
+            list = list.child(div().px(px(8.)).pt(px(8.)).text_size(px(12.5)).text_color(t.text_tertiary).child("Nothing in the days shown."));
         }
-        list.into_any_element()
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(title)
+            .child(div().relative().flex_1().min_h_0().child(list).when(long, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(28.))
+                        .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::Hsla { a: 0., ..t.sidebar }, 0.), gpui::linear_color_stop(t.sidebar, 1.))),
+                )
+            }))
+            .into_any_element()
     }
 
     /// The footer: you (your picture and name, which open the presence

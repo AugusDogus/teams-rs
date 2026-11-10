@@ -1750,6 +1750,7 @@ impl AppRoot {
                 part: Default::default(),
                 has_teams: false,
                 agenda: None,
+                agenda_span: String::new(),
                 recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),

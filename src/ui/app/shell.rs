@@ -129,6 +129,18 @@ impl AppRoot {
             part: self.sidebar_part,
             has_teams: !self.teams.is_empty(),
             agenda: (self.view == AppView::Calendar).then(|| self.today_agenda()),
+            agenda_span: {
+                use chrono::Datelike as _;
+                let (first, last) = self.cal_range();
+                let last = last - chrono::Duration::days(1);
+                if first == last {
+                    first.format("%b %-d").to_string()
+                } else if first.month() == last.month() {
+                    format!("{} – {}", first.format("%b %-d"), last.format("%-d"))
+                } else {
+                    format!("{} – {}", first.format("%b %-d"), last.format("%b %-d"))
+                }
+            },
             // Meetings about to start, which can't wait for a look at
             // Activity; the rest of the activity is there, the bell's dot
             // saying when it's new.

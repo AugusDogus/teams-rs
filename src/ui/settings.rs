@@ -679,7 +679,7 @@ impl AppRoot {
             theme,
             vec![
                 setting_row(theme, "Read receipts", "Show people when you've seen their messages, and mark chats read in your other Teams apps.", receipts_toggle.into_any_element()),
-                setting_row(theme, "Rich text composer", "Formatting shows as you type. Ctrl+B, Ctrl+I and Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
+                setting_row(theme, "Rich text composer", "Bold, italic, strikethrough, code and links show as you type. Ctrl+B, Ctrl+I, Ctrl+U wrap the selection.", rich_text_toggle.into_any_element()),
             ],
         );
         let meetings = card(
@@ -932,7 +932,25 @@ impl AppRoot {
                 .child(icon("copy", 13., theme.text_secondary))
                 .child("Copy")
                 .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())));
-            server_rows.push(agent_row(theme, "Address".into(), address, copy.into_any_element()));
+            // Whether it is in fact listening, beside the address: the
+            // switch says only that it should be.
+            let running = self.mcp_serving();
+            let state = div()
+                .flex()
+                .gap(px(12.))
+                .items_center()
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .text_size(px(12.))
+                        .text_color(theme.text_secondary)
+                        .child(div().size(px(7.)).rounded_full().bg(if running { theme.success } else { theme.danger }))
+                        .child(if running { "Running" } else { "Not running" }),
+                )
+                .child(copy);
+            server_rows.push(agent_row(theme, "Address".into(), address, state.into_any_element()));
         }
         let server = card(theme, server_rows);
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents")).child(card(theme, agent_rows)).into_any_element()
