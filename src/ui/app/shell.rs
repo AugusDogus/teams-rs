@@ -1490,15 +1490,19 @@ impl AppRoot {
                             gpui_component::tooltip::Tooltip::new(match (open, conflicts) {
                                 (true, _) => "Hide agenda (A)".to_string(),
                                 (false, 0) => "Show agenda (A)".to_string(),
-                                (false, 1) => "Show agenda (A): 1 conflict in these days".to_string(),
-                                (false, n) => format!("Show agenda (A): {n} conflicts in these days"),
+                                (false, 1) => "Open agenda (A) · 1 scheduling conflict".to_string(),
+                                (false, n) => format!("Open agenda (A) · {n} scheduling conflicts"),
                             })
                             .build(window, cx)
                         })
                         .child(icon("align-left", 13., t.text_secondary))
                         .when(roomy, |d| d.child("Agenda"))
                         // (Beside the sidebar, the conflicts it lists are counted on it.)
-                        .when(!roomy && conflicts > 0, |d| d.child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(conflicts.to_string())))
+                        .when(!roomy && conflicts > 0, |d| {
+                            d.child(div().w(px(1.)).h(px(12.)).mx(px(2.)).bg(t.border_strong))
+                                .child(Icon::new(IconName::Info).size(px(13.)).text_color(t.warning))
+                                .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(conflicts.to_string()))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_calendar_agenda(cx)))
                 })
                 .child(

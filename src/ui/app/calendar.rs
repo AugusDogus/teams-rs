@@ -390,7 +390,10 @@ impl AppRoot {
     }
 
     /// A press on empty time starts blocking out a window from there.
-    fn begin_cal_create(&mut self, col: usize, day: chrono::NaiveDate, y: Pixels, cx: &mut Context<Self>) {
+    /// (A second press there, a double click, opens the New event dialog
+    /// on the half hour under the pointer, as kloq's does; a single click
+    /// that draws nothing only gives the calendar the keyboard.)
+    fn begin_cal_create(&mut self, col: usize, day: chrono::NaiveDate, y: Pixels, double: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(zone) = self.cal_col_zones.get(col).and_then(|z| z.get()) else { return };
         let minute = Self::minute_at(&zone, y);
         // Not over an event: those take their own clicks. Judged by the
@@ -411,6 +414,15 @@ impl AppRoot {
             return;
         }
         let anchor = (minute / 15) * 15;
+        if double {
+            self.cal_drag = None;
+            if let Some(start) = day.and_hms_opt((anchor / 60).min(23) as u32, (anchor % 60) as u32, 0) {
+                self.open_new_event_at(Some((start, start + chrono::Duration::minutes(30))), window, cx);
+            }
+            return;
+        }
+        // (A press on empty time lets a focused event go.)
+        self.cal_focus = None;
         self.cal_drag = Some(CalDrag::Create { col, day, anchor_min: anchor, cur_min: anchor });
         cx.notify();
     }
@@ -633,11 +645,11 @@ impl AppRoot {
                 &[
                     ("Open the calendar, from anywhere", &["Ctrl", "4"]),
                     ("Today", &["T"]),
-                    ("A date, or a meeting by name", &["G"]),
+                    ("Find a meeting or go to a date", &["G"]),
                     ("Day, work week, week, month", &["D", "X", "W", "M"]),
-                    ("Back or on a period", &["←", "→"]),
-                    ("Back or on a period, always", &["PgUp", "PgDn"]),
-                    ("Agenda in the sidebar", &["A"]),
+                    ("Previous / next period", &["←", "→"]),
+                    ("The same, while an event is focused", &["PgUp", "PgDn"]),
+                    ("Show / hide agenda", &["A"]),
                 ],
             ))
             .child(group(
@@ -645,20 +657,32 @@ impl AppRoot {
                 &[
                     ("Walk between events", &["↑", "↓", "←", "→"]),
                     ("Open the focused event", &["Enter"]),
-                    ("Let the focus go", &["Esc"]),
-                    ("Move it a quarter hour, or a day", &["Alt", "arrows"]),
-                    ("Its end later or earlier", &["Alt", "Shift", "↑↓"]),
-                    ("Its start", &["Alt", "Shift", "Ctrl", "↑↓"]),
+                    ("Clear event focus", &["Esc"]),
+                    ("Move it 15 minutes, or a day", &["Alt", "arrows"]),
+                    ("Change its end", &["Alt", "Shift", "↑↓"]),
+                    ("Change its start", &["Alt", "Shift", "Ctrl", "↑↓"]),
                     ("New event at the next hour", &["C"]),
                     ("Undo a move or resize", &["Ctrl", "Z"]),
-                    ("Redo it", &["Ctrl", "Shift", "Z"]),
+                    ("Redo", &["Ctrl", "Shift", "Z"]),
                 ],
             ));
         let right = v_flex()
             .flex_1()
             .min_w_0()
             .gap(px(18.))
-            .child(group("With the pointer", &[("Open an event", &["click"]), ("Draw a new event", &["drag"]), ("Move an event of yours", &["drag"]), ("Change its start or end", &["drag an edge"]), ("Five-minute steps", &["Alt"]), ("Call a drag off", &["Esc"]), ("Open or delete", &["right-click"])]))
+            .child(group(
+                "With the pointer",
+                &[
+                    ("Open an event", &["click"]),
+                    ("New 30-minute event", &["double-click"]),
+                    ("Draw a new event", &["drag"]),
+                    ("Move an event of yours", &["drag"]),
+                    ("Change its start or end", &["drag an edge"]),
+                    ("Five-minute steps", &["Alt"]),
+                    ("Cancel drag", &["Esc"]),
+                    ("Open, cancel or delete", &["right-click"]),
+                ],
+            ))
             .child(
                 v_flex()
                     .gap(px(1.))
@@ -897,6 +921,8 @@ impl AppRoot {
         self.cal_drag_pointer = None;
         let Some(drag) = self.cal_drag.take() else { return };
         match drag {
+            // (A press that drew nothing was a click: nothing is made.)
+            CalDrag::Create { anchor_min, cur_min, .. } if anchor_min == cur_min => cx.notify(),
             CalDrag::Create { day, anchor_min, cur_min, .. } => {
                 let (a, b) = if cur_min >= anchor_min { (anchor_min, cur_min) } else { (cur_min, anchor_min) };
                 let b = b.max(a + 30);
@@ -2365,11 +2391,11 @@ impl AppRoot {
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                        if e.click_count == 1 {
+                        if e.click_count <= 2 {
                             // (The window itself has the keyboard, for the
                             // calendar's keys and Escape.)
                             window.focus(&this.focus_handle, cx);
-                            this.begin_cal_create(col_ix, day, e.position.y, cx);
+                            this.begin_cal_create(col_ix, day, e.position.y, e.click_count == 2, window, cx);
                         }
                     }),
                 );
@@ -2621,7 +2647,8 @@ impl AppRoot {
             }
             // The window being blocked out.
             if let Some(CalDrag::Create { col: drag_col, anchor_min, cur_min, .. }) = &self.cal_drag {
-                if *drag_col == col_ix {
+                // (Once the pointer has drawn something: a press alone shows nothing.)
+                if *drag_col == col_ix && cur_min != anchor_min {
                     let (a, b) = if cur_min >= anchor_min { (*anchor_min, *cur_min) } else { (*cur_min, *anchor_min) };
                     let b = b.max(a + 30);
                     let label = format!("{} – {}", format_minute(a), format_minute(b));
