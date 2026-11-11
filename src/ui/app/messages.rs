@@ -1585,10 +1585,15 @@ impl AppRoot {
                             |_, _, _| (),
                             move |bounds, _, window, _| {
                                 let pointer = window.mouse_position();
-                                let here = bounds.contains(&pointer).then(|| AppRoot::link_at(pointer)).flatten();
+                                let here = bounds.contains(&pointer).then(|| AppRoot::link_in_text_at(pointer)).flatten();
                                 let now = match (here, &shown) {
-                                    (Some(url), _) => Some((pane, url)),
-                                    (None, Some((over, _))) if *over == pane => None,
+                                    (Some((text, url)), _) => {
+                                        // (Where it already shows for this link, it stays.)
+                                        let kept = shown.as_ref().filter(|(over, was, _)| *over == pane && *was == url).map(|(_, _, at)| *at);
+                                        let at = link_tip_at(pointer, text, bounds, px(composer_h + 10.), link_tip_w(&url), kept);
+                                        Some((pane, url, at))
+                                    }
+                                    (None, Some((over, _, _))) if *over == pane => None,
                                     (None, other) => other.clone(),
                                 };
                                 if now != shown {
@@ -1607,15 +1612,14 @@ impl AppRoot {
                         .inset_0()
                     })
                     // Where a link goes, in full, while the pointer is on
-                    // it: an address drawn short is whole here, as at the
-                    // foot of a browser's window.
-                    .children(self.hovered_link.clone().filter(|(over, _)| *over == pane).map(|(_, url)| {
+                    // it: an address drawn short is whole here, by the link.
+                    .children(self.hovered_link.clone().filter(|(over, _, _)| *over == pane).map(|(_, url, at)| {
                         div()
                             .absolute()
-                            .left(px(14.))
-                            .bottom(px(composer_h + 10.))
-                            .max_w(px(560.))
-                            .h(px(22.))
+                            .left(at.x)
+                            .top(at.y)
+                            .max_w(px(LINK_TIP_MAX_W))
+                            .h(px(LINK_TIP_H))
                             .px(px(8.))
                             .flex()
                             .items_center()
@@ -2456,6 +2460,40 @@ mod post_title_tests {
 }
 
 #[cfg(test)]
+mod link_tip_tests {
+    use super::{LINK_TIP_GAP, LINK_TIP_H, link_tip_at};
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn a_links_address_is_under_its_line_at_the_pointer_and_over_it_above_the_composer() {
+        let transcript = Bounds::new(point(px(300.), px(50.)), size(px(800.), px(600.)));
+        let floor = px(90.);
+        let width = px(280.);
+        // A line of text mid-transcript: under it, at the pointer.
+        let line = Bounds::new(point(px(500.), px(200.)), size(px(400.), px(21.)));
+        let at = link_tip_at(point(px(560.), px(210.)), line, transcript, floor, width, None);
+        assert_eq!(at, point(px(260.), px(171. + LINK_TIP_GAP)));
+        // Moving along the link leaves it where it is.
+        assert_eq!(link_tip_at(point(px(700.), px(212.)), line, transcript, floor, width, Some(at)), at);
+        // The transcript scrolling under the pointer takes it with the line.
+        let scrolled = Bounds::new(point(px(500.), px(190.)), size(px(400.), px(21.)));
+        assert_eq!(link_tip_at(point(px(700.), px(200.)), scrolled, transcript, floor, width, Some(at)), point(at.x, at.y - px(10.)));
+        // The last line before the composer: over it.
+        let last = Bounds::new(point(px(500.), px(530.)), size(px(400.), px(21.)));
+        let over = link_tip_at(point(px(560.), px(540.)), last, transcript, floor, width, None);
+        assert_eq!(over.y, px(480. - LINK_TIP_GAP - LINK_TIP_H));
+        // Near the right side: kept within it.
+        let right = link_tip_at(point(px(1080.), px(210.)), line, transcript, floor, width, None);
+        assert_eq!(right.x, px(800. - 280. - 8.));
+        // In a paragraph of several lines, the pointer says which line.
+        let paragraph = Bounds::new(point(px(500.), px(200.)), size(px(400.), px(84.)));
+        let within = link_tip_at(point(px(560.), px(250.)), paragraph, transcript, floor, width, None);
+        assert_eq!(within, point(px(260.), px(212. + LINK_TIP_GAP)));
+        assert_eq!(link_tip_at(point(px(600.), px(256.)), paragraph, transcript, floor, width, Some(within)), within);
+    }
+}
+
+#[cfg(test)]
 mod run_tests {
     use super::*;
 
@@ -2534,6 +2572,43 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
 
 /// The widest a message's words run: a line of some 70 letters.
 const READING_W: f32 = 520.;
+
+/// A hovered link's address: its height, its widest, and its gap from
+/// the link's line.
+const LINK_TIP_H: f32 = 22.;
+const LINK_TIP_MAX_W: f32 = 560.;
+const LINK_TIP_GAP: f32 = 4.;
+
+/// About how wide an address is drawn there.
+fn link_tip_w(url: &str) -> Pixels {
+    px((url.chars().count() as f32 * 6.4 + 18.).min(LINK_TIP_MAX_W))
+}
+
+/// Where a hovered link's address goes, from the transcript's corner:
+/// under the link's line at the pointer, over it where the composer
+/// (the lowest `floor` of the transcript) is in the way, and within the
+/// transcript's sides. `text` is the text the link is in: one of a single
+/// line says where the line is, and in a longer one the pointer does.
+/// `kept` is where it already shows for this link: it stays put under
+/// the pointer, following only its line.
+fn link_tip_at(
+    pointer: gpui::Point<Pixels>,
+    text: gpui::Bounds<Pixels>,
+    transcript: gpui::Bounds<Pixels>,
+    floor: Pixels,
+    width: Pixels,
+    kept: Option<gpui::Point<Pixels>>,
+) -> gpui::Point<Pixels> {
+    let one_line = text.size.height < px(30.);
+    if let Some(kept) = kept.filter(|_| !one_line) {
+        return kept;
+    }
+    let (top, bottom) = if one_line { (text.top(), text.bottom()) } else { (pointer.y - px(12.), pointer.y + px(12.)) };
+    let reach = px(LINK_TIP_GAP + LINK_TIP_H);
+    let y = if bottom + reach > transcript.bottom() - floor { top - reach } else { bottom + px(LINK_TIP_GAP) };
+    let x = kept.map_or_else(|| (pointer.x - transcript.left()).min(transcript.size.width - width - px(8.)).max(px(8.)), |kept| kept.x);
+    gpui::point(x, y - transcript.top())
+}
 
 /// The longest a site's name is drawn whole.
 const SITE_SHOWN: usize = 48;

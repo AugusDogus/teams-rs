@@ -717,8 +717,8 @@ pub struct AppRoot {
     /// were last fetched (the open chat's is read from its transcript).
     live_chats: std::collections::HashSet<String>,
     /// The link the pointer is over in a transcript, and whose: its whole
-    /// address is shown at that transcript's foot.
-    hovered_link: Option<(Pane, String)>,
+    /// address is shown by it, at this point from the transcript's corner.
+    hovered_link: Option<(Pane, String, gpui::Point<Pixels>)>,
     /// The newest message id known per conversation, from pushes and
     /// polls: a poll that finds a newer one found a message the push
     /// channel missed (see `notify_missed`).

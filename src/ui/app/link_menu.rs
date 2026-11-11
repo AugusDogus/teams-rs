@@ -6,9 +6,14 @@ use super::*;
 impl AppRoot {
     /// The link under a right-click at `pos`, if the click was on one.
     pub(super) fn link_at(pos: gpui::Point<Pixels>) -> Option<String> {
+        Self::link_in_text_at(pos).map(|(_, url)| url)
+    }
+
+    /// The same, with the bounds of the text the link is in.
+    pub(super) fn link_in_text_at(pos: gpui::Point<Pixels>) -> Option<(gpui::Bounds<Pixels>, String)> {
         gpui_component::text::link_under_pointer()
             .filter(|(bounds, url)| bounds.contains(&pos) && !url.starts_with("mention:"))
-            .map(|(_, url)| url.to_string())
+            .map(|(bounds, url)| (bounds, url.to_string()))
     }
 
     pub(super) fn open_link_menu(&mut self, url: String, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
