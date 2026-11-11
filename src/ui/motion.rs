@@ -19,7 +19,7 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use gpui::{percentage, px, Animation, AnimationExt as _, AnyElement, Element, Hsla, IntoElement, Styled, Transformation};
+use gpui::{percentage, px, Animation, AnimationExt as _, AnyElement, Element, Hsla, IntoElement, ParentElement as _, Styled, Transformation};
 
 use super::scroll::CubicBezier;
 
@@ -112,6 +112,55 @@ pub fn modal_in<E: Element + Styled>(id: impl Into<gpui::ElementId>, overlay: E)
         .into_any_element()
 }
 
+/// A tab arriving on the edge it is attached by: it grows up out of that
+/// edge, its content coming up with its top, while it fades in. `height`
+/// is the tab's own. Under reduced motion it fades in where it is.
+pub fn rise_in<E: IntoElement>(id: impl Into<gpui::ElementId>, tab: E, height: f32) -> AnyElement {
+    let reduce = reduced();
+    let duration = if reduce { REDUCED } else { panel() };
+    gpui::div()
+        .flex_none()
+        .overflow_hidden()
+        .child(tab)
+        .with_animation(id, Animation::new(duration).with_easing(ease_out()), move |clip, t| {
+            let clip = clip.opacity(t);
+            if reduce {
+                clip
+            } else {
+                clip.h(px(height * t))
+            }
+        })
+        .into_any_element()
+}
+
+/// How far up its hop a dot of a row of three is, 0 at rest to 1 at its
+/// top, `t` of the way through the row's cycle: each hops in turn in the
+/// cycle's first part, and the row rests for the remainder.
+pub fn dot_hop(t: f32, ix: usize) -> f32 {
+    const HOP: f32 = 0.42;
+    const STAGGER: f32 = 0.14;
+    let phase = (t - ix as f32 * STAGGER).rem_euclid(1.0);
+    if phase < HOP { (std::f32::consts::PI * phase / HOP).sin() } else { 0.0 }
+}
+
+/// How often what shows hopping dots draws again. Not every frame of the
+/// display: each step is a whole frame of the app's, for as long as
+/// someone types, and dots this small read as moving at a film's rate.
+pub const DOTS_FRAME: Duration = Duration::from_millis(42);
+const DOTS_CYCLE: Duration = Duration::from_millis(1300);
+
+/// One of three dots that hop in turn, for someone at work on something
+/// (typing): it rises a little and brightens. Under reduced motion it
+/// brightens where it is. It is drawn where the clock has it, so whoever
+/// shows it draws again every `DOTS_FRAME`.
+pub fn hopping_dot(ix: usize, color: Hsla) -> gpui::Div {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    let cycle = DOTS_CYCLE.as_secs_f64();
+    let hop = dot_hop((BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() % cycle / cycle) as f32, ix);
+    let dot = gpui::div().flex_none().relative().size(px(4.)).rounded_full().bg(color.opacity(0.45 + 0.55 * hop));
+    if reduced() { dot } else { dot.top(px(-2.5 * hop)) }
+}
+
 /// How long a load may take before anything shows for it: quick ones
 /// finish unannounced rather than flashing an indicator.
 pub const LOADING_DELAY: Duration = Duration::from_millis(250);
@@ -149,4 +198,28 @@ pub fn knob_slide<E: Element + Styled>(id: impl Into<gpui::ElementId>, knob: E, 
         knob.ml(px(from + (to - from) * t))
     })
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dot_hop;
+
+    #[test]
+    fn three_dots_hop_in_turn_and_then_rest_together() {
+        // Each begins at rest, later than the one before it, and has its top to itself.
+        let top = |ix: usize| 0.21 + ix as f32 * 0.14;
+        for ix in 0..3 {
+            assert_eq!(dot_hop(ix as f32 * 0.14, ix), 0.0);
+            assert!(dot_hop(top(ix), ix) > 0.99, "dot {ix} is at its top");
+            for other in (0..3).filter(|other| *other != ix) {
+                assert!(dot_hop(top(ix), other) < 0.6, "dot {other} is lower while {ix} is at its top");
+            }
+        }
+        // The row rests before the cycle comes round, and comes round without a jump.
+        for ix in 0..3 {
+            assert_eq!(dot_hop(0.8, ix), 0.0);
+            assert_eq!(dot_hop(0.99, ix), 0.0);
+        }
+        assert!(dot_hop(0.0, 0).abs() < 1e-6);
+    }
 }

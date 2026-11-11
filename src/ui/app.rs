@@ -1159,6 +1159,9 @@ pub struct AppRoot {
     people_loading: HashSet<String>,
     /// Who is composing, per conversation, from typing pushes.
     typing_by_conv: HashMap<String, Vec<typing::Typist>>,
+    /// The loop that keeps the typing tab's dots moving is running
+    /// (`keep_typing_dots_moving`).
+    typing_dots_moving: bool,
     /// The decoded notification sound, once fetched.
     notify_sound: Option<Arc<crate::notify::Sound>>,
     /// Teams' call sounds by name (see `notify::CALL_SOUNDS`), once fetched.
@@ -2377,6 +2380,7 @@ impl AppRoot {
             org_charts: HashMap::new(),
             people_loading: HashSet::new(),
             typing_by_conv: HashMap::new(),
+            typing_dots_moving: false,
             notify_sound: None,
             call_sounds: HashMap::new(),
             call_is_meeting: false,
@@ -2535,6 +2539,7 @@ impl AppRoot {
         }
         this.debug_meeting_alert();
         this.debug_typing();
+        this.keep_typing_dots_moving(cx);
         // Dev hook: TEAMS_DEBUG_PREJOIN=<meeting link> opens the pre-join screen
         // at startup so the call UI can be iterated on without clicking around.
         if let Ok(url) = std::env::var("TEAMS_DEBUG_PREJOIN") {

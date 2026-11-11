@@ -16,6 +16,10 @@ use super::AppRoot;
 const NOTIFY_EVERY: Duration = Duration::from_secs(20);
 const TYPIST_TIMEOUT: Duration = Duration::from_secs(22);
 
+/// The typing tab's height: its top border, 5px, a 24px row, and 6px (the
+/// last of them inside the composer box).
+const TAB_H: f32 = 36.;
+
 /// Someone composing a message in a chat.
 pub(super) struct Typist {
     pub(super) mri: String,
@@ -50,9 +54,37 @@ impl AppRoot {
         if list.is_empty() {
             self.typing_by_conv.remove(&conv);
         }
+        self.keep_typing_dots_moving(cx);
         if !self.panes_showing(&conv).is_empty() {
             cx.notify();
         }
+    }
+
+    /// The typing tab's dots are drawn where the clock has them: while
+    /// someone is typing, a chat that shows it is drawn again every
+    /// `DOTS_FRAME`. One loop, which ends when no one is typing anywhere.
+    pub(super) fn keep_typing_dots_moving(&mut self, cx: &mut Context<Self>) {
+        if self.typing_dots_moving || self.typing_by_conv.is_empty() {
+            return;
+        }
+        self.typing_dots_moving = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(crate::ui::motion::DOTS_FRAME).await;
+            let typing = this.update(cx, |this, cx| {
+                if this.typing_by_conv.is_empty() {
+                    this.typing_dots_moving = false;
+                    return false;
+                }
+                if this.typing_by_conv.keys().any(|conv| !this.panes_showing(conv).is_empty()) {
+                    cx.notify();
+                }
+                true
+            });
+            if !typing.unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Dev hook: `TEAMS_DEBUG_TYPING=<name>[,<name>…]` has them typing in
@@ -109,7 +141,8 @@ impl AppRoot {
         }
     }
 
-    /// Who is typing in the open chat, as the official client words it.
+    /// Who is typing in the open chat, as the official client words it
+    /// (the dots beside it are the tab's, in motion).
     pub(super) fn typing_line(&self) -> Option<String> {
         let list = self.typing_by_conv.get(chat!(self).selected.as_deref()?)?;
         let live: Vec<&str> = list
@@ -119,44 +152,55 @@ impl AppRoot {
             .collect();
         Some(match live.as_slice() {
             [] => return None,
-            [a] => format!("{a} is typing…"),
-            [a, b] => format!("{a} and {b} are typing…"),
-            _ => "Several people are typing…".to_string(),
+            [a] => format!("{a} is typing"),
+            [a, b] => format!("{a} and {b} are typing"),
+            _ => "Several people are typing".to_string(),
         })
     }
 
-    /// The typing line, when someone is: a small pill of the composer's
-    /// glass floated just above the box, at the messages' text column, so
-    /// it reads over whatever scrolls under it and moves nothing when it
-    /// comes and goes.
+    /// The typing line, when someone is: a tab on the composer box's top
+    /// edge at its left, as T3 Code's Stash tab is at its right (a
+    /// ComposerBanner.Root of width "content" in the Dock): the box's
+    /// glass and outline, its top corners 16px, running 1px into the box,
+    /// which is drawn over it. It rises out of the box's edge, and its
+    /// dots hop in turn for as long as someone types.
     pub(super) fn render_typing(&self, t: &Theme) -> Option<AnyElement> {
         let line = self.typing_line()?;
-        let dot = || div().size(px(4.)).rounded_full().bg(t.text_tertiary);
-        Some(
-            div()
-                .absolute()
-                .top(px(-30.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    // Its left edge is the messages' text column (past their pictures).
-                    div().w_full().max_w(px(crate::ui::composer::MAX_W)).pl(px(42.)).pr(px(20.)).flex().child(
-                        div()
-                            .map(|d| t.glass(d))
-                            .h(px(24.))
-                            .px(px(10.))
-                            .rounded(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().flex().items_center().gap(px(3.)).child(dot()).child(dot()).child(dot()))
-                            .child(div().text_size(px(12.)).text_color(t.text_secondary).child(line)),
-                    ),
-                )
-                .into_any_element(),
-        )
+        let glass = t.glass_surface();
+        let tab = div()
+            // Over the transcript: the pointer on it is not on the message under it.
+            .occlude()
+            .h(px(TAB_H))
+            // Root, density "comfortable": 4px across, 5px above and below
+            // the row (the 1px inside the box added under).
+            .px(px(4.))
+            .pt(px(5.))
+            .pb(px(6.))
+            .rounded_t(px(16.))
+            .border_1()
+            .border_b_0()
+            .border_color(glass.outline)
+            .bg(glass.surface)
+            .backdrop_blur(px(glass.blur))
+            .backdrop_matrix(crate::theme::saturate(glass.saturation))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            // Row: its icon's column, 24px, holds the dots.
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3.))
+                    .children((0..3).map(|ix| crate::ui::motion::hopping_dot(ix, t.text_secondary))),
+            )
+            .child(div().pr(px(6.)).whitespace_nowrap().text_color(t.text_secondary).child(line));
+        Some(crate::ui::motion::rise_in("typing-tab", tab, TAB_H))
     }
 
     /// The composer changed: tell the chat we're typing, no more than once

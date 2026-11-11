@@ -144,7 +144,39 @@ impl AppRoot {
     }
 
     /// Chip over the composer while editing or replying.
-    pub(super) fn render_compose_context(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// What is attached to the composer box's top edge (T3 Code's
+    /// ComposerBanner.Dock, the other way round): the typing tab at its
+    /// left, the reply or edit banner filling what is beside it. Both are
+    /// inset from each side by the box's corner radius, so their sides
+    /// come down where the box's top edge is straight, and run 1px into
+    /// the box (which sits 4px down its own column). The banner has its
+    /// height in the column; the tab alone has none, so that the
+    /// transcript stays where it is as typing comes and goes.
+    pub(super) fn render_composer_dock(&self, has_selection: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = Theme::current(cx);
+        let banner = has_selection.then(|| self.render_compose_context(cx)).flatten();
+        let typing = has_selection.then(|| self.render_typing(&t)).flatten();
+        if banner.is_none() && typing.is_none() {
+            return None;
+        }
+        let in_column = banner.is_some();
+        let under = px(-(crate::ui::composer::BOX_TOP_GAP + 1.));
+        let dock = crate::ui::composer::composer_column(
+            h_flex()
+                .mx(px(crate::ui::composer::BOX_RADIUS))
+                .items_end()
+                .gap(px(4.))
+                .children(typing)
+                .children(banner.map(|banner| banner.flex_1().min_w_0())),
+        );
+        Some(if in_column {
+            dock.mb(under).into_any_element()
+        } else {
+            div().relative().h(px(0.)).child(dock.absolute().left_0().right_0().bottom(under)).into_any_element()
+        })
+    }
+
+    fn render_compose_context(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let t = Theme::current(cx);
         let (label, detail): (&str, AnyElement) = if chat!(self).editing_msg.is_some() {
             ("Editing message", div().into_any_element())
@@ -162,20 +194,16 @@ impl AppRoot {
             return None;
         };
         // T3 Code's attached composer banner (ComposerBanner.Attachment and
-        // Surface, placement "attached"): inset from each side by the box's
-        // corner radius, so its sides come down where the box's top edge is
-        // straight; its top corners 16px; the same glass and outline as the
-        // box; and it runs into the box, which is drawn over it. T3 slides it
-        // 17px under the box and masks all but the first row of that away,
-        // as the box is glass; here it simply stops 1px inside the box's top
-        // edge (the box sits 4px down its own column), with no bottom border.
+        // Surface, placement "attached"): its top corners 16px; the same
+        // glass and outline as the box; and it runs into the box, which is
+        // drawn over it (`render_composer_dock`). T3 slides it 17px under
+        // the box and masks all but the first row of that away, as the box
+        // is glass; here it simply stops 1px inside the box's top edge,
+        // with no bottom border.
         let glass = t.glass_surface();
         let hover_bg = t.overlay;
         Some(
-            crate::ui::composer::composer_column(
                 h_flex()
-                    .mx(px(crate::ui::composer::BOX_RADIUS))
-                    .mb(px(-(crate::ui::composer::BOX_TOP_GAP + 1.)))
                     // Root, density "comfortable": 4px across, 5px above and
                     // below the row (the 1px inside the box added under).
                     .px(px(4.))
@@ -211,10 +239,7 @@ impl AppRoot {
                             .hover(move |d| d.bg(hover_bg))
                             .child(icon("x", 14., t.text_secondary))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_compose_context(cx))),
-                    )
-                    .into_any_element(),
-            )
-            .into_any_element(),
+                    ),
         )
     }
 

@@ -2,8 +2,8 @@ use super::*;
 use gpui_base::ElementExt as _;
 
 /// The room kept above the composer's box, under the last message when
-/// the transcript is at its end: where the typing line floats.
-const COMPOSER_AIR: f32 = 34.;
+/// the transcript is at its end: where the typing tab stands.
+const COMPOSER_AIR: f32 = 38.;
 
 /// A code block to render (see [`AppRoot::render_code_block`]).
 pub(super) struct CodeBlock<'a> {
@@ -1568,8 +1568,8 @@ impl AppRoot {
                                 .size_full()
                                 .pt(px(14.))
                                 // Room below the last message for the composer
-                                // overlay and the typing line, which floats
-                                // just above it (see `render_typing`).
+                                // overlay and the typing tab on its top
+                                // edge (see `render_typing`).
                                 .pb(px(composer_h + COMPOSER_AIR)),
                             ),
                     )
@@ -1756,9 +1756,8 @@ impl AppRoot {
                             .child(self.composer_zone_recorder(cx))
                             // (No ground of its own: the box is glass, and
                             // the messages scroll on under and beside it.)
-                            .children(self.render_typing(&t))
                             .children(chat!(self).has_pending_attachments().then(|| self.render_pending_images(cx)))
-                            .children(has_selection.then(|| self.render_compose_context(cx)).flatten())
+                            .children(self.render_composer_dock(has_selection, cx))
                             .child(self.render_composer_view(has_selection, sending, cx)),
                     ),
             );
