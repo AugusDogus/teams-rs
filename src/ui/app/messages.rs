@@ -2248,17 +2248,24 @@ impl AppRoot {
             .map(short_time)
             .unwrap_or_default();
         let label = if when.is_empty() {
-            format!("↪ Forwarded from {name}")
+            format!("Forwarded from {name}")
         } else {
-            format!("↪ Forwarded from {name} · {when}")
+            format!("Forwarded from {name} · {when}")
         };
         let thread = fwd.thread_id.clone();
         let target = fwd.message_id.clone();
         let name2 = name.clone();
         div()
             .id(SharedString::from(format!("fwd-{}", fwd.sender_id)))
+            .group("fwd")
+            .flex()
+            .items_center()
+            .gap(px(5.))
             .text_size(px(11.5))
             .text_color(t.text_tertiary)
+            // (The toolbar's own Forward glyph: the arrow as a letter is
+            // drawn from the emoji font.)
+            .child(icon("forward", 12., t.text_tertiary).flex_none().when(thread.is_some(), |i| i.group_hover("fwd", |i| i.text_color(t.link()))))
             .when(thread.is_some(), |d| {
                 d.cursor_pointer().hover(|d| d.text_color(t.link())).on_click(cx.listener(
                     move |this, _, _, cx| {
