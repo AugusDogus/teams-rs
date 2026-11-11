@@ -739,6 +739,11 @@ impl AppRoot {
             .my(px(7.))
             .min_h(px(36.))
             .text_color(t.text);
+        // A list as the official client draws one, which is the browser's
+        // own rule there: a line of the text's size (14px) above and below
+        // it, its bullets in from the text's edge. Without it a list ran
+        // into the lines round it (no gap, bullets flush with the text).
+        let list = gpui::StyleRefinement::default().my(px(14.)).pl(px(26.));
         gpui_component::text::TextViewStyle::default()
             .paragraph_gap(gpui::rems(0.))
             .inline_code(gpui::HighlightStyle {
@@ -747,6 +752,7 @@ impl AppRoot {
                 ..Default::default()
             })
             .blockquote(quote)
+            .list(list)
     }
 
     /// Links and mentions in message text take our accent's link tone, as

@@ -113,6 +113,12 @@
 #                                stands in, so a paragraph with an emoji
 #                                broke its lines short and set the picture
 #                                past the drawn text by the difference.
+#   gpui-component-list-style.patch
+#                                TextViewStyle::list: a style refinement
+#                                for a list outside any other list (its
+#                                indent, the space above and below it); a
+#                                margin against the document's or a
+#                                quote's own edge is dropped.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -136,7 +142,7 @@ inline-flow-text-style link-under-pointer mention-links notification-image
 popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
-mention-tone"
+mention-tone list-style"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

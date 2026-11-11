@@ -1,0 +1,130 @@
+diff --git a/crates/ui/src/text/document.rs b/crates/ui/src/text/document.rs
+index 1c41a49..e094c7e 100644
+--- a/crates/ui/src/text/document.rs
++++ b/crates/ui/src/text/document.rs
+@@ -25,6 +25,11 @@ pub(crate) struct NodeRenderOptions {
+     pub(crate) ordered: bool,
+     pub(crate) depth: usize,
+     pub(crate) is_last: bool,
++    /// Nothing but the top edge of its container (the document, a
++    /// blockquote) is above this block, through any groups it is nested in.
++    pub(crate) at_top: bool,
++    /// Likewise the bottom edge below it.
++    pub(crate) at_bottom: bool,
+ }
+ 
+ impl NodeRenderOptions {
+@@ -192,6 +197,8 @@ impl ParsedDocument {
+                         NodeRenderOptions {
+                             ix,
+                             is_last,
++                            at_top: ix == 0,
++                            at_bottom: is_last,
+                             ..Default::default()
+                         },
+                         node_cx,
+@@ -223,6 +230,8 @@ impl ParsedDocument {
+                             NodeRenderOptions {
+                                 ix,
+                                 is_last,
++                                at_top: ix == 0,
++                                at_bottom: is_last,
+                                 ..options
+                             },
+                             &node_cx,
+diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
+index 8e811bd..01eeb8c 100644
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -2301,9 +2301,22 @@ impl BlockNode {
+         match self {
+             BlockNode::Root { children, .. } => div()
+                 .id(("div", ix))
+-                .children(children.into_iter().enumerate().map(move |(ix, node)| {
+-                    node.render_block(NodeRenderOptions { ix, ..options }, node_cx, window, cx)
+-                }))
++                .children({
++                    let len = children.len();
++                    children.into_iter().enumerate().map(move |(ix, node)| {
++                        node.render_block(
++                            NodeRenderOptions {
++                                ix,
++                                at_top: options.at_top && ix == 0,
++                                at_bottom: options.at_bottom && ix + 1 == len,
++                                ..options
++                            },
++                            node_cx,
++                            window,
++                            cx,
++                        )
++                    })
++                })
+                 .into_any_element(),
+             BlockNode::Paragraph(paragraph) => div()
+                 .id(("p", ix))
+@@ -2353,7 +2366,16 @@ impl BlockNode {
+                             let children_len = children.len();
+                             children.into_iter().enumerate().map(move |(index, c)| {
+                                 let is_last = index == children_len - 1;
+-                                c.render_block(options.is_last(is_last), node_cx, window, cx)
++                                c.render_block(
++                                    NodeRenderOptions {
++                                        at_top: index == 0,
++                                        at_bottom: is_last,
++                                        ..options.is_last(is_last)
++                                    },
++                                    node_cx,
++                                    window,
++                                    cx,
++                                )
+                             })
+                         }),
+                 )
+@@ -2365,6 +2387,11 @@ impl BlockNode {
+                 .w_full()
+                 .min_w_0()
+                 .pb(mb)
++                .when(options.depth == 0 && !options.in_list, |this| {
++                    this.refine_style(&node_cx.style.list)
++                        .when(options.at_top, |this| this.mt_0())
++                        .when(options.at_bottom, |this| this.mb_0())
++                })
+                 .children({
+                     let mut items = Vec::with_capacity(children.len());
+                     let mut item_index = 0;
+diff --git a/crates/ui/src/text/style.rs b/crates/ui/src/text/style.rs
+index 3e7c8f3..f6893cf 100644
+--- a/crates/ui/src/text/style.rs
++++ b/crates/ui/src/text/style.rs
+@@ -23,6 +23,11 @@ pub struct TextViewStyle {
+     /// The style refinement for blockquotes (over the default: muted text
+     /// with a bar of the theme's secondary colour down the left).
+     pub blockquote: StyleRefinement,
++    /// The style refinement for a list that is not inside another list (its
++    /// indent, the space above and below it). A margin against the
++    /// document's own edge is dropped: above a list that is the first
++    /// block, below one that is the last.
++    pub list: StyleRefinement,
+     /// Style refinement applied to the table container (the bordered wrapper
+     /// in wrap mode, the scroll viewport in horizontal-scroll mode).
+     ///
+@@ -80,6 +85,7 @@ impl Default for TextViewStyle {
+             highlight_theme: HighlightTheme::default_light().clone(),
+             code_block: StyleRefinement::default(),
+             blockquote: StyleRefinement::default(),
++            list: StyleRefinement::default(),
+             table: StyleRefinement::default(),
+             table_head: StyleRefinement::default(),
+             table_cell: StyleRefinement::default(),
+@@ -115,6 +121,11 @@ impl TextViewStyle {
+         self
+     }
+ 
++    pub fn list(mut self, style: StyleRefinement) -> Self {
++        self.list = style;
++        self
++    }
++
+     /// Set style for inline code spans.
+     pub fn inline_code(mut self, style: HighlightStyle) -> Self {
+         self.inline_code = style;
