@@ -1128,7 +1128,10 @@ impl AppRoot {
         let buttons = self.top_reactions().len() + 3 + usize::from(from_me);
         let bar_w = buttons as f32 * 26. + (buttons.saturating_sub(1)) as f32 * 1. + 8.;
         let bubble_w = chat!(self).msg_hover.anchor_zone.get().map(|b| f32::from(b.size.width)).unwrap_or(f32::MAX);
-        let from_right = from_me || bubble_w >= bar_w;
+        // (Our own message is only at the right in the bubble layout; in
+        // one column a short one of ours is as near the left as anyone's.)
+        let at_right = from_me && self.prefs.own_bubbles && msg.thread_root.as_deref() != Some(msg.id.as_str());
+        let from_right = at_right || bubble_w >= bar_w;
         // Feedback on press, not release: a pressed button dims at once.
         let btn_key = key.clone();
         let btn = move |id: &'static str| {
