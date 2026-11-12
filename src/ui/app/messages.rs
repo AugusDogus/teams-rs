@@ -1866,8 +1866,11 @@ impl AppRoot {
             && html_to_text(&msg.html).trim().is_empty();
         // Every picture, each taken where the text places it, or under
         // the text when it places none.
+        // (In a bubble with words, a picture has the bubble's width less
+        // its padding: at the column's it ran out past the bubble's edge.)
+        let picture_w = if self.prefs.own_bubbles && !image_only { READING_W - 2. * 12. } else { READING_W };
         let mut pictures: Vec<Option<AnyElement>> = self
-            .render_msg_images(msg, &t, READING_W, image_only.then(|| context.clone()), cx)
+            .render_msg_images(msg, &t, picture_w, image_only.then(|| context.clone()), cx)
             .into_iter()
             .map(Some)
             .collect();
