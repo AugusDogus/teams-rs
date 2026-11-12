@@ -2167,13 +2167,12 @@ impl AppRoot {
         // the faces, the tally and the way to the list.
         let tracking = v_flex()
             .relative()
-            .px(px(4.))
             .child(
                 h_flex()
                     .min_w_0()
                     .gap(px(12.))
                     .items_center()
-                    .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_tertiary).child("Attendees"))
+                    .child(div().flex_none().w(px(90.)).text_size(px(12.)).line_height(px(20.)).text_color(t.text_secondary).child("Attendees"))
                     .child(
                         h_flex()
                             .id("ev-dlg-tracking-toggle")
