@@ -298,6 +298,9 @@ impl AppRoot {
         if let Some(edit_id) = chat!(self).editing_msg.take() {
             let pane = self.pane;
             let kept_tags = std::mem::take(&mut chat!(self).editing_images);
+            // A reply stays one: the message it quotes goes back before
+            // the new words, as it was sent.
+            let quote = self.locate_by_id(&edit_id).and_then(|loc| self.msg_at(&loc)).and_then(|msg| msg.reply.as_ref()).map(|reply| reply.quote.clone()).filter(|quote| !quote.is_empty());
             let staged: Vec<OutgoingImage> = std::mem::take(&mut chat!(self).pending_images)
                 .into_iter()
                 .map(|p| {
@@ -311,7 +314,10 @@ impl AppRoot {
                     // The kept pictures go back in their slots as they were;
                     // the staged ones are uploaded and take theirs, or follow
                     // the text when their token was taken out.
-                    let mut html = body;
+                    let mut html = match quote {
+                        Some(quote) => format!("{quote}\r\n{body}"),
+                        None => body,
+                    };
                     let mut ids: Vec<String> = Vec::new();
                     for (k, tag) in kept_tags.iter().enumerate() {
                         let slot = image_slot(k);

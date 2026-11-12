@@ -20,6 +20,10 @@ pub struct ReplyContext {
     pub author_id: Option<String>,
     /// Plain-text preview of the quoted message.
     pub preview: String,
+    /// The quote's block as it stood in the body: what an edit of the
+    /// reply sends back before the new words, so it stays a reply.
+    #[serde(default)]
+    pub quote: String,
 }
 
 /// Split a Teams reply body into the quoted message and the reply itself.
@@ -56,11 +60,12 @@ pub fn split_reply(html: &str) -> (String, Option<ReplyContext>) {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
+    let end = inner_start + close + CLOSE.len();
     let mut rest = String::with_capacity(html.len());
     rest.push_str(&html[..start]);
-    rest.push_str(&html[inner_start + close + CLOSE.len()..]);
+    rest.push_str(&html[end..]);
     let rest = rest.trim_start_matches(['\r', '\n']).to_string();
-    (rest, Some(ReplyContext { author, author_id, preview }))
+    (rest, Some(ReplyContext { author, author_id, preview, quote: html[start..end].to_string() }))
 }
 
 /// One-line sidebar preview of a message body.
@@ -1299,6 +1304,8 @@ mod reply_tests {
         assert_eq!(reply.author_id.as_deref(), Some("67b5363f-dc60-458b-83ab-f7a8063b8a7e"));
         assert_eq!(reply.preview, "Mary Restivo when I close out a bug can I delete it?");
         assert_eq!(body, "<p>Yes that works&nbsp;</p>");
+        // The quote and the words after it are the message again.
+        assert_eq!(format!("{}\r\n{body}", reply.quote), REPLY);
         assert_eq!(Preview::line(REPLY, false).text, "Yes that works");
         let (same, none) = split_reply("<p>plain</p>");
         assert_eq!(same, "<p>plain</p>");

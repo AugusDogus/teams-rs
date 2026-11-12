@@ -521,7 +521,12 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 return None;
             }
             let (html, images) = process_message_html(&content);
-            let (html, reply) = split_reply(&html);
+            let (html, mut reply) = split_reply(&html);
+            // (The quote an edit sends back is the service's own, not the
+            // one made ready to draw.)
+            if let (Some(reply), (_, Some(sent))) = (reply.as_mut(), split_reply(&content)) {
+                reply.quote = sent.quote;
+            }
             // Skip messages with neither visible text nor images (control
             // markup); an emoji-only message reads as its characters.
             let files = crate::util::parse_file_cards(m.properties.as_ref());
