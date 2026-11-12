@@ -1,11 +1,14 @@
 diff --git a/crates/ui/src/text/document.rs b/crates/ui/src/text/document.rs
-index 1c41a49..e094c7e 100644
+index 1c41a49..83c856a 100644
 --- a/crates/ui/src/text/document.rs
 +++ b/crates/ui/src/text/document.rs
-@@ -25,6 +25,11 @@ pub(crate) struct NodeRenderOptions {
+@@ -25,6 +25,14 @@ pub(crate) struct NodeRenderOptions {
      pub(crate) ordered: bool,
      pub(crate) depth: usize,
      pub(crate) is_last: bool,
++    /// How many items the list being drawn has (its numbers' gutter is as
++    /// wide as the longest).
++    pub(crate) list_len: usize,
 +    /// Nothing but the top edge of its container (the document, a
 +    /// blockquote) is above this block, through any groups it is nested in.
 +    pub(crate) at_top: bool,
@@ -14,7 +17,7 @@ index 1c41a49..e094c7e 100644
  }
  
  impl NodeRenderOptions {
-@@ -192,6 +197,8 @@ impl ParsedDocument {
+@@ -192,6 +200,8 @@ impl ParsedDocument {
                          NodeRenderOptions {
                              ix,
                              is_last,
@@ -23,7 +26,7 @@ index 1c41a49..e094c7e 100644
                              ..Default::default()
                          },
                          node_cx,
-@@ -223,6 +230,8 @@ impl ParsedDocument {
+@@ -223,6 +233,8 @@ impl ParsedDocument {
                              NodeRenderOptions {
                                  ix,
                                  is_last,
@@ -33,10 +36,121 @@ index 1c41a49..e094c7e 100644
                              },
                              &node_cx,
 diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
-index 8e811bd..01eeb8c 100644
+index 8e811bd..accca87 100644
 --- a/crates/ui/src/text/node.rs
 +++ b/crates/ui/src/text/node.rs
-@@ -2301,9 +2301,22 @@ impl BlockNode {
+@@ -6,10 +6,11 @@ use std::{
+ };
+ 
+ use gpui::{
+-    AnyElement, App, DefiniteLength, Div, ElementId, FontStyle, FontWeight, Half, HighlightStyle,
+-    Hsla, InteractiveElement as _, IntoElement, Length, ObjectFit, Overflow, ParentElement,
+-    ScrollHandle, SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _,
+-    WhiteSpace, Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
++    AnyElement, App, BorderStyle, Bounds, DefiniteLength, Div, ElementId, FontStyle, FontWeight,
++    Half, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, Length, ObjectFit, Overflow,
++    ParentElement, Rems, ScrollHandle, SharedString, SharedUri, StatefulInteractiveElement, Styled,
++    StyledImage as _, WhiteSpace, Window, canvas, div, fill, img, point,
++    prelude::FluentBuilder as _, px, quad, relative, rems, size,
+ };
+ use markdown::mdast;
+ use ropey::Rope;
+@@ -1780,6 +1781,57 @@ impl BlockNode {
+ }
+ 
+ impl BlockNode {
++    /// The gutter a list's markers stand in, its items' text hanging from
++    /// its edge: a bullet's, or as wide as the list's longest number.
++    fn list_gutter(options: &NodeRenderOptions) -> Rems {
++        if options.ordered && options.depth == 0 {
++            let digits = options.list_len.max(1).ilog10() as f32 + 1.;
++            rems(0.52 * digits + 0.75)
++        } else {
++            rems(1.15)
++        }
++    }
++
++    /// An item's marker in the gutter, on the item's first line: a number
++    /// set against the gutter's far edge, so a list's numbers end in a
++    /// column and its text starts in one; or a drawn bullet (a disc, a
++    /// ring inside it, a square inside that) in the text's colour, where a
++    /// character from the font was small, off-centre and its own width.
++    fn list_marker(ix: usize, options: &NodeRenderOptions) -> Div {
++        let marker = div().flex_none().relative().w(Self::list_gutter(options));
++        if options.ordered {
++            return marker
++                .flex()
++                .justify_end()
++                .pr(rems(0.35))
++                .child(list_item_prefix(ix, true, options.depth).trim_end().to_string());
++        }
++        let depth = options.depth;
++        marker
++            // (A line of the text's own height to stand in.)
++            .child("\u{200b}")
++            .child(
++                canvas(
++                    |_, _, _| (),
++                    move |bounds, _, window, _| {
++                        let color = window.text_style().color;
++                        let side = px(if depth >= 2 { 4.5 } else { 5.5 });
++                        let at = point(bounds.center().x - side / 2., bounds.center().y - side / 2.);
++                        let dot = Bounds::new(at, size(side, side));
++                        window.paint_quad(match depth {
++                            0 => fill(dot, color).corner_radii(side / 2.),
++                            1 => quad(dot, side / 2., gpui::transparent_black(), px(1.2), color, BorderStyle::default()),
++                            _ => fill(dot, color).corner_radii(px(1.)),
++                        });
++                    },
++                )
++                .absolute()
++                .top_0()
++                .left_0()
++                .size_full(),
++            )
++    }
++
+     fn render_list_item_row(
+         content: AnyElement,
+         ix: usize,
+@@ -1795,7 +1847,7 @@ impl BlockNode {
+             .items_start()
+             .content_start()
+             .when(!options.todo && checked.is_none(), |this| {
+-                this.child(list_item_prefix(ix, options.ordered, options.depth))
++                this.child(Self::list_marker(ix, &options))
+             })
+             .when_some(checked, |this, checked| {
+                 // Todo list checkbox
+@@ -1869,7 +1921,7 @@ impl BlockNode {
+                                             v_flex().child(preceding_row).child(
+                                                 div()
+                                                     .w_full()
+-                                                    .pl(rems(1.))
++                                                    .pl(Self::list_gutter(&options))
+                                                     .overflow_hidden()
+                                                     .child(text),
+                                             ),
+@@ -1883,7 +1935,8 @@ impl BlockNode {
+                                 ));
+                             }
+                             BlockNode::List { .. } => {
+-                                items.push(div().ml(rems(1.)).child(child.render_block(
++                                // (Its markers start where this item's text does.)
++                                items.push(div().ml(Self::list_gutter(&options)).child(child.render_block(
+                                     NodeRenderOptions {
+                                         depth: options.depth + 1,
+                                         todo: checked.is_some(),
+@@ -1926,7 +1979,7 @@ impl BlockNode {
+                                         div()
+                                             .w_full()
+                                             .min_w_0()
+-                                            .pl(rems(1.))
++                                            .pl(Self::list_gutter(&options))
+                                             .overflow_hidden()
+                                             .child(block),
+                                     );
+@@ -2301,9 +2354,22 @@ impl BlockNode {
          match self {
              BlockNode::Root { children, .. } => div()
                  .id(("div", ix))
@@ -62,7 +176,7 @@ index 8e811bd..01eeb8c 100644
                  .into_any_element(),
              BlockNode::Paragraph(paragraph) => div()
                  .id(("p", ix))
-@@ -2353,7 +2366,16 @@ impl BlockNode {
+@@ -2353,7 +2419,16 @@ impl BlockNode {
                              let children_len = children.len();
                              children.into_iter().enumerate().map(move |(index, c)| {
                                  let is_last = index == children_len - 1;
@@ -80,7 +194,7 @@ index 8e811bd..01eeb8c 100644
                              })
                          }),
                  )
-@@ -2365,6 +2387,11 @@ impl BlockNode {
+@@ -2365,7 +2440,13 @@ impl BlockNode {
                  .w_full()
                  .min_w_0()
                  .pb(mb)
@@ -90,8 +204,18 @@ index 8e811bd..01eeb8c 100644
 +                        .when(options.at_bottom, |this| this.mb_0())
 +                })
                  .children({
++                    let list_len = children.iter().filter(|item| item.is_list_item()).count();
                      let mut items = Vec::with_capacity(children.len());
                      let mut item_index = 0;
+                     for (ix, item) in children.into_iter().enumerate() {
+@@ -2377,6 +2458,7 @@ impl BlockNode {
+                             NodeRenderOptions {
+                                 ix,
+                                 ordered: *ordered,
++                                list_len,
+                                 ..options
+                             },
+                             node_cx,
 diff --git a/crates/ui/src/text/style.rs b/crates/ui/src/text/style.rs
 index 3e7c8f3..f6893cf 100644
 --- a/crates/ui/src/text/style.rs

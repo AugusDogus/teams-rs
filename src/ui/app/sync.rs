@@ -495,7 +495,7 @@ impl AppRoot {
         self.panes[Pane::Main as usize].pending_prefill = self.panes[Pane::Main as usize].selected.as_ref().and_then(|id| self.drafts.get(id).cloned());
         if let Some(id) = &self.panes[Pane::Main as usize].selected {
             if let Some(msgs) =
-                store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(id)))
+                super::debug_messages().or_else(|| store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(id))))
             {
                 self.panes[Pane::Main as usize].messages = msgs;
                 self.panes[Pane::Main as usize].last_message_id = self.panes[Pane::Main as usize].messages.last().map(|m| m.time.clone());
@@ -980,6 +980,10 @@ impl AppRoot {
         };
         // A draft group has no thread yet: nothing to load.
         if super::members::draft_members(&conv_id).is_some() {
+            return;
+        }
+        // (A test copy shown a file's messages keeps them.)
+        if super::debug_messages().is_some() {
             return;
         }
         // Channels get the threads view, loaded whole from the posts

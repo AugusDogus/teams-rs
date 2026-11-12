@@ -1352,6 +1352,24 @@ enum DevicePicker {
     Background,
 }
 
+/// TEAMS_DEBUG_MESSAGES=<file>: a test copy shows that file's messages (a
+/// JSON list, as a conversation's cache holds them) in whatever chat is
+/// opened, and fetches none: every kind of message on one screen, for a
+/// look at how each is drawn.
+pub(super) fn debug_messages() -> Option<Vec<MessageVm>> {
+    if crate::store::persists() {
+        return None;
+    }
+    let path = std::env::var_os("TEAMS_DEBUG_MESSAGES")?;
+    match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())) {
+        Ok(messages) => Some(messages),
+        Err(e) => {
+            log::warn!("TEAMS_DEBUG_MESSAGES: {} could not be read as a list of messages: {e}", std::path::Path::new(&path).display());
+            None
+        }
+    }
+}
+
 /// User preferences, persisted as `prefs.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -2899,6 +2917,9 @@ impl AppRoot {
             if let Some(msgs) =
                 store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(sel)))
             {
+                chat!(self).messages = msgs;
+            }
+            if let Some(msgs) = debug_messages() {
                 chat!(self).messages = msgs;
             }
             // (Ours still on their way stay at the end.)

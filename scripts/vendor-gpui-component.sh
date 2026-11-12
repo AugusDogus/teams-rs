@@ -119,6 +119,16 @@
 #                                indent, the space above and below it); a
 #                                margin against the document's or a
 #                                quote's own edge is dropped.
+#                                A list's markers stand in a gutter its
+#                                items' text hangs from: numbers set
+#                                against the gutter's far edge (as wide as
+#                                the list's longest), bullets drawn (disc,
+#                                ring, square by depth) in the text's
+#                                colour, a nested list's under its item's
+#                                text. They had been characters ahead of
+#                                the text: bullets from the font, small and
+#                                each its own width, and a tenth item's
+#                                text a digit further in than the ninth's.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
