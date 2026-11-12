@@ -1,5 +1,5 @@
 diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
-index 3d780be..7b6b4ff 100644
+index 3d780be..0040c20 100644
 --- a/crates/ui/src/text/inline.rs
 +++ b/crates/ui/src/text/inline.rs
 @@ -8,7 +8,7 @@ use std::{
@@ -15,10 +15,10 @@ index 3d780be..7b6b4ff 100644
      text: SharedString,
      links: Rc<Vec<(Range<usize>, LinkMark)>>,
      highlights: Vec<(Range<usize>, HighlightStyle)>,
-+    /// The grounds under runs of the text (a mention's, inline code's, a
-+    /// marked passage's), painted as plates behind the words: found at
-+    /// layout from the highlights' backgrounds, which the text is then
-+    /// drawn without.
++    /// The grounds under the text's runs of inline code, painted as plates
++    /// behind the words: found at layout from those highlights'
++    /// backgrounds, which the text is then drawn without. (Any other
++    /// ground, a mention's or a marked passage's, stays the run's own.)
 +    plates: Vec<(Range<usize>, Hsla)>,
      styled_text: StyledText,
      link_click_handler: Option<Arc<LinkClickHandlerFn>>,
@@ -39,15 +39,14 @@ index 3d780be..7b6b4ff 100644
              text: text.clone(),
              styled_text: StyledText::new(text),
              link_click_handler,
-@@ -347,6 +354,63 @@ impl Inline {
+@@ -347,6 +354,62 @@ impl Inline {
          line_bounds
      }
  
-+    /// Paint the grounds under runs of the text: on each line a run
++    /// Paint the grounds under runs of inline code: on each line a run
 +    /// crosses, a plate with rounded corners a little wider than its
-+    /// letters and a little shorter than its line, so a name or a word of
-+    /// code stands on a tag where a run's own background is a hard-edged
-+    /// box the full height of the line.
++    /// letters and a little shorter than its line, where a run's own
++    /// background is a hard-edged box the full height of the line.
 +    fn paint_plates(&self, text_layout: &TextLayout, window: &mut Window) {
 +        let line_height = text_layout.line_height();
 +        let paint = |line: Bounds<Pixels>, color: Hsla, window: &mut Window| {
@@ -103,7 +102,7 @@ index 3d780be..7b6b4ff 100644
      /// Paint the selection background.
      fn paint_selection(
          selection: &Selection,
-@@ -453,18 +517,31 @@ impl Element for Inline {
+@@ -453,18 +516,31 @@ impl Element for Inline {
          let code_font = cx.theme().mono_font_family.clone();
  
          let mut runs = Vec::new();
@@ -114,10 +113,10 @@ index 3d780be..7b6b4ff 100644
                  runs.push(text_style.clone().to_run(range.start - ix));
              }
 -            runs.push(text_run(&text_style, *highlight, range.len(), &code_font));
-+            // A run's ground is painted as a plate behind it, one for the
-+            // runs of one ground that follow on from each other.
++            // Inline code's ground is painted as a plate behind it, one for
++            // the runs of one ground that follow on from each other.
 +            let mut highlight = *highlight;
-+            if let Some(color) = highlight.background_color.take() {
++            if let Some(color) = highlight.background_color.take_if(|_| highlight.fade_out == CODE_RUN) {
 +                match plates.last_mut() {
 +                    Some((last, ground)) if last.end == range.start && *ground == color => {
 +                        last.end = range.end
@@ -136,7 +135,7 @@ index 3d780be..7b6b4ff 100644
          self.styled_text = StyledText::new(self.text.clone()).with_runs(runs);
          let (layout_id, _) =
              self.styled_text
-@@ -542,6 +619,7 @@ impl Element for Inline {
+@@ -542,6 +618,7 @@ impl Element for Inline {
          };
  
          let text_layout = self.styled_text.layout().clone();

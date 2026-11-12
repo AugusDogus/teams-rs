@@ -144,8 +144,7 @@
 #                                the document's own edge, where it had a
 #                                line under it and nothing over it.
 #   gpui-component-text-plates.patch
-#                                A run's ground (a mention's, inline code's,
-#                                a marked passage's) is painted behind the
+#                                Inline code's ground is painted behind the
 #                                words as a plate with rounded corners, a
 #                                little wider than its letters and shorter
 #                                than its line, where the run's own

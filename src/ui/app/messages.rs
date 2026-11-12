@@ -927,17 +927,16 @@ impl AppRoot {
         if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
     }
 
-    /// The fills a mention sits on, as hex: one of you in the accent, anyone
-    /// else's name a soft plate of it under the link tone, so a name in a
-    /// sentence reads as a tag and not as coloured words.
+    /// The fills a mention can sit on, as hex: one of you in the accent
+    /// (anyone else's name is drawn in the link tone with no fill, so the
+    /// second is not in use).
     pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
         let t = Theme::current(cx);
         let hex = |c: Hsla| {
             let c = gpui::Rgba::from(c);
             format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8)
         };
-        // (A dark ground takes more of the accent before the plate shows.)
-        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.accent, if t.is_dark { 0.2 } else { 0.13 })))
+        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
     }
 
     /// Copied text with every shortened address in it written out whole:
@@ -2375,11 +2374,11 @@ mod link_tests {
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
-        // A mention's name sits on your tint where it names you, and on the other's plate otherwise.
+        // A mention's name sits on your tint where it names you, and on nothing otherwise.
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <mark color=\"#333333\"><a href=\"mention:1\">Julian</a></mark>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2599,15 +2598,13 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         let named = crate::util::html_to_text(inner);
         // A mention of you is your name in the text's own colour on a
         // restrained tint (the link tone on a fill of it was hard to
-        // read); anyone else's is the name in the link tone on a fainter
-        // plate.
+        // read); anyone else's is the name in the link tone alone.
         if named.trim() == my_name {
             out.push_str(&format!("<mark color=\"{}\">{inner}</mark>", tints.0));
         } else {
-            out.push_str(&format!("<mark color=\"{}\">", tints.1));
             out.push_str(&tag[..=tag_end]);
             out.push_str(inner);
-            out.push_str("</a></mark>");
+            out.push_str("</a>");
         }
         rest = &tag[close + 4..];
     }
