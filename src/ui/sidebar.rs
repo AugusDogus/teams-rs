@@ -24,7 +24,7 @@ use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, Si
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
-use crate::theme::Theme;
+use crate::theme::{corner, Theme};
 use crate::util::PreviewIcon;
 
 pub const SIDEBAR_W: f32 = 280.;
@@ -352,17 +352,19 @@ impl SidebarView {
                 let (accent, hover_bg) = (t.accent, t.sidebar_row_hover);
                 div()
                     .id(SharedString::from(format!("h-{key}")))
-                    .h(px(28.))
+                    .h(px(32.))
                     .px(px(8.))
+                    .pt(px(8.))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(5.))
                     .cursor_pointer()
-                    // A section's heading, structure rather than a row:
-                    // heavier than the muted grey it was, still under a name.
-                    .text_size(px(12.))
+                    // A section's heading, structure rather than a row: small
+                    // spaced capitals, quieter than the names under it, with
+                    // room over it that sets its rows off from the last.
+                    .text_size(px(SECTION_TEXT))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_secondary)
+                    .text_color(t.sidebar_text_muted)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let key = key.clone();
                         this.with_app(cx, |app, cx| app.toggle(&key, true, cx));
@@ -401,12 +403,12 @@ impl SidebarView {
                             },
                         ))
                     })
+                    .child(spaced_caps(&label))
                     .child(
                         Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                            .size(px(12.))
+                            .size(px(11.))
                             .text_color(t.text_ghost),
                     )
-                    .child(label)
                     .into_any_element()
             }
             SideRow::Conv(chat) => self.render_conv_row(ix, &chat, false, self.section_at(ix).map(str::to_string), cx),
@@ -421,7 +423,7 @@ impl SidebarView {
                     .pr(px(8.))
                     .flex()
                     .items_center()
-                    .rounded(px(7.))
+                    .rounded(px(corner::CONTROL))
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(t.link())
@@ -464,10 +466,10 @@ impl SidebarView {
                         }),
                     )
                     .w_full()
-                    .h(px(36.))
-                    .px(px(6.))
+                    .h(px(34.))
+                    .px(px(8.))
                     .gap(px(6.))
-                    .rounded(px(7.))
+                    .rounded(px(corner::CONTROL))
                     .items_center()
                     .cursor_pointer()
                     .hover(|d| d.bg(t.sidebar_item_background))
@@ -524,7 +526,9 @@ impl SidebarView {
                     .into_any_element()
             }
         };
-        div().size_full().px(px(10.)).child(inner).into_any_element()
+        // (A row's plate stands 12 in from the sidebar's edges and a hair off
+        // the plates above and below it.)
+        div().size_full().px(px(GUTTER)).py(px(1.)).child(inner).into_any_element()
     }
 
     /// `section` is the key of the section the row sits under (none while
@@ -550,12 +554,11 @@ impl SidebarView {
                     }),
                 )
                 .w_full()
-                .h(px(30.))
+                .h(px(32.))
                 // In a team's own list a channel starts at the list's edge.
-                .pl(px(8.))
-                .pr(px(8.))
-                .gap(px(6.))
-                .rounded(px(7.))
+                .px(px(10.))
+                .gap(px(8.))
+                .rounded(px(corner::CONTROL))
                 .items_center()
                 .cursor_pointer()
                 .when(is_sel, |d| {
@@ -579,7 +582,7 @@ impl SidebarView {
                         .flex_1()
                         .min_w_0()
                         .map(|d| look.name_clip(d))
-                        .text_size(px(13.))
+                        .text_size(px(13.5))
                         // The channel you're in reads as bright as an unread
                         // one, a step heavier than the rest.
                         .text_color(if is_sel || (chat.unread && !chat.muted) { t.sidebar_text } else { t.text_secondary })
@@ -633,7 +636,7 @@ impl SidebarView {
             None => avatar.into_any_element(),
         };
         // The letters a title has room for at the list's width.
-        let room = ((self.width - 105.) / 6.4) as usize;
+        let room = ((self.width - 109.) / 6.4) as usize;
         let short_title = short_group_title(&chat.title, chat.titled, room);
         let whole = (!look.streamer && chat.title.chars().count() > room).then(|| SharedString::from(chat.title.clone()));
         h_flex()
@@ -648,10 +651,10 @@ impl SidebarView {
                 }),
             )
             .w_full()
-            .h(px(52.))
+            .h(px(50.))
             .px(px(8.))
             .gap(px(10.))
-            .rounded(px(7.))
+            .rounded(px(corner::ROW))
             .items_center()
             .cursor_pointer()
             .when(is_sel, |d| {
@@ -702,7 +705,10 @@ impl SidebarView {
                         div()
                             .map(|d| look.name_clip(d))
                             .text_size(px(13.5))
-                            .text_color(t.sidebar_text)
+                            // A chat you have read rests a step greyer, so
+                            // an unread one is told by its brightness as
+                            // well as its weight; the open one is as bright.
+                            .text_color(if chat.unread || is_sel { t.sidebar_text } else { crate::theme::mix(t.sidebar_text, t.text_secondary, 0.6) })
                             .when(chat.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(match &short_title {
                                 Some(short) => look.name_el(short),
@@ -965,7 +971,7 @@ impl SidebarView {
         let mut stack = div()
             .id("activity-stack")
             .relative()
-            .mx(px(10.))
+            .mx(px(GUTTER))
             .mt(px(6.))
             .mb(px(8.))
             .h(px(to_h))
@@ -1164,8 +1170,8 @@ impl SidebarView {
     }
 }
 
-/// A 26 px square icon button (settings, calendar, activity, new chat):
-/// one rhythm from the header row to the footer.
+/// A 26 px square icon button (settings, calendar, activity):
+/// one rhythm along the footer.
 fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = t.overlay;
     div()
@@ -1173,7 +1179,7 @@ fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &T
         .relative()
         .size(px(26.))
         .flex_none()
-        .rounded(px(6.))
+        .rounded(px(corner::SMALL))
         .flex()
         .items_center()
         .justify_center()
@@ -1188,16 +1194,54 @@ fn glyph_button(id: &'static str, glyph: impl IntoElement, selected: bool, t: &T
 /// row sits for scrolling to it.
 pub(crate) fn row_height(row: &SideRow) -> f32 {
     match row {
-        SideRow::Section { .. } => 30.,
+        SideRow::Section { .. } => 34.,
         SideRow::Conv(_) => 52.,
         SideRow::Team { .. } => 36.,
-        SideRow::Channel(_) => 32.,
+        SideRow::Channel(_) => 34.,
         SideRow::ShowMore { .. } => 34.,
     }
 }
 
 /// The height of the section heading pinned over a scrolled list.
 pub(crate) const PINNED_HEADING_H: f32 = 28.;
+
+/// How far a row's plate stands in from the sidebar's edges.
+pub(crate) const GUTTER: f32 = 12.;
+/// Where a row's words and faces start: the plate's edge and its padding.
+pub(crate) const TEXT_EDGE: f32 = GUTTER + 8.;
+/// The size of a section's name.
+pub(crate) const SECTION_TEXT: f32 = 11.;
+
+/// A section's name in capitals a hair apart (the text system sets no
+/// tracking, and capitals this small close up without it).
+pub(crate) fn spaced_caps(label: &str) -> String {
+    let mut out = String::with_capacity(label.len() * 4);
+    for (ix, c) in label.to_uppercase().chars().enumerate() {
+        if ix > 0 {
+            out.push('\u{200a}');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A key's cap, beside what it does.
+fn keycap(label: &'static str, t: &Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(18.))
+        .min_w(px(18.))
+        .px(px(5.))
+        .rounded(px(corner::MARK))
+        .bg(t.overlay)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_tertiary)
+        .child(label)
+}
 
 impl SidebarView {
     /// What is waiting on you, over the chats: the mentions, replies and
@@ -1244,7 +1288,7 @@ impl SidebarView {
                 .px(px(8.))
                 .gap(px(9.))
                 .items_center()
-                .rounded(px(8.))
+                .rounded(px(corner::ROW))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
                 .active(|d| d.opacity(0.7))
@@ -1268,7 +1312,7 @@ impl SidebarView {
         });
         let more = self.data.waiting_more;
         v_flex()
-            .px(px(10.))
+            .px(px(GUTTER))
             .pb(px(2.))
             .child(head)
             .children(rows)
@@ -1308,9 +1352,9 @@ impl SidebarView {
         h_flex()
             .flex_none()
             .h(px(52.))
-            .pl(px(6.))
-            .pr(px(8.))
-            .gap(px(2.))
+            .pl(px(GUTTER))
+            .pr(px(6.))
+            .gap(px(1.))
             .items_center()
             .border_t_1()
             .border_color(t.sidebar_border)
@@ -1320,10 +1364,11 @@ impl SidebarView {
                     .flex_1()
                     .min_w_0()
                     .h(px(40.))
-                    .px(px(6.))
+                    .pl(px(8.))
+                    .pr(px(2.))
                     .gap(px(9.))
                     .items_center()
-                    .rounded(px(8.))
+                    .rounded(px(corner::ROW))
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
                     .child(
@@ -1373,10 +1418,15 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         let w = self.width;
+        // Nothing typed and the cursor elsewhere: the field shows its keys.
+        let search_idle = {
+            let search = self.data.search.read(cx);
+            search.value().is_empty() && self.data.highlight.is_none() && !gpui::Focusable::focus_handle(search, cx).is_focused(window)
+        };
         let home = self.data.space == SidebarSpace::Home;
         let sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             self.data
@@ -1421,7 +1471,7 @@ impl Render for SidebarView {
                     h_flex()
                         .h(px(40.))
                         .mb(px(-6.))
-                        .px(px(18.))
+                        .px(px(TEXT_EDGE))
                         .items_end()
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1432,24 +1482,32 @@ impl Render for SidebarView {
             // Search, the width of the sidebar.
             .child(
                 h_flex()
-                    .h(px(44.))
-                    .px(px(10.))
-                    .gap(px(4.))
+                    .h(px(50.))
+                    .px(px(GUTTER))
+                    .gap(px(6.))
                     .items_center()
                     .child(
+                        // A field, drawn as one: an outline, and the keys
+                        // that put the cursor in it while it is empty.
                         div()
                             .id("act-search")
                             .flex_1()
                             .min_w_0()
-                            .h(px(28.))
-                            .px(px(8.))
-                            .rounded(px(7.))
+                            .h(px(32.))
+                            .pl(px(9.))
+                            .pr(px(6.))
+                            .rounded(px(corner::CONTROL))
+                            .border_1()
+                            .border_color(t.border)
                             .flex()
                             .items_center()
                             .gap(px(8.))
                             .hover(|e| e.bg(t.sidebar_item_background))
                             .child(Icon::new(IconName::Search).size(px(15.)).text_color(t.text_tertiary))
                             .child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.data.search).appearance(false)))
+                            .when(search_idle, |d| {
+                                d.child(h_flex().flex_none().gap(px(3.)).child(keycap(if cfg!(target_os = "macos") { "\u{2318}" } else { "Ctrl" }, &t)).child(keycap("E", &t)))
+                            })
                             .when(self.data.highlight.is_some() || !self.data.search.read(cx).value().is_empty(), |d| {
                                 d.child(
                                     div()
@@ -1470,6 +1528,11 @@ impl Render for SidebarView {
                     .when(self.data.loading, |d| d.child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                     .child(
                         glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
+                            // (A control of the field's height and outline beside it.)
+                            .size(px(32.))
+                            .rounded(px(corner::CONTROL))
+                            .border_1()
+                            .border_color(t.border)
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New chat").build(window, cx))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
                     ),
@@ -1483,7 +1546,7 @@ impl Render for SidebarView {
                 d.children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
                     .when(waiting && self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
             })
-            .when(!home, |d| d.child(div().px(px(18.)).pt(px(4.)).pb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_secondary).child("Channels")))
+            .when(!home, |d| d.child(div().px(px(TEXT_EDGE)).pt(px(6.)).pb(px(4.)).text_size(px(SECTION_TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text_muted).child(spaced_caps("Channels"))))
             // In the calendar, today's meetings in the list's place.
             .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls
@@ -1530,19 +1593,19 @@ impl Render for SidebarView {
                             .left_0()
                             .right_0()
                             .h(px(PINNED_HEADING_H))
-                            .px(px(18.))
+                            .px(px(TEXT_EDGE))
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(px(5.))
                             .bg(t.sidebar)
                             .border_b_1()
                             .border_color(t.sidebar_border)
                             .occlude()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(SECTION_TEXT))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.sidebar_text_muted)
-                            .child(Icon::new(IconName::ChevronDown).size(px(12.)).text_color(t.text_ghost))
-                            .child(label)
+                            .child(spaced_caps(&label))
+                            .child(Icon::new(IconName::ChevronDown).size(px(11.)).text_color(t.text_ghost))
                     }))
                     // A short shade at the bottom, over the footer, while rows go on.
                     .when(more_below, |d| {

@@ -598,6 +598,20 @@ pub fn saturate(s: f32) -> gpui::ColorMatrix {
     ])
 }
 
+/// Corner sizes by what is rounded, one set for the app: a thing's corner
+/// follows its height (about three tenths of it), so a row is rounder than
+/// the button in it and a box never sharper than what stands in it.
+pub mod corner {
+    /// A keycap or a mark.
+    pub const MARK: f32 = 4.;
+    /// A small control, 24 to 28 high.
+    pub const SMALL: f32 = 8.;
+    /// A control or a one-line row, 30 to 36 high.
+    pub const CONTROL: f32 = 10.;
+    /// A two-line row, 40 to 52 high.
+    pub const ROW: f32 = 12.;
+}
+
 /// `top` laid over `base` at `alpha`, flattened.
 pub fn mix(base: Hsla, top: Hsla, alpha: f32) -> Hsla {
     let (b, t) = (base.to_rgb(), top.to_rgb());
