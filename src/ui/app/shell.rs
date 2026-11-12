@@ -1312,29 +1312,29 @@ impl AppRoot {
             .gap(px(if tight { 4. } else { 8. }))
             .border_b_1()
             .border_color(t.border)
-            // The chat list put away: the way to bring it back leads the bar.
-            .when(self.view == AppView::Chat && self.sidebar_collapsed, |bar| {
-                bar.child(
-                    h_flex()
-                        .id("show-chat-list")
-                        .h(px(26.))
-                        .px(px(8.))
-                        .gap(px(6.))
-                        .items_center()
-                        .rounded(px(6.))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(t.text_secondary)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(t.overlay).text_color(t.text))
-                        .child(Icon::new(IconName::PanelLeft).size(px(15.)).text_color(t.text_secondary))
-                        .child("Show chat list")
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_chat_list(cx);
-                        })),
-                )
+            // The sidebar's switch leads the bar, where it stays while the
+            // sidebar is put away.
+            .child({
+                let tip = if self.sidebar_collapsed { "Show sidebar" } else { "Hide sidebar" };
+                div()
+                    .id("toggle-sidebar")
+                    .size(px(26.))
+                    .ml(px(-5.))
+                    .flex_none()
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(t.overlay))
+                    .active(|d| d.opacity(0.7))
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+                    .child(Icon::new(IconName::PanelLeft).size(px(15.)).text_color(t.text_secondary))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_chat_list(cx);
+                    }))
             })
             // The calendar's date controls lead, ahead of the title, so a
             // title of another width never moves them under the pointer.

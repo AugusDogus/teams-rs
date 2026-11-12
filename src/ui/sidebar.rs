@@ -1196,26 +1196,6 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
     }
 }
 
-/// A place in the sidebar's list (Activity, Calendar, Recordings): its
-/// icon and name, lit while it is open.
-fn nav_row(id: &'static str, glyph: AnyElement, label: &'static str, selected: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
-    h_flex()
-        .id(id)
-        .h(px(28.))
-        .px(px(8.))
-        .gap(px(9.))
-        .rounded(px(7.))
-        .items_center()
-        .cursor_pointer()
-        .text_size(px(13.))
-        .text_color(if selected { t.text } else { t.text_secondary })
-        .when(selected, |e| e.bg(t.sidebar_item_background))
-        .hover(|e| e.bg(t.sidebar_item_background))
-        .active(|e| e.opacity(0.7))
-        .child(div().flex_none().text_color(if selected { t.text } else { t.text_secondary }).child(glyph))
-        .child(label)
-}
-
 /// The height of the section heading pinned over a scrolled list.
 pub(crate) const PINNED_HEADING_H: f32 = 28.;
 
@@ -1235,41 +1215,21 @@ impl SidebarView {
             .items_center()
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if total > 0 { t.text } else { t.text_secondary })
+            .text_color(t.text)
             .child("Waiting on you")
-            .when(total > 0, |d| {
-                d.child(
-                    div()
-                        .h(px(16.))
-                        .min_w(px(16.))
-                        .px(px(5.))
-                        .rounded_full()
-                        .bg(t.accent)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(10.5))
-                        .text_color(t.on_action)
-                        .child(total.to_string()),
-                )
-            })
-            .child(div().flex_1())
             .child(
                 div()
-                    .id("open-activity")
-                    .h(px(22.))
-                    .px(px(6.))
-                    .rounded(px(6.))
+                    .h(px(16.))
+                    .min_w(px(16.))
+                    .px(px(5.))
+                    .rounded_full()
+                    .bg(t.accent)
                     .flex()
                     .items_center()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(if self.data.activity_active { t.text } else { t.text_tertiary })
-                    .when(self.data.activity_active, |d| d.bg(hover_bg))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg).text_color(t.text))
-                    .child("All activity")
-                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
+                    .justify_center()
+                    .text_size(px(10.5))
+                    .text_color(t.on_action)
+                    .child(total.to_string()),
             );
         let rows = self.data.waiting.iter().map(|w| {
             let ix = w.ix;
@@ -1333,18 +1293,24 @@ impl SidebarView {
     }
 
     /// You, at the sidebar's foot: your picture and presence (a press
-    /// opens the presence menu), and the way to Settings beside them.
+    /// opens the presence menu), and beside them the places besides the
+    /// chats (everything that has happened, the calendar, the recordings)
+    /// and the way to Settings.
     fn render_me(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let look = &self.data.look;
         let hover_bg = t.sidebar_item_background;
         let availability = self.data.my_availability.clone();
         let label = super::app::availability_label(availability.as_deref());
+        let tone = |shown: bool| if shown { t.text } else { t.text_secondary };
+        let place = |id: &'static str, name: &'static str, glyph: AnyElement, shown: bool| {
+            glyph_button(id, glyph, shown, t).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(name).build(window, cx))
+        };
         h_flex()
             .flex_none()
             .h(px(52.))
             .pl(px(6.))
-            .pr(px(10.))
-            .gap(px(4.))
+            .pr(px(8.))
+            .gap(px(2.))
             .items_center()
             .border_t_1()
             .border_color(t.sidebar_border)
@@ -1380,6 +1346,22 @@ impl SidebarView {
                             this.with_app(cx, move |app, cx| app.open_presence_menu(pos, cx));
                         }),
                     ),
+            )
+            .child(
+                place("open-activity", "Activity", svg_icon("bell", 16., tone(self.data.activity_active)).into_any_element(), self.data.activity_active)
+                    // Something new there: a dot, the number being the list's.
+                    .when(self.data.activity_badge, |d| {
+                        d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(8.)).rounded_full().bg(t.accent).border_2().border_color(t.sidebar))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
+            )
+            .child(
+                place("open-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(16.)).text_color(tone(self.data.calendar_active)).into_any_element(), self.data.calendar_active)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
+            )
+            .child(
+                place("open-recordings", "Recordings", svg_icon("video", 16., tone(self.data.recordings_active)).into_any_element(), self.data.recordings_active)
+                    .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
             )
             .child(
                 glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary), false, t)
@@ -1490,32 +1472,16 @@ impl Render for SidebarView {
                         glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New chat").build(window, cx))
                             .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_new_chat(cx)))),
-                    )
-                    // The list's own way out, in its own header.
-                    .child(
-                        glyph_button("act-hide-list", Icon::new(IconName::PanelLeft).size(px(15.)).text_color(t.text_secondary), false, &t)
-                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Hide chat list").build(window, cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.toggle_chat_list(cx)))),
                     ),
             )
-            // Your own space leads with the places besides the chats (the
-            // calendar's month under its row while the calendar shows),
-            // then what is waiting on you; a team's with its channels.
+            // Under Search your own space has the list alone (the places
+            // besides the chats are at the foot, beside you): the
+            // calendar's month while the calendar shows, and what is
+            // waiting on you while something is. A team's has its channels.
             .when(home, |d| {
-                d.child(
-                    div().px(px(10.)).child(
-                        nav_row("act-calendar", Icon::new(IconName::Calendar).size(px(15.)).into_any_element(), "Calendar", self.data.calendar_active, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Calendar, cx)))),
-                    ),
-                )
-                .children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
-                .child(
-                    div().px(px(10.)).pt(px(1.)).pb(px(4.)).child(
-                        nav_row("act-recordings", svg_icon("video", 15., t.text_secondary).into_any_element(), "Recordings", self.data.recordings_active, &t)
-                            .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Recordings, cx)))),
-                    ),
-                )
-                .when(self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
+                let waiting = self.data.waiting.len() + self.data.waiting_more > 0;
+                d.children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
+                    .when(waiting && self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
             })
             .when(!home, |d| d.child(div().px(px(18.)).pt(px(4.)).pb(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_secondary).child("Channels")))
             // In the calendar, today's meetings in the list's place.
