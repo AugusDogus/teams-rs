@@ -1,0 +1,113 @@
+diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
+index 8303cdd..4dea99c 100644
+--- a/crates/ui/src/text/inline.rs
++++ b/crates/ui/src/text/inline.rs
+@@ -376,13 +376,12 @@ impl Inline {
+             // (A chip's room either side of its name is the spaces the name
+             // is set between: its box ends where they do, and the words
+             // beside it keep their whole space from it.)
+-            let (out, inset, radius) = if plate.outline.is_some() {
+-                (px(1.), px(1.), px(6.))
+-            } else {
+-                // (Inline code has room set either side of it, which its
+-                // plate reaches into.)
+-                (px(4.), px(1.5), px(4.))
+-            };
++            // (One shape for both: a chip a pixel past the room set inside
++            // it, inline code's plate over the whole of the room set
++            // either side of it, so each stands a word's space from the
++            // words beside it.)
++            let (out, inset, radius) =
++                if plate.outline.is_some() { (px(1.), px(1.), px(6.)) } else { (px(6.), px(1.), px(6.)) };
+             let bounds = Bounds::from_corners(
+                 point(line.left() - out, line.top() + inset),
+                 point(line.right() + out, line.bottom() - inset),
+diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
+index 6c6a082..aa12066 100644
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -1782,6 +1782,10 @@ impl BlockNode {
+     }
+ }
+ 
++/// The room a boxed block (a quote, a table) keeps from the document's own
++/// edge, where a line of text has its leading.
++const BLOCK_EDGE: f32 = 4.;
++
+ impl BlockNode {
+     /// The gutter a list's markers stand in, its items' text hanging from
+     /// its edge: a bullet's, or as wide as the list's longest number.
+@@ -2066,7 +2070,7 @@ impl BlockNode {
+         window: &mut Window,
+         cx: &mut App,
+     ) -> AnyElement {
+-        const CELL_PAD_PX: f32 = 16.0; // px_2 horizontal padding
++        const CELL_PAD_PX: f32 = 22.0; // 11 either side of a cell's text
+         const CELL_MIN_PX: f32 = 48.0;
+         // Shrinking columns stop (and the table starts to scroll) at a floor
+         // scaled to their content: roughly the width at which the text wraps
+@@ -2175,7 +2179,7 @@ impl BlockNode {
+                         .overflow_hidden()
+                         .when(align == ColumnumnAlign::Center, |this| this.text_center())
+                         .when(align == ColumnumnAlign::Right, |this| this.text_right())
+-                        .px_2()
++                        .px(px(11.))
+                         .py_1()
+                         .when(!is_last_col, |this| {
+                             this.border_r_1().border_color(cx.theme().table_row_border)
+@@ -2205,11 +2209,12 @@ impl BlockNode {
+         }
+ 
+         div()
+-            // (Half a line off the blocks round it, and nothing against the
+-            // document's own edge: a line of space under a table that ends
+-            // a message stood as a gap at the foot of its bubble.)
+-            .when(!options.at_top, |this| this.pt(rems(0.5)))
+-            .when(!options.at_bottom, |this| this.pb(rems(0.5)))
++            // (Half a line off the blocks round it, and against the
++            // document's own edge the little a block keeps there: a line of
++            // space under a table that ends a message stood as a gap at
++            // the foot of its bubble.)
++            .map(|this| if options.at_top { this.pt(px(BLOCK_EDGE)) } else { this.pt(rems(0.5)) })
++            .map(|this| if options.at_bottom { this.pb(px(BLOCK_EDGE)) } else { this.pb(rems(0.5)) })
+             .w_full()
+             .child(
+                 // Scroll viewport: clips and scrolls horizontally (overflow-x
+@@ -2231,7 +2236,8 @@ impl BlockNode {
+                         .bg(cx.theme().tokens.table)
+                         .border_1()
+                         .border_color(cx.theme().border)
+-                        .rounded(cx.theme().radius)
++                        // (A block's corner, as a quote's and a code block's.)
++                        .rounded(px(8.))
+                         .children(rows),
+                 ),
+             )
+@@ -2382,6 +2388,14 @@ impl BlockNode {
+                 .into_any_element(),
+             BlockNode::Paragraph(paragraph) => div()
+                 .id(("p", ix))
++                // (A paragraph with nothing in it is a break in what is
++                // said, not a line of it: less than half a line high, so
++                // two messages stand further apart than two thoughts in
++                // one.)
++                .when(
++                    paragraph.children.iter().all(|c| c.image.is_none() && c.text.trim().is_empty()),
++                    |this| this.h(px(10.)).overflow_hidden(),
++                )
+                 .pb(mb)
+                 .child(paragraph.render(node_cx, window, cx))
+                 .into_any_element(),
+@@ -2424,6 +2438,12 @@ impl BlockNode {
+                         .border_color(cx.theme().secondary_active)
+                         .px_4()
+                         .refine_style(&node_cx.style.blockquote)
++                        // (Against the document's own edge a quote keeps a
++                        // little room, where a line of text has its
++                        // leading: a box that holds the document then
++                        // clears a quote as it clears words.)
++                        .when(options.at_top, |this| this.mt(px(BLOCK_EDGE)))
++                        .when(options.at_bottom, |this| this.mb(px(BLOCK_EDGE)))
+                         .children({
+                             let children_len = children.len();
+                             children.into_iter().enumerate().map(move |(index, c)| {

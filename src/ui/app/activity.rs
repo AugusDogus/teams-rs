@@ -747,7 +747,7 @@ impl AppRoot {
                 .map(|item| match item {
                     FeedItem::Heading(label) => div()
                         .h(px(ACTIVITY_HEADING_H))
-                        .px(px(22.))
+                        .px(px(20.))
                         .pt(px(10.))
                         .flex()
                         .items_center()
@@ -830,8 +830,8 @@ impl AppRoot {
         let (app, run) = (app.clone(), first.id.clone());
         div()
             .h(px(ACTIVITY_ROW_H))
-            .pl(px(4.))
-            .pr(px(8.))
+            .pl(px(2.))
+            .pr(px(13.))
             .py(px(2.))
             .child(
                 h_flex()
@@ -900,8 +900,8 @@ impl AppRoot {
     /// A row's height: two lines, or three where a mention or a reply's
     /// words (the reason to act) need a second line of their own.
     fn activity_row_h(&self, a: &ActivityVm) -> f32 {
-        let lead = self.row_place(a).map_or(0, |place| place.chars().count() + 3);
-        if words_wrap(a, lead, self.feed_w()) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
+        let lead = self.row_place(a).map_or(0., |place| super::calendar::line_px(&place) + super::calendar::line_px(" · "));
+        if words_wrap(a, &self.my_name, lead, self.feed_w()) { ACTIVITY_ROW_H + 19. } else { ACTIVITY_ROW_H }
     }
 
     /// One feed row: who did what and when, over where and the words.
@@ -952,8 +952,8 @@ impl AppRoot {
             .h(px(self.activity_row_h(a)))
             // (The chat's columns: a face 22 in from the page's edge and its
             // words 12 from the face, the unread dot in the gutter.)
-            .pl(px(4.))
-            .pr(px(8.))
+            .pl(px(2.))
+            .pr(px(13.))
             .py(px(2.))
             .child(
             h_flex()
@@ -1051,7 +1051,7 @@ impl AppRoot {
                                 // colour, on two lines where it needs them;
                                 // the rest stands back on one.
                                 .text_color(if asks { t.text } else { t.text_secondary })
-                                .map(|d| if words_wrap(a, lead.chars().count(), self.feed_w()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
+                                .map(|d| if words_wrap(a, &self.my_name, super::calendar::line_px(&lead), self.feed_w()) { d.line_clamp(2).text_ellipsis() } else { d.truncate() })
                                 // (Where it was is a step under what was said.)
                                 .child(placed_words(lead, &words, t.text_tertiary))
                                 .into_any_element()
@@ -1067,10 +1067,22 @@ impl AppRoot {
 const ACTIVITY_ROW_H: f32 = 52.;
 
 /// Whether a row's words get two lines: what was said to you, too long
-/// for one after the `lead` letters of where it was. By its letters: a
-/// row's height is set before it is drawn.
-fn words_wrap(a: &ActivityVm, lead: usize, list_w: f32) -> bool {
-    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + a.preview.chars().count()) as f32 * 6.9 > list_w - 110.
+/// for one after the `lead` (the width of where it was). By its letters,
+/// each at about its own width (the calendar's estimate, which runs a
+/// little wide of this text): a row's height is set before it is drawn,
+/// and a row given a second line it had no use for stood 10 off its
+/// neighbours.
+fn words_wrap(a: &ActivityVm, my_name: &str, lead: f32, list_w: f32) -> bool {
+    // (Its words as they are drawn: a mention's without the reader's name
+    // at their head, which its verb has said; runs of space, a line's end
+    // among them, as one; what trails them as nothing.)
+    let said = match (&a.kind, a.preview.strip_prefix(my_name)) {
+        (ActivityKind::Mention { .. }, Some(rest)) if !rest.trim().is_empty() => rest,
+        _ => a.preview.as_str(),
+    };
+    let words: f32 = said.split_whitespace().map(|word| super::calendar::line_px(word) + 3.4).sum();
+    // (The list less its gutters, the face and the time at the row's end.)
+    matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply) && (lead + words) * 0.94 > list_w - 152.
 }
 
 /// A row's words after where it was: one run of text, the place in the

@@ -1094,7 +1094,8 @@ impl AppRoot {
                     .id(SharedString::from(format!("scheme-{}", pref.label().to_lowercase())))
                     .flex_1()
                     .min_w_0()
-                    .p(px(6.))
+                    // (12 inside the card, its outline counted, as a palette's card.)
+                    .p(px(11.))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(if on { theme.accent } else { theme.border })
@@ -1180,7 +1181,7 @@ impl AppRoot {
                 .border_color(theme.border)
                 .bg(theme.raised)
                 // The theme's name heads its card, over its two previews.
-                .child(div().h(px(28.)).px(px(14.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
+                .child(div().h(px(28.)).px(px(11.)).pt(px(8.)).flex().items_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(name))
                 .child(
                     div()
                         .h(px(92.))

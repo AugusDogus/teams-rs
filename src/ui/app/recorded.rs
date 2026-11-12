@@ -228,10 +228,10 @@ impl AppRoot {
         let entries = self.recorded.entries.clone();
         // As many cards to a row as the view holds at 260 or wider, each
         // taking an equal share of it: rows end at the view's edge.
-        let area = (self.chat_area_w - 2. * 18.).max(260.);
+        let area = (self.chat_area_w - 2. * 22.).max(260.);
         let columns = ((area + 14.) / (260. + 14.)).floor().max(1.);
         let card_w = ((area - 14. * (columns - 1.)) / columns).floor();
-        let mut grid = div().flex().flex_wrap().gap(px(14.)).p(px(18.));
+        let mut grid = div().flex().flex_wrap().gap(px(14.)).px(px(22.)).py(px(18.));
         if entries.is_empty() {
             let on = self.prefs.record_calls;
             return v_flex()

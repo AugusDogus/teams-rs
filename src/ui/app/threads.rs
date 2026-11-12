@@ -160,7 +160,8 @@ impl AppRoot {
             }));
         // One footer under every post, closed off from it by a rule: the
         // way into its replies where it has them, Reply where it has none.
-        Some(div().w_full().mt(px(8.)).pt(px(4.)).border_t_1().border_color(t.border).flex().child(pill).into_any_element())
+        // (The rule the width of the post's words; the pill's glyph at their edge.)
+        Some(div().w_full().mt(px(8.)).pt(px(4.)).border_t_1().border_color(t.border).flex().child(div().ml(px(-8.)).child(pill)).into_any_element())
     }
 
     /// The narrowest the main transcript is drawn beside the thread panel:

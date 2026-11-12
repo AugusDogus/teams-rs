@@ -1444,6 +1444,8 @@ impl AppRoot {
         // much as one.
         let band = h_flex()
             .w_full()
+            // (As far under the day's label as the next day's is under it.)
+            .mt(px(8.))
             .h(px(24.))
             .gap(px(7.))
             .items_center()

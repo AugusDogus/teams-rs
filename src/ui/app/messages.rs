@@ -141,9 +141,12 @@ impl AppRoot {
         let spanning = format!("{lead}{markdown}");
         let copy_text = code;
         // Long lines scroll sideways, as in the official client, instead of wrapping.
-        let mut code_style = gpui::StyleRefinement::default().bg(gpui::transparent_black()).whitespace_nowrap();
+        // (Its code 12 in from the card's edges, as its label is.)
+        let mut code_style = gpui::StyleRefinement::default().bg(gpui::transparent_black()).whitespace_nowrap().px(px(11.));
         code_style.overflow.x = Some(gpui::Overflow::Scroll);
         v_flex()
+            // (Clear of a bubble's edge as a quote and a table are.)
+            .my(px(4.))
             .rounded(px(8.))
             .border_1()
             .border_color(t.border)
@@ -154,7 +157,7 @@ impl AppRoot {
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .px(px(10.))
+                    .px(px(11.))
                     .py(px(4.))
                     .border_b_1()
                     .border_color(t.border)
@@ -164,6 +167,8 @@ impl AppRoot {
                     .child(
                         div()
                             .id(SharedString::from(format!("copy-{msg_id}-{n}")))
+                            // (Its word at the card's inset, its plate past it.)
+                            .mr(px(-6.))
                             .px(px(6.))
                             .py(px(1.))
                             .rounded(px(4.))
@@ -178,7 +183,7 @@ impl AppRoot {
                     ),
             )
             .child(
-                div().px(px(4.)).child(
+                div().child(
                     TextView::markdown(SharedString::from(format!("m-{msg_id}-{n}")), markdown)
                         .selectable(true)
                         .spanning_copy_text(spanning)
@@ -733,8 +738,11 @@ impl AppRoot {
             .border_l(px(4.))
             .border_color(t.border_strong)
             .bg(t.overlay.opacity(0.4))
-            .rounded(px(4.))
-            .px(px(15.))
+            // (Its words 12 in from its edges, as a code block's and a
+            // table's are, and a block's corner.)
+            .rounded(px(8.))
+            .pl(px(8.))
+            .pr(px(11.))
             .py(px(7.))
             .my(px(7.))
             .min_h(px(36.))
@@ -2108,7 +2116,7 @@ impl AppRoot {
             div()
                 .w(px(FACE))
                 .flex_none()
-                .pt(px(if run == Run::ContinuesLater { 12. } else { 7. }))
+                .pt(px(if run == Run::ContinuesLater { 12. } else { 7. } + if bubble { 0. } else { 5. }))
                 .flex()
                 .justify_end()
                 .child(div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at))
@@ -2116,7 +2124,7 @@ impl AppRoot {
         } else {
             let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), FACE, cx);
             // (A speaker's first message stands well off the one before it.)
-            div().pt(px(20.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
+            div().pt(px(if is_post { 16. } else { 20. })).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
         };
         // The message a picked Activity row is about, marked while its
         // conversation shows beside the feed.
@@ -2131,8 +2139,9 @@ impl AppRoot {
             .items_start()
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
-            // (As wide as its reading column: the card ends where its words do.)
-            .when(is_post, |d| d.max_w(px(READING_W + FACE + FACE_GAP + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
+            // (As wide as the column it is in, the message box's and the
+            // day's rule's; 16 inside it on every side.)
+            .when(is_post, |d| d.px(px(16.)).pb(px(10.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
                 // (The feed's open row has the same bar down its edge.)
                 d.relative()
@@ -2143,11 +2152,17 @@ impl AppRoot {
             .child(
                 v_flex()
                     .relative()
+                    // (In one column a run's messages stand apart by more
+                    // than a line's leading, or they read as the lines of
+                    // one message; bubbles are told apart by their edges.)
                     .pt(px(match run {
+                        _ if is_post => 14.,
                         Run::Starts => 18.,
-                        Run::ContinuesLater => 8.,
-                        Run::Continues => 3.,
+                        Run::ContinuesLater => if bubble { 8. } else { 13. },
+                        Run::Continues => if bubble { 3. } else { 8. },
                     }))
+                    // (A post's words and its replies' line run the card's width.)
+                    .when(is_post, |d| d.flex_1())
                     // Narrow transcripts (the thread panel): shrink and wrap
                     // rather than run off the right edge, as own messages do.
                     .min_w_0()
@@ -2234,7 +2249,7 @@ impl AppRoot {
                                     })
                                     // The post's replies: a line under its words,
                                     // on their left edge.
-                                    .children(post_footer.map(|pill| div().ml(px(-8.)).mt(px(-4.)).child(pill)))
+                                    .children(post_footer.map(|footer| div().w_full().mt(px(-4.)).child(footer)))
                                     .children(bare_images),
                             )
                             .children(toolbar),

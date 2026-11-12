@@ -2270,6 +2270,8 @@ impl AppRoot {
                                 div()
                                     .id("ev-dlg-close")
                                     .ml(px(10.))
+                                    // (Its glyph at the sheet's inset, its plate past it.)
+                                    .mr(px(-6.))
                                     .flex_none()
                                     .size(px(26.))
                                     .rounded(px(6.))
@@ -2285,7 +2287,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).children(series_note).children(conflict).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).children(called_off).child(body).when(has_secondary, |d| d.child(secondary)));
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(9.)).children(series_note).children(conflict).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).children(called_off).child(body).when(has_secondary, |d| d.child(secondary)));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
@@ -3865,7 +3867,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .hover(|d| if in_conflict { d.bg(t.overlay) } else if hollow { d.border_color(crate::theme::mix(t.canvas, t.text, 0.6)) } else { d.bg(crate::theme::mix(t.canvas, t.text, if e.cancelled { 0.04 } else { 0.14 })) })
         .when(!streamer, |d| d.tooltip(tip))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
-        .pl(px(if in_conflict { 8. } else if cramped { 5. } else if one_row { 6. } else { 7. }))
+        .pl(px(if in_conflict { 8. } else if cramped { 5. } else { 7. }))
         .pr(px(if cramped { 3. } else if one_row { 5. } else { 6. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
         .when(in_conflict, |d| d.justify_center())

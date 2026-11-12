@@ -281,7 +281,7 @@ impl SidebarView {
                 )
             });
         if !m.open {
-            return v_flex().px(px(18.)).pb(px(4.)).child(header).into_any_element();
+            return v_flex().px(px(TEXT_EDGE)).pb(px(4.)).child(header).into_any_element();
         }
         let mut grid = v_flex().gap(px(1.));
         grid = grid.child(h_flex().children(["S", "M", "T", "W", "T", "F", "S"].into_iter().map(|d| {
@@ -325,7 +325,7 @@ impl SidebarView {
             }
             grid = grid.child(week);
         }
-        v_flex().px(px(18.)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
+        v_flex().px(px(TEXT_EDGE)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
     }
 
     /// The key of the section row `ix` sits under, if any.
@@ -419,7 +419,8 @@ impl SidebarView {
                     .id("show-more-recent")
                     .w_full()
                     .h(px(32.))
-                    .pl(px(40.))
+                    // (Its words in the names' column.)
+                    .pl(px(8. + FACE + FACE_GAP))
                     .pr(px(8.))
                     .flex()
                     .items_center()
@@ -468,7 +469,7 @@ impl SidebarView {
                     .w_full()
                     .h(px(34.))
                     .px(px(8.))
-                    .gap(px(6.))
+                    .gap(px(8.))
                     .rounded(px(corner::CONTROL))
                     .items_center()
                     .cursor_pointer()
@@ -575,11 +576,13 @@ impl SidebarView {
                     let (id, title) = (id.clone(), title.clone());
                     this.with_app(cx, |app, cx| app.select_conversation(id, title, cx));
                 }))
-                .child(if chat.private_channel {
+                // (A slot of one width for the glyph, a hash's or a lock's,
+                // so the names after them start in one column.)
+                .child(div().w(px(16.)).flex_none().flex().justify_center().child(if chat.private_channel {
                     svg_icon("lock", 12., t.text_ghost).into_any_element()
                 } else {
                     div().text_size(px(13.)).text_color(t.text_ghost).child("#").into_any_element()
-                })
+                }))
                 .child(
                     div()
                         .flex_1()
@@ -598,7 +601,7 @@ impl SidebarView {
                 .into_any_element();
         }
 
-        let avatar = look.chat_avatar_el(chat, 32.);
+        let avatar = look.chat_avatar_el(chat, FACE);
         // A person's avatar opens their profile card on hover.
         let avatar: AnyElement = match chat.user_id.clone() {
             Some(uid) => {
@@ -656,7 +659,7 @@ impl SidebarView {
             .w_full()
             .h(px(50.))
             .px(px(8.))
-            .gap(px(10.))
+            .gap(px(FACE_GAP))
             .rounded(px(corner::ROW))
             .items_center()
             .cursor_pointer()
@@ -1214,6 +1217,12 @@ pub(crate) const GUTTER: f32 = 12.;
 pub(crate) const TEXT_EDGE: f32 = GUTTER + 8.;
 /// The size of a section's name.
 pub(crate) const SECTION_TEXT: f32 = 11.;
+/// A face in the sidebar, and its distance from the name beside it: one
+/// size and one gap, so every name starts in one column.
+const FACE: f32 = 32.;
+const FACE_GAP: f32 = 10.;
+/// How far a plain input sets its text in from its own edge.
+const INPUT_INSET: f32 = 12.;
 
 /// A section's name in capitals a hair apart (the text system sets no
 /// tracking, and capitals this small close up without it).
@@ -1281,15 +1290,15 @@ impl SidebarView {
         let rows = self.data.waiting.iter().map(|w| {
             let ix = w.ix;
             let picture = if w.meeting {
-                div().size(px(28.)).flex_none().rounded(px(8.)).bg(t.sidebar_item_background).flex().items_center().justify_center().child(Icon::new(IconName::Calendar).size(px(14.)).text_color(t.text_secondary)).into_any_element()
+                div().size(px(FACE)).flex_none().rounded(px(corner::CONTROL)).bg(t.sidebar_item_background).flex().items_center().justify_center().child(Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary)).into_any_element()
             } else {
-                look.avatar_el(&look.shown_name(&w.actor), &w.actor_id, Some(&w.actor_id), 28.)
+                look.avatar_el(&look.shown_name(&w.actor), &w.actor_id, Some(&w.actor_id), FACE)
             };
             h_flex()
                 .id(("waiting", ix))
                 .h(px(44.))
                 .px(px(8.))
-                .gap(px(9.))
+                .gap(px(FACE_GAP))
                 .items_center()
                 .rounded(px(corner::ROW))
                 .cursor_pointer()
@@ -1369,7 +1378,7 @@ impl SidebarView {
                     .h(px(40.))
                     .pl(px(8.))
                     .pr(px(2.))
-                    .gap(px(9.))
+                    .gap(px(FACE_GAP))
                     .items_center()
                     .rounded(px(corner::ROW))
                     .cursor_pointer()
@@ -1378,7 +1387,7 @@ impl SidebarView {
                         div()
                             .relative()
                             .flex_none()
-                            .child(look.avatar_el(&look.shown_name(&self.data.my_name), &self.data.my_id, Some(&self.data.my_id), 28.))
+                            .child(look.avatar_el(&look.shown_name(&self.data.my_name), &self.data.my_id, Some(&self.data.my_id), FACE))
                             .child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(11.)).rounded_full().bg(super::app::presence_color(availability.as_deref(), t)).border_2().border_color(t.sidebar)),
                     )
                     .child(
@@ -1497,8 +1506,8 @@ impl Render for SidebarView {
                             .flex_1()
                             .min_w_0()
                             .h(px(32.))
-                            .pl(px(9.))
-                            .pr(px(6.))
+                            // (10 in from each end, its outline counted.)
+                            .px(px(9.))
                             .rounded(px(corner::CONTROL))
                             .border_1()
                             .border_color(t.border)
@@ -1507,7 +1516,9 @@ impl Render for SidebarView {
                             .gap(px(8.))
                             .hover(|e| e.bg(t.sidebar_item_background))
                             .child(Icon::new(IconName::Search).size(px(15.)).text_color(t.text_tertiary))
-                            .child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(&self.data.search).appearance(false)))
+                            // (The input sets its text in from its own edge:
+                            // taken back, so the word is 8 from the glyph.)
+                            .child(div().flex_1().min_w_0().mx(px(-INPUT_INSET)).text_size(px(13.)).child(Input::new(&self.data.search).appearance(false)))
                             .when(search_idle, |d| {
                                 d.child(h_flex().flex_none().gap(px(3.)).child(keycap(if cfg!(target_os = "macos") { "\u{2318}" } else { "Ctrl" }, &t)).child(keycap("E", &t)))
                             })
