@@ -251,7 +251,10 @@ impl SidebarView {
         use chrono::Datelike as _;
         let hover_bg = t.overlay;
         // Inset as the rows above are, its title under their icons.
-        let cell_w = (self.width - 36.) / 7.;
+        // (A day's disc is 22 in its cell: the grid is set out past the
+        // sidebar's text edge by what is left over, so the first and last
+        // days' discs stand at that edge, under the month's name.)
+        let cell_w = (self.width - 2. * TEXT_EDGE + 2. * MINI_OUT) / 7.;
         let header = h_flex()
             .h(px(26.))
             .items_center()
@@ -283,7 +286,7 @@ impl SidebarView {
         if !m.open {
             return v_flex().px(px(TEXT_EDGE)).pb(px(4.)).child(header).into_any_element();
         }
-        let mut grid = v_flex().gap(px(1.));
+        let mut grid = v_flex().gap(px(1.)).mx(px(-MINI_OUT));
         grid = grid.child(h_flex().children(["S", "M", "T", "W", "T", "F", "S"].into_iter().map(|d| {
             div().w(px(cell_w)).h(px(18.)).flex().items_center().justify_center().text_size(px(10.)).text_color(t.text_tertiary).child(d)
         })));
@@ -546,6 +549,8 @@ impl SidebarView {
         let title = chat.title.clone();
 
         if channel {
+            // Listed under its team with your chats, not in a team's own space.
+            let listed = self.data.space == SidebarSpace::Home;
             let (menu_id, menu_unread) = (chat.id.clone(), chat.unread);
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
@@ -561,7 +566,8 @@ impl SidebarView {
                 // In a team's own list a channel starts at the list's edge;
                 // listed under its team with your chats, it stands in from
                 // the team's name.
-                .pl(px(if self.data.space == SidebarSpace::Home { 44. } else { 10. }))
+                // (Its glyph under the team's tile, its name under the team's.)
+                .pl(px(if listed { 28. } else { 10. }))
                 .pr(px(10.))
                 .gap(px(8.))
                 .rounded(px(corner::CONTROL))
@@ -580,7 +586,7 @@ impl SidebarView {
                 }))
                 // (A slot of one width for the glyph, a hash's or a lock's,
                 // so the names after them start in one column.)
-                .child(div().w(px(16.)).flex_none().flex().justify_center().child(if chat.private_channel {
+                .child(div().w(px(if listed { 20. } else { 16. })).flex_none().flex().justify_center().child(if chat.private_channel {
                     svg_icon("lock", 12., t.text_ghost).into_any_element()
                 } else {
                     div().text_size(px(13.)).text_color(t.text_ghost).child("#").into_any_element()
@@ -1225,6 +1231,8 @@ const FACE: f32 = 32.;
 const FACE_GAP: f32 = 10.;
 /// How far a plain input sets its text in from its own edge.
 const INPUT_INSET: f32 = 12.;
+/// How far the mini month's grid is set out past the text edge.
+const MINI_OUT: f32 = 6.;
 
 /// A section's name in capitals a hair apart (the text system sets no
 /// tracking, and capitals this small close up without it).
@@ -1504,7 +1512,10 @@ impl Render for SidebarView {
             // Search, the width of the sidebar.
             .child(
                 h_flex()
-                    .h(px(50.))
+                    // (The window's bar's height less its rule, so the
+                    // hairline under this row, once the list has scrolled,
+                    // meets the bar's across the sidebar's edge.)
+                    .h(px(43.))
                     .px(px(GUTTER))
                     .gap(px(6.))
                     .items_center()

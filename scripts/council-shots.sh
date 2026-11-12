@@ -74,8 +74,11 @@ for scene in "${SCENES[@]}"; do
   # The pointer on an empty stretch of the header, so nothing shows a hover
   # state (one warped off the window leaves the last hover drawn).
   if env "${BASE[@]}" "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
-    # The window, centred in the framebuffer.
-    ffmpeg -loglevel error -y -i "$frame" -vf "crop=$WIN_W:$WIN_H:90:30" "$OUT/$name.png" && rm -f "$frame"
+    # The window, where it is put in the framebuffer: 92 across, measured
+    # (a crop from 90 showed two columns of the display's black down the
+    # left and lost the window's last two, which read as a narrower
+    # right-hand gutter in every scene).
+    ffmpeg -loglevel error -y -i "$frame" -vf "crop=$WIN_W:$WIN_H:92:30" "$OUT/$name.png" && rm -f "$frame"
     echo "$name"
   else
     echo "$name: capture failed" >&2

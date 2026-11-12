@@ -1,8 +1,8 @@
 diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
-index 8303cdd..4dea99c 100644
+index 8303cdd..740a150 100644
 --- a/crates/ui/src/text/inline.rs
 +++ b/crates/ui/src/text/inline.rs
-@@ -376,13 +376,12 @@ impl Inline {
+@@ -376,16 +376,18 @@ impl Inline {
              // (A chip's room either side of its name is the spaces the name
              // is set between: its box ends where they do, and the words
              // beside it keep their whole space from it.)
@@ -13,20 +13,28 @@ index 8303cdd..4dea99c 100644
 -                // plate reaches into.)
 -                (px(4.), px(1.5), px(4.))
 -            };
-+            // (One shape for both: a chip a pixel past the room set inside
-+            // it, inline code's plate over the whole of the room set
++            // (One shape for both: a chip over the room set inside it,
++            // inline code's plate over the whole of the room set
 +            // either side of it, so each stands a word's space from the
 +            // words beside it.)
-+            let (out, inset, radius) =
-+                if plate.outline.is_some() { (px(1.), px(1.), px(6.)) } else { (px(6.), px(1.), px(6.)) };
++            let (out, radius) =
++                if plate.outline.is_some() { (px(0.), px(6.)) } else { (px(6.), px(6.)) };
++            // (A line's letters stand low in it, their tails near its foot:
++            // the box is the line less two at its head, so capitals and
++            // tails are about as far inside it.)
              let bounds = Bounds::from_corners(
-                 point(line.left() - out, line.top() + inset),
-                 point(line.right() + out, line.bottom() - inset),
+-                point(line.left() - out, line.top() + inset),
+-                point(line.right() + out, line.bottom() - inset),
++                point(line.left() - out, line.top() + px(2.)),
++                point(line.right() + out, line.bottom()),
+             );
+             window.paint_quad(quad(
+                 bounds,
 diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
-index 6c6a082..dd68853 100644
+index 6c6a082..476b98c 100644
 --- a/crates/ui/src/text/node.rs
 +++ b/crates/ui/src/text/node.rs
-@@ -1782,6 +1782,10 @@ impl BlockNode {
+@@ -1782,13 +1782,19 @@ impl BlockNode {
      }
  }
  
@@ -37,7 +45,27 @@ index 6c6a082..dd68853 100644
  impl BlockNode {
      /// The gutter a list's markers stand in, its items' text hanging from
      /// its edge: a bullet's, or as wide as the list's longest number.
-@@ -2066,7 +2070,7 @@ impl BlockNode {
+     fn list_gutter(options: &NodeRenderOptions) -> Rems {
+         if options.ordered && options.depth == 0 {
++            // (A bullet's gutter for a list of single figures, so the two
++            // kinds of list start their words in one column.)
+             let digits = options.list_len.max(1).ilog10() as f32 + 1.;
+-            rems(0.52 * digits + 0.75)
++            rems(0.52 * digits + 0.63)
+         } else {
+             rems(1.15)
+         }
+@@ -1805,7 +1811,8 @@ impl BlockNode {
+             return marker
+                 .flex()
+                 .justify_end()
+-                .pr(rems(0.35))
++                // (A number ends where a bullet does.)
++                .pr(rems(0.4))
+                 .child(list_item_prefix(ix, true, options.depth).trim_end().to_string());
+         }
+         let depth = options.depth;
+@@ -2066,7 +2073,7 @@ impl BlockNode {
          window: &mut Window,
          cx: &mut App,
      ) -> AnyElement {
@@ -46,7 +74,7 @@ index 6c6a082..dd68853 100644
          const CELL_MIN_PX: f32 = 48.0;
          // Shrinking columns stop (and the table starts to scroll) at a floor
          // scaled to their content: roughly the width at which the text wraps
-@@ -2114,6 +2118,9 @@ impl BlockNode {
+@@ -2114,6 +2121,9 @@ impl BlockNode {
              }
          }
          let style = &node_cx.style;
@@ -56,7 +84,7 @@ index 6c6a082..dd68853 100644
          // Nowrap cells (via the `table_cell` refinement, which cascades to
          // the cell text) must never shrink below their single-line content,
          // so their floor is the content width itself.
-@@ -2175,11 +2182,9 @@ impl BlockNode {
+@@ -2175,11 +2185,9 @@ impl BlockNode {
                          .overflow_hidden()
                          .when(align == ColumnumnAlign::Center, |this| this.text_center())
                          .when(align == ColumnumnAlign::Right, |this| this.text_right())
@@ -70,7 +98,7 @@ index 6c6a082..dd68853 100644
                          .refine_style(&style.table_cell)
                          .child(cell.children.render(node_cx, window, cx)),
                  );
-@@ -2189,7 +2194,7 @@ impl BlockNode {
+@@ -2189,7 +2197,7 @@ impl BlockNode {
                      .id("row")
                      .w_full()
                      .when(row_ix < row_count - 1, |this| this.border_b_1())
@@ -79,7 +107,7 @@ index 6c6a082..dd68853 100644
                      .flex()
                      .flex_row()
                      // The first row is the header, as everywhere else that
-@@ -2205,11 +2210,12 @@ impl BlockNode {
+@@ -2205,11 +2213,12 @@ impl BlockNode {
          }
  
          div()
@@ -97,7 +125,7 @@ index 6c6a082..dd68853 100644
              .w_full()
              .child(
                  // Scroll viewport: clips and scrolls horizontally (overflow-x
-@@ -2231,7 +2237,9 @@ impl BlockNode {
+@@ -2231,7 +2240,9 @@ impl BlockNode {
                          .bg(cx.theme().tokens.table)
                          .border_1()
                          .border_color(cx.theme().border)
@@ -108,7 +136,7 @@ index 6c6a082..dd68853 100644
                          .children(rows),
                  ),
              )
-@@ -2366,11 +2374,17 @@ impl BlockNode {
+@@ -2366,11 +2377,17 @@ impl BlockNode {
                  .children({
                      let len = children.len();
                      children.into_iter().enumerate().map(move |(ix, node)| {
@@ -127,7 +155,7 @@ index 6c6a082..dd68853 100644
                                  ..options
                              },
                              node_cx,
-@@ -2382,6 +2396,14 @@ impl BlockNode {
+@@ -2382,6 +2399,14 @@ impl BlockNode {
                  .into_any_element(),
              BlockNode::Paragraph(paragraph) => div()
                  .id(("p", ix))
@@ -137,12 +165,12 @@ index 6c6a082..dd68853 100644
 +                // one.)
 +                .when(
 +                    paragraph.children.iter().all(|c| c.image.is_none() && c.text.trim().is_empty()),
-+                    |this| this.h(px(10.)).overflow_hidden(),
++                    |this| this.h(px(8.)).overflow_hidden(),
 +                )
                  .pb(mb)
                  .child(paragraph.render(node_cx, window, cx))
                  .into_any_element(),
-@@ -2424,6 +2446,12 @@ impl BlockNode {
+@@ -2424,6 +2449,12 @@ impl BlockNode {
                          .border_color(cx.theme().secondary_active)
                          .px_4()
                          .refine_style(&node_cx.style.blockquote)

@@ -743,9 +743,11 @@ impl AppRoot {
             .rounded(px(8.))
             .pl(px(8.))
             .pr(px(11.))
-            .py(px(7.))
+            // (A line's capitals as far under its top edge as the line's
+            // foot is over its bottom one.)
+            .pt(px(6.))
+            .pb(px(7.))
             .my(px(7.))
-            .min_h(px(36.))
             .text_color(t.text);
         // A list stands a little off the lines round it, its markers in a
         // gutter at the text's edge and its items' text hanging from that
@@ -2125,7 +2127,7 @@ impl AppRoot {
             div()
                 .w(px(FACE))
                 .flex_none()
-                .pt(px(if run == Run::ContinuesLater { 12. } else { 7. } + if bubble { 0. } else { 5. }))
+                .pt(px(if run == Run::ContinuesLater { 12. } else { 7. } + if bubble { 0. } else { 7. }))
                 .flex()
                 .justify_end()
                 .child(div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at))
@@ -2167,8 +2169,9 @@ impl AppRoot {
                     .pt(px(match run {
                         _ if is_post => 14.,
                         Run::Starts => 18.,
-                        Run::ContinuesLater => if bubble { 8. } else { 13. },
-                        Run::Continues => if bubble { 3. } else { 8. },
+                        Run::ContinuesLater => if bubble { 8. } else { 15. },
+                        // (More than the break between two paragraphs of one.)
+                        Run::Continues => if bubble { 3. } else { 10. },
                     }))
                     // (A post's words and its replies' line run the card's width.)
                     .when(is_post, |d| d.flex_1())

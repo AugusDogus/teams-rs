@@ -1893,25 +1893,27 @@ impl AppRoot {
         // The meeting's chat and its link: quiet glyphs beside Join, named
         // under the pointer.
         let quiet = |id: &'static str, glyph: &'static str, label: &'static str| {
+            // (A button drawn as one, the settings' secondary shape: bare
+            // words with a glyph read as facts about the meeting.)
             h_flex()
                 .id(id)
                 .h(px(28.))
-                .px(px(9.))
+                .px(px(10.))
                 .gap(px(6.))
                 .items_center()
-                .rounded(px(7.))
+                .rounded(px(crate::theme::corner::SMALL))
+                .bg(t.overlay)
                 .text_size(px(12.5))
                 .text_color(t.text_secondary)
                 .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg).text_color(t.text))
+                .hover(move |d| d.bg(t.overlay_strong).text_color(t.text))
                 .active(|d| d.opacity(0.65))
                 .child(icon(glyph, 14., t.text_secondary))
                 .child(label)
         };
         // What else there is to do with it, labelled, in a quiet row under
         // its facts: Join has the header to itself.
-        // (Their glyphs at the sheet's text edge, their plates out past it.)
-        let mut secondary = h_flex().flex_none().gap(px(4.)).ml(px(-9.));
+        let mut secondary = h_flex().flex_none().gap(px(8.));
         let mut has_secondary = false;
         if e.chat_id.is_some() {
             has_secondary = true;
@@ -1956,11 +1958,12 @@ impl AppRoot {
                     .min_w_0()
                     .gap(px(7.))
                     .items_center()
-                    // (Its words at the sheet's text edge, its plate out past it.)
-                    .px(px(4.))
-                    .mx(px(-4.))
-                    .h(px(24.))
-                    .rounded(px(6.))
+                    // (A row of its own, on a faint plate: it is a way to
+                    // another meeting, not a line of this one's text.)
+                    .px(px(8.))
+                    .h(px(28.))
+                    .rounded(px(crate::theme::corner::SMALL))
+                    .bg(t.overlay.opacity(0.5))
                     .text_size(px(12.5))
                     .text_color(t.text_tertiary)
                     .cursor_pointer()
@@ -2270,8 +2273,9 @@ impl AppRoot {
                                 div()
                                     .id("ev-dlg-close")
                                     .ml(px(10.))
-                                    // (Its glyph at the sheet's inset, its plate past it.)
-                                    .mr(px(-6.))
+                                    // (Its cross's strokes at the sheet's inset, its
+                                    // plate past it.)
+                                    .mr(px(-10.))
                                     .flex_none()
                                     .size(px(26.))
                                     .rounded(px(6.))
@@ -2287,7 +2291,7 @@ impl AppRoot {
                             ),
                     )
                     .child(toolbar)
-                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(9.)).children(series_note).children(conflict).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).children(called_off).child(body).when(has_secondary, |d| d.child(secondary)));
+                    .child(v_flex().min_h_0().gap(px(14.)).px(px(16.)).pt(px(14.)).pb(px(16.)).children(series_note).children(conflict).child(v_flex().flex_none().gap(px(4.)).child(details).child(tracking)).children(called_off).child(body).when(has_secondary, |d| d.child(secondary)));
         // A right-click on a link (the location, or one in the invitation)
         // offers to open or copy it.
         let panel = panel.on_mouse_down(
