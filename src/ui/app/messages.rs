@@ -1009,6 +1009,9 @@ impl AppRoot {
                 .items_center()
                 .gap(px(if pill { 0. } else { 10. }))
                 .pt(px(if in_channel { 8. } else { 14. }))
+                // (Clear of the post's card under it; a message brings its
+                // own room.)
+                .pb(px(if in_channel { 12. } else { 0. }))
                 .child(div().flex_1().h(px(1.)).bg(rule))
                 .child(
                     div()
@@ -2305,11 +2308,12 @@ fn incoming_surface(t: &Theme) -> Hsla {
     crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
 }
 
-/// A message's reactions under its bubble, at the bubble's edge and 4 px
-/// clear of it (its column sets its parts 6 apart): over the edge by a
-/// couple of pixels they read as a slip, not as the bubble's.
+/// A message's reactions under its bubble, at the bubble's edge with four
+/// clear rows between the two (its column's gap closes two of the seven
+/// it sets): over the edge by a couple of pixels they read as a slip, not
+/// as the bubble's.
 fn reactions_under(reactions: impl IntoElement) -> gpui::Div {
-    div().mt(px(-2.)).child(reactions)
+    div().mt(px(1.)).child(reactions)
 }
 
 /// A message's time: today's the time of day alone (its divider says

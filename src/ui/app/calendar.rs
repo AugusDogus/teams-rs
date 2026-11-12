@@ -3590,7 +3590,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
     let declined = unanswered && e.response.as_deref() == Some("Declined");
     // Whether a line of the card's 12 px text fits its width (by its
     // letters; a width not yet known fits anything).
-    let fits = |text: &str| width <= 0. || line_px(text) <= width - 20.;
+    // (Its lane's 3 each side, the card's border and its 7 and 6 of
+    // padding, and a little over for letters wider than the estimate.)
+    let fits = |text: &str| width <= 0. || line_px(text) <= width - 26.;
     let whole_range = match (e.start, e.end) {
         (Some(s), Some(en)) => {
             let same_half = s.format("%p").to_string() == en.format("%p").to_string();
@@ -3599,13 +3601,21 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         (Some(s), None) => s.format("%-I:%M %p").to_string(),
         _ => String::new(),
     };
-    // The time is never cut: its whole range where that fits, else its two
-    // times alone (the grid says which half of the day), else its start.
+    // The time is never cut: its whole range where that fits, else the
+    // range with its end's half of the day alone ("11:30 – 12:00 PM"),
+    // else its two times alone (the grid says which half), else its start.
     let range = match (e.start, e.end) {
         (Some(s), _) if room == Room::Cramped => s.format("%-I:%M %p").to_string(),
         (Some(s), Some(en)) if !fits(&whole_range) => {
+            let compact = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"));
             let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
-            if fits(&bare) { bare } else { s.format("%-I:%M %p").to_string() }
+            if fits(&compact) {
+                compact
+            } else if fits(&bare) {
+                bare
+            } else {
+                s.format("%-I:%M %p").to_string()
+            }
         }
         _ => whole_range.clone(),
     };

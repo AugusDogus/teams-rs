@@ -1083,7 +1083,9 @@ impl AppRoot {
                 ThemePreference::Light => vec![(resolved(false), None)],
                 ThemePreference::Dark => vec![(resolved(true), None)],
             };
-            let mut frame = div().relative().w_full().h(px(72.)).rounded(px(8.)).overflow_hidden().border_1().border_color(theme.border);
+            // (Its corner the card's less the room between them; the miniature
+            // inside takes the same corner, clipping being to a rectangle.)
+            let mut frame = div().relative().w_full().h(px(72.)).rounded(px(4.)).overflow_hidden().border_1().border_color(theme.border);
             for (t, half) in panes {
                 frame = frame.child(wireframe(&t, half));
             }
@@ -1656,8 +1658,9 @@ fn wireframe(t: &Theme, half: Option<bool>) -> AnyElement {
     let pane = div()
         .absolute()
         .inset_0()
+        .rounded(px(3.))
         .bg(t.canvas)
-        .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(0.22)).bg(t.sidebar).border_r_1().border_color(line))
+        .child(div().absolute().left_0().top_0().bottom_0().w(gpui::relative(0.22)).rounded_l(px(3.)).bg(t.sidebar).border_r_1().border_color(line))
         .child(block(0.03, 0.08, 0.16, 0.08, t.raised, 3.).border_1().border_color(line))
         .child(block(0.03, 0.22, 0.16, 0.07, t.sidebar_item_background, 3.))
         .child(block(0.03, 0.32, 0.16, 0.07, t.raised, 3.).opacity(0.7))
