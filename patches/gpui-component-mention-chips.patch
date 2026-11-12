@@ -1,5 +1,5 @@
 diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
-index 0040c20..916011a 100644
+index 0040c20..3cb5941 100644
 --- a/crates/ui/src/text/inline.rs
 +++ b/crates/ui/src/text/inline.rs
 @@ -52,6 +52,14 @@ pub(super) fn text_run(
@@ -35,7 +35,7 @@ index 0040c20..916011a 100644
      styled_text: StyledText,
      link_click_handler: Option<Arc<LinkClickHandlerFn>>,
  
-@@ -354,27 +363,36 @@ impl Inline {
+@@ -354,27 +363,39 @@ impl Inline {
          line_bounds
      }
  
@@ -58,8 +58,11 @@ index 0040c20..916011a 100644
 -                point(line.left() - px(2.), line.top() + px(1.5)),
 -                point(line.right() + px(2.), line.bottom() - px(1.5)),
 +        let paint = |line: Bounds<Pixels>, plate: &Plate, window: &mut Window| {
++            // (A chip's room either side of its name is the spaces the name
++            // is set between: its box ends where they do, and the words
++            // beside it keep their whole space from it.)
 +            let (out, inset, radius) = if plate.outline.is_some() {
-+                (px(2.), px(0.5), line_height * 0.3)
++                (px(0.), px(1.), px(6.))
 +            } else {
 +                (px(2.), px(1.5), px(4.))
 +            };
@@ -87,7 +90,7 @@ index 0040c20..916011a 100644
              let Some(run) = self.text.get(range.clone()) else {
                  continue;
              };
-@@ -383,21 +401,27 @@ impl Inline {
+@@ -383,21 +404,27 @@ impl Inline {
              for c in run.chars() {
                  let next = offset + c.len_utf8();
                  if let Some(pos) = text_layout.position_for_index(offset) {
@@ -124,7 +127,7 @@ index 0040c20..916011a 100644
                              }
                          }
                      }
-@@ -405,7 +429,7 @@ impl Inline {
+@@ -405,7 +432,7 @@ impl Inline {
                  offset = next;
              }
              if let Some(done) = line {
@@ -133,7 +136,7 @@ index 0040c20..916011a 100644
              }
          }
      }
-@@ -516,21 +540,41 @@ impl Element for Inline {
+@@ -516,21 +543,41 @@ impl Element for Inline {
          let code_font = cx.theme().mono_font_family.clone();
  
          let mut runs = Vec::new();
@@ -182,7 +185,7 @@ index 0040c20..916011a 100644
                  }
              }
              runs.push(text_run(&text_style, highlight, range.len(), &code_font));
-@@ -618,7 +662,7 @@ impl Element for Inline {
+@@ -618,7 +665,7 @@ impl Element for Inline {
          };
  
          let text_layout = self.styled_text.layout().clone();

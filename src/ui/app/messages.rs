@@ -2380,7 +2380,7 @@ mod link_tests {
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><mark color=\"#aa0000\"><a href=\"mention:0\">\u{2005}Ada Byron\u{2005}</a></mark> and <a href=\"mention:1\">\u{2005}Julian\u{2005}</a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><mark color=\"#aa0000\"><a href=\"mention:0\">\u{2005}\u{2005}Ada Byron\u{2005}\u{2005}</a></mark> and <a href=\"mention:1\">\u{2005}\u{2005}Julian\u{2005}\u{2005}</a>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2608,9 +2608,9 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
             out.push_str(&format!("<mark color=\"{}\">", tints.0));
         }
         out.push_str(&tag[..=tag_end]);
-        out.push(MENTION_PAD);
+        out.extend([MENTION_PAD; 2]);
         out.push_str(inner);
-        out.push(MENTION_PAD);
+        out.extend([MENTION_PAD; 2]);
         out.push_str("</a>");
         if mine {
             out.push_str("</mark>");
@@ -2621,9 +2621,9 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
     out
 }
 
-/// The space set either side of a mention's name, inside its chip: a
-/// narrow one no message is written with, so what is copied can be had
-/// without it.
+/// The space set either side of a mention's name, inside its chip, two of
+/// them a side (half the text's size): a narrow one no message is written
+/// with, so what is copied can be had without it.
 const MENTION_PAD: char = '\u{2005}';
 
 /// The widest a message's words run: a line of some 70 letters.

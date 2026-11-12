@@ -25,6 +25,14 @@ KARL='19:67b5363f-dc60-458b-83ab-f7a8063b8a7e_4f49b3d7-33bf-411d-b945-3c521eb05b
 APP_DEV_TEAM='19:01a8fc480f4367163d9b4d98ab84db71@thread.v2'
 SCRUM='19:meeting_NjU4NWYyZjMtYzNlNy00Y2MyLWExNDQtNGY0MjNmNDcxM2Uz@thread.v2'
 CHANNEL='19:JkKSV6jH6fg1ZE3EkmlVR8uMOrjTpKSGgMOyF0Az9vus@thread.tacv2'
+# Stand-in messages for the formatting scenes (TEAMS_DEBUG_MESSAGES), kept
+# outside the repo: one of them mentions the user by name.
+FIXTURES="${COUNCIL_FIXTURES:-$HOME/.cache/teams-council/fixtures}"
+# Every scene is an observer (it writes nothing to the service) and starts
+# from the same settings whatever the user's are (one column of messages,
+# the team strip, no members panel); a scene's own variables come after
+# these and win.
+BASE=(TEAMS_OBSERVER=1 TEAMS_DEBUG_BUBBLES=0 TEAMS_DEBUG_TEAM_LIST=0 TEAMS_DEBUG_MEMBERS=0)
 
 # name|environment (space-separated VAR=value, values without spaces;
 # underscores in TEAMS_DEBUG_TYPING stand for spaces)
@@ -41,6 +49,15 @@ SCENES=(
   "settings-appearance|TEAMS_VIEW=settings-appearance"
   "settings-calls|TEAMS_VIEW=settings-calls"
   "settings-agents|TEAMS_VIEW=settings-agents TEAMS_MCP_PORT=17325 TEAMS_MCP_STORE=/tmp/teams-council-mcp/mcp-auth.json"
+  "chat-bubbles|TEAMS_OPEN=$KARL TEAMS_DEBUG_BUBBLES=1"
+  "group-chat-bubbles|TEAMS_OPEN=$APP_DEV_TEAM TEAMS_DEBUG_BUBBLES=1"
+  "group-chat-members|TEAMS_OPEN=$APP_DEV_TEAM TEAMS_DEBUG_MEMBERS=1"
+  "group-chat-light|TEAMS_OPEN=$APP_DEV_TEAM TEAMS_DEBUG_APPEARANCE=light"
+  "team-list|TEAMS_OPEN=$CHANNEL TEAMS_DEBUG_TEAM_LIST=1"
+  "formatting|TEAMS_OPEN=48:notes TEAMS_DEBUG_MESSAGES=$FIXTURES/formatting.json"
+  "formatting-bubbles|TEAMS_OPEN=48:notes TEAMS_DEBUG_MESSAGES=$FIXTURES/formatting.json TEAMS_DEBUG_BUBBLES=1"
+  "formatting-blocks|TEAMS_OPEN=48:notes TEAMS_DEBUG_MESSAGES=$FIXTURES/formatting-blocks.json"
+  "formatting-blocks-bubbles|TEAMS_OPEN=48:notes TEAMS_DEBUG_MESSAGES=$FIXTURES/formatting-blocks.json TEAMS_DEBUG_BUBBLES=1"
 )
 
 want=("$@")
@@ -56,7 +73,7 @@ for scene in "${SCENES[@]}"; do
   frame="$OUT/.$name-full.png"
   # The pointer on an empty stretch of the header, so nothing shows a hover
   # state (one warped off the window leaves the last hover drawn).
-  if env "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
+  if env "${BASE[@]}" "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
     # The window, centred in the framebuffer.
     ffmpeg -loglevel error -y -i "$frame" -vf "crop=$WIN_W:$WIN_H:90:30" "$OUT/$name.png" && rm -f "$frame"
     echo "$name"
