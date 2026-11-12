@@ -1434,7 +1434,8 @@ impl AppRoot {
         gpui::canvas(
             |_, _, _| (),
             move |bounds, _, _, cx| {
-                let grew = zone.get().map(|b| b.size.height) != Some(bounds.size.height);
+                // (Its width is the pane's, which pictures are fitted to.)
+                let grew = zone.get().map(|b| b.size) != Some(bounds.size);
                 zone.set(Some(bounds));
                 if grew {
                     cx.notify(me);
@@ -1868,6 +1869,16 @@ impl AppRoot {
         // (In a bubble with words, a picture has the bubble's width less
         // its padding: at the column's it ran out past the bubble's edge.)
         let picture_w = if self.prefs.own_bubbles && !image_only { READING_W - 2. * 12. } else { READING_W };
+        // In a narrow pane (a thread beside its channel, a meeting's chat)
+        // the column is narrower than that: a picture keeps to what the
+        // pane has, as last laid out, past its gutters, the face beside
+        // the message and a post's card. (The width the composer's zone
+        // was painted at, which is the pane's: the list itself cannot be
+        // asked while it is laying its rows out.)
+        let pane_w = chat!(self).composer_zone.get().map_or(0., |zone| f32::from(zone.size.width));
+        let in_card = self.pane != Pane::Thread && msg.thread_root.as_deref() == Some(msg.id.as_str());
+        let room = pane_w - 2. * crate::ui::composer::SIDE_PAD - FACE - FACE_GAP - if in_card { 2. * 16. } else { 0. };
+        let picture_w = if pane_w > 0. { picture_w.min(room.max(120.)) } else { picture_w };
         let mut pictures: Vec<Option<AnyElement>> = self
             .render_msg_images(msg, &t, picture_w, image_only.then(|| context.clone()), cx)
             .into_iter()
