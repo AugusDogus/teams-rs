@@ -231,7 +231,7 @@ impl AppRoot {
         let area = (self.chat_area_w - 2. * 22.).max(260.);
         let columns = ((area + 16.) / (260. + 16.)).floor().max(1.);
         let card_w = ((area - 16. * (columns - 1.)) / columns).floor();
-        let mut grid = div().flex().flex_wrap().gap(px(16.)).px(px(22.)).py(px(18.));
+        let mut grid = div().flex().flex_wrap().gap(px(16.)).p(px(22.));
         if entries.is_empty() {
             let on = self.prefs.record_calls;
             return v_flex()

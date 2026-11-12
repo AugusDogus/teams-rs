@@ -171,6 +171,8 @@
 #                                for the scrolling table's frame (its
 #                                ground, and its border's colour, which
 #                                the lines between rows and columns take).
+#                                A list gives up its lower margin to a
+#                                table after it.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

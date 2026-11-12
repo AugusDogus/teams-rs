@@ -23,7 +23,7 @@ index 8303cdd..4dea99c 100644
                  point(line.left() - out, line.top() + inset),
                  point(line.right() + out, line.bottom() - inset),
 diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
-index 6c6a082..7654c09 100644
+index 6c6a082..dd68853 100644
 --- a/crates/ui/src/text/node.rs
 +++ b/crates/ui/src/text/node.rs
 @@ -1782,6 +1782,10 @@ impl BlockNode {
@@ -108,7 +108,26 @@ index 6c6a082..7654c09 100644
                          .children(rows),
                  ),
              )
-@@ -2382,6 +2390,14 @@ impl BlockNode {
+@@ -2366,11 +2374,17 @@ impl BlockNode {
+                 .children({
+                     let len = children.len();
+                     children.into_iter().enumerate().map(move |(ix, node)| {
++                        // (A list gives up its lower margin to a table
++                        // after it, which brings its own room: with both,
++                        // a table stood further under a list than a code
++                        // block under a line.)
++                        let before_table = matches!(node, BlockNode::List { .. })
++                            && matches!(children.get(ix + 1), Some(BlockNode::Table(_)));
+                         node.render_block(
+                             NodeRenderOptions {
+                                 ix,
+                                 at_top: options.at_top && ix == 0,
+-                                at_bottom: options.at_bottom && ix + 1 == len,
++                                at_bottom: before_table || options.at_bottom && ix + 1 == len,
+                                 ..options
+                             },
+                             node_cx,
+@@ -2382,6 +2396,14 @@ impl BlockNode {
                  .into_any_element(),
              BlockNode::Paragraph(paragraph) => div()
                  .id(("p", ix))
@@ -123,7 +142,7 @@ index 6c6a082..7654c09 100644
                  .pb(mb)
                  .child(paragraph.render(node_cx, window, cx))
                  .into_any_element(),
-@@ -2424,6 +2440,12 @@ impl BlockNode {
+@@ -2424,6 +2446,12 @@ impl BlockNode {
                          .border_color(cx.theme().secondary_active)
                          .px_4()
                          .refine_style(&node_cx.style.blockquote)

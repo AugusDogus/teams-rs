@@ -2240,6 +2240,10 @@ impl AppRoot {
                                                 // bubble's is its own.
                                                 .max_w(px(if bubble { 560. } else { READING_W }))
                                                 .when(bubble, |d| d.rounded(px(12.)).bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
+                                                // (A quote that opens a message in one column
+                                                // stands as far under the name as a line's
+                                                // letters do.)
+                                                .when(!bubble && msg.html.trim_start().starts_with("<blockquote"), |d| d.pt(px(4.)))
                                                 .line_height(px(BODY_LINE))
                                                 .text_size(px(BODY_TEXT))
                                                 .text_color(t.text)

@@ -467,7 +467,9 @@ impl SidebarView {
                         }),
                     )
                     .w_full()
-                    .h(px(34.))
+                    // (A channel's row's height: its weight and its tile
+                    // are what set a team over its channels.)
+                    .h(px(32.))
                     .px(px(8.))
                     .gap(px(8.))
                     .rounded(px(corner::CONTROL))
@@ -1202,7 +1204,7 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
     match row {
         SideRow::Section { .. } => 34.,
         SideRow::Conv(_) => 52.,
-        SideRow::Team { .. } => 36.,
+        SideRow::Team { .. } => 34.,
         SideRow::Channel(_) => 34.,
         SideRow::ShowMore { .. } => 34.,
     }
