@@ -176,9 +176,10 @@ impl Render for ComposerView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(move |d| d.bg(hover_bg))
+                        // (Lit: filled, as a staged picture's button is.)
+                        .map(|d| if lit { d.bg(t.accent) } else { d.hover(move |d| d.bg(hover_bg)) })
                         .active(|d| d.opacity(0.65))
-                        .child(icon(glyph, 14., if lit { t.accent } else { t.text_tertiary }))
+                        .child(icon(glyph, 14., if lit { gpui::white() } else { t.text_tertiary }))
                 };
                 h_flex()
                     .h(px(46.))
