@@ -3077,6 +3077,9 @@ impl AppRoot {
 
         v_flex()
             .size_full()
+            // (The last day's cards clear of the window's edge, as the
+            // first day's are of the hours.)
+            .pr(px(10.))
             .child(header)
             .children(allday_row)
             .child(

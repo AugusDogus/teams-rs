@@ -840,7 +840,7 @@ impl AppRoot {
                     .pl(px(4.))
                     .pr(px(8.))
                     .gap(px(12.))
-                    .items_center()
+                    .items_start()
                     .rounded(px(8.))
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
@@ -852,10 +852,11 @@ impl AppRoot {
                         })
                         .ok();
                     })
-                    .child(div().size(px(8.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                    .child(div().size(px(8.)).mt(px(20.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                     .child(
                         div()
                             .relative()
+                            .mt(px(6.))
                             .w(px(ACTIVITY_AVATAR_W))
                             .flex_none()
                             .flex()
@@ -867,6 +868,7 @@ impl AppRoot {
                         v_flex()
                             .flex_1()
                             .min_w_0()
+                            .pt(px(5.))
                             .gap(px(1.))
                             .child(
                                 h_flex()
@@ -962,7 +964,10 @@ impl AppRoot {
                 .pl(px(4.))
                 .pr(px(8.))
                 .gap(px(12.))
-                .items_center()
+                // (A face beside its row's first line, whatever lines
+                // follow: centred on the row it stood off the name in a
+                // row of three.)
+                .items_start()
                 .rounded(px(8.))
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
@@ -977,13 +982,14 @@ impl AppRoot {
                 .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| {
                     d.relative().bg(t.overlay_strong).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded(px(2.)).bg(t.text))
                 })
-                .child(div().size(px(8.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                .child(div().size(px(8.)).mt(px(20.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                 .child(
                     div()
                         .relative()
                         .flex_none()
                         // One column for every row's picture, so the names
                         // under one another start at one edge.
+                        .mt(px(6.))
                         .w(px(ACTIVITY_AVATAR_W))
                         .flex()
                         .justify_center()
@@ -1000,6 +1006,7 @@ impl AppRoot {
                     v_flex()
                         .flex_1()
                         .min_w_0()
+                        .pt(px(5.))
                         .gap(px(1.))
                         // Two lines to every row: who did what, and when; then
                         // where and the words it is about.

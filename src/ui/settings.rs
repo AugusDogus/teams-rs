@@ -558,7 +558,9 @@ impl AppRoot {
                         .items_center()
                         .gap(px(8.))
                         .child(icon("search", 16., theme.text_tertiary))
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.settings_search).appearance(false)))
+                        // (The input sets its text in from its own edge: taken
+                        // back, so the words start in the pages' names' column.)
+                        .child(div().flex_1().min_w_0().mx(px(-9.)).child(Input::new(&self.settings_search).appearance(false)))
                         .when(!search_focused, |d| {
                             d.child(
                                 div()
@@ -827,7 +829,7 @@ impl AppRoot {
             _ => None,
         };
         let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture…".to_string()) } else { (Some(d.id), d.name) }));
+        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture".to_string()) } else { (Some(d.id), d.name) }));
         // One control, its choices side by side, the one in use lit.
         let track = div().flex().flex_wrap().justify_end().gap(px(2.)).p(px(2.)).max_w(px(320.)).rounded(px(9.)).bg(theme.overlay).border_1().border_color(theme.border);
         let choices = entries.into_iter().fold(track, |row, (id, name)| {

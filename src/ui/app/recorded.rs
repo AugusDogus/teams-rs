@@ -229,9 +229,9 @@ impl AppRoot {
         // As many cards to a row as the view holds at 260 or wider, each
         // taking an equal share of it: rows end at the view's edge.
         let area = (self.chat_area_w - 2. * 22.).max(260.);
-        let columns = ((area + 14.) / (260. + 14.)).floor().max(1.);
-        let card_w = ((area - 14. * (columns - 1.)) / columns).floor();
-        let mut grid = div().flex().flex_wrap().gap(px(14.)).px(px(22.)).py(px(18.));
+        let columns = ((area + 16.) / (260. + 16.)).floor().max(1.);
+        let card_w = ((area - 16. * (columns - 1.)) / columns).floor();
+        let mut grid = div().flex().flex_wrap().gap(px(16.)).px(px(22.)).py(px(18.));
         if entries.is_empty() {
             let on = self.prefs.record_calls;
             return v_flex()
@@ -314,7 +314,11 @@ impl AppRoot {
             .child(picture)
             .child(
                 v_flex()
-                    .p(px(12.))
+                    // (16 clear of the card's edges and of its picture, the
+                    // lines' own leading counted.)
+                    .px(px(15.))
+                    .pt(px(11.))
+                    .pb(px(14.))
                     .gap(px(4.))
                     .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_clip(div()).child(e.title.clone())))
                     .child(div().text_size(px(12.)).text_color(t.text_secondary).child(format!("{when} · {length}{people}")))

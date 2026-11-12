@@ -23,7 +23,7 @@ index 8303cdd..4dea99c 100644
                  point(line.left() - out, line.top() + inset),
                  point(line.right() + out, line.bottom() - inset),
 diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
-index 6c6a082..aa12066 100644
+index 6c6a082..7654c09 100644
 --- a/crates/ui/src/text/node.rs
 +++ b/crates/ui/src/text/node.rs
 @@ -1782,6 +1782,10 @@ impl BlockNode {
@@ -46,16 +46,40 @@ index 6c6a082..aa12066 100644
          const CELL_MIN_PX: f32 = 48.0;
          // Shrinking columns stop (and the table starts to scroll) at a floor
          // scaled to their content: roughly the width at which the text wraps
-@@ -2175,7 +2179,7 @@ impl BlockNode {
+@@ -2114,6 +2118,9 @@ impl BlockNode {
+             }
+         }
+         let style = &node_cx.style;
++        // The lines between rows and columns take the frame's border colour
++        // where one is set.
++        let line = style.table_frame.border_color.unwrap_or(cx.theme().table_row_border);
+         // Nowrap cells (via the `table_cell` refinement, which cascades to
+         // the cell text) must never shrink below their single-line content,
+         // so their floor is the content width itself.
+@@ -2175,11 +2182,9 @@ impl BlockNode {
                          .overflow_hidden()
                          .when(align == ColumnumnAlign::Center, |this| this.text_center())
                          .when(align == ColumnumnAlign::Right, |this| this.text_right())
 -                        .px_2()
 +                        .px(px(11.))
                          .py_1()
-                         .when(!is_last_col, |this| {
-                             this.border_r_1().border_color(cx.theme().table_row_border)
-@@ -2205,11 +2209,12 @@ impl BlockNode {
+-                        .when(!is_last_col, |this| {
+-                            this.border_r_1().border_color(cx.theme().table_row_border)
+-                        })
++                        .when(!is_last_col, |this| this.border_r_1().border_color(line))
+                         .refine_style(&style.table_cell)
+                         .child(cell.children.render(node_cx, window, cx)),
+                 );
+@@ -2189,7 +2194,7 @@ impl BlockNode {
+                     .id("row")
+                     .w_full()
+                     .when(row_ix < row_count - 1, |this| this.border_b_1())
+-                    .border_color(cx.theme().table_row_border)
++                    .border_color(line)
+                     .flex()
+                     .flex_row()
+                     // The first row is the header, as everywhere else that
+@@ -2205,11 +2210,12 @@ impl BlockNode {
          }
  
          div()
@@ -73,17 +97,18 @@ index 6c6a082..aa12066 100644
              .w_full()
              .child(
                  // Scroll viewport: clips and scrolls horizontally (overflow-x
-@@ -2231,7 +2236,8 @@ impl BlockNode {
+@@ -2231,7 +2237,9 @@ impl BlockNode {
                          .bg(cx.theme().tokens.table)
                          .border_1()
                          .border_color(cx.theme().border)
 -                        .rounded(cx.theme().radius)
 +                        // (A block's corner, as a quote's and a code block's.)
 +                        .rounded(px(8.))
++                        .refine_style(&style.table_frame)
                          .children(rows),
                  ),
              )
-@@ -2382,6 +2388,14 @@ impl BlockNode {
+@@ -2382,6 +2390,14 @@ impl BlockNode {
                  .into_any_element(),
              BlockNode::Paragraph(paragraph) => div()
                  .id(("p", ix))
@@ -98,7 +123,7 @@ index 6c6a082..aa12066 100644
                  .pb(mb)
                  .child(paragraph.render(node_cx, window, cx))
                  .into_any_element(),
-@@ -2424,6 +2438,12 @@ impl BlockNode {
+@@ -2424,6 +2440,12 @@ impl BlockNode {
                          .border_color(cx.theme().secondary_active)
                          .px_4()
                          .refine_style(&node_cx.style.blockquote)
@@ -111,3 +136,49 @@ index 6c6a082..aa12066 100644
                          .children({
                              let children_len = children.len();
                              children.into_iter().enumerate().map(move |(index, c)| {
+diff --git a/crates/ui/src/text/style.rs b/crates/ui/src/text/style.rs
+index eaf8c01..9b5912a 100644
+--- a/crates/ui/src/text/style.rs
++++ b/crates/ui/src/text/style.rs
+@@ -37,6 +37,12 @@ pub struct TextViewStyle {
+     /// scrolls horizontally instead of squeezing further, e.g.
+     /// `TextViewStyle::default().table({ let mut s = StyleRefinement::default(); s.overflow.x = Some(Overflow::Scroll); s })`.
+     pub table: StyleRefinement,
++    /// Style refinement applied to the scrolling table's frame, the
++    /// bordered box its rows stand in: its ground, and its border's
++    /// colour, which is also the colour of the lines between its rows and
++    /// columns. (The theme's table colours are a toolkit's, and stood out
++    /// from an app's own surfaces.)
++    pub table_frame: StyleRefinement,
+     /// Style refinement applied to the header row (the first row) of a table,
+     /// on top of the `table_head` background and foreground from the theme.
+     pub table_head: StyleRefinement,
+@@ -69,6 +75,7 @@ impl PartialEq for TextViewStyle {
+             && self.highlight_theme == other.highlight_theme
+             && self.code_block == other.code_block
+             && self.table == other.table
++            && self.table_frame == other.table_frame
+             && self.table_head == other.table_head
+             && self.table_cell == other.table_cell
+             && self.inline_code == other.inline_code
+@@ -87,6 +94,7 @@ impl Default for TextViewStyle {
+             blockquote: StyleRefinement::default(),
+             list: StyleRefinement::default(),
+             table: StyleRefinement::default(),
++            table_frame: StyleRefinement::default(),
+             table_head: StyleRefinement::default(),
+             table_cell: StyleRefinement::default(),
+             inline_code: HighlightStyle::default(),
+@@ -126,6 +134,12 @@ impl TextViewStyle {
+         self
+     }
+ 
++    /// Set extra style for the scrolling table's frame.
++    pub fn table_frame(mut self, style: StyleRefinement) -> Self {
++        self.table_frame = style;
++        self
++    }
++
+     /// Set style for inline code spans.
+     pub fn inline_code(mut self, style: HighlightStyle) -> Self {
+         self.inline_code = style;

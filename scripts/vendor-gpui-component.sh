@@ -167,6 +167,10 @@
 #                                either side of their text and its frame
 #                                a block's 8 px corner. A chip and inline
 #                                code's plate are one shape.
+#                                TextViewStyle::table_frame: a refinement
+#                                for the scrolling table's frame (its
+#                                ground, and its border's colour, which
+#                                the lines between rows and columns take).
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)

@@ -1130,7 +1130,9 @@ impl AppRoot {
                     .id("members-panel-menu")
                     .absolute()
                     .top(px(8.))
-                    .right(px(8.))
+                    // (Its glyph as far from the panel's edge as the names
+                    // are from its other one.)
+                    .right(px(15.))
                     .size(px(26.))
                     .rounded(px(crate::theme::corner::SMALL))
                     .flex()

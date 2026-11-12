@@ -759,6 +759,11 @@ impl AppRoot {
         // broke "One bedroom" in two beside a price with room to spare.
         let mut table = gpui::StyleRefinement::default();
         table.overflow.x = Some(gpui::Overflow::Scroll);
+        // On a code block's ground inside its outline, its head a step up
+        // from that with its words in the secondary tone: the renderer's
+        // own table was a black box whose head could hardly be read.
+        let table_frame = gpui::StyleRefinement::default().bg(t.code_bg).border_color(t.border);
+        let table_head = gpui::StyleRefinement::default().bg(crate::theme::mix(t.code_bg, t.text, 0.07)).text_color(t.text_secondary);
         gpui_component::text::TextViewStyle::default()
             .paragraph_gap(gpui::rems(0.))
             .inline_code(gpui::HighlightStyle {
@@ -772,6 +777,8 @@ impl AppRoot {
             .blockquote(quote)
             .list(list)
             .table(table)
+            .table_frame(table_frame)
+            .table_head(table_head)
     }
 
     /// Links and mentions in message text take our accent's link tone, as

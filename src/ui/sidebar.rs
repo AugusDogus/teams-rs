@@ -1315,10 +1315,18 @@ impl SidebarView {
                                 .gap(px(5.))
                                 .items_center()
                                 .child(div().flex_none().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(if w.hot { t.link() } else { t.text_tertiary }).child(w.kind))
-                                .child(div().flex_1().min_w_0().map(|d| look.name_clip(d)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(look.name_el(&w.title)))
-                                .children(w.when.clone().map(|when| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(when))),
+                                .child(div().flex_1().min_w_0().map(|d| look.name_clip(d)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(look.name_el(&w.title))),
                         )
-                        .child(div().truncate().text_size(px(12.5)).text_color(t.sidebar_text).child(w.line.clone())),
+                        // (Its time at the end of its second line, as a chat
+                        // row's is: the name has the first to itself.)
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.sidebar_text).child(w.line.clone()))
+                                .children(w.when.clone().map(|when| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(when))),
+                        ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.with_app(cx, move |app, cx| app.open_activity(ix, cx))))
         });
