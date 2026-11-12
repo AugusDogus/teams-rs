@@ -1010,12 +1010,8 @@ impl AppRoot {
         let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
         // The "new messages" line before the first message from someone else
         // past where the chat had been read.
-        let msg_at = msg.id.parse::<i64>().unwrap_or(0);
-        let unread_line = chat!(self).unread_divider_after.is_some_and(|after| {
-            !msg.from_me
-                && msg_at > after
-                && prev.is_none_or(|p| p.id.parse::<i64>().unwrap_or(0) <= after || p.from_me)
-        });
+        let point = |m: &MessageVm| (m.from_me, m.id.parse::<i64>().unwrap_or(0));
+        let unread_line = chat!(self).unread_divider_after.is_some_and(|after| opens_unread(chat!(self).messages[..ix].iter().map(point), point(msg), after));
         let in_channel = chat!(self).selected.as_deref().is_some_and(teams_model::is_channel);
         // (A day's label is a pill on its rule, the same pill that stays
         // at the transcript's top once the rule has scrolled away.)
@@ -2453,6 +2449,14 @@ enum Run {
     ContinuesLater,
 }
 
+/// Whether the new-messages line stands before a message (each one given
+/// as whether it is ours, and when): it is from someone else, past where
+/// the chat had been read, and the first such. What they write after we
+/// have answered is new too, but the line is drawn once.
+fn opens_unread(earlier: impl DoubleEndedIterator<Item = (bool, i64)>, (from_me, at): (bool, i64), read_until: i64) -> bool {
+    !from_me && at > read_until && earlier.rev().find(|(ours, _)| !ours).is_none_or(|(_, before)| before <= read_until)
+}
+
 /// Where `msg` stands after `prev`: in `prev`'s run when it's from the same
 /// person within a quarter of an hour, with nothing between them (a
 /// meeting's line, the new-messages line past `unread_after`).
@@ -2581,6 +2585,19 @@ mod run_tests {
         assert_eq!(run_of(&first, &point("julian", "2026-11-06T17:19:00-06:00", 2), Some(1)), Run::Starts, "the new-messages line starts a new run");
         let mine = RunPoint { from_me: true, ..point("julian", "2026-11-06T17:19:00-06:00", 2) };
         assert_eq!(run_of(&first, &mine, None), Run::Starts, "our own messages keep their own layout");
+    }
+
+    #[test]
+    fn the_new_messages_line_is_drawn_once() {
+        // Read up to 10; theirs at 20, ours at 30, theirs at 40, ours still
+        // being sent (no time yet), theirs at 50.
+        let chat = [(false, 5), (false, 10), (false, 20), (true, 30), (false, 40), (true, 0), (false, 50)];
+        let lines: Vec<usize> = (0..chat.len()).filter(|&ix| opens_unread(chat[..ix].iter().copied(), chat[ix], 10)).collect();
+        assert_eq!(lines, vec![2], "only before the first of theirs past what was read");
+        // Our own message past the read position does not take the line.
+        let ours_first = [(false, 10), (true, 15), (false, 20)];
+        assert!(!opens_unread(ours_first[..1].iter().copied(), ours_first[1], 10));
+        assert!(opens_unread(ours_first[..2].iter().copied(), ours_first[2], 10));
     }
 
     #[test]
