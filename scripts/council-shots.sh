@@ -47,6 +47,7 @@ SCENES=(
   "recordings|TEAMS_VIEW=recordings"
   "settings-general|TEAMS_VIEW=settings-general"
   "settings-appearance|TEAMS_VIEW=settings-appearance"
+  "settings-keybindings|TEAMS_VIEW=settings-keybindings"
   "settings-calls|TEAMS_VIEW=settings-calls"
   "settings-agents|TEAMS_VIEW=settings-agents TEAMS_MCP_PORT=17325 TEAMS_MCP_STORE=/tmp/teams-council-mcp/mcp-auth.json"
   "chat-bubbles|TEAMS_OPEN=$KARL TEAMS_DEBUG_BUBBLES=1"

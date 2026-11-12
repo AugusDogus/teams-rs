@@ -162,6 +162,7 @@ impl AppRoot {
             // saying when it's new.
             activity_cards: self.meeting_cards(),
             search: self.sidebar_search.clone(),
+            search_keys: self.prefs.keybindings.hint(crate::ui::keymap::Command::SidebarSearch),
             highlight: self.sidebar_filter_active().then(|| self.sidebar_matches().get(self.sidebar_filter_ix).map(|c| c.id.clone())).flatten(),
             look: self.look(),
             my_id: self.my_id.clone(),

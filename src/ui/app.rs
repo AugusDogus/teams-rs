@@ -677,7 +677,7 @@ pub struct AppRoot {
     my_name: String,
     /// The signed-in directory, for the links the app makes.
     tenant_id: String,
-    focus_handle: FocusHandle,
+    pub(super) focus_handle: FocusHandle,
     /// The video player's focus, in its card or over the chat: Space
     /// toggles playback while it has it.
     video_focus: FocusHandle,
@@ -1288,6 +1288,10 @@ pub struct AppRoot {
     /// Themes an Open VSX install produced, kept for the next frame (which has the window).
     pub(super) theme_install_pending: Option<Vec<crate::theme::ImportedTheme>>,
     pub(super) settings_scroll: ScrollHandle,
+    /// The shortcut being changed in Settings, Keybindings.
+    pub(super) key_edit: Option<crate::ui::settings::KeyEdit>,
+    /// What has the keyboard while a shortcut is recorded.
+    pub(super) key_capture: FocusHandle,
     /// The separate meeting window, while one is open.
     call_window: Option<gpui::WindowHandle<gpui_component::Root>>,
     /// Set between asking for the meeting window and it existing (opening is
@@ -1401,6 +1405,9 @@ pub struct Prefs {
     /// members button opens and closes it); off, the button opens the
     /// members menu.
     pub members_panel: bool,
+    /// The shortcuts given to commands in place of their defaults
+    /// (Settings, Keybindings).
+    pub keybindings: crate::ui::keymap::Keymap,
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
     pub calendar_month_open: bool,
@@ -1549,6 +1556,7 @@ impl Default for Prefs {
             own_bubbles: false,
             teams_in_sidebar: false,
             members_panel: false,
+            keybindings: crate::ui::keymap::Keymap::default(),
             calendar_month_open: false,
             calendar_agenda_open: false,
             calendar_hour_h: HOUR_H,
@@ -1910,6 +1918,7 @@ impl AppRoot {
                 recordings_active: false,
                 activity_cards: Vec::new(),
                 search: sidebar_search.clone(),
+                search_keys: prefs.keybindings.hint(crate::ui::keymap::Command::SidebarSearch),
                 highlight: None,
                 look: Look { streamer: prefs.streamer_mode, avatars: Arc::new(HashMap::new()) },
                 my_id: my_id.clone(),
@@ -2492,6 +2501,8 @@ impl AppRoot {
             theme_message: None,
             theme_install_pending: None,
             settings_scroll: ScrollHandle::new(),
+            key_edit: None,
+            key_capture: cx.focus_handle(),
             call_window: None,
             call_window_opening: false,
             call_sharing: false,
@@ -2801,6 +2812,35 @@ impl AppRoot {
             chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
             cx.notify();
         }
+    }
+
+    /// Run the command a shortcut is bound to. `false` when it does not
+    /// apply where the keyboard is, so the key goes on to what does.
+    fn run_command(&mut self, command: crate::ui::keymap::Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::ui::keymap::Command;
+        match command {
+            Command::SidebarSearch => {
+                let handle = self.sidebar_search.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            Command::SearchOpen => self.open_search(cx),
+            Command::SettingsOpen => self.open_settings(crate::ui::settings::SettingsPage::General, cx),
+            Command::ViewActivity => self.show_activity(cx),
+            Command::ViewChat => self.show_chat(cx),
+            Command::ViewCalendar => self.show_calendar(cx),
+            Command::ChatNew => self.open_new_chat(cx),
+            Command::ChatPrevious | Command::ChatNext => {
+                // (An event in the calendar has the arrows to itself.)
+                if self.view == AppView::Calendar && self.cal_focus.is_some() {
+                    return false;
+                }
+                self.select_adjacent_conversation(command == Command::ChatNext, cx);
+            }
+            Command::CallMute => self.toggle_mute(cx),
+            Command::CallCamera => self.toggle_camera(cx),
+            Command::CallHangUp => self.end_call(cx),
+        }
+        true
     }
 
     /// Back to the chat view, on the conversation that was open.
@@ -3654,77 +3694,15 @@ impl Render for AppRoot {
             }))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
-                // The official client's shortcuts (Ctrl on Linux, Cmd on
-                // macOS): Ctrl+E the sidebar's search field, Ctrl+K the
-                // search overlay (people and messages), Ctrl+N new chat, Ctrl+1
-                // Activity, Ctrl+2 Chat, Ctrl+4 Calendar, Ctrl+, settings;
-                // in a call Ctrl+Shift+M mutes, Ctrl+Shift+O toggles the
-                // camera and Ctrl+Shift+H hangs up.
-                let primary = if cfg!(target_os = "macos") { ks.modifiers.platform } else { ks.modifiers.control };
-                if primary && !ks.modifiers.shift && !ks.modifiers.alt {
-                    let handled = match ks.key.as_str() {
-                        "k" => {
-                            this.open_search(cx);
-                            true
-                        }
-                        "e" => {
-                            let handle = this.sidebar_search.read(cx).focus_handle(cx);
-                            window.focus(&handle, cx);
-                            true
-                        }
-                        "n" => {
-                            this.open_new_chat(cx);
-                            true
-                        }
-                        "1" => {
-                            this.show_activity(cx);
-                            true
-                        }
-                        "2" => {
-                            this.show_chat(cx);
-                            true
-                        }
-                        "4" => {
-                            this.show_calendar(cx);
-                            true
-                        }
-                        "," => {
-                            this.open_settings(crate::ui::settings::SettingsPage::General, cx);
-                            true
-                        }
-                        _ => false,
-                    };
-                    if handled {
+                // The commands' shortcuts (Settings, Keybindings; the
+                // defaults are mostly the official client's).
+                if let Some(command) = this.prefs.keybindings.command_for(ks, this.call.is_some()) {
+                    if this.run_command(command, window, cx) {
                         cx.stop_propagation();
                         return;
                     }
                 }
-                if primary && ks.modifiers.shift && this.call.is_some() {
-                    let handled = match ks.key.as_str() {
-                        "m" => {
-                            this.toggle_mute(cx);
-                            true
-                        }
-                        "o" => {
-                            this.toggle_camera(cx);
-                            true
-                        }
-                        "h" => {
-                            this.end_call(cx);
-                            true
-                        }
-                        _ => false,
-                    };
-                    if handled {
-                        cx.stop_propagation();
-                        return;
-                    }
-                }
-                if ks.modifiers.alt && !ks.modifiers.control && (ks.key == "up" || ks.key == "down") && !(this.view == AppView::Calendar && this.cal_focus.is_some()) {
-                    // Alt+Up / Alt+Down walk the sidebar.
-                    this.select_adjacent_conversation(ks.key == "down", cx);
-                    cx.stop_propagation();
-                } else if ks.key == "space" && this.video_player.is_some() && this.video_focus.is_focused(window) {
+                if ks.key == "space" && this.video_player.is_some() && this.video_focus.is_focused(window) {
                     // Space plays and pauses the video that has focus.
                     if let Some(p) = this.video_player.as_mut().and_then(|v| v.player.as_mut()) {
                         p.toggle();

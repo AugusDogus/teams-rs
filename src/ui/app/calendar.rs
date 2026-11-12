@@ -829,7 +829,10 @@ impl AppRoot {
             .child(div().id("cal-help-body").flex_1().min_h_0().overflow_y_scroll().child(h_flex().items_start().gap(px(32.)).px(px(20.)).pt(px(16.)).pb(px(14.)).child(left).child(right)))
             .child(
                 div().px(px(20.)).pt(px(8.)).pb(px(14.)).text_size(px(12.)).line_height(px(18.)).text_color(t.text_tertiary).child(
-                    "The keys work while the calendar has the keyboard: it has it when opened (Ctrl+4 from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved.",
+                    format!(
+                        "The keys work while the calendar has the keyboard: it has it when opened ({} from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved.",
+                        self.prefs.keybindings.label(crate::ui::keymap::Command::ViewCalendar).unwrap_or_default()
+                    ),
                 ),
             );
         overlay::Overlay::modal("cal-help").dim(0.5).render(panel.into_any_element(), overlay::Layer::CalHelp, cx)

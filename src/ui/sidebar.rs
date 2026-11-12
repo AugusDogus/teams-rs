@@ -124,6 +124,9 @@ pub struct SidebarData {
     pub activity_cards: Vec<ActivityCard>,
     /// The search field's state (the app owns it; typing filters the rows).
     pub search: gpui::Entity<InputState>,
+    /// The caps of the shortcut that goes to the search field, shown in
+    /// it while it is idle.
+    pub search_keys: Vec<String>,
     /// The match the keyboard is on while filtering, to paint as active.
     pub highlight: Option<String>,
     pub look: Look,
@@ -1253,7 +1256,7 @@ pub(crate) fn spaced_caps(label: &str) -> String {
 }
 
 /// A key's cap, beside what it does.
-fn keycap(label: &'static str, t: &Theme) -> gpui::Div {
+pub(crate) fn keycap(label: String, t: &Theme) -> gpui::Div {
     div()
         .flex_none()
         .h(px(18.))
@@ -1546,7 +1549,7 @@ impl Render for SidebarView {
                             // taken back, so the word is 8 from the glyph.)
                             .child(div().flex_1().min_w_0().mx(px(-INPUT_INSET)).text_size(px(13.)).child(Input::new(&self.data.search).appearance(false)))
                             .when(search_idle, |d| {
-                                d.child(h_flex().flex_none().gap(px(3.)).child(keycap(if cfg!(target_os = "macos") { "\u{2318}" } else { "Ctrl" }, &t)).child(keycap("E", &t)))
+                                d.child(h_flex().flex_none().gap(px(3.)).children(self.data.search_keys.iter().map(|cap| keycap(cap.clone(), &t))))
                             })
                             .when(self.data.highlight.is_some() || !self.data.search.read(cx).value().is_empty(), |d| {
                                 d.child(

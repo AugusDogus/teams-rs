@@ -17,6 +17,9 @@ use super::icons::icon;
 use super::app::overlay::{Layer, Overlay};
 use crate::theme::{ImportedTheme, Theme, ThemePreference};
 
+mod keybindings;
+pub(in crate::ui) use keybindings::KeyEdit;
+
 /// Where the Add theme dialog's Open VSX search stands.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::ui) enum ThemeSearch {
@@ -35,14 +38,15 @@ const SETTINGS_NAV_WIDTH: f32 = 240.0;
 pub enum SettingsPage {
     General,
     Appearance,
+    Keybindings,
     Calls,
     Agents,
 }
 
 impl SettingsPage {
     /// The page a `TEAMS_VIEW` of `settings-<page>` opens on (dev hook:
-    /// `settings-general`, `settings-appearance`, `settings-calls`,
-    /// `settings-agents`).
+    /// `settings-general`, `settings-appearance`, `settings-keybindings`,
+    /// `settings-calls`, `settings-agents`).
     pub fn from_view(view: &str) -> Option<SettingsPage> {
         let name = view.strip_prefix("settings-")?;
         Self::ALL.iter().find(|(_, label, _, _)| label.eq_ignore_ascii_case(name)).map(|(page, ..)| *page)
@@ -50,9 +54,10 @@ impl SettingsPage {
 
     /// Pages in sidebar order, with the icon and the keywords the search
     /// field filters against.
-    const ALL: [(SettingsPage, &'static str, &'static str, &'static str); 4] = [
+    const ALL: [(SettingsPage, &'static str, &'static str, &'static str); 5] = [
         (SettingsPage::General, "General", "settings", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance", "appearance theme dark light system"),
+        (SettingsPage::Keybindings, "Keybindings", "keyboard", "keybindings keyboard shortcuts hotkeys keys"),
         (SettingsPage::Calls, "Calls", "phone", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "users", "agents mcp server claude codex opencode"),
     ];
@@ -365,6 +370,7 @@ impl AppRoot {
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.transcript_leaving();
         self.settings_page = Some(page);
+        self.key_edit = None;
         self.settings_devices_fresh = false;
         cx.notify();
     }
@@ -501,7 +507,7 @@ impl AppRoot {
                 }
             }))
             .child(self.render_settings_sidebar(search_focused, cx))
-            .child(self.render_settings_content(cx));
+            .child(self.render_settings_content(window, cx));
         // A dialog's own backdrop (T3 Code's): the whole window, its rail
         // and its controls with it, dimmed and blurred evenly.
         Overlay::modal("settings").render(panel.into_any_element(), Layer::Settings, cx)
@@ -582,12 +588,13 @@ impl AppRoot {
             .child(div().px(px(8.)).child(navigation))
     }
 
-    fn render_settings_content(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_settings_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = Theme::current(cx);
         let page = self.settings_page.unwrap_or(SettingsPage::General);
         let body = match page {
             SettingsPage::General => self.render_general_settings(cx),
             SettingsPage::Appearance => self.render_appearance_settings(cx),
+            SettingsPage::Keybindings => self.render_keybindings_settings(window, cx),
             SettingsPage::Calls => self.render_calls_settings(cx),
             SettingsPage::Agents => self.render_agents_settings(cx),
         };

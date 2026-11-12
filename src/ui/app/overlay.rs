@@ -387,6 +387,7 @@ impl AppRoot {
             Layer::MattingSetup => self.close_matting_setup(),
             Layer::Settings => {
                 self.settings_page = None;
+                self.key_edit = None;
                 self.transcript_returned(cx);
             }
         }

@@ -6,6 +6,7 @@ mod copy_stand_in;
 mod fling;
 mod grain;
 mod hover_intent;
+mod keymap;
 mod look;
 mod menu;
 mod motion;

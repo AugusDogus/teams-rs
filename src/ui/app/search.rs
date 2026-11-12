@@ -259,17 +259,18 @@ impl AppRoot {
                 groups.push(PaletteGroup { label: "Set status", items });
             }
             SearchMode::All => {
-                let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+                use crate::ui::keymap::Command;
+                let keys = |command: Command| self.prefs.keybindings.label(command);
                 let theme_title = if self.dark { "Switch to the light theme" } else { "Switch to the dark theme" };
                 let actions: [(&str, &str, AnyElement, Option<String>, PaletteAction); 8] = [
-                    ("act-new", "New chat", icon("square-pen", 15., t.text_secondary).into_any_element(), Some(format!("{primary}N")), PaletteAction::Submenu(SearchMode::People)),
+                    ("act-new", "New chat", icon("square-pen", 15., t.text_secondary).into_any_element(), keys(Command::ChatNew), PaletteAction::Submenu(SearchMode::People)),
                     ("act-new-group", "New group", icon("users", 15., t.text_secondary).into_any_element(), None, PaletteAction::Submenu(SearchMode::NewGroup)),
-                    ("act-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}4")), PaletteAction::Calendar),
-                    ("act-activity", "Activity", Icon::new(IconName::Bell).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary}1")), PaletteAction::Activity),
+                    ("act-calendar", "Calendar", Icon::new(IconName::Calendar).size(px(15.)).text_color(t.text_secondary).into_any_element(), keys(Command::ViewCalendar), PaletteAction::Calendar),
+                    ("act-activity", "Activity", Icon::new(IconName::Bell).size(px(15.)).text_color(t.text_secondary).into_any_element(), keys(Command::ViewActivity), PaletteAction::Activity),
                     ("act-meeting", "New meeting", icon("meeting", 15., t.text_secondary).into_any_element(), None, PaletteAction::NewMeeting),
                     ("act-status", "Set status…", icon("clock", 15., t.text_secondary).into_any_element(), None, PaletteAction::Submenu(SearchMode::Status)),
                     ("act-theme", theme_title, icon("appearance", 15., t.text_secondary).into_any_element(), None, PaletteAction::ToggleTheme),
-                    ("act-settings", "Open settings", Icon::new(IconName::Settings).size(px(15.)).text_color(t.text_secondary).into_any_element(), Some(format!("{primary},")), PaletteAction::Settings),
+                    ("act-settings", "Open settings", Icon::new(IconName::Settings).size(px(15.)).text_color(t.text_secondary).into_any_element(), keys(Command::SettingsOpen), PaletteAction::Settings),
                 ];
                 let items: Vec<PaletteItem> = actions
                     .into_iter()
