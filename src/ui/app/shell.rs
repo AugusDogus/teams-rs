@@ -1049,9 +1049,11 @@ impl AppRoot {
         let (here, away): (Vec<_>, Vec<_>) = people.into_iter().partition(|p| around(&p.2));
         let heading = |label: &str, n: usize| {
             div()
-                .h(px(32.))
+                // (As far over its first row as a sidebar's section name.)
+                .h(px(36.))
                 .px(px(TEXT_EDGE))
                 .pt(px(8.))
+                .pb(px(4.))
                 .flex()
                 .items_center()
                 .text_size(px(SECTION_TEXT))
@@ -1132,7 +1134,7 @@ impl AppRoot {
                     .top(px(8.))
                     // (Its glyph as far from the panel's edge as the names
                     // are from its other one.)
-                    .right(px(15.))
+                    .right(px(12.))
                     .size(px(26.))
                     .rounded(px(crate::theme::corner::SMALL))
                     .flex()
@@ -1466,7 +1468,9 @@ impl AppRoot {
         let tight = self.view == AppView::Calendar && self.chat_area_w < 860.;
         h_flex()
             .h(px(44.))
-            .px(px(if tight { 12. } else { 16. }))
+            // (Its leading glyph at the gutter of what is under it.)
+            .pl(px(if tight { 12. } else { 21. }))
+            .pr(px(if tight { 12. } else { 16. }))
             .items_center()
             .gap(px(if tight { 4. } else { 8. }))
             .border_b_1()

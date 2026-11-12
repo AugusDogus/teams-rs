@@ -473,7 +473,10 @@ impl SidebarView {
                     // (A channel's row's height: its weight and its tile
                     // are what set a team over its channels.)
                     .h(px(32.))
-                    .px(px(8.))
+                    // (Its name in the chats' names' column: the arrow a
+                    // little out and close to the tile.)
+                    .pl(px(6.))
+                    .pr(px(8.))
                     .gap(px(8.))
                     .rounded(px(corner::CONTROL))
                     .items_center()
@@ -485,9 +488,11 @@ impl SidebarView {
                         this.with_app(cx, |app, cx| app.toggle(&id, false, cx));
                     }))
                     .child(
-                        Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                            .size(px(12.))
-                            .text_color(t.text_ghost),
+                        div().flex_none().mr(px(-4.)).child(
+                            Icon::new(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                                .size(px(12.))
+                                .text_color(t.text_ghost),
+                        ),
                     )
                     // A team is a container: a small tile of its letters
                     // and its name in the text's colour, over
@@ -567,7 +572,7 @@ impl SidebarView {
                 // listed under its team with your chats, it stands in from
                 // the team's name.
                 // (Its glyph under the team's tile, its name under the team's.)
-                .pl(px(if listed { 28. } else { 10. }))
+                .pl(px(if listed { 22. } else { 10. }))
                 .pr(px(10.))
                 .gap(px(8.))
                 .rounded(px(corner::CONTROL))
