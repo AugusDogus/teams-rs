@@ -1940,7 +1940,9 @@ impl AppRoot {
         // under your name, unless you'd rather have them on the right in
         // bubbles (Settings, Appearance).
         let drawn_in = self.pane;
-        let own_bubble = msg.from_me && self.prefs.own_bubbles;
+        // (A channel's post of yours is a card in the feed with everyone's,
+        // as the official client sets it: not a bubble on the right.)
+        let own_bubble = msg.from_me && self.prefs.own_bubbles && msg.thread_root.as_deref() != Some(msg.id.as_str());
         let align_end = own_bubble;
         // Pictures the text has no place for (sent after it, or by an
         // older client) go inside the bubble under the text, or stand
