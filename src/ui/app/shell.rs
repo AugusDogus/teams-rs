@@ -307,12 +307,19 @@ impl AppRoot {
         // You: a chat of your own with something new is the pip, what is
         // waiting on you the number.
         let home_lit = space == SidebarSpace::Home;
+        // What is waiting on you is listed in the sidebar, under its own
+        // count: your space shown, the sidebar out, neither a filter's
+        // matches nor the calendar's agenda in the list's place.
+        let waiting_listed =
+            home_lit && !self.sidebar_collapsed && !self.sidebar_filter_active() && !(self.view == AppView::Calendar && self.prefs.calendar_agenda_open);
         let chat_unread = self.unread_chats().iter().any(|c| !teams_model::is_channel(&c.id));
         let home = tile(
             "strip-home".into(),
             home_lit,
             chat_unread,
-            self.waiting_on_you().len(),
+            // (The number is the list's own where the list is beside the
+            // tile saying it: one count, not two side by side.)
+            if waiting_listed { 0 } else { self.waiting_on_you().len() },
             crate::theme::mix(t.sidebar, t.text, if home_lit { 0.2 } else { 0.12 }),
             "Your chats".into(),
             icon("message-square", 18., t.text).into_any_element(),
