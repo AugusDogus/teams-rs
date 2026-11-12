@@ -374,12 +374,18 @@ fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
 /// Rewrite a caller's offer, in Teams' NGC dialect, into the standard shape a
 /// WebRTC stack parses: the profile token back, the `x-data` section as an
 /// SCTP data channel, the `x-` attributes, labels and reduced-size feedback
-/// gone, only UDP candidates (`tcp-act` is Teams' own), and the header
-/// extension URIs' backslashes made slashes again.
+/// gone, only UDP candidates (`tcp-act` is Teams' own) and only the first
+/// section's when the sections are bundled, and the header extension URIs'
+/// backslashes made slashes again.
 pub fn from_teams_offer(teams_sdp: &str) -> String {
     let sep = line_sep(teams_sdp);
     let mut out: Vec<String> = Vec::new();
     let mut in_data = false;
+    // Bundled sections share the first one's transport: the candidates of
+    // the others (the desktop client lists a set for each, under ICE
+    // credentials of its own) lead nowhere once the answer bundles.
+    let bundled = teams_sdp.split(sep).any(|l| l.starts_with("a=group:BUNDLE"));
+    let mut sections = 0;
     // A section with no direction line gets `a=sendrecv`, SDP's default:
     // a strict parser wants exactly one per section, and a caller's offer
     // (Iris Halden's, 2026-09-29) came without one on its audio.
@@ -395,6 +401,7 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
         if let Some(rest) = line.strip_prefix("m=") {
             close_section(&mut out, section_has_direction);
             section_has_direction = false;
+            sections += 1;
             in_data = rest.starts_with("x-data");
             if in_data {
                 let port = rest.split_whitespace().nth(1).unwrap_or("9");
@@ -419,7 +426,16 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
         }
         if let Some(c) = line.strip_prefix("a=candidate:") {
             let f: Vec<&str> = c.split_whitespace().collect();
-            if f.get(2).is_some_and(|t| !t.eq_ignore_ascii_case("udp")) {
+            if f.get(2).is_some_and(|t| !t.eq_ignore_ascii_case("udp")) || (bundled && sections > 1) {
+                continue;
+            }
+            // The desktop client's relay candidates end in `MTURNID <n>`,
+            // which a standard parser takes for no candidate at all: the
+            // line is dropped whole, and the caller's relay, the one
+            // address of theirs that needs no way through their network,
+            // is never tried (every call answered before 2026-11-12).
+            if let Some(at) = f.iter().position(|x| *x == "MTURNID") {
+                out.push(format!("a=candidate:{}", f[..at].join(" ")));
                 continue;
             }
         }
@@ -848,6 +864,33 @@ m=x-data 58642 RTP/SAVP 127 126\r\nc=IN IP4 52.115.62.117\r\na=x-data-protocol:s
         // Without one, the host as before.
         let host_only = offer.replace("a=candidate:2 1 udp 1 203.0.113.72 40000 typ srflx raddr 192.168.1.9 rport 40000\r\n", "");
         assert!(to_teams_offer(&host_only).contains("c=IN IP4 192.168.1.9"));
+    }
+
+    #[test]
+    fn a_desktop_callers_relay_candidates_reach_the_engine() {
+        // The candidates of a desktop client's offer (2026-11-12, the
+        // addresses changed): a set for each section, its relays marked
+        // `MTURNID`, RTCP's (component 2) beside RTP's, TCP ones among them.
+        let audio = "a=candidate:4 1 UDP 1258289663 198.51.100.84 3480 typ relay raddr 203.0.113.245 rport 50002 MTURNID 2594730216787075781\r\n\
+a=candidate:4 2 UDP 1258289150 198.51.100.84 3481 typ relay raddr 203.0.113.245 rport 50003 MTURNID 5721140700279818113\r\n\
+a=candidate:2 1 UDP 2130705919 172.29.2.95 50002 typ host\r\n\
+a=candidate:3 1 UDP 1694497791 203.0.113.245 50002 typ srflx raddr 172.29.2.95 rport 50002\r\n\
+a=candidate:7 1 TCP-PASS 1248195070 198.51.100.5 52386 typ relay raddr 203.0.113.245 rport 50019\r\n";
+        let video = "a=candidate:4 1 UDP 1258289663 198.51.100.152 3480 typ relay raddr 203.0.113.245 rport 50030 MTURNID 14667891558871361780\r\n\
+a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
+        let offer = CALLER_OFFER
+            .replacen("a=candidate:1898879929 1 udp 1685987071 203.0.113.72 38307 typ srflx raddr 192.0.2.10 rport 38307\r\n", audio, 1)
+            .replacen("a=mid:1\r\n", &format!("{video}a=mid:1\r\n"), 1);
+        assert!(offer.contains(audio) && offer.contains(video), "the candidates were put in");
+        let standard = from_teams_offer(&offer);
+        assert!(!standard.contains("MTURNID"), "{standard}");
+        assert!(!standard.contains("198.51.100.152") && !standard.contains(" 50030 "), "a bundled section's own candidates are left out: {standard}");
+        // What str0m parsed as a candidate it writes back its own way
+        // (`udp`); a line it could not parse it keeps as it came.
+        let parsed = str0m::change::SdpOffer::from_sdp_string(&standard).expect("str0m parses the offer").to_sdp_string();
+        assert!(parsed.contains(" 1 udp 1258289663 198.51.100.84 3480 typ relay raddr 203.0.113.245 rport 50002"), "the relay is a candidate: {parsed}");
+        assert!(parsed.contains(" 1 udp 1694497791 203.0.113.245 50002 typ srflx"), "{parsed}");
+        assert!(!parsed.contains("TCP-PASS"), "{parsed}");
     }
 
     #[test]
