@@ -721,6 +721,15 @@ impl AppRoot {
                                 if let Some(c) = this.find_chat(&open).filter(|_| chat!(this).selected.as_deref() != Some(open.as_str())) {
                                     let title = c.title.clone();
                                     this.select_conversation(open, title, cx);
+                                    // For screenshots: files to stage on that
+                                    // chat's composer (TEAMS_STAGE_FILES, a
+                                    // PATH-style list), as a drop would. Once
+                                    // the chat is open: what is staged stays
+                                    // with the chat it was staged in.
+                                    if let Some(list) = std::env::var_os("TEAMS_STAGE_FILES") {
+                                        let paths: Vec<std::path::PathBuf> = std::env::split_paths(&list).collect();
+                                        this.stage_files(&paths, None, cx);
+                                    }
                                 }
                             }
                         }

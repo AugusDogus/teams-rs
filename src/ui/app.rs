@@ -16,7 +16,7 @@ mod threads;
 mod recorded;
 mod composer;
 mod rich_composer;
-pub(super) use rich_composer::Wrap;
+pub(super) use rich_composer::{picture_button, picture_buttons, picture_frame, picture_name_tip, StrayPicture, Wrap};
 mod reactions;
 use reactions::*;
 mod media;
@@ -597,6 +597,14 @@ struct PendingFile {
     name: String,
     anon_name: String,
     anonymise: bool,
+}
+
+/// A picture the message being edited already had: the tag it goes back
+/// out as, and what the box shows for it.
+struct KeptPicture {
+    tag: String,
+    preview: Option<Arc<gpui::Image>>,
+    dims: Option<(f32, f32)>,
 }
 
 impl PendingFile {
@@ -2708,12 +2716,6 @@ impl AppRoot {
         this.load_updates(false, cx);
         this.load_activity(cx);
         this.refresh_folders(cx);
-        // For screenshots: files to stage on the composer at startup
-        // (TEAMS_STAGE_FILES, PATH-style list), as a drop would.
-        if let Some(list) = std::env::var_os("TEAMS_STAGE_FILES") {
-            let paths: Vec<std::path::PathBuf> = std::env::split_paths(&list).collect();
-            this.stage_files(&paths, None, cx);
-        }
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);
         this.load_emoji_catalog(cx);

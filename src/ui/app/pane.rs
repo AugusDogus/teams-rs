@@ -85,11 +85,11 @@ pub struct ChatPane {
     pub(super) composing_reply: Option<ReplyTo>,
     /// Images pasted into the composer, staged until Enter sends them.
     pub(super) pending_images: Vec<PendingImage>,
-    /// The pictures the message being edited already had, as their tags:
-    /// `[image N]` tokens 1 to their count in the box stand for them, and
-    /// a staged picture's token counts on from there.
-    pub(super) editing_images: Vec<String>,
-    /// Other files staged to send, shown beside the images.
+    /// The pictures the message being edited already had: `[image N]`
+    /// tokens 1 to their count in the box stand for them, and a staged
+    /// picture's token counts on from there.
+    pub(super) editing_images: Vec<KeptPicture>,
+    /// Other files staged to send, shown as cards in the box.
     pub(super) pending_files: Vec<PendingFile>,
     /// Files from outside are being dragged over the window: the transcript
     /// shows a drop zone.
@@ -175,15 +175,16 @@ impl ChatPane {
     /// wired to the app (their events act on this pane).
     pub(super) fn new(pane: Pane, emoji_art: &std::rc::Rc<std::cell::RefCell<super::rich_composer::EmojiArt>>, window: &mut Window, cx: &mut Context<AppRoot>) -> Self {
         let input = cx.new(|cx| {
-            // A textarea that wraps and grows with the message (up to eight
-            // lines); Enter sends, Shift+Enter breaks a line.
-            TextareaState::new(window, cx).placeholder(COMPOSER_PLACEHOLDER).auto_grow(1, 8).submit_on_enter(true)
+            // A textarea that wraps and grows with the message (up to
+            // sixteen lines: a picture in it stands some eight tall);
+            // Enter sends, Shift+Enter breaks a line.
+            TextareaState::new(window, cx).placeholder(COMPOSER_PLACEHOLDER).auto_grow(1, 16).submit_on_enter(true)
         });
         let composer = {
             let app = cx.entity().downgrade();
             cx.new(|_| ComposerView::new(app, input.clone(), pane))
         };
-        let rich = super::rich_composer::RichComposer::new(emoji_art.clone(), cx.entity().downgrade(), cx);
+        let rich = super::rich_composer::RichComposer::new(emoji_art.clone(), cx.entity().downgrade(), pane, cx);
         cx.subscribe(&input, move |this, _input, event: &InputEvent, cx| {
             this.enter(pane);
             match event {

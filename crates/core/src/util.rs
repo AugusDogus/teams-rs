@@ -2098,14 +2098,29 @@ pub fn image_tokens(text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
 }
 
 /// `text` without the token of picture `removed` (and one space beside it,
-/// so the words around it don't run together), the later pictures' tokens
-/// counting one lower.
+/// so the words around it don't run together; a token alone on its line
+/// takes the line with it), the later pictures' tokens counting one lower.
 pub fn renumber_image_tokens(text: &str, removed: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     for (range, n) in image_tokens(text) {
         let before = &text[from..range.start];
         if n == removed {
+            let opens_line = range.start == 0 || text[..range.start].ends_with('\n');
+            let after = &text[range.end..];
+            if opens_line && (after.is_empty() || after.starts_with('\n')) {
+                out.push_str(before);
+                if after.starts_with('\n') {
+                    from = range.end + 1;
+                } else {
+                    // (The last line: the break before it goes.)
+                    if out.ends_with('\n') {
+                        out.pop();
+                    }
+                    from = range.end;
+                }
+                continue;
+            }
             // A space on one side goes with the token.
             let after_space = text[range.end..].starts_with(' ');
             if before.ends_with(' ') && !after_space {
@@ -2137,7 +2152,10 @@ mod image_token_tests {
 
     #[test]
     fn removing_a_picture_drops_its_token_and_renumbers_the_rest() {
-        assert_eq!(renumber_image_tokens("a [image 1] b\n[image 2]\n[image 3] c", 2), "a [image 1] b\n\n[image 2] c");
+        assert_eq!(renumber_image_tokens("a [image 1] b\n[image 2]\n[image 3] c", 2), "a [image 1] b\n[image 2] c");
+        assert_eq!(renumber_image_tokens("words\n[image 1]", 1), "words");
+        assert_eq!(renumber_image_tokens("[image 1]\n[image 2]\nwords", 1), "[image 1]\nwords");
+        assert_eq!(renumber_image_tokens("[image 1]", 1), "");
         assert_eq!(renumber_image_tokens("[image 1] after", 1), "after");
         assert_eq!(renumber_image_tokens("before [image 1]", 1), "before");
     }

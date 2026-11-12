@@ -10,7 +10,7 @@ use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElem
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
-use super::app::{AppRoot, MentionPicker, Pane};
+use super::app::{picture_button, picture_buttons, picture_frame, picture_name_tip, AppRoot, MentionPicker, Pane};
 use super::look::Look;
 use super::menu;
 use super::icons::icon;
@@ -157,6 +157,88 @@ impl Render for ComposerView {
                 picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));
             }
         }
+        // The files staged to send, as cards under the words: where the
+        // message will have them. Each has the name it goes out under,
+        // and takes a made-up one, or comes out, by its buttons.
+        let staged_files = self.app.upgrade().map(|app| app.read(cx).staged_files(pane)).unwrap_or_default();
+        let file_cards: Vec<gpui::Div> = staged_files
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (name, anonymised))| {
+                let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_uppercase()).filter(|ext| ext.len() <= 5).map_or("File".to_string(), |ext| format!("{ext} file"));
+                let small = |id: String, glyph: &'static str, lit: bool| {
+                    div()
+                        .id(SharedString::from(id))
+                        .size(px(24.))
+                        .flex_none()
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .active(|d| d.opacity(0.65))
+                        .child(icon(glyph, 14., if lit { t.accent } else { t.text_tertiary }))
+                };
+                h_flex()
+                    .h(px(46.))
+                    .max_w(px(300.))
+                    .pl(px(10.))
+                    .pr(px(6.))
+                    .gap(px(8.))
+                    .rounded(px(crate::theme::corner::CONTROL))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.overlay)
+                    .child(icon("file", 20., t.text_secondary))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().text_size(px(13.)).line_height(px(18.)).font_weight(gpui::FontWeight::MEDIUM).text_color(t.text).truncate().child(name))
+                            .child(div().text_size(px(11.)).line_height(px(15.)).text_color(t.text_tertiary).child(kind)),
+                    )
+                    .child(
+                        small(format!("staged-file-{ix}-name"), "venetian-mask", anonymised)
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.with_app(cx, |app, cx| app.toggle_staged_file_name(ix, cx));
+                                cx.notify();
+                            })),
+                    )
+                    .child(small(format!("staged-file-{ix}-remove"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.with_app(cx, |app, cx| app.remove_staged_file(ix, cx));
+                        cx.notify();
+                    })))
+            })
+            .collect();
+        // The staged pictures with no place in the words go after them,
+        // as the message will have them.
+        let strays = self.app.upgrade().map(|app| app.read(cx).stray_pictures(pane, cx)).unwrap_or_default();
+        let stray_pictures: Vec<gpui::Stateful<gpui::Div>> = strays
+            .into_iter()
+            .map(|stray| {
+                let (ix, anonymised) = (stray.ix, stray.anonymised);
+                let tip = picture_name_tip(&stray.name, anonymised);
+                picture_frame(format!("stray-picture-{ix}"), stray.image, stray.size, t.border_strong).child(
+                    picture_buttons()
+                        .child(
+                            picture_button(format!("stray-picture-{ix}-name"), "venetian-mask", anonymised.then_some(t.accent))
+                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.with_app(cx, |app, cx| app.toggle_staged_picture_name(ix, cx));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(picture_button(format!("stray-picture-{ix}-remove"), "x", None).on_click(cx.listener(move |this, _, window, cx| {
+                            this.with_app(cx, |app, cx| app.remove_pending_image(ix, window, cx));
+                            cx.notify();
+                        }))),
+                )
+            })
+            .collect();
         let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {
             div()
                 .id(id)
@@ -225,6 +307,8 @@ impl Render for ComposerView {
                                     .min_h(px(24.))
                                     .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                             )
+                            .when(!stray_pictures.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(stray_pictures)))
+                            .when(!file_cards.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(file_cards)))
                             .child(
                                 h_flex()
                                     .pt(px(2.))

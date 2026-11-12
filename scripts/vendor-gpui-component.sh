@@ -173,6 +173,16 @@
 #                                the lines between rows and columns take).
 #                                A list gives up its lower margin to a
 #                                table after it.
+#   gpui-component-tall-lines.patch
+#                                TextStyler::line_heights: a line an overlay
+#                                stands taller than (a picture drawn over
+#                                its token) is given blank rows under its
+#                                text. The rows count in the wrap map, so
+#                                the box grows and scrolls by them; a click
+#                                in them lands at the line's end, and Up
+#                                and Down pass them. Up and Down also work
+#                                in display offsets, so they keep their
+#                                line past an inlay's padding.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -198,7 +208,7 @@ selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
 table-edge-space text-plates
-mention-chips block-edges"
+mention-chips block-edges tall-lines"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

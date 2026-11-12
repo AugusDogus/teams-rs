@@ -10,7 +10,14 @@ impl AppRoot {
         // `> ` lines, its marks and links as markers, every blank line
         // kept, its pictures as `[image N]` tokens that go back as they
         // were (or out, when the token is).
-        let (html, pictures) = super::html::lift_pictures(&msg.html, &msg.images);
+        let (html, tags) = super::html::lift_pictures(&msg.html, &msg.images);
+        // (Each with the picture the transcript has for it, for the box
+        // to show in its token's place.)
+        let pictures: Vec<KeptPicture> = tags
+            .into_iter()
+            .zip(&msg.images)
+            .map(|(tag, im)| KeptPicture { tag, preview: self.msg_images.get(&im.id).cloned(), dims: self.msg_image_dims.get(&im.id).copied().or(im.w.zip(im.h)) })
+            .collect();
         let text = crate::util::message_markdown(&html);
         // Its emoji stay the ones it was sent with.
         let picks = super::html::emoji_picks_in(&msg.html);
@@ -297,7 +304,7 @@ impl AppRoot {
         let client = self.client.clone();
         if let Some(edit_id) = chat!(self).editing_msg.take() {
             let pane = self.pane;
-            let kept_tags = std::mem::take(&mut chat!(self).editing_images);
+            let kept_tags: Vec<String> = std::mem::take(&mut chat!(self).editing_images).into_iter().map(|kept| kept.tag).collect();
             // A reply stays one: the message it quotes goes back before
             // the new words, as it was sent.
             let quote = self.locate_by_id(&edit_id).and_then(|loc| self.msg_at(&loc)).and_then(|msg| msg.reply.as_ref()).map(|reply| reply.quote.clone()).filter(|quote| !quote.is_empty());
@@ -618,9 +625,9 @@ impl AppRoot {
     /// Stage image files on the composer (dropped or picked); other kinds
     /// are skipped with a note, since files go through OneDrive, which
     /// isn't wired up.
-    /// Stage dropped, picked or pasted files: pictures and files each to
-    /// their strip, and a token for each picture put into the text at the
-    /// caret, where the picture will go in the message (with no window to
+    /// Stage dropped, picked or pasted files: a file as a card in the box,
+    /// and a token for each picture put into the text at the caret, where
+    /// the picture is drawn and will go in the message (with no window to
     /// type into, the pictures go after the text).
     pub(super) fn stage_files(&mut self, paths: &[std::path::PathBuf], window: Option<&mut Window>, cx: &mut Context<Self>) {
         // Graph takes files of this size through an upload session; past
@@ -662,7 +669,9 @@ impl AppRoot {
     }
 
     /// Put the tokens of the pictures staged from `first` on into the
-    /// text at the caret, one line each.
+    /// text at the caret, each on a line of its own, as the message will
+    /// set its picture: the words before the caret end their line, and
+    /// the caret is left on the line after the last picture.
     pub(super) fn insert_image_tokens(&mut self, first: usize, window: &mut Window, cx: &mut Context<Self>) {
         let count = chat!(self).pending_images.len();
         if first >= count {
@@ -671,13 +680,113 @@ impl AppRoot {
         // An edit's kept pictures hold the first numbers.
         let kept = chat!(self).editing_images.len();
         let tokens: Vec<String> = (first + 1..=count).map(|n| crate::util::image_token(kept + n)).collect();
-        let tokens = tokens.join("\n");
-        chat!(self).input.update(cx, |state, cx| state.insert(tokens, window, cx));
+        let (text, selection) = {
+            let state = chat!(self).input.read(cx);
+            (state.value().to_string(), state.selected_range())
+        };
+        let lines = token_lines(&text, selection.start.min(selection.end)..selection.start.max(selection.end), &tokens);
+        chat!(self).input.update(cx, |state, cx| state.insert(lines, window, cx));
     }
 
-    /// Take a staged picture off the strip, and its token out of the text
-    /// (the later pictures' tokens counting one lower).
-    pub(super) fn remove_pending_image(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take the `n`th picture in the box out (numbered as its token is):
+    /// one the edited message had, or one staged, its token with it.
+    pub(in crate::ui) fn remove_composer_picture(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = chat!(self).editing_images.len();
+        if (1..=kept).contains(&n) {
+            chat!(self).editing_images.remove(n - 1);
+            let text = chat!(self).input.read(cx).value().to_string();
+            let renumbered = crate::util::renumber_image_tokens(&text, n);
+            chat!(self).input.update(cx, |state, cx| state.set_value(renumbered, window, cx));
+            cx.notify();
+        } else if n > kept {
+            self.remove_pending_image(n - kept - 1, window, cx);
+        }
+    }
+
+    /// Select the `n`th picture's token, as a click on the picture does:
+    /// Backspace then takes the picture out, and typing takes its place.
+    pub(in crate::ui) fn select_composer_picture(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let text = chat!(self).input.read(cx).value().to_string();
+        let Some((range, _)) = crate::util::image_tokens(&text).into_iter().find(|(_, token)| *token == n) else { return };
+        chat!(self).input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.set_selected_range(range, cx);
+        });
+        cx.notify();
+    }
+
+    /// Whether the `ix`th staged picture goes out under a made-up name.
+    pub(in crate::ui) fn toggle_staged_picture_name(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(picture) = chat!(self).pending_images.get_mut(ix) {
+            picture.anonymise = !picture.anonymise;
+        }
+        cx.notify();
+    }
+
+    /// The staged pictures of `pane` with no token in its box, which go
+    /// after the words (see [`StrayPicture`]).
+    pub(in crate::ui) fn stray_pictures(&self, pane: Pane, cx: &gpui::App) -> Vec<StrayPicture> {
+        let chat = self.chat_at(pane);
+        let text = chat.input.read(cx).value().to_string();
+        let tokens: Vec<usize> = crate::util::image_tokens(&text).into_iter().map(|(_, n)| n).collect();
+        let kept = chat.editing_images.len();
+        chat.pending_images
+            .iter()
+            .enumerate()
+            .filter(|(ix, _)| !tokens.contains(&(kept + ix + 1)))
+            .map(|(ix, pending)| StrayPicture {
+                ix,
+                image: pending.preview.clone(),
+                size: super::rich_composer::picture_shown_size(pending.dims),
+                name: pending.upload_name().to_string(),
+                anonymised: pending.anonymise,
+            })
+            .collect()
+    }
+
+    /// The staged files of `pane`, for the cards in its box: the name each
+    /// goes out under, and whether that is a made-up one.
+    pub(in crate::ui) fn staged_files(&self, pane: Pane) -> Vec<(String, bool)> {
+        self.chat_at(pane).pending_files.iter().map(|file| (file.upload_name().to_string(), file.anonymise)).collect()
+    }
+
+    pub(in crate::ui) fn toggle_staged_file_name(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(file) = chat!(self).pending_files.get_mut(ix) {
+            file.anonymise = !file.anonymise;
+        }
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn remove_staged_file(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < chat!(self).pending_files.len() {
+            chat!(self).pending_files.remove(ix);
+        }
+        cx.notify();
+    }
+
+    /// The pictures the box draws in their tokens' places, by token
+    /// number: the edited message's own, then the staged ones. Given to
+    /// the box's styler whenever they have changed.
+    fn sync_composer_pictures(&self, cx: &mut Context<Self>) {
+        use super::rich_composer::StagedPicture;
+        let chat = &chat!(self);
+        let kept = chat.editing_images.iter().map(|kept| {
+            kept.preview.clone().map(|image| StagedPicture { image, dims: kept.dims, staged: None })
+        });
+        let staged = chat.pending_images.iter().enumerate().map(|(ix, pending)| {
+            Some(StagedPicture { image: pending.preview.clone(), dims: pending.dims, staged: Some((ix, pending.upload_name().to_string(), pending.anonymise)) })
+        });
+        let pictures: Vec<Option<StagedPicture>> = kept.chain(staged).collect();
+        let styler = &chat.rich.styler;
+        if *styler.pictures.borrow() != pictures {
+            *styler.pictures.borrow_mut() = pictures;
+            chat.composer.update(cx, |view, cx| view.refresh(cx));
+        }
+    }
+
+    /// Take a staged picture out, and its token out of the text (the later
+    /// pictures' tokens counting one lower).
+    pub(in crate::ui) fn remove_pending_image(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= chat!(self).pending_images.len() {
             return;
         }
@@ -902,20 +1011,11 @@ impl AppRoot {
                 true
             }
             Some(ChipBackspace::RemoveImage(range, n)) => {
-                let kept = chat!(self).editing_images.len();
-                if n >= 1 && n <= kept {
-                    // One of the edited message's own pictures: out it goes.
-                    chat!(self).editing_images.remove(n - 1);
-                    let renumbered = crate::util::renumber_image_tokens(&text, n);
-                    chat!(self).input.update(cx, |state, cx| state.set_value(renumbered, window, cx));
-                    let now = chat!(self).input.read(cx).value().to_string();
-                    let at = text.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count().min(range.start).min(now.len());
-                    chat!(self).input.update(cx, |state, cx| state.set_selected_range(at..at, cx));
-                    cx.notify();
-                } else if n > kept && n - kept - 1 < chat!(self).pending_images.len() {
-                    self.remove_pending_image(n - kept - 1, window, cx);
-                    // The caret stays where the token was (a space beside
-                    // it may have gone with it).
+                if (1..=chat!(self).editing_images.len() + chat!(self).pending_images.len()).contains(&n) {
+                    // A picture of the edited message's, or a staged one:
+                    // out it goes. The caret stays where the token was (a
+                    // space beside it may have gone with it).
+                    self.remove_composer_picture(n, window, cx);
                     let now = chat!(self).input.read(cx).value().to_string();
                     let at = text.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count().min(range.start).min(now.len());
                     chat!(self).input.update(cx, |state, cx| state.set_selected_range(at..at, cx));
@@ -952,151 +1052,6 @@ impl AppRoot {
         drop(mentions);
         self.refresh_composer(cx);
         cx.notify();
-    }
-
-    /// Thumbnails of images staged for the next send, each removable.
-    pub(super) fn render_pending_images(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        let mut strip = h_flex().mx(px(4.)).mt(px(4.)).mb(px(2.)).gap(px(8.)).flex_wrap();
-        for (ix, pending) in chat!(self).pending_images.iter().enumerate() {
-            // A small round button over the thumbnail's top-right corner.
-            let corner_button = |id: String, glyph: &'static str, on: bool| {
-                div()
-                    .id(SharedString::from(id))
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(if on { t.accent } else { gpui::black().opacity(0.6) })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .active(|d| d.opacity(0.7))
-                    .child(icon(glyph, 12., gpui::white()))
-            };
-            let anonymised = pending.anonymise;
-            strip = strip.child(
-                v_flex()
-                    .w(px(132.))
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(80.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(t.border)
-                            .overflow_hidden()
-                            .bg(t.inset)
-                            .child(gpui::img(pending.preview.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
-                            .child(
-                                h_flex()
-                                    .absolute()
-                                    .top(px(3.))
-                                    .right(px(3.))
-                                    .gap(px(3.))
-                                    // Anonymise: the file goes out under a
-                                    // made-up name (lit when it will).
-                                    .child(
-                                        corner_button(format!("anon-img-{ix}"), "venetian-mask", anonymised)
-                                            .tooltip(move |window, cx| {
-                                                gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(p) = chat!(this).pending_images.get_mut(ix) {
-                                                    p.anonymise = !p.anonymise;
-                                                }
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(corner_button(format!("rm-img-{ix}"), "x", false).on_click(cx.listener(move |this, _, window, cx| {
-                                        this.remove_pending_image(ix, window, cx);
-                                    }))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .px(px(2.))
-                            .text_size(px(11.))
-                            .text_color(if anonymised { t.text_tertiary } else { t.text_secondary })
-                            .truncate()
-                            .child(pending.upload_name().to_string()),
-                    ),
-            );
-        }
-        for (ix, pending) in chat!(self).pending_files.iter().enumerate() {
-            let corner_button = |id: String, glyph: &'static str, on: bool| {
-                div()
-                    .id(SharedString::from(id))
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(if on { t.accent } else { gpui::black().opacity(0.6) })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .active(|d| d.opacity(0.7))
-                    .child(icon(glyph, 12., gpui::white()))
-            };
-            let anonymised = pending.anonymise;
-            let ext = pending.name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
-            strip = strip.child(
-                v_flex()
-                    .w(px(132.))
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(80.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(t.border)
-                            .bg(t.inset)
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(4.))
-                            .child(icon("file", 26., t.text_tertiary))
-                            .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child(ext))
-                            .child(
-                                h_flex()
-                                    .absolute()
-                                    .top(px(3.))
-                                    .right(px(3.))
-                                    .gap(px(3.))
-                                    .child(
-                                        corner_button(format!("anon-file-{ix}"), "venetian-mask", anonymised)
-                                            .tooltip(move |window, cx| {
-                                                gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(p) = chat!(this).pending_files.get_mut(ix) {
-                                                    p.anonymise = !p.anonymise;
-                                                }
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(corner_button(format!("rm-file-{ix}"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
-                                        if ix < chat!(this).pending_files.len() {
-                                            chat!(this).pending_files.remove(ix);
-                                        }
-                                        cx.notify();
-                                    }))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .px(px(2.))
-                            .text_size(px(11.))
-                            .text_color(if anonymised { t.text_tertiary } else { t.text_secondary })
-                            .truncate()
-                            .child(pending.upload_name().to_string()),
-                    ),
-            );
-        }
-        crate::ui::composer::composer_column(strip).into_any_element()
     }
 
     /// The drop zone over the transcript while files are dragged over the
@@ -1231,6 +1186,7 @@ impl AppRoot {
     /// the pattern and the debug outline).
     pub(super) fn render_composer_view(&self, visible: bool, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         chat!(self).composer.update(cx, |v, cx| v.set_state(visible, sending, cx));
+        self.sync_composer_pictures(cx);
         if !visible {
             return div().into_any_element();
         }
@@ -1278,6 +1234,17 @@ fn backspace_into_chip(text: &str, cursor: usize, mentions: &[crate::util::Menti
     }
     let (range, n) = crate::util::image_tokens(text).into_iter().find(|(range, _)| range.end == cursor)?;
     Some(ChipBackspace::RemoveImage(range, n))
+}
+
+/// What goes into `text` over `selection` for `tokens` to stand each on a
+/// line of its own: a break before them when words come before on the
+/// line, and one after them unless a line already ends there (so what is
+/// typed next goes under the last picture).
+fn token_lines(text: &str, selection: std::ops::Range<usize>, tokens: &[String]) -> String {
+    let (before, after) = (text.get(..selection.start).unwrap_or(text), text.get(selection.end..).unwrap_or(""));
+    let opens_line = before.is_empty() || before.ends_with('\n');
+    let closes_line = after.starts_with('\n');
+    format!("{}{}{}", if opens_line { "" } else { "\n" }, tokens.join("\n"), if closes_line { "" } else { "\n" })
 }
 
 fn image_tokens_to_slots(text: &str, count: usize) -> String {
@@ -1334,6 +1301,19 @@ mod image_slot_tests {
         assert_eq!(backspace_into_chip(text, 17, &people), None);
         assert_eq!(backspace_into_chip(text, 22, &people), None);
         assert_eq!(backspace_into_chip(text, 37, &people), None);
+    }
+
+    #[test]
+    fn a_picture_token_goes_in_on_a_line_of_its_own() {
+        let one = ["[image 1]".to_string()];
+        assert_eq!(token_lines("", 0..0, &one), "[image 1]\n");
+        assert_eq!(token_lines("see this", 8..8, &one), "\n[image 1]\n");
+        assert_eq!(token_lines("see this\n", 9..9, &one), "[image 1]\n");
+        assert_eq!(token_lines("see\nthis", 3..3, &one), "\n[image 1]");
+        // Over a selection, by what is left around it.
+        assert_eq!(token_lines("see THIS now", 4..8, &one), "\n[image 1]\n");
+        let two = ["[image 1]".to_string(), "[image 2]".to_string()];
+        assert_eq!(token_lines("", 0..0, &two), "[image 1]\n[image 2]\n");
     }
 
     #[test]

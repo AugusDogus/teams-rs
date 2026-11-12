@@ -1784,7 +1784,6 @@ impl AppRoot {
                             .child(self.composer_zone_recorder(cx))
                             // (No ground of its own: the box is glass, and
                             // the messages scroll on under and beside it.)
-                            .children(chat!(self).has_pending_attachments().then(|| self.render_pending_images(cx)))
                             .children(self.render_composer_dock(has_selection, cx))
                             .child(self.render_composer_view(has_selection, sending, cx)),
                     ),
