@@ -359,7 +359,9 @@ impl RustMedia {
         // 2026-09-29 and 09-30) is reachable by nobody. The Teams relay
         // gateway answers a STUN binding (the web client's `MDN_TRAP`
         // relay, udp 3478), a public STUN server failing that.
-        match stun_reflexive(&socket) {
+        let gathering = Instant::now();
+        let (gateways, stun_servers) = gathering_servers();
+        match stun_reflexive(&socket, &stun_servers) {
             Some(mapped) if mapped != local_addr => match Candidate::server_reflexive(mapped, local_addr, "udp") {
                 Ok(cand) => {
                     log::info!("ice: host {local_addr}, server-reflexive {mapped}");
@@ -368,14 +370,14 @@ impl RustMedia {
                 Err(e) => log::warn!("server-reflexive candidate {mapped} not added: {e}"),
             },
             Some(mapped) => log::info!("ice: host {local_addr} is public ({mapped})"),
-            None => log::warn!("ice: no server-reflexive address (STUN answered nothing); only the host candidate {local_addr} is offered"),
+            None => log::warn!("ice: no server-reflexive address ({} STUN server(s) asked, none answered)", stun_servers.len()),
         }
         // A relayed address of our own on the Teams media relay, as the
         // official client offers one: the address that still works when
         // neither side can reach the other's (2026-10-30, a call whose
         // second media session never got past checking).
         let relay = match crate::call::turn::credentials() {
-            Some(credentials) => match crate::call::turn::Relay::allocate(&socket, &credentials) {
+            Some(credentials) => match crate::call::turn::Relay::allocate(&socket, &credentials, &gateways) {
                 Ok(relay) => match Candidate::relayed(relay.relayed(), local_addr, "udp") {
                     Ok(cand) => {
                         log::info!("ice: relayed {}", relay.relayed());
@@ -397,6 +399,7 @@ impl RustMedia {
                 None
             }
         };
+        log::info!("ice: addresses gathered in {:.1}s", gathering.elapsed().as_secs_f32());
         socket.set_read_timeout(Some(Duration::from_millis(20))).context("socket read timeout")?;
         let (mid, video_mids, data_cid, offer_text, pending, slots) = match &opts.remote_offer {
             // Answering: the offer's sections are ours to mirror. Its audio
@@ -779,36 +782,50 @@ impl Drop for RustMedia {
     }
 }
 
-/// The IP a default-route socket would source from (our host candidate).
-/// Our socket's address as a STUN server sees it (RFC 5389 binding):
-/// the Teams relay gateway first, then a public server.
-pub fn stun_reflexive(socket: &UdpSocket) -> Option<SocketAddr> {
-    const SERVERS: [&str; 2] = ["gateway-world.az.relay.teams.cloud.microsoft:3478", "stun.l.google.com:19302"];
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
-    for server in SERVERS {
-        let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&server) else { continue };
-        let Some(addr) = addrs.find(|a| a.is_ipv4()) else { continue };
-        let mut tx = [0u8; 12];
-        tx.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
-        let mut req = Vec::with_capacity(20);
-        req.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42]);
-        req.extend_from_slice(&tx);
-        if socket.send_to(&req, addr).is_err() {
+/// The addresses a media session asks for its own: the relay's gateways,
+/// and the STUN servers (two of the gateways, which answer a binding,
+/// and a public server). The names are looked up now, for at most
+/// `LOOKUP_WAIT`; one that gives nothing in that time has the addresses
+/// its last lookup gave (see `lookup`).
+pub fn gathering_servers() -> (Vec<SocketAddr>, Vec<SocketAddr>) {
+    const PUBLIC_STUN: &str = "stun.l.google.com:19302";
+    const LOOKUP_WAIT: Duration = Duration::from_millis(600);
+    let [gateways, public] = crate::call::lookup::addrs([crate::call::turn::GATEWAY, PUBLIC_STUN], LOOKUP_WAIT);
+    let stun_servers = gateways.iter().take(2).chain(public.first()).copied().collect();
+    (gateways, stun_servers)
+}
+
+/// Our socket's address as a STUN server sees it (RFC 5389 binding).
+/// Every server is asked at once and asked again as RFC 5389's
+/// retransmissions are (one datagram, sent once and waited for half a
+/// second, was all a call's public address hung on); the first answer is
+/// taken, and none within a second and a half is none.
+pub fn stun_reflexive(socket: &UdpSocket, servers: &[SocketAddr]) -> Option<SocketAddr> {
+    if servers.is_empty() {
+        return None;
+    }
+    let mut tx = [0u8; 12];
+    tx.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
+    let mut req = Vec::with_capacity(20);
+    req.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42]);
+    req.extend_from_slice(&tx);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(50)));
+    let started = Instant::now();
+    let mut asks = [0u64, 150, 400, 900].into_iter().peekable();
+    let mut buf = [0u8; 256];
+    while started.elapsed() < Duration::from_millis(1500) {
+        if asks.next_if(|at| started.elapsed() >= Duration::from_millis(*at)).is_some() {
+            for server in servers {
+                let _ = socket.send_to(&req, server);
+            }
+        }
+        let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
+        if !servers.contains(&from) || n < 20 || buf[0] != 0x01 || buf[1] != 0x01 || buf[8..20] != tx {
             continue;
         }
-        let mut buf = [0u8; 256];
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_millis(800) {
-            let Ok((n, from)) = socket.recv_from(&mut buf) else { break };
-            if from != addr || n < 20 || buf[0] != 0x01 || buf[1] != 0x01 || buf[8..20] != tx {
-                continue;
-            }
-            if let Some(mapped) = stun_mapped_address(&buf[20..n], &tx) {
-                return Some(mapped);
-            }
-            break;
+        if let Some(mapped) = stun_mapped_address(&buf[20..n], &tx) {
+            return Some(mapped);
         }
-        log::debug!("stun: no usable answer from {server}");
     }
     None
 }
@@ -839,6 +856,7 @@ fn stun_mapped_address(mut attrs: &[u8], tx: &[u8; 12]) -> Option<SocketAddr> {
     plain
 }
 
+/// The IP a default-route socket would source from (our host candidate).
 fn local_ip() -> Result<IpAddr> {
     let probe = UdpSocket::bind("0.0.0.0:0").context("probe socket")?;
     probe

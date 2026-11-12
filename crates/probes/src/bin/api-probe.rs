@@ -126,9 +126,10 @@ async fn main() -> Result<()> {
             println!("credentials: lasting {}h", lasts.as_secs() / 3600);
             tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                 let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
-                let public = teams_call::call::media::stun_reflexive(&socket).context("no server-reflexive address")?;
+                let (gateways, stun_servers) = teams_call::call::media::gathering_servers();
+                let public = teams_call::call::media::stun_reflexive(&socket, &stun_servers).context("no server-reflexive address")?;
                 println!("public address {public}");
-                let mut relay = Relay::allocate(&socket, &credentials)?;
+                let mut relay = Relay::allocate(&socket, &credentials, &gateways)?;
                 let relayed = relay.relayed();
                 println!("relayed address {relayed}");
                 let mut buf = [0u8; 1500];
@@ -592,7 +593,9 @@ async fn main() -> Result<()> {
             // Our address as the internet sees it, from the media socket's
             // STUN binding (the Teams relay gateway, else a public server).
             let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
-            println!("local {} -> reflexive {:?}", socket.local_addr()?, teams_call::call::media::stun_reflexive(&socket));
+            let (_, stun_servers) = teams_call::call::media::gathering_servers();
+            println!("servers {stun_servers:?}");
+            println!("local {} -> reflexive {:?}", socket.local_addr()?, teams_call::call::media::stun_reflexive(&socket, &stun_servers));
         }
         "unread-state" => {
             // What the service calls unread right now: chats and channels

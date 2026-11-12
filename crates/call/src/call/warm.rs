@@ -151,6 +151,9 @@ async fn build(tokens: &Arc<TokenManager>) -> Result<Warm> {
         .to_string();
     let registration_id = uuid::Uuid::new_v4().to_string();
     super::session::register(&http, tokens, &registration_id, &surl).await?;
+    // The media relay's addresses, looked up while nothing waits on them:
+    // a call answered when the name doesn't resolve has these.
+    tokio::task::spawn_blocking(|| super::lookup::resolve(super::turn::GATEWAY));
     // The media relay's credentials, for each media session's relayed
     // address; a call without them still has its direct addresses.
     if !super::turn::have_credentials() {

@@ -10,6 +10,7 @@
 mod camera_permission;
 pub mod background;
 pub mod join;
+pub mod lookup;
 pub mod mcp;
 pub mod media;
 pub mod peek;

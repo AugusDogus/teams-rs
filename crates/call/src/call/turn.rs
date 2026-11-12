@@ -20,7 +20,7 @@ use turn_client_proto::types::{TransportType, TurnCredentials};
 use turn_client_proto::udp::TurnClientUdp;
 
 /// The Teams media relay (the web client's `MDN_TRAP` gateway).
-const GATEWAY: &str = "gateway-world.az.relay.teams.cloud.microsoft:3478";
+pub const GATEWAY: &str = "gateway-world.az.relay.teams.cloud.microsoft:3478";
 const TOKENS_URL: &str = "https://teams.cloud.microsoft/trap/tokens";
 
 /// The relay's long-term credentials. Never logged.
@@ -78,10 +78,12 @@ pub async fn fetch(http: &reqwest::Client, skype_token: &str) -> Result<(RelayCr
     Ok((credentials, lasts))
 }
 
-/// The server a TURN gateway redirects an allocation to (its 300 Try
-/// Alternate answer's ALTERNATE-SERVER), asked with one unauthenticated
-/// Allocate; `None` when it allocates itself or says nothing in time.
-fn alternate_server(socket: &UdpSocket, gateway: SocketAddr) -> Option<SocketAddr> {
+/// The server to allocate at: the one a gateway redirects an allocation
+/// to (its 300 Try Alternate answer's ALTERNATE-SERVER), else the gateway
+/// that answered. Every gateway is asked with one unauthenticated
+/// Allocate, three times over (a datagram may be lost); `None` when none
+/// says anything within a second.
+fn allocation_server(socket: &UdpSocket, gateways: &[SocketAddr]) -> Option<SocketAddr> {
     let mut tx = [0u8; 12];
     tx.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
     let mut req = Vec::with_capacity(28);
@@ -89,16 +91,21 @@ fn alternate_server(socket: &UdpSocket, gateway: SocketAddr) -> Option<SocketAdd
     req.extend_from_slice(&[0x00, 0x03, 0x00, 0x08, 0x21, 0x12, 0xA4, 0x42]);
     req.extend_from_slice(&tx);
     req.extend_from_slice(&[0x00, 0x19, 0x00, 0x04, 17, 0, 0, 0]);
-    socket.send_to(&req, gateway).ok()?;
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(300)));
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(50)));
     let started = Instant::now();
+    let mut asks = [0u64, 200, 500].into_iter().peekable();
     let mut buf = [0u8; 1500];
     while started.elapsed() < Duration::from_secs(1) {
+        if asks.next_if(|at| started.elapsed() >= Duration::from_millis(*at)).is_some() {
+            for gateway in gateways {
+                let _ = socket.send_to(&req, gateway);
+            }
+        }
         let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
-        if from != gateway || n < 20 || buf[8..20] != tx {
+        if !gateways.contains(&from) || n < 20 || buf[8..20] != tx {
             continue;
         }
-        return redirect_target(&buf[..n]);
+        return Some(redirect_target(&buf[..n]).unwrap_or(from));
     }
     None
 }
@@ -146,25 +153,18 @@ pub struct Relay {
 }
 
 impl Relay {
-    /// Allocate a relayed address, waiting for it up to three seconds:
-    /// done on the media socket before its loop starts, so nothing else
-    /// reads from it meanwhile.
-    pub fn allocate(socket: &UdpSocket, credentials: &RelayCredentials) -> Result<Self> {
-        let server = std::net::ToSocketAddrs::to_socket_addrs(&GATEWAY)
-            .context("resolving the relay")?
-            .find(|a| a.is_ipv4())
-            .context("the relay has no IPv4 address")?;
+    /// Allocate a relayed address through one of `gateways` (the
+    /// addresses of `GATEWAY`, see `lookup`), waiting for it up to three
+    /// seconds: done on the media socket before its loop starts, so
+    /// nothing else reads from it meanwhile.
+    pub fn allocate(socket: &UdpSocket, credentials: &RelayCredentials, gateways: &[SocketAddr]) -> Result<Self> {
         let local = socket.local_addr().context("the media socket's address")?;
+        let first = *gateways.first().context("the relay's name did not resolve, and no earlier lookup's address is kept")?;
         // The world gateway answers an allocation with 300 Try Alternate
         // and the regional relay to use, a redirect turn-client-proto
         // doesn't follow (RFC 8656 §10); ask it first, and allocate there.
-        let server = match alternate_server(socket, server) {
-            Some(alternate) => {
-                log::debug!("relay: {server} redirects to {alternate}");
-                alternate
-            }
-            None => server,
-        };
+        let server = allocation_server(socket, gateways).unwrap_or(first);
+        log::debug!("relay: allocating at {server}");
         let config = TurnConfig::new(TurnCredentials::new(&credentials.username, &credentials.password));
         let mut relay = Relay { client: TurnClientUdp::allocate(local, server, config), base: Instant::now(), relayed: local };
         let deadline = Instant::now() + Duration::from_secs(3);
