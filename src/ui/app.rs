@@ -1398,6 +1398,10 @@ pub struct Prefs {
     /// team is a tile of the strip down the window's edge, the sidebar
     /// listing the picked one's channels.
     pub teams_in_sidebar: bool,
+    /// A group's members are listed in a panel beside its messages (the
+    /// members button opens and closes it); off, the button opens the
+    /// members menu.
+    pub members_panel: bool,
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
     pub calendar_month_open: bool,
@@ -1545,6 +1549,7 @@ impl Default for Prefs {
             read_receipts: true,
             own_bubbles: false,
             teams_in_sidebar: false,
+            members_panel: false,
             calendar_month_open: false,
             calendar_agenda_open: false,
             calendar_hour_h: HOUR_H,
@@ -1820,6 +1825,11 @@ impl AppRoot {
         // the sidebar, or on the strip.
         if let (false, Ok(on)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_TEAM_LIST")) {
             prefs.teams_in_sidebar = on == "1";
+        }
+        // TEAMS_DEBUG_MEMBERS=<1|0>: a test copy with the members panel open
+        // beside a group's messages, or closed.
+        if let (false, Ok(on)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_MEMBERS")) {
+            prefs.members_panel = on == "1";
         }
         // And in the other appearance than the desktop's.
         if !crate::store::persists() {

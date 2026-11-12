@@ -984,6 +984,16 @@ impl AppRoot {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    // Where the list has room beside the messages the
+                    // button opens and closes it there; its menu (adding,
+                    // naming, leaving) is behind the list's own button.
+                    if this.members_panel_fits() {
+                        this.prefs.members_panel = !this.prefs.members_panel;
+                        this.prefs.save();
+                        this.refresh_presence(cx);
+                        cx.notify();
+                        return;
+                    }
                     // From the button's bottom-left corner, wherever on it
                     // the click landed.
                     chat!(this).members_menu = Some(
@@ -998,6 +1008,146 @@ impl AppRoot {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The width of the members panel beside a group's messages.
+    const MEMBERS_PANEL_W: f32 = 240.;
+
+    /// Whether the main chat is one whose members can be listed beside it
+    /// (a group or a meeting's chat, in the chat view, with no thread open
+    /// in that place) in a window with room for the list and a usable
+    /// transcript.
+    pub(super) fn members_panel_fits(&self) -> bool {
+        let main = self.chat_at(Pane::Main);
+        let listed = main.selected.as_deref().and_then(|id| self.find_chat(id)).is_some_and(|c| c.member_ids.len() >= 2);
+        listed && main.open_thread.is_none() && self.chat_area_w - Self::MEMBERS_PANEL_W >= Self::MAIN_BESIDE_THREAD_MIN_W
+    }
+
+    /// The members panel is drawn: asked for, and there is room for it.
+    pub(super) fn members_panel_shown(&self) -> bool {
+        self.prefs.members_panel && self.members_panel_fits()
+    }
+
+    /// The open group's members down the window's far edge, as a chat
+    /// server lists them: who is around first, then who is not, each with
+    /// their face and presence, and a person's card under the pointer. It
+    /// only shows; changing the group is in the members menu, behind the
+    /// button at its head.
+    pub(super) fn render_members_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::ui::sidebar::{spaced_caps, GUTTER, SECTION_TEXT, TEXT_EDGE};
+        let t = Theme::current(cx);
+        let look = self.look();
+        let chat = self.chat_at(Pane::Main).selected.as_deref().and_then(|id| self.find_chat(id));
+        let mut people: Vec<(String, String, Option<String>)> = Vec::new();
+        for id in chat.map(|c| c.member_ids.as_slice()).unwrap_or_default() {
+            let name = self.names.get(id).cloned().unwrap_or_else(|| "Unknown".into());
+            people.push((id.clone(), name, self.presence_by_id.get(id).cloned()));
+        }
+        people.sort_by_key(|p| p.1.to_lowercase());
+        people.insert(0, (self.my_id.clone(), self.my_name.clone(), self.my_presence.as_ref().and_then(|p| p.shown_availability())));
+        let around = |availability: &Option<String>| !matches!(availability.as_deref(), None | Some("Offline") | Some("PresenceUnknown"));
+        let (here, away): (Vec<_>, Vec<_>) = people.into_iter().partition(|p| around(&p.2));
+        let heading = |label: &str, n: usize| {
+            div()
+                .h(px(32.))
+                .px(px(TEXT_EDGE))
+                .pt(px(8.))
+                .flex()
+                .items_center()
+                .text_size(px(SECTION_TEXT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.sidebar_text_muted)
+                .child(format!("{}  \u{b7}  {n}", spaced_caps(label)))
+        };
+        let hover_bg = t.sidebar_row_hover;
+        let row = |(id, name, availability): (String, String, Option<String>), cx: &mut Context<Self>| {
+            let present = around(&availability);
+            let status = Some(availability_label(availability.as_deref())).filter(|l| present && *l != "Available" && *l != "Unknown");
+            let (uid, card_name, me) = (id.clone(), name.clone(), id == self.my_id);
+            div().px(px(GUTTER)).py(px(1.)).child(
+                h_flex()
+                    .id(SharedString::from(format!("person-anchor-panel-{id}")))
+                    .h(px(42.))
+                    .px(px(8.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(crate::theme::corner::ROW))
+                    .hover(move |d| d.bg(hover_bg))
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        this.person_anchor_hover(&uid, &card_name, *hovered, window.mouse_position(), cx);
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .when(!present, |d| d.opacity(0.55))
+                            .child(look.avatar_el(&look.shown_name(&name), &id, Some(&id), 32.))
+                            .child(div().absolute().right(px(-1.)).bottom(px(-1.)).size(px(11.)).rounded_full().bg(presence_color(availability.as_deref(), &t)).border_2().border_color(t.sidebar)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .child(div().min_w_0().map(|d| look.name_clip(d)).text_size(px(13.5)).text_color(if present { t.sidebar_text } else { t.text_tertiary }).child(look.name_el(&name)))
+                                    .when(me, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child("you"))),
+                            )
+                            .children(status.map(|label| div().truncate().text_size(px(11.5)).text_color(t.text_tertiary).child(label))),
+                    ),
+            )
+        };
+        let mut list = v_flex().id("members-panel-list").flex_1().min_h_0().overflow_y_scroll().pb(px(16.));
+        if !here.is_empty() {
+            list = list.child(heading("Online", here.len()));
+            for p in here {
+                list = list.child(row(p, cx));
+            }
+        }
+        if !away.is_empty() {
+            list = list.child(heading("Offline", away.len()));
+            for p in away {
+                list = list.child(row(p, cx));
+            }
+        }
+        let menu_hover = t.overlay;
+        v_flex()
+            .w(px(Self::MEMBERS_PANEL_W))
+            .flex_none()
+            .h_full()
+            .relative()
+            .bg(t.sidebar)
+            .border_l_1()
+            .border_color(t.sidebar_border)
+            .child(list)
+            // The way to the members menu: add people, name the group, leave.
+            .child(
+                div()
+                    .id("members-panel-menu")
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .size(px(26.))
+                    .rounded(px(crate::theme::corner::SMALL))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(menu_hover))
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Manage members").build(window, cx))
+                    .child(icon("more-horizontal", 15., t.text_secondary))
+                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        chat!(this).members_menu = Some(e.position() - gpui::point(px(220.), px(0.)));
+                        this.refresh_presence(cx);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     /// The open group's members with their presence.

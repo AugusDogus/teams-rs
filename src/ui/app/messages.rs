@@ -1788,6 +1788,7 @@ impl AppRoot {
             // pane and the main transcript share a window.
             .child(column.text_selection_group(group))
             .children(thread_panel)
+            .children((pane == Pane::Main && self.members_panel_shown()).then(|| self.render_members_panel(cx)))
     }
 
     pub(super) fn render_message(
