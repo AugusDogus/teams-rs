@@ -143,6 +143,13 @@
 #                                off the blocks round it and flush with
 #                                the document's own edge, where it had a
 #                                line under it and nothing over it.
+#   gpui-component-text-plates.patch
+#                                A run's ground (a mention's, inline code's,
+#                                a marked passage's) is painted behind the
+#                                words as a plate with rounded corners, a
+#                                little wider than its letters and shorter
+#                                than its line, where the run's own
+#                                background was a hard-edged box.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -167,7 +174,7 @@ popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
-table-edge-space"
+table-edge-space text-plates"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

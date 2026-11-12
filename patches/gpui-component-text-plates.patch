@@ -1,0 +1,146 @@
+diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
+index 3d780be..7b6b4ff 100644
+--- a/crates/ui/src/text/inline.rs
++++ b/crates/ui/src/text/inline.rs
+@@ -8,7 +8,7 @@ use std::{
+ 
+ use gpui::{
+     App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId, GlobalElementId,
+-    Half, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
++    Half, HighlightStyle, Hitbox, Hsla, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+     MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+     SharedString, StyledText, TextLayout, TextRun, TextStyle, Window, point, px, quad,
+ };
+@@ -60,6 +60,11 @@ pub(super) struct Inline {
+     text: SharedString,
+     links: Rc<Vec<(Range<usize>, LinkMark)>>,
+     highlights: Vec<(Range<usize>, HighlightStyle)>,
++    /// The grounds under runs of the text (a mention's, inline code's, a
++    /// marked passage's), painted as plates behind the words: found at
++    /// layout from the highlights' backgrounds, which the text is then
++    /// drawn without.
++    plates: Vec<(Range<usize>, Hsla)>,
+     styled_text: StyledText,
+     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+ 
+@@ -154,6 +159,7 @@ impl Inline {
+             id: id.into(),
+             links: Rc::new(links),
+             highlights,
++            plates: Vec::new(),
+             text: text.clone(),
+             styled_text: StyledText::new(text),
+             link_click_handler,
+@@ -177,6 +183,7 @@ impl Inline {
+             id: id.into(),
+             links: Rc::new(links),
+             highlights,
++            plates: Vec::new(),
+             text: text.clone(),
+             styled_text: StyledText::new(text),
+             link_click_handler,
+@@ -347,6 +354,63 @@ impl Inline {
+         line_bounds
+     }
+ 
++    /// Paint the grounds under runs of the text: on each line a run
++    /// crosses, a plate with rounded corners a little wider than its
++    /// letters and a little shorter than its line, so a name or a word of
++    /// code stands on a tag where a run's own background is a hard-edged
++    /// box the full height of the line.
++    fn paint_plates(&self, text_layout: &TextLayout, window: &mut Window) {
++        let line_height = text_layout.line_height();
++        let paint = |line: Bounds<Pixels>, color: Hsla, window: &mut Window| {
++            let plate = Bounds::from_corners(
++                point(line.left() - px(2.), line.top() + px(1.5)),
++                point(line.right() + px(2.), line.bottom() - px(1.5)),
++            );
++            window.paint_quad(quad(
++                plate,
++                px(4.),
++                color,
++                Edges::default(),
++                gpui::transparent_black(),
++                BorderStyle::default(),
++            ));
++        };
++        for (range, color) in &self.plates {
++            let Some(run) = self.text.get(range.clone()) else {
++                continue;
++            };
++            let mut line: Option<Bounds<Pixels>> = None;
++            let mut offset = range.start;
++            for c in run.chars() {
++                let next = offset + c.len_utf8();
++                if let Some(pos) = text_layout.position_for_index(offset) {
++                    // (The last letter before a wrap has nothing after it
++                    // on its line to measure it by: a space, as a rule.)
++                    let width = match text_layout.position_for_index(next) {
++                        Some(after) if after.y == pos.y => after.x - pos.x,
++                        _ => px(0.),
++                    };
++                    let letter =
++                        Bounds::from_corners(pos, point(pos.x + width, pos.y + line_height));
++                    match line.as_mut() {
++                        Some(current) if current.top() == pos.y => {
++                            *current = current.union(&letter)
++                        }
++                        _ => {
++                            if let Some(done) = line.replace(letter) {
++                                paint(done, *color, window);
++                            }
++                        }
++                    }
++                }
++                offset = next;
++            }
++            if let Some(done) = line {
++                paint(done, *color, window);
++            }
++        }
++    }
++
+     /// Paint the selection background.
+     fn paint_selection(
+         selection: &Selection,
+@@ -453,18 +517,31 @@ impl Element for Inline {
+         let code_font = cx.theme().mono_font_family.clone();
+ 
+         let mut runs = Vec::new();
++        let mut plates: Vec<(Range<usize>, Hsla)> = Vec::new();
+         let mut ix = 0;
+         for (range, highlight) in self.highlights.iter() {
+             if ix < range.start {
+                 runs.push(text_style.clone().to_run(range.start - ix));
+             }
+-            runs.push(text_run(&text_style, *highlight, range.len(), &code_font));
++            // A run's ground is painted as a plate behind it, one for the
++            // runs of one ground that follow on from each other.
++            let mut highlight = *highlight;
++            if let Some(color) = highlight.background_color.take() {
++                match plates.last_mut() {
++                    Some((last, ground)) if last.end == range.start && *ground == color => {
++                        last.end = range.end
++                    }
++                    _ => plates.push((range.clone(), color)),
++                }
++            }
++            runs.push(text_run(&text_style, highlight, range.len(), &code_font));
+             ix = range.end;
+         }
+         if ix < self.text.len() {
+             runs.push(text_style.to_run(self.text.len() - ix));
+         }
+ 
++        self.plates = plates;
+         self.styled_text = StyledText::new(self.text.clone()).with_runs(runs);
+         let (layout_id, _) =
+             self.styled_text
+@@ -542,6 +619,7 @@ impl Element for Inline {
+         };
+ 
+         let text_layout = self.styled_text.layout().clone();
++        self.paint_plates(&text_layout, window);
+         self.styled_text
+             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
+ 

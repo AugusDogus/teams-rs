@@ -252,9 +252,9 @@ impl AppRoot {
                 .relative()
                 .gap(px(3.))
                 .items_center()
-                .px(px(7.))
-                .py(px(2.))
-                .rounded(px(11.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(crate::theme::corner::SMALL))
                 .cursor_pointer()
                 // Yours a step firmer, its count bold, in neutral tones: a ring
                 // reads as focus, and the accent is kept for what is unread or

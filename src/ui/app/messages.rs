@@ -927,16 +927,17 @@ impl AppRoot {
         if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
     }
 
-    /// The fills a mention can sit on, as hex: one of you in the accent
-    /// (anyone else's name is drawn in the link tone with no fill, so the
-    /// second is not in use).
+    /// The fills a mention sits on, as hex: one of you in the accent, anyone
+    /// else's name a soft plate of it under the link tone, so a name in a
+    /// sentence reads as a tag and not as coloured words.
     pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
         let t = Theme::current(cx);
         let hex = |c: Hsla| {
             let c = gpui::Rgba::from(c);
             format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8)
         };
-        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
+        // (A dark ground takes more of the accent before the plate shows.)
+        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.accent, if t.is_dark { 0.2 } else { 0.13 })))
     }
 
     /// Copied text with every shortened address in it written out whole:
@@ -2039,7 +2040,8 @@ impl AppRoot {
                                                     .rounded(px(12.))
                                                     // A recording card frames itself; no bubble around it.
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
-                                                    .text_size(px(14.))
+                                                    .line_height(px(BODY_LINE))
+                                                    .text_size(px(BODY_TEXT))
                                                     .text_color(t.message_text)
                                                     // (The message directly above, quoted, would be
                                                 // the same words twice running: no card for it,
@@ -2112,7 +2114,7 @@ impl AppRoot {
         let avatar = if continued {
             let at = chrono::DateTime::parse_from_rfc3339(&msg.iso).ok().map(|d| d.with_timezone(&chrono::Local).format("%-I:%M").to_string()).unwrap_or_default();
             div()
-                .w(px(32.))
+                .w(px(FACE))
                 .flex_none()
                 .pt(px(if run == Run::ContinuesLater { 12. } else { 7. }))
                 .flex()
@@ -2120,8 +2122,9 @@ impl AppRoot {
                 .child(div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at))
                 .into_any_element()
         } else {
-            let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), 32., cx);
-            div().pt(px(14.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
+            let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), FACE, cx);
+            // (A speaker's first message stands well off the one before it.)
+            div().pt(px(20.)).child(self.person_anchor(avatar, sender_id.clone().unwrap_or_default(), sender_name.clone(), &msg.id, cx)).into_any_element()
         };
         // The message a picked Activity row is about, marked while its
         // conversation shows beside the feed.
@@ -2132,12 +2135,12 @@ impl AppRoot {
         h_flex()
             .group(row_group)
             .w_full()
-            .gap(px(10.))
+            .gap(px(FACE_GAP))
             .items_start()
             // A post is a unit of its own: a faint ground under its author, its
             // words and its replies' line.
             // (As wide as its reading column: the card ends where its words do.)
-            .when(is_post, |d| d.max_w(px(READING_W + 42. + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
+            .when(is_post, |d| d.max_w(px(READING_W + FACE + FACE_GAP + 24.)).px(px(12.)).pb(px(8.)).mb(px(14.)).rounded(px(10.)).bg(crate::theme::mix(t.canvas, t.text, 0.055)))
             .when(picked, |d| {
                 // (The feed's open row has the same bar down its edge.)
                 d.relative()
@@ -2149,7 +2152,7 @@ impl AppRoot {
                 v_flex()
                     .relative()
                     .pt(px(match run {
-                        Run::Starts => 12.,
+                        Run::Starts => 18.,
                         Run::ContinuesLater => 8.,
                         Run::Continues => 3.,
                     }))
@@ -2167,14 +2170,14 @@ impl AppRoot {
                                 .items_baseline()
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(px(14.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(t.text)
                                         .child(header_name),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.))
                                         .text_color(t.text_tertiary)
                                         .child(clock_time(msg)),
                                 )
@@ -2221,8 +2224,8 @@ impl AppRoot {
                                                 // bubble's is its own.
                                                 .max_w(px(if bubble { 560. } else { READING_W }))
                                                 .when(bubble, |d| d.rounded(px(12.)).bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
-                                                .line_height(px(21.))
-                                                .text_size(px(14.))
+                                                .line_height(px(BODY_LINE))
+                                                .text_size(px(BODY_TEXT))
                                                 .text_color(t.text)
                                                 // (The message directly above, quoted, would be
                                                 // the same words twice running: no card for it,
@@ -2372,11 +2375,11 @@ mod link_tests {
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
-        // A mention's name sits on your tint where it names you, and on nothing otherwise.
+        // A mention's name sits on your tint where it names you, and on the other's plate otherwise.
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <mark color=\"#333333\"><a href=\"mention:1\">Julian</a></mark>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2596,13 +2599,15 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         let named = crate::util::html_to_text(inner);
         // A mention of you is your name in the text's own colour on a
         // restrained tint (the link tone on a fill of it was hard to
-        // read); anyone else's is the name in the link tone alone.
+        // read); anyone else's is the name in the link tone on a fainter
+        // plate.
         if named.trim() == my_name {
             out.push_str(&format!("<mark color=\"{}\">{inner}</mark>", tints.0));
         } else {
+            out.push_str(&format!("<mark color=\"{}\">", tints.1));
             out.push_str(&tag[..=tag_end]);
             out.push_str(inner);
-            out.push_str("</a>");
+            out.push_str("</a></mark>");
         }
         rest = &tag[close + 4..];
     }
@@ -2611,7 +2616,13 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
 }
 
 /// The widest a message's words run: a line of some 70 letters.
-const READING_W: f32 = 520.;
+const READING_W: f32 = 560.;
+/// A sender's face beside their messages, and its distance from the words.
+const FACE: f32 = 36.;
+const FACE_GAP: f32 = 12.;
+/// A message's words: their size and their line.
+const BODY_TEXT: f32 = 15.;
+const BODY_LINE: f32 = 22.;
 
 /// A hovered link's address: its height, its widest, and its gap from
 /// the link's line.
