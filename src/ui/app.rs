@@ -1375,6 +1375,11 @@ pub struct Prefs {
     /// sets them; off (the default) every message reads down the one
     /// column under its sender's name, yours under "You".
     pub own_bubbles: bool,
+    /// Your teams and their channels listed in the sidebar under your
+    /// chats, as the official client lists them; off (the default) each
+    /// team is a tile of the strip down the window's edge, the sidebar
+    /// listing the picked one's channels.
+    pub teams_in_sidebar: bool,
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
     pub calendar_month_open: bool,
@@ -1521,6 +1526,7 @@ impl Default for Prefs {
             meeting_window: true,
             read_receipts: true,
             own_bubbles: false,
+            teams_in_sidebar: false,
             calendar_month_open: false,
             calendar_agenda_open: false,
             calendar_hour_h: HOUR_H,
@@ -1791,6 +1797,11 @@ impl AppRoot {
         // TEAMS_DEBUG_BUBBLES=<1|0>: a test copy with message bubbles on or off.
         if let (false, Ok(on)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_BUBBLES")) {
             prefs.own_bubbles = on == "1";
+        }
+        // TEAMS_DEBUG_TEAM_LIST=<1|0>: a test copy with the teams listed in
+        // the sidebar, or on the strip.
+        if let (false, Ok(on)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_TEAM_LIST")) {
+            prefs.teams_in_sidebar = on == "1";
         }
         // And in the other appearance than the desktop's.
         if !crate::store::persists() {
@@ -3216,6 +3227,16 @@ impl AppRoot {
         })
     }
 
+    pub(super) fn toggle_teams_in_sidebar_pref(&mut self, cx: &mut Context<Self>) {
+        self.prefs.teams_in_sidebar = !self.prefs.teams_in_sidebar;
+        self.prefs.save();
+        // The open conversation's row, where it is listed now.
+        if let Some(open) = self.panes[Pane::Main as usize].selected.clone() {
+            self.reveal_in_sidebar(&open);
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_own_bubbles_pref(&mut self, cx: &mut Context<Self>) {
         self.prefs.own_bubbles = !self.prefs.own_bubbles;
         self.prefs.save();
@@ -3253,7 +3274,7 @@ impl Render for AppRoot {
         self.enter(Pane::Main);
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
-        self.chat_area_w = f32::from(window.viewport_size().width) - STRIP_W - self.sidebar_target_w();
+        self.chat_area_w = f32::from(window.viewport_size().width) - self.strip_w() - self.sidebar_target_w();
         self.window_h = f32::from(window.viewport_size().height);
         self.update_badge();
         // Uploads move on their own thread: keep the bars fresh meanwhile.
@@ -3720,7 +3741,7 @@ impl Render for AppRoot {
             .child(
                 h_flex()
                     .size_full()
-                    .child(self.render_strip(cx))
+                    .children((!self.prefs.teams_in_sidebar).then(|| self.render_strip(cx)))
                     .when(width > 0.5, |r| r.child(div().w(px(width)).h_full().flex_none().overflow_hidden().child(self.render_sidebar_view(cx))))
                     .child(main),
             )

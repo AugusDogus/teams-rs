@@ -193,12 +193,18 @@ impl AppRoot {
         if self.sidebar_collapsed { 0. } else { self.prefs.sidebar_w }
     }
 
+    /// The strip's width: none where the teams are listed in the sidebar.
+    pub(super) fn strip_w(&self) -> f32 {
+        if self.prefs.teams_in_sidebar { 0. } else { STRIP_W }
+    }
+
     /// The space the sidebar shows: a team's while that team is still one
-    /// of yours, else your own.
+    /// of yours, else your own (which lists the teams too, where the
+    /// sidebar has them instead of the strip).
     pub(super) fn shown_space(&self) -> crate::ui::sidebar::SidebarSpace {
         use crate::ui::sidebar::SidebarSpace;
         match &self.sidebar_space {
-            SidebarSpace::Team(id) if self.teams.iter().any(|team| &team.id == id) => self.sidebar_space.clone(),
+            SidebarSpace::Team(id) if !self.prefs.teams_in_sidebar && self.teams.iter().any(|team| &team.id == id) => self.sidebar_space.clone(),
             _ => SidebarSpace::Home,
         }
     }
@@ -418,7 +424,16 @@ impl AppRoot {
         // A channel (or a thread in one) shows with the teams.
         let base = id.split(";messageid=").next().unwrap_or(id);
         self.sidebar_space = match self.channel_team(base) {
-            Some(team) => crate::ui::sidebar::SidebarSpace::Team(team),
+            Some(team) => {
+                // Listed under its team in the sidebar: the team opened
+                // for it, if it was folded.
+                if self.prefs.teams_in_sidebar && !(self.expanded_or("__teams", true) && self.expanded_or(&team, false)) {
+                    self.expanded.insert("__teams".into(), true);
+                    self.expanded.insert(team.clone(), true);
+                    self.persist_sidebar();
+                }
+                crate::ui::sidebar::SidebarSpace::Team(team)
+            }
             None => crate::ui::sidebar::SidebarSpace::Home,
         };
         self.sidebar_reveal_pending = Some(id.to_string());
@@ -496,9 +511,11 @@ impl AppRoot {
         if self.sidebar_filter_active() {
             return rows;
         }
-        // (The teams have the strip's tiles.)
-        if let Some(teams) = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams")) {
-            rows.truncate(teams);
+        // (The teams have the strip's tiles, unless the sidebar lists them.)
+        if !self.prefs.teams_in_sidebar {
+            if let Some(teams) = rows.iter().position(|r| matches!(r, SideRow::Section { key, .. } if key == "__teams")) {
+                rows.truncate(teams);
+            }
         }
         rows
     }

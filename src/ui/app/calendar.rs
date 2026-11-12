@@ -487,7 +487,7 @@ impl AppRoot {
         let grid_top = f32::from(self.cal_scroll.bounds().origin.y);
         let y = f32::from(zone.origin.y) + minutes_into(start.date(), start) as f32 / 60. * hour_h();
         let top = px(y.clamp(grid_top + 8., (self.window_h - 160.).max(grid_top + 8.)));
-        let window_w = self.chat_area_w + STRIP_W + self.sidebar_target_w();
+        let window_w = self.chat_area_w + self.strip_w() + self.sidebar_target_w();
         // (On the column's own line: the cards of the day beside it are
         // then under the sheet whole, not an edge of them beside it.)
         if right + sheet_w <= window_w - 8. {

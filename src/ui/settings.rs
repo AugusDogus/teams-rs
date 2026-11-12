@@ -319,12 +319,18 @@ impl AppRoot {
             this.note_toggle("own-bubbles-toggle");
             this.toggle_own_bubbles_pref(cx)
         });
+        let teams_listed = self.prefs.teams_in_sidebar;
+        let teams_toggle = toggle_switch("teams-in-sidebar-toggle", teams_listed, self.toggle_just_flipped("teams-in-sidebar-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("teams-in-sidebar-toggle");
+            this.toggle_teams_in_sidebar_pref(cx)
+        });
         vec![
             label("Interface").into_any_element(),
             card(
                 theme,
                 vec![
                     setting_row(theme, "Message bubbles", "Show messages in bubbles, yours on the right, as Teams does. Off: every message reads down one column.", bubbles_toggle.into_any_element()),
+                    setting_row(theme, "Teams in the sidebar", "List your teams and their channels under your chats, as Teams does. Off: each team is a tile down the window's edge.", teams_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
                     setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
                 ],
