@@ -149,6 +149,13 @@
 #                                little wider than its letters and shorter
 #                                than its line, where the run's own
 #                                background was a hard-edged box.
+#   gpui-component-mention-chips.patch
+#                                A mention is a chip: an outlined, tinted,
+#                                rounded box painted behind its name (on
+#                                the mention's own ground where it has
+#                                one), the name in the text's colour at
+#                                medium weight, where it had been a name
+#                                in the link tone.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -173,7 +180,8 @@ popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
-table-edge-space text-plates"
+table-edge-space text-plates
+mention-chips"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

@@ -928,7 +928,7 @@ impl AppRoot {
     }
 
     /// The fills a mention can sit on, as hex: one of you in the accent
-    /// (anyone else's name is drawn in the link tone with no fill, so the
+    /// (anyone else's chip has the renderer's own faint ground, so the
     /// second is not in use).
     pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
         let t = Theme::current(cx);
@@ -943,10 +943,12 @@ impl AppRoot {
     /// a long address is drawn short (see `shortened_links`), and what is
     /// copied is the address itself.
     pub(super) fn expand_short_links(&self, text: &str) -> String {
+        // (And without the spaces a mention's chip is drawn with.)
+        let text = text.replace(MENTION_PAD, "");
         if !text.contains('…') {
-            return text.to_string();
+            return text;
         }
-        let mut out = text.to_string();
+        let mut out = text;
         for pane in &self.panes {
             for msg in pane.messages.iter().filter(|m| m.html.contains("<a ")) {
                 for (short, full) in shortened_links(&msg.html).1 {
@@ -2374,11 +2376,11 @@ mod link_tests {
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
-        // A mention's name sits on your tint where it names you, and on nothing otherwise.
+        // A mention is its name between the chip's two spaces, on your tint where it names you.
         let tints = ("#aa0000".to_string(), "#333333".to_string());
         assert_eq!(
             super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><mark color=\"#aa0000\">Ada Byron</mark> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><mark color=\"#aa0000\"><a href=\"mention:0\">\u{2005}Ada Byron\u{2005}</a></mark> and <a href=\"mention:1\">\u{2005}Julian\u{2005}</a>, see <a href=\"https://x.io\">x</a></p>"
         );
     }
 }
@@ -2596,21 +2598,33 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         };
         let inner = &tag[tag_end + 1..close];
         let named = crate::util::html_to_text(inner);
-        // A mention of you is your name in the text's own colour on a
-        // restrained tint (the link tone on a fill of it was hard to
-        // read); anyone else's is the name in the link tone alone.
-        if named.trim() == my_name {
-            out.push_str(&format!("<mark color=\"{}\">{inner}</mark>", tints.0));
-        } else {
-            out.push_str(&tag[..=tag_end]);
-            out.push_str(inner);
-            out.push_str("</a>");
+        // A mention is a chip, as the box you write in draws a person
+        // picked into a message: the name between two narrow spaces, which
+        // are the chip's room either side of it (the renderer draws the
+        // chip round the mention's text). One of you is on the accent's
+        // tint, anyone else's on the chip's own faint ground.
+        let mine = named.trim() == my_name;
+        if mine {
+            out.push_str(&format!("<mark color=\"{}\">", tints.0));
+        }
+        out.push_str(&tag[..=tag_end]);
+        out.push(MENTION_PAD);
+        out.push_str(inner);
+        out.push(MENTION_PAD);
+        out.push_str("</a>");
+        if mine {
+            out.push_str("</mark>");
         }
         rest = &tag[close + 4..];
     }
     out.push_str(rest);
     out
 }
+
+/// The space set either side of a mention's name, inside its chip: a
+/// narrow one no message is written with, so what is copied can be had
+/// without it.
+const MENTION_PAD: char = '\u{2005}';
 
 /// The widest a message's words run: a line of some 70 letters.
 const READING_W: f32 = 560.;
