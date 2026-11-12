@@ -324,7 +324,7 @@ impl AppRoot {
             card(
                 theme,
                 vec![
-                    setting_row(theme, "Your messages on the right", "Show your messages in bubbles on the right, as Teams does. Off: every message aligns left.", bubbles_toggle.into_any_element()),
+                    setting_row(theme, "Message bubbles", "Show messages in bubbles, yours on the right, as Teams does. Off: every message reads down one column.", bubbles_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
                     setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
                 ],

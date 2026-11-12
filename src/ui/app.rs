@@ -1371,9 +1371,9 @@ pub struct Prefs {
     /// Tell the service what we've read (others then see "Seen"); off means
     /// chats we read here stay unread elsewhere.
     pub read_receipts: bool,
-    /// Your own messages on the right in bubbles, as the official client
-    /// sets them; off (the default) they read down the one column with
-    /// everyone's, under your name.
+    /// Messages in bubbles, your own on the right, as the official client
+    /// sets them; off (the default) every message reads down the one
+    /// column under its sender's name, yours under "You".
     pub own_bubbles: bool,
     /// The month is open over the agenda in the calendar's pane (folded,
     /// the agenda has the pane).
@@ -1787,6 +1787,10 @@ impl AppRoot {
         if let (false, Ok(theme)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_THEME")) {
             let id = (theme != "default").then_some(theme);
             (prefs.light_theme, prefs.dark_theme) = (id.clone(), id);
+        }
+        // TEAMS_DEBUG_BUBBLES=<1|0>: a test copy with message bubbles on or off.
+        if let (false, Ok(on)) = (crate::store::persists(), std::env::var("TEAMS_DEBUG_BUBBLES")) {
+            prefs.own_bubbles = on == "1";
         }
         // And in the other appearance than the desktop's.
         if !crate::store::persists() {

@@ -2085,6 +2085,10 @@ impl AppRoot {
         // under its words, a hairline before the next.
         let is_post = post_footer.is_some();
         let (run, continued) = if is_post { (Run::Starts, false) } else { (run, continued) };
+        // With bubbles on (Settings, Appearance) someone else's words are
+        // in one too, under their name, as the official client sets them.
+        // A post is a card already and a recording frames itself.
+        let bubble = self.prefs.own_bubbles && !is_post && msg.recording.is_none();
         // Your own are headed "You": in one column, that is what tells
         // yours from the rest at a glance (your picture is beside it).
         let (sender_name, sender_id) =
@@ -2143,7 +2147,7 @@ impl AppRoot {
                     .min_w_0()
                     .max_w_full()
                     .items_start()
-                    .gap(px(1.))
+                    .gap(px(if bubble { 3. } else { 1. }))
                     .when(!continued, |col| {
                         col.child(self.header_stand_in(
                             msg,
@@ -2202,9 +2206,17 @@ impl AppRoot {
                                                 }
                                         } else {
                                             div()
-                                                // A reading width, some 70 letters a line.
-                                                .max_w(px(READING_W))
-                                                // A recording card frames itself; no bubble around it.
+                                                // A reading width, some 70 letters a line; a
+                                                // bubble's is its own, pinned for a list (which
+                                                // reports its narrowest width inside one).
+                                                .map(|d| if !bubble {
+                                                    d.max_w(px(READING_W))
+                                                } else if msg.html.contains("<li") {
+                                                    d.w(px(560.)).max_w_full()
+                                                } else {
+                                                    d.max_w(px(560.))
+                                                })
+                                                .when(bubble, |d| d.rounded(px(12.)).bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))
                                                 .text_color(t.text)
@@ -2232,8 +2244,12 @@ impl AppRoot {
                     // and was read on a line of its own (beside the
                     // reactions it read as one of them).
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
-                        let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx).into_any_element());
-                        d.child(v_flex().mt(px(3.)).gap(px(3.)).items_start().children(reactions).children(delivery))
+                        let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx));
+                        if bubble {
+                            d.children(reactions.map(|reactions| reactions_on_edge(reactions, &t, false))).children(delivery)
+                        } else {
+                            d.child(v_flex().mt(px(3.)).gap(px(3.)).items_start().children(reactions.map(|r| r.into_any_element())).children(delivery))
+                        }
                     }),
             )
             .into_any_element()
@@ -2283,6 +2299,14 @@ impl AppRoot {
             .child(label)
             .into_any_element()
     }
+}
+
+/// Someone else's bubble: a neutral step off the transcript, the canvas
+/// lifted toward the text rather than the palette's card (which a tinted
+/// palette colours like your own bubble), so whose is whose reads at a
+/// glance and not by side alone.
+fn incoming_surface(t: &Theme) -> Hsla {
+    crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
 }
 
 /// A message's reactions over its bubble's bottom edge, inset from its
