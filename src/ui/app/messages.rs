@@ -1571,7 +1571,9 @@ impl AppRoot {
                         div()
                             .id("transcript")
                             .size_full()
-                            .px(px(20.))
+                            // (The message box's gutter, so the two keep one edge
+                            // at any width.)
+                            .px(px(crate::ui::composer::SIDE_PAD))
 
                             .map(|d| self.autoscroll_on_middle_click(d, &target, cx))
                             .child(
