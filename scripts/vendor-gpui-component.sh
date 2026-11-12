@@ -129,6 +129,20 @@
 #                                the text: bullets from the font, small and
 #                                each its own width, and a tenth item's
 #                                text a digit further in than the ninth's.
+#                                An item's text asks for its own width, so
+#                                a box that fits its contents (a bubble)
+#                                fits a list's lines.
+#   gpui-component-inline-code-font.patch
+#                                Inline code is drawn in the theme's code
+#                                font, as a code block is: its highlight
+#                                carries a mark (a fade of nothing) that
+#                                the text's runs are built from, where it
+#                                had only a colour and a ground.
+#   gpui-component-table-edge-space.patch
+#                                The scrolling table stands half a line
+#                                off the blocks round it and flush with
+#                                the document's own edge, where it had a
+#                                line under it and nothing over it.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -152,7 +166,8 @@ inline-flow-text-style link-under-pointer mention-links notification-image
 popover-glass selection-survives-unmount spanning-copy-text text-styler-inlays
 selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
-mention-tone list-style"
+mention-tone list-style inline-code-font
+table-edge-space"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

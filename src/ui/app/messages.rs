@@ -744,6 +744,13 @@ impl AppRoot {
         // gutter (as Discord sets one). Without the space a list ran into
         // the lines round it.
         let list = gpui::StyleRefinement::default().my(px(8.)).pl(px(2.));
+        // A table's columns are as wide as what is in them (measured), its
+        // cells wrapping only once the message is too narrow for that, and
+        // the table scrolling sideways past a floor: the renderer's other
+        // layout shares the width out by each column's letter count, which
+        // broke "One bedroom" in two beside a price with room to spare.
+        let mut table = gpui::StyleRefinement::default();
+        table.overflow.x = Some(gpui::Overflow::Scroll);
         gpui_component::text::TextViewStyle::default()
             .paragraph_gap(gpui::rems(0.))
             .inline_code(gpui::HighlightStyle {
@@ -756,6 +763,7 @@ impl AppRoot {
             })
             .blockquote(quote)
             .list(list)
+            .table(table)
     }
 
     /// Links and mentions in message text take our accent's link tone, as
@@ -2026,10 +2034,7 @@ impl AppRoot {
                                                 // the transcript (percentage caps collapse here since
                                                 // the parent's width is content-determined).
                                                 div()
-                                                    // Lists report min-content width inside an
-                                                    // auto-sized bubble (every word wraps); pin
-                                                    // list-bearing bubbles to the cap instead.
-                                                    .map(|d| if msg.html.contains("<li") { d.w(px(560.)).max_w_full() } else { d.max_w(px(560.)) })
+                                                    .max_w(px(560.))
                                                     .rounded(px(12.))
                                                     // A recording card frames itself; no bubble around it.
                                                     .when(msg.recording.is_none(), |d| d.bg(t.message).px(px(12.)).py(px(8.)))
@@ -2212,15 +2217,8 @@ impl AppRoot {
                                         } else {
                                             div()
                                                 // A reading width, some 70 letters a line; a
-                                                // bubble's is its own, pinned for a list (which
-                                                // reports its narrowest width inside one).
-                                                .map(|d| if !bubble {
-                                                    d.max_w(px(READING_W))
-                                                } else if msg.html.contains("<li") {
-                                                    d.w(px(560.)).max_w_full()
-                                                } else {
-                                                    d.max_w(px(560.))
-                                                })
+                                                // bubble's is its own.
+                                                .max_w(px(if bubble { 560. } else { READING_W }))
                                                 .when(bubble, |d| d.rounded(px(12.)).bg(incoming_surface(&t)).px(px(12.)).py(px(8.)))
                                                 .line_height(px(21.))
                                                 .text_size(px(14.))

@@ -1,0 +1,171 @@
+diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
+index 671f29a..3d780be 100644
+--- a/crates/ui/src/text/inline.rs
++++ b/crates/ui/src/text/inline.rs
+@@ -10,7 +10,7 @@ use gpui::{
+     App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId, GlobalElementId,
+     Half, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+     MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+-    SharedString, StyledText, TextLayout, Window, point, px, quad,
++    SharedString, StyledText, TextLayout, TextRun, TextStyle, Window, point, px, quad,
+ };
+ 
+ use crate::{
+@@ -31,6 +31,27 @@ pub(super) static LINK_UNDER_POINTER: std::sync::Mutex<Option<(Bounds<Pixels>, S
+ use crate::{
+ };
+ 
++/// The mark on a highlight that is inline code's, whose run is drawn in the
++/// code font. A highlight carries no font of its own, so code's carries a
++/// fade of nothing, which draws as no fade at all.
++pub(super) const CODE_RUN: Option<f32> = Some(0.);
++
++/// A run of `len` bytes in `style` under `highlight`: in `code_font` where
++/// the highlight is inline code's, so code in a sentence is told from the
++/// words round it by its letters as a code block's is.
++pub(super) fn text_run(
++    style: &TextStyle,
++    highlight: HighlightStyle,
++    len: usize,
++    code_font: &SharedString,
++) -> TextRun {
++    let mut run = style.clone().highlight(highlight).to_run(len);
++    if highlight.fade_out == CODE_RUN {
++        run.font.family = code_font.clone();
++    }
++    run
++}
++
+ /// A inline element used to render a inline text and support selectable.
+ ///
+ /// All text in TextView (including the CodeBlock) used this for text rendering.
+@@ -429,6 +450,7 @@ impl Element for Inline {
+         cx: &mut App,
+     ) -> (LayoutId, Self::RequestLayoutState) {
+         let text_style = window.text_style();
++        let code_font = cx.theme().mono_font_family.clone();
+ 
+         let mut runs = Vec::new();
+         let mut ix = 0;
+@@ -436,7 +458,7 @@ impl Element for Inline {
+             if ix < range.start {
+                 runs.push(text_style.clone().to_run(range.start - ix));
+             }
+-            runs.push(text_style.clone().highlight(*highlight).to_run(range.len()));
++            runs.push(text_run(&text_style, *highlight, range.len(), &code_font));
+             ix = range.end;
+         }
+         if ix < self.text.len() {
+diff --git a/crates/ui/src/text/inline_flow.rs b/crates/ui/src/text/inline_flow.rs
+index 523c333..1c835dc 100644
+--- a/crates/ui/src/text/inline_flow.rs
++++ b/crates/ui/src/text/inline_flow.rs
+@@ -20,7 +20,9 @@ use crate::{
+ };
+ 
+ use super::{
+-    inline::{FragmentGeometry, FragmentKind, Inline, InlineState, point_in_text_selection},
++    inline::{
++        FragmentGeometry, FragmentKind, Inline, InlineState, point_in_text_selection, text_run,
++    },
+     node::LinkMark,
+     selection::word_range_at,
+     utils::image_source,
+@@ -251,6 +253,7 @@ impl Element for InlineFlow {
+         // is the window default: wrapping would be computed for that size
+         // and drawn at this one.
+         let text_style = window.text_style();
++        let code_font = cx.theme().mono_font_family.clone();
+ 
+         let layout_id = window.request_measured_layout(Default::default(), {
+             move |known_dimensions, available_space, window, _cx| {
+@@ -266,6 +269,7 @@ impl Element for InlineFlow {
+                     &measure_items,
+                     &image_sizes,
+                     &text_style,
++                    &code_font,
+                     wrap_width,
+                     window,
+                 );
+@@ -535,6 +539,7 @@ fn layout_flow(
+     items: &[MeasureItem],
+     image_sizes: &[Option<Size<Pixels>>],
+     text_style: &TextStyle,
++    code_font: &SharedString,
+     wrap_width: Option<Pixels>,
+     window: &mut Window,
+ ) -> InlineFlowLayout {
+@@ -545,7 +550,7 @@ fn layout_flow(
+         return InlineFlowLayout::default();
+     }
+ 
+-    let line_ranges = line_ranges(items, image_sizes, text_style, wrap_width, window);
++    let line_ranges = line_ranges(items, image_sizes, text_style, code_font, wrap_width, window);
+     let font_size = text_style.font_size.to_pixels(rem_size);
+     let mut fragments = Vec::new();
+     let mut max_width = Pixels::ZERO;
+@@ -584,7 +589,12 @@ fn layout_flow(
+                         let links = slice_ranges(links, local_start, local_end, |range, link| {
+                             (range, link.clone())
+                         });
+-                        let runs = runs_for_highlights(&subtext, text_style, highlights.clone());
++                        let runs = runs_for_highlights(
++                            &subtext,
++                            text_style,
++                            code_font,
++                            highlights.clone(),
++                        );
+                         let shaped_line = shape_line(subtext.clone(), font_size, &runs, window);
+                         let width = shaped_line.width();
+                         line_width += width;
+@@ -660,6 +670,7 @@ fn line_ranges(
+     items: &[MeasureItem],
+     image_sizes: &[Option<Size<Pixels>>],
+     text_style: &TextStyle,
++    code_font: &SharedString,
+     wrap_width: Option<Pixels>,
+     window: &mut Window,
+ ) -> Vec<Range<usize>> {
+@@ -707,7 +718,7 @@ fn line_ranges(
+         };
+         let piece = SharedString::from(text[a..b].to_string());
+         let highlights = slice_ranges(highlights, a, b, |range, style| (range, *style));
+-        let runs = runs_for_highlights(&piece, text_style, highlights);
++        let runs = runs_for_highlights(&piece, text_style, code_font, highlights);
+         let shaped = shape_line(piece, font_size, &runs, window);
+         (shaped.width(), shaped)
+     };
+@@ -898,6 +909,7 @@ fn inline_image_size_for_line(
+ fn runs_for_highlights(
+     text: &str,
+     default_style: &TextStyle,
++    code_font: &SharedString,
+     highlights: Vec<(Range<usize>, HighlightStyle)>,
+ ) -> Vec<TextRun> {
+     let mut runs = Vec::new();
+@@ -907,12 +919,7 @@ fn runs_for_highlights(
+         if ix < range.start {
+             runs.push(default_style.clone().to_run(range.start - ix));
+         }
+-        runs.push(
+-            default_style
+-                .clone()
+-                .highlight(highlight)
+-                .to_run(range.len()),
+-        );
++        runs.push(text_run(default_style, highlight, range.len(), code_font));
+         ix = range.end;
+     }
+ 
+diff --git a/crates/ui/src/text/style.rs b/crates/ui/src/text/style.rs
+index f6893cf..eaf8c01 100644
+--- a/crates/ui/src/text/style.rs
++++ b/crates/ui/src/text/style.rs
+@@ -165,6 +165,7 @@ impl TextViewStyle {
+         if style.background_color.is_none() {
+             style.background_color = Some(cx.theme().accent);
+         }
++        style.fade_out = super::inline::CODE_RUN;
+         style
+     }
+ }
