@@ -747,7 +747,7 @@ impl AppRoot {
                 .map(|item| match item {
                     FeedItem::Heading(label) => div()
                         .h(px(ACTIVITY_HEADING_H))
-                        .px(px(18.))
+                        .px(px(22.))
                         .pt(px(10.))
                         .flex()
                         .items_center()
@@ -830,14 +830,16 @@ impl AppRoot {
         let (app, run) = (app.clone(), first.id.clone());
         div()
             .h(px(ACTIVITY_ROW_H))
-            .px(px(8.))
+            .pl(px(4.))
+            .pr(px(8.))
             .py(px(2.))
             .child(
                 h_flex()
                     .id(SharedString::from(format!("activity-run-{}", first.id)))
                     .h_full()
-                    .px(px(8.))
-                    .gap(px(9.))
+                    .pl(px(4.))
+                    .pr(px(8.))
+                    .gap(px(12.))
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
@@ -850,7 +852,7 @@ impl AppRoot {
                         })
                         .ok();
                     })
-                    .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                    .child(div().size(px(8.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                     .child(
                         div()
                             .relative()
@@ -948,14 +950,18 @@ impl AppRoot {
         let lead = place.map(|place| format!("{place} · ")).or_else(|| a.meeting.is_some().then(|| "Meeting · ".to_string())).unwrap_or_default();
         div()
             .h(px(self.activity_row_h(a)))
-            .px(px(8.))
+            // (The chat's columns: a face 22 in from the page's edge and its
+            // words 12 from the face, the unread dot in the gutter.)
+            .pl(px(4.))
+            .pr(px(8.))
             .py(px(2.))
             .child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
                 .h_full()
-                .px(px(8.))
-                .gap(px(9.))
+                .pl(px(4.))
+                .pr(px(8.))
+                .gap(px(12.))
                 .items_center()
                 .rounded(px(8.))
                 .cursor_pointer()
@@ -971,7 +977,7 @@ impl AppRoot {
                 .when(self.activity_peek.as_deref() == Some(a.id.as_str()), |d| {
                     d.relative().bg(t.overlay_strong).child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded(px(2.)).bg(t.text))
                 })
-                .child(div().size(px(8.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
+                .child(div().size(px(8.)).mr(px(-6.)).flex_none().rounded_full().when(unread, |d| d.bg(t.accent)))
                 .child(
                     div()
                         .relative()

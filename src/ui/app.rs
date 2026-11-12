@@ -1113,7 +1113,6 @@ pub struct AppRoot {
     activity_peek: Option<String>,
     /// The fills a mention's name sits on (yours, anyone else's), as hex
     /// for the message renderer; set with the theme.
-    mention_tints: (String, String),
     /// The runs of reactions opened into their rows (each by its first
     /// row's id).
     activity_runs_open: std::collections::HashSet<String>,
@@ -2396,7 +2395,6 @@ impl AppRoot {
             mention_rows: HashMap::new(),
             activity_scroll: VirtualListScrollHandle::new(),
             activity_peek: None,
-            mention_tints: Self::mention_tint_hexes(cx),
             activity_runs_open: std::collections::HashSet::new(),
             activity_peek_msg: None,
             peeking: false,
@@ -2989,7 +2987,6 @@ impl AppRoot {
         set_preference(pref, self.prefs.light_theme.as_deref(), self.prefs.dark_theme.as_deref(), self.prefs.look(), cx);
         // (After the palette: see `new`.)
         Self::tint_links(cx);
-        self.mention_tints = Self::mention_tint_hexes(cx);
         self.refresh_child_views(cx);
         cx.notify();
     }

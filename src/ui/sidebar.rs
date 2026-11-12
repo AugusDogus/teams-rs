@@ -555,8 +555,11 @@ impl SidebarView {
                 )
                 .w_full()
                 .h(px(32.))
-                // In a team's own list a channel starts at the list's edge.
-                .px(px(10.))
+                // In a team's own list a channel starts at the list's edge;
+                // listed under its team with your chats, it stands in from
+                // the team's name.
+                .pl(px(if self.data.space == SidebarSpace::Home { 44. } else { 10. }))
+                .pr(px(10.))
                 .gap(px(8.))
                 .rounded(px(corner::CONTROL))
                 .items_center()

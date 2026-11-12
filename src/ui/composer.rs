@@ -108,8 +108,10 @@ pub(super) const MAX_W: f32 = 720.;
 pub(super) const SIDE_PAD: f32 = 20.;
 /// The composer box's corner radius, and how far down its column the box
 /// starts: what a bar attached to its top lines up with.
-pub(super) const BOX_RADIUS: f32 = 22.;
+pub(super) const BOX_RADIUS: f32 = 16.;
 pub(super) const BOX_TOP_GAP: f32 = 4.;
+/// How far the input sets its text in from its own edge.
+const TEXT_INSET: f32 = 10.;
 
 /// The composer's column: centred, capped at its width, padded at the
 /// sides like the box. What sits above the box (a reply or edit card, the
@@ -158,10 +160,10 @@ impl Render for ComposerView {
         let button = |id: &'static str, name: &'static str, color: gpui::Hsla| {
             div()
                 .id(id)
-                .size(px(30.))
+                .size(px(32.))
                 // The hint gives way in a narrow box; the buttons keep their size.
                 .flex_shrink_0()
-                .rounded(px(7.))
+                .rounded(px(crate::theme::corner::CONTROL))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -207,16 +209,19 @@ impl Render for ComposerView {
                             .when_some(glass.highlight, |d, color| {
                                 d.child(div().absolute().top_0().left(px(16.)).right(px(16.)).h(px(1.)).bg(color))
                             })
-                            .px(px(14.))
-                            .pt(px(8.))
-                            .pb(px(6.))
+                            // One edge for what is in the box, 16 in from its
+                            // sides: the words, and the glyphs under them.
+                            .px(px(16.))
+                            .pt(px(10.))
+                            .pb(px(10.))
                             // The text sits over a row of controls, as in
                             // T3 Code's composer: a line at rest, as the
                             // official client's box is, growing with what's
                             // typed.
                             .child(
                                 div()
-                                    .w_full()
+                                    // (The input sets its text in from its own edge.)
+                                    .mx(px(-TEXT_INSET))
                                     .min_h(px(24.))
                                     .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
                             )
@@ -228,7 +233,8 @@ impl Render for ComposerView {
                                     .child(
                                         h_flex()
                                             .gap(px(4.))
-                                            .ml(px(-6.))
+                                            // (A glyph is 6.5 in from its button's edge.)
+                                            .ml(px(-6.5))
                                             // In a narrow panel (the meeting chat) the
                                             // hint gives way, not the buttons.
                                             .flex_1()
@@ -246,8 +252,8 @@ impl Render for ComposerView {
                                                 div()
                                                     .id("composer-gif")
                                                     .flex_shrink_0()
-                                                    .size(px(30.))
-                                                    .rounded(px(7.))
+                                                    .size(px(32.))
+                                                    .rounded(px(crate::theme::corner::CONTROL))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
@@ -287,8 +293,10 @@ impl Render for ComposerView {
                                             .id("composer-send")
                                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send (Enter) · Shift+Enter for a new line").build(window, cx))
                                             // The toolbar's buttons' size, so the row
-                                            // is no taller than they need.
-                                            .size(px(30.))
+                                            // is no taller than they need; as far from
+                                            // the box's side as from its foot.
+                                            .size(px(32.))
+                                            .mr(px(-6.))
                                             .flex_shrink_0()
                                             .rounded_full()
                                             .flex()

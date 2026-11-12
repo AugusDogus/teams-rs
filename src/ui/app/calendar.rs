@@ -1910,7 +1910,8 @@ impl AppRoot {
         };
         // What else there is to do with it, labelled, in a quiet row under
         // its facts: Join has the header to itself.
-        let mut secondary = h_flex().flex_none().gap(px(4.)).ml(px(-5.));
+        // (Their glyphs at the sheet's text edge, their plates out past it.)
+        let mut secondary = h_flex().flex_none().gap(px(4.)).ml(px(-9.));
         let mut has_secondary = false;
         if e.chat_id.is_some() {
             has_secondary = true;
@@ -1934,7 +1935,7 @@ impl AppRoot {
         };
         // One of a series: what an answer given here answers.
         let series_note = (e.series && !ended && e.response.as_deref() != Some("Organizer"))
-            .then(|| div().px(px(4.)).text_size(px(12.)).line_height(px(17.)).text_color(t.text_tertiary).child("This meeting repeats. Your answer here is for this occurrence."));
+            .then(|| div().text_size(px(12.)).line_height(px(17.)).text_color(t.text_tertiary).child("This meeting repeats. Your answer here is for this occurrence."));
         // A cancelled meeting at its time, said in words: each a line
         // that opens that meeting's sheet.
         let called_off: Vec<EventVm> = match (e.all_day || e.cancelled, e.start, e.end) {
@@ -1955,7 +1956,9 @@ impl AppRoot {
                     .min_w_0()
                     .gap(px(7.))
                     .items_center()
+                    // (Its words at the sheet's text edge, its plate out past it.)
                     .px(px(4.))
+                    .mx(px(-4.))
                     .h(px(24.))
                     .rounded(px(6.))
                     .text_size(px(12.5))
@@ -1997,7 +2000,6 @@ impl AppRoot {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_event(other.clone(), cx)))
         }));
         let details = v_flex()
-            .px(px(4.))
             .gap(px(4.))
             .when(!e.organizer.is_empty(), |d| {
                 // Their picture, as the attendees have theirs.
@@ -2042,7 +2044,8 @@ impl AppRoot {
                 cx.notify();
             }))
             .map(|d| self.autoscroll_on_middle_click(d, &crate::ui::scroll_target::ScrollTarget::from(&self.event_body_scroll), cx))
-            .px(px(4.))
+            // (Its text at the sheet's text edge; room for its scrollbar.)
+            .pr(px(4.))
             .py(px(2.))
             .gap(px(6.))
             .text_size(px(13.5));
@@ -3854,7 +3857,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .when(!streamer, |d| d.tooltip(tip))
         .when(e.cancelled && !in_conflict, |d| d.border_1().border_color(hue.opacity(0.35)))
         .pl(px(if in_conflict { 8. } else if cramped { 5. } else if one_row { 6. } else { 7. }))
-        .pr(px(if cramped { 2. } else if one_row { 3. } else { 4. }))
+        .pr(px(if cramped { 3. } else if one_row { 5. } else { 6. }))
         .py(px(if in_conflict { 0. } else if one_row || height < 40. { 2. } else { 4. }))
         .when(in_conflict, |d| d.justify_center())
         .gap(px(1.))
@@ -3951,8 +3954,9 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         .h(px((height - 3.).max(20.)))
         // Side by side, a wider gap between the cards, taken from their
         // own padding: two meetings, not one block.
-        .pl(px(if lanes > 1. { 3. } else { 2. }))
-        .pr(px(if lanes > 1. { 3. } else { 2. }))
+        // (And every card 3 clear of its day's edges, the last day's of
+        // the window's.)
+        .px(px(3.))
         .child(card)
         // The one the keyboard is on, or whose sheet is open: a ring in
         // the accent, a pixel clear of the card.

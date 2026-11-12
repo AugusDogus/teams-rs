@@ -1,5 +1,5 @@
 diff --git a/crates/ui/src/text/inline.rs b/crates/ui/src/text/inline.rs
-index 0040c20..3cb5941 100644
+index 0040c20..8303cdd 100644
 --- a/crates/ui/src/text/inline.rs
 +++ b/crates/ui/src/text/inline.rs
 @@ -52,6 +52,14 @@ pub(super) fn text_run(
@@ -35,7 +35,7 @@ index 0040c20..3cb5941 100644
      styled_text: StyledText,
      link_click_handler: Option<Arc<LinkClickHandlerFn>>,
  
-@@ -354,27 +363,39 @@ impl Inline {
+@@ -354,27 +363,41 @@ impl Inline {
          line_bounds
      }
  
@@ -62,9 +62,11 @@ index 0040c20..3cb5941 100644
 +            // is set between: its box ends where they do, and the words
 +            // beside it keep their whole space from it.)
 +            let (out, inset, radius) = if plate.outline.is_some() {
-+                (px(0.), px(1.), px(6.))
++                (px(1.), px(1.), px(6.))
 +            } else {
-+                (px(2.), px(1.5), px(4.))
++                // (Inline code has room set either side of it, which its
++                // plate reaches into.)
++                (px(4.), px(1.5), px(4.))
 +            };
 +            let bounds = Bounds::from_corners(
 +                point(line.left() - out, line.top() + inset),
@@ -90,7 +92,7 @@ index 0040c20..3cb5941 100644
              let Some(run) = self.text.get(range.clone()) else {
                  continue;
              };
-@@ -383,21 +404,27 @@ impl Inline {
+@@ -383,21 +406,27 @@ impl Inline {
              for c in run.chars() {
                  let next = offset + c.len_utf8();
                  if let Some(pos) = text_layout.position_for_index(offset) {
@@ -127,7 +129,7 @@ index 0040c20..3cb5941 100644
                              }
                          }
                      }
-@@ -405,7 +432,7 @@ impl Inline {
+@@ -405,7 +434,7 @@ impl Inline {
                  offset = next;
              }
              if let Some(done) = line {
@@ -136,7 +138,7 @@ index 0040c20..3cb5941 100644
              }
          }
      }
-@@ -516,21 +543,41 @@ impl Element for Inline {
+@@ -516,21 +545,47 @@ impl Element for Inline {
          let code_font = cx.theme().mono_font_family.clone();
  
          let mut runs = Vec::new();
@@ -146,6 +148,8 @@ index 0040c20..3cb5941 100644
 +        // the name and firmer round it.
 +        let tone = cx.theme().link_hover;
 +        let (chip_ground, chip_outline) = (Hsla { a: 0.11, ..tone }, Hsla { a: 0.45, ..tone });
++        // One of the reader (its link ends "#me") stands on a firmer ground.
++        let (own_ground, own_outline) = (Hsla { a: 0.3, ..tone }, Hsla { a: 0.6, ..tone });
          let mut ix = 0;
          for (range, highlight) in self.highlights.iter() {
              if ix < range.start {
@@ -158,12 +162,16 @@ index 0040c20..3cb5941 100644
 +            // other.
              let mut highlight = *highlight;
 -            if let Some(color) = highlight.background_color.take_if(|_| highlight.fade_out == CODE_RUN) {
-+            let mention = self.links.iter().any(|(link, mark)| {
++            let mention = self.links.iter().find(|(link, mark)| {
 +                mark.url.starts_with("mention:") && link.start <= range.start && range.end <= link.end
 +            });
-+            let plate = if mention {
-+                let ground = highlight.background_color.take().unwrap_or(chip_ground);
-+                Some((ground, Some(chip_outline)))
++            let plate = if let Some((_, mark)) = mention {
++                highlight.background_color = None;
++                Some(if mark.url.ends_with("#me") {
++                    (own_ground, Some(own_outline))
++                } else {
++                    (chip_ground, Some(chip_outline))
++                })
 +            } else if highlight.fade_out == CODE_RUN {
 +                highlight.background_color.take().map(|ground| (ground, None))
 +            } else {
@@ -185,7 +193,7 @@ index 0040c20..3cb5941 100644
                  }
              }
              runs.push(text_run(&text_style, highlight, range.len(), &code_font));
-@@ -618,7 +665,7 @@ impl Element for Inline {
+@@ -618,7 +673,7 @@ impl Element for Inline {
          };
  
          let text_layout = self.styled_text.layout().clone();

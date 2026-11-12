@@ -273,7 +273,9 @@ impl AppRoot {
                 .flex_none()
                 .overflow_hidden()
                 .rounded_t(px(10.))
-                .child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover))
+                // (Clipping is to a box's rectangle: the picture takes the
+                // card's corners itself, inside the card's hairline.)
+                .child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover).rounded_t(px(9.)))
                 .into_any_element()
         } else {
             // A call nobody shared a screen in has no picture of its own

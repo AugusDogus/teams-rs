@@ -151,9 +151,10 @@
 #                                background was a hard-edged box.
 #   gpui-component-mention-chips.patch
 #                                A mention is a chip: an outlined, tinted,
-#                                rounded box painted behind its name (on
-#                                the mention's own ground where it has
-#                                one), the name in the text's colour at
+#                                rounded box painted behind its name
+#                                (firmer where its link ends "#me", one
+#                                of the reader), the name in the text's
+#                                colour at
 #                                medium weight, where it had been a name
 #                                in the link tone.
 set -eu

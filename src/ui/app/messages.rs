@@ -922,29 +922,17 @@ impl AppRoot {
             Some(style) => crate::ui::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
         };
-        let html = tint_mentions(&shortened_links(&html).0, &self.my_name, &self.mention_tints);
+        let html = pad_inline_code(&mention_chips(&shortened_links(&html).0, &self.my_name));
         // A channel post's own heading line is its title.
         if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
-    }
-
-    /// The fills a mention can sit on, as hex: one of you in the accent
-    /// (anyone else's chip has the renderer's own faint ground, so the
-    /// second is not in use).
-    pub(super) fn mention_tint_hexes(cx: &App) -> (String, String) {
-        let t = Theme::current(cx);
-        let hex = |c: Hsla| {
-            let c = gpui::Rgba::from(c);
-            format!("#{:02x}{:02x}{:02x}", (c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8)
-        };
-        (hex(crate::theme::mix(t.canvas, t.accent, 0.3)), hex(crate::theme::mix(t.canvas, t.text, 0.14)))
     }
 
     /// Copied text with every shortened address in it written out whole:
     /// a long address is drawn short (see `shortened_links`), and what is
     /// copied is the address itself.
     pub(super) fn expand_short_links(&self, text: &str) -> String {
-        // (And without the spaces a mention's chip is drawn with.)
-        let text = text.replace(MENTION_PAD, "");
+        // (And without the spaces a mention's chip and inline code's plate are drawn with.)
+        let text = text.replace(INLINE_PAD, "");
         if !text.contains('…') {
             return text;
         }
@@ -2065,7 +2053,7 @@ impl AppRoot {
                                 // no part in the layout).
                                 .children(toolbar),
                         )
-                        .when(!msg.reactions.is_empty(), |d| d.child(reactions_on_edge(self.render_reactions(msg, t, cx), &t, true)))
+                        .when(!msg.reactions.is_empty(), |d| d.child(reactions_under(self.render_reactions(msg, t, cx))))
                         .children(self.render_thread_pill(msg, &t, cx))
                         .when(!followed || receipt.is_some(), |d| d.child(
                             h_flex()
@@ -2254,7 +2242,7 @@ impl AppRoot {
                     .when(!msg.reactions.is_empty() || delivery.is_some(), |d| {
                         let reactions = (!msg.reactions.is_empty()).then(|| self.render_reactions(msg, t, cx));
                         if bubble {
-                            d.children(reactions.map(|reactions| reactions_on_edge(reactions, &t, false))).children(delivery)
+                            d.children(reactions.map(reactions_under)).children(delivery)
                         } else {
                             d.child(v_flex().mt(px(3.)).gap(px(3.)).items_start().children(reactions.map(|r| r.into_any_element())).children(delivery))
                         }
@@ -2317,17 +2305,11 @@ fn incoming_surface(t: &Theme) -> Hsla {
     crate::theme::mix(t.canvas, t.text, if t.is_dark { 0.075 } else { 0.05 })
 }
 
-/// A message's reactions over its bubble's bottom edge, inset from its
-/// corner (the right one for ours), cut out of the bubble by a ring of the
-/// transcript's colour so they read as the bubble's and no other's.
-fn reactions_on_edge(reactions: impl IntoElement, t: &Theme, ours: bool) -> gpui::Div {
-    div()
-        .mt(px(-8.))
-        .map(|d| if ours { d.mr(px(10.)) } else { d.ml(px(10.)) })
-        .p(px(2.))
-        .rounded(px(12.))
-        .bg(t.canvas)
-        .child(reactions)
+/// A message's reactions under its bubble, at the bubble's edge and 4 px
+/// clear of it (its column sets its parts 6 apart): over the edge by a
+/// couple of pixels they read as a slip, not as the bubble's.
+fn reactions_under(reactions: impl IntoElement) -> gpui::Div {
+    div().mt(px(-2.)).child(reactions)
 }
 
 /// A message's time: today's the time of day alone (its divider says
@@ -2376,11 +2358,15 @@ mod link_tests {
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
-        // A mention is its name between the chip's two spaces, on your tint where it names you.
-        let tints = ("#aa0000".to_string(), "#333333".to_string());
+        // A mention is its name between the chip's spaces, its link marked where it names you.
         assert_eq!(
-            super::tint_mentions("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", &tints),
-            "<p><mark color=\"#aa0000\"><a href=\"mention:0\">\u{2005}\u{2005}Ada Byron\u{2005}\u{2005}</a></mark> and <a href=\"mention:1\">\u{2005}\u{2005}Julian\u{2005}\u{2005}</a>, see <a href=\"https://x.io\">x</a></p>"
+            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron"),
+            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">\u{202f}\u{202f}Julian\u{202f}\u{202f}</a>, see <a href=\"https://x.io\">x</a></p>"
+        );
+        // Inline code has room either side of it; a code block has none.
+        assert_eq!(
+            super::pad_inline_code("<p>run <code>a()</code></p><pre class=\"x\"><code>b()</code></pre>"),
+            "<p>run \u{202f}\u{202f}<code>a()</code>\u{202f}\u{202f}</p><pre class=\"x\"><code>b()</code></pre>"
         );
     }
 }
@@ -2578,9 +2564,10 @@ mod run_tests {
     }
 }
 
-/// A message's HTML with each mention's name on a fill: `tints.0` where it
-/// names you, `tints.1` anyone else.
-fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String {
+/// A message's HTML with each mention set as a chip: its name between the
+/// chip's spaces, and its link marked where it names you (the renderer
+/// draws the chip round a mention's text, firmer for one so marked).
+fn mention_chips(html: &str, my_name: &str) -> String {
     const OPEN: &str = "<a href=\"mention:";
     if !html.contains(OPEN) {
         return html.to_string();
@@ -2599,32 +2586,66 @@ fn tint_mentions(html: &str, my_name: &str, tints: &(String, String)) -> String 
         let inner = &tag[tag_end + 1..close];
         let named = crate::util::html_to_text(inner);
         // A mention is a chip, as the box you write in draws a person
-        // picked into a message: the name between two narrow spaces, which
-        // are the chip's room either side of it (the renderer draws the
-        // chip round the mention's text). One of you is on the accent's
-        // tint, anyone else's on the chip's own faint ground.
-        let mine = named.trim() == my_name;
-        if mine {
-            out.push_str(&format!("<mark color=\"{}\">", tints.0));
+        // picked into a message: the name between narrow spaces, which
+        // are the chip's room (the renderer draws the chip
+        // round the mention's text). One of you says so in its link, and
+        // is drawn on a firmer ground.
+        if named.trim() == my_name {
+            out.push_str(&tag[..tag_end - 1]);
+            out.push_str("#me\">");
+        } else {
+            out.push_str(&tag[..=tag_end]);
         }
-        out.push_str(&tag[..=tag_end]);
-        out.extend([MENTION_PAD; 2]);
+        out.push_str(INLINE_PAD);
         out.push_str(inner);
-        out.extend([MENTION_PAD; 2]);
+        out.push_str(INLINE_PAD);
         out.push_str("</a>");
-        if mine {
-            out.push_str("</mark>");
-        }
         rest = &tag[close + 4..];
     }
     out.push_str(rest);
     out
 }
 
-/// The space set either side of a mention's name, inside its chip, two of
-/// them a side (half the text's size): a narrow one no message is written
-/// with, so what is copied can be had without it.
-const MENTION_PAD: char = '\u{2005}';
+/// A message's HTML with room either side of its inline code for the plate
+/// the code is drawn on, which reaches out into it. The room is outside
+/// the code, in the text's own face: inside, it would be as wide as the
+/// code's letters. (A code block's text is left as it is.)
+fn pad_inline_code(html: &str) -> String {
+    if !html.contains("<code") {
+        return html.to_string();
+    }
+    let mut out = String::with_capacity(html.len() + 16);
+    let (mut rest, mut in_block) = (html, false);
+    while let Some(at) = rest.find('<') {
+        let (before, tag) = rest.split_at(at);
+        out.push_str(before);
+        let end = tag.find('>').map_or(tag.len(), |end| end + 1);
+        let (tag, after) = tag.split_at(end);
+        if tag.starts_with("<pre") {
+            in_block = true;
+        } else if tag.starts_with("</pre") {
+            in_block = false;
+        }
+        let (opens, closes) = (tag.starts_with("<code"), tag.starts_with("</code"));
+        if opens && !in_block {
+            out.push_str(INLINE_PAD);
+        }
+        out.push_str(tag);
+        if closes && !in_block {
+            out.push_str(INLINE_PAD);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The room set inside each end of a mention's chip and either side of
+/// inline code: two narrow spaces that a line is never broken at (a breaking one
+/// left a chip's edge at the end of one line and its name on the next).
+/// No message is written with two of them together, so what is copied can
+/// be had without them.
+const INLINE_PAD: &str = "\u{202f}\u{202f}";
 
 /// The widest a message's words run: a line of some 70 letters.
 const READING_W: f32 = 560.;
