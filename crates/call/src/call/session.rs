@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::auth::TokenManager;
 use crate::call::video_caps::VideoCaps;
-use crate::call::media::{CameraSource, McpEvent, MediaOptions, RustMedia, VideoSlots, VideoState, CAMERA_SLOT, REMOTE_SHARE};
+use crate::call::media::{CameraSource, McpEvent, MediaOptions, Peer, RustMedia, VideoSlots, VideoState, CAMERA_SLOT, REMOTE_SHARE};
 use crate::call::warm::CallingSession;
 use crate::call::join::{
     GroupChat, JoinRequest, MediaDescription, MeetingContext,
@@ -609,7 +609,13 @@ async fn run_call(
     let start_muted = media.muted;
     // A meeting's offer has the official client's camera slots, a direct
     // call's one (an incoming call answers the caller's sections).
-    let media = MediaOptions { slots: if matches!(target, Target::Mri(_)) { VideoSlots::DIRECT } else { VideoSlots::MEETING }, ..media };
+    let media = MediaOptions {
+        slots: if matches!(target, Target::Mri(_)) { VideoSlots::DIRECT } else { VideoSlots::MEETING },
+        // A call placed to someone or taken from them is between two
+        // clients; anything else goes to a meeting's media server.
+        peer: if matches!(target, Target::Mri(_) | Target::Incoming(_)) { Peer::Person } else { Peer::Server },
+        ..media
+    };
     // Kept for a renegotiation: the mixer's offer is answered by a fresh
     // media session made with the same devices.
     let media_opts = media.clone();

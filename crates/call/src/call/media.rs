@@ -244,6 +244,8 @@ pub fn list_devices() -> (Vec<AudioDevice>, Vec<AudioDevice>) {
 /// How to set up the audio side of a call.
 #[derive(Debug, Clone, Default)]
 pub struct MediaOptions {
+    /// Who the media goes to: how long a relayed address is waited for.
+    pub peer: Peer,
     pub mic: MicSource,
     /// Input device id from [`list_devices`]; `None` = system default.
     pub mic_device: Option<String>,
@@ -259,6 +261,76 @@ pub struct MediaOptions {
     pub slots: VideoSlots,
     /// Record the call through this (see `call::record`), when set.
     pub recorder: Option<crate::call::record::Recorder>,
+}
+
+/// Who a session's media goes to, which says how long it waits for a
+/// relayed address of its own before it offers or answers. The official
+/// client's rule (calling-pluginless, 2026-11-12): a session that is not
+/// a meeting's holds its offer or answer until it has its first relay
+/// candidate, for up to `webrtcIceGatheringTimeoutMs` (20 s); a meeting's
+/// (`iceHostCandidateOnly`) waits for none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Peer {
+    /// A meeting's media server, which anything reaches: the addresses
+    /// are asked for once.
+    #[default]
+    Server,
+    /// Another person's client, behind a network of its own: without a
+    /// relayed address the call may have no way through, so it is asked
+    /// for again until `RELAY_WAIT` is up.
+    Person,
+}
+
+/// How long a call between two people waits for its relayed address.
+const RELAY_WAIT: Duration = Duration::from_secs(20);
+
+/// The addresses a media socket was given beside its own.
+struct Gathered {
+    /// The socket as the internet sees it.
+    reflexive: Option<SocketAddr>,
+    /// An allocation on the Teams media relay.
+    relay: Option<crate::call::turn::Relay>,
+}
+
+/// Ask for the socket's public and relayed addresses: once for a
+/// meeting, and for a call between two people again and again until the
+/// relay gives one or `RELAY_WAIT` is up (an asking the relay refused is
+/// not repeated). On 2026-11-12, in a Microsoft outage, a call was
+/// answered after one asking that got nothing, with a LAN address alone;
+/// the official client, a minute later, had its relay candidate.
+fn gather(socket: &UdpSocket, peer: Peer) -> Gathered {
+    use crate::call::turn::{credentials, Relay};
+    /// A round that had nobody to ask (no name resolved) is not followed
+    /// by the next at once.
+    const ROUND_AT_LEAST: Duration = Duration::from_secs(1);
+    let started = Instant::now();
+    let credentials = credentials();
+    if credentials.is_none() {
+        log::warn!("ice: no relayed address (no media relay credentials yet)");
+    }
+    let mut reflexive = None;
+    loop {
+        let round = Instant::now();
+        let (gateways, stun_servers) = gathering_servers();
+        if reflexive.is_none() {
+            reflexive = stun_reflexive(socket, &stun_servers);
+            if reflexive.is_none() {
+                log::warn!("ice: no server-reflexive address ({} STUN server(s) asked, none answered)", stun_servers.len());
+            }
+        }
+        let Some(credentials) = &credentials else { return Gathered { reflexive, relay: None } };
+        match Relay::allocate(socket, credentials, &gateways) {
+            Ok(relay) => return Gathered { reflexive, relay: Some(relay) },
+            Err(e) if peer == Peer::Person && e.may_pass() && started.elapsed() < RELAY_WAIT => {
+                log::warn!("ice: no relayed address yet, {:.0}s in: {e}; asking again", started.elapsed().as_secs_f32());
+                std::thread::sleep(ROUND_AT_LEAST.saturating_sub(round.elapsed()));
+            }
+            Err(e) => {
+                log::warn!("ice: no relayed address: {e}");
+                return Gathered { reflexive, relay: None };
+            }
+        }
+    }
 }
 
 /// The audio mid and the video mids an offer names, in its order.
@@ -360,8 +432,8 @@ impl RustMedia {
         // gateway answers a STUN binding (the web client's `MDN_TRAP`
         // relay, udp 3478), a public STUN server failing that.
         let gathering = Instant::now();
-        let (gateways, stun_servers) = gathering_servers();
-        match stun_reflexive(&socket, &stun_servers) {
+        let Gathered { reflexive, relay } = gather(&socket, opts.peer);
+        match reflexive {
             Some(mapped) if mapped != local_addr => match Candidate::server_reflexive(mapped, local_addr, "udp") {
                 Ok(cand) => {
                     log::info!("ice: host {local_addr}, server-reflexive {mapped}");
@@ -370,36 +442,24 @@ impl RustMedia {
                 Err(e) => log::warn!("server-reflexive candidate {mapped} not added: {e}"),
             },
             Some(mapped) => log::info!("ice: host {local_addr} is public ({mapped})"),
-            None => log::warn!("ice: no server-reflexive address ({} STUN server(s) asked, none answered)", stun_servers.len()),
+            None => log::warn!("ice: the host candidate {local_addr} is offered with no server-reflexive one"),
         }
         // A relayed address of our own on the Teams media relay, as the
         // official client offers one: the address that still works when
         // neither side can reach the other's (2026-10-30, a call whose
         // second media session never got past checking).
-        let relay = match crate::call::turn::credentials() {
-            Some(credentials) => match crate::call::turn::Relay::allocate(&socket, &credentials, &gateways) {
-                Ok(relay) => match Candidate::relayed(relay.relayed(), local_addr, "udp") {
-                    Ok(cand) => {
-                        log::info!("ice: relayed {}", relay.relayed());
-                        rtc.add_local_candidate(cand);
-                        Some(relay)
-                    }
-                    Err(e) => {
-                        log::warn!("relayed candidate {} not added: {e}", relay.relayed());
-                        None
-                    }
-                },
-                Err(e) => {
-                    log::warn!("ice: no relayed address: {e:#}");
-                    None
-                }
-            },
-            None => {
-                log::warn!("ice: no relayed address (no media relay credentials yet)");
+        let relay = relay.and_then(|relay| match Candidate::relayed(relay.relayed(), local_addr, "udp") {
+            Ok(cand) => {
+                log::info!("ice: relayed {}", relay.relayed());
+                rtc.add_local_candidate(cand);
+                Some(relay)
+            }
+            Err(e) => {
+                log::warn!("relayed candidate {} not added: {e}", relay.relayed());
                 None
             }
-        };
-        log::info!("ice: addresses gathered in {:.1}s", gathering.elapsed().as_secs_f32());
+        });
+        log::info!("ice: addresses gathered in {:.1}s for {:?}", gathering.elapsed().as_secs_f32(), opts.peer);
         socket.set_read_timeout(Some(Duration::from_millis(20))).context("socket read timeout")?;
         let (mid, video_mids, data_cid, offer_text, pending, slots) = match &opts.remote_offer {
             // Answering: the offer's sections are ours to mirror. Its audio

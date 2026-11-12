@@ -394,7 +394,9 @@ async fn main() -> Result<()> {
         // report their streams: who has a camera or a share on. Attaches a
         // roster peek (not listed in the roster, so invisible to the call).
         // Our media offer for a meeting, shaped as the join sends it, for a
-        // look beside the official client's (nothing is joined).
+        // look beside the official client's (nothing is joined); `offer
+        // person` gathers its addresses as a call between two people does
+        // (the relayed one waited for).
         "offer" => {
             // With the media relay's credentials, as the warm session
             // holds them in the app, so the offer has its relayed address.
@@ -403,7 +405,11 @@ async fn main() -> Result<()> {
                 Ok((credentials, lasts)) => teams_call::call::turn::remember(credentials, lasts),
                 Err(e) => eprintln!("no relay credentials: {e:#}"),
             }
-            let opts = teams_call::call::media::MediaOptions { mic: teams_call::call::media::MicSource::Silence, ..Default::default() };
+            let peer = match std::env::args().nth(2).as_deref() {
+                Some("person") => teams_call::call::media::Peer::Person,
+                _ => teams_call::call::media::Peer::Server,
+            };
+            let opts = teams_call::call::media::MediaOptions { peer, mic: teams_call::call::media::MicSource::Silence, ..Default::default() };
             let shaped = tokio::task::spawn_blocking(move || {
                 let call = teams_call::call::media::RustMedia::new(opts)?;
                 let raw = call.create_offer()?;

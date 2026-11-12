@@ -12,6 +12,26 @@ use std::time::{Duration, Instant};
 
 /// What the last lookup of each name gave.
 static KNOWN: Mutex<Vec<(&'static str, Vec<SocketAddr>)>> = Mutex::new(Vec::new());
+/// The names being looked up: a resolver that doesn't answer holds its
+/// thread for as long as it likes, and a call asking again every few
+/// seconds is not to stack one more behind it each time.
+static ASKING: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Take `host`'s lookup, unless one is running.
+fn begin(host: &'static str) -> bool {
+    let Ok(mut asking) = ASKING.lock() else { return false };
+    let free = !asking.contains(&host);
+    if free {
+        asking.push(host);
+    }
+    free
+}
+
+fn end(host: &str) {
+    if let Ok(mut asking) = ASKING.lock() {
+        asking.retain(|name| *name != host);
+    }
+}
 
 fn remember(host: &'static str, addrs: Vec<SocketAddr>) {
     let Ok(mut known) = KNOWN.lock() else { return };
@@ -51,10 +71,19 @@ pub fn resolve(host: &'static str) -> Vec<SocketAddr> {
 pub fn addrs<const N: usize>(hosts: [&'static str; N], wait: Duration) -> [Vec<SocketAddr>; N] {
     let pending = hosts.map(|host| {
         let (tx, rx) = mpsc::channel();
-        // A lookup that can't be started is one that gave nothing.
-        let _ = std::thread::Builder::new().name("teams-lookup".into()).spawn(move || {
-            let _ = tx.send(resolve(host));
-        });
+        // A lookup that can't be started, or is running already, gives
+        // nothing here (its sender is dropped), and what is kept is used
+        // at once: the one running keeps its answer for the next asking.
+        if begin(host) {
+            let started = std::thread::Builder::new().name("teams-lookup".into()).spawn(move || {
+                let found = resolve(host);
+                end(host);
+                let _ = tx.send(found);
+            });
+            if started.is_err() {
+                end(host);
+            }
+        }
         (host, rx)
     });
     let until = Instant::now() + wait;
@@ -62,7 +91,7 @@ pub fn addrs<const N: usize>(hosts: [&'static str; N], wait: Duration) -> [Vec<S
         Ok(found) if !found.is_empty() => found,
         _ => {
             let kept = remembered(host);
-            log::warn!("lookup of {host} gave nothing within {wait:?}; its last lookup's {} address(es) are used", kept.len());
+            log::warn!("lookup of {host} gave nothing (waited up to {wait:?}); its last lookup's {} address(es) are used", kept.len());
             kept
         }
     })

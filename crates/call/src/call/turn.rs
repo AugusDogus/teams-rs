@@ -144,6 +144,40 @@ pub enum Received {
     NotOurs,
 }
 
+/// Why a relayed address was not had.
+#[derive(Debug)]
+pub enum NoRelay {
+    /// The gateway's name gave no address, now or at any earlier lookup.
+    NoGateway,
+    /// Neither gateway nor relay said anything in time.
+    Unanswered,
+    /// The relay answered, and not with an allocation.
+    Refused(String),
+    /// The media socket would not say where it is.
+    Socket(std::io::Error),
+}
+
+impl NoRelay {
+    /// Whether asking again may fare better: the relay or the resolver
+    /// was out of reach, where one that refused will refuse again.
+    pub fn may_pass(&self) -> bool {
+        matches!(self, NoRelay::NoGateway | NoRelay::Unanswered)
+    }
+}
+
+impl std::fmt::Display for NoRelay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoRelay::NoGateway => write!(f, "the relay's name ({GATEWAY}) did not resolve, and no earlier lookup's address is kept"),
+            NoRelay::Unanswered => write!(f, "the relay gave no allocation within 3 s"),
+            NoRelay::Refused(why) => write!(f, "the relay refused an allocation ({why})"),
+            NoRelay::Socket(e) => write!(f, "the media socket's address: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for NoRelay {}
+
 /// An allocation on the relay, over the media socket.
 pub struct Relay {
     client: TurnClientUdp,
@@ -157,9 +191,9 @@ impl Relay {
     /// addresses of `GATEWAY`, see `lookup`), waiting for it up to three
     /// seconds: done on the media socket before its loop starts, so
     /// nothing else reads from it meanwhile.
-    pub fn allocate(socket: &UdpSocket, credentials: &RelayCredentials, gateways: &[SocketAddr]) -> Result<Self> {
-        let local = socket.local_addr().context("the media socket's address")?;
-        let first = *gateways.first().context("the relay's name did not resolve, and no earlier lookup's address is kept")?;
+    pub fn allocate(socket: &UdpSocket, credentials: &RelayCredentials, gateways: &[SocketAddr]) -> Result<Self, NoRelay> {
+        let local = socket.local_addr().map_err(NoRelay::Socket)?;
+        let first = *gateways.first().ok_or(NoRelay::NoGateway)?;
         // The world gateway answers an allocation with 300 Try Alternate
         // and the regional relay to use, a redirect turn-client-proto
         // doesn't follow (RFC 8656 §10); ask it first, and allocate there.
@@ -177,7 +211,7 @@ impl Relay {
                         relay.relayed = addr;
                         return Ok(relay);
                     }
-                    TurnEvent::AllocationCreateFailed(family) => bail!("the relay refused an allocation ({family:?})"),
+                    TurnEvent::AllocationCreateFailed(family) => return Err(NoRelay::Refused(format!("{family:?}"))),
                     other => log::debug!("relay: {other:?}"),
                 }
             }
@@ -187,7 +221,7 @@ impl Relay {
                 let _ = relay.client.recv(Transmit::new(&buf[..n], TransportType::Udp, from, local), now);
             }
         }
-        bail!("the relay gave no allocation within 3 s")
+        Err(NoRelay::Unanswered)
     }
 
     /// The address the relay forwards to us from.
