@@ -569,6 +569,7 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                     .filter(|v| !v.is_empty())
                     .map(String::from),
                 pending: false,
+                sent_after: 0,
                 images,
                 mentions: crate::util::parse_mentions(m.properties.as_ref()),
                 kept_properties: crate::util::kept_properties(m.properties.as_ref()),

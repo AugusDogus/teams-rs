@@ -593,6 +593,10 @@ impl AppRoot {
     pub(super) fn set_open_thread(&mut self, root: Option<String>, cx: &mut Context<Self>) {
         match root {
             Some(root) => {
+                // (A post still on its way has no thread yet.)
+                if root.starts_with(PENDING_ID) {
+                    return;
+                }
                 let Some(channel) = chat!(self).selected.clone() else { return };
                 if chat!(self).open_thread.is_none() && !crate::ui::motion::reduced() {
                     chat!(self).thread_slide = Some(WidthTween::new(0.));

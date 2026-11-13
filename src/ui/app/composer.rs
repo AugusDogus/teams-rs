@@ -434,7 +434,11 @@ impl AppRoot {
             vm_images.push(MsgImage { id: img_id, w: dims.map(|d| d.0), h: dims.map(|d| d.1), url: None });
         }
         let iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        // In a channel it is a post, drawn as one from the start.
+        let is_post = chat!(self).selected.as_deref().is_some_and(|conv| self.channel_team(conv).is_some());
+        let sent_after = chat!(self).messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).max().unwrap_or(0);
         chat!(self).messages.push(MessageVm {
+            thread_root: is_post.then(|| id.clone()),
             id,
             sender: self.my_name.clone(),
             sender_id: Some(self.my_id.clone()),
@@ -459,34 +463,50 @@ impl AppRoot {
                 .collect(),
             forwarded: None,
             recording: None,
-            thread_root: None,
             standalone_emoji: None,
             reply,
             call_event: None,
             member_event: None,
             subject: None,
             pending: true,
+            sent_after,
         });
         chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
         cx.notify();
         pending_id
     }
 
-    /// Drop pending placeholders the service has since answered for: any
-    /// from before its newest message of ours (a minute of clock slack).
-    /// One whose send is still under way is kept whatever its age: files
-    /// can take minutes to upload, and a message of ours from just before
-    /// it is not its answer.
+    /// Drop the pending placeholders the service has answered for (see
+    /// `answered_placeholders`). One whose send is still under way, or
+    /// failed and waits for Retry, has no copy to be answered by: it is
+    /// kept, and a message of ours that lands meanwhile is not its answer.
     pub(super) fn settle_pending_messages(&mut self) {
-        let newest_mine = chat!(self)
+        let chat = &self.panes[self.pane as usize];
+        let failed = chat.failed_send.as_ref().map(|failed| failed.pending_id.as_str());
+        let mut own: Vec<i64> = chat.messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).collect();
+        own.sort_unstable();
+        let waiting: Vec<(&str, i64)> = chat
             .messages
             .iter()
-            .filter(|m| m.from_me && !m.pending)
-            .filter_map(|m| m.id.parse::<i64>().ok())
-            .max();
-        let Some(newest) = newest_mine else { return };
-        let in_flight = &self.sends_in_flight;
-        self.panes[self.pane as usize].messages.retain(|m| !m.pending || pending_kept(&m.id, newest, in_flight));
+            .filter(|m| m.pending && !self.sends_in_flight.contains(&m.id) && failed != Some(m.id.as_str()))
+            .map(|m| (m.id.as_str(), m.sent_after))
+            .collect();
+        let (answered, newest) = answered_placeholders(&own, &waiting);
+        if answered.is_empty() {
+            return;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        for id in &answered {
+            if let Some(made) = pending_created_ms(id) {
+                log::info!("the service's copy of {id} is in the transcript {:.1} s after it was sent", (now - made) as f64 / 1000.);
+            }
+        }
+        let chat = &mut self.panes[self.pane as usize];
+        chat.messages.retain(|m| !answered.contains(&m.id));
+        // What answered those is not the answer to the ones still waiting.
+        for m in chat.messages.iter_mut().filter(|m| m.pending) {
+            m.sent_after = m.sent_after.max(newest);
+        }
     }
 
     /// Send a composed message (text with any quote, plus staged images) to
@@ -603,6 +623,9 @@ impl AppRoot {
                 this.sends_in_flight.remove(&pending_id);
                 match result {
                     Ok(sent_to) => {
+                        if let Some(made) = pending_created_ms(&pending_id) {
+                            log::info!("{pending_id} sent {:.1} s after Enter", (chrono::Utc::now().timestamp_millis() - made) as f64 / 1000.);
+                        }
                         chat!(this).failed_send = None;
                         // (Sent while its chat was not the one shown: its
                         // placeholder isn't put back there.)
@@ -1275,11 +1298,27 @@ fn image_tokens_to_slots(text: &str, count: usize) -> String {
     out
 }
 
-/// Whether a pending placeholder stays in the transcript: while its send
-/// is under way, or when it was made more than a minute after the newest
-/// message of ours the service has (`newest_mine`, in ms).
-fn pending_kept(id: &str, newest_mine: i64, in_flight: &HashSet<String>) -> bool {
-    in_flight.contains(id) || pending_created_ms(id).is_none_or(|created| created > newest_mine + 60_000)
+/// Which placeholders the service has answered for, and the id of the
+/// newest message that answered one. `own` is the ids of our messages the
+/// service has, ascending; `waiting` the placeholders whose sends have
+/// returned, in the order made, each with the id of our newest message
+/// the service had when it was sent. Each is answered by a message of
+/// ours later than that, one message a placeholder: a second post sent
+/// before the first one's copy lands waits for a copy of its own. (By
+/// the clock, a placeholder was taken for answered by any message of
+/// ours from the minute before it, so the second of two posts under a
+/// minute apart left the transcript on the first refresh without it.)
+fn answered_placeholders(own: &[i64], waiting: &[(&str, i64)]) -> (Vec<String>, i64) {
+    let mut answered = Vec::new();
+    let mut newest = 0;
+    for (id, sent_after) in waiting {
+        let after = (*sent_after).max(newest);
+        if let Some(copy) = own.iter().find(|own| **own > after) {
+            newest = *copy;
+            answered.push(id.to_string());
+        }
+    }
+    (answered, newest)
 }
 
 #[cfg(test)]
@@ -1287,15 +1326,20 @@ mod image_slot_tests {
     use super::*;
 
     #[test]
-    fn a_placeholder_is_kept_while_its_send_is_under_way() {
-        let uploading = format!("{PENDING_ID}{}", 1_000_000);
-        let in_flight: HashSet<String> = [uploading.clone()].into_iter().collect();
-        // A message of ours from ten seconds before it is not its answer.
-        assert!(pending_kept(&uploading, 990_000, &in_flight));
-        // Once the send has returned, the service's copy settles it.
-        assert!(!pending_kept(&uploading, 1_030_000, &HashSet::new()));
-        // One made well after our newest is still waiting for its own.
-        assert!(pending_kept(&uploading, 900_000, &HashSet::new()));
+    fn a_placeholder_waits_for_a_copy_of_its_own() {
+        // Sent after our message 100: that one is not its answer, however
+        // recent, and a refresh that has nothing newer leaves it.
+        assert_eq!(answered_placeholders(&[90, 100], &[("pending-1", 100)]), (Vec::new(), 0));
+        // Its copy lands.
+        assert_eq!(answered_placeholders(&[90, 100, 150], &[("pending-1", 100)]), (vec!["pending-1".to_string()], 150));
+        // Two sent before either copy landed: the first copy answers the
+        // first alone, and the second waits for the next.
+        let two = [("pending-1", 100), ("pending-2", 100)];
+        assert_eq!(answered_placeholders(&[100, 150], &two), (vec!["pending-1".to_string()], 150));
+        assert_eq!(answered_placeholders(&[100, 150, 160], &two), (vec!["pending-1".to_string(), "pending-2".to_string()], 160));
+        // The first message in a chat.
+        assert_eq!(answered_placeholders(&[], &[("pending-1", 0)]), (Vec::new(), 0));
+        assert_eq!(answered_placeholders(&[7], &[("pending-1", 0)]), (vec!["pending-1".to_string()], 7));
     }
 
     #[test]

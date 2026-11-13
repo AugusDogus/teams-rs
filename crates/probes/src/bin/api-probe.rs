@@ -1251,6 +1251,24 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "post-timing" => {
+            // How long the requests around a channel post take, none of
+            // them a write: `post-timing <channel id> <team id> [url…]`,
+            // the posts view (what a refresh waits for) three times, then
+            // each URL's preview lookup (what a send with a link waits for).
+            let channel = std::env::args().nth(2).context("channel id")?;
+            let team = std::env::args().nth(3).context("team id")?;
+            for _ in 0..3 {
+                let at = std::time::Instant::now();
+                let page = client.get_channel_posts(&channel, &team).await?;
+                println!("posts view: {} posts in {:.0?}", page.posts.len(), at.elapsed());
+            }
+            for (n, url) in std::env::args().skip(4).enumerate() {
+                let at = std::time::Instant::now();
+                let found = client.url_info(&url).await;
+                println!("preview lookup {n}: {} in {:.0?}", match &found { Ok((title, ..)) if title.is_empty() => "no title".to_string(), Ok(_) => "a title".to_string(), Err(e) => format!("failed ({e:#})").chars().take(120).collect() }, at.elapsed());
+            }
+        }
         "posts" => {
             // Which posts queries a channel accepts: `posts <channel id> <team id>`.
             let channel = std::env::args().nth(2).context("channel id")?;

@@ -33,7 +33,7 @@ impl AppRoot {
                     Ok(page) => {
                         let (roots, threads, follows) = build_thread_view(&my_id, page.posts);
                         this.thread_follow.extend(follows);
-                        let changed = roots != chat!(this).messages || threads != chat!(this).channel_threads;
+                        let changed = !roots.iter().eq(chat!(this).messages.iter().filter(|m| !m.pending)) || threads != chat!(this).channel_threads;
                         if !silent {
                             chat!(this).loading_messages_since = None;
                         }
@@ -43,8 +43,16 @@ impl AppRoot {
                                 .chain(threads.values().flatten())
                                 .flat_map(|m| m.images.iter().map(|i| i.id.clone()))
                                 .collect();
-                            chat!(this).messages = roots;
+                            // Our posts still on their way stay at the end
+                            // until this view carries them: it is asked for
+                            // again and again while one is sent, and took
+                            // the post just sent out of the channel.
+                            let pending = std::mem::take(&mut chat!(this).messages).into_iter().filter(|m| m.pending);
+                            let mut posts = roots;
+                            posts.extend(pending);
+                            chat!(this).messages = posts;
                             chat!(this).channel_threads = threads;
+                            this.settle_pending_messages();
                             // A thread whose root this page does not carry
                             // closes, unless a jump is still paging back to
                             // that root (an older post, opened from the
@@ -58,7 +66,8 @@ impl AppRoot {
                             {
                                 this.set_open_thread(None, cx);
                             }
-                            store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &chat!(this).messages);
+                            let settled: Vec<&MessageVm> = chat!(this).messages.iter().filter(|m| !m.pending).collect();
+                            store::save(&format!("msg-{}.json", store::conv_key(&conv_for_check)), &settled);
                             store::save(&format!("threads-{}.json", store::conv_key(&conv_for_check)), &chat!(this).channel_threads);
                             this.fetch_message_images(image_ids, cx);
                             this.fetch_recording_thumbs(cx);

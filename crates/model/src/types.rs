@@ -205,6 +205,11 @@ pub struct MessageVm {
     /// (or the send fails). Its id is `pending-<ms>`.
     #[serde(default)]
     pub pending: bool,
+    /// On a pending one: the id of our newest message the service had
+    /// when this was sent (0 for none). The service's copy of it is a
+    /// later one of ours.
+    #[serde(default)]
+    pub sent_after: i64,
 }
 
 /// The prefix of a not-yet-confirmed message's id, followed by the send
