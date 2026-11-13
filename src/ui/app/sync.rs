@@ -262,10 +262,11 @@ impl AppRoot {
     }
 
     /// Desktop-notify a new message unless it's ours, the chat is open (in
-    /// any pane: the message is on screen, and a notification for it would
-    /// only nag), the chat is muted, we're on Do not disturb, or the user
-    /// turned notifications off. `TEAMS_NO_NOTIFY=1` disables them outright
-    /// (headless runs).
+    /// any pane) with one of our windows focused, the chat is muted, we're
+    /// on Do not disturb, or the user turned notifications off. An open
+    /// chat in an unfocused window is announced: the window may be covered,
+    /// minimized or on another workspace, and nothing tells us which.
+    /// `TEAMS_NO_NOTIFY=1` disables them outright (headless runs).
     pub(super) fn maybe_notify(&mut self, conv_id: &str, msg: crate::realtime::PushMessage, open: bool, cx: &mut Context<Self>) {
         let skip = |why: &str| log::info!("notification skipped for {conv_id}: {why}");
         if !self.prefs.notifications || std::env::var_os("TEAMS_NO_NOTIFY").is_some() {
@@ -274,8 +275,8 @@ impl AppRoot {
         if msg.sender_mri == format!("8:orgid:{}", self.my_id) {
             return skip("our own message");
         }
-        if open {
-            return skip("the chat is open");
+        if open && self.any_window_active() {
+            return skip("the chat is open in a focused window");
         }
         if !matches!(msg.message_type.as_str(), "RichText/Html" | "Text" | "RichText/Media_Card") {
             return skip(&format!("message type {}", msg.message_type));
