@@ -959,6 +959,55 @@ async fn main() -> Result<()> {
             client.set_consumption_horizon(&conv, *target).await?;
             println!("read {conv} up to {target} (newest {:?})", ids.last());
         }
+        "mention-edit-roundtrip" => {
+            // A message mentioning us, edited keeping the mention and then
+            // without it, each as the app sends an edit: what the service
+            // holds after each (is the span there, does the `mentions`
+            // property name us, is the message's importance still its
+            // own). Writes to the notes chat only, and deletes its message.
+            use teams_core::util::{compose_html_mentions, edit_properties, kept_properties, parse_mentions, Mention};
+            let conv = "48:notes";
+            let people = [Mention::person("Probe", me.clone())];
+            let (html, mentions) = compose_html_mentions("probe mention edit @Probe", &people);
+            client.send_message_with(conv, &html, serde_json::json!({ "mentions": mentions.context("no mention composed")?, "importance": "high" }), &[]).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            let id = msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains("probe mention edit")).map(|m| m.id.clone()).max_by_key(|id| id.parse::<i64>().unwrap_or(0)).context("the probe's message is not in the chat")?;
+            let show = |label: &'static str, msgs: &[teams_core::api::models::Message]| {
+                for m in msgs.iter().filter(|m| m.id == id) {
+                    let content = m.content.as_deref().unwrap_or("");
+                    let named = parse_mentions(m.properties.as_ref());
+                    let mut keys: Vec<String> = m.properties.as_ref().and_then(|p| p.as_object()).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                    keys.sort();
+                    println!(
+                        "{label}: span={} mentions={} naming us={} importance={:?} mentions raw={:?}\n  content={content}\n  properties={keys:?}",
+                        content.contains("schema.skype.com/Mention"),
+                        named.len(),
+                        named.iter().all(|n| n.mri == me) && !named.is_empty(),
+                        m.properties.as_ref().and_then(|p| p.get("importance")),
+                        m.properties.as_ref().and_then(|p| p.get("mentions")).map(|v| v.to_string().replace(&me, "<me>")),
+                    );
+                }
+            };
+            show("sent", &msgs);
+            // `keep`: the message stays, for the app's own edit to be
+            // tried on it (`delete-own 48:notes "probe mention"` after).
+            if std::env::args().nth(2).as_deref() == Some("keep") {
+                return Ok(());
+            }
+            let kept = |msgs: &[teams_core::api::models::Message]| msgs.iter().find(|m| m.id == id).map(|m| kept_properties(m.properties.as_ref())).unwrap_or_default();
+            let (html, mentions) = compose_html_mentions("probe mention edit, edited @Probe", &people);
+            client.edit_message(conv, &id, &html, edit_properties(&kept(&msgs), None, &html, mentions), &[]).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            show("edited keeping it", &msgs);
+            let (html, mentions) = compose_html_mentions("probe mention edit, edited again with no one", &[]);
+            client.edit_message(conv, &id, &html, edit_properties(&kept(&msgs), None, &html, mentions), &[]).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            show("edited without it", &client.get_messages(conv, 5).await?);
+            client.delete_message(conv, &id).await?;
+            println!("deleted {id}");
+        }
         "delete-test" => {
             // What a soft-deleted message looks like afterwards, in the
             // conversation's messages and in /updates. Writes to the notes

@@ -154,6 +154,13 @@ pub struct MessageVm {
     pub reaction_users: HashMap<String, Vec<String>>,
     /// AMS object ids of inline images in this message.
     pub images: Vec<MsgImage>,
+    /// Who each mention in `html` stands for, for an edit to send back.
+    #[serde(default)]
+    pub mentions: Vec<crate::util::SentMention>,
+    /// The properties an edit sends back as they are (see
+    /// `util::edit_properties`).
+    #[serde(default)]
+    pub kept_properties: serde_json::Map<String, serde_json::Value>,
     /// Present if this message was forwarded from elsewhere.
     pub forwarded: Option<ForwardContext>,
     /// A meeting/call recording, drawn as a playable tile.

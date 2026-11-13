@@ -18,6 +18,8 @@ impl AppRoot {
             .zip(&msg.images)
             .map(|(tag, im)| KeptPicture { tag, preview: self.msg_images.get(&im.id).cloned(), dims: self.msg_image_dims.get(&im.id).copied().or(im.w.zip(im.h)) })
             .collect();
+        // Its mentions are `@name`s again, each standing for whom it did.
+        let (html, mentions) = super::html::lift_mentions(&html, &msg.mentions);
         let text = crate::util::message_markdown(&html);
         // Its emoji stay the ones it was sent with.
         let picks = super::html::emoji_picks_in(&msg.html);
@@ -28,6 +30,7 @@ impl AppRoot {
         chat!(self).editing_msg = Some(id);
         chat!(self).editing_images = pictures;
         *chat!(self).composer_emoji.borrow_mut() = picks;
+        *chat!(self).composer_mentions.borrow_mut() = mentions;
         chat!(self).pending_images.clear();
         chat!(self).pending_prefill = Some(text);
         cx.notify();
@@ -254,6 +257,7 @@ impl AppRoot {
         if chat!(self).editing_msg.take().is_some() {
             chat!(self).pending_clear = true;
             chat!(self).composer_emoji.borrow_mut().clear();
+            chat!(self).composer_mentions.borrow_mut().clear();
         }
         chat!(self).editing_images.clear();
         chat!(self).composing_reply = None;
@@ -305,9 +309,15 @@ impl AppRoot {
         if let Some(edit_id) = chat!(self).editing_msg.take() {
             let pane = self.pane;
             let kept_tags: Vec<String> = std::mem::take(&mut chat!(self).editing_images).into_iter().map(|kept| kept.tag).collect();
+            let edited = self.locate_by_id(&edit_id).and_then(|loc| self.msg_at(&loc));
             // A reply stays one: the message it quotes goes back before
             // the new words, as it was sent.
-            let quote = self.locate_by_id(&edit_id).and_then(|loc| self.msg_at(&loc)).and_then(|msg| msg.reply.as_ref()).map(|reply| reply.quote.clone()).filter(|quote| !quote.is_empty());
+            let quote = edited.and_then(|msg| msg.reply.as_ref()).map(|reply| reply.quote.clone()).filter(|quote| !quote.is_empty());
+            // So do its title, importance, files and link previews.
+            let properties = match edited {
+                Some(msg) => crate::util::edit_properties(&msg.kept_properties, msg.links_raw.as_deref(), &body, mentions),
+                None => crate::util::edit_properties(&serde_json::Map::new(), None, &body, mentions),
+            };
             let staged: Vec<OutgoingImage> = std::mem::take(&mut chat!(self).pending_images)
                 .into_iter()
                 .map(|p| {
@@ -345,7 +355,7 @@ impl AppRoot {
                         }
                         ids.push(id);
                     }
-                    client.edit_message(&conv_id, &edit_id, &html, mentions.as_deref(), &ids).await
+                    client.edit_message(&conv_id, &edit_id, &html, properties, &ids).await
                 },
                 move |this, result, cx| {
                     this.enter(pane);
@@ -435,6 +445,8 @@ impl AppRoot {
             reactions: Vec::new(),
             reaction_users: HashMap::new(),
             images: vm_images,
+            mentions: Vec::new(),
+            kept_properties: serde_json::Map::new(),
             links: Vec::new(),
             links_raw: None,
             files: files
@@ -999,9 +1011,9 @@ impl AppRoot {
                 if let Some(first) = replacement.strip_prefix('@') {
                     let mut mentions = chat!(self).composer_mentions.borrow_mut();
                     if !mentions.iter().any(|m| m.name == first) {
-                        let mri = mentions.iter().find(|m| text[range.clone()].strip_prefix('@') == Some(m.name.as_str())).map(|m| m.mri.clone());
-                        if let Some(mri) = mri {
-                            mentions.push(crate::util::Mention { name: first.to_string(), mri });
+                        let whole = mentions.iter().find(|m| text[range.clone()].strip_prefix('@') == Some(m.name.as_str())).cloned();
+                        if let Some(whole) = whole {
+                            mentions.push(crate::util::Mention { name: first.to_string(), ..whole });
                         }
                     }
                 }
@@ -1047,7 +1059,7 @@ impl AppRoot {
         chat!(self).composer_replace_pending = Some((picker.at..cursor, format!("@{name} ")));
         let mut mentions = chat!(self).composer_mentions.borrow_mut();
         if !mentions.iter().any(|m| m.name == name) {
-            mentions.push(crate::util::Mention { name, mri: format!("8:orgid:{id}") });
+            mentions.push(crate::util::Mention::person(name, format!("8:orgid:{id}")));
         }
         drop(mentions);
         self.refresh_composer(cx);
@@ -1289,10 +1301,7 @@ mod image_slot_tests {
     #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
         use super::ChipBackspace::*;
-        let people = vec![
-            crate::util::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
-            crate::util::Mention { name: "Julian".into(), mri: "8:orgid:ko".into() },
-        ];
+        let people = vec![crate::util::Mention::person("Julian Ashford", "8:orgid:ko"), crate::util::Mention::person("Julian", "8:orgid:ko")];
         let text = "hey @Julian Ashford and @Julian [image 2]";
         assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Julian".to_string())));
         assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));

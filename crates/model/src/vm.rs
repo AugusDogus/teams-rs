@@ -570,6 +570,8 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                     .map(String::from),
                 pending: false,
                 images,
+                mentions: crate::util::parse_mentions(m.properties.as_ref()),
+                kept_properties: crate::util::kept_properties(m.properties.as_ref()),
                 files,
                 links,
                 links_raw: m.properties.as_ref().and_then(|p| p.get("links")).and_then(|v| v.as_str()).map(String::from),

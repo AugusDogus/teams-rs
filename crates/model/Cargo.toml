@@ -10,6 +10,4 @@ teams-core = { path = "../core" }
 serde.workspace = true
 chrono.workspace = true
 url.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

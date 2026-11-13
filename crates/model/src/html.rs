@@ -633,6 +633,35 @@ pub fn lift_pictures(html: &str, images: &[MsgImage]) -> (String, Vec<String>) {
     (out, tags)
 }
 
+/// A message's mentions lifted out for editing: each mention link the
+/// processed HTML carries (`<a href="mention:N">Name</a>`, see
+/// [`mentions_to_links`]) becomes `@Name`, the composer's text for one,
+/// and who each name stands for is given back, so an edit keeps the
+/// mentions it does not take out. A link `sent` doesn't name stays a name.
+pub fn lift_mentions(html: &str, sent: &[crate::util::SentMention]) -> (String, Vec<crate::util::Mention>) {
+    const OPEN: &str = "<a href=\"mention:";
+    let mut out = String::with_capacity(html.len());
+    let mut named: Vec<crate::util::Mention> = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(OPEN) {
+        let after = &rest[at + OPEN.len()..];
+        let Some((itemid, after_id)) = after.split_once("\">") else { break };
+        let Some((inner, after_link)) = after_id.split_once("</a>") else { break };
+        out.push_str(&rest[..at]);
+        let name = html_to_text(inner).trim().to_string();
+        if let Some(m) = sent.iter().find(|m| m.itemid == itemid).filter(|_| !name.is_empty() && !inner.contains('<')) {
+            out.push('@');
+            if !named.iter().any(|n| n.name == name) {
+                named.push(crate::util::Mention { name, mri: m.mri.clone(), kind: m.kind.clone() });
+            }
+        }
+        out.push_str(inner);
+        rest = after_link;
+    }
+    out.push_str(rest);
+    (out, named)
+}
+
 /// The tag a picture goes out as, the official client's AMSImage markup,
 /// sized as it sends: 250 tall at most.
 pub fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> String {
@@ -698,6 +727,30 @@ mod message_html_tests {
         let (html, images) = process_message_html("<p>one&nbsp;two</p>\n<p>&nbsp;</p>\n<p>three</p>");
         assert!(images.is_empty());
         assert_eq!(html, "<p>one two</p>\n<p>&nbsp;</p>\n<p>three</p>");
+    }
+
+    #[test]
+    fn an_edit_gets_a_messages_mentions_back_as_at_names() {
+        use crate::util::{Mention, SentMention};
+        let sent = |itemid: &str, mri: &str, kind: &str| SentMention { itemid: itemid.into(), mri: mri.into(), kind: kind.into() };
+        // (The official client sends a name a word a span.)
+        let html = "<p><a href=\"mention:0\">Ada</a> <a href=\"mention:1\">O&#39;Brien</a> and <a href=\"mention:2\">Dev Team</a>, see <a href=\"https://x.io\">x</a> <a href=\"mention:9\">Gone</a></p>";
+        let (lifted, named) = lift_mentions(html, &[sent("0", "8:orgid:a", "person"), sent("1", "8:orgid:a", "person"), sent("2", "19:t@thread.tacv2", "team")]);
+        assert_eq!(lifted, "<p>@Ada @O&#39;Brien and @Dev Team, see <a href=\"https://x.io\">x</a> Gone</p>");
+        assert_eq!(
+            named,
+            vec![
+                Mention::person("Ada", "8:orgid:a"),
+                Mention::person("O'Brien", "8:orgid:a"),
+                Mention { name: "Dev Team".into(), mri: "19:t@thread.tacv2".into(), kind: "team".into() },
+            ]
+        );
+        // What the composer sends for that text is the message again.
+        let (body, property) = crate::util::compose_html_mentions(&crate::util::message_markdown(&lifted), &named);
+        assert_eq!(body.matches("schema.skype.com/Mention").count(), 3, "{body}");
+        let property: serde_json::Value = serde_json::from_str(&property.expect("mentions")).expect("json");
+        assert_eq!(property[2], serde_json::json!({"itemid": 2, "mri": "19:t@thread.tacv2", "mentionType": "team", "displayName": "Dev Team"}));
+        assert_eq!(lift_mentions("<p>no one</p>", &[]), ("<p>no one</p>".to_string(), Vec::new()));
     }
 
     #[test]

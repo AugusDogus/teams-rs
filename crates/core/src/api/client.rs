@@ -555,7 +555,9 @@ impl TeamsClient {
     }
 
     /// Edit one of our messages in place: PUT the new HTML over the old id.
-    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, mentions: Option<&str>, ams_ids: &[String]) -> Result<()> {
+    /// `properties` become the message's (see `util::edit_properties`):
+    /// what it had and isn't named there is gone.
+    pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
         self.write_guard("editing a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -566,10 +568,8 @@ impl TeamsClient {
             "contenttype": "Text",
             "imdisplayname": display_name,
             "from": format!("8:orgid:{user_id}"),
+            "properties": properties,
         });
-        if let Some(mentions) = mentions {
-            body["properties"] = serde_json::json!({ "mentions": mentions });
-        }
         // The pictures the edited message shows, as a send names them.
         if !ams_ids.is_empty() {
             body["amsreferences"] = serde_json::json!(ams_ids);

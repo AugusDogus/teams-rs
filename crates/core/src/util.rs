@@ -374,6 +374,35 @@ pub fn parse_link_previews(properties: Option<&serde_json::Value>) -> Vec<LinkPr
         .collect()
 }
 
+/// The properties of a fetched message that an edit sends back as they
+/// are held (see [`edit_properties`]): its title, importance, cards and
+/// files.
+pub fn kept_properties(properties: Option<&serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
+    const KEPT: [&str; 5] = ["importance", "subject", "title", "cards", "files"];
+    let Some(held) = properties.and_then(|p| p.as_object()) else { return serde_json::Map::new() };
+    KEPT.iter().filter_map(|key| held.get(*key).map(|value| (key.to_string(), value.clone()))).collect()
+}
+
+/// What an edit sends as the message's properties. The service replaces a
+/// message's properties with an edit's (one that sent `mentions` alone
+/// took the message's `importance` off, 2026-11-13), so what the message
+/// had goes back, as the official client sends it: `kept` (see
+/// [`kept_properties`]), of its `links` the previews of the links the
+/// edited body still has, and the mentions that body makes.
+pub fn edit_properties(kept: &serde_json::Map<String, serde_json::Value>, links: Option<&str>, html: &str, mentions: Option<String>) -> serde_json::Value {
+    let hrefs = composed_hrefs(html);
+    let links: Vec<serde_json::Value> = links
+        .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|link| link.get("url").and_then(|u| u.as_str()).is_some_and(|url| hrefs.contains(&url.replace("&amp;", "&"))))
+        .collect();
+    let mut properties = kept.clone();
+    properties.insert("links".into(), serde_json::Value::String(serde_json::Value::Array(links).to_string()));
+    properties.insert("mentions".into(), serde_json::Value::String(mentions.unwrap_or_else(|| "[]".into())));
+    serde_json::Value::Object(properties)
+}
+
 /// A `links` entry for a URL we composed, shaped as the official client
 /// sends it: what `urlp/v1/url/info` said about the page.
 pub fn link_property_entry(itemid: usize, url: &str, title: &str, description: &str, thumbnail: &str) -> serde_json::Value {
@@ -526,6 +555,45 @@ pub struct Mention {
     pub name: String,
     /// `8:orgid:<object id>`.
     pub mri: String,
+    /// The service's `mentionType`: `person` for someone picked here; a
+    /// message being edited may name a `bot` or a `team` too, and goes
+    /// back naming it as it did.
+    pub kind: String,
+}
+
+impl Mention {
+    pub fn person(name: impl Into<String>, mri: impl Into<String>) -> Self {
+        Self { name: name.into(), mri: mri.into(), kind: "person".into() }
+    }
+}
+
+/// One of a fetched message's mentions: which mention span of its body
+/// (the span's `itemid`) stands for whom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentMention {
+    pub itemid: String,
+    pub mri: String,
+    pub kind: String,
+}
+
+/// A message's mentions, from its `properties.mentions` (a JSON array as
+/// a string: `[{"itemid":0,"mri":"8:orgid:…","mentionType":"person",…}]`).
+pub fn parse_mentions(properties: Option<&serde_json::Value>) -> Vec<SentMention> {
+    let Some(raw) = properties.and_then(|p| p.get("mentions")).and_then(|m| m.as_str()) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(mentions)) = serde_json::from_str::<serde_json::Value>(raw) else { return Vec::new() };
+    mentions
+        .iter()
+        .filter_map(|m| {
+            let itemid = match m.get("itemid")? {
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::String(s) => s.clone(),
+                _ => return None,
+            };
+            let mri = m.get("mri")?.as_str()?.to_string();
+            let kind = m.get("mentionType").and_then(|k| k.as_str()).unwrap_or("person").to_string();
+            Some(SentMention { itemid, mri, kind })
+        })
+        .collect()
 }
 
 /// Where each `@name` of `mentions` stands in `text`: the range of the
@@ -571,7 +639,7 @@ pub fn compose_html_mentions(text: &str, mentions: &[Mention]) -> (String, Optio
         used.push(serde_json::json!({
             "itemid": n,
             "mri": m.mri,
-            "mentionType": "person",
+            "mentionType": m.kind,
             "displayName": m.name,
         }));
         rest_from = range.end;
@@ -1070,10 +1138,7 @@ mod href_tests {
 
     #[test]
     fn composed_mentions_become_spans_with_their_property() {
-        let people = vec![
-            super::Mention { name: "Julian".into(), mri: "8:orgid:k".into() },
-            super::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
-        ];
+        let people = vec![super::Mention::person("Julian", "8:orgid:k"), super::Mention::person("Julian Ashford", "8:orgid:ko")];
         let (html, property) = super::compose_html_mentions("hey @Julian Ashford, see *this* @nobody\n@Julian", &people);
         assert_eq!(
             html,
@@ -1091,11 +1156,50 @@ mod href_tests {
     }
 
     #[test]
+    fn an_edit_sends_back_what_the_message_had() {
+        let held = serde_json::json!({
+            "importance": "high",
+            "subject": "Release",
+            "files": "[{\"fileName\":\"a.txt\"}]",
+            "emotions": [{"key": "like"}],
+            "mentions": "[{\"itemid\":0,\"mri\":\"8:orgid:k\"}]",
+            "links": "[]",
+        });
+        let kept = super::kept_properties(Some(&held));
+        assert_eq!(kept.keys().map(String::as_str).collect::<Vec<_>>(), vec!["importance", "subject", "files"]);
+        let links = "[{\"itemid\":\"0\",\"url\":\"https://x.io/a?b=1&amp;c=2\"},{\"itemid\":\"1\",\"url\":\"https://gone.io\"}]";
+        let sent = super::edit_properties(&kept, Some(links), "<p>see <a href=\"https://x.io/a?b=1&amp;c=2\">x</a></p>", None);
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "importance": "high",
+                "subject": "Release",
+                "files": "[{\"fileName\":\"a.txt\"}]",
+                "links": "[{\"itemid\":\"0\",\"url\":\"https://x.io/a?b=1&amp;c=2\"}]",
+                "mentions": "[]",
+            })
+        );
+        let sent = super::edit_properties(&serde_json::Map::new(), None, "<p>hi</p>", Some("[{\"itemid\":0}]".into()));
+        assert_eq!(sent, serde_json::json!({ "links": "[]", "mentions": "[{\"itemid\":0}]" }));
+    }
+
+    #[test]
+    fn a_messages_mentions_are_read_from_its_property() {
+        let properties = serde_json::json!({ "mentions": "[{\"@type\":\"http://schema.skype.com/Mention\",\"itemid\":0,\"mri\":\"8:orgid:k\",\"mentionType\":\"person\",\"displayName\":\"Julian\"},{\"itemid\":\"1\",\"mri\":\"19:t@thread.tacv2\",\"mentionType\":\"team\"}]" });
+        assert_eq!(
+            super::parse_mentions(Some(&properties)),
+            vec![
+                super::SentMention { itemid: "0".into(), mri: "8:orgid:k".into(), kind: "person".into() },
+                super::SentMention { itemid: "1".into(), mri: "19:t@thread.tacv2".into(), kind: "team".into() },
+            ]
+        );
+        assert!(super::parse_mentions(Some(&serde_json::json!({ "mentions": "[]" }))).is_empty());
+        assert!(super::parse_mentions(None).is_empty());
+    }
+
+    #[test]
     fn mention_spans_cover_the_at_and_the_longest_name() {
-        let people = vec![
-            super::Mention { name: "Julian".into(), mri: "8:orgid:k".into() },
-            super::Mention { name: "Julian Ashford".into(), mri: "8:orgid:ko".into() },
-        ];
+        let people = vec![super::Mention::person("Julian", "8:orgid:k"), super::Mention::person("Julian Ashford", "8:orgid:ko")];
         let t = "hey @Julian Ashford, @nobody and @Julian, mail a@b";
         let found: Vec<(&str, usize)> = super::mention_spans(t, &people).into_iter().map(|(r, ix)| (&t[r], ix)).collect();
         assert_eq!(found, vec![("@Julian Ashford", 1), ("@Julian", 0)]);
