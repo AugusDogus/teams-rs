@@ -55,6 +55,10 @@ pub struct ChatPane {
     pub(super) transcript_order_base: u64,
     pub(super) transcript_items: Vec<(String, u64)>,
     pub(super) transcript_last_own: Option<usize>,
+    /// The messages that have had a receipt's line under them since the
+    /// transcript's last message became the one it is (its id is kept
+    /// beside them): see `AppRoot::note_receipt_lines`.
+    pub(super) receipt_lines: (Option<String>, Vec<String>),
     pub(super) transcript_reset: bool,
     pub(super) transcript_following_on_leave: bool,
     pub(super) read_sent: Option<(String, String)>,
@@ -223,6 +227,7 @@ impl ChatPane {
             transcript_order_base: 0,
             transcript_items: Vec::new(),
             transcript_last_own: None,
+            receipt_lines: (None, Vec::new()),
             transcript_reset: false,
             transcript_following_on_leave: false,
             read_sent: None,

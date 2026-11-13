@@ -5,6 +5,11 @@ use gpui_base::ElementExt as _;
 /// the transcript is at its end: where the typing tab stands.
 const COMPOSER_AIR: f32 = 38.;
 
+/// The height a message's reactions are given, whatever their chips come
+/// to: what the room above the composer gives up for the last message's
+/// is then exactly what they take (see `AppRoot::last_reactions_room`).
+const REACTIONS_H: f32 = 26.;
+
 /// A code block to render (see [`AppRoot::render_code_block`]).
 pub(super) struct CodeBlock<'a> {
     pub(super) msg_id: &'a str,
@@ -828,6 +833,56 @@ impl AppRoot {
         Some(div().absolute().inset_0().rounded(px(12.)).bg(wash).into_any_element())
     }
 
+    /// The two messages of ours a receipt stands under: our newest (Sending
+    /// or Not sent while it is on its way; Sent or Seen once the chat's
+    /// read position is known), and the newest they have seen, when that
+    /// is an earlier one, which keeps its Seen as Teams shows where they
+    /// read to.
+    fn receipt_messages(&self) -> (Option<usize>, Option<usize>) {
+        let messages = &chat!(self).messages;
+        let last_own = chat!(self).transcript_last_own.filter(|ix| messages.get(*ix).is_some_and(|m| m.pending || self.is_seen(m).is_some()));
+        let last_seen = messages.iter().rposition(|m| m.from_me && self.is_seen(m) == Some(true)).filter(|ix| Some(*ix) != chat!(self).transcript_last_own);
+        (last_own, last_seen)
+    }
+
+    /// Keep which messages have had a receipt's line since the last
+    /// message came: one that loses its receipt meanwhile (they read on,
+    /// and Seen moved to a newer message) keeps the line's height, empty,
+    /// so nothing in the transcript moves; the room closes when the next
+    /// message comes, which moves the transcript anyway.
+    pub(super) fn note_receipt_lines(&mut self) {
+        let last = chat!(self).messages.last().map(|m| m.id.clone());
+        let (a, b) = self.receipt_messages();
+        let now: Vec<String> = [a, b].into_iter().flatten().filter_map(|ix| chat!(self).messages.get(ix)).map(|m| m.id.clone()).collect();
+        let held = std::mem::take(&mut chat!(self).receipt_lines);
+        chat!(self).receipt_lines = receipt_lines_after(held, last, now);
+    }
+
+    /// What the room above the composer gives up to the reactions under
+    /// the transcript's last message, so that their coming moves nothing:
+    /// the message grows by their row and the room under it shrinks by as
+    /// much. Not while someone types (the typing tab stands in that room)
+    /// and not for a post, whose reactions are inside its card.
+    fn last_reactions_room(&self) -> f32 {
+        let Some(last) = chat!(self).messages.last() else { return 0. };
+        if last.reactions.is_empty() || last.thread_root.as_deref() == Some(last.id.as_str()) || self.typing_line().is_some() {
+            return 0.;
+        }
+        // (What the row adds to its message's column: its own height, the
+        // room over it, and the column's gap where it is a part of the
+        // column; under a receipt's line it shares that line's part.)
+        let over = if last.from_me && self.prefs.own_bubbles {
+            UNDER_BUBBLE + OWN_BUBBLE_GAP
+        } else if self.prefs.own_bubbles && last.recording.is_none() {
+            UNDER_BUBBLE + BUBBLE_COLUMN_GAP
+        } else if chat!(self).receipt_lines.1.contains(&last.id) {
+            UNDER_WORDS
+        } else {
+            UNDER_WORDS + WORDS_COLUMN_GAP
+        };
+        REACTIONS_H + over
+    }
+
     pub(super) fn is_seen(&self, msg: &MessageVm) -> Option<bool> {
         let read_until = chat!(self).read_until?;
         let id = msg.id.parse::<i64>().ok()?;
@@ -1501,6 +1556,7 @@ impl AppRoot {
 
         self.debug_live_row();
         self.reconcile_transcript_list();
+        self.note_receipt_lines();
         self.fetch_reaction_art(cx);
         if std::mem::take(&mut chat!(self).transcript_reset) {
             chat!(self).transcript_list.set_follow_mode(FollowMode::Tail);
@@ -1599,7 +1655,7 @@ impl AppRoot {
                                 // Room below the last message for the composer
                                 // overlay and the typing tab on its top
                                 // edge (see `render_typing`).
-                                .pb(px(composer_h + COMPOSER_AIR)),
+                                .pb(px(composer_h + COMPOSER_AIR - self.last_reactions_room())),
                             ),
                     )
                     .child(wheel_capture)
@@ -1947,6 +2003,9 @@ impl AppRoot {
         } else {
             is_last_own.then(|| self.is_seen(msg)).flatten().map(|seen| if seen { Receipt::Seen } else { Receipt::Sent })
         };
+        // A receipt that was under this message and has moved on: its
+        // line stays, empty (see `note_receipt_lines`).
+        let receipt_held = receipt.is_none() && chat!(self).receipt_lines.1.contains(&msg.id);
         // In a group, who has read this far (a 1:1 needs no list).
         let seen_by: Vec<(String, String)> = match (receipt, chat!(self).selected.as_deref().and_then(|id| self.find_chat(id))) {
             (Some(Receipt::Seen), Some(chat)) if chat.user_id.is_none() && chat.member_ids.len() >= 2 => {
@@ -2014,7 +2073,7 @@ impl AppRoot {
                         .min_w_0()
                         .max_w_full()
                         .items_end()
-                        .gap(px(2.))
+                        .gap(px(OWN_BUBBLE_GAP))
                         .when_some(msg.forwarded.as_ref(), |d, fwd| {
                             d.child(self.render_forward_header(fwd, cx))
                         })
@@ -2089,10 +2148,13 @@ impl AppRoot {
                         )
                         .when(!msg.reactions.is_empty(), |d| d.child(reactions_under(self.render_reactions(msg, t, cx))))
                         .children(self.render_thread_pill(msg, &t, cx))
-                        .when(!followed || receipt.is_some(), |d| d.child(
+                        .when(!followed || receipt.is_some() || receipt_held, |d| d.child(
                             h_flex()
                                 .gap(px(6.))
                                 .items_center()
+                                // (A line kept for a receipt that moved on,
+                                // under a message timed further down.)
+                                .when(followed && receipt_held, |d| d.invisible())
                                 .child(self.header_stand_in(
                                     msg,
                                     div()
@@ -2154,7 +2216,10 @@ impl AppRoot {
         let picked = self.view == AppView::Activity && self.activity_peek_msg.as_deref() == Some(msg.id.as_str());
         // Whether ours went and was read: a quiet line of its own after the
         // message (and its reactions), never between two messages.
-        let delivery = receipt.filter(|_| msg.from_me).map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx));
+        let delivery = receipt
+            .filter(|_| msg.from_me)
+            .map(|receipt| self.receipt_el(receipt, &seen_by, ix, &t, cx))
+            .or_else(|| receipt_held.then(|| div().invisible().text_size(px(11.5)).child("Seen").into_any_element()));
         h_flex()
             .group(row_group)
             .w_full()
@@ -2192,7 +2257,7 @@ impl AppRoot {
                     .min_w_0()
                     .max_w_full()
                     .items_start()
-                    .gap(px(if bubble { 3. } else { 1. }))
+                    .gap(px(if bubble { BUBBLE_COLUMN_GAP } else { WORDS_COLUMN_GAP }))
                     .when(!continued, |col| {
                         col.child(self.header_stand_in(
                             msg,
@@ -2290,7 +2355,7 @@ impl AppRoot {
                         if bubble {
                             d.children(reactions.map(reactions_under)).children(delivery)
                         } else {
-                            d.child(v_flex().mt(px(3.)).gap(px(3.)).items_start().children(reactions.map(|r| r.into_any_element())).children(delivery))
+                            d.child(v_flex().mt(px(UNDER_WORDS)).gap(px(UNDER_WORDS)).items_start().children(reactions.map(reactions_row)).children(delivery))
                         }
                     }),
             )
@@ -2356,8 +2421,43 @@ fn incoming_surface(t: &Theme) -> Hsla {
 /// it sets): over the edge by a couple of pixels they read as a slip, not
 /// as the bubble's.
 fn reactions_under(reactions: impl IntoElement) -> gpui::Div {
-    div().mt(px(1.)).child(reactions)
+    reactions_row(reactions).mt(px(UNDER_BUBBLE))
 }
+
+/// The messages with a receipt's line (see `AppRoot::note_receipt_lines`):
+/// `held` is those since the last message became `held.0`, `now` those a
+/// receipt stands under at present, `last` the last message's id. While
+/// the last message is the same one, a line once had is kept; a new last
+/// message starts over from `now`.
+fn receipt_lines_after(held: (Option<String>, Vec<String>), last: Option<String>, now: Vec<String>) -> (Option<String>, Vec<String>) {
+    let (since, mut lines) = held;
+    if since != last {
+        return (last, now);
+    }
+    for id in now {
+        if !lines.contains(&id) {
+            lines.push(id);
+        }
+    }
+    (last, lines)
+}
+
+/// A message's reactions in a row of one height (`REACTIONS_H`).
+fn reactions_row(reactions: impl IntoElement) -> gpui::Div {
+    div().h(px(REACTIONS_H)).flex().items_center().child(reactions)
+}
+
+/// The room between a bubble and the reactions under it.
+const UNDER_BUBBLE: f32 = 1.;
+/// The gap our own bubble's column sets between its parts.
+const OWN_BUBBLE_GAP: f32 = 2.;
+/// The gap between the parts of someone else's message: in a bubble, and
+/// as words under their name.
+const BUBBLE_COLUMN_GAP: f32 = 3.;
+const WORDS_COLUMN_GAP: f32 = 1.;
+/// The room between a message's words and what is under them (its
+/// reactions, its receipt), and between those two.
+const UNDER_WORDS: f32 = 3.;
 
 /// A message's time: today's the time of day alone (its divider says
 /// "Today"), an older one's with its date too, which its divider may be
@@ -2367,6 +2467,25 @@ fn clock_time(msg: &MessageVm) -> String {
     match chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local)) {
         Ok(d) => d.format("%-I:%M %p").to_string(),
         Err(_) => msg.time.clone(),
+    }
+}
+
+#[cfg(test)]
+mod receipt_line_tests {
+    use super::receipt_lines_after;
+
+    #[test]
+    fn a_receipts_line_is_kept_until_the_next_message_comes() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        // A was seen; B, our newest, says Sent: a line under each.
+        let held = receipt_lines_after((None, Vec::new()), Some("B".into()), ids(&["B", "A"]));
+        assert_eq!(held, (Some("B".into()), ids(&["B", "A"])));
+        // They read B: Seen is B's alone, and A keeps its line.
+        let held = receipt_lines_after(held, Some("B".into()), ids(&["B"]));
+        assert_eq!(held, (Some("B".into()), ids(&["B", "A"])));
+        // The next message: A's line closes as the transcript moves anyway.
+        let held = receipt_lines_after(held, Some("C".into()), ids(&["B"]));
+        assert_eq!(held, (Some("C".into()), ids(&["B"])));
     }
 }
 
