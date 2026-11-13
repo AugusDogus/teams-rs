@@ -840,9 +840,25 @@ impl AppRoot {
     /// read to.
     fn receipt_messages(&self) -> (Option<usize>, Option<usize>) {
         let messages = &chat!(self).messages;
-        let last_own = chat!(self).transcript_last_own.filter(|ix| messages.get(*ix).is_some_and(|m| m.pending || self.is_seen(m).is_some()));
+        let last_own = chat!(self)
+            .transcript_last_own
+            .filter(|ix| messages.get(*ix).is_some_and(|m| if m.pending { self.pending_receipt().is_some() } else { self.is_seen(m).is_some() }));
         let last_seen = messages.iter().rposition(|m| m.from_me && self.is_seen(m) == Some(true)).filter(|ix| Some(*ix) != chat!(self).transcript_last_own);
         (last_own, last_seen)
+    }
+
+    /// What stands under a message of ours still on its way: Not sent
+    /// when its send failed; Sending where Sent will take its place (the
+    /// chat's read position is known); and nothing in a chat with no
+    /// receipts (a channel, the notes chat), where the line came for the
+    /// half second of the send and went, moving the transcript twice.
+    /// Such a message's words are drawn faint instead.
+    fn pending_receipt(&self) -> Option<Receipt> {
+        if chat!(self).failed_send.is_some() && !chat!(self).sending {
+            Some(Receipt::Failed)
+        } else {
+            chat!(self).read_until.map(|_| Receipt::Sending)
+        }
     }
 
     /// Keep which messages have had a receipt's line since the last
@@ -1999,10 +2015,13 @@ impl AppRoot {
         // Sending, Not sent, Sent or Seen under our newest message, and
         // Seen under the newest they have seen (`is_last_own` is either).
         let receipt: Option<Receipt> = if msg.pending {
-            Some(if chat!(self).failed_send.is_some() && !chat!(self).sending { Receipt::Failed } else { Receipt::Sending })
+            self.pending_receipt()
         } else {
             is_last_own.then(|| self.is_seen(msg)).flatten().map(|seen| if seen { Receipt::Seen } else { Receipt::Sent })
         };
+        // On its way with no line to say so (see `pending_receipt`): its
+        // words are faint until the service has it.
+        let body = if msg.pending && receipt.is_none() { div().opacity(0.55).child(body).into_any_element() } else { body };
         // A receipt that was under this message and has moved on: its
         // line stays, empty (see `note_receipt_lines`).
         let receipt_held = receipt.is_none() && chat!(self).receipt_lines.1.contains(&msg.id);
