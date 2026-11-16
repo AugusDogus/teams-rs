@@ -590,6 +590,12 @@ impl TextStyler for ComposerStyler {
         out
     }
 
+    /// A picked person's chip and a picture are each one thing: the caret
+    /// steps over them, and a selection holds all of one or none of it.
+    fn atoms(&self, text: &Rope) -> Vec<Range<usize>> {
+        self.marks(&text.to_string()).into_iter().map(|(range, _)| range).collect()
+    }
+
     fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
         let text = text.to_string();
         let range = range.start.min(text.len())..range.end.min(text.len());

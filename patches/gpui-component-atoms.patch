@@ -1,0 +1,160 @@
+diff --git a/crates/base/src/input/base/movement.rs b/crates/base/src/input/base/movement.rs
+index 24e7beb..656064c 100644
+--- a/crates/base/src/input/base/movement.rs
++++ b/crates/base/src/input/base/movement.rs
+@@ -46,7 +46,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         cx: &mut Context<Self>,
+     ) {
+         self.undo_manager.break_transaction_coalescing();
+-        let offset = offset.clamp(0, self.text.len());
++        let offset = self.atom_stop(self.cursor(), offset.clamp(0, self.text.len()));
+         self.cursor_line_end_affinity = false;
+         self.selected_range = (offset..offset).into();
+         self.scroll_to(offset, direction, cx);
+@@ -141,7 +141,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         } else {
+             MoveDirection::Down
+         };
+-        let new_offset = self.to_buffer(new_offset).min(self.text.len());
++        let new_offset = self.atom_edge(self.to_buffer(new_offset).min(self.text.len()));
+         self.move_to(new_offset, Some(direction), cx);
+         // Set back the preferred_column
+         self.preferred_column = was_preferred_column;
+diff --git a/crates/base/src/input/base/selection.rs b/crates/base/src/input/base/selection.rs
+index 8f7a92e..432b864 100644
+--- a/crates/base/src/input/base/selection.rs
++++ b/crates/base/src/input/base/selection.rs
+@@ -22,7 +22,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             let Some(range) = TextSelector::word_range(&self.text, offset) else {
+                 return;
+             };
+-            range
++            self.cover_atoms(range)
+         };
+ 
+         self.undo_manager.break_transaction_coalescing();
+diff --git a/crates/base/src/input/base/state.rs b/crates/base/src/input/base/state.rs
+index 8c60595..11a9c93 100644
+--- a/crates/base/src/input/base/state.rs
++++ b/crates/base/src/input/base/state.rs
+@@ -787,6 +787,29 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+     }
+ 
++    /// The styler's atoms in the text as it is now.
++    fn atoms(&self) -> Vec<Range<usize>> {
++        self.text_styler.as_ref().map(|styler| styler.atoms(&self.text)).unwrap_or_default()
++    }
++
++    /// Where a caret going from `from` to `to` comes to rest: an atom is
++    /// stepped over whole.
++    pub(super) fn atom_stop(&self, from: usize, to: usize) -> usize {
++        crate::input::highlighting::atom_stop(&self.atoms(), from, to)
++    }
++
++    /// `offset`, or the nearer edge of the atom it is inside: where a
++    /// click or a move from another row lands.
++    pub(super) fn atom_edge(&self, offset: usize) -> usize {
++        crate::input::highlighting::atom_edge(&self.atoms(), offset)
++    }
++
++    /// `range` grown to hold the whole of each atom it cuts into.
++    pub(super) fn cover_atoms(&self, range: Range<usize>) -> Range<usize> {
++        let atoms = self.atoms();
++        crate::input::highlighting::atom_stop(&atoms, usize::MAX, range.start)..crate::input::highlighting::atom_stop(&atoms, 0, range.end)
++    }
++
+     /// After the text changed under inlays: the wrap map takes the text
+     /// itself, and the inlays are asked for again at the next paint.
+     pub(super) fn drop_inlays_for_edit(&mut self, cx: &mut Context<Self>) {
+@@ -1602,6 +1625,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         let offset = self.previous_start_of_word();
++        let offset = self.atom_stop(self.cursor(), offset);
+         self.replace_text_in_range_silent(
+             Some(self.range_to_utf16(&(offset..self.cursor()))),
+             "",
+@@ -1624,6 +1648,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         let offset = self.next_end_of_word();
++        let offset = self.atom_stop(self.cursor(), offset);
+         self.replace_text_in_range_silent(
+             Some(self.range_to_utf16(&(self.cursor()..offset))),
+             "",
+@@ -1756,7 +1781,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         self.selecting = true;
+-        let offset = self.index_for_mouse_position(event.position);
++        let offset = self.atom_edge(self.index_for_mouse_position(event.position));
+ 
+         if M::on_click(self, event, offset, window, cx) {
+             return;
+@@ -2267,7 +2292,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+     pub(crate) fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+         M::clear_inline_completion(self, cx);
+ 
+-        let offset = offset.clamp(0, self.text.len());
++        let offset = self.atom_stop(self.cursor(), offset.clamp(0, self.text.len()));
+         if self.selection_reversed {
+             self.selected_range.start = offset
+         } else {
+@@ -2477,7 +2502,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         }
+ 
+         self.auto_scroll.last_drag_position = Some(event.position);
+-        let offset = self.index_for_mouse_position(event.position);
++        let offset = self.atom_edge(self.index_for_mouse_position(event.position));
+         self.select_to(offset, cx);
+ 
+         if !self.is_single_line() {
+@@ -2488,7 +2513,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+                 let current = state.scroll_handle.offset();
+                 state.update_scroll_offset(Some(point(current.x, current.y + delta)), cx);
+                 if let Some(pos) = state.auto_scroll.last_drag_position {
+-                    let offset = state.index_for_mouse_position(pos);
++                    let offset = state.atom_edge(state.index_for_mouse_position(pos));
+                     state.select_to(offset, cx);
+                 }
+             });
+diff --git a/crates/base/src/input/editor/highlighting.rs b/crates/base/src/input/editor/highlighting.rs
+index e07ea8a..9480e37 100644
+--- a/crates/base/src/input/editor/highlighting.rs
++++ b/crates/base/src/input/editor/highlighting.rs
+@@ -119,6 +119,34 @@ pub trait TextStyler {
+         let _ = (text, piece, size, window, cx);
+         None
+     }
++
++    /// Byte ranges of `text` the caret never stands inside, ordered: a
++    /// chip drawn over a name, which is one thing to whoever reads it. The
++    /// caret steps over one, a selection takes all of it or none, and a
++    /// click on it lands at its nearer edge. None by default.
++    fn atoms(&self, text: &Rope) -> Vec<Range<usize>> {
++        let _ = text;
++        Vec::new()
++    }
++}
++
++/// Where a caret going from `from` to `to` comes to rest: at `to`, or,
++/// with `to` inside an atom, at the atom's far edge the way it is going.
++pub(crate) fn atom_stop(atoms: &[Range<usize>], from: usize, to: usize) -> usize {
++    match atoms.iter().find(|atom| atom.start < to && to < atom.end) {
++        Some(atom) if to > from => atom.end,
++        Some(atom) => atom.start,
++        None => to,
++    }
++}
++
++/// `offset`, or, inside an atom, the atom's nearer edge.
++pub(crate) fn atom_edge(atoms: &[Range<usize>], offset: usize) -> usize {
++    match atoms.iter().find(|atom| atom.start < offset && offset < atom.end) {
++        Some(atom) if offset - atom.start < atom.end - offset => atom.start,
++        Some(atom) => atom.end,
++        None => offset,
++    }
+ }
+ 
+ /// Where buffer byte `offset` is drawn in a text with `inlays`: after every

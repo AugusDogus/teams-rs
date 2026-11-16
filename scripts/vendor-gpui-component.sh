@@ -183,6 +183,13 @@
 #                                and Down pass them. Up and Down also work
 #                                in display offsets, so they keep their
 #                                line past an inlay's padding.
+#   gpui-component-atoms.patch
+#                                TextStyler::atoms: ranges the caret never
+#                                stands inside (a chip drawn over a name).
+#                                An arrow, a word move and a delete step
+#                                over one whole, a selection grows to hold
+#                                all of it, and a click or a move from
+#                                another row lands at its nearer edge.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -208,7 +215,7 @@ selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
 table-edge-space text-plates
-mention-chips block-edges tall-lines"
+mention-chips block-edges tall-lines atoms"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone
