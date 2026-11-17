@@ -842,7 +842,7 @@ impl Theme {
     /// toward white (dark) or black (light) and the borders take a quarter
     /// of that, toward the text as it was.
     pub fn with_look(mut self, look: Look) -> Self {
-        self.glass_opacity = glass_opacity(look, SOLID_GLASS.load(std::sync::atomic::Ordering::Relaxed));
+        self.glass_opacity = glass_opacity(look, solid_glass());
         let contrast = look.contrast.clamp(50, 200);
         if contrast == 100 {
             return self;
@@ -1179,6 +1179,11 @@ static SOLID_GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// sharp, over its own text.
 pub fn set_solid_glass(on: bool) {
     SOLID_GLASS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether glass is drawn solid whatever the setting ([`set_solid_glass`]).
+pub fn solid_glass() -> bool {
+    SOLID_GLASS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// How opaque glass is: the look's setting, or solid where nothing

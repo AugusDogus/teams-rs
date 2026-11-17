@@ -233,13 +233,16 @@ impl AppRoot {
     }
 
     /// A slider with its value beside it and, once it has left its
-    /// default, a reset arrow before it, as T3 Code lays them out.
+    /// default, a reset arrow before it, as T3 Code lays them out. One
+    /// whose setting has no effect for now is `held`: dimmed, not to be
+    /// moved, with no reset.
     fn slider_control(
         &self,
         id: &'static str,
         state: &Entity<SliderState>,
         value_label: String,
         reset: SliderReset,
+        held: bool,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -249,7 +252,8 @@ impl AppRoot {
             .flex()
             .items_center()
             .gap(px(12.))
-            .when(!at_default, |d| {
+            .when(held, |d| d.opacity(0.45))
+            .when(!at_default && !held, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("{id}-reset")))
@@ -269,7 +273,7 @@ impl AppRoot {
             })
             // The filled stretch in the accent, as a switch that is on, under a white thumb:
             // where it stands shows without reading the number after it.
-            .child(div().w(px(150.)).child(Slider::new(state).bg(theme.accent).text_color(gpui::white())))
+            .child(div().w(px(150.)).child(Slider::new(state).disabled(held).bg(theme.accent).text_color(gpui::white())))
             .child(
                 div()
                     // Plain text after its slider: it isn't a field to type in.
@@ -290,11 +294,18 @@ impl AppRoot {
     /// the fonts.
     fn render_interface_settings(&mut self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let label = |text: &'static str| section_title(theme, text);
+        let solid_glass = crate::theme::solid_glass();
+        let glass_note = if solid_glass {
+            "Off while Teams runs without the graphics card: menus, dialogs, and the composer are solid. Your setting is kept."
+        } else {
+            "Higher values make menus, dialogs, and the composer more solid."
+        };
         let contrast = self.slider_control(
             "contrast",
             &self.contrast_slider,
             format!("{}%", self.prefs.contrast),
             SliderReset { default: 100., at_default: self.prefs.contrast == 100, set: Box::new(|this, window, cx| this.set_contrast(100, window, cx)) },
+            false,
             theme,
             cx,
         );
@@ -303,6 +314,10 @@ impl AppRoot {
             &self.glass_slider,
             format!("{}%", self.prefs.glass_opacity),
             SliderReset { default: 80., at_default: self.prefs.glass_opacity == 80, set: Box::new(|this, window, cx| this.set_glass_opacity(80, window, cx)) },
+            // Glass is solid while the window draws on the processor: the
+            // setting is kept, and does nothing until the graphics card is
+            // back.
+            solid_glass,
             theme,
             cx,
         );
@@ -311,6 +326,7 @@ impl AppRoot {
             &self.motion_slider,
             format!("{} ms", self.prefs.panel_animation_ms),
             SliderReset { default: 200., at_default: self.prefs.panel_animation_ms == 200, set: Box::new(|this, _, cx| this.set_panel_animation_ms(200, cx)) },
+            false,
             theme,
             cx,
         );
@@ -337,7 +353,7 @@ impl AppRoot {
                     setting_row(theme, "Message bubbles", "Show messages in bubbles, yours on the right, as Teams does. Off: every message reads down one column.", bubbles_toggle.into_any_element()),
                     setting_row(theme, "Teams in the sidebar", "List your teams and their channels under your chats, as Teams does. Off: each team is a tile down the window's edge.", teams_toggle.into_any_element()),
                     setting_row(theme, "Contrast", "Adjust the contrast of colors and borders across the interface.", contrast),
-                    setting_row(theme, "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", glass),
+                    setting_row(theme, "Glass opacity", glass_note, glass),
                 ],
             )
             .into_any_element(),
