@@ -2541,6 +2541,7 @@ impl AppRoot {
         // Marks a session boundary in the log and proves which binary is
         // running — a report with no "app start" line means an old build.
         reflow_log(concat!("app start (built ", env!("BUILD_STAMP"), ")"));
+        crate::report_window_renderer(window.gpu_specs());
         this.hydrate_from_cache();
         for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
             this.install_composer_styler(pane, cx);

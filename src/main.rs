@@ -212,6 +212,61 @@ fn install_panic_hook(notices: Notices) {
     }));
 }
 
+/// The desktop notification's title when the window draws on the
+/// processor.
+const SOFTWARE_RENDERING: &str = "Teams is running without the graphics card";
+
+/// What the desktop says under [`SOFTWARE_RENDERING`]: what it means for
+/// the app, and the one cause there is a remedy for.
+fn software_rendering_body(device: &str) -> String {
+    format!("It is drawing on the processor ({device}), so it will be slow and use more power. If the graphics driver was updated since the computer last started, restarting the computer brings the graphics card back.")
+}
+
+/// What the window draws with goes in the log. Drawing on the processor
+/// (Mesa's llvmpipe, when the graphics driver can't be used) is said on
+/// the desktop too, through `notify` (a summary and a body), unless
+/// `notices` are off: the app works there, slowly, and nothing else says
+/// why.
+fn report_renderer(specs: Option<&gpui::GpuSpecs>, notices: Notices, notify: impl FnOnce(&str, &str) -> Result<()>) {
+    let Some(specs) = specs else {
+        log::warn!("renderer: the window doesn't say what it draws with, so drawing on the processor would go unnoticed");
+        return;
+    };
+    // (A backend leaves the driver's name or its details empty.)
+    let driver = [specs.driver_name.trim(), specs.driver_info.trim()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    if !specs.is_software_emulated {
+        log::info!("renderer: {} ({driver})", specs.device_name);
+        return;
+    }
+    log::warn!("renderer: {} ({driver}), on the processor and not the graphics card: the app will be slow. The graphics driver could not be used; if it was updated since the computer last started, restart the computer", specs.device_name);
+    if notices == Notices::Off {
+        return;
+    }
+    if let Err(err) = notify(SOFTWARE_RENDERING, &software_rendering_body(&specs.device_name)) {
+        log::warn!("the desktop notification saying the app draws on the processor wasn't shown: {err:#}. The line above says so");
+    }
+}
+
+/// [`report_renderer`] for the app's window, the notification posted
+/// from a thread of its own so the window doesn't wait for the desktop.
+pub(crate) fn report_window_renderer(specs: Option<gpui::GpuSpecs>) {
+    #[cfg(target_os = "linux")]
+    report_renderer(specs.as_ref(), Notices::from_env(), |summary, body| {
+        let (summary, body) = (summary.to_string(), body.to_string());
+        std::thread::Builder::new()
+            .name("renderer-notice".into())
+            .spawn(move || {
+                if let Err(err) = crate::notify::post_without_window(&summary, &body, NOTICE_WAIT) {
+                    log::warn!("the desktop notification saying the app draws on the processor wasn't shown: {err:#}");
+                }
+            })
+            .map(|_| ())
+            .map_err(anyhow::Error::from)
+    });
+    #[cfg(not(target_os = "linux"))]
+    report_renderer(specs.as_ref(), Notices::from_env(), |_, _| Ok(()));
+}
+
 /// What the live copy logs once it has the live lock: where the lock is
 /// and which process holds it, so its log shows which copy is live.
 fn holding_line(lock: &store::LiveLock) -> String {
@@ -566,6 +621,34 @@ mod tests {
         });
         assert_eq!(asked, 0);
         assert_eq!(worker.log_line(), "thread tokio-runtime-worker panicked: index out of bounds. The app keeps running; what that thread was doing is lost");
+    }
+
+    #[test]
+    fn drawing_on_the_processor_is_said_on_the_desktop() {
+        let specs = |software| gpui::GpuSpecs { is_software_emulated: software, device_name: "llvmpipe (LLVM 21.1.0, 256 bits)".to_string(), driver_name: "OpenGL".to_string(), driver_info: "4.5 (Core Profile) Mesa".to_string() };
+        let mut posted = Vec::new();
+        report_renderer(Some(&specs(true)), Notices::Shown, |summary, body| {
+            posted.push((summary.to_string(), body.to_string()));
+            Ok(())
+        });
+        assert_eq!(
+            posted,
+            vec![(
+                SOFTWARE_RENDERING.to_string(),
+                "It is drawing on the processor (llvmpipe (LLVM 21.1.0, 256 bits)), so it will be slow and use more power. If the graphics driver was updated since the computer last started, restarting the computer brings the graphics card back.".to_string()
+            )]
+        );
+        // A graphics card, a copy with notifications off and a window
+        // that doesn't say post nothing.
+        let mut asked = 0;
+        let mut count = |_: &str, _: &str| {
+            asked += 1;
+            Ok(())
+        };
+        report_renderer(Some(&specs(false)), Notices::Shown, &mut count);
+        report_renderer(Some(&specs(true)), Notices::Off, &mut count);
+        report_renderer(None, Notices::Shown, &mut count);
+        assert_eq!(asked, 0);
     }
 
     #[test]
