@@ -842,7 +842,7 @@ impl Theme {
     /// toward white (dark) or black (light) and the borders take a quarter
     /// of that, toward the text as it was.
     pub fn with_look(mut self, look: Look) -> Self {
-        self.glass_opacity = f32::from(look.glass_opacity.clamp(40, 100)) / 100.;
+        self.glass_opacity = glass_opacity(look, SOLID_GLASS.load(std::sync::atomic::Ordering::Relaxed));
         let contrast = look.contrast.clamp(50, 200);
         if contrast == 100 {
             return self;
@@ -1168,6 +1168,29 @@ fn resolve_ui_font(cx: &App) -> gpui::SharedString {
     ".SystemUIFont".into()
 }
 
+/// Glass is drawn solid, whatever the setting: see [`set_solid_glass`].
+static SOLID_GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Draw glass solid from the next [`set_preference`] on (or as set
+/// again). For a window that draws on the processor: the effect layers
+/// need a frame they can copy from, which the GL it draws through
+/// doesn't give, so nothing behind glass is blurred, and through glass at
+/// its set opacity the messages under the composer and a menu showed
+/// sharp, over its own text.
+pub fn set_solid_glass(on: bool) {
+    SOLID_GLASS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How opaque glass is: the look's setting, or solid where nothing
+/// behind it can be blurred.
+fn glass_opacity(look: Look, solid: bool) -> f32 {
+    if solid {
+        1.
+    } else {
+        f32::from(look.glass_opacity.clamp(40, 100)) / 100.
+    }
+}
+
 /// Switch the active palette: the appearance `pref` resolves to, drawn
 /// with the palette chosen for it (`light` and `dark` name saved choices).
 pub fn set_preference(pref: ThemePreference, light: Option<&str>, dark: Option<&str>, look: Look, cx: &mut App) {
@@ -1215,6 +1238,14 @@ pub fn set_mono_font(family: Option<&str>, cx: &mut App) {
 #[cfg(test)]
 mod palette_tests {
     use super::*;
+
+    #[test]
+    fn glass_is_solid_where_nothing_behind_it_can_be_blurred() {
+        let look = Look { contrast: 100, glass_opacity: 60 };
+        assert_eq!(glass_opacity(look, false), 0.6);
+        assert_eq!(glass_opacity(Look { glass_opacity: 10, ..look }, false), 0.4);
+        assert_eq!(glass_opacity(look, true), 1.);
+    }
 
     #[test]
     fn vscode_themes_read_as_t3_code_maps_them() {

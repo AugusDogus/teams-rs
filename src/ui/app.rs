@@ -1867,6 +1867,9 @@ impl AppRoot {
         let dark = prefers_dark(prefs.theme, cx);
         CpntTheme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         crate::theme::set_imported_themes(prefs.imported_themes.clone());
+        // (Before the palette is first set: glass is solid where the
+        // window can't blur what is behind it.)
+        crate::theme::set_solid_glass(window.gpu_specs().is_some_and(|specs| specs.is_software_emulated));
         set_preference(prefs.theme, prefs.light_theme.as_deref(), prefs.dark_theme.as_deref(), prefs.look(), cx);
         // After the palette is in place: links take its text colour, and
         // tinted from the one before they kept the other appearance's
