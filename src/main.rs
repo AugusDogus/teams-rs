@@ -140,6 +140,78 @@ fn refuse(e: &store::LiveLockError, notices: Notices, notify: impl FnOnce(&str, 
     refusal
 }
 
+/// The desktop notification's title when the app goes down on a panic.
+const STOPPED: &str = "Teams stopped unexpectedly";
+
+/// A panic, as its hook sees it.
+struct Panicked<'a> {
+    message: &'a str,
+    /// `file:line`, when the panic says where.
+    location: Option<String>,
+    /// The thread's name; the app goes down with a panic on `main`.
+    thread: Option<&'a str>,
+}
+
+impl Panicked<'_> {
+    fn takes_the_app_down(&self) -> bool {
+        self.thread == Some("main")
+    }
+
+    /// What the log says: the whole message, where, and what becomes of
+    /// the app.
+    fn log_line(&self) -> String {
+        let at = self.location.as_deref().map(|at| format!(" at {at}")).unwrap_or_default();
+        if self.takes_the_app_down() {
+            format!("the app stopped: its main thread panicked{at}: {}", self.message)
+        } else {
+            format!("thread {} panicked{at}: {}. The app keeps running; what that thread was doing is lost", self.thread.unwrap_or("<unnamed>"), self.message)
+        }
+    }
+
+    /// What the desktop says under [`STOPPED`]: the error's first line,
+    /// what is safe, and what to do.
+    fn notice_body(&self, log: &std::path::Path) -> String {
+        let first = self.message.lines().find(|line| !line.trim().is_empty()).unwrap_or("no message").trim();
+        format!("It hit an error it could not recover from and closed: {first}. Messages already sent are safe. Start Teams again; if it closes the same way, the full error is in {}.", log.display())
+    }
+}
+
+/// A panic is written to the log, where there was nothing: a launcher
+/// swallows stderr, so an app that panicked at startup looked like one
+/// that never started. When it takes the app down the desktop says so
+/// too, through `notify` (a summary and a body), unless `notices` are
+/// off.
+fn report_panic(panicked: &Panicked<'_>, log: &std::path::Path, notices: Notices, notify: impl FnOnce(&str, &str) -> Result<()>) {
+    log::error!("{}", panicked.log_line());
+    if !panicked.takes_the_app_down() || notices == Notices::Off {
+        return;
+    }
+    if let Err(err) = notify(STOPPED, &panicked.notice_body(log)) {
+        log::warn!("the desktop notification saying the app stopped wasn't shown: {err:#}. The line above says why it stopped");
+    }
+}
+
+/// Every panic goes through [`report_panic`], and the log is written
+/// out before the process can go.
+fn install_panic_hook(notices: Notices) {
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str)).unwrap_or("a panic with no message");
+        let thread = std::thread::current();
+        let panicked = Panicked { message, location: info.location().map(|at| format!("{}:{}", at.file(), at.line())), thread: thread.name() };
+        #[cfg(target_os = "linux")]
+        report_panic(&panicked, &crate::logging::path(), notices, |summary, body| crate::notify::post_without_window(summary, body, NOTICE_WAIT));
+        #[cfg(not(target_os = "linux"))]
+        report_panic(&panicked, &crate::logging::path(), notices, |_, _| Ok(()));
+        // (Captured only when RUST_BACKTRACE asks for one.)
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            log::error!("the panic's backtrace:\n{backtrace}");
+        }
+        crate::logging::flush();
+    }));
+}
+
 /// What the live copy logs once it has the live lock: where the lock is
 /// and which process holds it, so its log shows which copy is live.
 fn holding_line(lock: &store::LiveLock) -> String {
@@ -171,6 +243,7 @@ fn main() -> Result<()> {
         }
         Instance::Test => crate::logging::init_at("teams-test.log", crate::logging::GPUI_TARGETS),
     }
+    install_panic_hook(Notices::from_env());
     // The composer's dictionary, read while the rest starts.
     spell::start();
 
@@ -456,6 +529,43 @@ mod tests {
         });
         assert_eq!(asked, 0, "only another copy holding the lock is posted");
         assert!(refusal.starts_with("not starting: couldn't lock /tmp/teams-invented/cache/live.lock"), "{refusal}");
+    }
+
+    #[test]
+    fn a_panic_on_the_main_thread_is_said_on_the_desktop() {
+        let log = std::path::Path::new("/tmp/teams-invented/teams.log");
+        let message = "wgpu error: Validation Error\n\nCaused by:\n  In Device::create_render_pipeline";
+        let fatal = Panicked { message, location: Some("src/backend/wgpu_core.rs:1409".to_string()), thread: Some("main") };
+        assert_eq!(fatal.log_line(), format!("the app stopped: its main thread panicked at src/backend/wgpu_core.rs:1409: {message}"));
+        let mut posted = Vec::new();
+        report_panic(&fatal, log, Notices::Shown, |summary, body| {
+            posted.push((summary.to_string(), body.to_string()));
+            Ok(())
+        });
+        // The first line of the error, what is safe, what to do, where
+        // the rest is.
+        assert_eq!(
+            posted,
+            vec![(
+                STOPPED.to_string(),
+                "It hit an error it could not recover from and closed: wgpu error: Validation Error. Messages already sent are safe. Start Teams again; if it closes the same way, the full error is in /tmp/teams-invented/teams.log.".to_string()
+            )]
+        );
+
+        // A copy with notifications off, and a thread the app outlives,
+        // post nothing.
+        let mut asked = 0;
+        report_panic(&fatal, log, Notices::Off, |_, _| {
+            asked += 1;
+            Ok(())
+        });
+        let worker = Panicked { message: "index out of bounds", location: None, thread: Some("tokio-runtime-worker") };
+        report_panic(&worker, log, Notices::Shown, |_, _| {
+            asked += 1;
+            Ok(())
+        });
+        assert_eq!(asked, 0);
+        assert_eq!(worker.log_line(), "thread tokio-runtime-worker panicked: index out of bounds. The app keeps running; what that thread was doing is lost");
     }
 
     #[test]

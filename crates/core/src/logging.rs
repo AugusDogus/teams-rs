@@ -67,6 +67,12 @@ fn flush_queue(writer: &mpsc::Sender<Line>, wait: Duration) {
 /// Write out the queued lines before the process goes: run by `exit`,
 /// which returning from `main` calls too.
 extern "C" fn flush_at_exit() {
+    flush();
+}
+
+/// Wait (briefly) for the queued lines to be written: for a process that
+/// may be going without reaching `exit`, such as one that panicked.
+pub fn flush() {
     if let Some(writer) = WRITER.get() {
         flush_queue(writer, EXIT_FLUSH_WAIT);
     }
