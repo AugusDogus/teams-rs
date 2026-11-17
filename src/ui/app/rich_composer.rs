@@ -9,7 +9,7 @@
 //! staged picture is drawn in its token's place, on a line of its own as
 //! the message will set it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -30,6 +30,8 @@ pub(super) struct StylerPalette {
     pub text: Hsla,
     pub accent: Hsla,
     pub border: Hsla,
+    /// The line under a misspelled word.
+    pub misspelled: Hsla,
     pub mono: SharedString,
 }
 
@@ -37,7 +39,7 @@ impl StylerPalette {
     pub fn from_theme(cx: &gpui::App) -> Self {
         let t = Theme::current(cx);
         let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
-        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), text: t.text, accent: t.accent, border: t.border_strong, mono }
+        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), text: t.text, accent: t.accent, border: t.border_strong, misspelled: t.danger, mono }
     }
 }
 
@@ -240,6 +242,16 @@ pub(super) struct ComposerStyler {
     /// settled at its first paint (see [`Self::chip_el`]).
     pads: RefCell<HashMap<String, usize>>,
     spans: RefCell<(String, Spans)>,
+    /// Misspelled words are underlined (a pref; see `spelling.rs`).
+    pub spellcheck: Cell<bool>,
+    /// The text's misspelled words, worked out afresh when the text
+    /// changed or a word was added to the dictionary (the speller's
+    /// generation).
+    misspelled: RefCell<(String, usize, Vec<Range<usize>>)>,
+    /// The text as last painted, and where the caret was when it last
+    /// changed, until the caret goes elsewhere: the word there is being
+    /// typed, and is not marked until it is left.
+    typing: RefCell<(String, Option<usize>)>,
 }
 
 /// A text's styled stretches.
@@ -512,6 +524,32 @@ impl ComposerStyler {
             .into_any_element()
     }
 
+    /// The misspelled words of `text`: prose only, so nothing in code, a
+    /// link, a chip or a picture's token. None while the pref is off or
+    /// the dictionary is still being read.
+    pub fn misspelled(&self, text: &str) -> Vec<Range<usize>> {
+        let Some(speller) = crate::spell::speller().filter(|_| self.spellcheck.get()) else { return Vec::new() };
+        let generation = speller.generation();
+        let mut cache = self.misspelled.borrow_mut();
+        if cache.0 != text || cache.1 != generation {
+            let mut skip: Vec<Range<usize>> = self
+                .spans_of(text)
+                .into_iter()
+                .filter(|(_, marks)| marks.has(MarkupStyle::CODE) || marks.has(MarkupStyle::LINK))
+                .map(|(range, _)| range)
+                .collect();
+            skip.extend(self.marks(text).into_iter().map(|(range, _)| range));
+            *cache = (text.to_string(), generation, speller.misspelled(text, &skip));
+        }
+        cache.2.clone()
+    }
+
+    /// The misspelled word of `text` the caret at `offset` is in or
+    /// beside.
+    pub fn misspelled_at(&self, text: &str, offset: usize) -> Option<Range<usize>> {
+        self.misspelled(text).into_iter().find(|word| word.start <= offset && offset <= word.end)
+    }
+
     /// The text's spans, worked out afresh when the text changed.
     fn spans_of(&self, text: &str) -> Spans {
         let mut cache = self.spans.borrow_mut();
@@ -550,11 +588,33 @@ impl TextStyler for ComposerStyler {
                 carve(&mut out, clipped, |style| HighlightStyle { color: Some(gpui::transparent_black()), ..style });
             }
         }
+        // A misspelled word is underlined with a wave, but the one being
+        // typed.
+        let typing_at = self.typing.borrow().1;
+        let wave = UnderlineStyle { thickness: px(1.), color: Some(palette.misspelled), wavy: true };
+        for word in self.misspelled(&text) {
+            let clipped = word.start.max(range.start)..word.end.min(range.end);
+            let being_typed = typing_at.is_some_and(|at| word.start <= at && at <= word.end);
+            if clipped.start < clipped.end && !being_typed {
+                carve(&mut out, clipped, |style| HighlightStyle { underline: Some(wave), ..style });
+            }
+        }
         out
     }
 
     fn inlays(&self, text: &Rope, selection: &Range<usize>) -> Vec<Inlay> {
         let text = text.to_string();
+        {
+            // (Asked with the selection at every paint, before the styles:
+            // where the caret was when the text last changed is the word
+            // being typed.)
+            let mut typing = self.typing.borrow_mut();
+            if typing.0 != text {
+                *typing = (text.clone(), Some(selection.end));
+            } else if typing.1 != Some(selection.end) || selection.start != selection.end {
+                typing.1 = None;
+            }
+        }
         let marks = self.marks(&text);
         // (Asked with the selection at every paint: the pictures in it
         // are remembered for their overlays to draw selected.)
@@ -679,6 +739,9 @@ impl RichComposer {
             pane,
             pads: RefCell::new(HashMap::new()),
             spans: RefCell::new((String::new(), Vec::new())),
+            spellcheck: Cell::new(true),
+            misspelled: RefCell::new((String::new(), 0, Vec::new())),
+            typing: RefCell::new((String::new(), None)),
         });
         RichComposer { styler }
     }
@@ -713,6 +776,7 @@ impl AppRoot {
     /// is shown, and shows it plain otherwise.
     pub(super) fn install_composer_styler(&self, pane: Pane, cx: &mut Context<Self>) {
         let chat = self.chat_at(pane);
+        chat.rich.styler.spellcheck.set(self.prefs.spellcheck);
         let styler: Option<Rc<dyn TextStyler>> = self.composer_rich_enabled().then(|| chat.rich.styler.clone() as Rc<dyn TextStyler>);
         chat.input.update(cx, |state, cx| state.set_text_styler(styler, cx));
     }
@@ -851,5 +915,53 @@ mod link_paste_tests {
         art.set_catalog(&[("fingerscrossed".to_string(), "🤞".to_string()), ("crossedfingers".to_string(), "🤞".to_string()), ("heart".to_string(), "❤️".to_string())]);
         let picks = super::EmojiPicks::from([("🤞".to_string(), "crossedfingers".to_string()), ("❤".to_string(), "heart".to_string())]);
         assert_eq!(art.find("🤞 ❤️ ❤", 0..14, &picks).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), vec!["crossedfingers", "heart", "heart"]);
+    }
+
+    #[test]
+    fn a_misspelled_word_is_underlined_once_it_is_left() {
+        use super::*;
+        crate::spell::start();
+        let began = std::time::Instant::now();
+        while crate::spell::speller().is_none() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(30), "the dictionary was not read");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let plain = Hsla::default();
+        let styler = ComposerStyler {
+            palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, text: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
+            emoji: Rc::new(RefCell::new(EmojiArt::default())),
+            mentions: Rc::new(RefCell::new(vec![Mention::person("Julian Ashford", "8:orgid:ko")])),
+            emoji_picks: Rc::new(RefCell::new(EmojiPicks::new())),
+            pictures: Rc::new(RefCell::new(Vec::new())),
+            selected: RefCell::new(Vec::new()),
+            app: WeakEntity::new_invalid(),
+            pane: Pane::Main,
+            pads: RefCell::new(HashMap::new()),
+            spans: RefCell::new((String::new(), Vec::new())),
+            spellcheck: Cell::new(true),
+            misspelled: RefCell::new((String::new(), 0, Vec::new())),
+            typing: RefCell::new((String::new(), None)),
+        };
+        let text = "I recieve teh `cod` https://exmple.com @Julian Ashford wrold";
+        let rope = Rope::from(text);
+        // What a paint asks, in its order, and the words it underlines
+        // with a wave.
+        let waved = |caret: usize| -> Vec<&str> {
+            styler.inlays(&rope, &(caret..caret));
+            styler.styles(&rope, &(0..text.len())).into_iter().filter(|run| run.style.underline.is_some_and(|u| u.wavy)).map(|run| &text[run.range]).collect()
+        };
+        // Just typed, the caret after it: the last word is still being
+        // typed. Code, a link and a picked person are not prose.
+        assert_eq!(waved(text.len()), ["recieve", "teh"]);
+        // The caret goes elsewhere: the word was left.
+        assert_eq!(waved(3), ["recieve", "teh", "wrold"]);
+        // And comes back, with nothing typed: still marked.
+        assert_eq!(waved(text.len()), ["recieve", "teh", "wrold"]);
+        // A right-click on a word finds it by the caret in or beside it.
+        assert_eq!(styler.misspelled_at(text, 4).map(|r| &text[r]), Some("recieve"));
+        assert_eq!(styler.misspelled_at(text, 0), None);
+        // Switched off, nothing is marked.
+        styler.spellcheck.set(false);
+        assert_eq!(waved(3), Vec::<&str>::new());
     }
 }

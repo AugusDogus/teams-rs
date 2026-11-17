@@ -16,7 +16,7 @@ mod ui;
 // The backend's and the calls' modules under the names the app's code has
 // always used (`crate::api`, `crate::call`, ...).
 use teams_call::{call, player, transcribe};
-use teams_core::{api, auth, logging, notes, openvsx, realtime, store, util};
+use teams_core::{api, auth, logging, notes, openvsx, realtime, spell, store, util};
 
 use crate::ui::icons::AppAssets;
 use crate::ui::streamer::SmudgeHttp;
@@ -171,6 +171,8 @@ fn main() -> Result<()> {
         }
         Instance::Test => crate::logging::init_at("teams-test.log", crate::logging::GPUI_TARGETS),
     }
+    // The composer's dictionary, read while the rest starts.
+    spell::start();
 
     // Two rustls crypto providers are in the dependency graph (our reqwest and
     // zed's reqwest_client), so rustls can't pick one automatically — pin ring.

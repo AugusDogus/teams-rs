@@ -161,6 +161,17 @@ Teams client uses lives in `assets/emoji/shortcuts.tsv`, extracted from the CDN
 metadata JSON (`personal-expressions/v1/metadata/…/en-us.json`, captured in the
 HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picker.
 
+### Spelling
+
+The composer underlines misspelled words (`crates/core/src/spell.rs`, drawn by
+the styler in `src/ui/app/rich_composer.rs`, the right-click rows in
+`src/ui/app/spelling.rs`). The word list is Chromium's en-US one, bundled in
+`assets/spell` (what Discord and the official client check with, through
+Electron), read by `spellbook`; nothing is downloaded. Added words go to
+`dictionary.txt` in the data directory. The box's menu is built while the box
+is being updated, so what a right-click was on is worked out at mouse down
+(`note_composer_right_click`): reading the box in the menu builder panics.
+
 ## Conventions & constraints
 
 - **Colors come from `theme.rs`** (`Theme::current(cx)`), the vendored Waku

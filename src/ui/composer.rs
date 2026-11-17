@@ -8,6 +8,7 @@ use std::time::Instant;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{div, px, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window};
 use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::native_menu::NativeMenu;
 use gpui_component::{h_flex, v_flex};
 
 use super::app::{picture_button, picture_buttons, picture_frame, picture_name_tip, AppRoot, MentionPicker, Pane};
@@ -17,7 +18,19 @@ use super::icons::icon;
 use super::app::Wrap;
 use crate::theme::Theme;
 
-gpui::actions!(composer, [WrapBold, WrapItalic, WrapUnderline, WrapStrike]);
+gpui::actions!(composer, [WrapBold, WrapItalic, WrapUnderline, WrapStrike, SpellFix1, SpellFix2, SpellFix3, SpellFix4, SpellFix5, SpellLearn]);
+
+/// The action behind the box's menu's `ix`th spelling suggestion.
+fn spell_fix_action(ix: usize) -> Option<Box<dyn gpui::Action>> {
+    match ix {
+        0 => Some(Box::new(SpellFix1)),
+        1 => Some(Box::new(SpellFix2)),
+        2 => Some(Box::new(SpellFix3)),
+        3 => Some(Box::new(SpellFix4)),
+        4 => Some(Box::new(SpellFix5)),
+        _ => None,
+    }
+}
 
 /// The composer's keys, bound in every text box's context after the
 /// library's own so they are matched first: Discord's, wrapping the
@@ -72,6 +85,31 @@ impl ComposerView {
             app.enter(pane);
             f(app, cx)
         });
+    }
+}
+
+/// The box's right-click menu: the input's own rows (Cut, Copy, Paste,
+/// Select All), under what a misspelled word at the click may have been
+/// meant to be and "Add to dictionary".
+fn composer_menu(app: WeakEntity<AppRoot>, pane: Pane) -> impl Fn(NativeMenu, &mut Window, &mut gpui::App) -> NativeMenu + 'static {
+    use gpui_component::input::{Copy, Cut, Paste, SelectAll};
+    move |mut menu, _, cx| {
+        // (What the right-click was on was worked out when the button
+        // went down: the box is being updated here and cannot be read.)
+        let Ok((suggestions, has_selection)) = app.read_with(cx, |app, _| app.composer_menu_rows(pane)) else { return menu };
+        if let Some(suggestions) = suggestions {
+            for (ix, word) in suggestions.into_iter().enumerate() {
+                if let Some(action) = spell_fix_action(ix) {
+                    menu = menu.menu(word, action);
+                }
+            }
+            menu = menu.menu("Add to dictionary", Box::new(SpellLearn)).separator();
+        }
+        menu.menu_with_disabled("Cut", !has_selection, Box::new(Cut))
+            .menu_with_disabled("Copy", !has_selection, Box::new(Copy))
+            .menu_with_disabled("Paste", cx.read_from_clipboard().is_none(), Box::new(Paste))
+            .separator()
+            .menu("Select All", Box::new(SelectAll))
     }
 }
 
@@ -264,6 +302,12 @@ impl Render for ComposerView {
             .on_action(cx.listener(|this, _: &WrapItalic, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Italic, window, cx))))
             .on_action(cx.listener(|this, _: &WrapUnderline, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Underline, window, cx))))
             .on_action(cx.listener(|this, _: &WrapStrike, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Strike, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellFix1, window, cx| this.with_app(cx, |app, cx| app.apply_spell_fix(0, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellFix2, window, cx| this.with_app(cx, |app, cx| app.apply_spell_fix(1, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellFix3, window, cx| this.with_app(cx, |app, cx| app.apply_spell_fix(2, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellFix4, window, cx| this.with_app(cx, |app, cx| app.apply_spell_fix(3, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellFix5, window, cx| this.with_app(cx, |app, cx| app.apply_spell_fix(4, window, cx))))
+            .on_action(cx.listener(|this, _: &SpellLearn, _, cx| this.with_app(cx, |app, cx| app.learn_spell_fix(cx))))
             .child(
                 v_flex()
                     .relative()
@@ -306,7 +350,9 @@ impl Render for ComposerView {
                                     // (The input sets its text in from its own edge.)
                                     .mx(px(-TEXT_INSET))
                                     .min_h(px(24.))
-                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending)),
+                                    // (After the box's own handler, which puts the caret at the click.)
+                                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.note_composer_right_click(cx))))
+                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending).context_menu(composer_menu(self.app.clone(), self.pane))),
                             )
                             .when(!stray_pictures.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(stray_pictures)))
                             .when(!file_cards.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(file_cards)))

@@ -35,6 +35,7 @@ mod call_chat;
 mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
+mod spelling;
 mod typing;
 mod activity;
 mod profile;
@@ -1460,6 +1461,10 @@ pub struct Prefs {
     /// text composer); off, markers stay literal characters.
     #[serde(default = "default_true")]
     pub composer_rich_text: bool,
+    /// Misspelled words in the composer are underlined, with what they
+    /// may have been meant to be on a right-click.
+    #[serde(default = "default_true")]
+    pub spellcheck: bool,
     /// The app serves MCP to agents on this machine while it runs.
     #[serde(default = "default_true")]
     pub mcp_server: bool,
@@ -1572,6 +1577,7 @@ impl Default for Prefs {
             streamer_mode: false,
             anonymise_file_names: true,
             composer_rich_text: true,
+            spellcheck: true,
             mcp_server: true,
             record_calls: false,
             video_volume: 1.0,
