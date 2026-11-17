@@ -304,9 +304,9 @@ impl AppRoot {
             ));
             menu = menu.child(row("Delete message").text_color(t.danger).on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                     this.close_layer(overlay::Layer::MsgMenu, cx);
-                    this.delete_own_message(l_delete.clone(), cx);
+                    this.request_delete_message(l_delete.clone(), ev.modifiers.shift, cx);
                 }),
             ));
         }

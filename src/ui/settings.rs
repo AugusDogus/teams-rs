@@ -732,6 +732,10 @@ impl AppRoot {
             this.note_toggle("spellcheck-toggle");
             this.toggle_spellcheck_pref(cx)
         });
+        let confirm_delete_toggle = toggle_switch("confirm-delete-toggle", self.prefs.confirm_delete, self.toggle_just_flipped("confirm-delete-toggle"), theme, cx, |this, _, cx| {
+            this.note_toggle("confirm-delete-toggle");
+            this.toggle_confirm_delete_pref(cx)
+        });
         let rich_text = self.prefs.composer_rich_text;
         let rich_text_toggle = toggle_switch("composer-rich-text-toggle", rich_text, self.toggle_just_flipped("composer-rich-text-toggle"), theme, cx, |this, _, cx| {
             this.note_toggle("composer-rich-text-toggle");
@@ -753,6 +757,7 @@ impl AppRoot {
                 setting_row(theme, "Read receipts", "Tell people when you've read their messages, and keep your other Teams apps in step.", receipts_toggle.into_any_element()),
                 setting_row(theme, "Rich text composer", "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).", rich_text_toggle.into_any_element()),
                 setting_row(theme, "Check spelling", "Underline misspelled words as you type. Right-click one for suggestions.", spellcheck_toggle.into_any_element()),
+                setting_row(theme, "Confirm before deleting a message", "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.", confirm_delete_toggle.into_any_element()),
             ],
         );
         let meetings = card(

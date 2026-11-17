@@ -124,6 +124,9 @@ pub struct ChatPane {
     pub(super) unread_divider_after: Option<i64>,
     /// The open group's member list popover, while open.
     pub(super) members_menu: Option<gpui::Point<Pixels>>,
+    /// The message a delete is being confirmed for, while its dialog is
+    /// open.
+    pub(super) delete_confirm: Option<super::delete_confirm::DeleteConfirm>,
     /// What the box's right-click menu shows, as of the last right-click.
     pub(super) composer_menu: super::spelling::ComposerMenu,
     /// The last send that failed, kept so the toast can retry it.
@@ -267,6 +270,7 @@ impl ChatPane {
             unread_divider_after: None,
             members_menu: None,
             composer_menu: Default::default(),
+            delete_confirm: None,
             failed_send: None,
             channel_threads: HashMap::new(),
             channel_files: None,

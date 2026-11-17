@@ -275,11 +275,12 @@ impl AppRoot {
         };
         let text = self.composer_markdown(cx).trim().to_string();
         if text.is_empty() && !chat!(self).has_pending_attachments() {
-            // An edit emptied out and sent is a delete.
-            if let Some(edit_id) = chat!(self).editing_msg.take() {
-                if let Some(loc) = self.locate_by_id(&edit_id) {
-                    chat!(self).pending_clear = true;
-                    self.delete_own_message(loc, cx);
+            // An edit emptied out and sent is a delete (asked about first,
+            // as any delete: called off, the edit goes on).
+            if let Some(edit_id) = chat!(self).editing_msg.clone() {
+                match self.locate_by_id(&edit_id) {
+                    Some(loc) => self.request_delete_message(loc, false, cx),
+                    None => self.cancel_compose_context(cx),
                 }
                 cx.notify();
             }

@@ -213,6 +213,8 @@ pub(in crate::ui) enum Layer {
     PresenceMenu,
     SidebarMenu,
     MsgMenu,
+    /// A pane's "Delete message?" dialog.
+    DeleteConfirm,
     ReactionPicker,
     CalHelp,
     CalFind,
@@ -235,8 +237,9 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 30] = [
+    const STACK: [Layer; 31] = [
         Layer::MattingSetup,
+        Layer::DeleteConfirm,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,
@@ -285,6 +288,7 @@ impl AppRoot {
             Layer::PresenceMenu => self.presence_menu.is_some(),
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::MsgMenu => chat!(self).msg_menu.is_some(),
+            Layer::DeleteConfirm => chat!(self).delete_confirm.is_some(),
             Layer::ReactionPicker => chat!(self).reaction_picker.is_some(),
             Layer::CalHelp => self.cal_help,
             Layer::CalFind => self.cal_find,
@@ -344,6 +348,10 @@ impl AppRoot {
             }
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::MsgMenu => chat!(self).msg_menu = None,
+            Layer::DeleteConfirm => {
+                chat!(self).delete_confirm = None;
+                chat!(self).composer_focus_pending = true;
+            }
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
             Layer::AddMemberDialog => self.add_member_dialog = None,

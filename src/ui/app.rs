@@ -35,6 +35,7 @@ mod call_chat;
 mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
+mod delete_confirm;
 mod spelling;
 mod typing;
 mod activity;
@@ -1461,6 +1462,9 @@ pub struct Prefs {
     /// text composer); off, markers stay literal characters.
     #[serde(default = "default_true")]
     pub composer_rich_text: bool,
+    /// Deleting a message asks first (Shift held skips the question).
+    #[serde(default = "default_true")]
+    pub confirm_delete: bool,
     /// Misspelled words in the composer are underlined, with what they
     /// may have been meant to be on a right-click.
     #[serde(default = "default_true")]
@@ -1578,6 +1582,7 @@ impl Default for Prefs {
             anonymise_file_names: true,
             composer_rich_text: true,
             spellcheck: true,
+            confirm_delete: true,
             mcp_server: true,
             record_calls: false,
             video_volume: 1.0,
@@ -3631,7 +3636,11 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Enter, window, cx| {
-                if this.search_open {
+                // (With a text box focused under the delete dialog, Enter
+                // answers the dialog.)
+                if this.confirm_open_delete(cx) {
+                    cx.stop_propagation();
+                } else if this.search_open {
                     this.run_highlighted_palette_item(window, cx);
                     cx.stop_propagation();
                 }
@@ -3730,6 +3739,9 @@ impl Render for AppRoot {
                 {
                     // The calendar's own keys, with nothing else focused.
                     cx.stop_propagation();
+                } else if ks.key == "enter" && this.confirm_open_delete(cx) {
+                    // Enter answers the delete dialog.
+                    cx.stop_propagation();
                 } else if ks.key == "escape" {
                     // Escape peels the topmost layer, then the contexts that
                     // aren't layers: search, an inline player, the composer's
@@ -3814,6 +3826,9 @@ impl AppRoot {
         }
         if let Some(pos) = chat!(self).members_menu {
             out.push(self.render_members_menu(pos, cx).into_any_element());
+        }
+        if let Some(confirm) = chat!(self).delete_confirm.clone() {
+            out.push(self.render_delete_confirm(confirm, cx));
         }
         self.enter(prev);
         out
