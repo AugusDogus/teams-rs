@@ -3905,10 +3905,10 @@ index 718cb75..5ea8f1a 100644
  
 diff --git a/crates/gpui_wgpu/src/shaders_effects.wgsl b/crates/gpui_wgpu/src/shaders_effects.wgsl
 new file mode 100644
-index 0000000..cdd3ec6
+index 0000000..46aae23
 --- /dev/null
 +++ b/crates/gpui_wgpu/src/shaders_effects.wgsl
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,487 @@
 +
 +// --- effect layers --- //
 +//
@@ -4335,7 +4335,13 @@ index 0000000..cdd3ec6
 +    if (b_layer.layer.blur > 0.0) {
 +        content = textureSampleLevel(t_layer_content, s_layer_smooth, uv, 0.0);
 +    } else {
-+        content = textureSampleLevel(t_layer_content, s_layer_exact, uv, 0.0);
++        // The texel itself, as the exact sampler would give it, but read
++        // and not sampled: GL takes a texture with one sampler only (the
++        // smooth one above), and with two the pipeline was refused, so
++        // the app could not start where it draws through GL.
++        let size = vec2<i32>(textureDimensions(t_layer_content));
++        let texel = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), size - vec2<i32>(1));
++        content = textureLoad(t_layer_content, texel, 0);
 +    }
 +    content = filter_color(b_layer.layer.color_matrix, content) * b_layer.layer.opacity;
 +
