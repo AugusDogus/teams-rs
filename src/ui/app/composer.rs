@@ -192,7 +192,9 @@ impl AppRoot {
             ("Editing message", div().into_any_element())
         } else if let Some(r) = &chat!(self).composing_reply {
             ("Replying to", {
-                let preview: String = r.preview.chars().take(80).collect();
+                // One row, cut where the banner ends: the message's own line
+                // breaks would each begin a row of their own.
+                let preview = r.preview.split_whitespace().collect::<Vec<_>>().join(" ");
                 h_flex()
                     .min_w_0()
                     .gap(px(4.))
