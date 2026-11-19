@@ -499,22 +499,14 @@ impl AppRoot {
     }
 
     pub(super) fn set_emoji_catalog(&mut self, catalog: EmojiCatalog) {
-        let ordered: Vec<(String, String)> = catalog
-            .categories
-            .iter()
-            .flat_map(|c| c.emoticons.iter())
-            .filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u)))
-            .collect();
+        // A glyph two emoticons share is resolved to the first of them:
+        // the one it means goes ahead (👍 the hand, not the face).
+        let mut emoticons: Vec<&Emoticon> = catalog.categories.iter().flat_map(|c| c.emoticons.iter()).collect();
+        super::html::glyph_meaning_first(&mut emoticons, |e| e.id.as_str());
+        let ordered: Vec<(String, String)> = emoticons.iter().filter_map(|e| e.unicode.clone().map(|u| (e.id.clone(), u))).collect();
         self.emoji_unicode = ordered.iter().cloned().collect();
         self.emoji_art.borrow_mut().set_catalog(&ordered);
-        set_emoji_table(
-            catalog
-                .categories
-                .iter()
-                .flat_map(|c| c.emoticons.iter())
-                .filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone())))
-                .collect(),
-        );
+        set_emoji_table(emoticons.iter().filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone()))).collect());
         self.emoji_catalog = catalog.categories;
     }
 
@@ -682,10 +674,14 @@ impl AppRoot {
         let glyph = match key.split_once(';') {
             Some((name, _)) => format!(":{name}:"),
             None => {
-                let glyph = glyph_for(&self.emoji_unicode, key);
+                // The emoticon the picker's cell is drawn as is the one
+                // that goes in: a reaction's `like` is shown as the plain
+                // thumb, and went in as the face giving a thumbs up.
+                let key = reaction_art_key(key);
+                let glyph = glyph_for(&self.emoji_unicode, &key);
                 // The glyph may be another emoticon's too: the box and the
                 // send keep the one picked.
-                chat!(self).composer_emoji.borrow_mut().insert(super::html::bare_glyph(&glyph), key.to_string());
+                chat!(self).composer_emoji.borrow_mut().insert(super::html::bare_glyph(&glyph), key);
                 glyph
             }
         };

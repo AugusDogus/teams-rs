@@ -15,6 +15,35 @@ use crate::util::html_to_text;
 /// HTML is made in many places.
 static EMOJI: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
 
+/// The emoticon a glyph means where several share it, by key: the official
+/// client's own table of glyphs to emoticons (its module 193318, read from
+/// the 2026-10 captures), for the glyphs the catalog gives to more than
+/// one. 👍 is `yes`, the plain hand, where the catalog lists `like` first,
+/// a face giving a thumbs up; likewise 🤦, 😃, 🙌 and 👏. A shared glyph
+/// the table does not name means the catalog's first.
+const GLYPH_MEANS: [&str; 13] = [
+    "smile",
+    "sad",
+    "yes",
+    "grinningfacewithsmilingeyes",
+    "smileeyes",
+    "sweatgrinning",
+    "1f926_personfacepalming",
+    "expressionless",
+    "highfive",
+    "cool",
+    "happyface",
+    "handsinair",
+    "clappinghands",
+];
+
+/// `emoticons` (the catalog's, in its order) with the one a shared glyph
+/// means ahead of the others of that glyph: whoever resolves a glyph takes
+/// the first.
+pub fn glyph_meaning_first<T>(emoticons: &mut [T], key: impl Fn(&T) -> &str) {
+    emoticons.sort_by_key(|e| !GLYPH_MEANS.contains(&key(e)));
+}
+
 pub fn set_emoji_table(mut table: Vec<(String, String, String)>) {
     table.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
     *EMOJI.write().unwrap_or_else(|e| e.into_inner()) = table;
@@ -774,6 +803,18 @@ mod message_html_tests {
         );
         assert_eq!(images.len(), 1);
         assert_eq!(html, format!("<p>look:</p>{PICTURE_MARK}<p>after</p>"));
+    }
+
+    #[test]
+    fn a_shared_glyph_means_what_the_official_client_takes_it_for() {
+        // The catalog's order: the face giving a thumbs up before the hand.
+        let mut catalog = vec![("like", "👍"), ("whew", "😅"), ("sweatgrinning", "😅"), ("fingerscrossed", "🤞"), ("yes", "👍"), ("crossedfingers", "🤞")];
+        glyph_meaning_first(&mut catalog, |(key, _)| *key);
+        let first = |glyph: &str| catalog.iter().find(|(_, g)| *g == glyph).map(|(key, _)| *key);
+        assert_eq!(first("👍"), Some("yes"));
+        assert_eq!(first("😅"), Some("sweatgrinning"));
+        // Not in the official table: the catalog's first.
+        assert_eq!(first("🤞"), Some("fingerscrossed"));
     }
 
     #[test]
