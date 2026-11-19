@@ -582,12 +582,25 @@ impl AppRoot {
         // Custom emoji go into a message as `:name:`, which the send turns
         // into their picture (see `custom_emoji_to_teams_markup`).
         let usable = |_key: &str| true;
-        let _ = for_composer;
+        // A reaction's `like` is the plain thumb, the emoticon `like` a
+        // face giving a thumbs up, and the official picker has both (the
+        // face among the smileys, the thumb, `yes`, among the hands). For
+        // a message, then, a reaction key (the recent list's, the built-in
+        // set's) is the emoticon it is drawn as, and a catalog cell is its
+        // own emoticon in its own picture.
+        let as_reaction = |key: &str| if for_composer { cell(&reaction_art_key(key)) } else { cell(key) };
+        let of_catalog = |key: &str| {
+            if for_composer && reaction_art_key(key) != key {
+                PickerCell { key: key.to_string(), on: false, art: PickerArt::Cdn(super::html::emoticon_asset_url(key, "40_f")) }
+            } else {
+                cell(key)
+            }
+        };
         if q.is_empty() {
             let recent: Vec<PickerCell> = self
                 .distinct_reactions(self.recent_reactions.iter().map(String::as_str).filter(|k| usable(k)), PICKER_COLS * 2)
                 .iter()
-                .map(|k| cell(k))
+                .map(|k| as_reaction(k))
                 .collect();
             if !recent.is_empty() {
                 sections.push(("Recent".into(), recent));
@@ -597,10 +610,10 @@ impl AppRoot {
             custom.push(PickerCell { key: ADD_CUSTOM_EMOJI.into(), on: false, art: PickerArt::Add });
             sections.push(("Custom emoji".into(), custom));
             if self.emoji_catalog.is_empty() {
-                sections.push(("Reactions".into(), REACTION_SET.iter().map(|(k, _)| cell(k)).collect()));
+                sections.push(("Reactions".into(), REACTION_SET.iter().map(|(k, _)| as_reaction(k)).collect()));
             }
             for c in &self.emoji_catalog {
-                sections.push((c.title.clone(), c.emoticons.iter().map(|e| cell(&e.id)).collect()));
+                sections.push((c.title.clone(), c.emoticons.iter().map(|e| of_catalog(&e.id)).collect()));
             }
         } else {
             let matches = |e: &Emoticon| {
@@ -615,7 +628,7 @@ impl AppRoot {
                 .chain(self.emoji_catalog.iter().flat_map(|c| c.emoticons.iter()))
                 .filter(|e| matches(e))
                 .take(PICKER_COLS * 12)
-                .map(|e| cell(&e.id))
+                .map(|e| of_catalog(&e.id))
                 .collect();
             let title = if found.is_empty() { "No matches" } else { "Results" };
             sections.push((title.into(), found));
@@ -674,14 +687,10 @@ impl AppRoot {
         let glyph = match key.split_once(';') {
             Some((name, _)) => format!(":{name}:"),
             None => {
-                // The emoticon the picker's cell is drawn as is the one
-                // that goes in: a reaction's `like` is shown as the plain
-                // thumb, and went in as the face giving a thumbs up.
-                let key = reaction_art_key(key);
-                let glyph = glyph_for(&self.emoji_unicode, &key);
+                let glyph = glyph_for(&self.emoji_unicode, key);
                 // The glyph may be another emoticon's too: the box and the
                 // send keep the one picked.
-                chat!(self).composer_emoji.borrow_mut().insert(super::html::bare_glyph(&glyph), key);
+                chat!(self).composer_emoji.borrow_mut().insert(super::html::bare_glyph(&glyph), key.to_string());
                 glyph
             }
         };

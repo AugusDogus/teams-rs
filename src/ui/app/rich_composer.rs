@@ -678,7 +678,9 @@ impl TextStyler for ComposerStyler {
         let side = size.width.min(size.height);
         let picture: AnyElement = match art.anims.get(&key) {
             Some(anim) => gpui::img(anim.clone()).id(SharedString::from(format!("composer-emoji-{key}"))).size(side).into_any_element(),
-            None => gpui::img(gpui::SharedUri::from(super::reactions::emoticon_art_url(&key))).size(side).into_any_element(),
+            // The emoticon's own picture: `like` in a message is the face
+            // giving a thumbs up, not the thumb a reaction is drawn as.
+            None => gpui::img(gpui::SharedUri::from(super::html::emoticon_asset_url(&key, "40_f"))).size(side).into_any_element(),
         };
         Some(
             gpui::div()
