@@ -18,7 +18,6 @@ use gpui::{px, AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, Pixels, 
 use gpui_base::input::{Inlay, Rope, StyleRun, TextStyler};
 
 use super::*;
-use super::html::EmojiPicks;
 use crate::util::{markup_spans, MarkupStyle, Mention};
 
 /// The colours and face the styler draws with, from the theme.
@@ -51,6 +50,9 @@ impl StylerPalette {
 #[derive(Default)]
 pub(super) struct EmojiArt {
     glyphs: HashMap<char, Vec<(String, String)>>,
+    /// Each glyph's emoticons in the catalog's order: a glyph alone is
+    /// the first, and a mark after it says another (`html::marked_glyph`).
+    shared: std::collections::BTreeMap<String, Vec<String>>,
     anims: HashMap<String, Arc<gpui::Image>>,
 }
 
@@ -81,6 +83,7 @@ impl EmojiArt {
             list.sort_by_key(|(glyph, _)| std::cmp::Reverse(glyph.len()));
         }
         self.glyphs = glyphs;
+        self.shared = super::html::glyph_sharers(unicode.iter().map(|(key, glyph)| (key.as_str(), glyph.as_str())));
     }
 
     pub(super) fn set_anim(&mut self, key: &str, image: Arc<gpui::Image>) {
@@ -88,15 +91,18 @@ impl EmojiArt {
     }
 
     /// The catalog emoji at `at` in `text`, as (byte length, key): the
-    /// key picked for its glyph when there is one.
-    fn emoji_at(&self, text: &str, at: usize, picks: &EmojiPicks) -> Option<(usize, String)> {
+    /// glyph and the mark after it, when it has one, and of the glyph's
+    /// emoticons the one the mark says, else the first.
+    fn emoji_at(&self, text: &str, at: usize) -> Option<(usize, String)> {
         let first = text[at..].chars().next()?;
         let (glyph, key) = self.glyphs.get(&first)?.iter().find(|(glyph, _)| text[at..].starts_with(glyph.as_str()))?;
-        Some((glyph.len(), picks.get(&super::html::bare_glyph(glyph)).unwrap_or(key).clone()))
+        let (nth, mark) = super::html::emoticon_mark_at(&text[at + glyph.len()..]);
+        let meant = self.shared.get(&super::html::bare_glyph(glyph)).and_then(|keys| keys.get(nth).or(keys.first()));
+        Some((glyph.len() + mark, meant.unwrap_or(key).clone()))
     }
 
     /// Every catalog emoji in `text` within `range`: its byte range and key.
-    pub(super) fn find(&self, text: &str, range: Range<usize>, picks: &EmojiPicks) -> Vec<(Range<usize>, String)> {
+    pub(super) fn find(&self, text: &str, range: Range<usize>) -> Vec<(Range<usize>, String)> {
         let mut out = Vec::new();
         let mut i = range.start;
         while i < range.end.min(text.len()) {
@@ -104,7 +110,7 @@ impl EmojiArt {
                 i += 1;
                 continue;
             }
-            match self.emoji_at(text, i, picks) {
+            match self.emoji_at(text, i) {
                 Some((len, key)) => {
                     out.push((i..i + len, key));
                     i += len;
@@ -224,9 +230,6 @@ pub(super) struct ComposerStyler {
     /// Who has been picked into the box: their `@name` is drawn as a chip.
     /// Shared with the pane, which adds to it and clears it.
     pub mentions: Rc<RefCell<Vec<Mention>>>,
-    /// The emoticon each picked glyph stands for. Shared with the pane
-    /// too.
-    pub emoji_picks: Rc<RefCell<EmojiPicks>>,
     /// The pictures drawn in their tokens' places, by token number (none
     /// for a token with no picture behind it, which stays a chip). Kept
     /// by the pane (`sync_composer_pictures`).
@@ -564,7 +567,7 @@ impl TextStyler for ComposerStyler {
     fn styles(&self, text: &Rope, range: &Range<usize>) -> Vec<StyleRun> {
         let text = text.to_string();
         let palette = self.palette.borrow();
-        let emoji: Vec<Range<usize>> = self.emoji.borrow().find(&text, range.clone(), &self.emoji_picks.borrow()).into_iter().map(|(r, _)| r).collect();
+        let emoji: Vec<Range<usize>> = self.emoji.borrow().find(&text, range.clone()).into_iter().map(|(r, _)| r).collect();
         let mut out: Vec<StyleRun> = Vec::new();
         // The markup's runs, clipped to the range asked for.
         for (span, marks) in self.spans_of(&text) {
@@ -652,14 +655,22 @@ impl TextStyler for ComposerStyler {
 
     /// A picked person's chip and a picture are each one thing: the caret
     /// steps over them, and a selection holds all of one or none of it.
+    /// So is an emoji with the mark that says which emoticon it is: the
+    /// mark is never left behind its glyph, or parted from it.
     fn atoms(&self, text: &Rope) -> Vec<Range<usize>> {
-        self.marks(&text.to_string()).into_iter().map(|(range, _)| range).collect()
+        let text = text.to_string();
+        let mut out: Vec<Range<usize>> = self.marks(&text).into_iter().map(|(range, _)| range).collect();
+        if text.chars().any(super::html::is_emoticon_mark) {
+            out.extend(self.emoji.borrow().find(&text, 0..text.len()).into_iter().map(|(range, _)| range).filter(|range| text[range.clone()].ends_with(super::html::is_emoticon_mark)));
+            out.sort_by_key(|range| range.start);
+        }
+        out
     }
 
     fn overlays(&self, text: &Rope, range: &Range<usize>) -> Vec<Range<usize>> {
         let text = text.to_string();
         let range = range.start.min(text.len())..range.end.min(text.len());
-        let mut out: Vec<Range<usize>> = self.emoji.borrow().find(&text, range.clone(), &self.emoji_picks.borrow()).into_iter().map(|(r, _)| r).collect();
+        let mut out: Vec<Range<usize>> = self.emoji.borrow().find(&text, range.clone()).into_iter().map(|(r, _)| r).collect();
         out.extend(self.marks(&text).into_iter().map(|(r, _)| r).filter(|r| r.start < range.end && r.end > range.start));
         out.sort_by_key(|r| r.start);
         out
@@ -672,7 +683,7 @@ impl TextStyler for ComposerStyler {
             None => {}
         }
         let art = self.emoji.borrow();
-        let (_, key) = art.emoji_at(text, 0, &self.emoji_picks.borrow())?;
+        let (_, key) = art.emoji_at(text, 0)?;
         // Teams' picture in the glyph's box: square, as tall as the box
         // allows, centred.
         let side = size.width.min(size.height);
@@ -734,7 +745,6 @@ impl RichComposer {
             palette: RefCell::new(StylerPalette::from_theme(cx)),
             emoji,
             mentions: Rc::new(RefCell::new(Vec::new())),
-            emoji_picks: Rc::new(RefCell::new(EmojiPicks::new())),
             pictures: Rc::new(RefCell::new(Vec::new())),
             selected: RefCell::new(Vec::new()),
             app,
@@ -807,7 +817,7 @@ impl AppRoot {
     /// fetched.
     pub(super) fn on_composer_text_changed(&mut self, cx: &mut Context<Self>) {
         let text = chat!(self).input.read(cx).value().to_string();
-        let keys: Vec<String> = self.emoji_art.borrow().find(&text, 0..text.len(), &chat!(self).composer_emoji.borrow()).into_iter().map(|(_, k)| k).collect();
+        let keys: Vec<String> = self.emoji_art.borrow().find(&text, 0..text.len()).into_iter().map(|(_, k)| k).collect();
         for key in keys {
             self.fetch_emoji_anim(key, cx);
         }
@@ -902,21 +912,26 @@ mod link_paste_tests {
         let mut art = EmojiArt::default();
         let catalog = vec![("sweatgrinning".to_string(), "😅".to_string()), ("whew".to_string(), "😅".to_string()), ("grinningface".to_string(), "😁".to_string())];
         art.set_catalog(&catalog);
-        let none = super::EmojiPicks::new();
-        assert_eq!(art.find("ok 😅 😁", 0..12, &none).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), vec!["sweatgrinning", "grinningface"]);
+        assert_eq!(art.find("ok 😅 😁", 0..12).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), vec!["sweatgrinning", "grinningface"]);
         // The other order picks the other emoticon: the catalog decides.
         let mut art = EmojiArt::default();
         art.set_catalog(&[("whew".to_string(), "😅".to_string()), ("sweatgrinning".to_string(), "😅".to_string())]);
-        assert_eq!(art.find("😅", 0..4, &none)[0].1, "whew");
+        assert_eq!(art.find("😅", 0..4)[0].1, "whew");
     }
 
     #[test]
-    fn a_picked_emoticon_is_drawn_for_its_glyph() {
+    fn a_marked_glyph_is_the_emoticon_its_mark_says() {
         use super::EmojiArt;
         let mut art = EmojiArt::default();
         art.set_catalog(&[("fingerscrossed".to_string(), "🤞".to_string()), ("crossedfingers".to_string(), "🤞".to_string()), ("heart".to_string(), "❤️".to_string())]);
-        let picks = super::EmojiPicks::from([("🤞".to_string(), "crossedfingers".to_string()), ("❤".to_string(), "heart".to_string())]);
-        assert_eq!(art.find("🤞 ❤️ ❤", 0..14, &picks).into_iter().map(|(_, k)| k).collect::<Vec<_>>(), vec!["crossedfingers", "heart", "heart"]);
+        // Each glyph for itself: one text holds both emoticons of a glyph,
+        // and the mark is part of the marked one's range.
+        let text = format!("{}🤞 ❤️ ❤", super::html::marked_glyph("🤞", 1));
+        let found = art.find(&text, 0..text.len());
+        assert_eq!(found.iter().map(|(_, k)| k.as_str()).collect::<Vec<_>>(), vec!["crossedfingers", "fingerscrossed", "heart", "heart"]);
+        assert_eq!(found[0].0, 0..8);
+        // A mark past the glyph's emoticons means the first.
+        assert_eq!(art.find(&super::html::marked_glyph("🤞", 5), 0..8)[0], (0..8, "fingerscrossed".to_string()));
     }
 
     #[test]
@@ -933,7 +948,6 @@ mod link_paste_tests {
             palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, text: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
             emoji: Rc::new(RefCell::new(EmojiArt::default())),
             mentions: Rc::new(RefCell::new(vec![Mention::person("Julian Ashford", "8:orgid:ko")])),
-            emoji_picks: Rc::new(RefCell::new(EmojiPicks::new())),
             pictures: Rc::new(RefCell::new(Vec::new())),
             selected: RefCell::new(Vec::new()),
             app: WeakEntity::new_invalid(),

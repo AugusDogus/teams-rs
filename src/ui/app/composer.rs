@@ -20,16 +20,14 @@ impl AppRoot {
             .collect();
         // Its mentions are `@name`s again, each standing for whom it did.
         let (html, mentions) = super::html::lift_mentions(&html, &msg.mentions);
-        let text = crate::util::message_markdown(&html);
-        // Its emoji stay the ones it was sent with.
-        let picks = super::html::emoji_picks_in(&msg.html);
+        // Its emoji stay the ones it was sent with, each for itself.
+        let text = crate::util::message_markdown(&super::html::mark_emoticons(&html));
         let id = msg.id.clone();
         chat!(self).msg_menu = None;
         let MsgLoc::Feed(_) = loc;
         chat!(self).composing_reply = None;
         chat!(self).editing_msg = Some(id);
         chat!(self).editing_images = pictures;
-        *chat!(self).composer_emoji.borrow_mut() = picks;
         *chat!(self).composer_mentions.borrow_mut() = mentions;
         chat!(self).pending_images.clear();
         chat!(self).pending_prefill = Some(text);
@@ -258,7 +256,6 @@ impl AppRoot {
     pub(in crate::ui) fn cancel_compose_context(&mut self, cx: &mut Context<Self>) {
         if chat!(self).editing_msg.take().is_some() {
             chat!(self).pending_clear = true;
-            chat!(self).composer_emoji.borrow_mut().clear();
             chat!(self).composer_mentions.borrow_mut().clear();
         }
         chat!(self).editing_images.clear();
@@ -300,10 +297,9 @@ impl AppRoot {
             crate::util::compose_html_mentions(&text, &chat!(self).composer_mentions.borrow())
         };
         // Emoji go out as the official clients' pictures.
-        let body = emoji_to_teams_markup(&body, &chat!(self).composer_emoji.borrow());
+        let body = emoji_to_teams_markup(&body);
         let body = super::html::custom_emoji_to_teams_markup(&body, &self.custom_emoji);
         chat!(self).composer_mentions.borrow_mut().clear();
-        chat!(self).composer_emoji.borrow_mut().clear();
         chat!(self).mention_picker = None;
         chat!(self).pending_clear = true;
         chat!(self).sending = true;

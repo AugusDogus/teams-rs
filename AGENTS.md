@@ -160,6 +160,12 @@ the bundled PNGs in `assets/emoji/`. The full shortcut→id→unicode mapping th
 Teams client uses lives in `assets/emoji/shortcuts.tsv`, extracted from the CDN
 metadata JSON (`personal-expressions/v1/metadata/…/en-us.json`, captured in the
 HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picker.
+The catalog gives one glyph to several emoticons (👍 is the `yes` hand and the
+`like` face). A glyph alone is the one the official client takes it for
+(`GLYPH_MEANS` in `crates/model/src/html.rs`, from its own table), else the
+catalog's first; another is said, in a composer's text only, by an invisible
+variation selector after the glyph (`marked_glyph`), which the styler draws
+with the glyph as one unit and the send turns into the emoticon's markup.
 
 ### Spelling
 

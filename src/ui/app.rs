@@ -478,7 +478,6 @@ struct StagedDraft {
     images: Vec<PendingImage>,
     files: Vec<PendingFile>,
     mentions: Vec<crate::util::Mention>,
-    emoji: html::EmojiPicks,
 }
 
 /// An image pasted into the composer, waiting to be sent.
@@ -2922,7 +2921,6 @@ impl AppRoot {
             chat!(self).pending_images.clear();
             chat!(self).pending_files.clear();
             chat!(self).composer_mentions.borrow_mut().clear();
-            chat!(self).composer_emoji.borrow_mut().clear();
         }
         self.stash_staged();
         self.persist_drafts();
