@@ -11,7 +11,7 @@ use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::native_menu::NativeMenu;
 use gpui_component::{h_flex, v_flex};
 
-use super::app::{picture_button, picture_buttons, picture_frame, picture_name_tip, AppRoot, MentionPicker, Pane};
+use super::app::{picture_button, picture_buttons, picture_frame, picture_name_tip, AppRoot, EmojiCompletion, MentionPicker, Pane};
 use super::look::Look;
 use super::menu;
 use super::icons::icon;
@@ -133,6 +133,24 @@ pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker,
     list
 }
 
+/// The `:name` list: what was typed, then the emoji it names, each with
+/// its picture and name, the chosen one lit; `face` draws an emoji's
+/// picture and `pick` makes the press handler that puts the `ix`th in.
+pub(super) fn emoji_completion_list(t: &Theme, state: &EmojiCompletion, face: &dyn Fn(&str) -> gpui::AnyElement, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
+    let hover_bg = t.overlay;
+    let mut list = menu::panel(t).child(menu::heading(t, format!("Emoji matching :{}", state.query)));
+    for (ix, hit) in state.items.iter().enumerate() {
+        list = list.child(
+            menu::item(t, SharedString::from(format!("emoji-complete-{ix}")))
+                .when(ix == state.selected, |d| d.bg(hover_bg))
+                .child(face(&hit.key))
+                .child(div().child(format!(":{}:", hit.name)))
+                .on_mouse_down(gpui::MouseButton::Left, pick(ix)),
+        );
+    }
+    list
+}
+
 /// The reading column the transcript and the composer share, centred in
 /// the pane as T3 Code's is: others' words and your bubbles keep to it, so
 /// a wide window doesn't put them a screen apart.
@@ -190,6 +208,16 @@ impl Render for ComposerView {
                     Box::new(cx_ref.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.with_app(cx, |app, cx| app.pick_mention(ix, cx));
+                    }))
+                });
+                picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));
+            } else if let Some(state) = app.chat_at(pane).emoji_completion.as_ref() {
+                // The `:name` list, in the same place.
+                let cx_ref: &Context<Self> = cx;
+                let list = emoji_completion_list(&t, state, &|key| app.emoji_completion_face(key, 22.), &|ix| {
+                    Box::new(cx_ref.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.with_app(cx, |app, cx| app.pick_emoji_completion(ix, cx));
                     }))
                 });
                 picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));

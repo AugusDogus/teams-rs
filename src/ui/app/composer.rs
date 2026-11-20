@@ -304,6 +304,7 @@ impl AppRoot {
         let body = super::html::custom_emoji_to_teams_markup(&body, &self.custom_emoji);
         chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).mention_picker = None;
+        chat!(self).emoji_completion = None;
         chat!(self).pending_clear = true;
         chat!(self).sending = true;
         cx.notify();

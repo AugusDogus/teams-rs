@@ -110,6 +110,12 @@ pub struct ChatPane {
     pub(super) composer_replace_pending: Option<(std::ops::Range<usize>, String)>,
     /// The @mention picker, while an `@query` is being typed.
     pub(in crate::ui) mention_picker: Option<MentionPicker>,
+    /// The `:name` list over the composer (see `emoji_complete`).
+    pub(in crate::ui) emoji_completion: Option<super::EmojiCompletion>,
+    /// The text a `:name:` was last made its emoji in, and the text that
+    /// made: come back to from the second by an undo, the first is left
+    /// as typed.
+    pub(super) emoji_close_undone: Option<(String, String)>,
     /// People picked into the composer so far: their `@name` is drawn as
     /// a chip and becomes a mention when the message goes out. The box's
     /// styler holds the same list.
@@ -198,13 +204,14 @@ impl ChatPane {
                 InputEvent::PressEnter { shift: false, .. } => {
                     if chat!(this).mention_picker.is_some() {
                         this.pick_selected_mention(cx);
-                    } else {
+                    } else if !this.pick_selected_emoji_completion(cx) {
                         this.send_current_message(cx);
                     }
                 }
                 InputEvent::Change => {
                     this.on_composer_text_changed(cx);
                     this.update_mention_picker(cx);
+                    this.update_emoji_completion(cx);
                     this.maybe_send_typing(cx);
                     this.note_draft(cx);
                 }
@@ -262,6 +269,8 @@ impl ChatPane {
             composer_insert_pending: None,
             composer_replace_pending: None,
             mention_picker: None,
+            emoji_completion: None,
+            emoji_close_undone: None,
             unread_divider_after: None,
             members_menu: None,
             composer_menu: Default::default(),
@@ -319,6 +328,7 @@ impl ChatPane {
         self.editing_msg = None;
         self.editing_images.clear();
         self.mention_picker = None;
+        self.emoji_completion = None;
         self.composer_mentions.borrow_mut().clear();
         self.pending_images.clear();
         self.pending_files.clear();

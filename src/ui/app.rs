@@ -36,6 +36,8 @@ mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
 mod delete_confirm;
+mod emoji_complete;
+pub(in crate::ui) use emoji_complete::EmojiCompletion;
 mod spelling;
 mod typing;
 mod activity;
@@ -2965,6 +2967,7 @@ impl AppRoot {
         chat!(self).copy_handles.clear();
         chat!(self).transcript_order_base = 0;
         chat!(self).mention_picker = None;
+        chat!(self).emoji_completion = None;
         self.restore_staged();
         chat!(self).last_message_id = None;
         chat!(self).read_until = chat!(self).selected.as_ref().and_then(|id| self.read_until_by_conv.get(id).copied());
@@ -3593,6 +3596,10 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                     return;
                 }
+                if this.move_emoji_completion(-1, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let composer_empty_and_focused = {
                     let input = chat!(this).input.read(cx);
                     input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window)
@@ -3609,6 +3616,8 @@ impl Render for AppRoot {
                 if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(1, cx);
                     cx.stop_propagation();
+                } else if this.move_emoji_completion(1, cx) {
+                    cx.stop_propagation();
                 }
             }))
             // Tab completes the picker's chosen person (the composer binds
@@ -3617,11 +3626,15 @@ impl Render for AppRoot {
                 if chat!(this).mention_picker.is_some() {
                     this.pick_selected_mention(cx);
                     cx.stop_propagation();
+                } else if this.pick_selected_emoji_completion(cx) {
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
                 if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);
+                    cx.stop_propagation();
+                } else if this.close_emoji_completion(cx) {
                     cx.stop_propagation();
                 } else if this.sidebar_filter_focused(window, cx) {
                     // Escape clears the filter, then leaves the field.

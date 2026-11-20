@@ -166,6 +166,10 @@ The catalog gives one glyph to several emoticons (👍 is the `yes` hand and the
 catalog's first; another is said, in a composer's text only, by an invisible
 variation selector after the glyph (`marked_glyph`), which the styler draws
 with the glyph as one unit and the send turns into the emoticon's markup.
+Typing `:` and two letters in a composer lists the emoji they name
+(`src/ui/app/emoji_complete.rs`: an emoticon's names are its shortcuts without
+their brackets and its id without leading code points), and a `:name:` closed
+by hand becomes its emoji; a custom emoji stays its `:name:`.
 
 ### Spelling
 
