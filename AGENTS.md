@@ -195,6 +195,20 @@ posts come without follow states, so the thread panel's Follow button goes
 by this stream too (`following_thread`). `TEAMS_DEBUG_UNREAD_THREADS=<n>`
 shows the newest n unread in a test copy.
 
+### Accessibility tree
+
+gpui gives each window an AccessKit adapter, which on Linux publishes to the
+AT-SPI bus while the session's `org.a11y.Status` says `IsEnabled`
+(`patches/zed-accesskit-unix.patch` takes accesskit_unix to 0.22.1 for this:
+the pinned 0.21 waited for a property at-spi2-core no longer has). Only
+elements given an id and a role are in the tree (`.role(…)`, `.aria_label(…)`
+on a div); the app sets none of its own, so the tree is the window and the
+text boxes gpui-component labels (the search field, the composer). To look
+at it without touching the desktop's bus, run a test copy under
+`dbus-run-session` with its own `XDG_RUNTIME_DIR`, set `IsEnabled` there,
+start Xvfb and then `/usr/lib/at-spi2-registryd` by hand (that bus cannot
+activate it without systemd), and walk it from `org.a11y.atspi.Registry`.
+
 ### Forced colours
 
 Text pasted into Teams from a dark app can carry that app's text colour

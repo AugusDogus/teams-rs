@@ -7,6 +7,14 @@
 # gpui rebuild).
 #
 # Patches:
+#   zed-accesskit-unix.patch     accesskit_unix 0.22.1 for the pinned 0.21: a
+#                                window's accessibility tree is published
+#                                while the session's org.a11y.Status says
+#                                IsEnabled. 0.21 waited for
+#                                ScreenReaderEnabled, which at-spi2-core 2.62
+#                                no longer has, so no gpui window was ever on
+#                                the accessibility bus. (0.23 and later need
+#                                a newer accesskit than gpui is written for.)
 #   zed-all-scroll-cursor.patch  CursorStyle::AllScroll (CSS `all-scroll`),
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
