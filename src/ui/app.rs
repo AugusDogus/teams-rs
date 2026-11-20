@@ -3509,7 +3509,20 @@ impl Render for AppRoot {
             .bg(t.canvas)
             .child(crate::ui::grain::grain())
             .child(self.render_topbar(window, cx))
-            .child(div().flex_1().min_h_0().child(body));
+            .child(
+                div()
+                    .id("main-view")
+                    // What the window is showing, and of a chat, which.
+                    .a11y_group(match self.view {
+                        AppView::Calendar => "Calendar".to_string(),
+                        AppView::Activity => "Activity".to_string(),
+                        AppView::Recordings => "Recordings".to_string(),
+                        AppView::Chat => self.shown_name(&self.chat_at(Pane::Main).selected_title),
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .child(body),
+            );
 
         // Waku-style panel slide: ease the sidebar's rendered width toward its
         // target; while a tween is live, keep frames coming.

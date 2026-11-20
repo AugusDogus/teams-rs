@@ -501,6 +501,7 @@ impl AppRoot {
         let (panel_w, panel_h) = ((window_w - 2. * inset).min(1280.), (window_h - 2. * inset).min(960.));
         let panel = div()
             .id("settings-panel")
+            .a11y_group("Settings")
             .absolute()
             .left(px((window_w - panel_w) / 2.))
             .top(px((window_h - panel_h) / 2.))

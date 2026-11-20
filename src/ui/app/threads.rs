@@ -205,6 +205,8 @@ impl AppRoot {
         let following = self.following_thread(root_id);
         let root = root_id.to_string();
         let panel = v_flex()
+            .id("thread-panel")
+            .a11y_group("Thread")
             .w(px(if whole { width } else { self.prefs.thread_panel_w }))
             .relative()
             .flex_none()

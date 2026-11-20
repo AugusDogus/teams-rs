@@ -213,9 +213,15 @@ menu's rows (`menu::row` and its kin), the Activity rows, the calendar's
 events, the recordings, the call bar. Not yet: a settings page's controls,
 the event and new-event dialogs past Join and Close, the pickers (emoji, GIF,
 people), search results, a call's tiles. A name is what the screen shows, so
-a scrambled one under streamer mode. The tree is flat (everything under the
-window), a place is in the window's own coordinates, and what a list has
-scrolled out of view is still in it, placed outside the window. Two named
+a scrambled one under streamer mode. A named element hangs under the
+nearest element around it that has a role too, so what holds others has one
+(`a11y_group`, `a11y_list`, `a11y_toolbar`, `a11y_menu`): the strip, the
+sidebar and its list, the top bar, the view shown (named by it, a chat by its
+title) with its messages' list and message box, the thread panel, Settings,
+and every menu (`menu::panel`, whose id is where it was asked for). Without
+those everything hung off the window in one run. A place is in the window's
+own coordinates, and what a list has scrolled out of view is still in it,
+placed outside the window. Two named
 elements with one id in a frame panic a debug build while the tree is read
 (gpui's check; a release build drops the second), so give each its own id.
 To look at it without touching the desktop's bus, run a test copy under

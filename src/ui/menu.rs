@@ -14,9 +14,14 @@ use super::icons::icon;
 use crate::theme::Theme;
 
 /// The panel: padded, on the glass, keeping a press inside it from the
-/// backdrop under it (which would take it for a press off the menu).
-pub(crate) fn panel(t: &Theme) -> Div {
+/// backdrop under it (which would take it for a press off the menu). Its
+/// id is where it was asked for, so a menu and the one opened from it are
+/// two in the accessibility tree, each holding its own rows.
+#[track_caller]
+pub(crate) fn panel(t: &Theme) -> Stateful<Div> {
     t.glass(v_flex().p(px(4.)).gap(px(1.)))
+        .id(ElementId::CodeLocation(*std::panic::Location::caller()))
+        .a11y_menu()
         .rounded(px(8.))
         .occlude()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

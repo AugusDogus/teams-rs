@@ -363,6 +363,8 @@ impl AppRoot {
             })
             .collect();
         v_flex()
+            .id("strip")
+            .a11y_group("Spaces")
             .w(px(STRIP_W))
             .h_full()
             .flex_none()
@@ -1119,7 +1121,7 @@ impl AppRoot {
                     ),
             )
         };
-        let mut list = v_flex().id("members-panel-list").flex_1().min_h_0().overflow_y_scroll().pb(px(16.));
+        let mut list = v_flex().id("members-panel-list").a11y_list("Members").flex_1().min_h_0().overflow_y_scroll().pb(px(16.));
         if !here.is_empty() {
             list = list.child(heading("Online", here.len()));
             for p in here {
@@ -1491,6 +1493,8 @@ impl AppRoot {
         // parts sit closer.)
         let tight = self.view == AppView::Calendar && self.chat_area_w < 860.;
         h_flex()
+            .id("topbar")
+            .a11y_toolbar("Top bar")
             .h(px(44.))
             // (Its leading glyph at the gutter of what is under it.)
             .pl(px(if tight { 12. } else { 21. }))

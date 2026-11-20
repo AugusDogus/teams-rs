@@ -119,7 +119,7 @@ pub(super) type Press = dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::Ap
 
 /// The @mention picker's list: the matching people, the chosen one lit;
 /// `pick` makes the press handler that puts the `ix`th in.
-pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
+pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Stateful<gpui::Div> {
     let hover_bg = t.overlay;
     let mut list = menu::panel(t);
     for (ix, (id, name)) in state.items.iter().enumerate() {
@@ -139,7 +139,7 @@ pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker,
 /// The `:name` list: what was typed, then the emoji it names, each with
 /// its picture and name, the chosen one lit; `face` draws an emoji's
 /// picture and `pick` makes the press handler that puts the `ix`th in.
-pub(super) fn emoji_completion_list(t: &Theme, state: &EmojiCompletion, face: &dyn Fn(&str) -> gpui::AnyElement, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Div {
+pub(super) fn emoji_completion_list(t: &Theme, state: &EmojiCompletion, face: &dyn Fn(&str) -> gpui::AnyElement, pick: &dyn Fn(usize) -> Box<Press>) -> gpui::Stateful<gpui::Div> {
     let hover_bg = t.overlay;
     let mut list = menu::panel(t).child(menu::heading(t, format!("Emoji matching :{}", state.query)));
     for (ix, hit) in state.items.iter().enumerate() {
@@ -353,6 +353,8 @@ impl Render for ComposerView {
                     .pb(px(16.))
                     .child(
                         v_flex()
+                            .id("composer-box")
+                            .a11y_group("Message box")
                             .relative()
                             // Floating over the transcript: presses on the box
                             // stay with it rather than reaching the messages

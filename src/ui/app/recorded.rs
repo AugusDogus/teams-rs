@@ -250,7 +250,7 @@ impl AppRoot {
         for e in entries {
             grid = grid.child(self.recording_card(&e, card_w, &t, cx));
         }
-        div().id("recordings-grid").size_full().overflow_y_scroll().child(grid).into_any_element()
+        div().id("recordings-grid").a11y_list("Recordings").size_full().overflow_y_scroll().child(grid).into_any_element()
     }
 
     fn recording_card(&self, e: &Entry, card_w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {

@@ -561,7 +561,7 @@ impl AppRoot {
                 }
             }
         }
-        let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
+        let panel = |menu: gpui::Stateful<gpui::Div>| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
 
         // The submenu, beside the row it hangs off (its bounds come from the
         // frame that opened it).
@@ -601,7 +601,7 @@ impl AppRoot {
 
     /// The "Move to section" submenu: the sections, the chat's ticked, a
     /// new one, and out of its section.
-    fn render_sections_submenu(&self, m: &SidebarMenu, sections: &[(String, String)], t: &Theme, cx: &Context<Self>) -> gpui::Div {
+    fn render_sections_submenu(&self, m: &SidebarMenu, sections: &[(String, String)], t: &Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut sub = menu::panel(t).min_w(px(150.));
         for (sid, name) in sections {
             let on = m.section.as_deref() == Some(sid.as_str());

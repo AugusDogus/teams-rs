@@ -1684,6 +1684,7 @@ impl AppRoot {
                         // plus the list's top inset.
                         div()
                             .id("transcript")
+                            .a11y_list("Messages")
                             .size_full()
                             // (The message box's gutter, so the two keep one edge
                             // at any width.)

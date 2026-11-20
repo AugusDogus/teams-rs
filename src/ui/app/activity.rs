@@ -789,6 +789,7 @@ impl AppRoot {
             .child(
                 div()
                     .id("activity")
+                    .a11y_list("Activity")
                     .relative()
                     .flex_1()
                     .min_h_0()

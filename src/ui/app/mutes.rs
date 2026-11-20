@@ -191,7 +191,7 @@ impl AppRoot {
     }
 
     /// The mute submenu: Discord's spans.
-    pub(super) fn render_mute_submenu(&self, m: &SidebarMenu, t: &Theme, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn render_mute_submenu(&self, m: &SidebarMenu, t: &Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut sub = menu::panel(t).min_w(px(190.));
         for (ix, (label, span)) in MUTE_SPANS.iter().enumerate() {
             let (id, target, span) = (m.id.clone(), m.target, *span);
@@ -209,7 +209,7 @@ impl AppRoot {
     /// The notification level submenu: the default (a channel's team's
     /// level, else the service's settings), then the three levels, the
     /// one in force ticked.
-    pub(super) fn render_notify_submenu(&self, m: &SidebarMenu, t: &Theme, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn render_notify_submenu(&self, m: &SidebarMenu, t: &Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let key = self.settings_key(&m.id, m.target);
         let own = self.prefs.notify_levels.get(&key).copied();
         let (default_label, default_sub) = match m.target {

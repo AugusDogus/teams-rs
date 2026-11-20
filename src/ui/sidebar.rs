@@ -338,7 +338,7 @@ impl SidebarView {
             }
             grid = grid.child(week);
         }
-        v_flex().px(px(TEXT_EDGE)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
+        v_flex().id("mini-month").a11y_group(m.month.format("%B %Y").to_string()).px(px(TEXT_EDGE)).pb(px(8.)).gap(px(2.)).child(header).child(grid).into_any_element()
     }
 
     /// The key of the section row `ix` sits under, if any.
@@ -920,7 +920,7 @@ impl SidebarView {
             .items_baseline()
             .child(div().flex_none().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(if self.data.agenda_upcoming { "Upcoming" } else { "Agenda" }))
             .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(self.data.agenda_span.clone()));
-        let mut list = v_flex().id("agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
+        let mut list = v_flex().id("agenda").a11y_list("Agenda").size_full().overflow_y_scroll().px(px(10.)).pb(px(24.));
         for item in items {
             let id = item.id.clone();
             list = list.children(item.heading.clone().map(heading));
@@ -1105,6 +1105,7 @@ impl SidebarView {
         let reduce = super::motion::reduced();
         let mut stack = div()
             .id("activity-stack")
+            .a11y_list("Recent activity")
             .relative()
             .mx(px(GUTTER))
             .mt(px(6.))
@@ -1474,6 +1475,8 @@ impl SidebarView {
         });
         let more = self.data.waiting_more;
         v_flex()
+            .id("waiting-on-you")
+            .a11y_list("Waiting on you")
             .px(px(GUTTER))
             .pb(px(2.))
             .child(head)
@@ -1622,6 +1625,8 @@ impl Render for SidebarView {
         };
         let more_below = scroll_handle.offset().y > -scroll_handle.max_offset().y + px(1.);
         v_flex()
+            .id("sidebar-pane")
+            .a11y_group("Sidebar")
             .w(px(w))
             .h_full()
             .flex_none()
@@ -1725,6 +1730,8 @@ impl Render for SidebarView {
             // so a row cut by the places above it ends at an edge.
             .when(self.data.agenda.is_none(), |d| d.child(
                 div()
+                    .id("sidebar-list")
+                    .a11y_list(if home { "Chats" } else { "Channels" })
                     .relative()
                     .flex_1()
                     .min_h_0()

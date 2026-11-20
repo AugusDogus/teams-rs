@@ -133,7 +133,7 @@ impl AppRoot {
         let note = presence.note.as_ref().map(|n| html_to_text(&n.message).trim().to_string()).unwrap_or_default();
         let location = presence.work_location.as_ref().and_then(|w| w.location.clone());
         let row = |id: &'static str, label: &str| menu::row(&t, id, label.to_string());
-        let panel = |menu: gpui::Div| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
+        let panel = |menu: gpui::Stateful<gpui::Div>| menu.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()));
         // Hovering a plain row puts any submenu away; hovering a submenu's
         // row brings that one out.
         let close_sub = || {

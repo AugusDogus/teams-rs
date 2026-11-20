@@ -4,7 +4,10 @@
 //! with an `on_click` can be pressed through the tree as well. Each of
 //! these gives an element both, so a control is named in one call where it
 //! is built. A name is what the screen shows (a scrambled one under
-//! streamer mode).
+//! streamer mode). A named element is listed under the nearest element
+//! around it that is in the tree too, so the parts of the window that hold
+//! others (a list, a bar, a menu, a pane) are given a role as well: without
+//! one, everything hangs off the window in one flat run.
 
 use gpui::{Role, SharedString, StatefulInteractiveElement};
 
@@ -27,6 +30,27 @@ pub(crate) trait Named: StatefulInteractiveElement + Sized {
     /// A row of a list, `selected` the one that is open.
     fn a11y_row(self, name: impl Into<SharedString>, selected: bool) -> Self {
         self.role(Role::ListItem).aria_label(name).aria_selected(selected)
+    }
+
+    /// A part of the window that holds named elements (a pane, a box of
+    /// controls).
+    fn a11y_group(self, name: impl Into<SharedString>) -> Self {
+        self.role(Role::Group).aria_label(name)
+    }
+
+    /// What holds a list's rows.
+    fn a11y_list(self, name: impl Into<SharedString>) -> Self {
+        self.role(Role::List).aria_label(name)
+    }
+
+    /// A bar of controls.
+    fn a11y_toolbar(self, name: impl Into<SharedString>) -> Self {
+        self.role(Role::Toolbar).aria_label(name)
+    }
+
+    /// What holds a menu's rows.
+    fn a11y_menu(self) -> Self {
+        self.role(Role::Menu)
     }
 
     /// A row of a menu.
