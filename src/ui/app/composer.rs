@@ -31,6 +31,9 @@ impl AppRoot {
         *chat!(self).composer_mentions.borrow_mut() = mentions;
         chat!(self).pending_images.clear();
         chat!(self).pending_prefill = Some(text);
+        // The edit is typed at once, as a reply is: the composer takes
+        // focus (the menu's click had left it with the window).
+        chat!(self).composer_focus_pending = true;
         cx.notify();
     }
 
