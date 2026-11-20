@@ -914,6 +914,7 @@ impl AppRoot {
         msg.reactions.hash(&mut h);
         msg.reply.is_some().hash(&mut h);
         msg.only_emoji.hash(&mut h);
+        msg.forced_colors.is_empty().hash(&mut h);
         msg.forwarded.is_some().hash(&mut h);
         msg.member_event.is_some().hash(&mut h);
         for img in &msg.images {
@@ -2161,6 +2162,7 @@ impl AppRoot {
                                 // no part in the layout).
                                 .children(toolbar),
                         )
+                        .children(self.render_forced_color_note(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| d.child(reactions_under(self.render_reactions(msg, t, cx))))
                         .children(self.render_thread_pill(msg, &t, cx))
                         .when(!followed || receipt.is_some() || receipt_held, |d| d.child(
@@ -2362,6 +2364,7 @@ impl AppRoot {
                             )
                             .children(toolbar),
                     )
+                    .children(self.render_forced_color_note(msg, &t, cx))
                     // Under a message: its reactions, then whether ours went
                     // and was read on a line of its own (beside the
                     // reactions it read as one of them).
@@ -2375,6 +2378,72 @@ impl AppRoot {
                     }),
             )
             .into_any_element()
+    }
+
+    /// The note under a message whose markup forces a colour: the
+    /// transcript draws no such colour, so the message reads here as any
+    /// other while a colleague may see near-white words on a white page
+    /// (text pasted into the phone's Teams from a dark app keeps that
+    /// app's text colour). On one of ours, Remove sends it back without.
+    fn render_forced_color_note(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let first = msg.forced_colors.first()?;
+        let colors = match msg.forced_colors.len() {
+            1 => first.clone(),
+            n => format!("{first} and {} more", n - 1),
+        };
+        // (An edit of a message that names people tells them again: Julian
+        // asked whether he had just been tagged, 2026-11-20.)
+        let about = match (msg.from_me, msg.mentions.is_empty()) {
+            (true, true) => "Others see this message in that colour, whatever their theme: near-white words are unreadable on a light one. Not drawn here. Remove edits the message to its words alone.",
+            (true, false) => "Others see this message in that colour, whatever their theme: near-white words are unreadable on a light one. Not drawn here. Remove edits the message to its words alone, which notifies the people it mentions again.",
+            (false, _) => "The sender gave this message that colour. It is not drawn here.",
+        };
+        let id = msg.id.clone();
+        let hover_bg = t.overlay;
+        Some(
+            h_flex()
+                .id(SharedString::from(format!("forced-color-{}", msg.id)))
+                .mt(px(UNDER_WORDS))
+                .gap(px(5.))
+                .items_center()
+                .text_size(px(11.5))
+                .text_color(t.text_tertiary)
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(about).build(window, cx))
+                .child(icon("triangle-alert", 12., t.text_tertiary))
+                .child(format!("Has a forced colour ({colors})"))
+                .when(msg.from_me && !msg.pending, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("forced-color-remove-{}", msg.id)))
+                            .px(px(5.))
+                            .rounded(px(5.))
+                            .text_color(t.link())
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover_bg))
+                            .active(|d| d.opacity(0.65))
+                            .child("Remove")
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_forced_colors(&id, cx))),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Edit one of our messages to force no colour (see
+    /// `TeamsClient::remove_forced_colors`), then read the transcript again.
+    fn remove_forced_colors(&mut self, msg_id: &str, cx: &mut Context<Self>) {
+        let Some(conv) = self.locate_by_id(msg_id).and_then(|loc| self.loc_conv(&loc)) else { return };
+        let client = self.client.clone();
+        let id = msg_id.to_string();
+        let pane = self.pane;
+        self.spawn_api(cx, async move { client.remove_forced_colors(&conv, &id).await }, move |this, result, cx| {
+            this.enter(pane);
+            match result {
+                Ok(_) => this.load_messages(true, cx),
+                Err(e) => this.status = Some(format!("The colour was not removed: {e}")),
+            }
+            cx.notify();
+        });
     }
 
     /// A "Forwarded from <name> · <time>" header, clickable to open the source.

@@ -467,6 +467,7 @@ impl AppRoot {
             forwarded: None,
             recording: None,
             only_emoji: Vec::new(),
+            forced_colors: Vec::new(),
             reply,
             call_event: None,
             member_event: None,

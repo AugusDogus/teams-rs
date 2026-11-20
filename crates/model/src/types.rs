@@ -178,6 +178,11 @@ pub struct MessageVm {
     /// animated, like Teams.
     #[serde(default)]
     pub only_emoji: Vec<String>,
+    /// The colours the message's markup forces on its text or behind it
+    /// (`util::forced_colors`): the transcript draws none of them, and
+    /// says so under the message.
+    #[serde(default)]
+    pub forced_colors: Vec<String>,
     /// The quoted message this one replies to, drawn as a card above the body.
     #[serde(default)]
     pub reply: Option<ReplyContext>,

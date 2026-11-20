@@ -1219,7 +1219,7 @@ async fn main() -> Result<()> {
             // out (`util::without_forced_colors`), sent back as an edit that
             // keeps everything else it had. Without `apply`, only what
             // would change is shown. Words are not printed: their shape is.
-            use teams_core::util::{forced_colors, html_to_text, kept_properties, without_forced_colors};
+            use teams_core::util::{forced_colors, html_to_text, without_forced_colors};
             let conv = std::env::args().nth(2).context("uncolor <conv> <id> [apply]")?;
             let id = std::env::args().nth(3).context("uncolor <conv> <id> [apply]")?;
             let apply = std::env::args().nth(4).as_deref() == Some("apply");
@@ -1254,13 +1254,7 @@ async fn main() -> Result<()> {
             if !apply {
                 return Ok(());
             }
-            anyhow::ensure!(!content.contains("<img"), "a message with pictures needs their ids sent with the edit: not done here");
-            let mut properties = kept_properties(msg.properties.as_ref());
-            for (key, none) in [("links", "[]"), ("mentions", "[]")] {
-                let value = held.and_then(|o| o.get(key)).cloned().unwrap_or_else(|| serde_json::Value::String(none.into()));
-                properties.insert(key.into(), value);
-            }
-            client.edit_message(&conv, &id, &cleaned, serde_json::Value::Object(properties), &[]).await?;
+            client.remove_forced_colors(&conv, &id).await?;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let now = find(client.get_messages(&conv, 200).await?).context("the message is not there after the edit")?;
             let now_content = now.content.clone().unwrap_or_default();

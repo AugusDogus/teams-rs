@@ -599,6 +599,37 @@ impl TeamsClient {
         Ok(())
     }
 
+    /// One message of ours edited to force no colour on its text or behind
+    /// it (see [`crate::util::without_forced_colors`]): its markup as the
+    /// service holds it with those taken out, and everything else it had
+    /// sent back with it. False when it forced none. Refused, with nothing
+    /// sent, for a message with pictures (an edit names them by ids that
+    /// are not worked out here) and where the words would come out other
+    /// than they were.
+    pub async fn remove_forced_colors(&self, conv_id: &str, message_id: &str) -> Result<bool> {
+        let msgs = self.get_messages(conv_id, 200).await?;
+        let msg = msgs.iter().find(|m| m.id == message_id).context("the message is not among the conversation's newest 200")?;
+        let content = msg.content.as_deref().unwrap_or_default();
+        let cleaned = crate::util::without_forced_colors(content);
+        if cleaned == content {
+            return Ok(false);
+        }
+        if content.match_indices("<img").any(|(at, _)| !content[at..].split('>').next().is_some_and(|tag| tag.contains("schema.skype.com/Emoji") || tag.contains("schema.skype.com/CustomEmoji"))) {
+            bail!("the message has pictures, which this cannot keep: edit the message and save it instead");
+        }
+        if crate::util::html_to_text(&cleaned) != crate::util::html_to_text(content) {
+            bail!("taking the colours out would change the message's words: nothing was sent");
+        }
+        let held = msg.properties.as_ref().and_then(|p| p.as_object());
+        let mut properties = crate::util::kept_properties(msg.properties.as_ref());
+        for key in ["links", "mentions"] {
+            let value = held.and_then(|held| held.get(key)).cloned().unwrap_or_else(|| serde_json::Value::String("[]".into()));
+            properties.insert(key.into(), value);
+        }
+        self.edit_message(conv_id, message_id, &cleaned, serde_json::Value::Object(properties), &[]).await?;
+        Ok(true)
+    }
+
     /// Remove our reaction `key` from a message. DELETE is what official
     /// clients do; a PUT of value 0 leaves a phantom entry they keep showing.
     pub async fn delete_reaction(&self, conv_id: &str, message_id: &str, key: &str) -> Result<()> {

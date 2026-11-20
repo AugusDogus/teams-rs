@@ -570,6 +570,7 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 recording,
                 thread_root: None,
                 only_emoji,
+                forced_colors: m.content.as_deref().map(crate::util::forced_colors).unwrap_or_default(),
                 reply,
             })
         })
