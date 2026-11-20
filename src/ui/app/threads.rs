@@ -127,6 +127,10 @@ impl AppRoot {
         // after it.
         let pill = h_flex()
             .id(SharedString::from(format!("th-{}", msg.id)))
+            .a11y_button(match &last_time {
+                Some(time) => format!("{label}, last reply {time}"),
+                None => label.clone(),
+            })
             .gap(px(7.))
             .px(px(8.))
             .h(px(30.))
@@ -220,6 +224,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id("thread-follow")
+                            .a11y_toggle("Follow thread", following)
                             .px(px(8.))
                             .py(px(3.))
                             .mr(px(6.))
@@ -236,6 +241,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id("thread-close")
+                            .a11y_button("Close thread")
                             .p(px(4.))
                             .rounded(px(6.))
                             .cursor_pointer()

@@ -247,6 +247,8 @@ impl AppRoot {
         let tile = |id: SharedString, lit: bool, unread: bool, count: usize, fill: Hsla, tip: SharedString, face: AnyElement| {
             div()
                 .id(id)
+                .a11y_toggle(tip.clone(), lit)
+                .when(count > 0, |d| d.aria_description(format!("{count} waiting on you")))
                 .relative()
                 .w(px(STRIP_W))
                 .h(px(46.))
@@ -687,6 +689,7 @@ impl AppRoot {
             let action = |id: &'static str, glyph: &'static str, label: &'static str| {
                 div()
                     .id(id)
+                    .a11y_button(label)
                     .h(px(28.))
                     .px(px(9.))
                     .gap(px(6.))
@@ -757,6 +760,7 @@ impl AppRoot {
             return Some(
                 h_flex()
                     .id("channel-files-btn")
+                    .a11y_toggle("Files", open)
                     .ml_auto()
                     .h(px(28.))
                     .px(px(9.))
@@ -820,6 +824,7 @@ impl AppRoot {
                         .child(
                             div()
                                 .id("join-meeting")
+                                .a11y_button("Join")
                                 .px(px(12.))
                                 .h(px(28.))
                                 .rounded(px(7.))
@@ -860,6 +865,7 @@ impl AppRoot {
                 h_flex().child(
                     div()
                         .id("meeting-join-soon")
+                        .a11y_button("Join")
                         .flex()
                         .h(px(28.))
                         .px(px(12.))
@@ -913,6 +919,7 @@ impl AppRoot {
                     d.child(
                         div()
                             .id("group-call-btn")
+                            .a11y_button("Call")
                             .h(px(28.))
                             .px(px(9.))
                             .gap(px(6.))
@@ -940,6 +947,7 @@ impl AppRoot {
                 .children(details.map(|event| {
                     h_flex()
                         .id("meeting-details")
+                        .a11y_button("Meeting details")
                         .h(px(28.))
                         .px(px(9.))
                         .gap(px(6.))
@@ -962,6 +970,10 @@ impl AppRoot {
                 .child(
             h_flex()
                 .id("members-count")
+                .a11y_button(match &attending {
+                    Some((_, n)) => format!("{n} in call"),
+                    None => format!("{count} members"),
+                })
                 .px(px(9.))
                 .h(px(28.))
                 .gap(px(5.))
@@ -1134,6 +1146,7 @@ impl AppRoot {
             .child(
                 div()
                     .id("members-panel-menu")
+                    .a11y_button("Manage members")
                     .absolute()
                     .top(px(8.))
                     // (Its glyph as far from the panel's edge as the names
@@ -1191,6 +1204,7 @@ impl AppRoot {
             rows = rows.child(
                 h_flex()
                     .id(SharedString::from(format!("member-{id}")))
+                    .a11y_row(self.shown_name(&name), false)
                     .gap(px(8.))
                     .items_center()
                     .px(px(10.))
@@ -1212,6 +1226,7 @@ impl AppRoot {
                         d.child(
                             div()
                                 .id(SharedString::from(format!("member-remove-{id}")))
+                                .a11y_button(format!("Remove {}", self.shown_name(&name)))
                                 .size(px(20.))
                                 .rounded(px(5.))
                                 .flex()
@@ -1316,6 +1331,7 @@ impl AppRoot {
                 d.child(
                     div()
                         .id("toast-retry")
+                        .a11y_button("Retry")
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
@@ -1331,6 +1347,7 @@ impl AppRoot {
                 d.child(
                     div()
                         .id("toast-undo")
+                        .a11y_button("Undo")
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
@@ -1347,6 +1364,7 @@ impl AppRoot {
                 d.child(
                     div()
                         .id("toast-redo")
+                        .a11y_button("Redo")
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
@@ -1362,6 +1380,7 @@ impl AppRoot {
             .child(
                 div()
                     .id("toast-close")
+                    .a11y_button("Dismiss")
                     .p(px(2.))
                     .rounded(px(4.))
                     .cursor_pointer()
@@ -1420,6 +1439,7 @@ impl AppRoot {
             // The days shown, and the way to a month to pick another from.
             AppView::Calendar => h_flex()
                 .id("cal-title")
+                .a11y_button(self.cal_title())
                 .flex_none()
                 .gap(px(6.))
                 .items_center()
@@ -1485,6 +1505,7 @@ impl AppRoot {
                 let tip = if self.sidebar_collapsed { "Show sidebar" } else { "Hide sidebar" };
                 div()
                     .id("toggle-sidebar")
+                    .a11y_button(tip)
                     .size(px(26.))
                     .ml(px(-5.))
                     .flex_none()
@@ -1521,6 +1542,7 @@ impl AppRoot {
                 bar.child(
                     div()
                         .id("cal-today")
+                        .a11y_button("Today")
                         .px(px(10.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1535,8 +1557,8 @@ impl AppRoot {
                         .child("Today")
                         .on_click(cx.listener(|this, _, _, cx| this.cal_go_to(chrono::Local::now().date_naive(), cx))),
                 )
-                .child(arrow("cal-prev", IconName::ChevronLeft).on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))))
-                .child(arrow("cal-next", IconName::ChevronRight).on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))))
+                .child(arrow("cal-prev", IconName::ChevronLeft).a11y_button("Earlier").on_click(cx.listener(|this, _, _, cx| this.cal_shift(false, cx))))
+                .child(arrow("cal-next", IconName::ChevronRight).a11y_button("Later").on_click(cx.listener(|this, _, _, cx| this.cal_shift(true, cx))))
             })
             .child(
                 div()
@@ -1631,6 +1653,7 @@ impl AppRoot {
                         views = views.child(
                             div()
                                 .id(id)
+                                .a11y_toggle(label, on)
                                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
                                 .px(px(if self.chat_area_w < 860. { 6. } else { 9. }))
                                 .h(px(22.))
@@ -1664,6 +1687,7 @@ impl AppRoot {
                 .children(Some(self.cal_conflicts()).filter(|n| *n > 0 && self.chat_area_w >= 860.).map(|n| {
                     div()
                         .id("cal-conflicts")
+                        .a11y_button(if n == 1 { "1 conflict".to_string() } else { format!("{n} conflicts") })
                         .px(px(9.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1688,6 +1712,7 @@ impl AppRoot {
                 .child(
                     div()
                         .id("cal-find-btn")
+                        .a11y_button("Find a meeting or go to a date")
                         .px(px(7.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1707,6 +1732,7 @@ impl AppRoot {
                     let conflicts = self.cal_conflicts();
                     div()
                         .id("cal-agenda")
+                        .a11y_toggle("Agenda", open)
                         .px(px(9.))
                         .h(px(26.))
                         .rounded(px(7.))
@@ -1738,6 +1764,7 @@ impl AppRoot {
                 .child(
                     div()
                         .id("cal-new")
+                        .a11y_button("New event")
                         .pl(px(7.))
                         .pr(px(10.))
                         .h(px(26.))
@@ -1775,6 +1802,7 @@ impl AppRoot {
                     d.child(
                         div()
                             .id("cal-list")
+                            .a11y_button("Views, calendars and shortcuts")
                             .size(px(26.))
                             .rounded(px(7.))
                             .flex()

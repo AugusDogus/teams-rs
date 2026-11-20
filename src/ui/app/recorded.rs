@@ -304,6 +304,8 @@ impl AppRoot {
         let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
         div()
             .id(SharedString::from(format!("rec-{}", e.id)))
+            .a11y_button(e.title.clone())
+            .aria_description(format!("{when} · {length}{people}"))
             .w(px(card_w))
             .rounded(px(10.))
             .bg(t.overlay)

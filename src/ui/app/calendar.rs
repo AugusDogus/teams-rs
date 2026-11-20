@@ -1874,6 +1874,7 @@ impl AppRoot {
             actions = actions.child(
                 h_flex()
                     .id("ev-dlg-join")
+                    .a11y_button("Join")
                     .gap(px(6.))
                     .items_center()
                     .px(px(14.))
@@ -2275,6 +2276,7 @@ impl AppRoot {
                             .child(
                                 div()
                                     .id("ev-dlg-close")
+                                    .a11y_button("Close")
                                     .ml(px(10.))
                                     // (Its cross's strokes at the sheet's inset, its
                                     // plate past it.)
@@ -2540,6 +2542,8 @@ impl AppRoot {
                 band = band.child(
                     div()
                         .id(SharedString::from(format!("eva-{}-{c0}", e.id)))
+                        .a11y_button(event_a11y_name(e, self.prefs.streamer_mode))
+                        .aria_description("All day")
                         .absolute()
                         .top(px(2. + lane as f32 * ALLDAY_ROW_H))
                         .left(gpui::relative(share(0, c0)))
@@ -3271,13 +3275,11 @@ impl AppRoot {
                         Some("Declined") => "Declined",
                         _ => "Not answered",
                     };
-                    let tip = event_tip(
-                        name.to_string(),
-                        match (e.start, e.end) {
-                            (Some(s), Some(en)) if !e.all_day => format!("{} – {} · {said}", s.format("%-I:%M"), en.format("%-I:%M %p")),
-                            _ => String::new(),
-                        },
-                    );
+                    let detail = match (e.start, e.end) {
+                        (Some(s), Some(en)) if !e.all_day => format!("{} – {} · {said}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+                        _ => String::new(),
+                    };
+                    let tip = event_tip(name.to_string(), detail.clone());
                     // An all-day event that runs over days is one bar
                     // across their cells: its name on its first day (or
                     // the week's), its ends square where it goes on.
@@ -3285,7 +3287,10 @@ impl AppRoot {
                     let (from_before, runs_on) = (first_day < day && dow > 0, last_day > day && dow < 6);
                     cell = cell.child(
                         h_flex()
-                            .id(SharedString::from(format!("evm-{}", e.id)))
+                            // (Its day in its id: one that runs over days has a row in each.)
+                            .id(SharedString::from(format!("evm-{}-{day}", e.id)))
+                            .a11y_button(event_a11y_name(e, self.prefs.streamer_mode))
+                            .aria_description(if detail.is_empty() { "All day".to_string() } else { detail })
                             .map(|d| self.name_clip(d))
                             .gap(px(3.))
                             .text_size(px(11.5))
@@ -3498,6 +3503,12 @@ pub(super) fn drawn_response(e: &EventVm) -> Option<&str> {
 /// What a meeting says under the pointer: its whole name, on as many
 /// lines as it needs in a narrow column, with its time and your answer
 /// under it.
+/// An event's name in the accessibility tree, as its card shows it.
+fn event_a11y_name(e: &EventVm, streamer: bool) -> String {
+    let name = shown_subject(e);
+    if streamer { crate::ui::streamer::scramble(&name) } else { name.to_string() }
+}
+
 fn event_tip(name: String, detail: String) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     move |window, cx| {
         let (name, detail) = (name.clone(), detail.clone());
@@ -3757,6 +3768,7 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
             let (app, subject) = (app.clone(), e.subject.clone());
             div()
                 .id(SharedString::from(format!("evj-{}", e.id)))
+                .a11y_button("Join")
                 .flex_none()
                 .h(px(18.))
                 .px(px(7.))
@@ -3850,9 +3862,12 @@ fn event_block(e: &EventVm, t: &Theme, at: Placement, app: &Entity<AppRoot>, str
         Some("Declined") => "Declined",
         _ => "Not answered",
     };
-    let tip = event_tip(e.subject.clone(), if whole_range.is_empty() { answer.to_string() } else { format!("{whole_range} · {answer}") });
+    let said = if whole_range.is_empty() { answer.to_string() } else { format!("{whole_range} · {answer}") };
+    let tip = event_tip(e.subject.clone(), said.clone());
     let card = v_flex()
         .id(group.clone())
+        .a11y_button(event_a11y_name(e, streamer))
+        .aria_description(said)
         .group(group.clone())
         .relative()
         .size_full()

@@ -60,7 +60,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let pane = self.pane;
         let hover_bg = t.overlay;
-        let button = |id: &'static str, text: &'static str| div().id(id).px(px(14.)).py(px(6.)).rounded(px(6.)).text_size(px(13.)).cursor_pointer().border_1().child(text);
+        let button = |id: &'static str, text: &'static str| div().id(id).a11y_button(text).px(px(14.)).py(px(6.)).rounded(px(6.)).text_size(px(13.)).cursor_pointer().border_1().child(text);
         let panel = v_flex()
             .w(px(420.))
             .max_w_full()

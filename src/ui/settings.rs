@@ -13,6 +13,7 @@ use gpui_component::slider::{Slider, SliderState};
 
 use super::app::{AppRoot, PreferredDevice, DEVICE_DEFAULT};
 use crate::call::media::AudioDevice;
+use super::a11y::Named as _;
 use super::icons::icon;
 use super::app::overlay::{Layer, Overlay};
 use crate::theme::{ImportedTheme, Theme, ThemePreference};
@@ -539,6 +540,7 @@ impl AppRoot {
             navigation = navigation.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", label.to_lowercase())))
+                    .a11y_row(label, selected)
                     .h(px(32.))
                     .px(px(10.))
                     .rounded(px(8.))
@@ -646,6 +648,7 @@ impl AppRoot {
             .child(
                 div()
                     .id("settings-close")
+                    .a11y_button("Close settings")
                     .size(px(28.))
                     .rounded(px(7.))
                     .flex()

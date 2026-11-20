@@ -9,6 +9,7 @@ use gpui::prelude::*;
 use gpui::{div, px, Div, ElementId, SharedString, Stateful};
 use gpui_component::{h_flex, v_flex};
 
+use super::a11y::Named as _;
 use super::icons::icon;
 use crate::theme::Theme;
 
@@ -23,7 +24,8 @@ pub(crate) fn panel(t: &Theme) -> Div {
 
 /// A row with nothing in it yet, for one made of other things (a face
 /// and a name, a check and two lines): padded, lit under the pointer,
-/// dimmed while pressed. Handlers go on the result.
+/// dimmed while pressed. Handlers go on the result, and its name for the
+/// accessibility tree (`a11y_menu_item`), which the rows below have.
 pub(crate) fn item(t: &Theme, id: impl Into<ElementId>) -> Stateful<Div> {
     let hover_bg = t.overlay;
     h_flex()
@@ -42,21 +44,25 @@ pub(crate) fn item(t: &Theme, id: impl Into<ElementId>) -> Stateful<Div> {
 
 /// A row: its label.
 pub(crate) fn row(t: &Theme, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    item(t, id).child(label.into())
+    let label = label.into();
+    item(t, id).a11y_menu_item(label.clone()).child(label)
 }
 
 /// A row with an icon before its label.
 pub(crate) fn icon_row(t: &Theme, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
-    item(t, id).child(icon(glyph, 14., t.text_secondary)).child(label.into())
+    let label = label.into();
+    item(t, id).a11y_menu_item(label.clone()).child(icon(glyph, 14., t.text_secondary)).child(label)
 }
 
 /// A row that does something to be careful with (a delete, a sign-out):
 /// in the danger colour, its icon too.
 pub(crate) fn danger_row(t: &Theme, id: impl Into<ElementId>, glyph: Option<&'static str>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     item(t, id)
+        .a11y_menu_item(label.clone())
         .text_color(t.danger)
         .when_some(glyph, |d, glyph| d.child(icon(glyph, 14., t.danger)))
-        .child(label.into())
+        .child(label)
 }
 
 pub(crate) fn separator(t: &Theme) -> Div {

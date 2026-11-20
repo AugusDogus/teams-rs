@@ -2,6 +2,7 @@
 mod pane;
 pub(in crate::ui) use pane::{ChatPane, Pane};
 pub(in crate::ui) mod overlay;
+use super::a11y::Named;
 use teams_model::vm;
 pub(super) use teams_model::vm::*;
 use teams_model::html;
@@ -807,6 +808,11 @@ pub struct AppRoot {
     /// Streamer mode: how to smudge mentions in message bodies (needs the
     /// window, so it's refreshed at the top of each render).
     body_smudge: Option<super::streamer::SmudgeStyle>,
+    /// Whether the window's accessibility tree is being read (a screen
+    /// reader, an agent driving the desktop): what is worked out only for
+    /// it, a message's name from its words, is skipped while it is not.
+    /// From the window, so refreshed at the top of each render.
+    a11y_on: bool,
     /// Streamer mode: every person's name we know of, longest first, for
     /// finding names in plain text (quoted replies flatten mentions to text).
     known_names: Vec<String>,
@@ -2259,6 +2265,7 @@ impl AppRoot {
             frame_profile_prev: Default::default(),
             frame_counter: None,
             body_smudge: None,
+            a11y_on: false,
             known_names: Vec::new(),
             msg_images: HashMap::new(),
             msg_images_requested: std::collections::HashSet::new(),
@@ -3360,6 +3367,7 @@ impl Focusable for AppRoot {
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.enter(Pane::Main);
+        self.a11y_on = window.is_a11y_active();
         self.player_frame = self.player_frame_image(window);
         self.drop_retired_images(window, cx);
         self.chat_area_w = f32::from(window.viewport_size().width) - self.strip_w() - self.sidebar_target_w();
@@ -4075,11 +4083,13 @@ pub(super) fn window_controls_with(window: &Window, close: CloseAction, cx: &mut
         .items_center()
         .child(
             button("wc-min", IconName::WindowMinimize)
+                .a11y_button("Minimize")
                 .hover(|d| d.bg(t.overlay))
                 .on_click(cx.listener(|_, _, window, _| window.minimize_window())),
         )
         .child(
             button("wc-max", max_icon)
+                .a11y_button(if window.is_maximized() { "Restore" } else { "Maximize" })
                 .hover(|d| d.bg(t.overlay))
                 .on_click(cx.listener(|_, _, window, cx| {
                     window.zoom_window();
@@ -4088,6 +4098,11 @@ pub(super) fn window_controls_with(window: &Window, close: CloseAction, cx: &mut
         )
         .child(
             button("wc-close", IconName::WindowClose)
+                .a11y_button(match close {
+                    CloseAction::Window => "Close",
+                    CloseAction::EndCall => "Leave the call",
+                    CloseAction::CancelPrejoin => "Cancel",
+                })
                 .hover(move |d| d.bg(t.danger_soft))
                 .on_click(cx.listener(move |this, _, window, cx| match close {
                     CloseAction::Window => window.remove_window(),

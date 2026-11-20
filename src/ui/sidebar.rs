@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, VirtualListScrollHandle};
 
+use super::a11y::Named as _;
 use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, ThreadRowVm, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
@@ -281,10 +282,12 @@ impl SidebarView {
                     h_flex()
                         .child(
                             glyph_button("mini-prev", svg_icon("chevron-up", 14., t.text_secondary), false, t)
+                                .a11y_button("Previous month")
                                 .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(false, cx)))),
                         )
                         .child(
                             glyph_button("mini-next", svg_icon("chevron-down", 14., t.text_secondary), false, t)
+                                .a11y_button("Next month")
                                 .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.cal_mini_shift(true, cx)))),
                         ),
                 )
@@ -308,6 +311,7 @@ impl SidebarView {
                 week = week.child(
                     div()
                         .id(SharedString::from(format!("mini-{day}")))
+                        .a11y_button(day.format("%A, %B %-d, %Y").to_string())
                         .w(px(cell_w))
                         .h(px(24.))
                         .flex()
@@ -361,6 +365,7 @@ impl SidebarView {
                 let (accent, hover_bg) = (t.accent, t.sidebar_row_hover);
                 div()
                     .id(SharedString::from(format!("h-{key}")))
+                    .a11y_fold(label.clone(), expanded)
                     .h(px(32.))
                     .px(px(8.))
                     .pt(px(8.))
@@ -429,6 +434,7 @@ impl SidebarView {
                 let next = remaining.min(RECENT_PAGE);
                 div()
                     .id("show-more-recent")
+                    .a11y_button(format!("Show {next} more"))
                     .w_full()
                     .h(px(32.))
                     // (Its words in the names' column.)
@@ -470,6 +476,8 @@ impl SidebarView {
                 let whole = (!look.streamer && name.chars().count() > ((self.width - 84.) / 6.6) as usize).then(|| SharedString::from(name.clone()));
                 h_flex()
                     .id(SharedString::from(format!("t-{id}")))
+                    .a11y_fold(look.shown_name(&name), expanded)
+                    .when(unread, |d| d.aria_description("Unread"))
                     .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
@@ -584,6 +592,8 @@ impl SidebarView {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("th-{}-{}", thread.channel_id, thread.root_id)))
+                    .a11y_row(look.shown_name(&thread.title), thread.open && self.data.chat_view)
+                    .when(lit, |d| d.aria_description("Unread"))
                     .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
                     .flex_1()
                     .min_w_0()
@@ -639,6 +649,8 @@ impl SidebarView {
             let lit = waiting > 0 || (chat.unread && !chat.muted);
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
+                .a11y_row(look.shown_name(&chat.title), is_sel)
+                .when(lit, |d| d.aria_description(if waiting > 0 { format!("{waiting} waiting on you") } else { "Unread".to_string() }))
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
@@ -760,6 +772,8 @@ impl SidebarView {
         let whole = (!look.streamer && chat.title.chars().count() > room).then(|| SharedString::from(chat.title.clone()));
         h_flex()
             .id(SharedString::from(format!("c-{}", chat.id)))
+            .a11y_row(look.shown_name(&chat.title), is_sel)
+            .aria_description(if chat.unread { format!("Unread: {}", chat.preview) } else { chat.preview.clone() })
             // (A name the list cuts is whole under the pointer.)
             .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
             .on_mouse_down(
@@ -919,6 +933,7 @@ impl SidebarView {
                 let name = item.join_name.clone();
                 div()
                     .id(SharedString::from(format!("agenda-join-{}", item.id)))
+                    .a11y_button(format!("Join {}", item.title))
                     .flex_none()
                     .h(px(20.))
                     .px(px(8.))
@@ -942,6 +957,7 @@ impl SidebarView {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("agenda-{}", item.id)))
+                    .a11y_row(format!("{}, {}", item.title, item.when), false)
                     .px(px(8.))
                     .py(px(5.))
                     .gap(px(10.))
@@ -1130,6 +1146,8 @@ impl SidebarView {
             let (join_id, snooze_id) = (id.clone(), id.clone());
             let body = div()
                 .id(SharedString::from(format!("activity-card-{id}")))
+                .a11y_row(card.line.clone(), false)
+                .when(!card.preview.is_empty(), |d| d.aria_description(card.preview.clone()))
                 .absolute()
                 .h(px(CARD_H))
                 .rounded(px(10.))
@@ -1175,6 +1193,7 @@ impl SidebarView {
                     let pill = |id: String, label: &'static str, icon_name: &'static str, accent: bool| {
                         h_flex()
                             .id(SharedString::from(id))
+                            .a11y_button(label)
                             .h(px(26.))
                             .px(px(8.))
                             .gap(px(5.))
@@ -1217,6 +1236,7 @@ impl SidebarView {
                     d.child(
                         div()
                             .id(SharedString::from(format!("activity-dismiss-{id}")))
+                            .a11y_button("Dismiss")
                             .absolute()
                             .top(px(13.))
                             .right(px(8.))
@@ -1258,6 +1278,7 @@ impl SidebarView {
             stack = stack.child(
                 div()
                     .id("activity-stack-more")
+                    .a11y_button(format!("{more} more in Activity"))
                     .absolute()
                     .top(px(0.))
                     .left(px(0.))
@@ -1415,6 +1436,8 @@ impl SidebarView {
             };
             h_flex()
                 .id(("waiting", ix))
+                .a11y_row(format!("{}: {}", w.kind, look.shown_name(&w.title)), false)
+                .aria_description(w.line.clone())
                 .h(px(44.))
                 .px(px(8.))
                 .gap(px(FACE_GAP))
@@ -1459,6 +1482,7 @@ impl SidebarView {
                 d.child(
                     div()
                         .id("waiting-more")
+                        .a11y_button(format!("{more} more waiting on you"))
                         .h(px(24.))
                         .pl(px(45.))
                         .flex()
@@ -1486,7 +1510,7 @@ impl SidebarView {
         let label = super::app::availability_label(availability.as_deref());
         let tone = |shown: bool| if shown { t.text } else { t.text_secondary };
         let place = |id: &'static str, name: &'static str, glyph: AnyElement, shown: bool| {
-            glyph_button(id, glyph, shown, t).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(name).build(window, cx))
+            glyph_button(id, glyph, shown, t).a11y_toggle(name, shown).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(name).build(window, cx))
         };
         h_flex()
             .flex_none()
@@ -1500,6 +1524,7 @@ impl SidebarView {
             .child(
                 h_flex()
                     .id("me")
+                    .a11y_button(format!("{}, {label}", look.shown_name(&self.data.my_name)))
                     .flex_1()
                     .min_w_0()
                     .h(px(40.))
@@ -1549,6 +1574,7 @@ impl SidebarView {
             )
             .child(
                 glyph_button("open-settings", Icon::new(IconName::Settings).size(px(16.)).text_color(t.text_secondary), false, t)
+                    .a11y_button("Settings")
                     .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Settings").build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.open_settings(super::settings::SettingsPage::General, cx)))),
             )
@@ -1656,6 +1682,7 @@ impl Render for SidebarView {
                                 d.child(
                                     div()
                                         .id("act-search-clear")
+                                        .a11y_button("Clear search")
                                         .size(px(18.))
                                         .flex_none()
                                         .rounded(px(5.))
@@ -1672,6 +1699,7 @@ impl Render for SidebarView {
                     .when(self.data.loading, |d| d.child(super::motion::spinner("sidebar-loading", 13., t.text_tertiary)))
                     .child(
                         glyph_button("act-new", svg_icon("square-pen", 15., t.text_secondary), false, &t)
+                            .a11y_button("New chat")
                             // (A control of the field's height and outline beside it.)
                             .size(px(32.))
                             .rounded(px(corner::CONTROL))

@@ -282,6 +282,7 @@ impl AppRoot {
         let pill = |id: String, label: &'static str, icon_name: &'static str, accent: bool| {
             h_flex()
                 .id(SharedString::from(id))
+                .a11y_button(label)
                 .h(px(26.))
                 .px(px(8.))
                 .gap(px(5.))
@@ -300,6 +301,7 @@ impl AppRoot {
             let event_id = id.to_string();
             div()
                 .id(SharedString::from(format!("alert-dismiss-{id}")))
+                .a11y_button("Dismiss")
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -322,6 +324,8 @@ impl AppRoot {
             let open_id = a.event_id.clone();
             h_flex()
                 .id(SharedString::from(format!("alert-{}", a.event_id)))
+                .a11y_row(if a.subject.is_empty() { "Meeting".to_string() } else { a.subject.clone() }, false)
+                .aria_description(line.clone())
                 .px(px(10.))
                 .py(px(8.))
                 .gap(px(10.))

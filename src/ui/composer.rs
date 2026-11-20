@@ -12,6 +12,7 @@ use gpui_component::native_menu::NativeMenu;
 use gpui_component::{h_flex, v_flex};
 
 use super::app::{picture_button, picture_buttons, picture_frame, picture_name_tip, AppRoot, EmojiCompletion, MentionPicker, Pane};
+use super::a11y::Named as _;
 use super::look::Look;
 use super::menu;
 use super::icons::icon;
@@ -124,6 +125,8 @@ pub(super) fn mention_picker_list(t: &Theme, look: &Look, state: &MentionPicker,
     for (ix, (id, name)) in state.items.iter().enumerate() {
         list = list.child(
             menu::item(t, SharedString::from(format!("mention-{ix}")))
+                .a11y_menu_item(look.shown_name(name))
+                .aria_selected(ix == state.selected)
                 .when(ix == state.selected, |d| d.bg(hover_bg))
                 .child(look.avatar_el(&look.shown_name(name), id, Some(id), 22.))
                 .child(div().child(look.name_el(name)))
@@ -142,6 +145,8 @@ pub(super) fn emoji_completion_list(t: &Theme, state: &EmojiCompletion, face: &d
     for (ix, hit) in state.items.iter().enumerate() {
         list = list.child(
             menu::item(t, SharedString::from(format!("emoji-complete-{ix}")))
+                .a11y_menu_item(format!(":{}:", hit.name))
+                .aria_selected(ix == state.selected)
                 .when(ix == state.selected, |d| d.bg(hover_bg))
                 .child(face(&hit.key))
                 .child(div().child(format!(":{}:", hit.name)))
@@ -267,6 +272,7 @@ impl Render for ComposerView {
                     )
                     .child(
                         small(format!("staged-file-{ix}-name"), "venetian-mask", anonymised)
+                            .a11y_toggle("Send under a made-up name", anonymised)
                             .tooltip(move |window, cx| {
                                 gpui_component::tooltip::Tooltip::new(if anonymised { "Sent under a made-up name; click to send its real name" } else { "Sent under its real name; click to make one up" }).build(window, cx)
                             })
@@ -275,7 +281,7 @@ impl Render for ComposerView {
                                 cx.notify();
                             })),
                     )
-                    .child(small(format!("staged-file-{ix}-remove"), "x", false).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(small(format!("staged-file-{ix}-remove"), "x", false).a11y_button("Remove file").on_click(cx.listener(move |this, _, _, cx| {
                         this.with_app(cx, |app, cx| app.remove_staged_file(ix, cx));
                         cx.notify();
                     })))
@@ -293,13 +299,14 @@ impl Render for ComposerView {
                     picture_buttons()
                         .child(
                             picture_button(format!("stray-picture-{ix}-name"), "venetian-mask", anonymised.then_some(t.accent))
+                                .a11y_toggle("Send under a made-up name", anonymised)
                                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.with_app(cx, |app, cx| app.toggle_staged_picture_name(ix, cx));
                                     cx.notify();
                                 })),
                         )
-                        .child(picture_button(format!("stray-picture-{ix}-remove"), "x", None).on_click(cx.listener(move |this, _, window, cx| {
+                        .child(picture_button(format!("stray-picture-{ix}-remove"), "x", None).a11y_button("Remove picture").on_click(cx.listener(move |this, _, window, cx| {
                             this.with_app(cx, |app, cx| app.remove_pending_image(ix, window, cx));
                             cx.notify();
                         }))),
@@ -398,10 +405,10 @@ impl Render for ComposerView {
                                             // hint gives way, not the buttons.
                                             .flex_1()
                                             .min_w_0()
-                                            .child(button("composer-attach", "paperclip", t.text_secondary).on_click(cx.listener(
+                                            .child(button("composer-attach", "paperclip", t.text_secondary).a11y_button("Attach files").on_click(cx.listener(
                                                 |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
                                             )))
-                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).on_click(cx.listener(
+                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).a11y_button("Emoji").on_click(cx.listener(
                                                 |this, e: &gpui::ClickEvent, window, cx| {
                                                     let pos = e.position();
                                                     this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
@@ -410,6 +417,7 @@ impl Render for ComposerView {
                                             .child(
                                                 div()
                                                     .id("composer-gif")
+                                                    .a11y_button("GIF")
                                                     .flex_shrink_0()
                                                     .size(px(32.))
                                                     .rounded(px(crate::theme::corner::CONTROL))
@@ -450,6 +458,8 @@ impl Render for ComposerView {
                                     .child(
                                         div()
                                             .id("composer-send")
+                                            .a11y_button("Send")
+                                            .when(!can_send, |d| d.aria_description("Nothing to send"))
                                             .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send (Enter) · Shift+Enter for a new line").build(window, cx))
                                             // The toolbar's buttons' size, so the row
                                             // is no taller than they need; as far from

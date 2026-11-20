@@ -172,6 +172,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id(SharedString::from(format!("copy-{msg_id}-{n}")))
+                            .a11y_button("Copy code")
                             // (Its word at the card's inset, its plate past it.)
                             .mr(px(-6.))
                             .px(px(6.))
@@ -1005,6 +1006,34 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// A message's name in the accessibility tree: who said it, when, and
+    /// its words as drawn (`html` is `body_html`'s, so a mention is as
+    /// hidden here as on the screen under streamer mode). None while
+    /// nothing reads the tree.
+    fn message_a11y_name(&self, msg: &MessageVm, html: &str) -> Option<String> {
+        if !self.a11y_on {
+            return None;
+        }
+        let who = if msg.from_me { "You".to_string() } else { self.shown_name(&msg.sender) };
+        let mut words = html_to_text(html).replace(INLINE_PAD, "");
+        if let Some(subject) = msg.subject.as_deref().filter(|s| !s.trim().is_empty()) {
+            words = format!("{subject}. {words}");
+        }
+        if words.trim().is_empty() {
+            words = if msg.recording.is_some() {
+                "Recording"
+            } else if !msg.images.is_empty() {
+                "Picture"
+            } else if !msg.files.is_empty() {
+                "File"
+            } else {
+                ""
+            }
+            .to_string();
+        }
+        Some(format!("{who}, {}: {}", msg.time, words.trim()))
+    }
+
     /// A message's body HTML as drawn: redacted under streamer mode.
     pub(super) fn body_html(&self, msg: &MessageVm) -> String {
         let html = match &self.body_smudge {
@@ -1202,9 +1231,10 @@ impl AppRoot {
         let from_right = at_right || bubble_w >= bar_w;
         // Feedback on press, not release: a pressed button dims at once.
         let btn_key = key.clone();
-        let btn = move |id: &'static str| {
+        let btn = move |id: &str, name: &str| {
             div()
                 .id(SharedString::from(format!("{id}-{btn_key}")))
+                .a11y_button(name.to_string())
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -1248,7 +1278,9 @@ impl AppRoot {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
             let face = self.reaction_face(&key, 16.);
             bar = bar.child(
-                btn("bar-1")
+                // (An id of its own for each: they are told apart by it.)
+                btn(&format!("bar-1-{key}"), &format!("React with {key}"))
+                    .aria_toggled(if mine { gpui::Toggled::True } else { gpui::Toggled::False })
                     .when(mine, |d| d.bg(hover_bg))
                     .child(face)
                     .on_mouse_down(
@@ -1261,7 +1293,7 @@ impl AppRoot {
             );
         }
         bar = bar.child(
-            btn("bar-2").child(icon("smile-plus", 15., t.text_secondary)).on_mouse_down(
+            btn("bar-2", "Add a reaction").child(icon("smile-plus", 15., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener({
                     let msg_id = msg_id.clone();
@@ -1273,14 +1305,14 @@ impl AppRoot {
             ),
         );
         bar = bar.child(div().w(px(1.)).h(px(16.)).my_auto().bg(t.border));
-        bar = bar.child(btn("bar-4").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
+        bar = bar.child(btn("bar-4", "Reply").child(icon("reply", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             {
                 let loc = loc.clone();
                 cx.listener(move |this, _, _, cx| this.start_reply(loc.clone(), cx))
             },
         ));
-        bar = bar.child(btn("bar-5").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
+        bar = bar.child(btn("bar-5", "Forward").child(icon("forward", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             {
                 let loc = loc.clone();
@@ -1288,7 +1320,7 @@ impl AppRoot {
             },
         ));
         if from_me {
-            bar = bar.child(btn("bar-3").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
+            bar = bar.child(btn("bar-3", "Edit").child(icon("pencil", 14., t.text_secondary)).on_mouse_down(
                 gpui::MouseButton::Left,
                 {
                     let loc = loc.clone();
@@ -1296,7 +1328,7 @@ impl AppRoot {
                 },
             ));
         }
-        bar = bar.child(btn("bar-6").child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
+        bar = bar.child(btn("bar-6", "More").child(icon("more-horizontal", 15., t.text_secondary)).on_mouse_down(
             gpui::MouseButton::Left,
             {
                 let loc_more = loc.clone();
@@ -1820,6 +1852,7 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .id("jump-to-latest")
+                                        .a11y_button("Jump to latest")
                                         // Over the transcript: a press on it is its own,
                                         // never also the message (a video's play) under it.
                                         .occlude()
@@ -1896,6 +1929,7 @@ impl AppRoot {
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = self.body_html(msg);
+        let a11y_name = self.message_a11y_name(msg, &html);
         let on_link = move |url: &SharedString, event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 // A right-click is for the context menu, not a visit (without
                 // this it joined meetings); left and middle open, like a
@@ -2096,6 +2130,7 @@ impl AppRoot {
                         .child(
                             div()
                                 .id(("hz", ix))
+                                .when_some(a11y_name, |d, name| d.a11y_message(name))
                                 .relative()
                                 .min_w_0()
                                 .max_w_full()
@@ -2303,6 +2338,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id(("hz-in", ix))
+                            .when_some(a11y_name, |d, name| d.a11y_message(name))
                             .relative()
                             .min_w_0()
                             .max_w_full()
@@ -2415,6 +2451,7 @@ impl AppRoot {
                     d.child(
                         div()
                             .id(SharedString::from(format!("forced-color-remove-{}", msg.id)))
+                            .a11y_button("Remove forced colours")
                             .px(px(5.))
                             .rounded(px(5.))
                             .text_color(t.link())

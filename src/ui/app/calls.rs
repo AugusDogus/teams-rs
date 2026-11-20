@@ -778,6 +778,7 @@ impl AppRoot {
         };
         div()
             .id(id)
+            .a11y_button(tip)
             .w(px(44.))
             .h(px(36.))
             .rounded(px(8.))
@@ -795,6 +796,7 @@ impl AppRoot {
     fn bar_chevron(id: &'static str, tip: &'static str, open: bool, danger: bool, t: Theme) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
+            .a11y_fold(tip, open)
             .w(px(22.))
             .h(px(36.))
             .rounded(px(8.))
@@ -1690,6 +1692,7 @@ impl AppRoot {
     ) -> gpui::Stateful<gpui::Div> {
         v_flex()
             .id(id)
+            .a11y_button(label)
             .items_center()
             .gap(px(6.))
             .when(enabled, |d| d.cursor_pointer())
@@ -2128,6 +2131,7 @@ impl AppRoot {
                             .child(
                                 div()
                                     .id("prejoin-cancel")
+                                    .a11y_button("Cancel")
                                     .px(px(14.))
                                     .h(px(34.))
                                     .flex()
@@ -2143,6 +2147,7 @@ impl AppRoot {
                             .child(
                                 div()
                                     .id("prejoin-join")
+                                    .a11y_button("Join")
                                     .px(px(18.))
                                     .h(px(34.))
                                     .flex()
@@ -2647,6 +2652,7 @@ impl AppRoot {
                     .child(
                         div()
                             .id("call-leave")
+                            .a11y_button("Leave")
                             .w(px(64.))
                             .h(px(44.))
                             .rounded(px(10.))

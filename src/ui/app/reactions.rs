@@ -249,6 +249,7 @@ impl AppRoot {
             let (move_msg, move_key) = (msg.id.clone(), key.clone());
             let badge = h_flex()
                 .id(SharedString::from(format!("rx-{}-{}", msg.id, key)))
+                .a11y_toggle(format!("{key}, {count}"), *mine)
                 .relative()
                 .gap(px(3.))
                 .items_center()

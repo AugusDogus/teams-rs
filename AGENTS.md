@@ -201,10 +201,24 @@ gpui gives each window an AccessKit adapter, which on Linux publishes to the
 AT-SPI bus while the session's `org.a11y.Status` says `IsEnabled`
 (`patches/zed-accesskit-unix.patch` takes accesskit_unix to 0.22.1 for this:
 the pinned 0.21 waited for a property at-spi2-core no longer has). Only
-elements given an id and a role are in the tree (`.role(…)`, `.aria_label(…)`
-on a div); the app sets none of its own, so the tree is the window and the
-text boxes gpui-component labels (the search field, the composer). To look
-at it without touching the desktop's bus, run a test copy under
+elements given an id and a role are in the tree, named by their label;
+`src/ui/a11y.rs` gives both in one call (`a11y_button`, `a11y_toggle`,
+`a11y_fold`, `a11y_row`, `a11y_menu_item`, `a11y_message`), and one with an
+`on_click` can be pressed through the tree. Named so far: the sidebar (the
+strip, sections, chats, channels, threads, the foot's buttons), the top bar
+and a chat's header, messages in both layouts (who, when and the words, worked
+out only while the tree is read: `AppRoot::a11y_on`) with their bar, reactions
+and thread line, the thread panel, the composer's buttons, every context
+menu's rows (`menu::row` and its kin), the Activity rows, the calendar's
+events, the recordings, the call bar. Not yet: a settings page's controls,
+the event and new-event dialogs past Join and Close, the pickers (emoji, GIF,
+people), search results, a call's tiles. A name is what the screen shows, so
+a scrambled one under streamer mode. The tree is flat (everything under the
+window), a place is in the window's own coordinates, and what a list has
+scrolled out of view is still in it, placed outside the window. Two named
+elements with one id in a frame panic a debug build while the tree is read
+(gpui's check; a release build drops the second), so give each its own id.
+To look at it without touching the desktop's bus, run a test copy under
 `dbus-run-session` with its own `XDG_RUNTIME_DIR`, set `IsEnabled` there,
 start Xvfb and then `/usr/lib/at-spi2-registryd` by hand (that bus cannot
 activate it without systemd), and walk it from `org.a11y.atspi.Registry`.

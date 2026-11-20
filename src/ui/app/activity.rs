@@ -637,6 +637,7 @@ impl AppRoot {
         Some(
             h_flex()
                 .id("activity-mark-read")
+                .a11y_button("Mark all read")
                 .flex_none()
                 .h(px(28.))
                 .min_w(px(28.))
@@ -854,6 +855,8 @@ impl AppRoot {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("activity-run-{}", first.id)))
+                    .a11y_row(format!("{} reacted {} times", self.shown_name(&first.actor), rows.len()), false)
+                    .aria_description(format!("{}{latest}", if unread { "Unread. " } else { "" }))
                     .h_full()
                     .pl(px(4.))
                     .pr(px(8.))
@@ -978,6 +981,8 @@ impl AppRoot {
             .child(
             h_flex()
                 .id(SharedString::from(format!("activity-{}", a.id)))
+                .a11y_row(format!("{} {verb}", self.shown_name(&a.actor)), false)
+                .aria_description(format!("{}{lead}{words}", if unread { "Unread. " } else { "" }))
                 .h_full()
                 .pl(px(4.))
                 .pr(px(8.))
