@@ -2,13 +2,13 @@ use super::*;
 pub(super) use teams_model::reactions::{reaction_fallback, reaction_key, REACTION_SET};
 
 impl AppRoot {
-    /// Fetch (and transcode) animated artwork for any standalone-emoji messages
+    /// Fetch (and transcode) animated artwork for the emoji-only messages
     /// currently in the transcript. Cached on disk as ready-to-play GIFs.
     pub(super) fn fetch_emoji_anims(&mut self, cx: &mut Context<Self>) {
         let keys: Vec<String> = chat!(self)
             .messages
             .iter()
-            .filter_map(|m| m.standalone_emoji.clone())
+            .flat_map(|m| m.only_emoji.iter().cloned())
             .collect();
         for key in keys {
             self.fetch_emoji_anim(key, cx);
@@ -845,18 +845,20 @@ impl AppRoot {
     }
 }
 
-/// A standalone-emoji message body: a fixed 40x40 slot showing the animated
-/// artwork once transcoded, or the static CDN frame until then — same size
-/// either way, so the swap never shifts the transcript layout.
-pub(super) fn standalone_emoji_el(msg_id: &str, key: &str, anim: Option<Arc<gpui::Image>>) -> AnyElement {
-    let inner: AnyElement = match anim {
-        Some(a) => gpui::img(a)
-            .id(SharedString::from(format!("emoji-{msg_id}")))
-            .size_full()
-            .into_any_element(),
-        None => gpui::img(gpui::SharedUri::from(emoticon_art_url(key))).size_full().into_any_element(),
-    };
-    div().w(px(40.)).h(px(40.)).flex_none().child(inner).into_any_element()
+/// An emoji-only message's body: for each emoji (its key, and its
+/// animated artwork once transcoded) a fixed 40x40 slot showing the
+/// artwork, or the static CDN frame until then: the same size either way,
+/// so the swap never shifts the transcript layout. The emoticon's own
+/// picture: in a message `like` is the face giving a thumbs up.
+pub(super) fn emoji_run_el(msg_id: &str, emoji: Vec<(&String, Option<Arc<gpui::Image>>)>) -> AnyElement {
+    let slots = emoji.into_iter().enumerate().map(|(ix, (key, anim))| {
+        let inner: AnyElement = match anim {
+            Some(a) => gpui::img(a).id(SharedString::from(format!("emoji-{msg_id}-{ix}"))).size_full().into_any_element(),
+            None => gpui::img(gpui::SharedUri::from(super::html::emoticon_asset_url(key, "40_f"))).size_full().into_any_element(),
+        };
+        div().w(px(40.)).h(px(40.)).flex_none().child(inner)
+    });
+    h_flex().flex_wrap().gap(px(4.)).children(slots).into_any_element()
 }
 
 /// The first `n` keys whose pictures differ: a key with no known picture

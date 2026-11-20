@@ -537,17 +537,7 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
             let (reactions, reaction_users) = normalized_reactions(&m, my_id);
-            let standalone_emoji = if images.is_empty() && super::html::emoji_only(&html) {
-                let mut hits = html.match_indices("/emoticons/");
-                match (hits.next(), hits.next()) {
-                    (Some((i, pat)), None) => {
-                        html[i + pat.len()..].split('/').next().map(|k| k.to_string())
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
+            let only_emoji = if images.is_empty() { super::html::emoji_run(&html) } else { Vec::new() };
             Some(MessageVm {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),
@@ -579,7 +569,7 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
                 forwarded: m.forward_context(),
                 recording,
                 thread_root: None,
-                standalone_emoji,
+                only_emoji,
                 reply,
             })
         })

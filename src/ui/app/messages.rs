@@ -913,7 +913,7 @@ impl AppRoot {
         msg.html.len().hash(&mut h);
         msg.reactions.hash(&mut h);
         msg.reply.is_some().hash(&mut h);
-        msg.standalone_emoji.is_some().hash(&mut h);
+        msg.only_emoji.hash(&mut h);
         msg.forwarded.is_some().hash(&mut h);
         msg.member_event.is_some().hash(&mut h);
         for img in &msg.images {
@@ -1408,7 +1408,7 @@ impl AppRoot {
         if m.recording.is_some() {
             keys.push(format!("rec-{}", m.id));
         }
-        if m.standalone_emoji.is_some() {
+        if !m.only_emoji.is_empty() {
             keys.push(format!("emoji-{}", m.id));
         }
         keys
@@ -1930,7 +1930,7 @@ impl AppRoot {
         // message's context (name, time, quoted reply) heads its first
         // piece's text, and every piece speaks for itself.
         let context = self.message_copy_context(msg);
-        let image_only = msg.standalone_emoji.is_none()
+        let image_only = msg.only_emoji.is_empty()
             && msg.reply.is_none()
             && msg.recording.is_none()
             && !msg.images.is_empty()
@@ -2040,13 +2040,9 @@ impl AppRoot {
             }
             _ => Vec::new(),
         };
-        // Standalone emoji play their animated artwork bare (no bubble), like
-        // Teams; until it loads, the static bubble below is the fallback.
-        let anim = msg
-            .standalone_emoji
-            .as_ref()
-            .and_then(|k| self.emoji_anim.get(k))
-            .cloned();
+        // An emoji-only message plays each emoji's animated artwork bare (no
+        // bubble), like Teams; until one loads, its still picture stands in.
+        let emoji_run = || msg.only_emoji.iter().map(|key| (key, self.emoji_anim.get(key).cloned())).collect::<Vec<_>>();
 
         // An image-only message is just its images: no empty bubble, and the
         // images themselves are the hover and right-click target.
@@ -2122,13 +2118,13 @@ impl AppRoot {
                                         .gap(px(6.))
                                         .map(|col| if align_end { col.items_end() } else { col.items_start() })
                                         .when(!image_only, |col| {
-                                            col.child(if let Some(key) = &msg.standalone_emoji {
+                                            col.child(if !msg.only_emoji.is_empty() {
                                                 // Fixed 40x40 slot whether the animated artwork has
                                                 // loaded yet or not, so the swap never reflows the
                                                 // transcript.
                                                 {
                                                     let text = crate::util::html_to_markdown(&msg.html);
-                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), emoji_run_el(&msg.id, emoji_run()))
                                                 }
                                             } else {
                                                 // The pixel max_w must be on the bubble itself: an
@@ -2328,10 +2324,10 @@ impl AppRoot {
                                     .gap(px(6.))
                                     .map(|col| if align_end { col.items_end() } else { col.items_start() })
                                     .when(!image_only, |col| {
-                                        col.child(if let Some(key) = &msg.standalone_emoji {
+                                        col.child(if !msg.only_emoji.is_empty() {
                                             {
                                                     let text = crate::util::html_to_markdown(&msg.html);
-                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), standalone_emoji_el(&msg.id, key, anim))
+                                                    self.stand_in(msg, &format!("emoji-{}", msg.id), text.clone(), format!("{context}{text}"), emoji_run_el(&msg.id, emoji_run()))
                                                 }
                                         } else {
                                             div()

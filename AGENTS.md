@@ -266,6 +266,12 @@ scripts/grab.sh out.png                     # screenshot the running session
 DISPLAY=:99 python3 scripts/xclip-serve.py pic.png   # run_in_background
 ```
 
+Animated pictures (emoji, GIFs) hold still in a headless copy: gpui plays them
+only in an active window, and with no window manager on Xvfb the window never
+is one. `DISPLAY=:99 xdotool windowfocus "$(DISPLAY=:99 xdotool search
+--onlyvisible --name 'Microsoft Teams' | head -1)"` makes it active; grabs a
+few tenths of a second apart then differ.
+
 Framebuffer is 1280x820; the 1100x760 window is centered (~92,30 offset), so a
 sidebar row at screen y≈308 is Julian's row, etc. Read coords off a `grab.sh` PNG.
 Verified: hover highlights, clicks select chats, the composer accepts typing.

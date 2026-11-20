@@ -173,10 +173,11 @@ pub struct MessageVm {
     /// the root's own id on the root itself.
     #[serde(default)]
     pub thread_root: Option<String>,
-    /// The emoticon key when the message is a single emoji and nothing else;
-    /// rendered large and animated, like Teams.
+    /// The emoticon keys, in order, when the message is nothing but emoji
+    /// on one line (see `html::emoji_run`): each is drawn large and
+    /// animated, like Teams.
     #[serde(default)]
-    pub standalone_emoji: Option<String>,
+    pub only_emoji: Vec<String>,
     /// The quoted message this one replies to, drawn as a card above the body.
     #[serde(default)]
     pub reply: Option<ReplyContext>,

@@ -466,7 +466,7 @@ impl AppRoot {
                 .collect(),
             forwarded: None,
             recording: None,
-            standalone_emoji: None,
+            only_emoji: Vec::new(),
             reply,
             call_event: None,
             member_event: None,

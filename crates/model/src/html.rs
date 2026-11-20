@@ -639,6 +639,28 @@ pub fn emoji_only(html: &str) -> bool {
     html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(html)).trim().is_empty()
 }
 
+/// The most emoji a message of nothing else plays at once: a bound of
+/// ours on what moves in the transcript (the official client's, if it
+/// has one, is in no capture). Past it they are drawn still.
+const EMOJI_RUN_MAX: usize = 12;
+
+/// The emoticon keys, in order, of processed message `html` that is
+/// nothing but emoji on one line, each of which the official client draws
+/// through its animated emoticon (its emoticon deserializer, in the
+/// 2026-10 captures, makes every one of a super-sized message's
+/// "extra-large"). Empty for anything else, more lines than one among
+/// them: those keep their layout as still pictures.
+pub fn emoji_run(html: &str) -> Vec<String> {
+    if !emoji_only(html) || html.contains("<br") || html.matches("<p").count() > 1 {
+        return Vec::new();
+    }
+    let keys: Vec<String> = html.match_indices("/emoticons/").filter_map(|(i, pat)| html[i + pat.len()..].split('/').next().map(str::to_string)).collect();
+    if keys.len() > EMOJI_RUN_MAX {
+        return Vec::new();
+    }
+    keys
+}
+
 /// `html` with its inline Fluent pictures taken out: what text is left.
 fn without_emoji_pictures(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
@@ -945,6 +967,14 @@ mod message_html_tests {
         let (html, _) = process_message_html("<p>😁</p>");
         assert!(html.contains("width=\"40\"") && html.contains("/default/40_f.png"), "{html}");
         assert!(emoji_only(&html));
+        assert_eq!(emoji_run(&html), ["grinningface"]);
+        // Several on a line are each one of the run; text beside them,
+        // or a second line, makes it no run.
+        let (html, _) = process_message_html("<p>😁 🤞😁</p>");
+        assert_eq!(emoji_run(&html), ["grinningface", "fingerscrossed", "grinningface"]);
+        assert!(emoji_run(&process_message_html("<p>😁</p><p>😁</p>").0).is_empty());
+        assert!(emoji_run(&process_message_html("<p>ok 😁</p>").0).is_empty());
+        assert!(emoji_run(&process_message_html(&format!("<p>{}</p>", "😁".repeat(EMOJI_RUN_MAX + 1))).0).is_empty());
         let (html, _) = process_message_html(&format!("<p>{hand}</p>"));
         assert!(emoji_only(&html), "{html}");
         let (html, _) = process_message_html(&format!("<p>luck {hand}</p>"));
