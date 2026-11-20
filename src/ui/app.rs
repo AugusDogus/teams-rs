@@ -1936,6 +1936,7 @@ impl AppRoot {
                 team_name: None,
                 waiting: Vec::new(),
                 waiting_more: 0,
+                waiting_in: HashMap::new(),
                 agenda: None,
                 agenda_span: String::new(),
                 recordings_active: false,

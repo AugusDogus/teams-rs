@@ -112,6 +112,9 @@ pub struct SidebarData {
     /// than are listed.
     pub waiting: Vec<WaitingRow>,
     pub waiting_more: usize,
+    /// How many of all that is waiting on you are in each conversation:
+    /// the number on a channel's row, which its team's tile adds up.
+    pub waiting_in: HashMap<String, usize>,
     /// The meetings of the days shown, in the calendar's sidebar (none
     /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
@@ -560,6 +563,12 @@ impl SidebarView {
             // Listed under its team with your chats, not in a team's own space.
             let listed = self.data.space == SidebarSpace::Home;
             let (menu_id, menu_unread) = (chat.id.clone(), chat.unread);
+            // What is waiting on you here (a mention, a reply): the count
+            // its team's tile carries, on the channel it is in. It is
+            // there whether or not the channel has anything unread, and
+            // whether or not it is muted.
+            let waiting = self.data.waiting_in.get(&chat.id).copied().unwrap_or(0);
+            let lit = waiting > 0 || (chat.unread && !chat.muted);
             return h_flex()
                 .id(SharedString::from(format!("ch-{}", chat.id)))
                 .on_mouse_down(
@@ -607,13 +616,33 @@ impl SidebarView {
                         .text_size(px(13.5))
                         // The channel you're in reads as bright as an unread
                         // one, a step heavier than the rest.
-                        .text_color(if is_sel || (chat.unread && !chat.muted) { t.sidebar_text } else { t.text_secondary })
-                        .when(is_sel && !(chat.unread && !chat.muted), |d| d.font_weight(FontWeight::MEDIUM))
-                        .when(chat.unread && !chat.muted, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if is_sel || lit { t.sidebar_text } else { t.text_secondary })
+                        .when(is_sel && !lit, |d| d.font_weight(FontWeight::MEDIUM))
+                        .when(lit, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(look.chat_title_el(chat)),
                 )
                 .when(chat.muted, |d| d.child(svg_icon("bell-off", 12., t.text_ghost)))
-                .when(chat.unread && !chat.muted, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
+                // The number as the tile has it; with none, the dot of
+                // something unread.
+                .when(waiting > 0, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .h(px(16.))
+                            .min_w(px(16.))
+                            .px(px(4.))
+                            .rounded_full()
+                            .bg(t.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.on_action)
+                            .child(if waiting > 99 { "99+".to_string() } else { waiting.to_string() }),
+                    )
+                })
+                .when(waiting == 0 && chat.unread && !chat.muted, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent)))
                 .into_any_element();
         }
 

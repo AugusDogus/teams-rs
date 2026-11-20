@@ -127,6 +127,7 @@ impl AppRoot {
             },
             waiting,
             waiting_more,
+            waiting_in: self.waiting_by_conversation(),
             selected: chat!(self).selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,

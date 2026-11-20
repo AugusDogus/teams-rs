@@ -561,6 +561,17 @@ impl AppRoot {
         self.waiting_on_you().into_iter().filter_map(|ix| self.activity.get(ix)).filter(|a| team.channels.iter().any(|c| c.id == a.thread_id)).count()
     }
 
+    /// How many of them are in each conversation: the number on a
+    /// channel's row, saying which of the team's channels its tile's
+    /// number is in.
+    pub(super) fn waiting_by_conversation(&self) -> HashMap<String, usize> {
+        let mut out: HashMap<String, usize> = HashMap::new();
+        for a in self.waiting_on_you().into_iter().filter_map(|ix| self.activity.get(ix)) {
+            *out.entry(a.thread_id.clone()).or_default() += 1;
+        }
+        out
+    }
+
     /// The first `limit` of them as the sidebar's rows, and how many more
     /// there are.
     pub(super) fn waiting_rows(&self, limit: usize) -> (Vec<crate::ui::sidebar::WaitingRow>, usize) {
