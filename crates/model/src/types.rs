@@ -281,6 +281,30 @@ pub enum SideRow {
     Channel(ChatVm),
     /// A "Show more" affordance for the Recent list.
     ShowMore { remaining: usize },
+    /// A thread of the channel above it that is still going.
+    Thread(ThreadRowVm),
+}
+
+/// A channel thread you follow that is still going (replied to lately, or
+/// holding replies you haven't read), as the sidebar lists it under its
+/// channel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadRowVm {
+    pub channel_id: String,
+    pub channel_title: String,
+    /// The post the thread hangs off.
+    pub root_id: String,
+    /// The post's subject, or its first words.
+    pub title: String,
+    /// Who replied last, and when (ISO-8601).
+    pub actor: String,
+    pub latest_time: String,
+    pub unread: bool,
+    /// It is the thread open beside its channel.
+    pub open: bool,
+    /// The last of its channel's: the line down the channel's threads
+    /// turns into it and ends.
+    pub last: bool,
 }
 
 /// Where a chat dragged in the sidebar was let go.

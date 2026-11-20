@@ -7,7 +7,7 @@ pub(super) use teams_model::vm::*;
 use teams_model::html;
 use teams_model::html::*;
 pub(in crate::ui) use teams_model::AppView;
-pub(super) use teams_model::{initials, ChatDrop, ChatVm, MemberEvent, SideRow};
+pub(super) use teams_model::{initials, ChatDrop, ChatVm, MemberEvent, SideRow, ThreadRowVm};
 use teams_model::{pending_created_ms, CallEvent, EventVm, FolderVm, MessageVm, MsgImage, SidebarSnapshot, TeamVm, PENDING_ID};
 mod shell;
 mod sync;
@@ -2732,6 +2732,7 @@ impl AppRoot {
         .detach();
         this.load_updates(false, cx);
         this.load_activity(cx);
+        this.load_followed_threads(cx);
         this.refresh_folders(cx);
         this.refresh_presence(cx);
         this.load_recent_reactions(cx);

@@ -114,6 +114,12 @@ impl AppRoot {
             self.load_activity(cx);
             return;
         }
+        // So is the stream of followed threads: a push on it is a reply in
+        // one of them (or one read elsewhere).
+        if ev.conversation_id == super::follow::THREADS_CONV {
+            self.load_followed_threads(cx);
+            return;
+        }
         // A conversation the sidebar doesn't have (a group just made, here
         // or elsewhere): the next delta may not name it for a while, so a
         // full list is asked for now.
@@ -161,6 +167,9 @@ impl AppRoot {
                 self.presence_subscribed.clear();
                 self.load_updates(true, cx);
                 self.refresh_presence(cx);
+                // (A reply to a followed thread pushed while the channel
+                // was down; not again just after the start's own read.)
+                self.refresh_followed_threads(std::time::Duration::from_secs(30), cx);
             }
             PushKind::Presence(people) => {
                 let me = format!("8:orgid:{}", self.my_id);

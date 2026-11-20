@@ -504,14 +504,16 @@ impl AppRoot {
                     .iter()
                     .find(|team| team.id == id)
                     .map(|team| {
-                        team.channels
-                            .iter()
-                            .cloned()
-                            .map(|mut channel| {
-                                channel.muted = channel.muted || self.locally_muted(&channel.id);
-                                SideRow::Channel(channel)
-                            })
-                            .collect()
+                        self.with_active_threads(
+                            team.channels
+                                .iter()
+                                .cloned()
+                                .map(|mut channel| {
+                                    channel.muted = channel.muted || self.locally_muted(&channel.id);
+                                    SideRow::Channel(channel)
+                                })
+                                .collect(),
+                        )
                     })
                     .unwrap_or_default();
             }
@@ -526,7 +528,7 @@ impl AppRoot {
                 rows.truncate(teams);
             }
         }
-        rows
+        self.with_active_threads(rows)
     }
 
     /// The calendar's sidebar agenda: every meeting in the days shown,

@@ -182,6 +182,28 @@ Electron), read by `spellbook`; nothing is downloaded. Added words go to
 is being updated, so what a right-click was on is worked out at mouse down
 (`note_composer_right_click`): reading the box in the menu builder panics.
 
+### Followed threads
+
+The threads of channels you follow are a stream of their own, `48:threads`
+(`src/ui/app/follow.rs`): one row a thread, with its post's words, its last
+reply and the read mark the lists go by. It is read as the app starts (the
+official client reads it beside the activity feed's), when a push on it says
+it changed, and on a reconnect. The sidebar lists a channel's threads that
+are still going under it (`active_threads`: a reply in the last week, or one
+unread; five at most), and the Activity view the unread ones. A channel's
+posts come without follow states, so the thread panel's Follow button goes
+by this stream too (`following_thread`). `TEAMS_DEBUG_UNREAD_THREADS=<n>`
+shows the newest n unread in a test copy.
+
+### Forced colours
+
+Text pasted into Teams from a dark app can carry that app's text colour
+(`<span style="color:#f9f8fb">`), near-white on a light theme. The transcript
+draws no such colour, so a message that has one says so under its words
+(`util::forced_colors`, `render_forced_color_note`), with Remove on your own
+(`TeamsClient::remove_forced_colors`, also `api-probe uncolor`). An edit of a
+message that mentions people notifies them again.
+
 ## Conventions & constraints
 
 - **Colors come from `theme.rs`** (`Theme::current(cx)`), the vendored Waku

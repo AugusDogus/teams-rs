@@ -87,6 +87,9 @@ pub(super) struct ActivityVm {
     pub(super) reply_chain_id: Option<String>,
     /// The channel's or group's name, when the service names it.
     pub(super) topic: Option<String>,
+    /// The post a followed thread's row is about: its subject, or its
+    /// words as the service previews them.
+    pub(super) parent: Option<String>,
     /// The meeting a Calendar notice is about, from its deep link.
     pub(super) meeting: Option<MeetingRef>,
     /// The service's read mark on the row (`isread`), the same one the
@@ -231,6 +234,10 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
         message_id: field("sourceMessageId").filter(|id| id != "1"),
         reply_chain_id: field("sourceReplyChainId"),
         topic: field("sourceThreadTopic"),
+        parent: ["parentMessageSubject", "parentMessagePreview"].iter().find_map(|k| {
+            let words = a.get("activityContext")?.get(k)?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!words.is_empty()).then_some(words)
+        }),
         meeting: meeting_ref(a),
         read,
         horizon_ref,
@@ -248,7 +255,7 @@ impl AppRoot {
         self.view = AppView::Activity;
         chat!(self).composer_focus_pending = true;
         self.load_activity(cx);
-        self.refresh_followed_threads(cx);
+        self.refresh_followed_threads(super::follow::REFRESH_EVERY, cx);
         cx.notify();
     }
 

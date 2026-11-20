@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, VirtualListScrollHandle};
 
-use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, RECENT_PAGE};
+use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, ThreadRowVm, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -422,6 +422,9 @@ impl SidebarView {
             }
             SideRow::Conv(chat) => self.render_conv_row(ix, &chat, false, self.section_at(ix).map(str::to_string), cx),
             SideRow::Channel(chat) => self.render_conv_row(ix, &chat, true, None, cx),
+            // (Its own plate: the line down a channel's threads runs
+            // through the gaps between their rows.)
+            SideRow::Thread(thread) => return self.render_thread_row(&thread, cx),
             SideRow::ShowMore { remaining } => {
                 let next = remaining.min(RECENT_PAGE);
                 div()
@@ -447,7 +450,7 @@ impl SidebarView {
                 // The team the open channel is in: one of the channels
                 // listed under it is the one selected.
                 let current = self.data.selected.as_deref().is_some_and(|open| {
-                    self.data.rows.get(ix + 1..).unwrap_or_default().iter().take_while(|row| matches!(row, SideRow::Channel(_))).any(|row| matches!(row, SideRow::Channel(channel) if channel.id == open))
+                    self.data.rows.get(ix + 1..).unwrap_or_default().iter().take_while(|row| matches!(row, SideRow::Channel(_) | SideRow::Thread(_))).any(|row| matches!(row, SideRow::Channel(channel) if channel.id == open))
                 });
                 let (menu_id, menu_unread) = (id.clone(), unread);
                 // Its tile's colour by its place among the teams (in the
@@ -546,6 +549,71 @@ impl SidebarView {
         // (A row's plate stands 12 in from the sidebar's edges and a hair off
         // the plates above and below it.)
         div().size_full().px(px(GUTTER)).py(px(1.)).child(inner).into_any_element()
+    }
+
+    /// A thread under its channel: a line down from the channel's glyph
+    /// turns into each, and its post's words stand under the channel's name.
+    fn render_thread_row(&self, thread: &ThreadRowVm, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let look = &self.data.look;
+        // Where the channel's glyph is centred and its name starts (see
+        // its row): under its team with your chats, or in a team's own list.
+        let (glyph_x, name_x) = if self.data.space == SidebarSpace::Home { (32., 50.) } else { (18., 34.) };
+        // The plate starts a little before the words, clear of the line.
+        let plate_x = name_x - 7.;
+        let line = t.text_ghost.opacity(0.55);
+        let room = ((self.width - GUTTER * 2. - name_x - 24.) / 6.2) as usize;
+        let whole = (!look.streamer && thread.title.chars().count() > room).then(|| SharedString::from(thread.title.clone()));
+        let (channel, root) = (thread.channel_id.clone(), thread.root_id.clone());
+        let lit = thread.unread;
+        div()
+            .size_full()
+            .px(px(GUTTER))
+            .flex()
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(plate_x))
+                    .h_full()
+                    // The turn into this thread, and the line on down to
+                    // the next.
+                    .child(div().absolute().left(px(glyph_x)).top_0().w(px(plate_x - glyph_x - 2.)).h(px(THREAD_ROW_H / 2.)).border_l_1().border_b_1().rounded_bl(px(6.)).border_color(line))
+                    .when(!thread.last, |d| d.child(div().absolute().left(px(glyph_x)).top_0().bottom_0().w(px(1.)).bg(line))),
+            )
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("th-{}-{}", thread.channel_id, thread.root_id)))
+                    .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
+                    .flex_1()
+                    .min_w_0()
+                    .my(px(1.))
+                    .pl(px(7.))
+                    .pr(px(10.))
+                    .gap(px(8.))
+                    .rounded(px(corner::CONTROL))
+                    .items_center()
+                    .cursor_pointer()
+                    .when(thread.open && self.data.chat_view, |d| d.bg(t.sidebar_row_active))
+                    .hover(|d| d.bg(t.sidebar_row_hover))
+                    .active(|e| e.opacity(0.7))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (channel, root) = (channel.clone(), root.clone());
+                        this.with_app(cx, move |app, cx| app.open_followed_thread(&channel, &root, cx));
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .map(|d| look.name_clip(d))
+                            .text_size(px(12.5))
+                            .text_color(if lit || thread.open { t.sidebar_text } else { t.text_secondary })
+                            .when(lit, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(look.name_el(&thread.title)),
+                    )
+                    .when(lit, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent))),
+            )
+            .into_any_element()
     }
 
     /// `section` is the key of the section the row sits under (none while
@@ -1250,8 +1318,12 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
         SideRow::Team { .. } => 34.,
         SideRow::Channel(_) => 34.,
         SideRow::ShowMore { .. } => 34.,
+        SideRow::Thread(_) => THREAD_ROW_H,
     }
 }
+
+/// A thread's row under its channel: lower than the channel's.
+const THREAD_ROW_H: f32 = 28.;
 
 /// The height of the section heading pinned over a scrolled list.
 pub(crate) const PINNED_HEADING_H: f32 = 28.;

@@ -198,7 +198,7 @@ impl AppRoot {
         // Clipped to the sliding width while opening; the content keeps its
         // resting width so nothing reflows mid-slide.
         let resize_handle = (!whole).then(|| self.resize_handle(resize::SidePanel::Thread, cx));
-        let following = self.thread_follow.get(root_id).is_some_and(|f| f.following());
+        let following = self.following_thread(root_id);
         let root = root_id.to_string();
         let panel = v_flex()
             .w(px(if whole { width } else { self.prefs.thread_panel_w }))
