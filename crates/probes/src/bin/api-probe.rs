@@ -1201,6 +1201,80 @@ async fn main() -> Result<()> {
             client.delete_event(None, &id).await?;
             println!("deleted");
         }
+        "uncolor-test" => {
+            // A message with a forced colour, as the phone's Teams sends
+            // pasted dark-app text, in the notes chat: for `uncolor` to be
+            // tried on (`delete-own 48:notes "uncolor probe"` after).
+            let conv = "48:notes";
+            client.send_message_with(conv, "<p><span style=\"color:#f9f8fb\">uncolor probe</span> and plain words</p>", serde_json::json!({ "importance": "high" }), &[]).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            let id = msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains("uncolor probe")).map(|m| m.id.clone()).max_by_key(|id| id.parse::<i64>().unwrap_or(0)).context("the probe's message is not in the chat")?;
+            // (With a reaction on it, to see an edit keep one.)
+            client.set_reaction(conv, &id, "like", true).await?;
+            println!("{id}");
+        }
+        "uncolor" => {
+            // One message of ours with the colours its markup forces taken
+            // out (`util::without_forced_colors`), sent back as an edit that
+            // keeps everything else it had. Without `apply`, only what
+            // would change is shown. Words are not printed: their shape is.
+            use teams_core::util::{forced_colors, html_to_text, kept_properties, without_forced_colors};
+            let conv = std::env::args().nth(2).context("uncolor <conv> <id> [apply]")?;
+            let id = std::env::args().nth(3).context("uncolor <conv> <id> [apply]")?;
+            let apply = std::env::args().nth(4).as_deref() == Some("apply");
+            let shape = |html: &str| {
+                let mut out = String::new();
+                let mut rest = html;
+                while let Some(open) = rest.find('<') {
+                    let Some(close) = rest[open..].find('>').map(|i| open + i) else { break };
+                    if open > 0 {
+                        out.push_str(&format!("[{}]", rest[..open].chars().count()));
+                    }
+                    out.push_str(&rest[open..=close]);
+                    rest = &rest[close + 1..];
+                }
+                out
+            };
+            let find = |msgs: Vec<teams_core::api::models::Message>| msgs.into_iter().find(|m| m.id == id);
+            let msg = find(client.get_messages(&conv, 200).await?).context("that message is not among the chat's newest 200")?;
+            anyhow::ensure!(msg.from.as_deref().is_some_and(|f| f.ends_with(&me)), "that message is not ours");
+            let content = msg.content.clone().unwrap_or_default();
+            let cleaned = without_forced_colors(&content);
+            let held = msg.properties.as_ref().and_then(|p| p.as_object());
+            let mut keys: Vec<&String> = held.map(|o| o.keys().collect()).unwrap_or_default();
+            keys.sort();
+            println!("type {:?}, colours {:?}, pictures {}, properties {keys:?}", msg.messagetype, forced_colors(&content), content.matches("<img").count());
+            println!("before: {}\nafter:  {}", shape(&content), shape(&cleaned));
+            anyhow::ensure!(html_to_text(&content) == html_to_text(&cleaned), "the words would change: nothing sent");
+            if cleaned == content {
+                println!("nothing to take out");
+                return Ok(());
+            }
+            if !apply {
+                return Ok(());
+            }
+            anyhow::ensure!(!content.contains("<img"), "a message with pictures needs their ids sent with the edit: not done here");
+            let mut properties = kept_properties(msg.properties.as_ref());
+            for (key, none) in [("links", "[]"), ("mentions", "[]")] {
+                let value = held.and_then(|o| o.get(key)).cloned().unwrap_or_else(|| serde_json::Value::String(none.into()));
+                properties.insert(key.into(), value);
+            }
+            client.edit_message(&conv, &id, &cleaned, serde_json::Value::Object(properties), &[]).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let now = find(client.get_messages(&conv, 200).await?).context("the message is not there after the edit")?;
+            let now_content = now.content.clone().unwrap_or_default();
+            let mut now_keys: Vec<String> = now.properties.as_ref().and_then(|p| p.as_object()).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+            now_keys.sort();
+            let reactions = |p: Option<&serde_json::Value>| p.and_then(|p| p.get("emotions")).and_then(|e| e.as_array()).map_or(0, |kinds| kinds.iter().filter_map(|k| k.get("users").and_then(|u| u.as_array())).map(Vec::len).sum::<usize>());
+            println!(
+                "edited. colours now {:?}, words the same: {}, reactions {} then, {} now, properties {now_keys:?}",
+                forced_colors(&now_content),
+                html_to_text(&now_content) == html_to_text(&content),
+                reactions(msg.properties.as_ref()),
+                reactions(now.properties.as_ref())
+            );
+        }
         "delete-own" => {
             // Delete our newest message in a chat whose content contains a
             // substring (a test message sent to the wrong place).

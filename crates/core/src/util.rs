@@ -155,6 +155,75 @@ pub fn attr_values(html: &str, name: &str) -> Vec<String> {
     out
 }
 
+/// Whether a `style` declaration forces a colour on the text or behind
+/// it, and what colour.
+fn forced_color(declaration: &str) -> Option<&str> {
+    let (name, value) = declaration.split_once(':')?;
+    let value = value.trim();
+    let forces = matches!(name.trim().to_ascii_lowercase().as_str(), "color" | "background-color" | "background");
+    let names_none = matches!(value.to_ascii_lowercase().as_str(), "" | "inherit" | "initial" | "unset" | "transparent" | "currentcolor" | "none");
+    (forces && !names_none).then_some(value)
+}
+
+/// The colours a message's markup forces on its text or behind it (a
+/// `color` or `background-color` in a `style`), each once, as written.
+/// The transcript draws none of them, so a message that is near-white on
+/// a colleague's light theme reads here like any other: text copied out
+/// of a dark app and pasted into the phone's Teams keeps that app's text
+/// colour (2026-11-20, four of Augie's own).
+pub fn forced_colors(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        let Some(close) = rest[open..].find('>').map(|i| open + i) else { break };
+        let tag = &rest[open..=close];
+        rest = &rest[close + 1..];
+        let Some((from, to)) = tag_style(tag) else { continue };
+        for color in tag[from..to].split(';').filter_map(forced_color) {
+            if !out.iter().any(|seen| seen == color) {
+                out.push(color.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Where a tag's `style` value is in it.
+fn tag_style(tag: &str) -> Option<(usize, usize)> {
+    const STYLE: &str = " style=\"";
+    let from = tag.find(STYLE)? + STYLE.len();
+    Some((from, from + tag[from..].find('"')?))
+}
+
+/// `html` with no colour forced on its text or behind it (see
+/// [`forced_colors`]): those declarations out of each tag's `style`, and
+/// the `style` out of a tag it leaves none in. Nothing else changes.
+pub fn without_forced_colors(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        let Some(close) = rest[open..].find('>').map(|i| open + i) else { break };
+        out.push_str(&rest[..open]);
+        let tag = &rest[open..=close];
+        rest = &rest[close + 1..];
+        match tag_style(tag) {
+            Some((from, to)) if tag[from..to].split(';').any(|d| forced_color(d).is_some()) => {
+                let kept: Vec<&str> = tag[from..to].split(';').filter(|d| !d.trim().is_empty() && forced_color(d).is_none()).collect();
+                // (The attribute begins at the blank before `style="`.)
+                let attribute = from - " style=\"".len();
+                out.push_str(&tag[..attribute]);
+                if !kept.is_empty() {
+                    out.push_str(&format!(" style=\"{}\"", kept.join(";")));
+                }
+                out.push_str(&tag[to + 1..]);
+            }
+            _ => out.push_str(tag),
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Escape text for embedding in message HTML.
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -1420,6 +1489,26 @@ mod reply_tests {
 #[cfg(test)]
 mod compose_tests {
     use super::compose_html;
+
+    #[test]
+    fn a_forced_colour_is_found_and_taken_out_with_nothing_else() {
+        // As Teams' phone app sent text copied out of a dark app.
+        let pasted = "<p><span style=\"color:#f9f8fb\">IMO the blocker</span></p>";
+        assert_eq!(super::forced_colors(pasted), ["#f9f8fb"]);
+        assert_eq!(super::without_forced_colors(pasted), "<p><span>IMO the blocker</span></p>");
+        // Each colour once, the highlight behind text among them; what
+        // else a style says stays, and so does a picture's size.
+        let mixed = "<p><span style=\"font-size:inherit; color: rgb(249, 248, 251);background-color:#000\">a</span> <span style=\"color:#f9f8fb\">b</span><img alt=\"x\" style=\"width:20px;height:20px;\"> style=\"color:red\"</p>";
+        assert_eq!(super::forced_colors(mixed), ["rgb(249, 248, 251)", "#000", "#f9f8fb"]);
+        assert_eq!(
+            super::without_forced_colors(mixed),
+            "<p><span style=\"font-size:inherit\">a</span> <span>b</span><img alt=\"x\" style=\"width:20px;height:20px;\"> style=\"color:red\"</p>"
+        );
+        // Nothing forced: nothing found, nothing changed.
+        let plain = "<p><span style=\"font-size:inherit\">&nbsp;</span><span style=\"color:inherit\">ok</span></p>";
+        assert!(super::forced_colors(plain).is_empty());
+        assert_eq!(super::without_forced_colors(plain), plain);
+    }
 
     #[test]
     fn markup_spans_follow_the_send_rules() {
