@@ -141,8 +141,11 @@ enum SearchMode {
     All,
     /// People only, for starting a new chat.
     People,
-    /// Chats only; picking one forwards this message id to it.
+    /// Chats only; picking one is where this message id is forwarded.
     Forward(String),
+    /// The chat is picked: the field takes a message to send with the
+    /// forward, and Enter forwards.
+    ForwardNote { msg_id: String, conv: String, title: String },
     /// The presence choices, as a submenu of the palette.
     Status,
     /// People to add to this group chat.
@@ -151,6 +154,16 @@ enum SearchMode {
     AddToCall,
     /// People to make a new group chat of, several picked before it is made.
     NewGroup,
+}
+
+impl SearchMode {
+    /// What the palette's empty field says.
+    fn placeholder(&self) -> &'static str {
+        match self {
+            SearchMode::ForwardNote { .. } => "Add a message (optional)",
+            _ => "Search people and chats",
+        }
+    }
 }
 
 /// The official client's choice when adding people: none of the chat's
@@ -910,8 +923,11 @@ pub struct AppRoot {
     /// Transcripts already fetched, by the recording's Play link.
     transcripts: HashMap<String, Vec<crate::util::VttCue>>,
     /// The conversation a forward was started from (a thread's own id for a
-    /// reply in a thread), until the target is picked.
+    /// reply in a thread), until it is forwarded.
     forward_source: Option<String>,
+    /// That message's words in a line, shown while a message to send with
+    /// it is typed.
+    forward_preview: String,
     /// When a visible (non-silent) load of the chat list or of the open
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
@@ -2051,7 +2067,7 @@ impl AppRoot {
         let emoji_art = std::rc::Rc::new(std::cell::RefCell::new(rich_composer::EmojiArt::default()));
         let panes = [ChatPane::new(Pane::Main, &emoji_art, window, cx), ChatPane::new(Pane::Meeting, &emoji_art, window, cx), ChatPane::new(Pane::Thread, &emoji_art, window, cx)];
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(SearchMode::All.placeholder()));
         let status_input = cx.new(|cx| InputState::new(window, cx).placeholder("What's your status?"));
         let section_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Section name"));
         let cal_find_input = cx.new(|cx| InputState::new(window, cx).placeholder("A date (nov 20, friday, 11/20) or a meeting's name"));
@@ -2333,6 +2349,7 @@ impl AppRoot {
             transcripts: HashMap::new(),
             downloads_active: 0,
             forward_source: None,
+            forward_preview: String::new(),
             image_menu: None,
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),
@@ -3543,7 +3560,10 @@ impl Render for AppRoot {
             self.clear_sidebar_filter(window, cx);
         }
         if std::mem::take(&mut self.search_clear_pending) {
-            self.search.update(cx, |state, cx| state.set_value("", window, cx));
+            self.search.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.set_placeholder(SearchMode::All.placeholder(), window, cx);
+            });
         }
         if self.search_open && std::mem::take(&mut self.search_focus_pending) {
             let handle = self.search.read(cx).focus_handle(cx);
@@ -3690,7 +3710,12 @@ impl Render for AppRoot {
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.search_open && this.search_query.is_empty() && this.search_mode != SearchMode::All {
-                    this.enter_search_mode(SearchMode::All, window, cx);
+                    // From the forward's message, back to choosing its chat.
+                    let back = match &this.search_mode {
+                        SearchMode::ForwardNote { msg_id, .. } => SearchMode::Forward(msg_id.clone()),
+                        _ => SearchMode::All,
+                    };
+                    this.enter_search_mode(back, window, cx);
                     cx.stop_propagation();
                 }
             }))

@@ -118,7 +118,11 @@ impl AppRoot {
     pub(super) fn enter_search_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
         self.search_mode = mode;
         self.group_draft.clear();
-        self.search.update(cx, |state, cx| state.set_value("", window, cx));
+        let placeholder = self.search_mode.placeholder();
+        self.search.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+            state.set_placeholder(placeholder, window, cx);
+        });
         self.search_query.clear();
         self.people_results.clear();
         self.message_hits.clear();
@@ -150,9 +154,22 @@ impl AppRoot {
                 let items: Vec<PaletteItem> = self
                     .chats_matching(&q, if q.is_empty() { 12 } else { 8 })
                     .iter()
-                    .map(|c| chat_item(self, c, PaletteAction::ForwardTo { conv: c.id.clone(), msg_id: msg_id.clone() }))
+                    .map(|c| chat_item(self, c, PaletteAction::Submenu(SearchMode::ForwardNote { msg_id: msg_id.clone(), conv: c.id.clone(), title: c.title.clone() })))
                     .collect();
                 groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
+            }
+            // The one row is the forward itself, under what is forwarded;
+            // what is typed is the message that goes with it.
+            SearchMode::ForwardNote { msg_id, conv, .. } => {
+                let item = PaletteItem {
+                    id: SharedString::from("forward-send"),
+                    leading: div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon("forward", 14., gpui::white())).into_any_element(),
+                    title: div().child(if raw.is_empty() { "Forward" } else { "Forward with this message" }).into_any_element(),
+                    subtitle: Some(self.forward_preview.clone()),
+                    trailing: None,
+                    action: PaletteAction::ForwardTo { conv: conv.clone(), msg_id: msg_id.clone() },
+                };
+                groups.push(PaletteGroup { label: "Forwarding", items: vec![item] });
             }
             SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => {
                 let mode = self.search_mode.clone();
@@ -521,15 +538,18 @@ impl AppRoot {
         let total: usize = groups.iter().map(|g| g.items.len()).sum();
         let highlighted = self.search_ix.min(total.saturating_sub(1));
         let in_submenu = self.search_mode != SearchMode::All;
-        let crumb: Option<&str> = match &self.search_mode {
+        let crumb: Option<SharedString> = match &self.search_mode {
             SearchMode::All => None,
-            SearchMode::People => Some("New chat"),
-            SearchMode::NewGroup => Some("New group"),
-            SearchMode::Forward(_) => Some("Forward to"),
-            SearchMode::Status => Some("Set status"),
-            SearchMode::AddMember(_) => Some("Add people"),
-            SearchMode::AddToCall => Some("Add to call"),
+            SearchMode::People => Some("New chat".into()),
+            SearchMode::NewGroup => Some("New group".into()),
+            SearchMode::Forward(_) => Some("Forward to".into()),
+            SearchMode::ForwardNote { title, .. } => Some(format!("Forward to {}", self.shown_name(title)).into()),
+            SearchMode::Status => Some("Set status".into()),
+            SearchMode::AddMember(_) => Some("Add people".into()),
+            SearchMode::AddToCall => Some("Add to call".into()),
         };
+        // What is typed with a forward is its message, not a search.
+        let noting = matches!(self.search_mode, SearchMode::ForwardNote { .. });
 
         let mut results = v_flex()
             .id("search-results")
@@ -552,7 +572,7 @@ impl AppRoot {
                 // The words searched for stand out in a row's second line,
                 // as the official client has them.
                 let subtitle = item.subtitle.map(|s| {
-                    let hits = term_spans(&s, self.search_query.trim().trim_start_matches('>'));
+                    let hits = if noting { Vec::new() } else { term_spans(&s, self.search_query.trim().trim_start_matches('>')) };
                     let mark = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), color: Some(t.text), ..Default::default() };
                     StyledText::new(s).with_highlights(hits.into_iter().map(|r| (r, mark))).into_any_element()
                 });
@@ -650,7 +670,7 @@ impl AppRoot {
                                         .items_center()
                                         .text_size(px(12.))
                                         .text_color(t.text_secondary)
-                                        .child(crumb),
+                                        .child(div().max_w(px(260.)).truncate().child(crumb)),
                                 )
                             })
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
@@ -699,7 +719,7 @@ impl AppRoot {
                             .border_t_1()
                             .border_color(t.border)
                             .child(kbd("↑↓", "Navigate"))
-                            .child(kbd("↵", "Open"))
+                            .child(kbd("↵", if noting { "Forward" } else { "Open" }))
                             .when(in_submenu, |d| d.child(kbd("⌫", "Back")))
                             .child(kbd("Esc", "Close")),
                     ),

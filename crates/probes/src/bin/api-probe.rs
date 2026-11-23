@@ -1405,6 +1405,29 @@ async fn main() -> Result<()> {
             let head = reqwest::Client::new().head(&info.download_url).send().await?;
             println!("download HEAD: {} content-length {:?} type {:?}", head.status(), head.headers().get("content-length").map(|v| v.to_str().unwrap_or("")), head.headers().get("content-type").map(|v| v.to_str().unwrap_or("")));
         }
+        "forward-note" => {
+            // What the service makes of a forward sent with a message of
+            // its own: a message of the probe's, forwarded within the notes
+            // chat with a note, read back as the service holds it. Writes
+            // to the notes chat only, and deletes both unless told `keep`.
+            let conv = "48:notes";
+            client.send_message(conv, "<p>probe forward note: the message forwarded</p>").await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            let source = msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains("probe forward note: the message forwarded")).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the probe's message is not in the chat")?.id.clone();
+            client.forward_messages(conv, std::slice::from_ref(&source), &[conv.to_string()], "<p>probe forward note: <b>the note</b></p>").await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            let forward = msgs.iter().filter(|m| m.forward_context().is_some()).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the forward is not in the chat")?;
+            println!("held: {}", forward.content.as_deref().unwrap_or(""));
+            if std::env::args().nth(2).as_deref() == Some("keep") {
+                println!("kept {source} and {}", forward.id);
+                return Ok(());
+            }
+            client.delete_message(conv, &forward.id).await?;
+            client.delete_message(conv, &source).await?;
+            println!("deleted {source} and {}", forward.id);
+        }
         "forwarded" => {
             // The raw originalMessageContext of forwarded messages in a chat.
             let conv = std::env::args().nth(2).unwrap_or_else(|| "48:notes".into());

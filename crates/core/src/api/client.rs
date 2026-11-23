@@ -1029,8 +1029,10 @@ impl TeamsClient {
     // ---- Messages: forward, delete ----
 
     /// Forward messages to other chats through the service's own forward
-    /// call (which is what carries the "Forwarded" attribution).
-    pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String]) -> Result<()> {
+    /// call (which is what carries the "Forwarded" attribution). `note` is
+    /// the message sent with them, as markup, above what is forwarded;
+    /// empty for none.
+    pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String], note: &str) -> Result<()> {
         self.write_guard("forwarding messages", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -1055,7 +1057,7 @@ impl TeamsClient {
                 "fromUserId": format!("8:orgid:{user_id}"),
                 "composetime": now,
                 "originalarrivaltime": now,
-                "content": "",
+                "content": note,
                 "messagetype": "RichText/Html",
                 "contenttype": "Text",
                 "imdisplayname": display_name,
