@@ -165,7 +165,7 @@ impl AppRoot {
                     id: SharedString::from("forward-send"),
                     leading: div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon("forward", 14., gpui::white())).into_any_element(),
                     title: div().child(if raw.is_empty() { "Forward" } else { "Forward with this message" }).into_any_element(),
-                    subtitle: Some(self.forward_preview.clone()),
+                    subtitle: self.forwarding.as_ref().map(|f| f.preview.clone()),
                     trailing: None,
                     action: PaletteAction::ForwardTo { conv: conv.clone(), msg_id: msg_id.clone() },
                 };

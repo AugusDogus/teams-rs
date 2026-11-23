@@ -1415,7 +1415,7 @@ async fn main() -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let msgs = client.get_messages(conv, 5).await?;
             let source = msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains("probe forward note: the message forwarded")).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the probe's message is not in the chat")?.id.clone();
-            client.forward_messages(conv, std::slice::from_ref(&source), &[conv.to_string()], "<p>probe forward note: <b>the note</b></p>").await?;
+            client.forward_messages(conv, std::slice::from_ref(&source), &[conv.to_string()], "<p>probe forward note: <b>the note</b></p>", &serde_json::json!("[]")).await?;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let msgs = client.get_messages(conv, 5).await?;
             let forward = msgs.iter().filter(|m| m.forward_context().is_some()).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the forward is not in the chat")?;

@@ -1031,8 +1031,10 @@ impl TeamsClient {
     /// Forward messages to other chats through the service's own forward
     /// call (which is what carries the "Forwarded" attribution). `note` is
     /// the message sent with them, as markup, above what is forwarded;
-    /// empty for none.
-    pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String], note: &str) -> Result<()> {
+    /// empty for none. `cards` is the forwarded message's own `cards`
+    /// property, which the official client sends along as the original's
+    /// context (captured 2026-11-23 of a message that had none, `"[]"`).
+    pub async fn forward_messages(&self, source_conv: &str, message_ids: &[String], targets: &[String], note: &str, cards: &serde_json::Value) -> Result<()> {
         self.write_guard("forwarding messages", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -1066,7 +1068,7 @@ impl TeamsClient {
                 "state": 0,
                 "version": "0",
                 "amsreferences": [],
-                "properties": { "importance": "", "subject": "", "title": "", "cards": "[]", "links": "[]", "mentions": "[]", "onbehalfof": null, "policyViolation": null, "formatVariant": "TEAMS" },
+                "properties": { "importance": "", "subject": "", "title": "", "cards": "[]", "links": "[]", "mentions": "[]", "onbehalfof": null, "policyViolation": null, "formatVariant": "TEAMS", "originalMessageContext": { "cards": cards } },
                 "crossPostChannels": []
             },
             "templateId": "basic_forward_message_template",

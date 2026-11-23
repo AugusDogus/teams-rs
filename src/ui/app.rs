@@ -156,6 +156,18 @@ enum SearchMode {
     NewGroup,
 }
 
+/// What a forward takes from its message, the id apart (the palette's mode
+/// has that).
+struct Forwarding {
+    /// The conversation the message is in (a thread's own id for a reply
+    /// in a thread).
+    source: String,
+    /// Its words in a line, shown while a message to send with it is typed.
+    preview: String,
+    /// Its `cards` property, sent along as the official client does.
+    cards: serde_json::Value,
+}
+
 impl SearchMode {
     /// What the palette's empty field says.
     fn placeholder(&self) -> &'static str {
@@ -922,12 +934,8 @@ pub struct AppRoot {
     downloads_active: usize,
     /// Transcripts already fetched, by the recording's Play link.
     transcripts: HashMap<String, Vec<crate::util::VttCue>>,
-    /// The conversation a forward was started from (a thread's own id for a
-    /// reply in a thread), until it is forwarded.
-    forward_source: Option<String>,
-    /// That message's words in a line, shown while a message to send with
-    /// it is typed.
-    forward_preview: String,
+    /// The forward under way, from Forward until it is sent.
+    forwarding: Option<Forwarding>,
     /// When a visible (non-silent) load of the chat list or of the open
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
@@ -2348,8 +2356,7 @@ impl AppRoot {
             recap_search,
             transcripts: HashMap::new(),
             downloads_active: 0,
-            forward_source: None,
-            forward_preview: String::new(),
+            forwarding: None,
             image_menu: None,
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),

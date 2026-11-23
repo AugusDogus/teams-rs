@@ -122,9 +122,9 @@ impl AppRoot {
     /// a message to send with it, and Enter forwards through the service's
     /// own forward call.
     pub(in crate::ui) fn start_forward(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
-        let Some((id, preview)) = self.msg_at(&loc).map(|m| (m.id.clone(), Self::preview_of_message(m).text)) else { return };
-        self.forward_source = self.loc_conv(&loc);
-        self.forward_preview = preview;
+        let Some((id, preview, cards)) = self.msg_at(&loc).map(|m| (m.id.clone(), Self::preview_of_message(m).text, m.kept_properties.get("cards").cloned())) else { return };
+        let Some(source) = self.loc_conv(&loc) else { return };
+        self.forwarding = Some(Forwarding { source, preview, cards: cards.unwrap_or_else(|| "[]".into()) });
         self.search_open = true;
         self.search_mode = SearchMode::Forward(id);
         self.search_focus_pending = true;
@@ -138,14 +138,14 @@ impl AppRoot {
         let note = self.search_query.trim();
         let note = if note.is_empty() { String::new() } else { crate::util::compose_html(note) };
         self.close_search(cx);
-        let Some(source) = self.forward_source.take().or_else(|| chat!(self).selected.clone()) else { return };
+        let Some(Forwarding { source, cards, .. }) = self.forwarding.take() else { return };
         let same = chat!(self).selected.as_deref() == Some(conv_id.as_str());
         let client = self.client.clone();
         let msg_id = msg_id.to_string();
         let pane = self.pane;
         self.spawn_api(
             cx,
-            async move { client.forward_messages(&source, &[msg_id], &[conv_id], &note).await },
+            async move { client.forward_messages(&source, &[msg_id], &[conv_id], &note, &cards).await },
             move |this, result, cx| match this.entered(pane, result) {
                 Ok(()) => {
                     this.status = None;
