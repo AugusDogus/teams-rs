@@ -1008,6 +1008,27 @@ async fn main() -> Result<()> {
             client.delete_message(conv, &id).await?;
             println!("deleted {id}");
         }
+        "list-start" => {
+            // Whether the service keeps the number a list starts at: a
+            // list from 3 by `start`, and an item numbered 7 by `value`,
+            // read back as the service holds them. Writes to the notes
+            // chat only, and deletes its message unless told `keep` (to be
+            // looked at in the official client, which is what says whether
+            // the number is drawn).
+            let conv = "48:notes";
+            client.send_message(conv, "<p>probe list start: the list under this should read 3, 4, then 7</p><ol start=\"3\"><li>three</li><li>four</li></ol><ol><li value=\"7\">seven</li></ol>").await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let msgs = client.get_messages(conv, 5).await?;
+            let sent = msgs.iter().filter(|m| m.content.as_deref().unwrap_or("").contains("probe list start")).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the probe's message is not in the chat")?;
+            let content = sent.content.as_deref().unwrap_or("");
+            println!("held: start kept={} value kept={}\n  content={content}", content.contains("start=\"3\""), content.contains("value=\"7\""));
+            if std::env::args().nth(2).as_deref() == Some("keep") {
+                println!("kept {}", sent.id);
+                return Ok(());
+            }
+            client.delete_message(conv, &sent.id).await?;
+            println!("deleted {}", sent.id);
+        }
         "delete-test" => {
             // What a soft-deleted message looks like afterwards, in the
             // conversation's messages and in /updates. Writes to the notes

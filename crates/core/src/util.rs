@@ -241,7 +241,7 @@ pub fn compose_html(text: &str) -> String {
 /// A line of the formatted body: a list item with its nesting level, or
 /// ordinary text.
 enum Line<'a> {
-    Item { level: usize, ordered: bool, text: &'a str },
+    Item { level: usize, marker: Marker, text: &'a str },
     /// A `> ` line: part of a quote.
     Quote(&'a str),
     /// A code block: already markup, kept as it is.
@@ -249,17 +249,27 @@ enum Line<'a> {
     Text(&'a str),
 }
 
+/// What starts a list item: a bullet, or the number typed before it.
+#[derive(Clone, Copy)]
+enum Marker {
+    Bullet,
+    Number(u64),
+}
+
 fn classify(line: &str) -> Line<'_> {
     let trimmed = line.trim_start();
     let indent = line.len() - trimmed.len();
     let level = indent / 2;
     if let Some(text) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-        return Line::Item { level, ordered: false, text };
+        return Line::Item { level, marker: Marker::Bullet, text };
     }
     let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
     if digits > 0 {
         if let Some(text) = trimmed[digits..].strip_prefix(". ").or_else(|| trimmed[digits..].strip_prefix(") ")) {
-            return Line::Item { level, ordered: true, text };
+            // (A run of digits past any number is no item's.)
+            if let Ok(number) = trimmed[..digits].parse() {
+                return Line::Item { level, marker: Marker::Number(number), text };
+            }
         }
     }
     // The body is escaped by now: a `>` reads `&gt;`.
@@ -277,11 +287,28 @@ fn classify(line: &str) -> Line<'_> {
 /// lines a numbered one, nested two spaces per level, a run of `> ` lines
 /// a quote (the official client's Quote formatting, a `<blockquote>`), and
 /// the rest is a paragraph with a line break per newline.
+///
+/// A numbered list's markup carries no numbers: it counts from 1 wherever
+/// it is. So numbered lines are lists only if every list they make shows
+/// the numbers typed (see `shown_as_typed`); where one would not (numbered
+/// headings with lines between them were each a list of one that read
+/// "1."), every numbered line of the message goes as the text typed, so
+/// its numbers read one way throughout.
 fn wrap_blocks(body: &str) -> String {
+    match blocks(body, true) {
+        (html, true) => html,
+        (_, false) => blocks(body, false).0,
+    }
+}
+
+/// The body's blocks, numbered lines as lists or (`number_lists` off) as
+/// text, and whether every numbered list shows the numbers typed.
+fn blocks(body: &str, number_lists: bool) -> (String, bool) {
     let mut out = String::new();
+    let mut as_typed = true;
     let mut paragraph: Vec<&str> = Vec::new();
     let mut quote: Vec<&str> = Vec::new();
-    let mut items: Vec<(usize, bool, &str)> = Vec::new();
+    let mut items: Vec<(usize, Marker, &str)> = Vec::new();
     let flush_paragraph = |out: &mut String, paragraph: &mut Vec<&str>| {
         if !paragraph.is_empty() {
             out.push_str("<p>");
@@ -298,18 +325,24 @@ fn wrap_blocks(body: &str) -> String {
             quote.clear();
         }
     };
-    let flush_list = |out: &mut String, items: &mut Vec<(usize, bool, &str)>| {
+    let mut flush_list = |out: &mut String, items: &mut Vec<(usize, Marker, &str)>| {
         if !items.is_empty() {
-            out.push_str(&render_list(items));
+            let (html, shown) = render_list(items);
+            out.push_str(&html);
+            as_typed &= shown;
             items.clear();
         }
     };
     for line in body.split('\n') {
-        match classify(line) {
-            Line::Item { level, ordered, text } => {
+        let line_is = match classify(line) {
+            Line::Item { marker: Marker::Number(_), .. } if !number_lists => Line::Text(line),
+            line_is => line_is,
+        };
+        match line_is {
+            Line::Item { level, marker, text } => {
                 flush_paragraph(&mut out, &mut paragraph);
                 flush_quote(&mut out, &mut quote);
-                items.push((level, ordered, text));
+                items.push((level, marker, text));
             }
             Line::Quote(text) => {
                 flush_paragraph(&mut out, &mut paragraph);
@@ -337,52 +370,76 @@ fn wrap_blocks(body: &str) -> String {
             out.push_str("<p></p>");
         }
     }
-    out
+    (out, as_typed)
+}
+
+/// Whether a numbered list, which counts its items from 1, shows the
+/// numbers typed for them: they were typed 1, 2, 3, or every one of them
+/// 1 (the numbering left to the list).
+fn shown_as_typed(numbers: &[u64]) -> bool {
+    numbers.iter().all(|number| *number == 1) || numbers.iter().zip(1..).all(|(number, shown)| *number == shown)
+}
+
+/// A list being written: its tag, whether an item of it is open, and the
+/// numbers typed for its items (none in a bulleted one).
+struct OpenList {
+    tag: &'static str,
+    item_open: bool,
+    numbers: Vec<u64>,
 }
 
 /// `<ul>`/`<ol>` markup for items in order, nesting by level (a level can
-/// only go one deeper than the list it follows).
-fn render_list(items: &[(usize, bool, &str)]) -> String {
+/// only go one deeper than the list it follows), and whether every
+/// numbered list among them shows the numbers typed.
+fn render_list(items: &[(usize, Marker, &str)]) -> (String, bool) {
     let mut out = String::new();
-    // The open lists, outermost first, each with whether an item is open.
-    let mut stack: Vec<(&str, bool)> = Vec::new();
-    let close_item = |out: &mut String, stack: &mut Vec<(&str, bool)>| {
-        if let Some((_, open)) = stack.last_mut() {
-            if *open {
+    let mut as_typed = true;
+    // The open lists, outermost first.
+    let mut stack: Vec<OpenList> = Vec::new();
+    let close_item = |out: &mut String, stack: &mut Vec<OpenList>| {
+        if let Some(list) = stack.last_mut() {
+            if list.item_open {
                 out.push_str("</li>");
-                *open = false;
+                list.item_open = false;
             }
         }
     };
-    let close_list = |out: &mut String, stack: &mut Vec<(&str, bool)>| {
+    let mut close_list = |out: &mut String, stack: &mut Vec<OpenList>| {
         close_item(out, stack);
-        if let Some((tag, _)) = stack.pop() {
-            out.push_str(&format!("</{tag}>"));
+        if let Some(list) = stack.pop() {
+            out.push_str(&format!("</{}>", list.tag));
+            as_typed &= shown_as_typed(&list.numbers);
         }
     };
-    for &(level, ordered, text) in items {
-        let tag = if ordered { "ol" } else { "ul" };
+    for &(level, marker, text) in items {
+        let tag = match marker {
+            Marker::Bullet => "ul",
+            Marker::Number(_) => "ol",
+        };
         let level = level.min(stack.len());
         while stack.len() > level + 1 {
             close_list(&mut out, &mut stack);
         }
-        if stack.len() == level + 1 && stack[level].0 != tag {
+        if stack.len() == level + 1 && stack[level].tag != tag {
             close_list(&mut out, &mut stack);
         }
         if stack.len() < level + 1 {
             out.push_str(&format!("<{tag}>"));
-            stack.push((tag, false));
+            stack.push(OpenList { tag, item_open: false, numbers: Vec::new() });
         } else {
             close_item(&mut out, &mut stack);
         }
         out.push_str("<li>");
         out.push_str(text);
-        stack[level].1 = true;
+        stack[level].item_open = true;
+        if let Marker::Number(number) = marker {
+            stack[level].numbers.push(number);
+        }
     }
     while !stack.is_empty() {
         close_list(&mut out, &mut stack);
     }
-    out
+    (out, as_typed)
 }
 
 /// A link's unfurled preview, from the message's `links` property (the
@@ -1335,7 +1392,7 @@ pub fn term_spans(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
 pub fn html_to_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut chars = html.chars().peekable();
-    // The open lists: (ordered, items so far), outermost first.
+    // The open lists: (ordered, the last item's number), outermost first.
     let mut lists: Vec<(bool, usize)> = Vec::new();
     while let Some(c) = chars.next() {
         match c {
@@ -1367,7 +1424,11 @@ pub fn html_to_text(html: &str) -> String {
                 // back into a list), indented two spaces per level.
                 match (name.as_str(), closing) {
                     ("ul", false) => lists.push((false, 0)),
-                    ("ol", false) => lists.push((true, 0)),
+                    // (`<ol start="3">` counts from 3.)
+                    ("ol", false) => {
+                        let start = attr_values(&format!("<{tag}>"), "start").first().and_then(|start| start.trim().parse::<usize>().ok()).unwrap_or(1);
+                        lists.push((true, start.saturating_sub(1)));
+                    }
                     ("ul" | "ol", true) => {
                         lists.pop();
                     }
@@ -1616,11 +1677,37 @@ mod compose_tests {
     }
 
     #[test]
+    fn a_numbered_list_is_one_only_where_it_shows_the_numbers_typed() {
+        // Numbered headings with lines between them were each a list of
+        // one, and every one read "1." (2026-11-23, a post of Augie's to a
+        // group). All of them go as the text typed, the first too.
+        assert_eq!(
+            compose_html("intro\n\n1. first\nnotes\n\n2. second\nnotes"),
+            "<p>intro<br><br>1. first<br>notes<br><br>2. second<br>notes</p>"
+        );
+        // A list that starts past 1, or skips, would count from 1.
+        assert_eq!(compose_html("3. third\n4. fourth"), "<p>3. third<br>4. fourth</p>");
+        assert_eq!(compose_html("1. a\n3. c"), "<p>1. a<br>3. c</p>");
+        assert_eq!(compose_html("2026. A year"), "<p>2026. A year</p>");
+        // One list that cannot be shown takes every numbered line with it,
+        // so a message's numbers all read one way; bullets are untouched.
+        assert_eq!(compose_html("1. a\n2. b\ntext\n3. c\n- d"), "<p>1. a<br>2. b<br>text<br>3. c</p><ul><li>d</li></ul>");
+        // Numbers typed as the list counts are a list, as are ones all
+        // typed 1 (the numbering left to the list), nested ones too.
+        assert_eq!(compose_html("1. a\n2. b\n3. c"), "<ol><li>a</li><li>b</li><li>c</li></ol>");
+        assert_eq!(compose_html("1. a\n1. b\n1. c"), "<ol><li>a</li><li>b</li><li>c</li></ol>");
+        assert_eq!(compose_html("1. a\n  1. b\n  2. c\n2. d"), "<ol><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ol>");
+        assert_eq!(compose_html("1. a\ntext\n\n1. b\n2. c"), "<ol><li>a</li></ol><p>text<br></p><ol><li>b</li><li>c</li></ol>");
+    }
+
+    #[test]
     fn list_markup_reads_back_as_markers() {
         use super::html_to_text;
         assert_eq!(html_to_text("<p>intro</p>\r\n<ul>\r\n<li>a</li><li>b</li></ul>"), "intro\n- a\n- b");
         assert_eq!(html_to_text("<ol>\r\n<li>x\r\n<ul>\r\n<li>y</li></ul></li><li>z</li></ol>"), "1. x\n  - y\n2. z");
         assert_eq!(compose_html(&html_to_text("<ul><li>a</li><li>b</li></ul>")), "<ul><li>a</li><li>b</li></ul>");
+        // A list that starts past 1 reads with its own numbers.
+        assert_eq!(html_to_text("<ol start=\"3\">\n<li>three</li><li>four</li></ol>"), "3. three\n4. four");
     }
 
     #[test]

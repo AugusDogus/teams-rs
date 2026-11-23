@@ -190,6 +190,11 @@
 #                                over one whole, a selection grows to hold
 #                                all of it, and a click or a move from
 #                                another row lands at its nearer edge.
+#   gpui-component-list-start.patch
+#                                A numbered list counts from its `start`
+#                                (`<ol start="3">`, a markdown list begun
+#                                at 3): its items were numbered from 1
+#                                whatever it said, drawn and copied.
 set -eu
 cd "$(dirname "$0")/.."
 REV=$(grep -m1 -o 'gpui-component?rev=[0-9a-f]*' Cargo.lock | sed 's/.*rev=//' || true)
@@ -215,7 +220,7 @@ selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
 table-edge-space text-plates
-mention-chips block-edges tall-lines atoms"
+mention-chips block-edges tall-lines atoms list-start"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

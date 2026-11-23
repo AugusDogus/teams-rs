@@ -229,6 +229,20 @@ To look at it without touching the desktop's bus, run a test copy under
 start Xvfb and then `/usr/lib/at-spi2-registryd` by hand (that bus cannot
 activate it without systemd), and walk it from `org.a11y.atspi.Registry`.
 
+### Numbered lists
+
+The composer's `1. ` lines go out as an `<ol>`, whose markup carries no
+numbers: it counts from 1 wherever it is. So they are lists only where every
+list they make shows the numbers typed (1, 2, 3, or every one typed 1);
+where one would not, every numbered line of the message goes as the text
+typed (`wrap_blocks`, `shown_as_typed` in `crates/core/src/util.rs`).
+Numbered headings with lines between them had each gone out as a list of one
+that read "1." (2026-11-23). The service keeps `<ol start="3">` and
+`<li value="7">` as sent (`api-probe list-start`, the notes chat only);
+whether the official client draws them is not known, so nothing sends them.
+A received `start` is drawn and read (`patches/gpui-component-list-start.patch`,
+`html_to_text`); an item's own `value` is not.
+
 ### Forced colours
 
 Text pasted into Teams from a dark app can carry that app's text colour
