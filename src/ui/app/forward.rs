@@ -12,11 +12,12 @@ pub(super) struct Forward {
     msg_id: String,
     /// Its `cards` property, sent along as the official client does.
     cards: serde_json::Value,
-    /// Who said it and when, and its words, for the dialog.
-    from_me: bool,
+    /// Who said it and when, and its body as the transcript draws it (in
+    /// words where it has none: a picture, a file), for the dialog.
     sender: String,
+    sender_id: String,
     time: String,
-    words: String,
+    body: ForwardBody,
     /// The chats picked so far.
     targets: Vec<ChatVm>,
     /// What the To field holds, and which of its matches the arrow keys
@@ -25,6 +26,11 @@ pub(super) struct Forward {
     ix: usize,
     /// The field that takes the keyboard at the next frame.
     pub(super) focus: Option<ForwardField>,
+}
+
+enum ForwardBody {
+    Html(String),
+    Words(String),
 }
 
 #[derive(Clone, Copy)]
@@ -40,16 +46,16 @@ impl AppRoot {
     pub(in crate::ui) fn start_forward(&mut self, loc: MsgLoc, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.loc_conv(&loc) else { return };
         let Some(msg) = self.msg_at(&loc) else { return };
-        let words = html_to_text(&msg.html);
-        let words = if words.trim().is_empty() { Self::preview_of_message(msg).text } else { words.trim().to_string() };
+        let body = if html_to_text(&msg.html).trim().is_empty() { ForwardBody::Words(Self::preview_of_message(msg).text) } else { ForwardBody::Html(self.body_html(msg)) };
+        let (sender, sender_id) = if msg.from_me { (self.my_name.clone(), self.my_id.clone()) } else { (msg.sender.clone(), msg.sender_id.clone().unwrap_or_default()) };
         let forward = Forward {
             source,
             msg_id: msg.id.clone(),
             cards: msg.kept_properties.get("cards").cloned().unwrap_or_else(|| "[]".into()),
-            from_me: msg.from_me,
-            sender: msg.sender.clone(),
+            sender,
+            sender_id,
             time: msg.time.clone(),
-            words,
+            body,
             targets: Vec::new(),
             query: String::new(),
             ix: 0,
@@ -161,7 +167,7 @@ impl AppRoot {
             move |this, result, cx| {
                 this.status = match this.entered(pane, result) {
                     Ok(failed) if failed.is_empty() => None,
-                    Ok(failed) => Some(format!("Not forwarded to {}. The others have it; forward again to send it to these.", failed.join("; "))),
+                    Ok(failed) => Some(format!("Not forwarded to everyone picked; forward again to send it to these\n{}", failed.join("; "))),
                     Err(e) => Some(format!("Forward failed: {e:#}")),
                 };
                 if here {
@@ -243,29 +249,14 @@ impl AppRoot {
 
         // The message typed, and under it what is forwarded, as it will
         // stand in the chat.
-        let who = if forward.from_me { self.name_el("You") } else { self.name_el(&forward.sender) };
-        let quoted = v_flex()
-            .mx(px(10.))
-            .mb(px(10.))
-            .pl(px(10.))
-            .py(px(6.))
-            .pr(px(8.))
-            .gap(px(2.))
-            .rounded(px(6.))
-            .border_l_2()
-            .border_color(t.border_strong)
-            .bg(t.overlay)
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .text_size(px(11.5))
-                    .text_color(t.text_tertiary)
-                    .child(icon("forward", 12., t.text_tertiary).flex_none())
-                    .child(who)
-                    .child(forward.time.clone()),
-            )
-            .child(div().text_size(px(13.)).text_color(t.text_secondary).line_clamp(4).text_ellipsis().child(forward.words.clone()));
+        let quoted = Self::forward_box(&t)
+            .child(self.forward_heading(&forward.sender, &forward.sender_id, forward.time.clone(), cx))
+            .child(match &forward.body {
+                ForwardBody::Html(html) => TextView::html(SharedString::from(format!("forward-quoted-{}", forward.msg_id)), html.clone()).style(Self::body_text_style(&t)).into_any_element(),
+                ForwardBody::Words(words) => div().text_size(px(13.)).text_color(t.text_secondary).child(words.clone()).into_any_element(),
+            });
+        // (A long message scrolls in its place: the dialog keeps its buttons.)
+        let quoted = div().id("forward-quoted").mx(px(10.)).mb(px(10.)).max_h(px(200.)).overflow_y_scroll().rounded(px(8.)).child(quoted);
         let message = field().child(div().px(px(10.)).py(px(4.)).child(Textarea::new(&self.forward_note_input).appearance(false))).child(quoted);
 
         let button = move |id: &'static str, text: &'static str, primary: bool| {

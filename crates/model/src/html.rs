@@ -590,9 +590,41 @@ pub fn split_pictures(html: &str) -> Vec<String> {
         .collect()
 }
 
+/// A forward as the service holds it: the sender's own message, then what
+/// was forwarded in a `<blockquote itemtype="http://schema.skype.com/Forward">`.
+/// The three are what is before the quote, what is in it and what is after
+/// it; `None` for a body with no such quote. (The quote ends at the body's
+/// last `</blockquote>`: what was forwarded can hold quotes of its own.)
+pub fn split_forward(html: &str) -> Option<(&str, &str, &str)> {
+    let mut from = 0;
+    let (open, inner) = loop {
+        let open = from + html[from..].find("<blockquote")?;
+        let end = open + html[open..].find('>')?;
+        if html[open..end].contains("schema.skype.com/Forward") {
+            break (open, end + 1);
+        }
+        from = end + 1;
+    };
+    let close = html.rfind("</blockquote>").filter(|close| *close >= inner)?;
+    Some((html[..open].trim(), html[inner..close].trim(), html[close + "</blockquote>".len()..].trim()))
+}
+
 #[cfg(test)]
 mod picture_split_tests {
     use super::*;
+
+    #[test]
+    fn a_forward_splits_into_the_message_sent_with_it_and_what_was_forwarded() {
+        let forward = "<p>Hello world</p>\r\n<blockquote itemtype=\"http://schema.skype.com/Forward\">\r\n<p>the original</p>\r\n</blockquote>";
+        assert_eq!(split_forward(forward), Some(("<p>Hello world</p>", "<p>the original</p>", "")));
+        // No message sent with it.
+        assert_eq!(split_forward("<blockquote itemtype=\"http://schema.skype.com/Forward\"><p>only</p></blockquote>"), Some(("", "<p>only</p>", "")));
+        // A quote in what was forwarded stays in it, and one before the
+        // forward is the sender's own.
+        let nested = "<blockquote><p>mine</p></blockquote><blockquote itemtype=\"http://schema.skype.com/Forward\"><p>a</p><blockquote><p>theirs</p></blockquote></blockquote>";
+        assert_eq!(split_forward(nested), Some(("<blockquote><p>mine</p></blockquote>", "<p>a</p><blockquote><p>theirs</p></blockquote>", "")));
+        assert_eq!(split_forward("<p>plain</p><blockquote><p>a quote</p></blockquote>"), None);
+    }
 
     #[test]
     fn a_messages_pictures_lift_out_as_tokens_and_back() {

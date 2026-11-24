@@ -31,6 +31,31 @@ enum BodyPiece {
     Picture(usize),
 }
 
+/// A body in the pieces it is drawn in, in order, each with whether it is
+/// of what a forward carries (drawn in the forward's box, under who it is
+/// from) and not of the message sent with it.
+fn body_pieces(html: &str, forwarded: bool) -> Vec<(BodyPiece, bool)> {
+    let parts = match super::html::split_forward(html).filter(|_| forwarded) {
+        Some((before, quoted, after)) => vec![(before, false), (quoted, true), (after, false)],
+        None => vec![(html, false)],
+    };
+    let single = parts.len() == 1;
+    let mut pieces = Vec::new();
+    let mut picture = 0;
+    // (A forward's empty parts, no message with it or nothing after it,
+    // draw nothing.)
+    for (part, quoted) in parts.into_iter().filter(|(part, _)| single || !part.is_empty()) {
+        for (i, piece) in super::html::split_pictures(part).iter().enumerate() {
+            if i > 0 {
+                pieces.push((BodyPiece::Picture(picture), quoted));
+                picture += 1;
+            }
+            pieces.extend(crate::util::split_code_blocks(piece).into_iter().map(|segment| (BodyPiece::Text(segment), quoted)));
+        }
+    }
+    pieces
+}
+
 impl AppRoot {
     /// The transcript is showing its oldest loaded messages: fetch the page
     /// of history before them and splice it in above (the scroll helpers
@@ -987,7 +1012,8 @@ impl AppRoot {
         if let Some(msg) = chat!(self).messages.get(ix) {
             let (id, html, files, links) = (msg.id.clone(), self.body_html(msg), msg.files.clone(), msg.links.clone());
             let handle_keys = Self::copy_handle_keys(msg);
-            self.ensure_body_states(&id, &html, cx);
+            let forwarded = msg.forwarded.is_some();
+            self.ensure_body_states(&id, &html, forwarded, cx);
             self.ensure_copy_handles(handle_keys, cx);
             self.ensure_file_previews(&files, cx);
             self.ensure_link_thumbs(&links, cx);
@@ -1069,9 +1095,9 @@ impl AppRoot {
 
     /// Create or refresh the text states of a message's body segments (see
     /// `body_states`).
-    pub(super) fn ensure_body_states(&mut self, id: &str, html: &str, cx: &mut Context<Self>) {
-        for (n, segment) in crate::util::split_code_blocks(html).into_iter().enumerate() {
-            let BodySegment::Html(h) = segment else { continue };
+    pub(super) fn ensure_body_states(&mut self, id: &str, html: &str, forwarded: bool, cx: &mut Context<Self>) {
+        for (n, (piece, _)) in body_pieces(html, forwarded).into_iter().enumerate() {
+            let BodyPiece::Text(BodySegment::Html(h)) = piece else { continue };
             let key = format!("m-{id}-{n}");
             match chat!(self).body_states.get_mut(&key) {
                 Some((last, state)) if *last != h => {
@@ -1930,6 +1956,9 @@ impl AppRoot {
         let t = Theme::current(cx);
         let entity = cx.entity();
         let html = self.body_html(msg);
+        // Whether what it forwards is drawn in a box of its own, headed by
+        // who it is from; else that line heads the message.
+        let forward_boxed = msg.forwarded.is_some() && msg.recording.is_none() && super::html::split_forward(&html).is_some();
         let a11y_name = self.message_a11y_name(msg, &html);
         let on_link = move |url: &SharedString, event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 // A right-click is for the context menu, not a visit (without
@@ -1971,7 +2000,9 @@ impl AppRoot {
             && msg.recording.is_none()
             && !msg.images.is_empty()
             && !msg.html.contains("<img")
-            && html_to_text(&msg.html).trim().is_empty();
+            && html_to_text(&msg.html).trim().is_empty()
+            // (A forwarded picture is drawn in the forward's box.)
+            && !forward_boxed;
         // Every picture, each taken where the text places it, or under
         // the text when it places none.
         // (In a bubble with words, a picture has the bubble's width less
@@ -1998,55 +2029,53 @@ impl AppRoot {
             self.stand_in(msg, &format!("rec-{}", msg.id), line.clone(), format!("{context}{line}"), card)
         } else {
             let mut body_col = v_flex().gap(px(6.));
+            // What a forward carries is boxed under who it is from, as the
+            // official client has it, below the message sent with it.
+            let mut forward_head = msg.forwarded.as_ref().filter(|_| forward_boxed).map(|fwd| self.render_forward_header(fwd, cx));
+            let mut forward_box: Option<gpui::Div> = None;
             // The pictures sit in the text where they were sent: the body
             // is drawn in pieces with each picture between its two.
-            let pieces = super::html::split_pictures(&html);
-            let mut segments: Vec<BodyPiece> = Vec::new();
-            for (i, piece) in pieces.iter().enumerate() {
-                if i > 0 {
-                    segments.push(BodyPiece::Picture(i - 1));
-                }
-                segments.extend(crate::util::split_code_blocks(piece).into_iter().map(BodyPiece::Text));
-            }
-            for (n, segment) in segments.into_iter().enumerate() {
+            for (n, (piece, quoted)) in body_pieces(&html, msg.forwarded.is_some()).into_iter().enumerate() {
                 let lead = if n == 0 { context.as_str() } else { "" };
-                let segment = match segment {
-                    BodyPiece::Picture(i) => {
-                        // An image-only message draws no body column: its
-                        // pictures stay bare (below) rather than going
-                        // into the column that is not drawn.
-                        if !image_only {
-                            if let Some(picture) = pictures.get_mut(i).and_then(Option::take) {
-                                body_col = body_col.child(picture);
-                            }
+                let child = match piece {
+                    // An image-only message draws no body column: its
+                    // pictures stay bare (below) rather than going into
+                    // the column that is not drawn.
+                    BodyPiece::Picture(_) if image_only => continue,
+                    BodyPiece::Picture(i) => match pictures.get_mut(i).and_then(Option::take) {
+                        Some(picture) => picture,
+                        None => continue,
+                    },
+                    BodyPiece::Text(segment) => match segment {
+                        BodySegment::Html(h) => {
+                            let key = format!("m-{}-{n}", msg.id);
+                            let spanning = format!("{lead}{}", crate::util::html_to_markdown(&h));
+                            // The state held in `body_states` when it has this
+                            // text; a throwaway keyed one otherwise.
+                            let view = match chat!(self).body_states.get(&key) {
+                                Some((last, state)) if *last == h => TextView::new(state),
+                                _ => TextView::html(SharedString::from(key), h),
+                            };
+                            view.selectable(true)
+                                .spanning_copy_text(spanning)
+                                .copy_heading(Self::heading_key(msg), self.message_heading(msg))
+                                .style(Self::body_text_style(&t))
+                                .on_link_click(on_link.clone())
+                                .into_any_element()
                         }
-                        continue;
-                    }
-                    BodyPiece::Text(segment) => segment,
+                        BodySegment::Code { language, code } => {
+                            self.render_code_block(CodeBlock { msg_id: &msg.id, heading: (Self::heading_key(msg), self.message_heading(msg)), n, language: language.as_deref(), code, lead }, &t, cx)
+                        }
+                    },
                 };
-                body_col = body_col.child(match segment {
-                    BodySegment::Html(h) => {
-                        let key = format!("m-{}-{n}", msg.id);
-                        let spanning = format!("{lead}{}", crate::util::html_to_markdown(&h));
-                        // The state held in `body_states` when it has this
-                        // text; a throwaway keyed one otherwise.
-                        let view = match chat!(self).body_states.get(&key) {
-                            Some((last, state)) if *last == h => TextView::new(state),
-                            _ => TextView::html(SharedString::from(key), h),
-                        };
-                        view.selectable(true)
-                            .spanning_copy_text(spanning)
-                            .copy_heading(Self::heading_key(msg), self.message_heading(msg))
-                            .style(Self::body_text_style(&t))
-                            .on_link_click(on_link.clone())
-                            .into_any_element()
-                    }
-                    BodySegment::Code { language, code } => {
-                        self.render_code_block(CodeBlock { msg_id: &msg.id, heading: (Self::heading_key(msg), self.message_heading(msg)), n, language: language.as_deref(), code, lead }, &t, cx)
-                    }
-                });
+                if quoted {
+                    let boxed = forward_box.take().unwrap_or_else(|| Self::forward_box(&t).children(forward_head.take()));
+                    forward_box = Some(boxed.child(child));
+                } else {
+                    body_col = body_col.children(forward_box.take()).child(child);
+                }
             }
-            body_col.into_any_element()
+            body_col.children(forward_box).into_any_element()
         };
         // Sending, Not sent, Sent or Seen under our newest message, and
         // Seen under the newest they have seen (`is_last_own` is either).
@@ -2125,7 +2154,7 @@ impl AppRoot {
                         .max_w_full()
                         .items_end()
                         .gap(px(OWN_BUBBLE_GAP))
-                        .when_some(msg.forwarded.as_ref(), |d, fwd| {
+                        .when_some(msg.forwarded.as_ref().filter(|_| !forward_boxed), |d, fwd| {
                             d.child(self.render_forward_header(fwd, cx))
                         })
                         .child(
@@ -2333,7 +2362,7 @@ impl AppRoot {
                                 .into_any_element(),
                         ))
                     })
-                    .when_some(msg.forwarded.as_ref(), |d, fwd| {
+                    .when_some(msg.forwarded.as_ref().filter(|_| !forward_boxed), |d, fwd| {
                         d.child(self.render_forward_header(fwd, cx))
                     })
                     .child(
@@ -2484,49 +2513,48 @@ impl AppRoot {
         });
     }
 
-    /// A "Forwarded from <name> · <time>" header, clickable to open the source.
+    /// Who a forward is from and when they said it, as the official client
+    /// heads what was forwarded: the arrow, their face, their name and the
+    /// time, a click on it opening the original where we can reach it.
     pub(super) fn render_forward_header(&self, fwd: &ForwardContext, cx: &mut Context<Self>) -> AnyElement {
-        let t = Theme::current(cx);
-        let name = self
-            .names
-            .get(&fwd.sender_id)
-            .cloned()
-            .unwrap_or_else(|| "someone".into());
-        let when = fwd
-            .time
-            .as_deref()
-            .map(short_time)
-            .unwrap_or_default();
-        let label = if when.is_empty() {
-            format!("Forwarded from {name}")
-        } else {
-            format!("Forwarded from {name} · {when}")
-        };
+        let name = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
+        let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
         let thread = fwd.thread_id.clone();
         let target = fwd.message_id.clone();
-        let name2 = name.clone();
-        div()
+        let title = name.clone();
+        self.forward_heading(&name, &fwd.sender_id, when, cx)
             .id(SharedString::from(format!("fwd-{}", fwd.sender_id)))
-            .group("fwd")
-            .flex()
+            .when(thread.is_some(), |d| {
+                let t = Theme::current(cx);
+                d.cursor_pointer().hover(|d| d.text_color(t.link())).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(tid) = thread.clone() {
+                        this.jump_to_message(tid, target.clone(), title.clone(), cx);
+                    }
+                }))
+            })
+            .into_any_element()
+    }
+
+    /// The line over what is forwarded, in a message and in the forward
+    /// dialog.
+    pub(super) fn forward_heading(&self, name: &str, sender_id: &str, when: String, cx: &mut Context<Self>) -> gpui::Div {
+        let t = Theme::current(cx);
+        h_flex()
+            .gap(px(6.))
             .items_center()
-            .gap(px(5.))
-            .text_size(px(11.5))
+            .text_size(px(12.))
             .text_color(t.text_tertiary)
             // (The toolbar's own Forward glyph: the arrow as a letter is
             // drawn from the emoji font.)
-            .child(icon("forward", 12., t.text_tertiary).flex_none().when(thread.is_some(), |i| i.group_hover("fwd", |i| i.text_color(t.link()))))
-            .when(thread.is_some(), |d| {
-                d.cursor_pointer().hover(|d| d.text_color(t.link())).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if let Some(tid) = thread.clone() {
-                            this.jump_to_message(tid, target.clone(), name2.clone(), cx);
-                        }
-                    },
-                ))
-            })
-            .child(label)
-            .into_any_element()
+            .child(icon("forward", 13., t.text_tertiary).flex_none())
+            .child(self.avatar_el(&self.shown_name(name), sender_id, Some(sender_id), 18., cx))
+            .child(div().text_color(t.text_secondary).child(self.name_el(name)))
+            .child(when)
+    }
+
+    /// The box what is forwarded stands in, like a quoted reply's.
+    pub(super) fn forward_box(t: &Theme) -> gpui::Div {
+        v_flex().w_full().pl(px(10.)).pr(px(10.)).py(px(7.)).gap(px(6.)).rounded(px(8.)).bg(t.inset).border_l_2().border_color(t.border_strong)
     }
 }
 
