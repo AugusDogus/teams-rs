@@ -258,14 +258,7 @@ impl AppRoot {
         // then the staged ones the upload fills in.
         let kept = chat!(self).editing_images.len();
         let text = image_tokens_to_slots(&text, kept + chat!(self).pending_images.len());
-        let (body, mentions) = if text.is_empty() {
-            (String::new(), None)
-        } else {
-            crate::util::compose_html_mentions(&text, &chat!(self).composer_mentions.borrow())
-        };
-        // Emoji go out as the official clients' pictures.
-        let body = emoji_to_teams_markup(&body);
-        let body = super::html::custom_emoji_to_teams_markup(&body, &self.custom_emoji);
+        let (body, mentions) = self.outgoing_markup(&text, &chat!(self).composer_mentions.borrow());
         chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).mention_picker = None;
         chat!(self).emoji_completion = None;
@@ -887,6 +880,12 @@ impl AppRoot {
     }
 
     pub(super) fn mention_candidates(&self) -> Vec<(String, String)> {
+        // A box with no conversation (the forward dialog's) mentions no
+        // one: how the official client sends a mention with a forward has
+        // not been seen.
+        if chat!(self).selected.is_none() {
+            return Vec::new();
+        }
         // A channel, or one of its threads: the channel's members, always
         // (a thread's chain is no listed chat, and had fallen through to
         // everyone known).
@@ -929,6 +928,18 @@ impl AppRoot {
             return None;
         }
         Some((at, &before[at + 1..]))
+    }
+
+    /// A box's text as the markup a message goes out in, with the mentions
+    /// property the people picked into it make. Emoji go out as the
+    /// official clients' pictures.
+    pub(super) fn outgoing_markup(&self, text: &str, mentions: &[crate::util::Mention]) -> (String, Option<String>) {
+        if text.is_empty() {
+            return (String::new(), None);
+        }
+        let (body, mentions) = crate::util::compose_html_mentions(text, mentions);
+        let body = emoji_to_teams_markup(&body);
+        (super::html::custom_emoji_to_teams_markup(&body, &self.custom_emoji), mentions)
     }
 
     /// Recompute the mention picker from the composer's text and cursor.

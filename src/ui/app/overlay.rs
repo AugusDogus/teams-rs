@@ -242,7 +242,6 @@ impl Layer {
         Layer::MattingSetup,
         Layer::DeleteConfirm,
         Layer::AddMemberDialog,
-        Layer::ForwardDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,
         Layer::VideoPlayer,
@@ -265,6 +264,8 @@ impl Layer {
         Layer::MsgMenu,
         Layer::ReactionPicker,
         Layer::GifPicker,
+        // (Under the emoji picker its message box opens.)
+        Layer::ForwardDialog,
         Layer::ProfileCard,
         Layer::EventMenu,
         Layer::CalHelp,
@@ -291,7 +292,7 @@ impl AppRoot {
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::MsgMenu => chat!(self).msg_menu.is_some(),
             Layer::DeleteConfirm => chat!(self).delete_confirm.is_some(),
-            Layer::ReactionPicker => chat!(self).reaction_picker.is_some(),
+            Layer::ReactionPicker => self.picker_pane().is_some(),
             Layer::CalHelp => self.cal_help,
             Layer::CalFind => self.cal_find,
             Layer::EventMenu => self.event_menu.is_some(),
@@ -359,8 +360,7 @@ impl AppRoot {
             Layer::RenameDialog => self.rename_dialog = None,
             Layer::AddMemberDialog => self.add_member_dialog = None,
             Layer::ForwardDialog => {
-                self.forward = None;
-                chat!(self).composer_focus_pending = true;
+                self.close_forward();
             }
             Layer::EventPicker => {
                 if let Some(d) = self.new_event.as_mut() {
@@ -385,7 +385,10 @@ impl AppRoot {
                 self.profile_hover.reset();
             }
             Layer::ReactionPicker => {
-                chat!(self).reaction_picker = None;
+                // (Whichever pane's it is: the one current may be another.)
+                for pane in &mut self.panes {
+                    pane.reaction_picker = None;
+                }
                 chat!(self).autoscroll = None;
             }
             Layer::CalHelp => self.cal_help = false,

@@ -23,6 +23,20 @@ pub enum Pane {
     /// A channel post's thread, in the panel beside the main pane: the
     /// chain's own conversation (`<channel>;messageid=<root>`).
     Thread = 2,
+    /// The forward dialog's message box: a pane with no conversation, there
+    /// for its composer, so that a message typed anywhere is typed in the
+    /// same box (its emoji, its `:name` list, its spelling).
+    Forward = 3,
+}
+
+impl Pane {
+    pub(in crate::ui) const ALL: [Pane; 4] = [Pane::Main, Pane::Meeting, Pane::Thread, Pane::Forward];
+
+    /// A box that takes words alone: nothing is attached in it, and what
+    /// is around it sends (the forward dialog's button).
+    pub(in crate::ui) fn words_only(self) -> bool {
+        self == Pane::Forward
+    }
 }
 
 /// The current pane's state, as a place expression (so its fields borrow
@@ -204,7 +218,10 @@ impl ChatPane {
                 InputEvent::PressEnter { shift: false, .. } => {
                     if chat!(this).mention_picker.is_some() {
                         this.pick_selected_mention(cx);
-                    } else if !this.pick_selected_emoji_completion(cx) {
+                    } else if this.pick_selected_emoji_completion(cx) {
+                    } else if pane == Pane::Forward {
+                        this.send_forward(cx);
+                    } else {
                         this.send_current_message(cx);
                     }
                 }
@@ -369,9 +386,10 @@ impl AppRoot {
     /// Each composer says where its message goes while it's empty: a new
     /// post in a channel, a reply in a thread, a message anywhere else.
     pub(super) fn sync_composer_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+        for pane in Pane::ALL {
             let chat = &self.panes[pane as usize];
             let wanted = match (pane, chat.selected.as_deref()) {
+                (Pane::Forward, _) => "Add a message (optional)".to_string(),
                 // A thread's box names the post it answers.
                 (Pane::Thread, _) => match self.thread_about() {
                     Some(about) => format!("Reply to this thread: {about}"),
@@ -397,6 +415,7 @@ impl AppRoot {
             Pane::Main => true,
             Pane::Meeting => self.call.is_some() && !self.call_in_own_window() && self.call_chat_open,
             Pane::Thread => self.chat_at(Pane::Main).open_thread.is_some(),
+            Pane::Forward => self.forward.is_some(),
         }
     }
 
@@ -413,7 +432,17 @@ impl AppRoot {
 
     /// The pane whose composer has the keyboard, if one does.
     pub(super) fn focused_pane(&self, window: &Window, cx: &App) -> Option<Pane> {
-        [Pane::Main, Pane::Meeting, Pane::Thread].into_iter().find(|p| self.chat_at(*p).input.read(cx).focus_handle(cx).is_focused(window))
+        Pane::ALL.into_iter().find(|p| self.chat_at(*p).input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Make current the pane whose box has the keyboard, if one has: for
+    /// the handler of an action a key is bound to, which is dispatched
+    /// ahead of every key listener (the panes' key claims never see it),
+    /// with the pane the last render left.
+    pub(super) fn enter_focused_pane(&mut self, window: &Window, cx: &App) {
+        if let Some(pane) = self.focused_pane(window, cx) {
+            self.enter(pane);
+        }
     }
 
     /// `value` back, with `pane` made current: for a request's callback,

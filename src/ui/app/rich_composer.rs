@@ -796,7 +796,7 @@ impl AppRoot {
     /// The theme changed: every box draws with its colours.
     pub(super) fn refresh_composer_stylers(&self, cx: &mut Context<Self>) {
         let palette = StylerPalette::from_theme(cx);
-        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+        for pane in Pane::ALL {
             *self.chat_at(pane).rich.styler.palette.borrow_mut() = palette.clone();
             self.install_composer_styler(pane, cx);
         }

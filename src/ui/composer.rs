@@ -156,6 +156,18 @@ pub(super) fn emoji_completion_list(t: &Theme, state: &EmojiCompletion, face: &d
     list
 }
 
+/// A picker's list where its box has it: over a chat's box, on its left;
+/// under a dialog's (`below`), which has no room above it, drawn over the
+/// dialog and kept in the window.
+fn over_box(list: gpui::Stateful<gpui::Div>, below: bool) -> gpui::Div {
+    if below {
+        let list = gpui::anchored().snap_to_window_with_margin(gpui::Edges::all(px(8.))).child(div().pt(px(6.)).w(px(280.)).occlude().child(list));
+        div().absolute().left(px(TEXT_INSET)).top(gpui::relative(1.)).child(gpui::deferred(list).with_priority(1))
+    } else {
+        div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list)
+    }
+}
+
 /// The reading column the transcript and the composer share, centred in
 /// the pane as T3 Code's is: others' words and your bubbles keep to it, so
 /// a wide window doesn't put them a screen apart.
@@ -199,6 +211,10 @@ impl Render for ComposerView {
         let has_text = !value.trim().is_empty();
         let glass = t.glass_surface();
         let pane = self.pane;
+        // In a dialog of its own (the forward's): the words and their
+        // emoji, in the dialog's field, with nothing to attach and no
+        // send button, which the dialog has.
+        let bare = pane.words_only();
         let can_send = !self.sending && (has_text || self.app.upgrade().is_some_and(|a| a.read(cx).chat_at(pane).has_pending_attachments()));
         let hover_bg = t.overlay;
         // The @mention picker, over the box while an `@query` is typed:
@@ -215,7 +231,7 @@ impl Render for ComposerView {
                         this.with_app(cx, |app, cx| app.pick_mention(ix, cx));
                     }))
                 });
-                picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));
+                picker = Some(over_box(list, bare));
             } else if let Some(state) = app.chat_at(pane).emoji_completion.as_ref() {
                 // The `:name` list, in the same place.
                 let cx_ref: &Context<Self> = cx;
@@ -225,7 +241,7 @@ impl Render for ComposerView {
                         this.with_app(cx, |app, cx| app.pick_emoji_completion(ix, cx));
                     }))
                 });
-                picker = Some(div().absolute().left(px(16.)).bottom(gpui::relative(1.)).pb(px(6.)).w(px(280.)).occlude().child(list));
+                picker = Some(over_box(list, bare));
             }
         }
         // The files staged to send, as cards under the words: where the
@@ -330,7 +346,7 @@ impl Render for ComposerView {
         };
         div()
             .w_full()
-            .px(px(SIDE_PAD))
+            .when(!bare, |d| d.px(px(SIDE_PAD)))
             .flex()
             .justify_center()
             .on_action(cx.listener(|this, _: &WrapBold, window, cx| this.with_app(cx, |app, cx| app.wrap_composer_selection(Wrap::Bold, window, cx))))
@@ -349,8 +365,7 @@ impl Render for ComposerView {
                     .w_full()
                     .max_w(px(MAX_W))
                     .when_some(picker, |col, picker| col.child(picker))
-                    .pt(px(BOX_TOP_GAP))
-                    .pb(px(16.))
+                    .when(!bare, |col| col.pt(px(BOX_TOP_GAP)).pb(px(16.)))
                     .child(
                         v_flex()
                             .id("composer-box")
@@ -360,24 +375,29 @@ impl Render for ComposerView {
                             // stay with it rather than reaching the messages
                             // scrolled under it.
                             .occlude()
-                            .rounded(px(BOX_RADIUS))
-                            .border_1()
-                            .border_color(glass.outline)
-                            .bg(glass.surface)
-                            // The frosted glass: what is under the box,
-                            // blurred and a little richer, under the tint.
-                            .backdrop_blur(px(glass.blur))
-                            .backdrop_matrix(crate::theme::saturate(glass.saturation))
-                            .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
-                            // Dark: a hair of light along the top edge inside.
-                            .when_some(glass.highlight, |d, color| {
-                                d.child(div().absolute().top_0().left(px(16.)).right(px(16.)).h(px(1.)).bg(color))
+                            .when(!bare, |d| {
+                                d.rounded(px(BOX_RADIUS))
+                                    .border_1()
+                                    .border_color(glass.outline)
+                                    .bg(glass.surface)
+                                    // The frosted glass: what is under the box,
+                                    // blurred and a little richer, under the tint.
+                                    .backdrop_blur(px(glass.blur))
+                                    .backdrop_matrix(crate::theme::saturate(glass.saturation))
+                                    .when_some(glass.shadow, |d, shadow| d.shadow(vec![shadow]))
+                                    // Dark: a hair of light along the top edge inside.
+                                    .when_some(glass.highlight, |d, color| {
+                                        d.child(div().absolute().top_0().left(px(16.)).right(px(16.)).h(px(1.)).bg(color))
+                                    })
+                                    // One edge for what is in the box, 16 in from its
+                                    // sides: the words, and the glyphs under them.
+                                    .px(px(16.))
+                                    .pt(px(6.))
+                                    .pb(px(12.))
                             })
-                            // One edge for what is in the box, 16 in from its
-                            // sides: the words, and the glyphs under them.
-                            .px(px(16.))
-                            .pt(px(6.))
-                            .pb(px(12.))
+                            // (The dialog's field is the box: the words keep
+                            // the input's own inset from it.)
+                            .when(bare, |d| d.px(px(TEXT_INSET)).pb(px(4.)))
                             // The text sits over a row of controls, as in
                             // T3 Code's composer: a line at rest, as the
                             // official client's box is, growing with what's
@@ -407,16 +427,19 @@ impl Render for ComposerView {
                                             // hint gives way, not the buttons.
                                             .flex_1()
                                             .min_w_0()
-                                            .child(button("composer-attach", "paperclip", t.text_secondary).a11y_button("Attach files").on_click(cx.listener(
-                                                |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
-                                            )))
+                                            .when(!bare, |row| {
+                                                row.child(button("composer-attach", "paperclip", t.text_secondary).a11y_button("Attach files").on_click(cx.listener(
+                                                    |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
+                                                )))
+                                            })
                                             .child(button("composer-emoji", "smile-plus", t.text_secondary).a11y_button("Emoji").on_click(cx.listener(
                                                 |this, e: &gpui::ClickEvent, window, cx| {
                                                     let pos = e.position();
                                                     this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
                                                 },
                                             )))
-                                            .child(
+                                            .when(!bare, |row| {
+                                                row.child(
                                                 div()
                                                     .id("composer-gif")
                                                     .a11y_button("GIF")
@@ -450,14 +473,16 @@ impl Render for ComposerView {
                                                         let pos = e.position();
                                                         this.with_app(cx, move |app, cx| app.open_gif_picker(pos, window, cx));
                                                     })),
-                                            )
+                                                )
+                                            })
 
                                             // Which key sends is on the send
                                             // button, under the pointer.
                                     )
                                     // T3 Code's send: a filled round button
                                     // at the right, neutral with nothing to send.
-                                    .child(
+                                    .when(!bare, |row| {
+                                        row.child(
                                         div()
                                             .id("composer-send")
                                             .a11y_button("Send")
@@ -489,7 +514,8 @@ impl Render for ComposerView {
                                                     this.with_app(cx, |app, cx| app.send_current_message(cx));
                                                 }
                                             })),
-                                    ),
+                                        )
+                                    }),
                             ),
                     )
             )

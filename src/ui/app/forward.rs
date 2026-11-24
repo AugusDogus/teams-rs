@@ -1,6 +1,7 @@
 //! The forward dialog, after the official client's: who a message goes to
 //! (chats and channels, several at once), a message of your own to send
-//! with it, and the message itself beneath.
+//! with it, and the message itself beneath. The message is typed in a
+//! chat pane's composer, `Pane::Forward`'s, as every message is.
 
 use super::*;
 
@@ -9,6 +10,8 @@ pub(super) struct Forward {
     /// The conversation the message is in (a thread's own id for a reply
     /// in a thread).
     source: String,
+    /// The pane it was started from, which has the keyboard back after.
+    from: Pane,
     msg_id: String,
     /// Its `cards` property, sent along as the official client does.
     cards: serde_json::Value,
@@ -24,19 +27,13 @@ pub(super) struct Forward {
     /// are on.
     query: String,
     ix: usize,
-    /// The field that takes the keyboard at the next frame.
-    pub(super) focus: Option<ForwardField>,
+    /// The To field takes the keyboard at the next frame.
+    pub(super) focus_to: bool,
 }
 
 enum ForwardBody {
     Html(String),
     Words(String),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ForwardField {
-    To,
-    Note,
 }
 
 /// How many chats the To field lists.
@@ -50,6 +47,7 @@ impl AppRoot {
         let (sender, sender_id) = if msg.from_me { (self.my_name.clone(), self.my_id.clone()) } else { (msg.sender.clone(), msg.sender_id.clone().unwrap_or_default()) };
         let forward = Forward {
             source,
+            from: self.pane,
             msg_id: msg.id.clone(),
             cards: msg.kept_properties.get("cards").cloned().unwrap_or_else(|| "[]".into()),
             sender,
@@ -59,11 +57,11 @@ impl AppRoot {
             targets: Vec::new(),
             query: String::new(),
             ix: 0,
-            focus: Some(ForwardField::To),
+            focus_to: true,
         };
         self.forward_to_input.update(cx, |state, cx| state.set_value("", window, cx));
-        self.forward_note_input.update(cx, |state, cx| state.set_value("", window, cx));
         chat!(self).msg_menu = None;
+        self.panes[Pane::Forward as usize].pending_clear = true;
         self.forward = Some(forward);
         cx.notify();
     }
@@ -108,8 +106,8 @@ impl AppRoot {
         let Some(forward) = self.forward.as_ref() else { return };
         let mut matches = self.forward_matches(forward);
         if matches.is_empty() {
-            if let Some(forward) = self.forward.as_mut().filter(|f| !f.targets.is_empty()) {
-                forward.focus = Some(ForwardField::Note);
+            if self.forward.as_ref().is_some_and(|f| !f.targets.is_empty()) {
+                self.panes[Pane::Forward as usize].composer_focus_pending = true;
                 cx.notify();
             }
             return;
@@ -125,7 +123,7 @@ impl AppRoot {
         }
         forward.query.clear();
         forward.ix = 0;
-        forward.focus = Some(ForwardField::Note);
+        self.panes[Pane::Forward as usize].composer_focus_pending = true;
         self.forward_to_input.update(cx, |state, cx| state.set_value("", window, cx));
         cx.notify();
     }
@@ -145,9 +143,11 @@ impl AppRoot {
         if self.forward.as_ref().is_none_or(|f| f.targets.is_empty()) {
             return;
         }
-        let Some(Forward { source, msg_id, cards, targets, .. }) = self.forward.take() else { return };
-        let note = self.forward_note_input.read(cx).value().trim().to_string();
-        let note = if note.is_empty() { String::new() } else { crate::util::compose_html(&note) };
+        // The message, as the dialog's box has it: what a chat's box sends.
+        self.enter(Pane::Forward);
+        let note = self.composer_markdown(cx).trim().to_string();
+        let (note, _) = self.outgoing_markup(&note, &[]);
+        let Some(Forward { source, msg_id, cards, targets, .. }) = self.close_forward() else { return };
         let here = chat!(self).selected.as_ref().is_some_and(|open| targets.iter().any(|c| &c.id == open));
         let client = self.client.clone();
         let pane = self.pane;
@@ -177,8 +177,17 @@ impl AppRoot {
             },
         );
         self.status = Some("Forwarding…".into());
-        chat!(self).composer_focus_pending = true;
         cx.notify();
+    }
+
+    /// Take the dialog down: its box is emptied when it next opens, and the
+    /// pane it was opened from is current again, with the keyboard.
+    pub(super) fn close_forward(&mut self) -> Option<Forward> {
+        let forward = self.forward.take()?;
+        self.panes[Pane::Forward as usize].close();
+        self.enter(forward.from);
+        chat!(self).composer_focus_pending = true;
+        Some(forward)
     }
 
     pub(super) fn render_forward_dialog(&self, forward: &Forward, cx: &mut Context<Self>) -> AnyElement {
@@ -215,7 +224,7 @@ impl AppRoot {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(forward) = this.forward.as_mut().filter(|f| ix < f.targets.len()) {
                             forward.targets.remove(ix);
-                            forward.focus = Some(ForwardField::To);
+                            forward.focus_to = true;
                         }
                         cx.notify();
                     })),
@@ -257,7 +266,11 @@ impl AppRoot {
             });
         // (A long message scrolls in its place: the dialog keeps its buttons.)
         let quoted = div().id("forward-quoted").mx(px(10.)).mb(px(10.)).max_h(px(200.)).overflow_y_scroll().rounded(px(8.)).child(quoted);
-        let message = field().child(div().px(px(10.)).py(px(4.)).child(Textarea::new(&self.forward_note_input).appearance(false))).child(quoted);
+        // The box, a chat pane's own, with what only a conversation has
+        // left out (see `Pane::words_only`).
+        let composer = self.chat_at(Pane::Forward).composer.clone();
+        composer.update(cx, |view, cx| view.set_state(true, false, cx));
+        let message = field().child(div().relative().px(px(10.)).pt(px(4.)).child(composer).child(self.pane_scope(Pane::Forward, cx))).child(quoted);
 
         let button = move |id: &'static str, text: &'static str, primary: bool| {
             div()

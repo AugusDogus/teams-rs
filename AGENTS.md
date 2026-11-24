@@ -243,6 +243,25 @@ whether the official client draws them is not known, so nothing sends them.
 A received `start` is drawn and read (`patches/gpui-component-list-start.patch`,
 `html_to_text`); an item's own `value` is not.
 
+### Forwarding
+
+Forward opens a dialog after the official client's (`src/ui/app/forward.rs`):
+a To field that finds chats and channels already known and holds the picks
+as chips, a message of your own, and the message beneath as the transcript
+draws it. The message is typed in a chat pane's composer, `Pane::Forward`'s:
+a pane with no conversation, there so that every box a message is typed in
+is the same one (`ComposerView`, with its emoji picker, `:name` list and
+spelling; `Pane::words_only` leaves out what only a conversation has, and
+no one can be mentioned in it, since how the official client sends a mention
+with a forward has not been seen). Each chat picked gets its own request,
+the one captured from the official client on 2026-11-23: the message goes
+as `additionalMessage.content`, the forwarded one's `cards` as its
+`originalMessageContext` (`api-probe forward-note` checks it in the notes
+chat). The service answers with the message's own words and then what was
+forwarded in a `<blockquote itemtype="http://schema.skype.com/Forward">`,
+which the transcript draws as a box headed by who it is from
+(`html::split_forward`, `body_pieces`).
+
 ### Forced colours
 
 Text pasted into Teams from a dark app can carry that app's text colour

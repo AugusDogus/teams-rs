@@ -61,7 +61,7 @@ impl AppRoot {
         self.emoji_art.borrow_mut().set_anim(&key, image.clone());
         self.emoji_anim.insert(key, image);
         // The composers draw the picture on their next paint.
-        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+        for pane in Pane::ALL {
             self.panes[pane as usize].input.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
@@ -535,8 +535,16 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Enter in the picker's search: react with the first match.
+    /// The pane whose emoji picker is open, if one is.
+    pub(super) fn picker_pane(&self) -> Option<Pane> {
+        Pane::ALL.into_iter().find(|pane| self.chat_at(*pane).reaction_picker.is_some())
+    }
+
+    /// Enter in the picker's search: react with the first match. (The
+    /// search box is no pane's: the picker's pane is made current here.)
     pub(super) fn pick_first_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.picker_pane() else { return };
+        self.enter(pane);
         let Some((msg_id, _)) = chat!(self).reaction_picker.clone() else { return };
         let mine = self.my_reactions(&msg_id);
         let first = self.emoji_picker_rows(&mine, msg_id == COMPOSER_PICKER).into_iter().find_map(|row| match row {

@@ -671,7 +671,7 @@ pub struct AppRoot {
     /// into its text.
     staged_drafts: HashMap<String, StagedDraft>,
     /// The chat panes (see `pane.rs`): the main window's, the meeting's and the thread's.
-    panes: [ChatPane; 3],
+    panes: [ChatPane; 4],
     /// The pane the chat code acts on (`chat!`), set at every way in.
     pane: Pane,
     /// The thread panel's edge being dragged: where the press was and the
@@ -908,10 +908,10 @@ pub struct AppRoot {
     downloads_active: usize,
     /// Transcripts already fetched, by the recording's Play link.
     transcripts: HashMap<String, Vec<crate::util::VttCue>>,
-    /// The forward dialog, while it is open, and its two fields.
+    /// The forward dialog, while it is open, and its To field (its message
+    /// box is `Pane::Forward`'s composer).
     forward: Option<forward::Forward>,
     forward_to_input: Entity<InputState>,
-    forward_note_input: Entity<TextareaState>,
     /// When a visible (non-silent) load of the chat list or of the open
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
@@ -2049,21 +2049,13 @@ impl AppRoot {
         .detach();
 
         let emoji_art = std::rc::Rc::new(std::cell::RefCell::new(rich_composer::EmojiArt::default()));
-        let panes = [ChatPane::new(Pane::Main, &emoji_art, window, cx), ChatPane::new(Pane::Meeting, &emoji_art, window, cx), ChatPane::new(Pane::Thread, &emoji_art, window, cx)];
+        let panes = Pane::ALL.map(|pane| ChatPane::new(pane, &emoji_art, window, cx));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
         let forward_to_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats and channels"));
         cx.subscribe(&forward_to_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.forward_query_changed(input.read(cx).value().to_string(), cx);
-            }
-        })
-        .detach();
-        // Enter forwards, Shift+Enter breaks a line, as in a chat's box.
-        let forward_note_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Add a message (optional)").auto_grow(1, 8).submit_on_enter(true));
-        cx.subscribe(&forward_note_input, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send_forward(cx);
             }
         })
         .detach();
@@ -2349,7 +2341,6 @@ impl AppRoot {
             downloads_active: 0,
             forward: None,
             forward_to_input,
-            forward_note_input,
             image_menu: None,
             copy_image_pending: None,
             msg_images_no_full: std::collections::HashSet::new(),
@@ -2577,7 +2568,7 @@ impl AppRoot {
         reflow_log(concat!("app start (built ", env!("BUILD_STAMP"), ")"));
         crate::report_window_renderer(window.gpu_specs());
         this.hydrate_from_cache();
-        for pane in [Pane::Main, Pane::Meeting, Pane::Thread] {
+        for pane in Pane::ALL {
             this.install_composer_styler(pane, cx);
         }
         // Kick off avatar loads for the hydrated sidebar immediately — cached
@@ -3562,12 +3553,16 @@ impl Render for AppRoot {
         if std::mem::take(&mut self.search_clear_pending) {
             self.search.update(cx, |state, cx| state.set_value("", window, cx));
         }
-        if let Some(field) = self.forward.as_mut().and_then(|f| f.focus.take()) {
-            let handle = match field {
-                forward::ForwardField::To => self.forward_to_input.read(cx).focus_handle(cx),
-                forward::ForwardField::Note => self.forward_note_input.read(cx).focus_handle(cx),
-            };
-            window.focus(&handle, cx);
+        if let Some(forward) = self.forward.as_mut() {
+            if std::mem::take(&mut forward.focus_to) {
+                let handle = self.forward_to_input.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            // The dialog's message box, drawn in this window, settles here.
+            let prev = self.pane;
+            self.enter(Pane::Forward);
+            self.settle_pane_pending(window, cx);
+            self.enter(prev);
         }
         if self.search_open && std::mem::take(&mut self.search_focus_pending) {
             let handle = self.search.read(cx).focus_handle(cx);
@@ -3577,7 +3572,7 @@ impl Render for AppRoot {
             let handle = self.gif_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if chat!(self).reaction_picker.is_some() && std::mem::take(&mut self.emoji_focus_pending) {
+        if self.picker_pane().is_some() && std::mem::take(&mut self.emoji_focus_pending) {
             let handle = self.emoji_search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
@@ -3638,6 +3633,7 @@ impl Render for AppRoot {
             // the action is taken here, ahead of the composer, and let
             // through whenever there is text to move around in.
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(-1, cx);
                     cx.stop_propagation();
@@ -3660,6 +3656,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if this.forward_to_focused(window, cx) {
                     this.forward_move(true, cx);
                     cx.stop_propagation();
@@ -3672,7 +3669,8 @@ impl Render for AppRoot {
             }))
             // Tab completes the picker's chosen person (the composer binds
             // it to indenting, which a mention in progress outranks).
-            .capture_action(cx.listener(|this, _: &gpui_component::input::IndentInline, _, cx| {
+            .capture_action(cx.listener(|this, _: &gpui_component::input::IndentInline, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if chat!(this).mention_picker.is_some() {
                     this.pick_selected_mention(cx);
                     cx.stop_propagation();
@@ -3681,6 +3679,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);
                     cx.stop_propagation();
@@ -3697,6 +3696,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Enter, window, cx| {
+                this.enter_focused_pane(window, cx);
                 // (With a text box focused under the delete dialog, Enter
                 // answers the dialog.)
                 if this.confirm_open_delete(cx) {
@@ -3710,6 +3710,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Backspace, window, cx| {
+                this.enter_focused_pane(window, cx);
                 // Backspace on an empty field takes back the last person
                 // picked for a group, else steps a submenu back to the root.
                 // In the composer, right after a chip, it trims a mention's
@@ -3727,6 +3728,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if this.forward_to_focused(window, cx) {
                     this.forward_move(false, cx);
                     cx.stop_propagation();
@@ -3742,6 +3744,7 @@ impl Render for AppRoot {
                 }
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, window, cx| {
+                this.enter_focused_pane(window, cx);
                 if this.search_open {
                     let n = this.palette_item_count(cx);
                     if n > 0 {
@@ -3862,6 +3865,8 @@ impl Render for AppRoot {
             .when_some(self.rename_dialog.clone(), |d, conv| d.child(self.render_rename_dialog(conv, cx)))
             .when_some(self.add_member_dialog.clone(), |d, (conv, person)| d.child(self.render_add_member_dialog(conv, person, cx)))
             .when_some(self.forward.as_ref(), |d, forward| d.child(self.render_forward_dialog(forward, cx)))
+            // (Its box's emoji picker, over it.)
+            .children(if self.forward.is_some() { self.render_chat_overlays(Pane::Forward, window, cx) } else { Vec::new() })
             .when_some(self.calendars_menu, |d, pos| d.child(self.render_calendars_menu(pos, cx)))
             .when_some(self.org_modal.clone(), |d, state| d.child(self.render_org_modal(state, window, cx)))
             .when(!self.call_in_own_window(), |d| d.when_some(self.matting_setup.clone(), |d, s| d.child(self.render_matting_setup(&s, cx))))
