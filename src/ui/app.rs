@@ -1298,6 +1298,10 @@ pub struct AppRoot {
     pub(super) settings_devices_fresh: bool,
     /// Settings' camera preview, while it is on (Calls page, no call).
     pub(super) settings_camera: Option<crate::call::media::CameraPreview>,
+    /// Settings' test of the microphone and speaker while it runs, and how
+    /// the last one ended.
+    pub(super) mic_test: Option<crate::call::media::MicTest>,
+    pub(super) mic_test_ended: Option<crate::call::media::MicTestPhase>,
     /// The Add theme dialog: open, its Open VSX search, what it is doing.
     pub(super) add_theme_open: bool,
     pub(super) theme_search_input: Entity<InputState>,
@@ -2539,6 +2543,8 @@ impl AppRoot {
             camera_choices: Vec::new(),
             settings_devices_fresh: false,
             settings_camera: None,
+            mic_test: None,
+            mic_test_ended: None,
             theme_search: crate::ui::settings::ThemeSearch::Idle,
             theme_installing: None,
             theme_importing: false,

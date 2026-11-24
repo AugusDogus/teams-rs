@@ -353,6 +353,18 @@ needs the desktop: not while Augie is in a call. The port and the module
 can be run anywhere (the build server has no GPU): the ignored test in
 `official.rs` says how, and holds the port's frame against the module's.
 
+### Testing the microphone and speaker
+
+Settings, Calls, Devices has a test with no call (`MicTest` in
+`crates/call/src/call/media.rs`, the row in `src/ui/settings.rs`): the
+chosen microphone is heard for five seconds through the call's own noise
+removal and voice gate, then that is played back on the chosen speaker, so
+what is heard is what a call would send. Nothing passing the gate is said
+as such instead of five seconds of silence. The official client's test
+call is a real call to an echo bot, which has not been captured. Written
+on the build server, which has no sound devices: not yet heard as of
+2026-11-24.
+
 ### Forced colours
 
 Text pasted into Teams from a dark app can carry that app's text colour

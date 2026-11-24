@@ -812,11 +812,13 @@ impl AppRoot {
                 .child(div().flex_1().min_w_0().child(Select::new(state).appearance(false).menu_max_h(px(320.))))
                 .into_any_element()
         };
+        let test = self.render_mic_test(theme, cx);
         let devices = card(
             theme,
             vec![
                 setting_row(theme, "Microphone", "Default microphone for calls.", device_select(&self.mic_select)),
                 setting_row(theme, "Speaker", "Default speaker for calls.", device_select(&self.speaker_select)),
+                test,
                 setting_row(theme, "Camera", "Default camera for calls.", device_select(&self.camera_select)),
             ],
         );
@@ -849,6 +851,49 @@ impl AppRoot {
         // Said once, under the two it is true of.
         let devices_note = div().mt(px(8.)).px(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
         div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Video")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
+    }
+
+    /// The test of the microphone and speaker chosen above it: a button
+    /// that starts it, and while it runs a meter of what is heard, then of
+    /// what is played back.
+    fn render_mic_test(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::call::media::MicTestPhase;
+        let allowed = self.settings_camera_allowed();
+        let phase = self.mic_test.as_ref().map(|test| test.phase());
+        let says = match (phase, self.mic_test_ended) {
+            _ if !allowed => "A call has the microphone now.",
+            (Some(MicTestPhase::Recording), _) => "Listening: say something.",
+            (Some(MicTestPhase::Playing), _) => "Playing back what a call would have sent.",
+            (None, Some(MicTestPhase::Silent)) => "No voice was heard. Check the microphone chosen above, and that it isn't muted.",
+            (None, Some(MicTestPhase::Failed)) => "The test could not run: a device did not open. The log says which.",
+            _ => "Listens for five seconds as a call would, then plays it back on your speaker.",
+        };
+        let meter = self.mic_test.as_ref().map(|test| {
+            // As the pre-join screen's: 24 cells, lit by level, in the
+            // accent while a voice is heard or played.
+            let cells = 24usize;
+            let lit = ((test.level() * cells as f32).round() as usize).min(cells);
+            let voiced = test.is_speaking() || phase == Some(MicTestPhase::Playing);
+            (0..cells).fold(div().flex().gap(px(3.)).h(px(10.)).items_end(), |meter, cell| {
+                meter.child(div().w(px(4.)).h(px(10.)).rounded(px(2.)).bg(if cell >= lit { theme.overlay_strong } else if voiced { theme.accent } else { theme.text_tertiary }))
+            })
+        });
+        let button = div()
+            .id("settings-mic-test")
+            .flex()
+            .h(px(30.))
+            .px(px(12.))
+            .items_center()
+            .rounded(px(crate::theme::corner::SMALL))
+            .bg(theme.overlay)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .whitespace_nowrap()
+            .child(if phase.is_some() { "Stop" } else { "Test" })
+            .when(!allowed, |d| d.opacity(0.4))
+            .when(allowed, |d| d.cursor_pointer().hover(move |d| d.bg(theme.overlay_strong)).on_click(cx.listener(|this, _, _, cx| this.toggle_mic_test(cx))));
+        setting_row(theme, "Test microphone and speaker", says, div().flex().items_center().gap(px(12.)).children(meter).child(button).into_any_element())
     }
 
     /// The camera card: the background, chosen as pills, and a preview

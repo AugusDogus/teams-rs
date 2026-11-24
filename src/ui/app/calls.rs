@@ -135,7 +135,21 @@ impl AppRoot {
                 if this.settings_camera.is_some() && (this.settings_page != Some(SettingsPage::Calls) || !this.settings_camera_allowed()) {
                     this.settings_camera = None;
                 }
-                let alive = this.prejoin.is_some() || this.call.is_some() || this.incoming.is_some() || this.settings_camera.is_some();
+                // Settings' microphone test goes the same way, and when it
+                // has run its course: how it ended stays to be said.
+                if let Some(test) = this.mic_test.as_ref() {
+                    use crate::call::media::MicTestPhase;
+                    let phase = test.phase();
+                    if this.settings_page != Some(SettingsPage::Calls) || !this.settings_camera_allowed() {
+                        this.mic_test = None;
+                        cx.notify();
+                    } else if !matches!(phase, MicTestPhase::Recording | MicTestPhase::Playing) {
+                        this.mic_test = None;
+                        this.mic_test_ended = Some(phase);
+                        cx.notify();
+                    }
+                }
+                let alive = this.prejoin.is_some() || this.call.is_some() || this.incoming.is_some() || this.settings_camera.is_some() || this.mic_test.is_some();
                 if alive {
                     this.tick_ring();
                     cx.notify();
@@ -1095,6 +1109,18 @@ impl AppRoot {
     pub(super) fn preferred_camera(&self) -> Option<u32> {
         let name = self.prefs.camera_device.as_ref()?;
         crate::call::media::list_cameras().into_iter().find(|camera| camera.name == *name).map(|camera| camera.index)
+    }
+
+    /// Start Settings' test of the microphone and speaker chosen there
+    /// (five seconds heard, then played back), or stop the one running.
+    pub(in crate::ui) fn toggle_mic_test(&mut self, cx: &mut Context<Self>) {
+        self.mic_test_ended = None;
+        if self.mic_test.take().is_none() && self.settings_camera_allowed() {
+            let id = |device: &Option<PreferredDevice>| device.as_ref().map(|d| d.id.clone());
+            self.mic_test = Some(crate::call::media::MicTest::start(id(&self.prefs.mic_device), id(&self.prefs.speaker_device)));
+            self.start_call_tick(cx);
+        }
+        cx.notify();
     }
 
     /// Start or stop Settings' camera preview, under the chosen background.

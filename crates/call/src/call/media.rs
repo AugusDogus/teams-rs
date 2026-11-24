@@ -24,7 +24,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -2700,6 +2700,147 @@ impl Drop for MicPreview {
     }
 }
 
+/// How long a microphone test listens.
+pub const MIC_TEST: Duration = Duration::from_secs(5);
+
+/// Where a [`MicTest`] stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MicTestPhase {
+    /// Listening to the microphone.
+    Recording = 0,
+    /// Playing what was heard on the speaker.
+    Playing,
+    /// Played to the end, or stopped.
+    Done,
+    /// Nothing passed the voice gate: there is nothing to play.
+    Silent,
+    /// A device could not be opened (the log says which and why).
+    Failed,
+}
+
+/// A test of the microphone and the speaker with no call: what the
+/// microphone hears for [`MIC_TEST`], through the call's own noise removal
+/// and voice gate (so it is what a call would send), then played back on
+/// the speaker. Drop to stop.
+pub struct MicTest {
+    stop: Arc<AtomicBool>,
+    phase: Arc<AtomicU8>,
+    speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
+    progress: Arc<AtomicU32>,
+}
+
+impl MicTest {
+    pub fn start(mic_device: Option<String>, speaker_device: Option<String>) -> Self {
+        let test = Self { stop: Arc::default(), phase: Arc::default(), speaking: Arc::default(), level: Arc::default(), progress: Arc::default() };
+        let (stop, phase, speaking, level, progress) = (test.stop.clone(), test.phase.clone(), test.speaking.clone(), test.level.clone(), test.progress.clone());
+        let phase2 = phase.clone();
+        let spawned = std::thread::Builder::new().name("teams-mic-test".into()).spawn(move || {
+            let ended = mic_test(mic_device.as_deref(), speaker_device.as_deref(), &stop, &phase, &speaking, &level, &progress).unwrap_or_else(|e| {
+                log::warn!("mic test: {e:#}");
+                MicTestPhase::Failed
+            });
+            speaking.store(false, Ordering::Relaxed);
+            level.store(0f32.to_bits(), Ordering::Relaxed);
+            phase.store(ended as u8, Ordering::Relaxed);
+        });
+        if let Err(e) = spawned {
+            log::warn!("mic test: its thread did not start: {e}");
+            phase2.store(MicTestPhase::Failed as u8, Ordering::Relaxed);
+        }
+        test
+    }
+
+    pub fn phase(&self) -> MicTestPhase {
+        match self.phase.load(Ordering::Relaxed) {
+            0 => MicTestPhase::Recording,
+            1 => MicTestPhase::Playing,
+            2 => MicTestPhase::Done,
+            3 => MicTestPhase::Silent,
+            _ => MicTestPhase::Failed,
+        }
+    }
+
+    /// The level of what is being heard, or played: a 0..1 meter.
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// Whether the voice gate is open on what is being heard.
+    pub fn is_speaking(&self) -> bool {
+        self.speaking.load(Ordering::Relaxed)
+    }
+
+    /// How far through the listening, or the playing: 0..1.
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for MicTest {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A block of samples as a 0..1 meter over a 60 dB range.
+fn meter_of(samples: &[f32]) -> f32 {
+    let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt().max(1e-6);
+    ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+/// The test's thread: listen, then play. How it ended.
+fn mic_test(mic: Option<&str>, speaker: Option<&str>, stop: &AtomicBool, phase: &AtomicU8, speaking: &Arc<AtomicBool>, level: &Arc<AtomicU32>, progress: &AtomicU32) -> Result<MicTestPhase> {
+    let host = cpal::default_host();
+    let heard = {
+        let dev = find_device(&host, true, mic).context("no microphone to listen to")?;
+        let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
+        let (_stream, rate, channels) = open_capture(&dev, raw_tx).context("opening the microphone")?;
+        let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level.clone(), Arc::new(AtomicU32::new(0)))?;
+        let mut heard = Vec::new();
+        let began = Instant::now();
+        while began.elapsed() < MIC_TEST {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(MicTestPhase::Done);
+            }
+            progress.store((began.elapsed().as_secs_f32() / MIC_TEST.as_secs_f32()).min(1.).to_bits(), Ordering::Relaxed);
+            match raw_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(raw) => analyzer.push(&raw, &mut heard),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("the microphone's stream ended"),
+            }
+        }
+        heard
+    };
+    speaking.store(false, Ordering::Relaxed);
+    if heard.iter().all(|s| *s == 0.) {
+        log::info!("mic test: nothing passed the voice gate in {} s", MIC_TEST.as_secs());
+        return Ok(MicTestPhase::Silent);
+    }
+    phase.store(MicTestPhase::Playing as u8, Ordering::Relaxed);
+    progress.store(0f32.to_bits(), Ordering::Relaxed);
+    let dev = find_device(&host, false, speaker).context("no speaker to play on")?;
+    let ring = Arc::new(Mutex::new(VecDeque::from(heard.clone())));
+    let _stream = open_playback(&dev, ring.clone(), Arc::new(AtomicU32::new(0)), None).context("opening the speaker")?;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(MicTestPhase::Done);
+        }
+        let left = ring.lock().map(|ring| ring.len()).unwrap_or(0);
+        if left == 0 {
+            break;
+        }
+        let at = heard.len() - left.min(heard.len());
+        progress.store((at as f32 / heard.len() as f32).to_bits(), Ordering::Relaxed);
+        level.store(meter_of(&heard[at..(at + DENOISE_FRAME).min(heard.len())]).to_bits(), Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // What the device still holds plays out.
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(MicTestPhase::Done)
+}
+
 /// Mono resampler between arbitrary rates (identity when equal). Linear
 /// interpolation: plenty for voice, and we ask the device for 48 kHz first so
 /// this is normally a no-op.
@@ -2776,6 +2917,20 @@ fn pick_config(dev: &cpal::Device, input: bool) -> Result<cpal::SupportedStreamC
         } else {
             dev.default_output_config().context("output config")
         },
+    }
+}
+
+#[cfg(test)]
+mod mic_test_tests {
+    use super::*;
+
+    #[test]
+    fn the_meter_runs_from_silence_to_full_scale_over_sixty_decibels() {
+        assert_eq!(meter_of(&[0.; 480]), 0.);
+        assert_eq!(meter_of(&[]), 0.);
+        assert_eq!(meter_of(&[1.; 480]), 1.);
+        // A tenth of full scale is 20 dB down: two thirds of the way up.
+        assert!((meter_of(&[0.1; 480]) - 2. / 3.).abs() < 1e-3);
     }
 }
 
