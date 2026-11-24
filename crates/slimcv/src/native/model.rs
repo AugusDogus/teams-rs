@@ -10,7 +10,7 @@
 
 use anyhow::{bail, ensure, Context as _, Result};
 
-use super::net::{self, Activation, Tensor};
+use super::net::{self, Activation, Rows, Tensor};
 
 const ARCHIVE: &[u8; 16] = b"SLIM_ARCHIVE_1_0";
 const MODEL: &[u8; 16] = b"SLIM_MODEL_2_0_0";
@@ -128,6 +128,8 @@ struct Layer {
     act: Activation,
     weights: Vec<f32>,
     bias: Vec<f32>,
+    /// A 1x1 convolution's weights as its kernel takes them.
+    rows: Option<Rows>,
 }
 
 /// One network: its layers in the order they run.
@@ -257,7 +259,8 @@ impl Model {
             for from in [Some(from), other].into_iter().flatten() {
                 ensure!(!matches!(from, From::Layer(n) if n >= index), unknown());
             }
-            layers.push(Layer { kind, from, other, cout, act, weights, bias });
+            let rows = matches!(kind, Kind::Conv1x1).then(|| Rows::new(&weights, cout, cin));
+            layers.push(Layer { kind, from, other, cout, act, weights, bias, rows });
         }
         // After the layers, what the model is given and what it gives:
         // 40 bytes each, the layer an output comes from after its name.
@@ -277,7 +280,10 @@ impl Model {
             let (w, b, act) = (&layer.weights[..], &layer.bias[..], layer.act);
             let out = match (&layer.kind, other) {
                 (Kind::Same, _) => None,
-                (Kind::Conv1x1, _) => Some(net::conv1x1(input, w, b, layer.cout, act)),
+                (Kind::Conv1x1, _) => Some(match &layer.rows {
+                    Some(rows) => net::conv1x1_rows(input, rows, b, act),
+                    None => net::conv1x1(input, w, b, layer.cout, act),
+                }),
                 (Kind::Conv1x1Few, _) => Some(net::conv1x1_few(input, w, b, layer.cout, act)),
                 (Kind::ToMask, _) => Some(net::conv1x1_to_mask(input, w, b[0])),
                 (Kind::Depthwise, _) => Some(net::depthwise3x3(input, w, b, act)),

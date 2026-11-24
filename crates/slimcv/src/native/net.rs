@@ -1,6 +1,8 @@
 //! The network's kernels, each adding in the order the module's own code
 //! does, so a result is the module's to the last bit.
 
+use wide::f32x4;
+
 /// Four values handled together, as the module's 128-bit lanes are.
 type Lanes = [f32; 4];
 
@@ -23,6 +25,29 @@ impl Activation {
             3 => Activation::Relu,
             4 => Activation::Clamp(lo, hi),
             _ => Activation::None,
+        }
+    }
+
+    /// Every value of `values` through it.
+    pub fn over(self, values: &mut [f32]) {
+        match self {
+            Activation::None => {}
+            Activation::Clamp(lo, hi) => {
+                for v in values {
+                    let x = if *v < hi { *v } else { hi };
+                    *v = if lo < x { x } else { lo };
+                }
+            }
+            Activation::Relu => {
+                for v in values {
+                    *v = if *v > 0. { *v } else { 0. };
+                }
+            }
+            other => {
+                for v in values {
+                    *v = other.apply(*v);
+                }
+            }
         }
     }
 
@@ -56,40 +81,97 @@ impl Tensor {
     }
 }
 
-/// The lane sums of `weights . input` over `cin` channels: lane j holds
-/// channels j, j+4, j+8.. added in rising order.
-#[inline]
-fn lane_dot(weights: &[f32], input: &[f32], cin: usize) -> Lanes {
-    let mut acc = [weights[0] * input[0], weights[1] * input[1], weights[2] * input[2], weights[3] * input[3]];
-    let mut b = 4;
-    while b < cin {
+/// The lane sums of `weights . input`: lane j holds channels j, j+4,
+/// j+8.. added in rising order. Both are whole fours of channels.
+#[inline(always)]
+fn lane_dot(weights: &[f32], input: &[f32]) -> Lanes {
+    let mut fours = weights.chunks_exact(4).zip(input.chunks_exact(4));
+    let mut acc = [0f32; 4];
+    if let Some((w, x)) = fours.next() {
         for j in 0..4 {
-            acc[j] = weights[b + j] * input[b + j] + acc[j];
+            acc[j] = w[j] * x[j];
         }
-        b += 4;
+    }
+    for (w, x) in fours {
+        for j in 0..4 {
+            acc[j] = w[j] * x[j] + acc[j];
+        }
     }
     acc
 }
 
+/// A 1x1 convolution's weights laid out for the kernel: four outputs'
+/// rows side by side, a four of channels at a time, so that a pixel's
+/// channels are read once for the four of them.
+#[derive(Clone, Debug)]
+pub struct Rows {
+    cin: usize,
+    cout: usize,
+    /// For each four outputs, for each four channels: the four rows' weights.
+    fours: Vec<f32>,
+    /// The rows left over, as they came.
+    rest: Vec<f32>,
+}
+
+impl Rows {
+    /// From `cout` rows of `cin` weights (a whole number of fours of channels).
+    pub fn new(weights: &[f32], cout: usize, cin: usize) -> Self {
+        let whole = cout / 4 * 4;
+        let mut fours = Vec::with_capacity(whole * cin);
+        for group in weights[..whole * cin].chunks_exact(4 * cin) {
+            for four in 0..cin / 4 {
+                for row in group.chunks_exact(cin) {
+                    fours.extend_from_slice(&row[four * 4..][..4]);
+                }
+            }
+        }
+        Self { cin, cout, fours, rest: weights[whole * cin..cout * cin].to_vec() }
+    }
+}
+
 /// A 1x1 convolution: `weights` is `cout` rows of `cin`.
 pub fn conv1x1(input: &Tensor, weights: &[f32], bias: &[f32], cout: usize, act: Activation) -> Tensor {
-    let cin = input.c;
+    conv1x1_rows(input, &Rows::new(weights, cout, input.c), bias, act)
+}
+
+/// A 1x1 convolution with its weights laid out beforehand.
+pub fn conv1x1_rows(input: &Tensor, rows: &Rows, bias: &[f32], act: Activation) -> Tensor {
+    let (cin, cout) = (rows.cin, rows.cout);
     let positions = input.h * input.w;
     let mut out = Tensor::new(input.h, input.w, cout);
     let odd = positions & 1;
-    let at = |p: usize| &input.data[p * cin..(p + 1) * cin];
-    for p in 0..positions {
-        let x = at(p);
-        // The first of a pair adds its halves and then the bias; a
-        // position alone, and the second of a pair, the bias between them.
+    // The first of a pair adds its halves and then the bias; a position
+    // alone, and the second of a pair, the bias between them.
+    let finish = |lanes: Lanes, bias: f32, first_of_pair: bool| {
+        let (even, odd_half) = (lanes[0] + lanes[1], lanes[2] + lanes[3]);
+        if first_of_pair { (even + odd_half) + bias } else { (odd_half + bias) + even }
+    };
+    for (p, (x, made)) in input.data.chunks_exact(cin).zip(out.data.chunks_exact_mut(cout)).enumerate() {
         let first_of_pair = p >= odd && (p - odd) % 2 == 0;
-        for o in 0..cout {
-            let lanes = lane_dot(&weights[o * cin..(o + 1) * cin], x, cin);
-            let (even, odd_half) = (lanes[0] + lanes[1], lanes[2] + lanes[3]);
-            let v = if first_of_pair { (even + odd_half) + bias[o] } else { (odd_half + bias[o]) + even };
-            out.data[p * cout + o] = act.apply(v);
+        let groups = rows.fours.chunks_exact(4 * cin).zip(made.chunks_exact_mut(4)).zip(bias.chunks_exact(4));
+        for ((weights, made), bias) in groups {
+            let four = |v: &[f32]| f32x4::new([v[0], v[1], v[2], v[3]]);
+            let mut fours = weights.chunks_exact(16).zip(x.chunks_exact(4));
+            let Some((w, first)) = fours.next() else { continue };
+            let first = four(first);
+            let mut acc = [four(&w[..4]) * first, four(&w[4..8]) * first, four(&w[8..12]) * first, four(&w[12..]) * first];
+            for (w, x) in fours {
+                let x = four(x);
+                acc[0] = four(&w[..4]) * x + acc[0];
+                acc[1] = four(&w[4..8]) * x + acc[1];
+                acc[2] = four(&w[8..12]) * x + acc[2];
+                acc[3] = four(&w[12..]) * x + acc[3];
+            }
+            for ((value, lanes), bias) in made.iter_mut().zip(acc).zip(bias) {
+                *value = finish(lanes.to_array(), *bias, first_of_pair);
+            }
+        }
+        let whole = cout / 4 * 4;
+        for ((value, row), bias) in made[whole..].iter_mut().zip(rows.rest.chunks_exact(cin)).zip(&bias[whole..]) {
+            *value = finish(lane_dot(row, x), *bias, first_of_pair);
         }
     }
+    act.over(&mut out.data);
     out
 }
 
@@ -98,53 +180,78 @@ pub fn conv1x1(input: &Tensor, weights: &[f32], bias: &[f32], cout: usize, act: 
 pub fn depthwise3x3(input: &Tensor, weights: &[f32], bias: &[f32], act: Activation) -> Tensor {
     let (h, w, c) = (input.h, input.w, input.c);
     let mut out = Tensor::new(h, w, c);
-    let x = |row: usize, col: usize, ch: usize| input.data[(row * w + col) * c + ch];
-    let k = |ky: usize, kx: usize, ch: usize| weights[(ky * 3 + kx) * c + ch];
-    for ch in 0..c {
-        let b = bias[ch];
-        let mut put = |row: usize, col: usize, v: f32| out.data[(row * w + col) * c + ch] = act.apply(v);
-        // The top row.
-        put(0, 0, (((k(1, 1, ch) * x(0, 0, ch) + b) + k(1, 2, ch) * x(0, 1, ch)) + k(2, 1, ch) * x(1, 0, ch)) + k(2, 2, ch) * x(1, 1, ch));
-        for col in 1..w - 1 {
-            put(
-                0,
-                col,
-                (((((x(0, col - 1, ch) * k(1, 0, ch) + b) + x(0, col, ch) * k(1, 1, ch)) + x(0, col + 1, ch) * k(1, 2, ch)) + x(1, col - 1, ch) * k(2, 0, ch)) + x(1, col, ch) * k(2, 1, ch)) + x(1, col + 1, ch) * k(2, 2, ch),
-            );
-        }
-        put(0, w - 1, (((x(0, w - 2, ch) * k(1, 0, ch) + b) + x(0, w - 1, ch) * k(1, 1, ch)) + x(1, w - 2, ch) * k(2, 0, ch)) + x(1, w - 1, ch) * k(2, 1, ch));
-        // The rows between.
-        for row in 1..h - 1 {
-            put(
-                row,
-                0,
-                (((((x(row - 1, 0, ch) * k(0, 1, ch) + b) + x(row - 1, 1, ch) * k(0, 2, ch)) + x(row, 0, ch) * k(1, 1, ch)) + x(row, 1, ch) * k(1, 2, ch)) + x(row + 1, 0, ch) * k(2, 1, ch)) + x(row + 1, 1, ch) * k(2, 2, ch),
-            );
-            // The column to the left's share, made a column early.
-            let column = |col: usize| (x(row, col, ch) * k(1, 0, ch) + x(row - 1, col, ch) * k(0, 0, ch)) + x(row + 1, col, ch) * k(2, 0, ch);
-            let mut left = column(0);
-            for col in 1..w - 1 {
-                put(
-                    row,
-                    col,
-                    ((((((left + b) + x(row - 1, col, ch) * k(0, 1, ch)) + x(row - 1, col + 1, ch) * k(0, 2, ch)) + x(row, col, ch) * k(1, 1, ch)) + x(row, col + 1, ch) * k(1, 2, ch)) + x(row + 1, col, ch) * k(2, 1, ch)) + x(row + 1, col + 1, ch) * k(2, 2, ch),
-                );
-                left = column(col);
+    // A pixel's channels, and a tap's weights for them: every channel is
+    // summed alike, so a pixel is done a tap at a time across them all.
+    let x = |row: usize, col: usize| &input.data[(row * w + col) * c..][..c];
+    let k = |ky: usize, kx: usize| &weights[(ky * 3 + kx) * c..][..c];
+    let (top, last) = (0, h - 1);
+    for row in 0..h {
+        let (above, below) = (row > top, row < last);
+        let line = &mut out.data[row * w * c..][..w * c];
+        // The column to the left's share of a middle row's pixel, made a
+        // column early.
+        let mut left = vec![0f32; c];
+        let column = |col: usize, left: &mut [f32]| {
+            for ch in 0..c {
+                left[ch] = (x(row, col)[ch] * k(1, 0)[ch] + x(row - 1, col)[ch] * k(0, 0)[ch]) + x(row + 1, col)[ch] * k(2, 0)[ch];
             }
-            put(row, w - 1, (((left + b) + x(row - 1, w - 1, ch) * k(0, 1, ch)) + x(row, w - 1, ch) * k(1, 1, ch)) + x(row + 1, w - 1, ch) * k(2, 1, ch));
+        };
+        for col in 0..w {
+            let made = &mut line[col * c..][..c];
+            let (before, after) = (col > 0, col + 1 < w);
+            // What the pixel is begun with, then the taps that follow in
+            // the order they are added.
+            let mut taps: [Option<(usize, usize)>; 8] = [None; 8];
+            let mut n = 0;
+            let mut then = |ky: usize, kx: usize| {
+                taps[n] = Some((ky, kx));
+                n += 1;
+            };
+            if above && below && before {
+                // A middle row past its first pixel: the column to the
+                // left first, whole.
+                for ch in 0..c {
+                    made[ch] = left[ch] + bias[ch];
+                }
+                then(0, 1);
+                if after {
+                    then(0, 2);
+                }
+                then(1, 1);
+                if after {
+                    then(1, 2);
+                }
+                then(2, 1);
+                if after {
+                    then(2, 2);
+                }
+            } else {
+                // The first tap there is, with the bias, then the rest
+                // as they are read.
+                let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)];
+                let mut there = all.into_iter().filter(|(ky, kx)| (*ky != 0 || above) && (*ky != 2 || below) && (*kx != 0 || before) && (*kx != 2 || after));
+                if let Some((ky, kx)) = there.next() {
+                    let (pixel, tap) = (x(row + ky - 1, col + kx - 1), k(ky, kx));
+                    for ch in 0..c {
+                        made[ch] = pixel[ch] * tap[ch] + bias[ch];
+                    }
+                }
+                for (ky, kx) in there {
+                    then(ky, kx);
+                }
+            }
+            for (ky, kx) in taps.into_iter().flatten() {
+                let (pixel, tap) = (x(row + ky - 1, col + kx - 1), k(ky, kx));
+                for ch in 0..c {
+                    made[ch] += pixel[ch] * tap[ch];
+                }
+            }
+            if above && below && after {
+                column(col, &mut left);
+            }
         }
-        // The bottom row.
-        let r = h - 1;
-        put(r, 0, (((k(0, 1, ch) * x(r - 1, 0, ch) + b) + k(0, 2, ch) * x(r - 1, 1, ch)) + k(1, 1, ch) * x(r, 0, ch)) + k(1, 2, ch) * x(r, 1, ch));
-        for col in 1..w - 1 {
-            put(
-                r,
-                col,
-                (((((x(r - 1, col - 1, ch) * k(0, 0, ch) + b) + x(r - 1, col, ch) * k(0, 1, ch)) + x(r - 1, col + 1, ch) * k(0, 2, ch)) + x(r, col - 1, ch) * k(1, 0, ch)) + x(r, col, ch) * k(1, 1, ch)) + x(r, col + 1, ch) * k(1, 2, ch),
-            );
-        }
-        put(r, w - 1, (((x(r - 1, w - 2, ch) * k(0, 0, ch) + b) + x(r - 1, w - 1, ch) * k(0, 1, ch)) + x(r, w - 2, ch) * k(1, 0, ch)) + x(r, w - 1, ch) * k(1, 1, ch));
     }
+    act.over(&mut out.data);
     out
 }
 
@@ -155,37 +262,29 @@ pub fn depthwise3x3_stride2(input: &Tensor, weights: &[f32], bias: &[f32], act: 
     let (h, w, c) = (input.h, input.w, input.c);
     let mut out = Tensor::new(h / 2, w / 2, c);
     let ow = w / 2;
-    let x = |row: usize, col: usize, ch: usize| input.data[(row * w + col) * c + ch];
-    let k = |ky: usize, kx: usize, ch: usize| weights[(ky * 3 + kx) * c + ch];
-    for ch in 0..c {
-        let b = bias[ch];
-        for j in 0..h / 2 {
-            let d = 2 * j + 1;
-            let below = d + 1 < h;
-            for i in 0..ow {
-                let col = 2 * i + 1;
-                let right = col + 1 < w;
-                let mut v = x(d - 1, col - 1, ch) * k(0, 0, ch) + b;
-                v += x(d - 1, col, ch) * k(0, 1, ch);
-                if right {
-                    v += x(d - 1, col + 1, ch) * k(0, 2, ch);
+    let x = |row: usize, col: usize| &input.data[(row * w + col) * c..][..c];
+    let k = |ky: usize, kx: usize| &weights[(ky * 3 + kx) * c..][..c];
+    for j in 0..h / 2 {
+        let d = 2 * j + 1;
+        let below = d + 1 < h;
+        for i in 0..ow {
+            let col = 2 * i + 1;
+            let right = col + 1 < w;
+            let made = &mut out.data[(j * ow + i) * c..][..c];
+            let (pixel, tap) = (x(d - 1, col - 1), k(0, 0));
+            for ch in 0..c {
+                made[ch] = pixel[ch] * tap[ch] + bias[ch];
+            }
+            let rest = [(0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)];
+            for (ky, kx) in rest.into_iter().filter(|(ky, kx)| (*ky != 2 || below) && (*kx != 2 || right)) {
+                let (pixel, tap) = (x(d + ky - 1, col + kx - 1), k(ky, kx));
+                for ch in 0..c {
+                    made[ch] += pixel[ch] * tap[ch];
                 }
-                v += x(d, col - 1, ch) * k(1, 0, ch);
-                v += x(d, col, ch) * k(1, 1, ch);
-                if right {
-                    v += x(d, col + 1, ch) * k(1, 2, ch);
-                }
-                if below {
-                    v += x(d + 1, col - 1, ch) * k(2, 0, ch);
-                    v += x(d + 1, col, ch) * k(2, 1, ch);
-                    if right {
-                        v += x(d + 1, col + 1, ch) * k(2, 2, ch);
-                    }
-                }
-                out.data[(j * ow + i) * c + ch] = act.apply(v);
             }
         }
     }
+    act.over(&mut out.data);
     out
 }
 
@@ -237,7 +336,7 @@ pub fn conv1x1_to_mask(input: &Tensor, weights: &[f32], bias: f32) -> Tensor {
     let cin = input.c;
     let mut out = Tensor::new(input.h, input.w, 1);
     for (p, value) in out.data.iter_mut().enumerate() {
-        let lanes = lane_dot(weights, &input.data[p * cin..(p + 1) * cin], cin);
+        let lanes = lane_dot(weights, &input.data[p * cin..(p + 1) * cin]);
         *value = sigmoid(((lanes[2] + lanes[3]) + bias) + (lanes[0] + lanes[1]));
     }
     out

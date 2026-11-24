@@ -9411,6 +9411,7 @@ dependencies = [
  "anyhow",
  "log",
  "wasmtime",
+ "wide 1.7.0",
 ]
 
 [[package]]

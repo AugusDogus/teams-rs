@@ -47,6 +47,18 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        let parts = segmenter.spent();
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000. / parts.frames.max(1) as f64;
+        println!(
+            "  a frame: converting {:.1} ms, scene {:.1}, input {:.1}, network {:.1}, cleaning {:.1}, refining {:.1}, effect {:.1}",
+            ms(parts.converting),
+            ms(parts.scene),
+            ms(parts.input),
+            ms(parts.network),
+            ms(parts.cleaning),
+            ms(parts.refining),
+            ms(parts.effect)
+        );
         println!(
             "{dir}: {w}x{h}, effect {effect}: {same_frames} of {total} frames and {same_masks} of {total} masks the module's to the byte{} ({:.1} ms a frame)",
             first_off.map(|s| format!("; first off at step {s}")).unwrap_or_default(),

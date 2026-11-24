@@ -182,6 +182,34 @@ pub struct Segmenter {
     frame: Frame,
     picture: Option<Frame>,
     effect: Effect,
+    spent: Spent,
+}
+
+/// Where the time of the frames so far went, a part of the work each.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    pub frames: u32,
+    /// To planes and back.
+    pub converting: std::time::Duration,
+    /// The scene model, on the passes it runs.
+    pub scene: std::time::Duration,
+    /// Making the network's input.
+    pub input: std::time::Duration,
+    pub network: std::time::Duration,
+    /// The mask cleaned at the working size.
+    pub cleaning: std::time::Duration,
+    /// The mask brought to the frame's size.
+    pub refining: std::time::Duration,
+    /// The blur or the picture.
+    pub effect: std::time::Duration,
+}
+
+/// Run `work` and add how long it took to `to`.
+fn timed<T>(to: &mut std::time::Duration, work: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let done = work();
+    *to += started.elapsed();
+    done
 }
 
 /// What is done with the room behind the caller.
@@ -215,11 +243,17 @@ impl Segmenter {
             frame: Frame::default(),
             picture: None,
             effect: Effect::Blur,
+            spent: Spent::default(),
         })
     }
 
     pub fn set_effect(&mut self, effect: Effect) {
         self.effect = effect;
+    }
+
+    /// Where the time went since this was last asked.
+    pub fn spent(&mut self) -> Spent {
+        std::mem::take(&mut self.spent)
     }
 
     /// The picture to lay behind the caller: `pixels` of `step` bytes
@@ -240,12 +274,18 @@ impl Segmenter {
         ensure!(step >= 3 && pixels.len() == width * height * step, "a frame of {} bytes is not {width}x{height} at {step} bytes a pixel", pixels.len());
         ensure!(width % 4 == 0 && height % 4 == 0 && width >= 64 && height >= 64, "a {width}x{height} frame is not one this port of the camera module takes: its sides must be multiples of four, 64 or more");
         let mut frame = std::mem::take(&mut self.frame);
-        convert::to_planes(pixels, step, width, height, &mut frame);
-        let done = self.segment(&frame.planes()).and_then(|()| self.lay(&frame.planes()));
+        timed(&mut self.spent.converting, || convert::to_planes(pixels, step, width, height, &mut frame));
+        let done = self.segment(&frame.planes()).and_then(|()| {
+            let started = std::time::Instant::now();
+            let mixed = self.lay(&frame.planes());
+            self.spent.effect += started.elapsed();
+            mixed
+        });
         self.frame = frame;
         let mixed = done?;
         out.resize(width * height * step, 0);
-        convert::to_pixels(&mixed.y, &mixed.uv, width, height, step, out);
+        timed(&mut self.spent.converting, || convert::to_pixels(&mixed.y, &mixed.uv, width, height, step, out));
+        self.spent.frames += 1;
         mask.clear();
         mask.extend_from_slice(&self.mask);
         Ok(())
@@ -280,7 +320,9 @@ impl Segmenter {
             if self.passes % set::REFRESH == 0 {
                 let work = working_size((w, h), 1.0);
                 let all = Region { x: 0, y: 0, w: work.0, h: work.1 };
+                let started = std::time::Instant::now();
                 self.scene = self.models.scene.run(&[&pre::colours(frame, work, all, 3)])?;
+                self.spent.scene += started.elapsed();
             }
             let mut again = false;
             let found = if self.looking == Looking::Resting {
@@ -387,10 +429,13 @@ impl Segmenter {
         let size = (frame.width, frame.height);
         let work = working_size(size, scale);
         let shown = region(work, size, around);
+        let started = std::time::Instant::now();
         let mut input = pre::input(frame, work, shown);
         pre::previous_mask(&mut input, &self.working, work, shown);
-        let made = self.models.caller.run(&[&input, &self.scene])?;
+        self.spent.input += started.elapsed();
+        let made = timed(&mut self.spent.network, || self.models.caller.run(&[&input, &self.scene]))?;
         ensure!((made.h, made.w) == (shown.h, shown.w), "the camera module's network gave a {}x{} mask for a {}x{} picture", made.w, made.h, shown.w, shown.h);
+        let started = std::time::Instant::now();
         let (ww, wh) = work;
         let mut working = vec![0f32; ww * wh];
         for row in 0..shown.h {
@@ -402,7 +447,8 @@ impl Segmenter {
         let found = Found { at: [boxed.x, boxed.y, boxed.w, boxed.h], pixels: boxed.pixels, moved: self.steady.moved() };
         self.working = Tensor { h: wh, w: ww, c: 1, data: post::to_floats(&soft) };
         let small = post::resize(&soft, ww, wh, size.0 / 4, size.1 / 4);
-        self.mask = refine::full_mask(frame, &small, found.at, found.pixels);
+        self.spent.cleaning += started.elapsed();
+        self.mask = timed(&mut self.spent.refining, || refine::full_mask(frame, &small, found.at, found.pixels));
         Ok(found)
     }
 }

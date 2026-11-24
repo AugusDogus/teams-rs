@@ -202,7 +202,7 @@ fn check_nodes(dir: &str, name: &str) {
     println!("every node of {name}:");
     let floats = |off: usize, bytes: usize| -> Vec<f32> { bin[off..off + bytes].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
     let (mut exact, mut near, mut wrong, mut skipped) = (0, 0, 0, 0);
-    let mut report: std::collections::BTreeMap<String, (u32, u32, f32)> = Default::default();
+    let mut report: std::collections::BTreeMap<String, (u32, u32, f32, f64)> = Default::default();
     for (n, line) in text.lines().enumerate() {
         let v: Vec<i64> = line.split(' ').map(|x| x.parse().expect("a number")).collect();
         let func = v[0];
@@ -212,6 +212,7 @@ fn check_nodes(dir: &str, name: &str) {
         let (in1, in2, want) = (tensor(49), tensor(55), tensor(61).expect("an output"));
         let (weights, bias) = (floats(v[67] as usize, v[68] as usize), floats(v[69] as usize, v[70] as usize));
         let in1 = in1.expect("an input");
+        let started = std::time::Instant::now();
         let (name, got) = match (func, ints[11]) {
             (924, 9) => (format!("conv1x1 act{}", ints[12]), Some(net::conv1x1(&in1, &weights, &bias, ints[15] as usize, Activation::of(ints[12] as i32, fl(18), fl(19))))),
             (924, 13) => (format!("depthwise act{}", ints[12]), Some(net::depthwise3x3(&in1, &weights, &bias, Activation::of(ints[12] as i32, fl(18), fl(19))))),
@@ -227,8 +228,10 @@ fn check_nodes(dir: &str, name: &str) {
             (863, _) => ("scale channels".to_string(), in2.as_ref().map(|b| net::scale_channels(&in1, b, Activation::of(ints[8] as i32, fl(10), fl(11))))),
             (f, k) => (format!("f{f} kind {k} (not ported)"), None),
         };
-        let entry = report.entry(name.clone()).or_insert((0, 0, 0.));
+        let took = started.elapsed().as_secs_f64() * 1000.;
+        let entry = report.entry(name.clone()).or_insert((0, 0, 0., 0.));
         entry.0 += 1;
+        entry.3 += took;
         let Some(got) = got else { skipped += 1; continue };
         assert_eq!((got.h, got.w, got.c), (want.h, want.w, want.c), "node {n} ({name}): shape");
         let same = got.data.iter().zip(&want.data).all(|(a, b)| a.to_bits() == b.to_bits());
@@ -247,8 +250,8 @@ fn check_nodes(dir: &str, name: &str) {
         }
         entry.2 = entry.2.max(worst);
     }
-    for (name, (count, exact, worst)) in &report {
-        println!("{name:<28} {count:>3} nodes, {exact:>3} bit-exact, worst difference {worst:e}");
+    for (name, (count, exact, worst, took)) in &report {
+        println!("{name:<28} {count:>3} nodes, {exact:>3} bit-exact, worst difference {worst:e}, {took:.2} ms");
     }
     println!("{exact} bit-exact, {near} within 1e-4, {wrong} wrong, {skipped} not ported yet");
     if name != "net" {

@@ -10,4 +10,7 @@ description = "The official Teams web client's camera segmentation module (SlimC
 [dependencies]
 wasmtime = { version = "49", default-features = false, features = ["runtime", "cranelift", "std"] }
 anyhow = "1"
+# Four values at a time, as the module's own 128-bit lanes are, with no
+# sum reordered or fused.
+wide = "1"
 log = "0.4"
