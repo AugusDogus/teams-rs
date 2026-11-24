@@ -72,6 +72,122 @@ pub fn soften(src: &[u8], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
+/// Where the caller is in the working mask: a box around every pixel
+/// over the threshold with a pixel to spare, and how many such pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PersonBox {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub pixels: i32,
+}
+
+/// The mask value above which a pixel is the caller's, for the box.
+const IN_BOX: u8 = 32;
+
+pub fn person_box(mask: &[u8], w: usize, h: usize) -> PersonBox {
+    let any = |row: usize| mask[row * w..][..w].iter().any(|v| *v > IN_BOX);
+    let Some(top) = (0..h).find(|row| any(*row)) else { return PersonBox::default() };
+    let bottom = (0..h).rev().find(|row| any(*row)).unwrap_or(h - 1);
+    let (mut left, mut right) = (w, 0);
+    for row in top..=bottom {
+        let line = &mask[row * w..][..w];
+        if let Some(first) = line[..left].iter().position(|v| *v > IN_BOX) {
+            left = first;
+        }
+        // From the right, no further than the rightmost found so far.
+        let mut d = w;
+        while d > right {
+            d -= 1;
+            if line[d] > IN_BOX {
+                break;
+            }
+        }
+        right = right.max(d);
+    }
+    let (w, h, left, top, right, bottom) = (w as i32, h as i32, left as i32, top as i32, right as i32 + 1, bottom as i32);
+    let (first_col, first_row) = (left.max(1), top.max(1));
+    let found = PersonBox { x: first_col - 1, y: first_row - 1, w: right.min(w - 1) - first_col + 2, h: (bottom + 1).min(h - 1) - first_row + 2, pixels: 0 };
+    let mut pixels = 0;
+    for row in found.y..found.y + found.h {
+        for col in found.x..found.x + found.w {
+            pixels += (mask[(row * w + col) as usize] > IN_BOX) as i32;
+        }
+    }
+    PersonBox { pixels, ..found }
+}
+
+impl PersonBox {
+    /// The box in a picture `to` (width, height) for one found in a mask
+    /// of `from`.
+    pub fn scaled(self, from: (i32, i32), to: (i32, i32)) -> Self {
+        Self {
+            x: self.x * to.0 / from.0,
+            w: self.w * to.0 / from.0,
+            y: self.y * to.1 / from.1,
+            h: self.h * to.1 / from.1,
+            pixels: (self.pixels as i64 * to.1 as i64 * to.0 as i64 / (from.0 * from.1) as i64) as i32,
+        }
+    }
+}
+
+/// The cleaned mask as the next frame's network is to see it.
+pub fn to_floats(mask: &[u8]) -> Vec<f32> {
+    const PER_BYTE: f32 = f32::from_bits(0x3b80_8081);
+    mask.iter().map(|v| *v as f32 * PER_BYTE).collect()
+}
+
+/// A byte picture brought to another size between its pixels' centres,
+/// in the module's arithmetic: sevenths of a bit of fraction, eight
+/// pixels at a time, and in floats for what a row has left over.
+pub fn resize(src: &[u8], w: usize, h: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let (sx, sy) = (w as f32 / dw as f32, h as f32 / dh as f32);
+    let (ox, oy) = (sx * 0.5 + -0.5, sy * 0.5 + -0.5);
+    // Each column's source pixel and how far past it, of 128.
+    let columns: Vec<(usize, u32)> = (0..dw)
+        .map(|n| {
+            let at = sx * n as f32 + ox;
+            if !(at >= 0.0) {
+                (0, 0)
+            } else if at as i32 > w as i32 - 2 {
+                (w - 2, 128)
+            } else {
+                (at as i32 as usize, ((at - (at as i32) as f32) * 128.0) as i32 as u32)
+            }
+        })
+        .collect();
+    let mut out = vec![0u8; dw * dh];
+    let (last_col, last_row) = ((w - 1) as f32, (h - 1) as f32);
+    for r in 0..dh {
+        let at = sy * r as f32 + oy;
+        let at = if at > 0.0 { at } else { 0.0 };
+        let at = if at > last_row { last_row } else { at };
+        let row = at as i32 as usize;
+        let (above, below) = (&src[row.min(h - 1) * w..][..w], &src[(row + 1).min(h - 1) * w..][..w]);
+        let fraction = at - at.trunc();
+        let fy = (fraction * 128.0) as i32 as u32;
+        let whole = if dw > 7 { dw - dw % 8 } else { 0 };
+        for (n, (col, fx)) in columns.iter().enumerate().take(whole) {
+            let mix = |line: &[u8]| ((line[*col] as u32 * (128 - fx) + line[col + 1] as u32 * fx).min(65535) >> 7) & 0xffff;
+            let v = ((mix(above) * (128 - fy)).min(65535) + (mix(below) * fy).min(65535)).min(65535) >> 7;
+            out[r * dw + n] = v.min(255) as u8;
+        }
+        for n in whole..dw {
+            let at = sx * n as f32 + ox;
+            let at = if at > 0.0 { at } else { 0.0 };
+            let at = if at > last_col { last_col } else { at };
+            let col = at as i32 as usize;
+            let next = (col + 1).min(w - 1);
+            let part = at - at.trunc();
+            let rest = 1.0 - part;
+            let top = part * above[next] as f32 + rest * above[col] as f32;
+            out[r * dw + n] = ((((rest * below[col] as f32 - top) + part * below[next] as f32) * fraction) + top) as u8;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +206,27 @@ mod tests {
         assert_eq!(steady.mix(&[255u8; 16], 4, 4, 0.05)[0], 205);
         // The caller gone from every pixel: taken as it is.
         assert_eq!(steady.mix(&[0u8; 16], 4, 4, 0.05), &[0u8; 16][..]);
+    }
+
+    #[test]
+    fn the_box_holds_the_caller_with_a_pixel_to_spare() {
+        let (w, h) = (10, 8);
+        let mut mask = vec![0u8; w * h];
+        for row in 3..6 {
+            for col in 4..7 {
+                mask[row * w + col] = 200;
+            }
+        }
+        let found = person_box(&mask, w, h);
+        assert_eq!(found, PersonBox { x: 3, y: 2, w: 5, h: 5, pixels: 9 });
+        assert_eq!(found.scaled((10, 8), (100, 80)), PersonBox { x: 30, y: 20, w: 50, h: 50, pixels: 900 });
+        assert_eq!(person_box(&vec![0u8; w * h], w, h), PersonBox::default());
+    }
+
+    #[test]
+    fn a_resized_flat_picture_stays_flat() {
+        assert_eq!(resize(&[77u8; 12 * 6], 12, 6, 16, 9), vec![77u8; 16 * 9]);
+        assert_eq!(resize(&[77u8; 12 * 6], 12, 6, 5, 3), vec![77u8; 15]);
     }
 
     #[test]

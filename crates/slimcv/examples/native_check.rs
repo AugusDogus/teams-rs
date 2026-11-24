@@ -52,6 +52,12 @@ fn check_post(dir: &str) {
     let mixed = steady.mix(&bytes, w, h, 0.05).to_vec();
     println!("steadied over time: {}", same(&mixed, &after));
     println!("softened: {}", same(&post::soften(&after, w, h), &soft));
+    let found = post::person_box(&soft, w, h);
+    println!("the caller's box: {found:?}, in the frame {:?}", found.scaled((w as i32, h as i32), (1280, 720)));
+    if let (Ok(small), Ok(large)) = (read("xg-in"), read("xg-out")) {
+        println!("the softened mask is what is resized: {}", small == soft);
+        println!("resized to 320x180: {}", same(&post::resize(&small, w, h, 320, 180), &large));
+    }
 }
 
 fn main() {
