@@ -14,4 +14,5 @@
 //! both are done the app runs the module itself (the crate's root).
 
 pub mod net;
+pub mod post;
 pub mod pre;

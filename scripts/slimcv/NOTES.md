@@ -73,3 +73,20 @@ f925 scaled path: each input pixel = 9 samples (3 rows x 3 cols at offsets 0.166
  red = (y + u*-2.1093750547152013e-05) + v*0.012492968700826168 ; green = (y + u*-0.0030570311937481165) + v*-0.006394531112164259 ; blue = (u*0.015830468386411667 + y) + v*1.4062499758438207e-05
  tensor pixel = [blue, green, red, previous mask]. CAUTION: the decompiler prints a*(b/2) as "a * b / 2".
 The ROI changes inside f813 before f925 (was [64,0,96,96] at entry, [48,0,112,96] at f925): the virtual call vtable[19] (f818?) updates it. Still to port: that ROI update and the working-size choice (f199).
+
+## Committed to the repo (cde3135): crates/slimcv/src/native/{net,pre}.rs, examples/native_check.rs, scripts/slimcv (this file is copied there as NOTES.md; keep both in step)
+
+## After the network (c/post-trace-blur.txt; post-trace.js prints calls with args and pointed-at structs)
+In f813: f198 (f_qg) on the output tensor, the output copied into the previous-mask buffer at the ROI, then f495:
+ f552(?, 176, 96, 176, mask 5086432, 176) ; f204(out, 176, 96, 1280, 720) -> person box in working coords {50,0,75,96,..} ; f205/f549(mask 176x96 -> 320x180 at 4145664) ; f183 ;
+ f500(obj, view 564x720 of Y at x=352, ...): f128 x2 (halve 564x720 -> 282x360 -> 141x180), f795 = guided filter radius 6 at 141x180 over three planes (f237 sums, f149 products, f489), f94 x4, f793, f117, f206 ; f212.
+Then in f930: f477 = the blur (f153 x6 down, f172 x3 with f117 up: 80 -> 160 -> 320 -> 640 -> 1280) and f311 = I420 -> BGRA (f422) + f338.
+
+## f495 (mask clean-up), working resolution; settings struct = its 13th argument (module defaults, never changed by the web client)
+settings bytes: [8]=1 temporal smoothing on, [16]=0 erosion off, [17]=0 smoothing off, [28]=1 dilation on (int [8]... see code), [52]=0; ints: [1]=3, [3]=0.05f, [5]=24, [6]=1.5f, [9]=3, [10]=0 (contrast here off), [14]=150, [16]=2.
+1. u8 mask (core int [144]) = trunc(min(x*255, 255) max 0) of the float working mask (core [57], rows [52] x cols [53]).
+2. temporal (history picture core+516: ints [130] h, [131] w, [135] data): o = pixels whose top bit differs between new and history; f = 1 + new pixels with top bit set; r = min(o/f, 1);
+   k = settings float [3] (0.05): weight = k<=0 ? 1 : max(1 - r/k, 0) * -0.9 + 1 ; p = trunc(weight*65536) ; history = ((65536-p)*history + p*new) >> 16. If the history size differs it is reset to the new mask.
+3. dilation f552(src history, w, h, stride, dst core [162], stride), once.
+4. f204(out n, 176, 96, 1280, 720): person box -> full-res {363, 0, 545, 720, ...}. Then f238, f205 (mask -> 320x180 at core [180]), f183, f500 (guided filter), f212.
+golden: post-golden.js -> golden/post.json, post-mask-f32, post-u8a, post-hist-before, post-gu-in (history after), post-gu-out (dilated), post-xg-in/out.

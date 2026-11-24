@@ -9,7 +9,7 @@
 //! native_check GOLDEN_DIR
 //! ```
 use teams_slimcv::native::net::{self, Activation, Tensor};
-use teams_slimcv::native::pre;
+use teams_slimcv::native::{post, pre};
 
 /// The input the network is given, made from the planes, against the module's.
 fn check_pre(dir: &str) {
@@ -38,7 +38,24 @@ fn check_pre(dir: &str) {
     println!("the network's input {}x{}x{}: blue {}, green {}, red {}, previous mask {} of {pixels} pixels bit-exact; worst difference {worst:e} ({:.2} ms)", input.h, input.w, input.c, same[0], same[1], same[2], same[3], took.as_secs_f64() * 1000.);
 }
 
+/// The mask's clean-up at the working size, step by step, against the module's.
+fn check_post(dir: &str) {
+    let read = |name: &str| std::fs::read(format!("{dir}/post-{name}.bin"));
+    let (Ok(mask), Ok(bytes), Ok(before), Ok(after), Ok(soft)) = (read("mask-f32"), read("u8a"), read("hist-before"), read("gu-in"), read("gu-out")) else { return };
+    let mask: Vec<f32> = mask.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let (w, h) = (176, 96);
+    let same = |a: &[u8], b: &[u8]| format!("{} of {} bytes the module's", a.iter().zip(b).filter(|(a, b)| a == b).count(), b.len());
+    let ours = post::to_bytes(&mask);
+    println!("the mask as bytes: {}", same(&ours, &bytes));
+    let mut steady = post::Steady::default();
+    steady.mix(&before, w, h, 0.05);
+    let mixed = steady.mix(&bytes, w, h, 0.05).to_vec();
+    println!("steadied over time: {}", same(&mixed, &after));
+    println!("softened: {}", same(&post::soften(&after, w, h), &soft));
+}
+
 fn main() {
+    check_post(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_pre(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     let dir = std::env::args().nth(1).unwrap_or_else(|| "golden".into());
     let bin = std::fs::read(format!("{dir}/net.bin")).expect("net.bin");
