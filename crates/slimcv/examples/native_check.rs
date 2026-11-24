@@ -9,7 +9,7 @@
 //! native_check GOLDEN_DIR
 //! ```
 use teams_slimcv::native::net::{self, Activation, Tensor};
-use teams_slimcv::native::{post, pre};
+use teams_slimcv::native::{post, pre, refine};
 
 /// The input the network is given, made from the planes, against the module's.
 fn check_pre(dir: &str) {
@@ -60,7 +60,49 @@ fn check_post(dir: &str) {
     }
 }
 
+/// The guided filter that brings the mask to the frame's size, step by
+/// step, each on what the module had and against what it made
+/// (`gs-golden.js`).
+fn check_refine(dir: &str) {
+    let read = |name: &str| std::fs::read(format!("{dir}/gs-{name}.bin"));
+    let floats = |name: &str| -> Vec<f32> { read(name).unwrap_or_default().chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
+    let Ok(crop) = read("halve0-src") else { return };
+    let bytes = |name: &str| read(name).unwrap_or_default();
+    let same = |a: &[u8], b: &[u8]| format!("{} of {} bytes the module's", a.iter().zip(b).filter(|(a, b)| a == b).count(), b.len());
+    let exact = |a: &[f32], b: &[f32]| format!("{} of {} bit-exact, worst difference {:e}", a.iter().zip(b).filter(|(a, b)| a.to_bits() == b.to_bits()).count(), b.len(), a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max));
+    // The crop around the caller is 564x720 in these frames.
+    let (w, h) = (564, crop.len() / 564);
+    let half = refine::halve(&crop, w, w, h);
+    println!("the crop halved: {}", same(&half, &bytes("halve0-dst")));
+    let quarter = refine::halve(&bytes("halve1-src"), w / 2, w / 2, h / 2);
+    println!("halved again: {}", same(&quarter, &bytes("halve1-dst")));
+    let (qw, qh) = (w / 4, h / 4);
+    let (u, v) = refine::halve_chroma(&bytes("apply-uv"), w, w / 2, h / 2);
+    println!("the colours halved: {}, {}", same(&u, &bytes("gf-u")), same(&v, &bytes("gf-v")));
+    let started = std::time::Instant::now();
+    let fit = refine::fit(&bytes("gf-mask"), &bytes("gf-y"), &bytes("gf-u"), &bytes("gf-v"), qw, qh, 6, 1.5);
+    let took = started.elapsed();
+    println!("the fit ({:.2} ms): brightness {}", took.as_secs_f64() * 1000., exact(&fit.y, &floats("gf-c0")));
+    println!("  colours {}; {}", exact(&fit.u, &floats("gf-c1")), exact(&fit.v, &floats("gf-c2")));
+    println!("  what is added {}", exact(&fit.plus, &floats("gf-c3")));
+    for n in 0..4 {
+        let mut plane = floats(&format!("box{n}-in"));
+        refine::window_mean(&mut plane, qw, qh, 6);
+        println!("the fit averaged, plane {n}: {}", exact(&plane, &floats(&format!("box{n}-out"))));
+    }
+    println!("the mask doubled: {}", same(&refine::double(&bytes("up0-src"), qw, qw, qh), &bytes("up0-dst")));
+    let averaged = refine::Fit { y: floats("apply-c0"), u: floats("apply-c1"), v: floats("apply-c2"), plus: floats("apply-c3") };
+    let mut mask = bytes("apply-in");
+    refine::lay(&averaged, (&bytes("apply-y"), w / 2), (&bytes("apply-uv"), w), &mut mask, w / 2, h / 2);
+    println!("the fit laid over the picture: {}", same(&mask, &bytes("apply-out")));
+    println!("doubled again: {}", same(&refine::double(&bytes("up1-src"), w / 2, w / 2, h / 2), &bytes("up1-dst")));
+    let mut mask = bytes("contrast-in");
+    refine::sharpen(&mut mask, 3, 128);
+    println!("sharpened: {}", same(&mask, &bytes("contrast-out")));
+}
+
 fn main() {
+    check_refine(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_post(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_pre(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     let dir = std::env::args().nth(1).unwrap_or_else(|| "golden".into());
