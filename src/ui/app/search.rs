@@ -118,11 +118,7 @@ impl AppRoot {
     pub(super) fn enter_search_mode(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
         self.search_mode = mode;
         self.group_draft.clear();
-        let placeholder = self.search_mode.placeholder();
-        self.search.update(cx, |state, cx| {
-            state.set_value("", window, cx);
-            state.set_placeholder(placeholder, window, cx);
-        });
+        self.search.update(cx, |state, cx| state.set_value("", window, cx));
         self.search_query.clear();
         self.people_results.clear();
         self.message_hits.clear();
@@ -150,27 +146,6 @@ impl AppRoot {
             action,
         };
         match &self.search_mode {
-            SearchMode::Forward(msg_id) => {
-                let items: Vec<PaletteItem> = self
-                    .chats_matching(&q, if q.is_empty() { 12 } else { 8 })
-                    .iter()
-                    .map(|c| chat_item(self, c, PaletteAction::Submenu(SearchMode::ForwardNote { msg_id: msg_id.clone(), conv: c.id.clone(), title: c.title.clone() })))
-                    .collect();
-                groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items });
-            }
-            // The one row is the forward itself, under what is forwarded;
-            // what is typed is the message that goes with it.
-            SearchMode::ForwardNote { msg_id, conv, .. } => {
-                let item = PaletteItem {
-                    id: SharedString::from("forward-send"),
-                    leading: div().size(px(26.)).rounded_full().bg(t.accent).flex().items_center().justify_center().child(icon("forward", 14., gpui::white())).into_any_element(),
-                    title: div().child(if raw.is_empty() { "Forward" } else { "Forward with this message" }).into_any_element(),
-                    subtitle: self.forwarding.as_ref().map(|f| f.preview.clone()),
-                    trailing: None,
-                    action: PaletteAction::ForwardTo { conv: conv.clone(), msg_id: msg_id.clone() },
-                };
-                groups.push(PaletteGroup { label: "Forwarding", items: vec![item] });
-            }
             SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => {
                 let mode = self.search_mode.clone();
                 let action_for = move |p: Person| match mode {
@@ -369,7 +344,7 @@ impl AppRoot {
 
     /// Chats and channels whose title has `q` (all of the recent ones when
     /// it is empty), newest first, without repeats.
-    fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
+    pub(super) fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
         let mut seen: HashSet<String> = HashSet::new();
         self.folders
             .iter()
@@ -384,7 +359,7 @@ impl AppRoot {
     }
 
     /// A chat's second line in the palette: what kind of place it is.
-    fn chat_description(&self, c: &ChatVm) -> Option<String> {
+    pub(super) fn chat_description(&self, c: &ChatVm) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(team) = self.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
             parts.push(format!("Channel in {}", team.name));
@@ -505,7 +480,6 @@ impl AppRoot {
                 self.show_calendar(cx);
                 self.open_new_event(window, cx);
             }
-            PaletteAction::ForwardTo { conv, msg_id } => self.forward_to(conv, &msg_id, cx),
             PaletteAction::Submenu(mode) => self.enter_search_mode(mode, window, cx),
             PaletteAction::Calendar => {
                 self.close_search(cx);
@@ -538,18 +512,14 @@ impl AppRoot {
         let total: usize = groups.iter().map(|g| g.items.len()).sum();
         let highlighted = self.search_ix.min(total.saturating_sub(1));
         let in_submenu = self.search_mode != SearchMode::All;
-        let crumb: Option<SharedString> = match &self.search_mode {
+        let crumb: Option<&str> = match &self.search_mode {
             SearchMode::All => None,
-            SearchMode::People => Some("New chat".into()),
-            SearchMode::NewGroup => Some("New group".into()),
-            SearchMode::Forward(_) => Some("Forward to".into()),
-            SearchMode::ForwardNote { title, .. } => Some(format!("Forward to {}", self.shown_name(title)).into()),
-            SearchMode::Status => Some("Set status".into()),
-            SearchMode::AddMember(_) => Some("Add people".into()),
-            SearchMode::AddToCall => Some("Add to call".into()),
+            SearchMode::People => Some("New chat"),
+            SearchMode::NewGroup => Some("New group"),
+            SearchMode::Status => Some("Set status"),
+            SearchMode::AddMember(_) => Some("Add people"),
+            SearchMode::AddToCall => Some("Add to call"),
         };
-        // What is typed with a forward is its message, not a search.
-        let noting = matches!(self.search_mode, SearchMode::ForwardNote { .. });
 
         let mut results = v_flex()
             .id("search-results")
@@ -572,7 +542,7 @@ impl AppRoot {
                 // The words searched for stand out in a row's second line,
                 // as the official client has them.
                 let subtitle = item.subtitle.map(|s| {
-                    let hits = if noting { Vec::new() } else { term_spans(&s, self.search_query.trim().trim_start_matches('>')) };
+                    let hits = term_spans(&s, self.search_query.trim().trim_start_matches('>'));
                     let mark = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), color: Some(t.text), ..Default::default() };
                     StyledText::new(s).with_highlights(hits.into_iter().map(|r| (r, mark))).into_any_element()
                 });
@@ -670,7 +640,7 @@ impl AppRoot {
                                         .items_center()
                                         .text_size(px(12.))
                                         .text_color(t.text_secondary)
-                                        .child(div().max_w(px(260.)).truncate().child(crumb)),
+                                        .child(crumb),
                                 )
                             })
                             .child(div().flex_1().child(Input::new(&self.search).appearance(false)))
@@ -719,7 +689,7 @@ impl AppRoot {
                             .border_t_1()
                             .border_color(t.border)
                             .child(kbd("↑↓", "Navigate"))
-                            .child(kbd("↵", if noting { "Forward" } else { "Open" }))
+                            .child(kbd("↵", "Open"))
                             .when(in_submenu, |d| d.child(kbd("⌫", "Back")))
                             .child(kbd("Esc", "Close")),
                     ),
@@ -758,7 +728,6 @@ enum PaletteAction {
     /// The group of the draft and me.
     CreateGroup,
     NewMeeting,
-    ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),
     Calendar,
     Activity,

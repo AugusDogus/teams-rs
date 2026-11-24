@@ -313,9 +313,9 @@ impl AppRoot {
         }
         menu = menu.child(row("Forward").on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, _, window, cx| {
                 this.close_layer(overlay::Layer::MsgMenu, cx);
-                this.start_forward(l_forward.clone(), cx);
+                this.start_forward(l_forward.clone(), window, cx);
             }),
         ));
         menu = menu.child(menu::separator(&t));
@@ -1316,7 +1316,7 @@ impl AppRoot {
             gpui::MouseButton::Left,
             {
                 let loc = loc.clone();
-                cx.listener(move |this, _, _, cx| this.start_forward(loc.clone(), cx))
+                cx.listener(move |this, _, window, cx| this.start_forward(loc.clone(), window, cx))
             },
         ));
         if from_me {

@@ -15,7 +15,7 @@
 //! `priority`; modals rise and fade through [`crate::ui::motion::modal_in`].
 //!
 //! On this primitive: the text/recap/video and duration/new-section/event
-//! dialogs (modals), and the reaction, message, members, calendars, image,
+//! and forward dialogs (modals), and the reaction, message, members, calendars, image,
 //! presence and sidebar menus (popovers). Deliberately not: the lightbox
 //! (its backdrop pans and zooms), the event flyout (its backdrop opens the
 //! full dialog on a double click), and search, the call and the pre-join
@@ -223,6 +223,7 @@ pub(in crate::ui) enum Layer {
     GifPicker,
     RenameDialog,
     AddMemberDialog,
+    ForwardDialog,
     EventPicker,
     NewEventForm,
     EventMenu,
@@ -237,10 +238,11 @@ pub(in crate::ui) enum Layer {
 
 impl Layer {
     /// Topmost first.
-    const STACK: [Layer; 31] = [
+    const STACK: [Layer; 32] = [
         Layer::MattingSetup,
         Layer::DeleteConfirm,
         Layer::AddMemberDialog,
+        Layer::ForwardDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,
         Layer::VideoPlayer,
@@ -301,6 +303,7 @@ impl AppRoot {
             Layer::GifPicker => self.gif_picker.is_some(),
             Layer::RenameDialog => self.rename_dialog.is_some(),
             Layer::AddMemberDialog => self.add_member_dialog.is_some(),
+            Layer::ForwardDialog => self.forward.is_some(),
             Layer::EventPicker => self.new_event.as_ref().is_some_and(|d| d.picker.is_some()) || !self.attendee_results.is_empty(),
             Layer::NewEventForm => self.new_event.is_some(),
             Layer::OrgModal => self.org_modal.is_some(),
@@ -355,6 +358,10 @@ impl AppRoot {
             Layer::GifPicker => self.gif_picker = None,
             Layer::RenameDialog => self.rename_dialog = None,
             Layer::AddMemberDialog => self.add_member_dialog = None,
+            Layer::ForwardDialog => {
+                self.forward = None;
+                chat!(self).composer_focus_pending = true;
+            }
             Layer::EventPicker => {
                 if let Some(d) = self.new_event.as_mut() {
                     d.picker = None;

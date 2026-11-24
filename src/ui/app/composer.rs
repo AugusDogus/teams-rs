@@ -118,48 +118,6 @@ impl AppRoot {
         });
     }
 
-    /// Forward: the search overlay narrowed to chats; picking one asks for
-    /// a message to send with it, and Enter forwards through the service's
-    /// own forward call.
-    pub(in crate::ui) fn start_forward(&mut self, loc: MsgLoc, cx: &mut Context<Self>) {
-        let Some((id, preview, cards)) = self.msg_at(&loc).map(|m| (m.id.clone(), Self::preview_of_message(m).text, m.kept_properties.get("cards").cloned())) else { return };
-        let Some(source) = self.loc_conv(&loc) else { return };
-        self.forwarding = Some(Forwarding { source, preview, cards: cards.unwrap_or_else(|| "[]".into()) });
-        self.search_open = true;
-        self.search_mode = SearchMode::Forward(id);
-        self.search_focus_pending = true;
-        chat!(self).msg_menu = None;
-        cx.notify();
-    }
-
-    /// Forward `msg_id` to `conv_id`, with what the palette's field holds
-    /// as the message sent above it.
-    pub(super) fn forward_to(&mut self, conv_id: String, msg_id: &str, cx: &mut Context<Self>) {
-        let note = self.search_query.trim();
-        let note = if note.is_empty() { String::new() } else { crate::util::compose_html(note) };
-        self.close_search(cx);
-        let Some(Forwarding { source, cards, .. }) = self.forwarding.take() else { return };
-        let same = chat!(self).selected.as_deref() == Some(conv_id.as_str());
-        let client = self.client.clone();
-        let msg_id = msg_id.to_string();
-        let pane = self.pane;
-        self.spawn_api(
-            cx,
-            async move { client.forward_messages(&source, &[msg_id], &[conv_id], &note, &cards).await },
-            move |this, result, cx| match this.entered(pane, result) {
-                Ok(()) => {
-                    this.status = None;
-                    if same {
-                        this.load_messages(true, cx);
-                    }
-                }
-                Err(e) => this.status = Some(format!("Forward failed: {e}")),
-            },
-        );
-        self.status = Some("Forwarding…".into());
-        cx.notify();
-    }
-
     /// Chip over the composer while editing or replying.
     /// What is attached to the composer box's top edge (T3 Code's
     /// ComposerBanner.Dock, the other way round): the typing tab at its
