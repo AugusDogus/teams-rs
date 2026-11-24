@@ -7,13 +7,18 @@
 //! run by [`matting`]: in this process on ONNX Runtime's WebGPU provider,
 //! or, on an NVIDIA card with the TensorRT for RTX runtime fetched, in the
 //! `teams-matting-nv` helper process. Either way it runs on its own thread
-//! with a one-frame mailbox: the camera thread hands it the latest frame and
-//! composites (see [`room`]) with the latest alpha it has, so the camera's
-//! rate never waits on the model.
+//! with a one-frame mailbox, so the camera's rate never waits on the model:
+//! the camera thread hands it the latest frame, keeps the frame (see
+//! [`Held`]), and what goes out is the newest frame whose own alpha has
+//! come back, composited with it (see [`room`]). The picture is behind the
+//! camera by the model's time for a frame; the matte is never behind the
+//! picture, which is what a matte laid over a later frame is: the person
+//! has moved, and their outline trails after them.
 
 mod matting;
 mod room;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -22,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use teams_matting::frame;
 use teams_matting::refine::Refiner;
 
-pub use matting::{matting_status, Matting, MattingLease, MattingStatus, Plan};
+pub use matting::{matting_status, Matted, Matting, MattingLease, MattingStatus, Plan};
 use room::{composite, Blur, Picture, Room};
 
 /// What is done with the room behind the caller.
@@ -68,10 +73,76 @@ pub struct BackgroundEffect {
     /// The matte fitted to each frame along its edges.
     refiner: Refiner,
     square: Vec<u8>,
-    /// For the log: frames and time spent compositing, since the last report.
+    /// The frames handed to the model, until their alphas come back.
+    held: Held,
+    /// What last went out: a frame composited with its own alpha, its
+    /// number and its size. It goes out again until the next is ready.
+    shown: Option<Shown>,
+    /// For the log: frames and time spent compositing, and how long after
+    /// their capture the frames shown went out, since the last report.
     frames: u32,
     spent: f32,
+    behind: f32,
+    paired: u32,
     reported: Instant,
+}
+
+/// A frame composited with its own alpha.
+struct Shown {
+    frame: u64,
+    rgb: Vec<u8>,
+    w: usize,
+    h: usize,
+}
+
+/// The most frames kept waiting for their alphas: what the camera takes in
+/// a quarter of a second, far past the model's time for one.
+const HELD_MAX: usize = 8;
+
+/// The frames handed to the model, each under the number its alpha comes
+/// back with, oldest first. Only the latest handed in is ever taken by the
+/// model (its mailbox holds one), so most wait for nothing and are dropped
+/// when a later frame's alpha arrives.
+#[derive(Default)]
+struct Held {
+    frames: VecDeque<HeldFrame>,
+    /// Buffers of frames let go, for the next ones.
+    spare: Vec<Vec<u8>>,
+}
+
+struct HeldFrame {
+    number: u64,
+    rgb: Vec<u8>,
+    w: usize,
+    h: usize,
+    taken: Instant,
+}
+
+impl Held {
+    fn push(&mut self, number: u64, rgb: &[u8], w: usize, h: usize) {
+        while self.frames.len() >= HELD_MAX {
+            if let Some(old) = self.frames.pop_front() {
+                self.spare.push(old.rgb);
+            }
+        }
+        let mut copy = self.spare.pop().unwrap_or_default();
+        copy.clear();
+        copy.extend_from_slice(rgb);
+        self.frames.push_back(HeldFrame { number, rgb: copy, w, h, taken: Instant::now() });
+    }
+
+    /// The frame `number`, and with it gone every frame before it.
+    fn take(&mut self, number: u64) -> Option<HeldFrame> {
+        let at = self.frames.iter().position(|f| f.number == number)?;
+        for old in self.frames.drain(..at) {
+            self.spare.push(old.rgb);
+        }
+        self.frames.pop_front()
+    }
+
+    fn clear(&mut self) {
+        self.frames.clear();
+    }
 }
 
 impl BackgroundEffect {
@@ -87,11 +158,25 @@ impl BackgroundEffect {
             blur: Blur::default(),
             refiner: Refiner::default(),
             square: Vec::new(),
+            held: Held::default(),
+            shown: None,
             frames: 0,
             spent: 0.,
+            behind: 0.,
+            paired: 0,
             reported: Instant::now(),
         };
         effect.set(background);
+        effect
+    }
+
+    /// The effect on an engine of the test's own.
+    #[cfg(test)]
+    fn on(background: Background, matting: MattingLease) -> Self {
+        let mut effect = Self::new(Background::Off);
+        effect.requested = background.clone();
+        effect.background = background;
+        effect.matting = Some(matting);
         effect
     }
 
@@ -103,6 +188,9 @@ impl BackgroundEffect {
             return;
         }
         self.requested = background.clone();
+        // (What was held or shown was of the last choice.)
+        self.held.clear();
+        self.shown = None;
         if background == Background::Off {
             self.background = Background::Off;
             self.picture = None;
@@ -159,7 +247,10 @@ impl BackgroundEffect {
         self.matting.as_ref().is_some_and(|m| m.latest().is_some())
     }
 
-    /// Apply the effect to the frame in place.
+    /// Apply the effect: `rgb` comes back as the newest frame the model
+    /// has answered for, composited with that frame's own alpha (the same
+    /// one again until the next answer), so the matte and the picture are
+    /// of one moment.
     pub fn apply(&mut self, rgb: &mut [u8], w: usize, h: usize) {
         let Some(matting) = self.matting.as_ref() else { return };
         if w == 0 || h == 0 || rgb.len() < w * h * 3 {
@@ -167,37 +258,154 @@ impl BackgroundEffect {
         }
         let started = Instant::now();
         frame::squash(rgb, w, h, matting.side(), &mut self.square);
-        matting.submit(std::mem::take(&mut self.square));
-        // Until the model has spoken (loading, or a fresh camera), the
-        // frame is all room: nothing of the real background ever goes out
-        // with the effect on, and the caller appears with the first alpha.
-        let alpha = matting.latest();
-        let room = match (&self.background, self.picture.as_mut()) {
-            (Background::Image(_), Some(picture)) => Room::Picture(picture.fitted(w, h)),
-            _ => {
-                let (small, sw, sh) = self.blur.small(rgb, w, h);
-                Room::Blurred(small, sw, sh)
+        let number = matting.submit(std::mem::take(&mut self.square));
+        self.held.push(number, &rgb[..w * h * 3], w, h);
+        let latest = matting.latest();
+        // The model has answered for a frame held here: that frame, with
+        // its alpha, is what is shown from now.
+        if let Some(matted) = latest.as_ref().filter(|m| self.shown.as_ref().is_none_or(|s| s.frame != m.frame)) {
+            if let Some(mut held) = self.held.take(matted.frame) {
+                self.behind += held.taken.elapsed().as_secs_f32() * 1000.;
+                self.paired += 1;
+                Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, &mut held.rgb, held.w, held.h, Some(&matted.alpha));
+                if let Some(old) = self.shown.replace(Shown { frame: held.number, rgb: held.rgb, w: held.w, h: held.h }) {
+                    self.held.spare.push(old.rgb);
+                }
             }
-        };
-        let fitted = alpha.as_ref().filter(|a| a.present).map(|a| {
-            self.refiner.fit(&a.data, a.side, rgb, w, h);
-            self.refiner.coefficients()
-        });
-        composite(rgb, w, h, fitted, room);
+        }
+        match (&self.shown, &latest) {
+            (Some(shown), Some(_)) if (shown.w, shown.h) == (w, h) => rgb[..w * h * 3].copy_from_slice(&shown.rgb),
+            // Nothing of this size composited yet (the camera has just
+            // changed its size, or the engine was already running for
+            // another camera loop): this frame with the latest alpha, a
+            // moment out of step, rather than the caller gone for a frame
+            // or two. Until the model has spoken at all (loading, a fresh
+            // camera) the frame is all room: nothing of the real background
+            // ever goes out with the effect on, and the caller appears
+            // with the first alpha.
+            _ => {
+                self.shown = None;
+                Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, rgb, w, h, latest.as_ref().map(|m| &m.alpha));
+            }
+        }
         self.frames += 1;
         self.spent += started.elapsed().as_secs_f32() * 1000.;
         if self.reported.elapsed().as_secs() >= 10 {
-            log::info!("background: {:?} at {}x{}, compositing {:.1} ms a frame over {} frames", self.background, w, h, self.spent / self.frames.max(1) as f32, self.frames);
+            log::info!(
+                "background: {:?} at {}x{}, compositing {:.1} ms a frame over {} frames; {} went out with their own alpha, {:.0} ms after the camera took them",
+                self.background,
+                w,
+                h,
+                self.spent / self.frames.max(1) as f32,
+                self.frames,
+                self.paired,
+                self.behind / self.paired.max(1) as f32
+            );
             self.frames = 0;
             self.spent = 0.;
+            self.behind = 0.;
+            self.paired = 0;
             self.reported = Instant::now();
         }
+    }
+
+    /// Lay the room into `rgb` where `alpha` (of this frame) says the
+    /// caller isn't; with no alpha, or no one in view, everywhere.
+    #[allow(clippy::too_many_arguments)]
+    fn lay(background: &Background, picture: Option<&mut Picture>, blur: &mut Blur, refiner: &mut Refiner, rgb: &mut [u8], w: usize, h: usize, alpha: Option<&teams_matting::AlphaFrame>) {
+        let room = match (background, picture) {
+            (Background::Image(_), Some(picture)) => Room::Picture(picture.fitted(w, h)),
+            _ => {
+                let (small, sw, sh) = blur.small(rgb, w, h);
+                Room::Blurred(small, sw, sh)
+            }
+        };
+        let fitted = alpha.filter(|a| a.present).map(|a| {
+            refiner.fit(&a.data, a.side, rgb, w, h);
+            refiner.coefficients()
+        });
+        composite(rgb, w, h, fitted, room);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model that takes its time: the person is wherever the frame is
+    /// bright.
+    struct Slow(std::time::Duration);
+
+    impl matting::Backend for Slow {
+        fn alpha(&mut self, rgb_square: &[u8]) -> anyhow::Result<teams_matting::AlphaFrame> {
+            std::thread::sleep(self.0);
+            let side = teams_matting::SIDE;
+            let half = side / 2;
+            let data = (0..half * half).map(|i| if rgb_square[((i / half) * 2 * side + (i % half) * 2) * 3] > 128 { 1. } else { 0. }).collect();
+            Ok(teams_matting::AlphaFrame { data, side: half, present: true })
+        }
+
+        fn reset(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frame_goes_out_with_the_alpha_made_from_it() {
+        // A white square crossing a black room, a third of its width a
+        // frame, the model three frames slow. Laid over the frame of the
+        // moment, the alpha is where the square was: the square comes out
+        // blurred into the room but for the strip the two share. Laid over
+        // its own frame, the square comes out whole.
+        const W: usize = 128;
+        const SQUARE: usize = 24;
+        let frame = |n: usize| {
+            let mut rgb = vec![0u8; W * W * 3];
+            let x0 = 8 + (n * 8) % (W - SQUARE - 16);
+            for y in 40..40 + SQUARE {
+                for x in x0..x0 + SQUARE {
+                    rgb[(y * W + x) * 3..(y * W + x) * 3 + 3].copy_from_slice(&[255, 255, 255]);
+                }
+            }
+            rgb
+        };
+        let mut effect = BackgroundEffect::on(Background::Blur, MattingLease::of(Slow(std::time::Duration::from_millis(30))));
+        let mut whole = 0;
+        for n in 0..40 {
+            let mut rgb = frame(n);
+            effect.apply(&mut rgb, W, W);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if effect.shown.is_none() {
+                continue;
+            }
+            let white = rgb.chunks_exact(3).filter(|p| p.iter().all(|c| *c >= 250)).count();
+            assert!(white * 10 >= SQUARE * SQUARE * 8, "frame {n}: {white} of the square's {} pixels came out sharp", SQUARE * SQUARE);
+            whole += 1;
+        }
+        assert!(whole >= 10, "only {whole} frames went out with an alpha");
+    }
+
+    #[test]
+    fn frames_are_held_until_their_alpha_and_no_longer() {
+        let mut held = Held::default();
+        for number in 1..=3 {
+            held.push(number, &[number as u8; 12], 2, 2);
+        }
+        // The model answered for the second: the first waited for nothing.
+        let frame = held.take(2).expect("the second frame is held");
+        assert_eq!((frame.number, frame.rgb[0]), (2, 2));
+        assert!(held.take(1).is_none());
+        assert_eq!(held.frames.len(), 1);
+        // An alpha for a frame never held here (another camera loop's).
+        assert!(held.take(9).is_none());
+        assert_eq!(held.frames.len(), 1);
+        // No more are kept than the model could be behind by.
+        for number in 10..40 {
+            held.push(number, &[0; 12], 2, 2);
+        }
+        assert_eq!(held.frames.len(), HELD_MAX);
+        assert_eq!(held.frames.back().map(|f| f.number), Some(39));
+    }
 
     #[test]
     fn backgrounds_have_labels_and_round_trip() {

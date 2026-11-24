@@ -109,10 +109,23 @@ fn helper_binary() -> Option<PathBuf> {
     [dir.join("teams-matting-nv"), dir.join("../release/teams-matting-nv")].into_iter().find(|p| p.is_file())
 }
 
+/// An alpha and the frame it was made from: the number [`Matting::submit`]
+/// gave that frame, so whoever lays the alpha in lays it over that frame
+/// and not a later one (the person has moved by then, and the matte trails
+/// behind them).
+pub struct Matted {
+    pub frame: u64,
+    pub alpha: AlphaFrame,
+}
+
+/// The numbers frames are handed in under, one run for the process: two
+/// camera loops on the one engine never take each other's alpha for theirs.
+static NEXT_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 #[derive(Default)]
 struct Mailbox {
-    /// The latest frame handed in, not yet taken.
-    frame: Option<Vec<u8>>,
+    /// The latest frame handed in, not yet taken, and its number.
+    frame: Option<(u64, Vec<u8>)>,
     /// Forget the person before the next frame (a new camera).
     reset: bool,
     stop: bool,
@@ -172,7 +185,7 @@ pub fn matting_status() -> MattingStatus {
 /// The matting on its own thread.
 pub struct Matting {
     inbox: Arc<(Mutex<Mailbox>, Condvar)>,
-    latest: Arc<Mutex<Option<Arc<AlphaFrame>>>>,
+    latest: Arc<Mutex<Option<Arc<Matted>>>>,
     /// Taken by whoever joins it: the drop, or [`Matting::shutdown`].
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     side: usize,
@@ -254,13 +267,19 @@ impl Matting {
     /// Start matting under `plan` (whose packs must be fetched). Frames
     /// handed in before the model is loaded are dropped.
     fn start(plan: Plan) -> Self {
+        Self::start_with(move || backend_for(&plan))
+    }
+
+    /// Start matting on the backend `make` gives (made on the matting
+    /// thread: loading a model takes seconds).
+    fn start_with(make: impl FnOnce() -> Result<(Box<dyn Backend>, &'static str)> + Send + 'static) -> Self {
         let inbox: Arc<(Mutex<Mailbox>, Condvar)> = Default::default();
-        let latest: Arc<Mutex<Option<Arc<AlphaFrame>>>> = Default::default();
+        let latest: Arc<Mutex<Option<Arc<Matted>>>> = Default::default();
         let (inbox2, latest2) = (inbox.clone(), latest.clone());
         let thread = std::thread::Builder::new()
             .name("teams-matting".into())
             .spawn(move || {
-                if let Err(e) = matting_thread(plan, &inbox2, &latest2) {
+                if let Err(e) = make().and_then(|(backend, name)| matting_thread(backend, name, &inbox2, &latest2)) {
                     log::warn!("background: matting stopped ({e:#}); with a background on, the room alone goes out");
                     // No alpha from a dead engine: the last one must not go
                     // on compositing over a moving person.
@@ -279,17 +298,20 @@ impl Matting {
     }
 
     /// Hand in the latest frame (`side` by `side` RGB); an earlier one not
-    /// yet taken is dropped.
-    pub fn submit(&self, rgb_square: Vec<u8>) {
+    /// yet taken is dropped, and never gets an alpha. The number is the
+    /// frame's, which its alpha comes back under ([`Matted::frame`]).
+    pub fn submit(&self, rgb_square: Vec<u8>) -> u64 {
+        let number = NEXT_FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (lock, cv) = &*self.inbox;
         if let Ok(mut m) = lock.lock() {
-            m.frame = Some(rgb_square);
+            m.frame = Some((number, rgb_square));
             cv.notify_one();
         }
+        number
     }
 
-    /// The latest alpha, if any yet.
-    pub fn latest(&self) -> Option<Arc<AlphaFrame>> {
+    /// The latest alpha, if any yet, and the frame it is of.
+    pub fn latest(&self) -> Option<Arc<Matted>> {
         self.latest.lock().ok().and_then(|l| l.clone())
     }
 
@@ -313,9 +335,17 @@ impl Drop for Matting {
     }
 }
 
+#[cfg(test)]
+impl MattingLease {
+    /// An engine of the test's own on `backend`, apart from the process's.
+    pub(super) fn of(backend: impl Backend + Send + 'static) -> Self {
+        Self(Arc::new(Matting::start_with(move || Ok((Box::new(backend) as Box<dyn Backend>, "test")))))
+    }
+}
+
 /// What the mailbox hands the matting thread.
 enum Job {
-    Frame(Vec<u8>),
+    Frame(u64, Vec<u8>),
     Reset,
 }
 
@@ -330,21 +360,22 @@ fn next_job(inbox: &(Mutex<Mailbox>, Condvar)) -> Option<Job> {
         if std::mem::take(&mut m.reset) {
             return Some(Job::Reset);
         }
-        if let Some(f) = m.frame.take() {
-            return Some(Job::Frame(f));
+        if let Some((number, f)) = m.frame.take() {
+            return Some(Job::Frame(number, f));
         }
         m = cv.wait(m).ok()?;
     }
 }
 
 /// Where the frames go: an engine in this process or the helper's.
-trait Backend {
+pub(super) trait Backend {
     fn alpha(&mut self, rgb_square: &[u8]) -> Result<AlphaFrame>;
     fn reset(&mut self) -> Result<()>;
 }
 
-fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<Option<Arc<AlphaFrame>>>) -> Result<()> {
-    let (mut backend, name): (Box<dyn Backend>, &str) = match &plan {
+/// The backend `plan` names, loaded, and what the log calls it.
+fn backend_for(plan: &Plan) -> Result<(Box<dyn Backend>, &'static str)> {
+    Ok(match plan {
         Plan::Nvidia { helper, runtime, model } => match Helper::start(helper, *runtime, *model) {
             Ok(h) => (Box::new(h), plan.name()),
             Err(e) => {
@@ -357,11 +388,14 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
         Plan::WebGpu { model } => (Box::new(Local::start(*model)?), plan.name()),
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         Plan::Vision => (Box::new(Helper::spawn(macos::helper().arg("segment"), "Apple Vision")?), plan.name()),
-    };
+    })
+}
+
+fn matting_thread(mut backend: Box<dyn Backend>, name: &str, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<Option<Arc<Matted>>>) -> Result<()> {
     let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
     while let Some(job) = next_job(inbox) {
-        let frame = match job {
-            Job::Frame(f) => f,
+        let (number, frame) = match job {
+            Job::Frame(number, f) => (number, f),
             Job::Reset => {
                 backend.reset()?;
                 // Here, after any frame that was in flight: an alpha of the
@@ -375,7 +409,7 @@ fn matting_thread(plan: Plan, inbox: &(Mutex<Mailbox>, Condvar), latest: &Mutex<
         let started = Instant::now();
         let alpha = backend.alpha(&frame)?;
         if let Ok(mut l) = latest.lock() {
-            *l = Some(Arc::new(alpha));
+            *l = Some(Arc::new(Matted { frame: number, alpha }));
         }
         frames += 1;
         spent += started.elapsed().as_secs_f32() * 1000.;
@@ -540,11 +574,11 @@ mod tests {
     #[test]
     fn the_mailbox_keeps_only_the_latest_frame_resets_first_and_stops() {
         let inbox: (Mutex<Mailbox>, Condvar) = Default::default();
-        inbox.0.lock().unwrap().frame = Some(vec![1]);
-        inbox.0.lock().unwrap().frame = Some(vec![2]);
+        inbox.0.lock().unwrap().frame = Some((1, vec![1]));
+        inbox.0.lock().unwrap().frame = Some((2, vec![2]));
         inbox.0.lock().unwrap().reset = true;
         assert!(matches!(next_job(&inbox), Some(Job::Reset)));
-        assert!(matches!(next_job(&inbox), Some(Job::Frame(f)) if f == vec![2]));
+        assert!(matches!(next_job(&inbox), Some(Job::Frame(2, f)) if f == vec![2]));
         inbox.0.lock().unwrap().stop = true;
         assert!(next_job(&inbox).is_none());
     }

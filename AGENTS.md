@@ -262,6 +262,26 @@ forwarded in a `<blockquote itemtype="http://schema.skype.com/Forward">`,
 which the transcript draws as a box headed by who it is from
 (`html::split_forward`, `body_pieces`).
 
+### Camera backgrounds
+
+The caller is matted out of each camera frame (`crates/matting`,
+SAM2Matting tracked SAMURAI's way) and the room blurred or replaced
+(`crates/call/src/call/background`). The model runs on its own thread and
+answers for the latest frame handed to it; the camera loop keeps each frame
+it hands in and sends out the newest one whose own alpha has come back
+(`Held`, `Matted::frame`), so the picture is behind the camera by the
+model's time for a frame and the matte is never behind the picture. Laid
+over the frame of the moment, as it was until 2026-11-24, the matte trailed
+the caller by that time: a smear after a turning head, and a waved hand
+gone. On an NVIDIA card the model runs in the `teams-matting-nv` helper on
+TensorRT for RTX (about 20 ms a frame against WebGPU's 80), found beside the
+app's binary; `scripts/remote-build.sh --release` builds and fetches it
+(until 2026-11-24 it did neither, and the app said so in its log and matted
+on WebGPU). `teams.log` says every ten seconds which backend is matting, its
+time for a frame, and how long after the camera took them the frames went
+out. Trying it needs the camera and the GPU of the desktop: not while Augie
+is in a call.
+
 ### Forced colours
 
 Text pasted into Teams from a dark app can carry that app's text colour
