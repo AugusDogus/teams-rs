@@ -1,0 +1,13 @@
+[package]
+name = "teams-slimcv"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "The official Teams web client's camera segmentation module (SlimCV, WebAssembly), run outside a browser"
+
+# The module itself is Microsoft's and is never in this repository: the app
+# fetches it, and the script that loads it, from the official client's CDN.
+[dependencies]
+wasmtime = { version = "49", default-features = false, features = ["runtime", "cranelift", "std"] }
+anyhow = "1"
+log = "0.4"

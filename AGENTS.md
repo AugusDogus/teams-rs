@@ -134,7 +134,8 @@ crates/model/        teams-model: the UI model, nothing that draws (view models,
                      message HTML, sidebar rows); the app re-exports it by old names
 crates/call/         teams-call: calls and media, recordings, transcripts
 crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
-crates/matting*/     the camera's person matting (and its NVIDIA helper)
+crates/slimcv/       the official web client's camera segmentation module, run on Wasmtime
+crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
 ```
 
 The app, the model and the call crate name the backend's modules as
@@ -264,23 +265,47 @@ which the transcript draws as a box headed by who it is from
 
 ### Camera backgrounds
 
-The caller is matted out of each camera frame (`crates/matting`,
-SAM2Matting tracked SAMURAI's way) and the room blurred or replaced
-(`crates/call/src/call/background`). The model runs on its own thread and
-answers for the latest frame handed to it; the camera loop keeps each frame
-it hands in and sends out the newest one whose own alpha has come back
-(`Held`, `Matted::frame`), so the picture is behind the camera by the
-model's time for a frame and the matte is never behind the picture. Laid
-over the frame of the moment, as it was until 2026-11-24, the matte trailed
-the caller by that time: a smear after a turning head, and a waved hand
-gone. On an NVIDIA card the model runs in the `teams-matting-nv` helper on
-TensorRT for RTX (about 20 ms a frame against WebGPU's 80), found beside the
-app's binary; `scripts/remote-build.sh --release` builds and fetches it
-(until 2026-11-24 it did neither, and the app said so in its log and matted
-on WebGPU). `teams.log` says every ten seconds which backend is matting, its
-time for a frame, and how long after the camera took them the frames went
-out. Trying it needs the camera and the GPU of the desktop: not while Augie
-is in a call.
+The camera's background is cut by the official web client's own module:
+Microsoft's SlimCV, the WebAssembly file Teams runs in a browser (a small
+network on the CPU that answers every frame, then erodes, smooths, dilates
+and upscales its mask and lays the blur or the picture in). `crates/slimcv`
+runs it as it is on Wasmtime, and `crates/call/src/call/background/official.rs`
+puts each camera frame through it in the camera loop: about 8 ms a 720p
+frame on one core, no GPU, the result byte for byte what the module gives
+under Node (`crates/slimcv/examples/segment.rs` is the probe that was
+compared). Nothing of Microsoft's is in the repository: the module and the
+script the web client loads it with are a pack (`OFFICIAL_SEGMENTATION` in
+`crates/matting/src/pack.rs`), fetched from the web client's CDN under
+their hashes, by Augie's decision (2026-11-24). The names are of one build
+of the client; a new build means new URLs and hashes there.
+
+The module is an Emscripten build whose 31 imports and its exports are
+single letters that change with each build, so nothing names them: the
+loader script is read (`crates/slimcv/src/glue.rs`) for its import table
+and each import is told by its type and by what its function's body
+mentions, a fingerprint (`Glue::import`). Most do nothing here; the host
+records the bound class's constructor and methods as the module registers
+them (`SegmentationApi`: `GetFramePointer`, `SegmentFrame`, `SetVideoEffect`
+1 for blur and 16 for a picture, `GetBackgroundPointer`, `UpdateBackground`)
+and calls them through the module's table, and takes the frame's result
+from the one piece of inline script the module has (mask, frame, width,
+height, error). The web client leaves the module's other settings at their
+defaults but frame sub-sampling (2), which changes nothing for RGBA frames.
+From a wide shot with someone small and far off the module gives an empty
+mask: it is a webcam's segmenter.
+
+Where the module can't be run (a loader its fingerprints no longer fit),
+the log says so and the earlier pipeline mattes instead: SAM2Matting
+tracked SAMURAI's way (`crates/matting`), on its own thread, the camera
+loop keeping each frame it hands in and sending out the newest one whose
+own alpha has come back (`Held`, `Matted::frame`; laid over the frame of
+the moment, as it was until 2026-11-24, the matte trailed the caller). On
+an NVIDIA card that model runs in the `teams-matting-nv` helper on TensorRT
+for RTX, found beside the app's binary; `scripts/remote-build.sh --release`
+builds and fetches it. `teams.log` says every ten seconds what is matting
+and its time for a frame. Trying any of it on the camera needs the desktop:
+not while Augie is in a call. The module itself can be run anywhere (the
+build server has no GPU): the ignored test in `official.rs` says how.
 
 ### Forced colours
 

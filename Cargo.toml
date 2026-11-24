@@ -83,10 +83,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [workspace]
 # The root package is a member without being named (named as ".", every
 # path under the root counts as one, the vendor trees included).
-members = ["crates/core", "crates/model", "crates/call", "crates/probes", "crates/matting", "crates/matting-nv"]
+members = ["crates/core", "crates/model", "crates/call", "crates/probes", "crates/matting", "crates/matting-nv", "crates/slimcv"]
 # The app and what it is built from; the NVIDIA matting helper is built on
 # its own (see crates/matting-nv).
-default-members = [".", "crates/core", "crates/model", "crates/call", "crates/probes"]
+default-members = [".", "crates/core", "crates/model", "crates/call", "crates/probes", "crates/slimcv"]
 # The vendored zed and gpui-component trees are their own workspaces; path
 # dependencies under our root would otherwise be pulled in as members.
 exclude = ["vendor"]
@@ -104,6 +104,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg"] }
 teams-matting = { path = "crates/matting" }
+teams-slimcv = { path = "crates/slimcv" }
 ort = { version = "2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native", "webgpu"] }
 cosmic-text = "0.19"
 hdrhistogram = "7"

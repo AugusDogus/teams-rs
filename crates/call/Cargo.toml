@@ -15,6 +15,7 @@ image.workspace = true
 # Camera background effects: SAM2Matting on ONNX Runtime's WebGPU provider
 # (crates/matting; the NVIDIA helper in crates/matting-nv is built apart).
 teams-matting.workspace = true
+teams-slimcv.workspace = true
 ort.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true

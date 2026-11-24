@@ -6,7 +6,10 @@
 //! The matting is SAM2Matting on the GPU (see the `teams-matting` crate),
 //! run by [`matting`]: in this process on ONNX Runtime's WebGPU provider,
 //! or, on an NVIDIA card with the TensorRT for RTX runtime fetched, in the
-//! `teams-matting-nv` helper process. Either way it runs on its own thread
+//! `teams-matting-nv` helper process. (That is what mattes where the
+//! official client's own module can't be run; where it can, which is the
+//! plan, the frame goes through that module in the camera loop itself:
+//! see [`official`].) Either way it runs on its own thread
 //! with a one-frame mailbox, so the camera's rate never waits on the model:
 //! the camera thread hands it the latest frame, keeps the frame (see
 //! [`Held`]), and what goes out is the newest frame whose own alpha has
@@ -16,6 +19,7 @@
 //! has moved, and their outline trails after them.
 
 mod matting;
+mod official;
 mod room;
 
 use std::collections::VecDeque;
@@ -68,6 +72,9 @@ pub struct BackgroundEffect {
     /// an unreadable picture; off without the weights).
     background: Background,
     matting: Option<MattingLease>,
+    /// The official client's module, when that is what mattes: the frame
+    /// goes through it here and nothing below is used.
+    official: Option<official::Official>,
     picture: Option<Picture>,
     blur: Blur,
     /// The matte fitted to each frame along its edges.
@@ -154,6 +161,7 @@ impl BackgroundEffect {
             requested: Background::Off,
             background: Background::Off,
             matting: None,
+            official: None,
             picture: None,
             blur: Blur::default(),
             refiner: Refiner::default(),
@@ -195,7 +203,11 @@ impl BackgroundEffect {
             self.background = Background::Off;
             self.picture = None;
             self.matting = None;
+            self.official = None;
             return;
+        }
+        if let Some(official) = self.official.as_mut() {
+            official.forget_picture();
         }
         self.picture = None;
         let background = match &background {
@@ -211,20 +223,27 @@ impl BackgroundEffect {
             },
             _ => background,
         };
-        if self.matting.is_none() {
-            let plan = Plan::for_this_machine();
-            if !plan.ready() {
-                log::warn!("background: the matting weights aren't fetched; the camera goes out as it is");
-                self.background = Background::Off;
-                self.picture = None;
-                return;
+        if self.matting.is_none() && self.official.is_none() {
+            match Plan::for_this_machine() {
+                plan if !plan.ready() => {
+                    log::warn!("background: what the camera's background needs isn't fetched; the camera goes out as it is");
+                    self.background = Background::Off;
+                    self.picture = None;
+                    return;
+                }
+                Plan::Official { module } => self.official = Some(official::Official::start(module)),
+                plan => self.track(plan),
             }
-            let matting = Matting::shared(plan);
-            // A fresh camera: whatever it followed before is gone.
-            matting.reset();
-            self.matting = Some(matting);
         }
         self.background = background;
+    }
+
+    /// Matte with the process's tracking engine, started under `plan`.
+    fn track(&mut self, plan: Plan) {
+        let matting = Matting::shared(plan);
+        // A fresh camera: whatever it followed before is gone.
+        matting.reset();
+        self.matting = Some(matting);
     }
 
     /// Take up a wish kept behind a lock (the camera loops' way of being
@@ -244,7 +263,7 @@ impl BackgroundEffect {
     /// Whether the model has produced an alpha yet (frames before that go
     /// out as room alone).
     pub fn ready(&self) -> bool {
-        self.matting.as_ref().is_some_and(|m| m.latest().is_some())
+        self.official.as_ref().is_some_and(|o| o.ready()) || self.matting.as_ref().is_some_and(|m| m.latest().is_some())
     }
 
     /// Apply the effect: `rgb` comes back as the newest frame the model
@@ -252,10 +271,37 @@ impl BackgroundEffect {
     /// one again until the next answer), so the matte and the picture are
     /// of one moment.
     pub fn apply(&mut self, rgb: &mut [u8], w: usize, h: usize) {
-        let Some(matting) = self.matting.as_ref() else { return };
         if w == 0 || h == 0 || rgb.len() < w * h * 3 {
             return;
         }
+        if let Some(official) = self.official.as_mut() {
+            let room = match (&self.background, self.picture.as_mut()) {
+                (Background::Image(_), Some(picture)) => official::Room::Picture(picture.fitted(w, h)),
+                _ => official::Room::Blur,
+            };
+            match official.apply(rgb, w, h, room) {
+                Ok(true) => return,
+                // Still loading: all room, as before any engine's first alpha.
+                Ok(false) => return Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, rgb, w, h, None),
+                Err(e) => {
+                    self.official = None;
+                    let plan = Plan::tracker();
+                    if plan.ready() {
+                        log::warn!("background: the official segmentation module can't be used ({e:#}); matting with the tracker instead");
+                        self.track(plan);
+                    } else {
+                        log::warn!("background: the official segmentation module can't be used ({e:#}) and the tracker's weights aren't fetched; the room alone goes out");
+                    }
+                }
+            }
+        }
+        let Some(matting) = self.matting.as_ref() else {
+            // Nothing to matte with: nothing of the real room goes out.
+            if self.background != Background::Off {
+                Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, rgb, w, h, None);
+            }
+            return;
+        };
         let started = Instant::now();
         frame::squash(rgb, w, h, matting.side(), &mut self.square);
         let number = matting.submit(std::mem::take(&mut self.square));

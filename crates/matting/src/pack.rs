@@ -73,6 +73,32 @@ pub const MODEL_FP32: Pack = Pack {
     ],
 };
 
+/// The official Teams web client's own camera segmentation: its WebAssembly
+/// module (Microsoft's SlimCV) and the script it is loaded with, from the
+/// CDN the web client itself takes them from. The names are of one build
+/// of the client; the script is only read, for the module's import names
+/// (see the `teams-slimcv` crate).
+pub const OFFICIAL_SEGMENTATION: Pack = Pack {
+    id: "teams-web-segmentation-e65a9e76",
+    title: "Microsoft Teams' own camera segmentation",
+    licence: "Microsoft's, as the Teams web client ships it; fetched from Microsoft, not redistributed",
+    licence_url: "https://www.microsoft.com/servicesagreement",
+    sources: &[
+        Source::File {
+            name: "module.wasm",
+            url: "https://teams.public.onecdn.static.microsoft/teams-modular-packages/hashed-assets/WasmCV-e65a9e764145d552.wasm",
+            sha256: "ce8e385d76f7e7610b9704d843166ad658afc0672004f9bd1f91a0bd3787c595",
+            bytes: 3_924_185,
+        },
+        Source::File {
+            name: "loader.js",
+            url: "https://teams.public.onecdn.static.microsoft/teams-modular-packages/hashed-assets/precompiled-wasmcv-web-worker-inner-3c1ce8a5c1364e66.js",
+            sha256: "0f59bfeb07310f4734d970231dfe23a4f3f5e691147e85844f6ba3d0db153ed7",
+            bytes: 62_192,
+        },
+    ],
+};
+
 /// TensorRT for RTX 1.4 and the CUDA 13 runtime it needs, from NVIDIA's own
 /// wheels on PyPI (the version ONNX Runtime's provider was built against).
 pub const NVIDIA_RUNTIME: Pack = Pack {

@@ -11,7 +11,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result};
 use teams_matting::pack::{Pack, MODEL_FP16};
 #[cfg(any(test, not(all(target_os = "macos", target_arch = "x86_64"))))]
-use teams_matting::pack::{MODEL_FP32, NVIDIA_RUNTIME};
+use teams_matting::pack::{MODEL_FP32, NVIDIA_RUNTIME, OFFICIAL_SEGMENTATION};
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 use crate::macos;
 use teams_matting::{protocol, AlphaFrame};
@@ -25,6 +25,9 @@ pub enum Plan {
     Nvidia { helper: PathBuf, runtime: Pack, model: Pack },
     /// This process, on WebGPU.
     WebGpu { model: Pack },
+    /// The official web client's own segmentation module, in the camera
+    /// loop on the CPU (see [`super::official`]): no engine of this kind.
+    Official { module: Pack },
     /// Apple's built-in person segmentation, with no downloaded model.
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     Vision,
@@ -36,10 +39,23 @@ impl Plan {
         Self::Vision
     }
 
-    /// The plan for this machine: the NVIDIA helper when there's an NVIDIA
-    /// driver and the helper was built alongside the app, else WebGPU.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    pub fn tracker() -> Self {
+        Self::Vision
+    }
+
+    /// The plan for this machine: what the official client itself does.
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     pub fn for_this_machine() -> Self {
+        Plan::Official { module: OFFICIAL_SEGMENTATION }
+    }
+
+    /// What mattes when the official module can't be run (its loader has
+    /// changed past what is known of it): SAM2Matting, tracked, in the
+    /// NVIDIA helper when there's an NVIDIA driver and the helper was built
+    /// alongside the app, else on WebGPU.
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    pub fn tracker() -> Self {
         let nvidia = Path::new("/proc/driver/nvidia/version").exists();
         match (nvidia, helper_binary()) {
             (true, Some(helper)) => Plan::Nvidia { helper, runtime: NVIDIA_RUNTIME, model: MODEL_FP32 },
@@ -59,6 +75,7 @@ impl Plan {
     pub fn model(&self) -> Option<Pack> {
         match self {
             Plan::Nvidia { model, .. } | Plan::WebGpu { model } => Some(*model),
+            Plan::Official { module } => Some(*module),
             #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
             Plan::Vision => None,
         }
@@ -69,6 +86,7 @@ impl Plan {
         match self {
             Plan::Nvidia { runtime, model, .. } => vec![*runtime, *model],
             Plan::WebGpu { model } => vec![*model],
+            Plan::Official { module } => vec![*module],
             #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
             Plan::Vision => vec![],
         }
@@ -88,6 +106,7 @@ impl Plan {
         match self {
             Plan::Nvidia { .. } => "NVIDIA helper",
             Plan::WebGpu { .. } => "WebGPU",
+            Plan::Official { .. } => "the official module",
             #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
             Plan::Vision => "Apple Vision",
         }
@@ -161,9 +180,10 @@ impl Drop for MattingLease {
 
 /// Where the process's matting engine stands, for the camera tile to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum MattingStatus {
     /// No engine: the background is off.
-    Off,
+    Off = 0,
     /// Loading the model (seconds; the NVIDIA helper's first run longer).
     Loading,
     /// Alphas are coming.
@@ -173,6 +193,10 @@ pub enum MattingStatus {
 }
 
 pub fn matting_status() -> MattingStatus {
+    let official = super::official::status();
+    if official != MattingStatus::Off {
+        return official;
+    }
     let slot = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     match slot.as_ref() {
         None => MattingStatus::Off,
@@ -209,7 +233,9 @@ impl Matting {
     /// is; the lease keeps it while the pre-join screen is up.
     pub fn warm() -> Option<MattingLease> {
         let plan = Plan::for_this_machine();
-        plan.ready().then(|| Matting::shared(plan))
+        // (The official module has no engine to warm: it loads in half a
+        // second, in the camera loop's own effect.)
+        (plan.ready() && !matches!(plan, Plan::Official { .. })).then(|| Matting::shared(plan))
     }
 
     /// Let the process's engine go after [`LINGER`], unless a lease has
@@ -386,6 +412,7 @@ fn backend_for(plan: &Plan) -> Result<(Box<dyn Backend>, &'static str)> {
             }
         },
         Plan::WebGpu { model } => (Box::new(Local::start(*model)?), plan.name()),
+        Plan::Official { .. } => anyhow::bail!("the official module runs in the camera loop, not on the matting thread"),
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         Plan::Vision => (Box::new(Helper::spawn(macos::helper().arg("segment"), "Apple Vision")?), plan.name()),
     })
