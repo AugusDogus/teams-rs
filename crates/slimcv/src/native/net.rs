@@ -276,6 +276,86 @@ pub fn scale_channels(input: &Tensor, scale: &Tensor, act: Activation) -> Tensor
     Tensor { h: input.h, w: input.w, c, data: input.data.iter().enumerate().map(|(i, x)| act.apply(x * scale.data[i % c])).collect() }
 }
 
+/// A 1x1 convolution of a picture of fewer than four channels: each
+/// output the bias and then a channel at a time. `weights` is `cout`
+/// rows of the picture's channels.
+pub fn conv1x1_few(input: &Tensor, weights: &[f32], bias: &[f32], cout: usize, act: Activation) -> Tensor {
+    let cin = input.c;
+    let mut out = Tensor::new(input.h, input.w, cout);
+    for (pixel, made) in input.data.chunks_exact(cin).zip(out.data.chunks_exact_mut(cout)) {
+        for (o, value) in made.iter_mut().enumerate() {
+            let row = &weights[o * cin..][..cin];
+            *value = act.apply(pixel.iter().zip(row).fold(bias[o], |sum, (x, k)| x * k + sum));
+        }
+    }
+    out
+}
+
+/// A full 3x3 convolution of a four-channel picture taking every second
+/// pixel each way: an output pixel is centred on an odd row and column,
+/// and nothing is below the last row or right of the last column.
+/// `weights` is `[output][ky][kx][channel]`.
+pub fn conv3x3_stride2(input: &Tensor, weights: &[f32], bias: &[f32], cout: usize, act: Activation) -> Tensor {
+    let (h, w) = (input.h, input.w);
+    let mut out = Tensor::new(h / 2, w / 2, cout);
+    let at = |row: usize, col: usize| -> Lanes {
+        let p = &input.data[(row * w + col) * 4..][..4];
+        [p[0], p[1], p[2], p[3]]
+    };
+    for row in 0..h / 2 {
+        for col in 0..w / 2 {
+            let (y, x) = (2 * row + 1, 2 * col + 1);
+            let (below, right) = (y + 1 < h, x + 1 < w);
+            let (top, mid) = ([at(y - 1, x - 1), at(y - 1, x)], [at(y, x - 1), at(y, x)]);
+            for o in 0..cout {
+                let k = |ky: usize, kx: usize, j: usize| weights[((o * 9) + ky * 3 + kx) * 4 + j];
+                let mut lanes = [0f32; 4];
+                for (j, lane) in lanes.iter_mut().enumerate() {
+                    // Where the window is whole the row above goes in
+                    // middle first; at an edge everything goes in as it
+                    // is read, onto nothing.
+                    *lane = match (below, right) {
+                        (true, true) => {
+                            let (top_right, mid_right, low) = (at(y - 1, x + 1), at(y, x + 1), [at(y + 1, x - 1), at(y + 1, x), at(y + 1, x + 1)]);
+                            let sum = (top[1][j] * k(0, 1, j) + top[0][j] * k(0, 0, j)) + top_right[j] * k(0, 2, j);
+                            let sum = ((k(1, 0, j) * mid[0][j] + sum) + k(1, 1, j) * mid[1][j]) + k(1, 2, j) * mid_right[j];
+                            ((k(2, 0, j) * low[0][j] + sum) + k(2, 1, j) * low[1][j]) + k(2, 2, j) * low[2][j]
+                        }
+                        (true, false) => {
+                            let low = [at(y + 1, x - 1), at(y + 1, x)];
+                            (((((k(0, 0, j) * top[0][j] + 0.0) + k(0, 1, j) * top[1][j]) + k(1, 0, j) * mid[0][j]) + k(1, 1, j) * mid[1][j]) + k(2, 0, j) * low[0][j]) + k(2, 1, j) * low[1][j]
+                        }
+                        (false, true) => {
+                            let (top_right, mid_right) = (at(y - 1, x + 1), at(y, x + 1));
+                            (((((k(0, 0, j) * top[0][j] + 0.0) + k(0, 1, j) * top[1][j]) + k(0, 2, j) * top_right[j]) + k(1, 0, j) * mid[0][j]) + k(1, 1, j) * mid[1][j]) + k(1, 2, j) * mid_right[j]
+                        }
+                        (false, false) => (((k(0, 0, j) * top[0][j] + 0.0) + k(0, 1, j) * top[1][j]) + k(1, 0, j) * mid[0][j]) + k(1, 1, j) * mid[1][j],
+                    };
+                }
+                out.data[(row * (w / 2) + col) * cout + o] = act.apply(((lanes[2] + lanes[3]) + bias[o]) + (lanes[0] + lanes[1]));
+            }
+        }
+    }
+    out
+}
+
+/// One pixel for the whole picture: each channel's mean, its values
+/// added in reading order.
+pub fn global_mean(input: &Tensor) -> Tensor {
+    let c = input.c;
+    let share = 1.0f32 / (input.w as f32 * input.h as f32);
+    let mut out = Tensor::new(1, 1, c);
+    for pixel in input.data.chunks_exact(c) {
+        for (sum, x) in out.data.iter_mut().zip(pixel) {
+            *sum = x + *sum;
+        }
+    }
+    for sum in &mut out.data {
+        *sum *= share;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +417,49 @@ mod tests {
         assert_eq!(sigmoid(0.0), 0.5);
         assert!(sigmoid(-20.0) < 0.01 && sigmoid(20.0) > 0.99);
         assert!((sigmoid(1.0) - 0.731).abs() < 0.01);
+    }
+    #[test]
+    fn a_picture_of_three_channels_is_summed_a_channel_at_a_time() {
+        let input = picture(2, 2, 3);
+        let out = conv1x1_few(&input, &[1.0, 0.0, 0.0, 0.0, 2.0, -1.0], &[0.5, 0.0], 2, Activation::None);
+        for p in 0..4 {
+            let x = &input.data[p * 3..p * 3 + 3];
+            assert_eq!(out.data[p * 2], x[0] + 0.5);
+            assert_eq!(out.data[p * 2 + 1], 2.0 * x[1] - x[2]);
+        }
+    }
+
+    #[test]
+    fn a_stride_2_convolution_is_centred_on_odd_pixels_with_nothing_past_the_edge() {
+        let input = picture(4, 6, 4);
+        // One output that is the centre tap's first channel, one that is
+        // every tap's.
+        let mut weights = vec![0.0; 2 * 9 * 4];
+        weights[4 * 4] = 1.0;
+        for tap in 0..9 {
+            weights[(9 + tap) * 4] = 1.0;
+        }
+        let out = conv3x3_stride2(&input, &weights, &[0.0, 0.0], 2, Activation::None);
+        assert_eq!((out.h, out.w, out.c), (2, 3, 2));
+        let x = |row: usize, col: usize| if row < 4 && col < 6 { input.data[(row * 6 + col) * 4] } else { 0.0 };
+        for row in 0..2 {
+            for col in 0..3 {
+                let (y, c) = (2 * row + 1, 2 * col + 1);
+                assert_eq!(out.data[(row * 3 + col) * 2], x(y, c));
+                let all: f32 = (0..3).flat_map(|dy| (0..3).map(move |dx| (dy, dx))).map(|(dy, dx)| x(y + dy - 1, c + dx - 1)).sum();
+                assert!((out.data[(row * 3 + col) * 2 + 1] - all).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_global_mean_is_each_channels_mean() {
+        let input = picture(3, 4, 2);
+        let out = global_mean(&input);
+        assert_eq!((out.h, out.w, out.c), (1, 1, 2));
+        for ch in 0..2 {
+            let mean = (0..12).map(|p| input.data[p * 2 + ch]).sum::<f32>() / 12.0;
+            assert!((out.data[ch] - mean).abs() < 1e-6);
+        }
     }
 }

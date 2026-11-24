@@ -8,6 +8,7 @@
 //! ```text
 //! native_check GOLDEN_DIR
 //! ```
+use teams_slimcv::native::model::Models;
 use teams_slimcv::native::net::{self, Activation, Tensor};
 use teams_slimcv::native::{blur, post, pre, refine};
 
@@ -145,8 +146,60 @@ fn main() {
     check_post(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_pre(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     let dir = std::env::args().nth(1).unwrap_or_else(|| "golden".into());
-    let bin = std::fs::read(format!("{dir}/net.bin")).expect("net.bin");
-    let text = std::fs::read_to_string(format!("{dir}/net.txt")).expect("net.txt");
+    if let Some(module) = std::env::args().nth(2) {
+        check_models(&dir, &module);
+    }
+    check_nodes(&dir, "first");
+    check_nodes(&dir, "net");
+}
+
+/// The two models read from the module's file and run whole, against the
+/// module's own answers on the first frame (`first-golden.js`: the scene
+/// model's 71 nodes, then the caller model's 138) and on a later one.
+fn check_models(dir: &str, module: &str) {
+    let started = std::time::Instant::now();
+    let models = match std::fs::read(module).map_err(anyhow::Error::from).and_then(|wasm| Models::read(&wasm)) {
+        Ok(models) => models,
+        Err(e) => return println!("the models could not be read from {module}: {e:#}"),
+    };
+    println!("the models read from the module's file ({:.1} ms)", started.elapsed().as_secs_f64() * 1000.);
+    let lines = |name: &str| -> Option<(Vec<Vec<i64>>, Vec<u8>)> {
+        let text = std::fs::read_to_string(format!("{dir}/{name}.txt")).ok()?;
+        Some((text.lines().map(|l| l.split(' ').map(|x| x.parse().expect("a number")).collect()).collect(), std::fs::read(format!("{dir}/{name}.bin")).ok()?))
+    };
+    let tensor = |v: &[i64], bin: &[u8], at: usize| Tensor { h: v[at + 1] as usize, w: v[at + 2] as usize, c: v[at + 3] as usize, data: bin[v[at + 4] as usize..][..v[at + 5] as usize].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
+    let exact = |a: &Tensor, b: &Tensor| format!("{}x{}x{}: {} of {} values the module's, worst difference {:e}", a.h, a.w, a.c, a.data.iter().zip(&b.data).filter(|(a, b)| a.to_bits() == b.to_bits()).count(), b.data.len(), a.data.iter().zip(&b.data).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max));
+    if let Some((first, bin)) = lines("first") {
+        let started = std::time::Instant::now();
+        match models.scene.run(&[&tensor(&first[0], &bin, 49)]) {
+            Ok(scene) => {
+                println!("the scene model, whole ({:.1} ms): {}", started.elapsed().as_secs_f64() * 1000., exact(&scene, &tensor(&first[70], &bin, 61)));
+                let started = std::time::Instant::now();
+                match models.caller.run(&[&tensor(&first[71], &bin, 49), &scene]) {
+                    Ok(mask) => println!("the caller model on the first frame, whole ({:.1} ms): {}", started.elapsed().as_secs_f64() * 1000., exact(&mask, &tensor(&first[first.len() - 1], &bin, 61))),
+                    Err(e) => println!("the caller model did not run: {e:#}"),
+                }
+            }
+            Err(e) => println!("the scene model did not run: {e:#}"),
+        }
+    }
+    if let Some((net, bin)) = lines("net") {
+        let scale = net.iter().find(|v| v[0] == 863).map(|v| tensor(v, &bin, 55));
+        if let Some(scale) = scale {
+            match models.caller.run(&[&tensor(&net[0], &bin, 49), &scale]) {
+                Ok(mask) => println!("the caller model on a later frame's region: {}", exact(&mask, &tensor(&net[net.len() - 1], &bin, 61))),
+                Err(e) => println!("the caller model did not run: {e:#}"),
+            }
+        }
+    }
+}
+
+/// Each node the module ran (`NAME.txt` and `NAME.bin`), on the inputs
+/// the module had and against its output; for `net`, the network chained
+/// from its first input too.
+fn check_nodes(dir: &str, name: &str) {
+    let (Ok(bin), Ok(text)) = (std::fs::read(format!("{dir}/{name}.bin")), std::fs::read_to_string(format!("{dir}/{name}.txt"))) else { return };
+    println!("every node of {name}:");
     let floats = |off: usize, bytes: usize| -> Vec<f32> { bin[off..off + bytes].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
     let (mut exact, mut near, mut wrong, mut skipped) = (0, 0, 0, 0);
     let mut report: std::collections::BTreeMap<String, (u32, u32, f32)> = Default::default();
@@ -167,6 +220,9 @@ fn main() {
             (905, _) => ("concat".to_string(), in2.as_ref().map(|b| net::concat(&in1, b))),
             (892, _) => ("upsample nearest".to_string(), Some(net::upsample_nearest(&in1))),
             (924, 22) => ("last conv + sigmoid".to_string(), Some(net::conv1x1_to_mask(&in1, &weights, bias[0]))),
+            (924, 20) => (format!("conv1x1 of few channels act{}", ints[12]), Some(net::conv1x1_few(&in1, &weights, &bias, ints[15] as usize, Activation::of(ints[12] as i32, fl(18), fl(19))))),
+            (924, 15) => (format!("conv3x3/2 act{}", ints[12]), Some(net::conv3x3_stride2(&in1, &weights, &bias, ints[15] as usize, Activation::of(ints[12] as i32, fl(18), fl(19))))),
+            (900, _) => ("global mean".to_string(), Some(net::global_mean(&in1))),
             (866, _) if ints[11] == 0 => ("upsample mean".to_string(), Some(net::upsample_mean(&in1, Activation::of(ints[8] as i32, fl(12), fl(13))))),
             (863, _) => ("scale channels".to_string(), in2.as_ref().map(|b| net::scale_channels(&in1, b, Activation::of(ints[8] as i32, fl(10), fl(11))))),
             (f, k) => (format!("f{f} kind {k} (not ported)"), None),
@@ -190,6 +246,13 @@ fn main() {
             }
         }
         entry.2 = entry.2.max(worst);
+    }
+    for (name, (count, exact, worst)) in &report {
+        println!("{name:<28} {count:>3} nodes, {exact:>3} bit-exact, worst difference {worst:e}");
+    }
+    println!("{exact} bit-exact, {near} within 1e-4, {wrong} wrong, {skipped} not ported yet");
+    if name != "net" {
+        return;
     }
     // The whole network from its first input, each node fed what ours made.
     let mut made: std::collections::HashMap<i64, Tensor> = Default::default();
@@ -230,8 +293,4 @@ fn main() {
         let same = ours.data.iter().zip(&theirs.data).filter(|(a, b)| a.to_bits() == b.to_bits()).count();
         println!("chained from the first input: {chained_exact} of {chained} nodes bit-exact; the final mask {}x{}: {same} of {} values identical ({:.1} ms, with the reference data's parsing)", ours.h, ours.w, ours.data.len(), took.as_secs_f64() * 1000.);
     }
-    for (name, (count, exact, worst)) in &report {
-        println!("{name:28} {count:3} nodes, {exact:3} bit-exact, worst difference {worst:e}");
-    }
-    println!("{exact} bit-exact, {near} within 1e-4, {wrong} wrong, {skipped} not ported yet");
 }
