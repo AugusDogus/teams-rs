@@ -287,8 +287,8 @@ the caller's, and a second that looks at a whole frame every 150 passes
 and gives the first 208 channel factors), `post` (the mask as bytes,
 steadied over time, softened, the caller's box), `refine` (a guided
 filter: the mask fitted to the picture over windows at a quarter size and
-laid back at full size), `blur` (the room shrunk sixteen times without the
-caller, filled in, grown back and mixed; or a picture). It was written by
+laid back at full size), `blur` (the room shrunk eight to thirty-two times
+without the caller, filled in, grown back and mixed; or a picture). It was written by
 reading the module (decompiled with wabt, never copied) and holding each
 piece against the running module's own buffers: `scripts/slimcv` has the
 tools and `NOTES.md` there what was learnt, function by function.
@@ -299,8 +299,8 @@ is a change in the last bit, and the whole-run check says so.
 
 The module itself still runs, on Wasmtime (`crates/slimcv`'s root, about
 8 ms a frame: faster than the port so far), where the port does not take a
-frame (its blur knows frames from 425 to 824 pixels on the shorter side,
-which the module shrinks sixteen times; sides must be multiples of four),
+frame (its blur knows frames from 225 to 1649 pixels on the shorter side;
+sides must be multiples of four),
 where the file is a build the port can't read, and when
 `TEAMS_CAMERA_MODULE` is set. Nothing of Microsoft's is in the
 repository: the module and the script the web client loads it with are a

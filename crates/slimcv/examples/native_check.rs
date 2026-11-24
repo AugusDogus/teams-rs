@@ -116,7 +116,7 @@ fn check_blur(dir: &str, tag: &str) {
     println!("the blur of a {w}x{h} frame ({tag})");
     let half = refine::halve(&mask, w, w, h);
     println!("  the mask halved: {}", same(&half, &bytes("half-mask")));
-    let small = blur::shrink(&frame, &half, w / 2);
+    let small = blur::shrink(&frame, &half, w / 2, 4);
     let (sw, sh) = (small.w, small.h);
     println!("  the small frame {sw}x{sh}: brightness {}", same(&small.y, &bytes("pass0-src")));
     println!("    colours {}; {}", same(&small.u, &bytes("pass1-src")), same(&small.v, &bytes("pass2-src")));

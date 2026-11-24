@@ -20,25 +20,27 @@ pub struct Small {
 }
 
 /// Each pixel of the small frame the mean of the frame under it, every
-/// sample counted by how far it is from being the caller's (1 to 16).
-/// `half_mask` is the mask at half the frame's size, `stride` bytes a row.
-pub fn shrink(frame: &Planes<'_>, half_mask: &[u8], stride: usize) -> Small {
-    let (w, h) = (frame.width >> 4, frame.height >> 4);
+/// sample counted by how far it is from being the caller's (1 to 16). The
+/// frame is halved `levels` times; `half_mask` is the mask at half the
+/// frame's size, `stride` bytes a row.
+pub fn shrink(frame: &Planes<'_>, half_mask: &[u8], stride: usize, levels: usize) -> Small {
+    let (w, h) = (frame.width >> levels, frame.height >> levels);
+    // A small pixel is `side` samples each way: every pixel of the half
+    // mask and of the colours under it, every other of the brightness.
+    let side = 1usize << (levels - 1);
     let mut small = Small { w, h, y: vec![0; w * h], u: vec![0; w * h], v: vec![0; w * h], room: vec![0; w * h] };
     for row in 0..h {
         for col in 0..w {
             let (mut y, mut u, mut v, mut all) = (0u32, 0u32, 0u32, 0u32);
-            for r in 0..8 {
-                let mask = &half_mask[(8 * row + r) * stride + 8 * col..][..8];
-                // Every other row and column of the brightness, every one
-                // of the colours.
-                let ys = &frame.y[(16 * row + 2 * r) * frame.y_stride + 16 * col..][..16];
-                let uv = &frame.uv[(8 * row + r) * frame.uv_stride + 16 * col..][..16];
-                for k in 0..8 {
-                    let weight = 16 - (mask[k] >> 4) as u32;
-                    y += weight * ys[2 * k] as u32;
-                    u += weight * uv[2 * k] as u32;
-                    v += weight * uv[2 * k + 1] as u32;
+            for r in 0..side {
+                let mask = &half_mask[(side * row + r) * stride + side * col..][..side];
+                let ys = &frame.y[(2 * side * row + 2 * r) * frame.y_stride + 2 * side * col..][..2 * side];
+                let uv = &frame.uv[(side * row + r) * frame.uv_stride + 2 * side * col..][..2 * side];
+                for ((mask, ys), uv) in mask.iter().zip(ys.chunks_exact(2)).zip(uv.chunks_exact(2)) {
+                    let weight = 16 - (mask >> 4) as u32;
+                    y += weight * ys[0] as u32;
+                    u += weight * uv[0] as u32;
+                    v += weight * uv[1] as u32;
                     all += weight;
                 }
             }
@@ -47,7 +49,7 @@ pub fn shrink(frame: &Planes<'_>, half_mask: &[u8], stride: usize) -> Small {
             small.y[at] = (share * y as f32) as i32 as u8;
             small.u[at] = (share * u as f32) as i32 as u8;
             small.v[at] = (share * v as f32) as i32 as u8;
-            small.room[at] = (all / 4 - 16) as u8;
+            small.room[at] = (all as usize * 16 / (side * side) - 16) as u8;
         }
     }
     small
@@ -180,6 +182,10 @@ fn levels(w: usize, h: usize) -> usize {
     levels
 }
 
+/// The depths of shrinking this port's blur has been held against the
+/// module's at: frames from 225 to 1649 pixels on the shorter side.
+const KNOWN: [usize; 3] = [3, 4, 5];
+
 /// The room laid behind the caller: the frame where the mask says the
 /// caller is, `behind` where it does not.
 pub struct Mixed {
@@ -188,17 +194,17 @@ pub struct Mixed {
 }
 
 /// `frame` with everything but the caller blurred. `mask` is the frame's
-/// size, 255 the caller; the frame's sides are even. Only a frame the
-/// module shrinks sixteen times for this is known here (from 425 to 824
-/// pixels on its shorter side): `None` for another.
+/// size, 255 the caller; the frame's sides are even. `None` for a frame
+/// the module shrinks more or less often than has been checked here
+/// (under 225 or over 1649 pixels on its shorter side).
 pub fn blur(frame: &Planes<'_>, mask: &[u8]) -> Option<Mixed> {
     let (w, h) = (frame.width, frame.height);
     let levels = levels(w, h);
-    if levels != 4 {
+    if !KNOWN.contains(&levels) {
         return None;
     }
     let half_mask = halve(mask, w, w, h);
-    let small = shrink(frame, &half_mask, w / 2);
+    let small = shrink(frame, &half_mask, w / 2, levels);
     let near = clear(&small.room, small.w, small.h);
     let filled = |plane: &[u8]| spread(&spread(plane, &near, small.w, small.h), &small.room, small.w, small.h);
     let (y, _, _) = grow(filled(&small.y), small.w, small.h, (w, h), levels, 0);
@@ -260,7 +266,7 @@ mod tests {
         let y: Vec<u8> = (0..w * h).map(|i| if i % w < 40 { 250 } else { 10 }).collect();
         let uv = vec![128u8; w * h / 2];
         let mask: Vec<u8> = (0..w * h / 4).map(|i| if i % (w / 2) < 20 { 255 } else { 0 }).collect();
-        let small = shrink(&Planes { y: &y, uv: &uv, width: w, height: h, y_stride: w, uv_stride: w }, &mask, w / 2);
+        let small = shrink(&Planes { y: &y, uv: &uv, width: w, height: h, y_stride: w, uv_stride: w }, &mask, w / 2, 4);
         assert_eq!((small.w, small.h), (4, 4));
         assert_eq!(&small.y[..4], [250, 250, 24, 10]);
         assert_eq!(&small.room[..4], [0, 0, 120, 240]);

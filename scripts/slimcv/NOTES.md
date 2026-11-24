@@ -135,7 +135,7 @@ Memory 7120: "SLIM_ARCHIVE_1_0", count 2, (offset, size) pairs: 36/1092604 and 1
 f188 frame -> planes (after f338 swaps red and blue): matrix kind 0: Y = ((25B + 129G + 66R + 128) >> 8) + 16 (at most 255); a 2x2 block's means: U = clamp((112B - 74G - 38R + 128) >> 8) ^ 128, V = clamp((-18B - 94G + 112R + 128) >> 8) ^ 128.
 f422 planes -> frame: m = (Y-16)*9532 + 4096; R = (m + 13099V' - 22U') >> 13, G = (m - 6704V' - 3205U') >> 13, B = (m + 14V' + 16599U') >> 13, clamped (U', V' less 128).
 Effect dispatch in f930 (object int [109]): 1 blur (f477, strength = max(min(W,H)/25, 3)), 16 a picture (f779 -> f336: (picture*(255-mask) + mask*frame) >> 8, each chroma byte by the mask at its own index in the even row).
-The blur's levels follow from the strength: 4 (shrink by 16) for a shorter side of 425..824; 1080 lines shrink by 32 and 360 by 8 (other paths of f477, not ported).
+The blur's levels follow from the strength: 3 (shrink by 8) for a shorter side of 225..424, 4 (by 16) for 425..824, 5 (by 32) for 825..1649. One shrink serves all three: side = 2^(levels-1) samples each way, the room's share = W*16/side^2 - 16; held against the module at 360, 480, 540, 720 and 1080 lines. Levels 2 and 6 up are not checked.
 The second model's 3x3 stride-2 conv (kind 15): interior ((top[x]*w01 + top[x-1]*w00) + top[x+1]*w02), then each row's three taps left to right; edges sum as read onto zero; out = ((L2+L3) + bias) + (L0+L1).
 Whole runs byte-identical: 192 blurred 720p frames (through the 150-pass refresh and a check pass), 48 with a picture, 26 with an empty room (states 0,1,6), 24 at 640x480, pictures at 640x360 and 1920x1080.
 Speed (Ryzen 5950X, one core, 720p): port 15 ms blurred (convert 3.7, network 5.2, refine 2.4, blur 3.1), module on Wasmtime 8.

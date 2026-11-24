@@ -293,7 +293,7 @@ impl Segmenter {
 
     fn lay(&self, frame: &Planes<'_>) -> Result<Mixed> {
         match self.effect {
-            Effect::Blur => blur::blur(frame, &self.mask).with_context(|| format!("a {}x{} frame is not one this port of the camera module blurs: its shorter side must be from 425 to 824 pixels", frame.width, frame.height)),
+            Effect::Blur => blur::blur(frame, &self.mask).with_context(|| format!("a {}x{} frame is not one this port of the camera module blurs: its shorter side must be from 225 to 1649 pixels", frame.width, frame.height)),
             Effect::Replacement => {
                 let picture = self.picture.as_ref().filter(|p| (p.w, p.h) == (frame.width, frame.height)).context("the camera's background picture is not the frame's size, or none was given")?;
                 Ok(blur::replace(frame, &picture.planes(), &self.mask))
