@@ -1,17 +1,17 @@
 //! The module's work done here, in Rust, with nothing of the module's code
 //! run: each piece written from reading what the module does and checked
 //! against the module itself, value for value (`examples/native_check.rs`
-//! with reference data dumped from the running module by `scripts/slimcv`).
+//! for the pieces, `examples/native_run.rs` for whole runs, with reference
+//! data dumped from the running module by `scripts/slimcv`).
 //!
 //! Every sum is made in the order the module's own code makes it, so a
-//! result is the module's to the last bit: [`net`] has the network's
-//! kernels (138 nodes of four kinds of convolution, an add, a channel
-//! scale, a concatenation and two upsamplings; a 96x112 picture of four
-//! channels in, a mask out), [`pre`] what makes the network's input of a
-//! frame. What comes after the network (the mask cleaned up and brought
-//! to the frame's size, the blur or the picture laid in) is not ported
-//! yet, and the weights are still read out of the running module: until
-//! both are done the app runs the module itself (the crate's root).
+//! frame and its mask come out the module's to the byte. [`track`] is the
+//! whole of it for a frame, and follows the caller from one to the next;
+//! [`convert`] takes a frame to its two planes and back; [`pre`] makes the
+//! network's input; [`net`] has the kernels and [`model`] reads the two
+//! networks out of the module's file; [`post`] cleans the mask at the
+//! working size; [`refine`] brings it to the frame's along the picture's
+//! edges; [`blur`] blurs the room or lays a picture in.
 
 pub mod blur;
 pub mod convert;

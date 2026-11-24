@@ -1,11 +1,14 @@
-//! The official Teams web client's camera segmentation, run here.
+//! The official Teams web client's camera segmentation, done here.
 //!
 //! The web client cuts the caller out of the camera's picture with a
 //! WebAssembly module (Microsoft's SlimCV: a small network on the CPU that
-//! answers every frame, then erodes, smooths, dilates and upscales its mask
-//! and lays the blur or the picture in). This crate runs that module, as
-//! it is, on Wasmtime: a frame goes in and the composited frame and its
-//! mask come out, the same ones the official client would show.
+//! answers every frame, its mask cleaned and brought to the frame's size,
+//! and the blur or the picture laid in). This crate does that work twice
+//! over: [`native`] is the module's work written in Rust, which gives the
+//! module's own bytes and reads its file only for the networks' weights;
+//! and [`Segmenter`] here runs the module itself, as it is, on Wasmtime.
+//! Either way a frame goes in and the composited frame and its mask come
+//! out, the same ones the official client would show.
 //!
 //! Nothing of Microsoft's is in this repository. The module and the script
 //! that loads it are fetched from the official client's CDN by the app;

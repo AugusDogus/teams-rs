@@ -134,7 +134,7 @@ crates/model/        teams-model: the UI model, nothing that draws (view models,
                      message HTML, sidebar rows); the app re-exports it by old names
 crates/call/         teams-call: calls and media, recordings, transcripts
 crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
-crates/slimcv/       the official web client's camera segmentation module, run on Wasmtime
+crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
 crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
 ```
 
@@ -265,19 +265,49 @@ which the transcript draws as a box headed by who it is from
 
 ### Camera backgrounds
 
-The camera's background is cut by the official web client's own module:
-Microsoft's SlimCV, the WebAssembly file Teams runs in a browser (a small
-network on the CPU that answers every frame, then erodes, smooths, dilates
-and upscales its mask and lays the blur or the picture in). `crates/slimcv`
-runs it as it is on Wasmtime, and `crates/call/src/call/background/official.rs`
-puts each camera frame through it in the camera loop: about 8 ms a 720p
-frame on one core, no GPU, the result byte for byte what the module gives
-under Node (`crates/slimcv/examples/segment.rs` is the probe that was
-compared). Nothing of Microsoft's is in the repository: the module and the
-script the web client loads it with are a pack (`OFFICIAL_SEGMENTATION` in
-`crates/matting/src/pack.rs`), fetched from the web client's CDN under
-their hashes, by Augie's decision (2026-11-24). The names are of one build
-of the client; a new build means new URLs and hashes there.
+The camera's background is cut as the official web client cuts it: by what
+Microsoft's SlimCV does, the WebAssembly module Teams runs in a browser (a
+small network on the CPU for every frame, the mask cleaned and brought to
+the frame's size along the picture's own edges, the blur or the picture
+laid in). `crates/slimcv/src/native` is that work written in Rust, and
+`crates/call/src/call/background/official.rs` puts each camera frame
+through it in the camera loop: about 15 ms a blurred 720p frame on one
+core and 12 with a picture, no GPU, every frame and mask byte for byte
+what the module gives. Nothing of the module runs for it; its file is read
+once (`native/model.rs`) for the two networks' layers and weights, which
+are in its data as an archive ("SLIM_ARCHIVE_1_0", "SLIM_MODEL_2_0_0").
+
+The port, piece by piece (`native/`): `convert` (the frame to brightness
+and colour planes and back), `track` (the whole of a frame, and where the
+caller was: the network is shown only the part of the picture around the
+last boxes, the whole frame every 150 passes and when nobody is found),
+`pre` (the network's input), `net` and `model` (the kernels, each sum in
+the order the module's code makes it, and the models read from the file:
+the caller's, and a second that looks at a whole frame every 150 passes
+and gives the first 208 channel factors), `post` (the mask as bytes,
+steadied over time, softened, the caller's box), `refine` (a guided
+filter: the mask fitted to the picture over windows at a quarter size and
+laid back at full size), `blur` (the room shrunk sixteen times without the
+caller, filled in, grown back and mixed; or a picture). It was written by
+reading the module (decompiled with wabt, never copied) and holding each
+piece against the running module's own buffers: `scripts/slimcv` has the
+tools and `NOTES.md` there what was learnt, function by function.
+`examples/native_check.rs` checks the pieces and `examples/native_run.rs`
+whole runs (192 frames, an empty room, other sizes) against the module's
+answers. Sums must stay in the module's order: a change that reorders one
+is a change in the last bit, and the whole-run check says so.
+
+The module itself still runs, on Wasmtime (`crates/slimcv`'s root, about
+8 ms a frame: faster than the port so far), where the port does not take a
+frame (its blur knows frames from 425 to 824 pixels on the shorter side,
+which the module shrinks sixteen times; sides must be multiples of four),
+where the file is a build the port can't read, and when
+`TEAMS_CAMERA_MODULE` is set. Nothing of Microsoft's is in the
+repository: the module and the script the web client loads it with are a
+pack (`OFFICIAL_SEGMENTATION` in `crates/matting/src/pack.rs`), fetched
+from the web client's CDN under their hashes, by Augie's decision
+(2026-11-24). The names are of one build of the client; a new build means
+new URLs and hashes there.
 
 The module is an Emscripten build whose 31 imports and its exports are
 single letters that change with each build, so nothing names them: the
@@ -289,23 +319,20 @@ them (`SegmentationApi`: `GetFramePointer`, `SegmentFrame`, `SetVideoEffect`
 1 for blur and 16 for a picture, `GetBackgroundPointer`, `UpdateBackground`)
 and calls them through the module's table, and takes the frame's result
 from the one piece of inline script the module has (mask, frame, width,
-height, error). The web client leaves the module's other settings at their
-defaults but frame sub-sampling (2), which changes nothing for RGBA frames.
-From a wide shot with someone small and far off the module gives an empty
-mask: it is a webcam's segmenter.
+height, error). From a wide shot with someone small and far off the module
+gives an empty mask, and so does the port: it is a webcam's segmenter.
 
-Where the module can't be run (a loader its fingerprints no longer fit),
-the log says so and the earlier pipeline mattes instead: SAM2Matting
-tracked SAMURAI's way (`crates/matting`), on its own thread, the camera
-loop keeping each frame it hands in and sending out the newest one whose
-own alpha has come back (`Held`, `Matted::frame`; laid over the frame of
-the moment, as it was until 2026-11-24, the matte trailed the caller). On
-an NVIDIA card that model runs in the `teams-matting-nv` helper on TensorRT
+Where neither can be run, the log says so and the earlier pipeline mattes
+instead: SAM2Matting tracked SAMURAI's way (`crates/matting`), on its own
+thread, the camera loop keeping each frame it hands in and sending out the
+newest one whose own alpha has come back (`Held`, `Matted::frame`). On an
+NVIDIA card that model runs in the `teams-matting-nv` helper on TensorRT
 for RTX, found beside the app's binary; `scripts/remote-build.sh --release`
-builds and fetches it. `teams.log` says every ten seconds what is matting
-and its time for a frame. Trying any of it on the camera needs the desktop:
-not while Augie is in a call. The module itself can be run anywhere (the
-build server has no GPU): the ignored test in `official.rs` says how.
+builds and fetches it. `teams.log` says every ten seconds what is cutting
+the background and its time for a frame. Trying any of it on the camera
+needs the desktop: not while Augie is in a call. The port and the module
+can be run anywhere (the build server has no GPU): the ignored test in
+`official.rs` says how, and holds the port's frame against the module's.
 
 ### Forced colours
 

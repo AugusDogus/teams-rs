@@ -130,3 +130,12 @@ Memory 7120: "SLIM_ARCHIVE_1_0", count 2, (offset, size) pairs: 36/1092604 and 1
  Types: 0 conv, 3 add, 5 nearest x2, 8 mean x2, 9 global mean, 13 clamp(lo, hi) of the layer before (the module folds it into that layer), 14 concat, 21 scale channels by in2.
  Model 1 = main (216 layers, 138 run; inputs "bgrm" 176x96x4 and a 1x1x208). Model 2 = the bgr one (111 layers, 71 run; output 1x1x208).
  1x1 weights are used as stored; depthwise 3x3 weights are reordered when loaded.
+
+## The rest, ported and held against whole runs (native/track.rs, convert.rs; e2e-golden.js + examples/native_run.rs)
+f188 frame -> planes (after f338 swaps red and blue): matrix kind 0: Y = ((25B + 129G + 66R + 128) >> 8) + 16 (at most 255); a 2x2 block's means: U = clamp((112B - 74G - 38R + 128) >> 8) ^ 128, V = clamp((-18B - 94G + 112R + 128) >> 8) ^ 128.
+f422 planes -> frame: m = (Y-16)*9532 + 4096; R = (m + 13099V' - 22U') >> 13, G = (m - 6704V' - 3205U') >> 13, B = (m + 14V' + 16599U') >> 13, clamped (U', V' less 128).
+Effect dispatch in f930 (object int [109]): 1 blur (f477, strength = max(min(W,H)/25, 3)), 16 a picture (f779 -> f336: (picture*(255-mask) + mask*frame) >> 8, each chroma byte by the mask at its own index in the even row).
+The blur's levels follow from the strength: 4 (shrink by 16) for a shorter side of 425..824; 1080 lines shrink by 32 and 360 by 8 (other paths of f477, not ported).
+The second model's 3x3 stride-2 conv (kind 15): interior ((top[x]*w01 + top[x-1]*w00) + top[x+1]*w02), then each row's three taps left to right; edges sum as read onto zero; out = ((L2+L3) + bias) + (L0+L1).
+Whole runs byte-identical: 192 blurred 720p frames (through the 150-pass refresh and a check pass), 48 with a picture, 26 with an empty room (states 0,1,6), 24 at 640x480, pictures at 640x360 and 1920x1080.
+Speed (Ryzen 5950X, one core, 720p): port 15 ms blurred (convert 3.7, network 5.2, refine 2.4, blur 3.1), module on Wasmtime 8.
