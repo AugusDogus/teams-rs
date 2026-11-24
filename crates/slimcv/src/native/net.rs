@@ -75,9 +75,28 @@ pub struct Tensor {
     pub data: Vec<f32>,
 }
 
+thread_local! {
+    /// Pictures done with, kept for the next ones' values: a network's
+    /// layers make tens of megabytes of them a frame, and fresh memory for
+    /// each cost more than the arithmetic.
+    static SPARE: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl Tensor {
     pub fn new(h: usize, w: usize, c: usize) -> Self {
-        Self { h, w, c, data: vec![0.; h * w * c] }
+        let mut data = SPARE.with_borrow_mut(|spare| spare.pop()).unwrap_or_default();
+        data.clear();
+        data.resize(h * w * c, 0.);
+        Self { h, w, c, data }
+    }
+
+    /// Give the picture's memory back for another to use.
+    pub fn done(self) {
+        SPARE.with_borrow_mut(|spare| {
+            if spare.len() < 64 {
+                spare.push(self.data);
+            }
+        });
     }
 }
 
@@ -150,17 +169,17 @@ pub fn conv1x1_rows(input: &Tensor, rows: &Rows, bias: &[f32], act: Activation) 
         let first_of_pair = p >= odd && (p - odd) % 2 == 0;
         let groups = rows.fours.chunks_exact(4 * cin).zip(made.chunks_exact_mut(4)).zip(bias.chunks_exact(4));
         for ((weights, made), bias) in groups {
-            let four = |v: &[f32]| f32x4::new([v[0], v[1], v[2], v[3]]);
-            let mut fours = weights.chunks_exact(16).zip(x.chunks_exact(4));
+            // Sixteen weights (four outputs' for four channels) and the
+            // four channels, as whole arrays so that each four is one load.
+            let part = |w: &[f32; 16], at: usize| f32x4::new([w[at], w[at + 1], w[at + 2], w[at + 3]]);
+            let mut fours = weights.chunks_exact(16).zip(x.chunks_exact(4)).filter_map(|(w, x)| Some((<&[f32; 16]>::try_from(w).ok()?, f32x4::new(*<&[f32; 4]>::try_from(x).ok()?))));
             let Some((w, first)) = fours.next() else { continue };
-            let first = four(first);
-            let mut acc = [four(&w[..4]) * first, four(&w[4..8]) * first, four(&w[8..12]) * first, four(&w[12..]) * first];
+            let mut acc = [part(w, 0) * first, part(w, 4) * first, part(w, 8) * first, part(w, 12) * first];
             for (w, x) in fours {
-                let x = four(x);
-                acc[0] = four(&w[..4]) * x + acc[0];
-                acc[1] = four(&w[4..8]) * x + acc[1];
-                acc[2] = four(&w[8..12]) * x + acc[2];
-                acc[3] = four(&w[12..]) * x + acc[3];
+                acc[0] = part(w, 0) * x + acc[0];
+                acc[1] = part(w, 4) * x + acc[1];
+                acc[2] = part(w, 8) * x + acc[2];
+                acc[3] = part(w, 12) * x + acc[3];
             }
             for ((value, lanes), bias) in made.iter_mut().zip(acc).zip(bias) {
                 *value = finish(lanes.to_array(), *bias, first_of_pair);
@@ -291,7 +310,12 @@ pub fn depthwise3x3_stride2(input: &Tensor, weights: &[f32], bias: &[f32], act: 
 /// Two pictures added value by value.
 pub fn add(a: &Tensor, b: &Tensor, act: Activation) -> Tensor {
     // (The module adds its second input to its first: `b + a`.)
-    Tensor { h: a.h, w: a.w, c: a.c, data: a.data.iter().zip(&b.data).map(|(x, y)| act.apply(y + x)).collect() }
+    let mut out = Tensor::new(a.h, a.w, a.c);
+    for ((out, x), y) in out.data.iter_mut().zip(&a.data).zip(&b.data) {
+        *out = y + x;
+    }
+    act.over(&mut out.data);
+    out
 }
 
 /// Each pixel's channels of `a`, then of `b`.
@@ -372,7 +396,14 @@ pub fn upsample_mean(input: &Tensor, act: Activation) -> Tensor {
 /// Each channel multiplied by its factor (`scale` is one pixel).
 pub fn scale_channels(input: &Tensor, scale: &Tensor, act: Activation) -> Tensor {
     let c = input.c;
-    Tensor { h: input.h, w: input.w, c, data: input.data.iter().enumerate().map(|(i, x)| act.apply(x * scale.data[i % c])).collect() }
+    let mut out = Tensor::new(input.h, input.w, c);
+    for (out, pixel) in out.data.chunks_exact_mut(c).zip(input.data.chunks_exact(c)) {
+        for ((out, x), by) in out.iter_mut().zip(pixel).zip(&scale.data) {
+            *out = x * by;
+        }
+    }
+    act.over(&mut out.data);
+    out
 }
 
 /// A 1x1 convolution of a picture of fewer than four channels: each

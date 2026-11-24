@@ -208,20 +208,17 @@ pub fn blur(frame: &Planes<'_>, mask: &[u8]) -> Option<Mixed> {
     // The mask counts for 255 parts in 256 at most: the caller's own
     // pixels take a little of the blur too, as the module's do.
     let mix = |mask: u8, frame: u8, blurred: u8| (((256 - mask as u32) * blurred as u32 + frame as u32 * mask as u32) >> 8) as u8;
-    for row in 0..h {
-        let ys = &frame.y[row * frame.y_stride..][..w];
-        for x in 0..w {
-            let at = row * w + x;
-            out.y[at] = mix(mask[at], ys[x], y[at]);
+    for (((out, ys), mask), y) in out.y.chunks_exact_mut(w).zip(frame.y.chunks(frame.y_stride)).zip(mask.chunks_exact(w)).zip(y.chunks_exact(w)) {
+        for (((out, frame), mask), blurred) in out.iter_mut().zip(ys).zip(mask).zip(y) {
+            *out = mix(*mask, *frame, *blurred);
         }
     }
-    for row in 0..h / 2 {
-        let uvs = &frame.uv[row * frame.uv_stride..][..w];
-        for x in 0..w / 2 {
-            // A colour pair goes by the mask at its top left pixel.
-            let by = mask[2 * row * w + 2 * x];
-            out.uv[row * w + 2 * x] = mix(by, uvs[2 * x], u[row * cw + x]);
-            out.uv[row * w + 2 * x + 1] = mix(by, uvs[2 * x + 1], v[row * cw + x]);
+    let rows = out.uv.chunks_exact_mut(w).zip(frame.uv.chunks(frame.uv_stride)).zip(mask.chunks_exact(2 * w)).zip(u.chunks_exact(cw).zip(v.chunks_exact(cw)));
+    for (((out, uvs), mask), (u, v)) in rows {
+        // A colour pair goes by the mask at its top left pixel.
+        for ((((out, frame), mask), u), v) in out.chunks_exact_mut(2).zip(uvs.chunks_exact(2)).zip(mask.chunks_exact(2)).zip(u).zip(v) {
+            out[0] = mix(mask[0], frame[0], *u);
+            out[1] = mix(mask[0], frame[1], *v);
         }
     }
     Some(out)

@@ -26,24 +26,22 @@ pub fn to_planes(pixels: &[u8], step: usize, w: usize, h: usize, out: &mut Frame
     out.h = h;
     out.y.resize(w * h, 0);
     out.uv.resize(w * (h / 2), 0);
-    let at = |row: usize, col: usize| {
-        let p = &pixels[(row * w + col) * step..];
-        (p[0] as i32, p[1] as i32, p[2] as i32)
-    };
-    for row in (0..h - 1).step_by(2) {
-        for col in (0..w - 1).step_by(2) {
-            let (mut red, mut green, mut blue) = (0, 0, 0);
-            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                let (r, g, b) = at(row + dy, col + dx);
-                out.y[(row + dy) * w + col + dx] = (((25 * b + 129 * g + 66 * r + 128) >> 8) + 16).min(255) as u8;
-                red += r;
-                green += g;
-                blue += b;
-            }
-            let (r, g, b) = (red >> 2, green >> 2, blue >> 2);
-            let pair = &mut out.uv[(row / 2) * w + col..][..2];
-            pair[0] = ((((112 * b - 74 * g - 38 * r + 128) >> 8).clamp(-128, 127)) ^ 128) as u8;
-            pair[1] = ((((-18 * b - 94 * g + 112 * r + 128) >> 8).clamp(-128, 127)) ^ 128) as u8;
+    let bright = |p: &[u8]| (((25 * p[2] as i32 + 129 * p[1] as i32 + 66 * p[0] as i32 + 128) >> 8) + 16).min(255) as u8;
+    let rows = pixels.chunks_exact(2 * w * step).zip(out.y.chunks_exact_mut(2 * w)).zip(out.uv.chunks_exact_mut(w));
+    for ((pixels, ys), uv) in rows {
+        let (top, bottom) = pixels.split_at(w * step);
+        let (y_top, y_bottom) = ys.split_at_mut(w);
+        let pairs = top.chunks_exact(2 * step).zip(bottom.chunks_exact(2 * step)).zip(y_top.chunks_exact_mut(2).zip(y_bottom.chunks_exact_mut(2))).zip(uv.chunks_exact_mut(2));
+        for (((top, bottom), (y_top, y_bottom)), uv) in pairs {
+            let four = [&top[..3], &top[step..step + 3], &bottom[..3], &bottom[step..step + 3]];
+            y_top[0] = bright(four[0]);
+            y_top[1] = bright(four[1]);
+            y_bottom[0] = bright(four[2]);
+            y_bottom[1] = bright(four[3]);
+            let mean = |c: usize| (four[0][c] as i32 + four[1][c] as i32 + four[2][c] as i32 + four[3][c] as i32) >> 2;
+            let (r, g, b) = (mean(0), mean(1), mean(2));
+            uv[0] = ((((112 * b - 74 * g - 38 * r + 128) >> 8).clamp(-128, 127)) ^ 128) as u8;
+            uv[1] = ((((-18 * b - 94 * g + 112 * r + 128) >> 8).clamp(-128, 127)) ^ 128) as u8;
         }
     }
 }
@@ -51,17 +49,20 @@ pub fn to_planes(pixels: &[u8], step: usize, w: usize, h: usize, out: &mut Frame
 /// Planes back as pixels of `step` bytes (red, green, blue; a fourth
 /// byte, where there is one, is set to 255).
 pub fn to_pixels(y: &[u8], uv: &[u8], w: usize, h: usize, step: usize, out: &mut [u8]) {
-    for row in 0..h {
-        for col in 0..w {
-            let pair = &uv[(row / 2) * w + (col & !1)..][..2];
+    let rows = y.chunks_exact(w).zip(out.chunks_exact_mut(w * step)).take(h).enumerate();
+    for (row, (ys, out)) in rows {
+        let pairs = uv[(row / 2) * w..][..w].chunks_exact(2);
+        for ((pair, ys), out) in pairs.zip(ys.chunks_exact(2)).zip(out.chunks_exact_mut(2 * step)) {
             let (u, v) = (pair[0] as i32 - 128, pair[1] as i32 - 128);
-            let bright = (y[row * w + col] as i32 - 16) * 9532 + 4096;
-            let pixel = &mut out[(row * w + col) * step..][..step];
-            pixel[0] = ((v * 13099 + u * -22 + bright) >> 13).clamp(0, 255) as u8;
-            pixel[1] = ((v * -6704 + u * -3205 + bright) >> 13).clamp(0, 255) as u8;
-            pixel[2] = ((bright + (v * 14 + u * 16599)) >> 13).clamp(0, 255) as u8;
-            if let Some(alpha) = pixel.get_mut(3) {
-                *alpha = 255;
+            let (red, green, blue) = (v * 13099 + u * -22, v * -6704 + u * -3205, v * 14 + u * 16599);
+            for (y, pixel) in ys.iter().zip(out.chunks_exact_mut(step)) {
+                let bright = (*y as i32 - 16) * 9532 + 4096;
+                pixel[0] = ((red + bright) >> 13).clamp(0, 255) as u8;
+                pixel[1] = ((green + bright) >> 13).clamp(0, 255) as u8;
+                pixel[2] = ((bright + blue) >> 13).clamp(0, 255) as u8;
+                if let Some(alpha) = pixel.get_mut(3) {
+                    *alpha = 255;
+                }
             }
         }
     }

@@ -21,13 +21,15 @@ pub fn halve(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
     // Sixteen at a time the module takes the rounded mean of two rounded
     // means; the rest of a row is the sum of four, halved twice.
     let paired = if dw > 15 { (dw - 15).div_ceil(16) * 16 } else { 0 };
-    for row in 0..dh {
-        let top = &src[stride * (2 * row)..];
-        let bottom = &src[stride * (2 * row + 1).min(h - 1)..];
-        let out = &mut out[row * dw..][..dw];
-        for (x, out) in out.iter_mut().enumerate() {
-            let (a, b, c, d) = (top[2 * x], top[2 * x + 1], bottom[2 * x], bottom[2 * x + 1]);
-            *out = if x < paired { mean(mean(a, b), mean(c, d)) } else { ((a as u16 + b as u16 + c as u16 + d as u16) >> 2) as u8 };
+    for (row, out) in out.chunks_exact_mut(dw).enumerate() {
+        let top = &src[stride * (2 * row)..][..2 * dw];
+        let bottom = &src[stride * (2 * row + 1).min(h - 1)..][..2 * dw];
+        let mut fours = top.chunks_exact(2).zip(bottom.chunks_exact(2)).zip(out.iter_mut());
+        for ((top, bottom), out) in fours.by_ref().take(paired) {
+            *out = mean(mean(top[0], top[1]), mean(bottom[0], bottom[1]));
+        }
+        for ((top, bottom), out) in fours {
+            *out = ((top[0] as u16 + top[1] as u16 + bottom[0] as u16 + bottom[1] as u16) >> 2) as u8;
         }
     }
     out
@@ -234,17 +236,17 @@ pub fn double(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
     let mut out = vec![0u8; dw * dh];
     let alone = |row: &[u8], out: &mut [u8]| {
         out[0] = row[0];
-        for x in 0..w - 1 {
-            let between = mean(row[x], row[x + 1]);
-            out[2 * x + 1] = mean(row[x], between);
-            out[2 * x + 2] = mean(row[x + 1], between);
+        for (pair, out) in row.windows(2).zip(out[1..].chunks_exact_mut(2)) {
+            let between = mean(pair[0], pair[1]);
+            out[0] = mean(pair[0], between);
+            out[1] = mean(pair[1], between);
         }
         out[dw - 1] = row[w - 1];
     };
     alone(&src[..w], &mut out[..dw]);
-    for row in 0..h - 1 {
+    for (row, lines) in out[dw..].chunks_exact_mut(2 * dw).take(h - 1).enumerate() {
         let (top, bottom) = (&src[stride * row..][..w], &src[stride * (row + 1)..][..w]);
-        let (upper, lower) = out[(2 * row + 1) * dw..][..2 * dw].split_at_mut(dw);
+        let (upper, lower) = lines.split_at_mut(dw);
         let ends = |x: usize, upper: &mut u8, lower: &mut u8| {
             let between = mean(top[x], bottom[x]);
             *upper = mean(top[x], between);
@@ -252,16 +254,17 @@ pub fn double(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
         };
         ends(0, &mut upper[0], &mut lower[0]);
         ends(w - 1, &mut upper[dw - 1], &mut lower[dw - 1]);
-        for x in 0..w - 1 {
-            let (a, b, c, d) = (top[x], top[x + 1], bottom[x], bottom[x + 1]);
+        let pairs = top.windows(2).zip(bottom.windows(2)).zip(upper[1..].chunks_exact_mut(2).zip(lower[1..].chunks_exact_mut(2)));
+        for ((top, bottom), (upper, lower)) in pairs {
+            let (a, b, c, d) = (top[0], top[1], bottom[0], bottom[1]);
             let (left, right) = (mean(a, c), mean(b, d));
             let middle = mean(left, right);
             let above = mean(mean(a, b), middle);
             let under = mean(mean(c, d), middle);
-            upper[2 * x + 1] = mean(mean(a, left), above);
-            upper[2 * x + 2] = mean(mean(b, right), above);
-            lower[2 * x + 1] = mean(mean(c, left), under);
-            lower[2 * x + 2] = mean(mean(d, right), under);
+            upper[0] = mean(mean(a, left), above);
+            upper[1] = mean(mean(b, right), above);
+            lower[0] = mean(mean(c, left), under);
+            lower[1] = mean(mean(d, right), under);
         }
     }
     alone(&src[stride * (h - 1)..][..w], &mut out[(dh - 1) * dw..]);

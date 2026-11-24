@@ -138,6 +138,8 @@ pub struct Model {
     layers: Vec<Layer>,
     given: usize,
     out: usize,
+    /// For each layer, the last layer that reads its picture.
+    last_read: Vec<usize>,
 }
 
 /// The two networks the camera's background runs on.
@@ -266,7 +268,19 @@ impl Model {
         // 40 bytes each, the layer an output comes from after its name.
         r.at += given * 40 + 8;
         let out = r.count(count - 1, "its output's layer")?;
-        Ok(Self { layers, given, out })
+        let mut model = Self { layers, given, out, last_read: vec![0; count] };
+        for index in 0..count {
+            let layer = &model.layers[index];
+            for from in [Some(layer.from), layer.other].into_iter().flatten() {
+                if let (From::Layer(n), false) = (from, matches!(layer.kind, Kind::Same)) {
+                    let made_by = model.maker(n);
+                    model.last_read[made_by] = index;
+                }
+            }
+        }
+        let kept = model.maker(out);
+        model.last_read[kept] = usize::MAX;
+        Ok(model)
     }
 
     /// The model's answer to `given`, the pictures it takes in order.
@@ -298,6 +312,17 @@ impl Model {
                 (Kind::Add | Kind::Concat | Kind::Scale, None) => bail!("layer {index} of a model of the camera module has one picture where it takes two"),
             };
             made.push(out);
+            // A picture nothing later reads gives its memory to the next.
+            for from in [Some(layer.from), layer.other].into_iter().flatten() {
+                if let From::Layer(n) = from {
+                    let n = self.maker(n);
+                    if self.last_read[n] == index {
+                        if let Some(done) = made[n].take() {
+                            done.done();
+                        }
+                    }
+                }
+            }
         }
         let out = self.maker(self.out);
         made.swap_remove(out).context("a model of the camera module made no answer")
