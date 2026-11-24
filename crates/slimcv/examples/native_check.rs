@@ -1,0 +1,133 @@
+//! The native port against the module itself: with reference data dumped
+//! from the running module (`scripts/slimcv`: `golden.js`, `flatten.js`,
+//! `pre-golden.js`), the network's input is made from the planes and
+//! compared with the module's, each of the network's nodes is run on the
+//! inputs the module had and compared with its output, and the whole
+//! network is run from its first input.
+//!
+//! ```text
+//! native_check GOLDEN_DIR
+//! ```
+use teams_slimcv::native::net::{self, Activation, Tensor};
+use teams_slimcv::native::pre;
+
+/// The input the network is given, made from the planes, against the module's.
+fn check_pre(dir: &str) {
+    let Ok(text) = std::fs::read_to_string(format!("{dir}/pre.txt")) else { return };
+    let v: Vec<usize> = text.split_whitespace().map(|x| x.parse().expect("a number")).collect();
+    let read = |name: &str| std::fs::read(format!("{dir}/{name}")).expect(name);
+    let floats = |bytes: Vec<u8>| -> Vec<f32> { bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
+    let (y, uv) = (read("pre-y.bin"), read("pre-uv.bin"));
+    let planes = pre::Planes { y: &y, uv: &uv, width: v[0], height: v[1], y_stride: v[2], uv_stride: v[3] };
+    let region = pre::Region { x: v[5], y: v[6], w: v[7], h: v[8] };
+    let work = (v[9], v[10]);
+    let previous = Tensor { h: v[11], w: v[12], c: v[13], data: floats(read("pre-prev.bin")) };
+    let want = floats(read("pre-t0.bin"));
+    let started = std::time::Instant::now();
+    let mut input = pre::input(&planes, work, region);
+    pre::previous_mask(&mut input, &previous, work, region);
+    let took = started.elapsed();
+    let mut same = [0usize; 4];
+    for (i, (a, b)) in input.data.iter().zip(&want).enumerate() {
+        if a.to_bits() == b.to_bits() {
+            same[i % 4] += 1;
+        }
+    }
+    let pixels = input.h * input.w;
+    let worst = input.data.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    println!("the network's input {}x{}x{}: blue {}, green {}, red {}, previous mask {} of {pixels} pixels bit-exact; worst difference {worst:e} ({:.2} ms)", input.h, input.w, input.c, same[0], same[1], same[2], same[3], took.as_secs_f64() * 1000.);
+}
+
+fn main() {
+    check_pre(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
+    let dir = std::env::args().nth(1).unwrap_or_else(|| "golden".into());
+    let bin = std::fs::read(format!("{dir}/net.bin")).expect("net.bin");
+    let text = std::fs::read_to_string(format!("{dir}/net.txt")).expect("net.txt");
+    let floats = |off: usize, bytes: usize| -> Vec<f32> { bin[off..off + bytes].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
+    let (mut exact, mut near, mut wrong, mut skipped) = (0, 0, 0, 0);
+    let mut report: std::collections::BTreeMap<String, (u32, u32, f32)> = Default::default();
+    for (n, line) in text.lines().enumerate() {
+        let v: Vec<i64> = line.split(' ').map(|x| x.parse().expect("a number")).collect();
+        let func = v[0];
+        let ints = &v[1..25];
+        let fl = |i: usize| f32::from_bits(v[25 + i] as u32);
+        let tensor = |at: usize| -> Option<Tensor> { (v[at] != 0).then(|| Tensor { h: v[at + 1] as usize, w: v[at + 2] as usize, c: v[at + 3] as usize, data: floats(v[at + 4] as usize, v[at + 5] as usize) }) };
+        let (in1, in2, want) = (tensor(49), tensor(55), tensor(61).expect("an output"));
+        let (weights, bias) = (floats(v[67] as usize, v[68] as usize), floats(v[69] as usize, v[70] as usize));
+        let in1 = in1.expect("an input");
+        let (name, got) = match (func, ints[11]) {
+            (924, 9) => (format!("conv1x1 act{}", ints[12]), Some(net::conv1x1(&in1, &weights, &bias, ints[15] as usize, Activation::of(ints[12] as i32, fl(18), fl(19))))),
+            (924, 13) => (format!("depthwise act{}", ints[12]), Some(net::depthwise3x3(&in1, &weights, &bias, Activation::of(ints[12] as i32, fl(18), fl(19))))),
+            (924, 14) => (format!("depthwise/2 act{}", ints[12]), Some(net::depthwise3x3_stride2(&in1, &weights, &bias, Activation::of(ints[12] as i32, fl(18), fl(19))))),
+            (870, _) => (format!("add act{}", ints[8]), in2.as_ref().map(|b| net::add(&in1, b, Activation::of(ints[8] as i32, fl(10), fl(11))))),
+            (905, _) => ("concat".to_string(), in2.as_ref().map(|b| net::concat(&in1, b))),
+            (892, _) => ("upsample nearest".to_string(), Some(net::upsample_nearest(&in1))),
+            (924, 22) => ("last conv + sigmoid".to_string(), Some(net::conv1x1_to_mask(&in1, &weights, bias[0]))),
+            (866, _) if ints[11] == 0 => ("upsample mean".to_string(), Some(net::upsample_mean(&in1, Activation::of(ints[8] as i32, fl(12), fl(13))))),
+            (863, _) => ("scale channels".to_string(), in2.as_ref().map(|b| net::scale_channels(&in1, b, Activation::of(ints[8] as i32, fl(10), fl(11))))),
+            (f, k) => (format!("f{f} kind {k} (not ported)"), None),
+        };
+        let entry = report.entry(name.clone()).or_insert((0, 0, 0.));
+        entry.0 += 1;
+        let Some(got) = got else { skipped += 1; continue };
+        assert_eq!((got.h, got.w, got.c), (want.h, want.w, want.c), "node {n} ({name}): shape");
+        let same = got.data.iter().zip(&want.data).all(|(a, b)| a.to_bits() == b.to_bits());
+        let worst = got.data.iter().zip(&want.data).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        if same {
+            exact += 1;
+            entry.1 += 1;
+        } else if worst < 1e-4 {
+            near += 1;
+        } else {
+            wrong += 1;
+            if wrong <= 6 {
+                let at = got.data.iter().zip(&want.data).position(|(a, b)| (a - b).abs() >= 1e-4).unwrap_or(0);
+                println!("node {n} ({name}) {}x{}x{}: worst {worst}, first at value {at} (pixel {}, channel {}): ours {} theirs {}", want.h, want.w, want.c, at / want.c, at % want.c, got.data[at], want.data[at]);
+            }
+        }
+        entry.2 = entry.2.max(worst);
+    }
+    // The whole network from its first input, each node fed what ours made.
+    let mut made: std::collections::HashMap<i64, Tensor> = Default::default();
+    let mut last = None;
+    let (mut chained_exact, mut chained) = (0, 0);
+    let started = std::time::Instant::now();
+    for line in text.lines() {
+        let v: Vec<i64> = line.split(' ').map(|x| x.parse().expect("a number")).collect();
+        let ints = &v[1..25];
+        let fl = |i: usize| f32::from_bits(v[25 + i] as u32);
+        let golden = |at: usize| Tensor { h: v[at + 1] as usize, w: v[at + 2] as usize, c: v[at + 3] as usize, data: floats(v[at + 4] as usize, v[at + 5] as usize) };
+        // What no node made comes from the module: the picture, and the model's own constants.
+        let input = |at: usize, made: &std::collections::HashMap<i64, Tensor>| made.get(&v[at]).cloned().unwrap_or_else(|| golden(at));
+        let (weights, bias) = (floats(v[67] as usize, v[68] as usize), floats(v[69] as usize, v[70] as usize));
+        let in1 = input(49, &made);
+        let act = |kind: i64, lo: f32, hi: f32| Activation::of(kind as i32, lo, hi);
+        let out = match (v[0], ints[11]) {
+            (924, 9) => net::conv1x1(&in1, &weights, &bias, ints[15] as usize, act(ints[12], fl(18), fl(19))),
+            (924, 13) => net::depthwise3x3(&in1, &weights, &bias, act(ints[12], fl(18), fl(19))),
+            (924, 14) => net::depthwise3x3_stride2(&in1, &weights, &bias, act(ints[12], fl(18), fl(19))),
+            (924, 22) => net::conv1x1_to_mask(&in1, &weights, bias[0]),
+            (870, _) => net::add(&in1, &input(55, &made), act(ints[8], fl(10), fl(11))),
+            (905, _) => net::concat(&in1, &input(55, &made)),
+            (892, _) => net::upsample_nearest(&in1),
+            (866, _) => net::upsample_mean(&in1, act(ints[8], fl(12), fl(13))),
+            (863, _) => net::scale_channels(&in1, &input(55, &made), act(ints[8], fl(10), fl(11))),
+            (f, k) => panic!("f{f} kind {k} is not ported"),
+        };
+        chained += 1;
+        if out.data.iter().zip(&golden(61).data).all(|(a, b)| a.to_bits() == b.to_bits()) {
+            chained_exact += 1;
+        }
+        last = Some((out.clone(), golden(61)));
+        made.insert(v[61], out);
+    }
+    let took = started.elapsed();
+    if let Some((ours, theirs)) = last {
+        let same = ours.data.iter().zip(&theirs.data).filter(|(a, b)| a.to_bits() == b.to_bits()).count();
+        println!("chained from the first input: {chained_exact} of {chained} nodes bit-exact; the final mask {}x{}: {same} of {} values identical ({:.1} ms, with the reference data's parsing)", ours.h, ours.w, ours.data.len(), took.as_secs_f64() * 1000.);
+    }
+    for (name, (count, exact, worst)) in &report {
+        println!("{name:28} {count:3} nodes, {exact:3} bit-exact, worst difference {worst:e}");
+    }
+    println!("{exact} bit-exact, {near} within 1e-4, {wrong} wrong, {skipped} not ported yet");
+}

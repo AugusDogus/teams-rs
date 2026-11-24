@@ -13,6 +13,7 @@
 //! single-letter imports is which.
 
 mod glue;
+pub mod native;
 
 use std::collections::HashMap;
 use std::time::Instant;
