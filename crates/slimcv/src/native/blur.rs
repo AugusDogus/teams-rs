@@ -155,29 +155,56 @@ pub fn grow(mut plane: Vec<u8>, mut w: usize, mut h: usize, frame: (usize, usize
     (plane, w, h)
 }
 
-/// The frame with the room blurred: its two planes, the frame's size.
-pub struct Blurred {
+/// How many times the module halves the frame for its blur, whose
+/// strength is a twenty-fifth of the frame's shorter side (three at
+/// least): once for every doubling of the strength past eight.
+fn levels(w: usize, h: usize) -> usize {
+    let mut levels = 2;
+    let mut strength = (w.min(h) / 25).max(3) as f32 * 0.25;
+    if strength > 2.0 && w >= 32 && h >= 32 {
+        let (mut across, mut down) = (w >> 2, h >> 2);
+        loop {
+            levels += 1;
+            strength *= 0.5;
+            if strength <= 2.0 || across < 16 {
+                break;
+            }
+            across >>= 1;
+            let more = down > 15;
+            down >>= 1;
+            if !more {
+                break;
+            }
+        }
+    }
+    levels
+}
+
+/// The room laid behind the caller: the frame where the mask says the
+/// caller is, `behind` where it does not.
+pub struct Mixed {
     pub y: Vec<u8>,
     pub uv: Vec<u8>,
 }
 
-/// How many times the module halves the frame for the blur the web client
-/// asks for (a strength of 28, which it never changes): four, for any
-/// frame of 64 pixels or more each way.
-const LEVELS: usize = 4;
-
 /// `frame` with everything but the caller blurred. `mask` is the frame's
-/// size, 255 the caller; the frame's sides are even and 64 or more.
-pub fn blur(frame: &Planes<'_>, mask: &[u8]) -> Blurred {
+/// size, 255 the caller; the frame's sides are even. Only a frame the
+/// module shrinks sixteen times for this is known here (from 425 to 824
+/// pixels on its shorter side): `None` for another.
+pub fn blur(frame: &Planes<'_>, mask: &[u8]) -> Option<Mixed> {
     let (w, h) = (frame.width, frame.height);
+    let levels = levels(w, h);
+    if levels != 4 {
+        return None;
+    }
     let half_mask = halve(mask, w, w, h);
     let small = shrink(frame, &half_mask, w / 2);
     let near = clear(&small.room, small.w, small.h);
     let filled = |plane: &[u8]| spread(&spread(plane, &near, small.w, small.h), &small.room, small.w, small.h);
-    let (y, _, _) = grow(filled(&small.y), small.w, small.h, (w, h), LEVELS, 0);
-    let (u, cw, _) = grow(filled(&small.u), small.w, small.h, (w, h), LEVELS, 1);
-    let (v, _, _) = grow(filled(&small.v), small.w, small.h, (w, h), LEVELS, 1);
-    let mut out = Blurred { y: vec![0; w * h], uv: vec![0; w * (h / 2)] };
+    let (y, _, _) = grow(filled(&small.y), small.w, small.h, (w, h), levels, 0);
+    let (u, cw, _) = grow(filled(&small.u), small.w, small.h, (w, h), levels, 1);
+    let (v, _, _) = grow(filled(&small.v), small.w, small.h, (w, h), levels, 1);
+    let mut out = Mixed { y: vec![0; w * h], uv: vec![0; w * (h / 2)] };
     // The mask counts for 255 parts in 256 at most: the caller's own
     // pixels take a little of the blur too, as the module's do.
     let mix = |mask: u8, frame: u8, blurred: u8| (((256 - mask as u32) * blurred as u32 + frame as u32 * mask as u32) >> 8) as u8;
@@ -195,6 +222,28 @@ pub fn blur(frame: &Planes<'_>, mask: &[u8]) -> Blurred {
             let by = mask[2 * row * w + 2 * x];
             out.uv[row * w + 2 * x] = mix(by, uvs[2 * x], u[row * cw + x]);
             out.uv[row * w + 2 * x + 1] = mix(by, uvs[2 * x + 1], v[row * cw + x]);
+        }
+    }
+    Some(out)
+}
+
+/// `frame` with `picture` (planes of the frame's size) behind the caller.
+pub fn replace(frame: &Planes<'_>, picture: &Planes<'_>, mask: &[u8]) -> Mixed {
+    let (w, h) = (frame.width, frame.height);
+    let mut out = Mixed { y: vec![0; w * h], uv: vec![0; w * (h / 2)] };
+    let mix = |mask: u8, frame: u8, behind: u8| ((behind as u32 * (mask ^ 255) as u32 + mask as u32 * frame as u32) >> 8) as u8;
+    for row in 0..h {
+        let (ys, behind) = (&frame.y[row * frame.y_stride..][..w], &picture.y[row * picture.y_stride..][..w]);
+        for x in 0..w {
+            out.y[row * w + x] = mix(mask[row * w + x], ys[x], behind[x]);
+        }
+    }
+    for row in 0..h / 2 {
+        let (uvs, behind) = (&frame.uv[row * frame.uv_stride..][..w], &picture.uv[row * picture.uv_stride..][..w]);
+        // Each of a pair's two colours goes by the mask at its own place
+        // in the pair's upper row.
+        for x in 0..w {
+            out.uv[row * w + x] = mix(mask[2 * row * w + x], uvs[x], behind[x]);
         }
     }
     out
@@ -243,16 +292,39 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_goes_where_the_caller_is_not() {
+        let (w, h) = (8, 4);
+        let (y, uv) = (vec![200u8; w * h], vec![100u8; w * h / 2]);
+        let (py, puv) = (vec![20u8; w * h], vec![180u8; w * h / 2]);
+        let mask: Vec<u8> = (0..w * h).map(|i| if i % w < 4 { 255 } else { 0 }).collect();
+        let planes = |y, uv| Planes { y, uv, width: w, height: h, y_stride: w, uv_stride: w };
+        let out = replace(&planes(&y, &uv), &planes(&py, &puv), &mask);
+        assert_eq!(&out.y[..w], [199, 199, 199, 199, 19, 19, 19, 19]);
+        assert_eq!(&out.uv[..w], [99, 99, 99, 99, 179, 179, 179, 179]);
+    }
+
+    #[test]
+    fn the_blur_is_as_deep_as_the_frame_is_large() {
+        assert_eq!((levels(1280, 720), levels(640, 480), levels(1920, 1080), levels(640, 360)), (4, 4, 5, 3));
+    }
+
+    #[test]
     fn the_caller_is_kept_and_the_room_blurred() {
         let (w, h) = (64, 64);
         let y: Vec<u8> = (0..w * h).map(|i| ((i * 37) % 251) as u8).collect();
         let uv = vec![128u8; w * h / 2];
         let mask: Vec<u8> = (0..w * h).map(|i| if i % w < 32 { 255 } else { 0 }).collect();
         let out = blur(&Planes { y: &y, uv: &uv, width: w, height: h, y_stride: w, uv_stride: w }, &mask);
-        let kept = (0..h).flat_map(|row| (0..24).map(move |x| row * w + x)).all(|at| out.y[at].abs_diff(y[at]) <= 1);
+        assert!(out.is_none(), "a frame this small is shrunk another number of times");
+        let (w, h) = (640, 480);
+        let y: Vec<u8> = (0..w * h).map(|i| ((i * 37) % 251) as u8).collect();
+        let uv = vec![128u8; w * h / 2];
+        let mask: Vec<u8> = (0..w * h).map(|i| if i % w < 320 { 255 } else { 0 }).collect();
+        let out = blur(&Planes { y: &y, uv: &uv, width: w, height: h, y_stride: w, uv_stride: w }, &mask).expect("a 640x480 frame is blurred");
+        let kept = (0..h).flat_map(|row| (0..300).map(move |x| row * w + x)).all(|at| out.y[at].abs_diff(y[at]) <= 1);
         assert!(kept, "the caller's pixels are the frame's");
         let spread_of = |v: &[u8]| v.iter().max().map_or(0, |max| max - v.iter().min().unwrap_or(max));
-        let room: Vec<u8> = (0..h).flat_map(|row| (40..w).map(move |x| row * w + x)).map(|at| out.y[at]).collect();
+        let room: Vec<u8> = (0..h).flat_map(|row| (400..w).map(move |x| row * w + x)).map(|at| out.y[at]).collect();
         assert!(spread_of(&room) < 60, "the room is smooth: {}", spread_of(&room));
     }
 }

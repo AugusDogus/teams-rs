@@ -132,7 +132,7 @@ fn check_blur(dir: &str, tag: &str) {
         println!("  smoothed, plane {n}: {}", same(&blur::smooth(&src, w, h), &bytes(&format!("smooth{n}-dst"))));
     }
     let started = std::time::Instant::now();
-    let out = blur::blur(&frame, &mask);
+    let Some(out) = blur::blur(&frame, &mask) else { return println!("  a frame of this size is not blurred here") };
     let took = started.elapsed();
     println!("  the whole blur ({:.2} ms): brightness {}", took.as_secs_f64() * 1000., same(&out.y, &bytes("out-y")));
     println!("    colours {}", same(&out.uv, &bytes("out-uv")));

@@ -19,6 +19,7 @@ pub fn to_bytes(mask: &[f32]) -> Vec<u8> {
 pub struct Steady {
     history: Vec<u8>,
     size: (usize, usize),
+    moved: f32,
 }
 
 impl Steady {
@@ -30,12 +31,14 @@ impl Steady {
         if self.size != (w, h) {
             self.history = mask.to_vec();
             self.size = (w, h);
+            self.moved = 0.0;
             return &self.history;
         }
         let changed = mask.iter().zip(&self.history).filter(|(new, old)| (*new ^ *old) & 128 != 0).count();
         let caller = 1 + mask.iter().filter(|v| **v & 128 != 0).count();
         let moved = changed as f32 / caller as f32;
         let moved = if moved < 1.0 { moved } else { 1.0 };
+        self.moved = moved;
         let weight = if settle <= 0.0 {
             1.0
         } else {
@@ -48,6 +51,12 @@ impl Steady {
             *kept = (old.wrapping_mul(*kept as u32).wrapping_add(*mask as u32 * new) >> 16) as u8;
         }
         &self.history
+    }
+
+    /// How much of the caller's outline changed sides at the last mix (0
+    /// to 1; 0 when the history was begun anew).
+    pub fn moved(&self) -> f32 {
+        self.moved
     }
 }
 

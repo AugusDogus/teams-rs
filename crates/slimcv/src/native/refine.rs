@@ -318,6 +318,57 @@ pub fn sharpen(mask: &mut [u8], level: usize, middle: u8) {
     }
 }
 
+/// The caller's box in the frame with room around it, on a grid of four
+/// pixels: left, top, width, height. Nothing where the box is empty.
+fn crop(found: [i32; 4], pixels: i32, frame: (i32, i32)) -> Option<[usize; 4]> {
+    let pad = if pixels > 0 { 8 } else { 0 };
+    let span = |from: i32, len: i32, most: i32| {
+        let end = from + len + pad;
+        let over = end % 4;
+        let end = (if over != 0 { end + 4 - over } else { end }).min(most).max(0);
+        let start = from - pad;
+        let start = (start - start % 4).max(0).min(most);
+        (start, end - start)
+    };
+    let ((left, width), (top, height)) = (span(found[0], found[2], frame.0), span(found[1], found[3], frame.1));
+    (width > 0 && height > 0).then_some([left as usize, top as usize, width as usize, height as usize])
+}
+
+/// The mask at the frame's size from the mask at a quarter of it
+/// (`small`), along the frame's own edges around the caller, whose box in
+/// the frame is `found` with `pixels` of the caller in it; nothing of the
+/// caller anywhere else. The frame's sides are multiples of four.
+pub fn full_mask(frame: &super::pre::Planes<'_>, small: &[u8], found: [i32; 4], pixels: i32) -> Vec<u8> {
+    let (w, h) = (frame.width, frame.height);
+    let mut mask = vec![0u8; w * h];
+    let Some([left, top, cw, ch]) = crop(found, pixels, (w as i32, h as i32)) else { return mask };
+    // The module's setting for the windows, 24 at 720 lines, a quarter of
+    // it at the quarter size; less where the crop is too small for it.
+    let asked = (24 * w.min(h) / 720 + 2) / 4;
+    let most = ((ch / 4).min(cw / 4) / 2).max(1);
+    let radius = if most > asked { asked } else { most - 1 };
+    let bright = &frame.y[top * frame.y_stride + left..];
+    let colours = &frame.uv[(top / 2) * frame.uv_stride + left..];
+    let half = halve(bright, frame.y_stride, cw, ch);
+    let quarter = halve(&half, cw / 2, cw / 2, ch / 2);
+    let (u, v) = halve_chroma(colours, frame.uv_stride, cw / 2, ch / 2);
+    let (qw, qh, small_w) = (cw / 4, ch / 4, w / 4);
+    let small = &small[(top / 4) * small_w + left / 4..];
+    let packed: Vec<u8> = (0..qh).flat_map(|row| small[row * small_w..][..qw].iter().copied()).collect();
+    let mut fitted = fit(&packed, &quarter, &u, &v, qw, qh, radius, 1.5);
+    for plane in [&mut fitted.y, &mut fitted.u, &mut fitted.v, &mut fitted.plus] {
+        window_mean(plane, qw, qh, radius);
+    }
+    let mut at_half = double(&packed, qw, qw, qh);
+    lay(&fitted, (&half, cw / 2), (colours, frame.uv_stride), &mut at_half, cw / 2, ch / 2);
+    let mut whole = double(&at_half, cw / 2, cw / 2, ch / 2);
+    sharpen(&mut whole, 3, 128);
+    for row in 0..ch {
+        mask[(top + row) * w + left..][..cw].copy_from_slice(&whole[row * cw..][..cw]);
+    }
+    mask
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +395,13 @@ mod tests {
         let at = 20 * w + 24;
         assert!((fit.y[at] - 1.0).abs() < 1e-2, "{}", fit.y[at]);
         assert!(fit.u[at].abs() < 1e-2 && fit.v[at].abs() < 1e-2);
+    }
+
+    #[test]
+    fn the_crop_is_the_box_with_eight_pixels_around_on_a_grid_of_four() {
+        assert_eq!(crop([363, 0, 545, 720], 218727, (1280, 720)), Some([352, 0, 564, 720]));
+        assert_eq!(crop([5, 3, 50, 50], 10, (1280, 720)), Some([0, 0, 64, 64]));
+        assert_eq!(crop([0, 0, 0, 0], 0, (1280, 720)), None);
     }
 
     #[test]

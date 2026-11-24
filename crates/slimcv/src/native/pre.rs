@@ -30,7 +30,13 @@ const THIRD_LOW: f32 = f32::from_bits(0x3e2a_aaab); // 0.166667
 /// height): each of its pixels the mean of nine samples of the picture,
 /// as blue, green and red about zero, and a fourth channel left at zero.
 pub fn input(planes: &Planes<'_>, work: (usize, usize), region: Region) -> Tensor {
-    let mut out = Tensor::new(region.h, region.w, 4);
+    colours(planes, work, region, 4)
+}
+
+/// The same with `channels` to a pixel: three for the model that takes no
+/// mask.
+pub fn colours(planes: &Planes<'_>, work: (usize, usize), region: Region, channels: usize) -> Tensor {
+    let mut out = Tensor::new(region.h, region.w, channels);
     let down_y = (planes.height & !1) as f32 / work.1 as f32;
     let down_x = (planes.width & !1) as f32 / work.0 as f32;
     for t in 0..region.h {
@@ -54,7 +60,7 @@ pub fn input(planes: &Planes<'_>, work: (usize, usize), region: Region) -> Tenso
             let red = (y + u * -2.1093750547152013e-05) + v * 0.012492968700826168;
             let green = (y + u * -0.0030570311937481165) + v * -0.006394531112164259;
             let blue = (u * 0.015830468386411667 + y) + v * 1.4062499758438207e-05;
-            let pixel = &mut out.data[(t * region.w + i) * 4..][..4];
+            let pixel = &mut out.data[(t * region.w + i) * channels..][..channels];
             pixel[0] = blue;
             pixel[1] = green;
             pixel[2] = red;

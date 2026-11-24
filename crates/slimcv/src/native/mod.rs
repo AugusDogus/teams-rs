@@ -14,8 +14,10 @@
 //! both are done the app runs the module itself (the crate's root).
 
 pub mod blur;
+pub mod convert;
 pub mod model;
 pub mod net;
 pub mod post;
 pub mod pre;
 pub mod refine;
+pub mod track;
