@@ -59,13 +59,17 @@ pub struct ComposerView {
     /// A conversation is open (otherwise there is nothing to compose into).
     visible: bool,
     sending: bool,
+    /// Where the emoji button and the box were last drawn: the button's
+    /// picker opens against them.
+    emoji_button: super::hover_intent::Zone,
+    box_zone: super::hover_intent::Zone,
     /// When this view last rebuilt its element tree (for the debug outline).
     pub last_render: Instant,
 }
 
 impl ComposerView {
     pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>, pane: Pane) -> Self {
-        Self { app, pane, input, visible: false, sending: false, last_render: Instant::now() }
+        Self { app, pane, input, visible: false, sending: false, emoji_button: Default::default(), box_zone: Default::default(), last_render: Instant::now() }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
@@ -371,6 +375,7 @@ impl Render for ComposerView {
                             .id("composer-box")
                             .a11y_group("Message box")
                             .relative()
+                            .child(super::hover_intent::zone_recorder(&self.box_zone))
                             // Floating over the transcript: presses on the box
                             // stay with it rather than reaching the messages
                             // scrolled under it.
@@ -421,8 +426,11 @@ impl Render for ComposerView {
                                     .child(
                                         h_flex()
                                             .gap(px(4.))
-                                            // (A glyph is 6.5 in from its button's edge.)
-                                            .ml(px(-6.5))
+                                            // (A glyph is 6.5 in from its button's edge.
+                                            // A dialog's box has its emoji at the right,
+                                            // as the official client's has, beside where
+                                            // its picker opens.)
+                                            .map(|row| if bare { row.justify_end().mr(px(-6.5)) } else { row.ml(px(-6.5)) })
                                             // In a narrow panel (the meeting chat) the
                                             // hint gives way, not the buttons.
                                             .flex_1()
@@ -432,10 +440,12 @@ impl Render for ComposerView {
                                                     |this, _, _, cx| this.with_app(cx, |app, cx| app.pick_files_to_send(cx)),
                                                 )))
                                             })
-                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).a11y_button("Emoji").on_click(cx.listener(
+                                            .child(button("composer-emoji", "smile-plus", t.text_secondary).a11y_button("Emoji").child(super::hover_intent::zone_recorder(&self.emoji_button)).on_click(cx.listener(
                                                 |this, e: &gpui::ClickEvent, window, cx| {
-                                                    let pos = e.position();
-                                                    this.with_app(cx, move |app, cx| app.open_composer_emoji(pos, window, cx));
+                                                    // (Pressed through the accessibility tree before a frame has placed it: where the press was.)
+                                                    let button = this.emoji_button.get().unwrap_or_else(|| gpui::Bounds::new(e.position(), gpui::Size::default()));
+                                                    let boxed = this.box_zone.get().unwrap_or(button);
+                                                    this.with_app(cx, move |app, cx| app.open_composer_emoji(button, boxed, window, cx));
                                                 },
                                             )))
                                             .when(!bare, |row| {

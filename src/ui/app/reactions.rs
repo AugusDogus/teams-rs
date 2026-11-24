@@ -185,7 +185,7 @@ impl AppRoot {
             .id("emoji-picker-scroll")
             .relative()
             .w_full()
-            .h(px(320.))
+            .h(px(PICKER_GRID_H))
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
                 this.emoji_smooth.on_wheel(&uniform_target(&this.emoji_scroll), e, window.viewport_size(), true);
                 cx.notify();
@@ -194,7 +194,7 @@ impl AppRoot {
             .child(grid)
             .child(crate::ui::scrollbar::vertical(&emoji_target, &self.emoji_bar));
         let panel = v_flex()
-            .w(px(332.))
+            .w(px(PICKER_W))
             .map(|d| t.glass(d))
             .rounded(px(10.))
             .occlude()
@@ -686,8 +686,25 @@ impl AppRoot {
 
     /// The composer's emoji button: the same picker as reactions, inserting
     /// the emoji into the message instead.
-    pub(in crate::ui) fn open_composer_emoji(&mut self, pos: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_reaction_picker(COMPOSER_PICKER.to_string(), pos, window, cx);
+    /// The picker for a box's emoji button, set against the box and not
+    /// where the pointer was on the button: over the box, its left edge
+    /// the button's, so what is being typed stays in view, as a chat's box
+    /// at the window's foot has room for; under the box where there is no
+    /// room above (a dialog's, high in a short window).
+    /// The forward dialog's opens beside the dialog, level with its box,
+    /// where the window has the room: nothing of the dialog is under it.
+    pub(in crate::ui) fn open_composer_emoji(&mut self, button: gpui::Bounds<Pixels>, boxed: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        const GAP: f32 = 6.;
+        let dialog = self.forward.as_ref().filter(|_| self.pane == Pane::Forward).and_then(|forward| forward.zone.get());
+        if let Some(left) = dialog.map(|dialog| dialog.right() + px(GAP)).filter(|left| *left + px(PICKER_W + 8.) <= window.viewport_size().width) {
+            return self.open_reaction_picker(COMPOSER_PICKER.to_string(), gpui::point(left, boxed.top()), window, cx);
+        }
+        let above = boxed.top() - px(GAP + PICKER_H);
+        let top = if above >= px(8.) { above } else { boxed.bottom() + px(GAP) };
+        // (Where the dialog's does not fit beside it: its right edge the
+        // box's, the button being at the box's right.)
+        let left = if dialog.is_some() { boxed.right() - px(PICKER_W) } else { button.left() };
+        self.open_reaction_picker(COMPOSER_PICKER.to_string(), gpui::point(left, top), window, cx);
     }
 
     /// Insert an emoji (by catalog key) into the composer at the cursor.
@@ -960,6 +977,10 @@ pub(super) fn glyph_for(unicode: &HashMap<String, String>, key: &str) -> String 
 
 pub(super) const PICKER_COLS: usize = 9;
 pub(super) const PICKER_ROW: f32 = 34.;
+/// The picker's width, its grid, and the picker with its search row over it.
+const PICKER_W: f32 = 332.;
+const PICKER_GRID_H: f32 = 320.;
+const PICKER_H: f32 = PICKER_GRID_H + 55.;
 
 #[derive(Clone)]
 pub(super) enum PickerArt {

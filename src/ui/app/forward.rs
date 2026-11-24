@@ -29,6 +29,9 @@ pub(super) struct Forward {
     ix: usize,
     /// The To field takes the keyboard at the next frame.
     pub(super) focus_to: bool,
+    /// Where the dialog was last drawn: its box's emoji picker opens
+    /// beside it.
+    pub(super) zone: Zone,
 }
 
 enum ForwardBody {
@@ -58,6 +61,7 @@ impl AppRoot {
             query: String::new(),
             ix: 0,
             focus_to: true,
+            zone: Zone::default(),
         };
         self.forward_to_input.update(cx, |state, cx| state.set_value("", window, cx));
         chat!(self).msg_menu = None;
@@ -290,6 +294,7 @@ impl AppRoot {
         let panel = v_flex()
             .id("forward-dialog")
             .a11y_group("Forward message")
+            .child(zone_recorder(&forward.zone))
             .w(px(520.))
             .max_w_full()
             .map(|d| t.glass_dialog(d))
