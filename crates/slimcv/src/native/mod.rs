@@ -13,6 +13,7 @@
 //! yet, and the weights are still read out of the running module: until
 //! both are done the app runs the module itself (the crate's root).
 
+pub mod blur;
 pub mod net;
 pub mod post;
 pub mod pre;

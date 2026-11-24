@@ -9,7 +9,7 @@
 //! native_check GOLDEN_DIR
 //! ```
 use teams_slimcv::native::net::{self, Activation, Tensor};
-use teams_slimcv::native::{post, pre, refine};
+use teams_slimcv::native::{blur, post, pre, refine};
 
 /// The input the network is given, made from the planes, against the module's.
 fn check_pre(dir: &str) {
@@ -101,7 +101,46 @@ fn check_refine(dir: &str) {
     println!("sharpened: {}", same(&mask, &bytes("contrast-out")));
 }
 
+/// The blur, step by step and whole, against the module's (`blur-golden.js`).
+fn check_blur(dir: &str, tag: &str) {
+    let read = |name: &str| std::fs::read(format!("{dir}/{tag}-{name}.bin"));
+    let Ok(text) = std::fs::read_to_string(format!("{dir}/{tag}.json")) else { return };
+    // The frame's size is the one pair of numbers after "frame".
+    let size: Vec<usize> = text.split("\"frame\":[").nth(1).and_then(|rest| rest.split(']').next()).map(|pair| pair.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+    let [w, h] = size[..] else { return };
+    let bytes = |name: &str| read(name).unwrap_or_default();
+    let same = |a: &[u8], b: &[u8]| format!("{} of {} bytes the module's", a.iter().zip(b).filter(|(a, b)| a == b).count(), b.len());
+    let (y, uv, mask) = (bytes("in-y"), bytes("in-uv"), bytes("mask"));
+    let frame = pre::Planes { y: &y, uv: &uv, width: w, height: h, y_stride: w, uv_stride: w };
+    println!("the blur of a {w}x{h} frame ({tag})");
+    let half = refine::halve(&mask, w, w, h);
+    println!("  the mask halved: {}", same(&half, &bytes("half-mask")));
+    let small = blur::shrink(&frame, &half, w / 2);
+    let (sw, sh) = (small.w, small.h);
+    println!("  the small frame {sw}x{sh}: brightness {}", same(&small.y, &bytes("pass0-src")));
+    println!("    colours {}; {}", same(&small.u, &bytes("pass1-src")), same(&small.v, &bytes("pass2-src")));
+    println!("    the room's share {}", same(&small.room, &bytes("pass3-weights")));
+    println!("  clear of the caller: {}", same(&blur::clear(&bytes("pass3-weights"), sw, sh), &bytes("pass0-weights")));
+    for n in 0..6 {
+        let made = blur::spread(&bytes(&format!("pass{n}-src")), &bytes(&format!("pass{n}-weights")), sw, sh);
+        println!("  spread, pass {n}: {}", same(&made, &bytes(&format!("pass{n}-dst"))));
+    }
+    for n in 0..3 {
+        let src = bytes(&format!("smooth{n}-src"));
+        let (w, h) = (w >> 3, h >> 3);
+        println!("  smoothed, plane {n}: {}", same(&blur::smooth(&src, w, h), &bytes(&format!("smooth{n}-dst"))));
+    }
+    let started = std::time::Instant::now();
+    let out = blur::blur(&frame, &mask);
+    let took = started.elapsed();
+    println!("  the whole blur ({:.2} ms): brightness {}", took.as_secs_f64() * 1000., same(&out.y, &bytes("out-y")));
+    println!("    colours {}", same(&out.uv, &bytes("out-uv")));
+}
+
 fn main() {
+    for tag in ["blur", "blur-1080", "blur-360"] {
+        check_blur(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()), tag);
+    }
     check_refine(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_post(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
     check_pre(&std::env::args().nth(1).unwrap_or_else(|| "golden".into()));
