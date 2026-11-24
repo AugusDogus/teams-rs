@@ -451,6 +451,7 @@ fn main() -> Result<()> {
     });
     // The model thread must not be mid-inference when the process exits.
     crate::call::background::Matting::shutdown();
+    crate::call::background::keep_shutdown();
 
     Ok(())
 }

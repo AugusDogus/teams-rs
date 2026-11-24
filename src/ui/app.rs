@@ -32,6 +32,7 @@ mod new_event;
 mod reminders;
 mod calls;
 mod backgrounds;
+mod keep;
 mod call_chat;
 mod call_notes;
 pub(in crate::ui) mod resize;
@@ -1158,6 +1159,9 @@ pub struct AppRoot {
     org_modal: Option<org::OrgModalState>,
     /// The camera-background setup dialog (weights to fetch), when open.
     matting_setup: Option<backgrounds::MattingSetup>,
+    /// The next click on a camera preview names something to keep with
+    /// the caller (see `keep.rs`).
+    pub(in crate::ui) keep_picking: bool,
     /// The view holds keyboard focus while open, so Escape reaches the
     /// root instead of a text field beneath it.
     org_focus: FocusHandle,
@@ -2459,6 +2463,7 @@ impl AppRoot {
             profile_card: None,
             org_modal: None,
             matting_setup: None,
+            keep_picking: false,
             org_focus: cx.focus_handle(),
             org_focus_pending: false,
             copied_email: None,

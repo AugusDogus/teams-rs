@@ -322,6 +322,25 @@ from the one piece of inline script the module has (mask, frame, width,
 height, error). From a wide shot with someone small and far off the module
 gives an empty mask, and so does the port: it is a webcam's segmenter.
 
+A thing in front of the caller that the module takes for the room (a
+microphone on an arm: it knows people and nothing else) can be kept with
+them, which the official client can't do. "Keep an object" in Settings'
+camera card or the call's camera menu, then a click on the thing in the
+preview (`src/ui/app/keep.rs`): SAM 2 (the tracker of `crates/matting`,
+its fp16 weights on WebGPU, so the control shows only where that pack is)
+outlines what the clicks are on and follows it on a thread of its own, a
+frame every 150 ms (`crates/call/src/call/background/keep.rs`), and the
+outline, fitted to the frame's edges, is added to the caller's mask in
+the port before the room is laid in (`Segmenter::set_kept`; with nothing
+kept the port's frames are the module's still). Up to six clicks, one
+thing: a click far from the rest adds little. An outline over a fifth of
+the picture is the room and is not kept. The clicks last while the app
+runs; the tracker is let go 20 s after the last camera frame. Only the
+port keeps: where the module itself runs, nothing is. Checked on the
+build server on the CPU (`crates/call/examples/keep.rs`: a still of
+Augie's camera, outlined and followed as the picture slides); on a GPU
+and a live camera, not yet as of 2026-11-24.
+
 Where neither can be run, the log says so and the earlier pipeline mattes
 instead: SAM2Matting tracked SAMURAI's way (`crates/matting`), on its own
 thread, the camera loop keeping each frame it hands in and sending out the

@@ -18,6 +18,7 @@
 //! picture, which is what a matte laid over a later frame is: the person
 //! has moved, and their outline trails after them.
 
+mod keep;
 mod matting;
 mod official;
 mod room;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use teams_matting::frame;
 use teams_matting::refine::Refiner;
 
+pub use keep::{keep_clear, keep_click, keep_fetched, keep_shutdown, keep_state, KeepStatus};
 pub use matting::{matting_status, Matted, Matting, MattingLease, MattingStatus, Plan};
 use room::{composite, Blur, Picture, Room};
 
@@ -75,6 +77,9 @@ pub struct BackgroundEffect {
     /// The official client's module, when that is what mattes: the frame
     /// goes through it here and nothing below is used.
     official: Option<official::Official>,
+    /// What was clicked to be kept with the caller, followed for the
+    /// official module's port to keep.
+    keeper: keep::Keeper,
     picture: Option<Picture>,
     blur: Blur,
     /// The matte fitted to each frame along its edges.
@@ -162,6 +167,7 @@ impl BackgroundEffect {
             background: Background::Off,
             matting: None,
             official: None,
+            keeper: keep::Keeper::default(),
             picture: None,
             blur: Blur::default(),
             refiner: Refiner::default(),
@@ -231,7 +237,11 @@ impl BackgroundEffect {
                     self.picture = None;
                     return;
                 }
-                Plan::Official { module } => self.official = Some(official::Official::start(module)),
+                Plan::Official { module } => {
+                    self.official = Some(official::Official::start(module));
+                    // A new segmenter knows nothing of what is kept.
+                    self.keeper = keep::Keeper::default();
+                }
                 plan => self.track(plan),
             }
         }
@@ -275,6 +285,9 @@ impl BackgroundEffect {
             return;
         }
         if let Some(official) = self.official.as_mut() {
+            if let Some(kept) = self.keeper.follow(rgb, w, h) {
+                official.keep(kept);
+            }
             let room = match (&self.background, self.picture.as_mut()) {
                 (Background::Image(_), Some(picture)) => official::Room::Picture(picture.fitted(w, h)),
                 _ => official::Room::Blur,

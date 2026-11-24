@@ -181,6 +181,8 @@ pub struct Segmenter {
     mask: Vec<u8>,
     frame: Frame,
     picture: Option<Frame>,
+    /// What stays with the caller besides them, a byte a pixel.
+    kept: Option<Vec<u8>>,
     effect: Effect,
     spent: Spent,
 }
@@ -242,6 +244,7 @@ impl Segmenter {
             mask: Vec::new(),
             frame: Frame::default(),
             picture: None,
+            kept: None,
             effect: Effect::Blur,
             spent: Spent::default(),
         })
@@ -249,6 +252,13 @@ impl Segmenter {
 
     pub fn set_effect(&mut self, effect: Effect) {
         self.effect = effect;
+    }
+
+    /// What stays with the caller besides them (a microphone in front of
+    /// them, say): a byte a pixel of the frames' size, 255 kept whole. The
+    /// module has no such thing; with none the frames are its own.
+    pub fn set_kept(&mut self, kept: Option<Vec<u8>>) {
+        self.kept = kept;
     }
 
     /// Where the time went since this was last asked.
@@ -276,8 +286,13 @@ impl Segmenter {
         let mut frame = std::mem::take(&mut self.frame);
         timed(&mut self.spent.converting, || convert::to_planes(pixels, step, width, height, &mut frame));
         let done = self.segment(&frame.planes()).and_then(|()| {
+            mask.clear();
+            mask.extend_from_slice(&self.mask);
+            if let Some(kept) = self.kept.as_ref().filter(|kept| kept.len() == mask.len()) {
+                mask.iter_mut().zip(kept).for_each(|(m, k)| *m = (*m).max(*k));
+            }
             let started = std::time::Instant::now();
-            let mixed = self.lay(&frame.planes());
+            let mixed = self.lay(&frame.planes(), mask);
             self.spent.effect += started.elapsed();
             mixed
         });
@@ -286,17 +301,15 @@ impl Segmenter {
         out.resize(width * height * step, 0);
         timed(&mut self.spent.converting, || convert::to_pixels(&mixed.y, &mixed.uv, width, height, step, out));
         self.spent.frames += 1;
-        mask.clear();
-        mask.extend_from_slice(&self.mask);
         Ok(())
     }
 
-    fn lay(&self, frame: &Planes<'_>) -> Result<Mixed> {
+    fn lay(&self, frame: &Planes<'_>, mask: &[u8]) -> Result<Mixed> {
         match self.effect {
-            Effect::Blur => blur::blur(frame, &self.mask).with_context(|| format!("a {}x{} frame is not one this port of the camera module blurs: its shorter side must be from 225 to 1649 pixels", frame.width, frame.height)),
+            Effect::Blur => blur::blur(frame, mask).with_context(|| format!("a {}x{} frame is not one this port of the camera module blurs: its shorter side must be from 225 to 1649 pixels", frame.width, frame.height)),
             Effect::Replacement => {
                 let picture = self.picture.as_ref().filter(|p| (p.w, p.h) == (frame.width, frame.height)).context("the camera's background picture is not the frame's size, or none was given")?;
-                Ok(blur::replace(frame, &picture.planes(), &self.mask))
+                Ok(blur::replace(frame, &picture.planes(), mask))
             }
         }
     }

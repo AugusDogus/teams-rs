@@ -112,6 +112,9 @@ pub(super) struct Official {
     mask: Vec<u8>,
     /// The size the module has the picture at, if it has one.
     pictured: Option<(usize, usize)>,
+    /// What is kept with the caller from the next frame on, when that has
+    /// changed (see [`super::keep`]).
+    kept: Option<Option<Vec<u8>>>,
     frames: u32,
     spent: f32,
     reported: Instant,
@@ -123,13 +126,20 @@ impl Official {
         say(MattingStatus::Loading);
         let dir = pack.dir(&packs_root());
         let loading = std::thread::Builder::new().name("teams-segmentation-load".into()).spawn(move || Files::read(&dir)?.engine());
-        Self { state: loading.ok().map(State::Loading), rgba: Vec::new(), out: Vec::new(), mask: Vec::new(), pictured: None, frames: 0, spent: 0., reported: Instant::now() }
+        Self { state: loading.ok().map(State::Loading), rgba: Vec::new(), out: Vec::new(), mask: Vec::new(), pictured: None, kept: None, frames: 0, spent: 0., reported: Instant::now() }
     }
 
     /// The picture behind the caller has changed: the module is given the
     /// new one with the next frame.
     pub(super) fn forget_picture(&mut self) {
         self.pictured = None;
+    }
+
+    /// Keep `kept` (a byte a pixel of the frame's size, 255 kept whole)
+    /// with the caller from the next frame on, or with `None` the caller
+    /// alone. Only the port can: the module's mask is its own.
+    pub(super) fn keep(&mut self, kept: Option<Vec<u8>>) {
+        self.kept = Some(kept);
     }
 
     pub(super) fn ready(&self) -> bool {
@@ -207,6 +217,9 @@ impl Official {
                 }
             }
         }
+        if let Some(kept) = self.kept.take() {
+            segmenter.set_kept(kept);
+        }
         segmenter.process(&rgb[..w * h * 3], 3, w, h, &mut self.out, &mut self.mask)?;
         rgb[..w * h * 3].copy_from_slice(&self.out);
         Ok(())
@@ -282,7 +295,7 @@ mod tests {
         // run through the module, from its first frame as the port's was.
         let files = Files::read(&teams_matting::pack::OFFICIAL_SEGMENTATION.dir(&packs_root())).expect("the pack's files");
         let Engine::Theirs(mut module) = files.theirs().expect("the module loads") else { panic!("the module itself was asked for") };
-        let mut theirs = Official { state: None, rgba: Vec::new(), out: Vec::new(), mask: Vec::new(), pictured: None, frames: 0, spent: 0., reported: Instant::now() };
+        let mut theirs = Official { state: None, rgba: Vec::new(), out: Vec::new(), mask: Vec::new(), pictured: None, kept: None, frames: 0, spent: 0., reported: Instant::now() };
         let mut pictured = frame.clone();
         theirs.theirs(&mut module, &mut pictured, w, h, &Room::Picture(&green)).expect("the module runs");
         assert!(out == pictured, "the port's frame is the module's");

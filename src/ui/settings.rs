@@ -923,7 +923,44 @@ impl AppRoot {
                 switch.into_any_element(),
             ),
         ];
+        if self.keep_offered() {
+            let button = |id: &'static str, text: &'static str, lit: bool| {
+                div()
+                    .id(id)
+                    .flex()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .items_center()
+                    .rounded(px(crate::theme::corner::SMALL))
+                    .bg(if lit { theme.overlay_strong } else { theme.overlay })
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(theme.overlay_strong))
+                    .child(text)
+            };
+            let clear = (self.keep_clicks() > 0).then(|| button("settings-keep-clear", "Keep only me", false).on_click(cx.listener(|this, _, _, cx| this.keep_forget(cx))));
+            let pick = button("settings-keep", self.keep_label(), self.keep_picking).when(!allowed && !on, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| {
+                // The click is made in the preview: it starts for it.
+                if this.settings_camera.is_none() {
+                    if !this.settings_camera_allowed() {
+                        return;
+                    }
+                    this.toggle_settings_camera(cx);
+                }
+                this.keep_pick(cx);
+            }));
+            rows.push(setting_row(
+                theme,
+                "Keep with you",
+                "Something in front of you that the background takes for the room, a microphone say. Press, then click it in the preview: it stays in the picture with you.",
+                div().flex().gap(px(6.)).children(clear).child(pick).into_any_element(),
+            ));
+        }
         if on {
+            let keep = self.keep_layer(self.settings_camera_size(), theme, cx);
             rows.push(
                 div().w_full().px(px(20.)).pb(px(16.)).child(
                     div()
@@ -941,7 +978,8 @@ impl AppRoot {
                             Some(img) => gpui::StyledImage::object_fit(gpui::img(img).size_full(), gpui::ObjectFit::Cover).into_any_element(),
                             None => div().text_size(px(12.)).text_color(theme.text_tertiary).child("Starting the camera…").into_any_element(),
                         })
-                        .children(self.background_status_pill(&background, theme)),
+                        .children(self.background_status_pill(&background, theme))
+                        .children(keep),
                 ),
             );
         }

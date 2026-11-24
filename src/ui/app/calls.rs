@@ -682,6 +682,7 @@ impl AppRoot {
             Some(_) => None,
             None => Some(if self.call_camera { VideoPanel::Sending } else { self.start_panel_preview() }),
         };
+        self.keep_picking = false;
         cx.notify();
     }
 
@@ -690,6 +691,7 @@ impl AppRoot {
     pub(super) fn toggle_camera_menu(&mut self, cx: &mut Context<Self>) {
         self.call_camera_menu = !self.call_camera_menu;
         self.call_video_panel = None;
+        self.keep_picking = false;
         if self.call_camera_menu {
             self.call_devices = None;
             self.call_reactions_open = false;
@@ -731,6 +733,24 @@ impl AppRoot {
                     this.choose_background_entry(id_for_click.clone(), window, cx);
                 },
             )));
+        }
+        if self.keep_offered() {
+            col = col.child(row("call-video-keep".into(), icon("circle-plus", 14., if self.keep_picking { t.accent } else { t.text_secondary }).into_any_element(), self.keep_label().into(), t).on_click(cx.listener(
+                |this, _, _, cx| {
+                    cx.stop_propagation();
+                    // The click is made in the preview: it opens for it.
+                    if this.call_video_panel.is_none() {
+                        this.toggle_video_panel(cx);
+                    }
+                    this.keep_pick(cx);
+                },
+            )));
+            if self.keep_clicks() > 0 {
+                col = col.child(row("call-video-keep-clear".into(), icon("x", 14., t.text_secondary).into_any_element(), "Keep only me".into(), t).on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.keep_forget(cx);
+                })));
+            }
         }
         col = col.child(div().h(px(1.)).my(px(4.)).mx(px(6.)).bg(t.border)).child(
             row(
@@ -875,8 +895,10 @@ impl AppRoot {
             Some(VideoPanel::Sending) => self.call.as_ref().and_then(|c| c.video_frames().into_iter().find(|(slot, _)| *slot == LOCAL_PREVIEW)),
             None => None,
         };
+        let size = frame.as_ref().map(|(_, f)| (f.width, f.height));
         let img = frame.map(|(slot, f)| self.video_image(slot, &f));
         let background = self.prefs.camera_background.clone();
+        let keep = self.keep_layer(size, t, cx);
         v_flex()
             .id("call-video-panel")
             .gap(px(6.))
@@ -897,6 +919,7 @@ impl AppRoot {
                         None => div().text_size(px(12.)).text_color(t.text_tertiary).child("Starting the camera…").into_any_element(),
                     })
                     .children(self.background_status_pill(&background, t))
+                    .children(keep)
                     .when(!sending, |d| {
                         d.child(
                             div()
@@ -1076,12 +1099,19 @@ impl AppRoot {
 
     /// Start or stop Settings' camera preview, under the chosen background.
     pub(in crate::ui) fn toggle_settings_camera(&mut self, cx: &mut Context<Self>) {
+        self.keep_picking = false;
         if self.settings_camera.take().is_none() && self.settings_camera_allowed() {
             self.forget_video_image(SETTINGS_PREVIEW);
             self.settings_camera = Some(crate::call::media::CameraPreview::start(super::camera_source_for(self.preferred_camera()), self.prefs.camera_background.clone()));
             self.start_call_tick(cx);
         }
         cx.notify();
+    }
+
+    /// The size of Settings' preview's picture, while it has one.
+    pub(in crate::ui) fn settings_camera_size(&self) -> Option<(u32, u32)> {
+        let frame = self.settings_camera.as_ref()?.frame()?;
+        Some((frame.width, frame.height))
     }
 
     /// Settings' preview's latest picture, while it is on and has one.
