@@ -1511,6 +1511,11 @@ pub struct Prefs {
     /// What the camera does with the room behind you (none, blur, a picture).
     #[serde(default)]
     pub camera_background: crate::call::background::Background,
+    /// The picture last chosen as the camera's background: kept while the
+    /// background is none or a blur, so it can be put back without being
+    /// chosen again.
+    #[serde(default)]
+    pub camera_picture: Option<std::path::PathBuf>,
     /// The microphone and speaker a call starts on, when they are present
     /// (else the system default); `None` is the system default.
     #[serde(default)]
@@ -1614,6 +1619,7 @@ impl Default for Prefs {
             ui_font: None,
             mono_font: None,
             camera_background: Default::default(),
+            camera_picture: None,
             mic_device: None,
             speaker_device: None,
             camera_device: None,

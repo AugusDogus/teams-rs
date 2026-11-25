@@ -1146,15 +1146,24 @@ impl AppRoot {
         Some(self.video_image(SETTINGS_PREVIEW, &frame))
     }
 
+    /// The picture that is, or was last, the camera's background.
+    pub(in crate::ui) fn background_picture(&self) -> Option<std::path::PathBuf> {
+        match &self.prefs.camera_background {
+            crate::call::background::Background::Image(path) => Some(path.clone()),
+            _ => self.prefs.camera_picture.clone(),
+        }
+    }
+
     /// The background picker's entries, as device entries: blur, the
-    /// picture in use, and a way to choose another.
+    /// picture in use or last used, and a way to choose another.
     pub(in crate::ui) fn background_entries(&self) -> Vec<AudioDevice> {
         use crate::call::background::Background;
         let mut entries = vec![AudioDevice { id: "blur".into(), name: "Blur".into() }];
-        if let Background::Image(path) = &self.prefs.camera_background {
-            entries.push(AudioDevice { id: format!("image:{}", path.display()), name: self.prefs.camera_background.label() });
+        let picture = self.background_picture();
+        if let Some(path) = &picture {
+            entries.push(AudioDevice { id: format!("image:{}", path.display()), name: Background::Image(path.clone()).label() });
         }
-        entries.push(AudioDevice { id: "pick".into(), name: "Choose a picture…".into() });
+        entries.push(AudioDevice { id: "pick".into(), name: if picture.is_some() { "Choose another picture…" } else { "Choose a picture…" }.into() });
         entries
     }
 
@@ -1175,11 +1184,15 @@ impl AppRoot {
             None => self.set_camera_background(Background::Off, cx),
             Some("blur") => self.set_camera_background(Background::Blur, cx),
             Some("pick") => self.pick_background_image(window, cx),
-            Some(image) => {
-                if let Some(path) = image.strip_prefix("image:") {
-                    self.set_camera_background(Background::Image(path.into()), cx);
+            Some(image) => match image.strip_prefix("image:").map(std::path::Path::new) {
+                Some(path) if path.is_file() => self.set_camera_background(Background::Image(path.into()), cx),
+                // The picture kept from last time has gone: another is chosen.
+                Some(path) => {
+                    log::info!("background: {} is no longer there; asking for another picture", path.display());
+                    self.pick_background_image(window, cx);
                 }
-            }
+                None => {}
+            },
         }
     }
 
@@ -1193,6 +1206,9 @@ impl AppRoot {
                 self.offer_matting_setup(plan, background, cx);
                 return;
             }
+        }
+        if let crate::call::background::Background::Image(path) = &background {
+            self.prefs.camera_picture = Some(path.clone());
         }
         self.prefs.camera_background = background.clone();
         self.prefs.save();
