@@ -34,8 +34,14 @@ use teams_matting::{engine, frame};
 
 use super::packs_root;
 
-/// The least time between two frames handed to the tracker.
+/// The least time between two frames handed to the tracker while what
+/// is kept is moving, or has not been seen to stand still.
 const EVERY: Duration = Duration::from_millis(150);
+/// And while it stands still, as a thing on a desk mostly does: a frame
+/// takes the tracker over 100 ms of the GPU (117 on an RTX 3070 Ti).
+const AT_REST: Duration = Duration::from_millis(600);
+/// An outline that shares less than this with the one before has moved.
+const MOVED: f32 = 0.92;
 /// How long the model is kept with nothing to do.
 const LINGER: Duration = Duration::from_secs(20);
 /// The most of a frame an outline may cover and still be kept: past it
@@ -236,6 +242,8 @@ pub(super) struct Outline {
     /// `side` by `side`, 0 room to 1 kept; `None` with nothing in view.
     alpha: Option<Vec<f32>>,
     side: usize,
+    /// Whether it is where the outline before it was.
+    still: bool,
 }
 
 type Make = Box<dyn Fn() -> Result<Box<dyn Outliner>> + Send + Sync>;
@@ -562,7 +570,11 @@ impl Keep {
             (false, false) => KeepStatus::Lost,
         });
         if let Ok(mut latest) = self.latest.lock() {
-            *latest = (!kept.is_empty()).then(|| Arc::new(Outline { number: self.number(), alpha: all, side }));
+            let still = match (latest.as_ref().and_then(|before| before.alpha.as_ref()), all.as_ref()) {
+                (Some(before), Some(now)) => shared(before, now) >= MOVED,
+                _ => false,
+            };
+            *latest = (!kept.is_empty()).then(|| Arc::new(Outline { number: self.number(), alpha: all, side, still }));
         }
     }
 
@@ -765,7 +777,8 @@ impl Keeper {
             self.sent = None;
             return self.given.take().map(|_| None);
         }
-        if self.sent.is_none_or(|sent| sent.elapsed() >= EVERY) {
+        let every = if self.keep.latest().is_some_and(|outline| outline.still) { AT_REST } else { EVERY };
+        if self.sent.is_none_or(|sent| sent.elapsed() >= every) {
             frame::squash(rgb, w, h, teams_matting::SIDE, &mut self.square);
             self.keep.submit(self.square.clone());
             self.sent = Some(Instant::now());
@@ -1037,6 +1050,19 @@ mod tests {
             pass(&mut keeper, &rgb).flatten()
         });
         assert_eq!(keep.status(), KeepStatus::Following);
+        // Seen twice in one place, it is at rest, and frames go to the
+        // tracker less often; moved, they go as often as before.
+        until("the microphone was not seen at rest", || {
+            keeper.sent = None;
+            pass(&mut keeper, &rgb);
+            keep.latest().filter(|outline| outline.still)
+        });
+        let moved = frame(&[(MIC.0 + 6, MIC.1, MIC.2, MIC.3), LAMP]);
+        until("the microphone was not seen to move", || {
+            keeper.sent = None;
+            pass(&mut keeper, &moved);
+            keep.latest().filter(|outline| !outline.still && outline.alpha.is_some())
+        });
         keep.shutdown();
     }
 

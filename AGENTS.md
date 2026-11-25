@@ -345,7 +345,9 @@ where that pack is) outlines from a 10 by 6 grid of points over the
 picture, leaving out what is the caller's, the room's (over a fifth of the
 picture), a speck's or another's again; each thing kept is a track of its
 own on the one tracker (`sam2::Object`, a frame's features made once for
-all), followed on a thread of its own, a frame every 150 ms; and the
+all), followed on a thread of its own, a frame every 150 ms while a thing
+moves and every 600 ms while it rests (a frame is about 117 ms of an RTX
+3070 Ti on WebGPU); and the
 outlines together, fitted to the frame's edges, are added to the caller's
 mask in the port before the room is laid in (`Segmenter::set_kept`; with
 nothing kept the port's frames are the module's still). The matting's
@@ -355,8 +357,11 @@ things at most. They last while the app runs; the tracker is let go 20 s
 after the last camera frame and picks them up again. Only the port keeps:
 where the module itself runs, nothing is. Checked on the build server on
 the CPU (the ignored test in `keep.rs`: a still of Augie's camera, nine
-things found in 12 s, one kept and followed); `TEAMS_DEBUG_CAMERA=<a
-picture>` gives a test copy that picture as its camera.
+things found in 12 s, one kept and followed), and on the desktop's GPU in
+a test copy with that still as its camera (`TEAMS_DEBUG_CAMERA=<a
+picture>`): the tracker ready in 4.3 s, the look done in a few more, the
+microphone picked and kept over a picture. On a live camera, with things
+that move, not yet as of 2026-11-25.
 
 Where neither can be run, the log says so and the earlier pipeline mattes
 instead: SAM2Matting tracked SAMURAI's way (`crates/matting`), on its own

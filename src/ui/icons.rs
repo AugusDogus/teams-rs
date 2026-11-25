@@ -7,6 +7,7 @@ use gpui::{svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
 
 /// `(path, bytes)` for every embedded icon.
 const ICONS: &[(&str, &[u8])] = &[
+    ("icons/droplet.svg", include_bytes!("../../assets/icons/droplet.svg")),
     ("icons/at-sign.svg", include_bytes!("../../assets/icons/at-sign.svg")),
     ("icons/appearance.svg", include_bytes!("../../assets/icons/appearance.svg")),
     ("icons/arrow-left.svg", include_bytes!("../../assets/icons/arrow-left.svg")),
