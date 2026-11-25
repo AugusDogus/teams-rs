@@ -731,23 +731,10 @@ impl AppRoot {
                 .child(div().w(px(14.)).flex_none().child(lead))
                 .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(t.text).whitespace_nowrap().text_ellipsis().overflow_hidden().child(name))
         };
-        let selected = Self::background_entry_id(&self.prefs.camera_background);
-        let mut col = v_flex().gap(px(1.)).child(
-            div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Background"),
-        );
-        let mut list: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        list.extend(self.background_entries().iter().map(|d| (Some(d.id.clone()), d.name.clone())));
-        for (id, name) in list {
-            let is_sel = id.as_deref() == selected.as_deref();
-            let id_for_click = id.clone();
-            let check = if is_sel { icon("check", 14., t.accent).into_any_element() } else { div().into_any_element() };
-            col = col.child(row(SharedString::from(format!("call-video-bg-{}", id.unwrap_or_default())), check, name, t).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.choose_background_entry(id_for_click.clone(), window, cx);
-                },
-            )));
-        }
+        let mut col = v_flex()
+            .gap(px(1.))
+            .child(div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child("Background"))
+            .child(div().px(px(4.)).pb(px(4.)).child(self.background_gallery("call-bg", 68., t, cx)));
         if self.keep_offered() {
             col = col.child(row("call-video-keep".into(), icon("circle-plus", 14., if self.keep_picking { t.accent } else { t.text_secondary }).into_any_element(), self.keep_label().into(), t).on_click(cx.listener(
                 |this, _, _, cx| {
@@ -1146,24 +1133,13 @@ impl AppRoot {
         Some(self.video_image(SETTINGS_PREVIEW, &frame))
     }
 
-    /// The picture that is, or was last, the camera's background.
-    pub(in crate::ui) fn background_picture(&self) -> Option<std::path::PathBuf> {
-        match &self.prefs.camera_background {
-            crate::call::background::Background::Image(path) => Some(path.clone()),
-            _ => self.prefs.camera_picture.clone(),
-        }
-    }
-
     /// The background picker's entries, as device entries: blur, the
-    /// picture in use or last used, and a way to choose another.
+    /// pictures added, and a way to add another.
     pub(in crate::ui) fn background_entries(&self) -> Vec<AudioDevice> {
         use crate::call::background::Background;
         let mut entries = vec![AudioDevice { id: "blur".into(), name: "Blur".into() }];
-        let picture = self.background_picture();
-        if let Some(path) = &picture {
-            entries.push(AudioDevice { id: format!("image:{}", path.display()), name: Background::Image(path.clone()).label() });
-        }
-        entries.push(AudioDevice { id: "pick".into(), name: if picture.is_some() { "Choose another picture…" } else { "Choose a picture…" }.into() });
+        entries.extend(self.prefs.camera_pictures.iter().map(|path| AudioDevice { id: format!("image:{}", path.display()), name: Background::Image(path.clone()).label() }));
+        entries.push(AudioDevice { id: "pick".into(), name: "Add a picture…".into() });
         entries
     }
 
@@ -1184,15 +1160,11 @@ impl AppRoot {
             None => self.set_camera_background(Background::Off, cx),
             Some("blur") => self.set_camera_background(Background::Blur, cx),
             Some("pick") => self.pick_background_image(window, cx),
-            Some(image) => match image.strip_prefix("image:").map(std::path::Path::new) {
-                Some(path) if path.is_file() => self.set_camera_background(Background::Image(path.into()), cx),
-                // The picture kept from last time has gone: another is chosen.
-                Some(path) => {
-                    log::info!("background: {} is no longer there; asking for another picture", path.display());
-                    self.pick_background_image(window, cx);
+            Some(image) => {
+                if let Some(path) = image.strip_prefix("image:") {
+                    self.set_camera_background(Background::Image(path.into()), cx);
                 }
-                None => {}
-            },
+            }
         }
     }
 
@@ -1208,8 +1180,11 @@ impl AppRoot {
             }
         }
         if let crate::call::background::Background::Image(path) = &background {
-            self.prefs.camera_picture = Some(path.clone());
+            if !self.prefs.camera_pictures.contains(path) {
+                self.prefs.camera_pictures.push(path.clone());
+            }
         }
+        self.background_refused = None;
         self.prefs.camera_background = background.clone();
         self.prefs.save();
         // The running camera takes the change as it is; nothing reopens.
@@ -1231,8 +1206,9 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// The desktop's file picker for a background picture.
-    fn pick_background_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The desktop's file picker for a background picture: the one picked
+    /// is added to the pictures kept and put on.
+    pub(in crate::ui) fn pick_background_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let path = match picked.await {
@@ -1240,7 +1216,7 @@ impl AppRoot {
                 _ => None,
             };
             if let Some(path) = path {
-                let _ = this.update(cx, |this, cx| this.set_camera_background(crate::call::background::Background::Image(path), cx));
+                let _ = this.update(cx, |this, cx| this.add_background_picture(&path, cx));
             }
         })
         .detach();

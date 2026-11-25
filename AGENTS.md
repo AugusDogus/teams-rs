@@ -322,6 +322,14 @@ from the one piece of inline script the module has (mask, frame, width,
 height, error). From a wide shot with someone small and far off the module
 gives an empty mask, and so does the port: it is a webcam's segmenter.
 
+The choice is a gallery of tiles, as the official client and other meeting
+apps have it (`background_gallery` in `src/ui/app/backgrounds.rs`, in
+Settings' camera card and the call's camera menu; the pre-join screen
+lists the same entries): none, blur, each picture added, and a tile that
+adds one. A picture added is copied to `backgrounds` in the data directory
+and listed in `prefs.camera_pictures`, so it stays to be picked again
+until the cross on its tile removes it (blur takes over if it was on).
+
 A thing in front of the caller that the module takes for the room (a
 microphone on an arm: it knows people and nothing else) can be kept with
 them, which the official client can't do. "Keep an object" in Settings'

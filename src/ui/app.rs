@@ -1159,6 +1159,8 @@ pub struct AppRoot {
     org_modal: Option<org::OrgModalState>,
     /// The camera-background setup dialog (weights to fetch), when open.
     matting_setup: Option<backgrounds::MattingSetup>,
+    /// Why the picture last offered as a camera background was not taken.
+    pub(in crate::ui) background_refused: Option<String>,
     /// The next click on a camera preview names something to keep with
     /// the caller (see `keep.rs`).
     pub(in crate::ui) keep_picking: bool,
@@ -1511,11 +1513,15 @@ pub struct Prefs {
     /// What the camera does with the room behind you (none, blur, a picture).
     #[serde(default)]
     pub camera_background: crate::call::background::Background,
-    /// The picture last chosen as the camera's background: kept while the
-    /// background is none or a blur, so it can be put back without being
-    /// chosen again.
+    /// The pictures added as camera backgrounds, oldest first: they stay
+    /// to be picked again while the background is none, a blur or another
+    /// of them (see `backgrounds.rs`).
     #[serde(default)]
-    pub camera_picture: Option<std::path::PathBuf>,
+    pub camera_pictures: Vec<std::path::PathBuf>,
+    /// The one picture a build of 2026-11-24 kept: read into
+    /// `camera_pictures`, never written.
+    #[serde(default, skip_serializing)]
+    camera_picture: Option<std::path::PathBuf>,
     /// The microphone and speaker a call starts on, when they are present
     /// (else the system default); `None` is the system default.
     #[serde(default)]
@@ -1619,6 +1625,7 @@ impl Default for Prefs {
             ui_font: None,
             mono_font: None,
             camera_background: Default::default(),
+            camera_pictures: Vec::new(),
             camera_picture: None,
             mic_device: None,
             speaker_device: None,
@@ -1638,7 +1645,19 @@ impl Prefs {
 
 impl Prefs {
     fn load() -> Self {
-        store::load::<Prefs>("prefs.json").unwrap_or_default()
+        let mut prefs = store::load::<Prefs>("prefs.json").unwrap_or_default();
+        // The picture in use, and the one an earlier build kept, are
+        // among the pictures to pick from.
+        let in_use = match &prefs.camera_background {
+            crate::call::background::Background::Image(path) => Some(path.clone()),
+            _ => None,
+        };
+        for path in prefs.camera_picture.take().into_iter().chain(in_use) {
+            if !prefs.camera_pictures.contains(&path) {
+                prefs.camera_pictures.push(path);
+            }
+        }
+        prefs
     }
 
     pub(in crate::ui) fn save(&self) {
@@ -2473,6 +2492,7 @@ impl AppRoot {
             profile_card: None,
             org_modal: None,
             matting_setup: None,
+            background_refused: None,
             keep_picking: false,
             org_focus: cx.focus_handle(),
             org_focus_pending: false,

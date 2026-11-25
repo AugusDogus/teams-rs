@@ -904,47 +904,31 @@ impl AppRoot {
         let on = self.settings_camera.is_some();
         let picture = self.settings_camera_image();
         let background = self.prefs.camera_background.clone();
-        let selected = Self::background_entry_id(&background);
-        // Three states: none, blur, or a picture: the one in use or last
-        // used, shown small. Pressing it puts that picture on; pressing it
-        // while it is on, or with none kept, chooses another.
-        let in_use = matches!(background, crate::call::background::Background::Image(_));
-        let kept = self.background_picture();
-        let mut entries: Vec<(Option<String>, String)> = vec![(None, "None".into())];
-        entries.extend(self.background_entries().into_iter().filter(|d| !d.id.starts_with("image:")).map(|d| if d.id == "pick" { (Some(d.id), "Picture".to_string()) } else { (Some(d.id), d.name) }));
-        // One control, its choices side by side, the one in use lit.
-        let track = div().flex().flex_wrap().justify_end().gap(px(2.)).p(px(2.)).max_w(px(320.)).rounded(px(9.)).bg(theme.overlay).border_1().border_color(theme.border);
-        let choices = entries.into_iter().fold(track, |row, (id, name)| {
-            let picture = id.as_deref() == Some("pick");
-            let is_sel = if picture { in_use } else { id == selected };
-            let thumb = kept.clone().filter(|_| picture).map(|path| gpui::img(path).size(px(16.)).rounded(px(3.)).mr(px(6.)));
-            let pressed = match &kept {
-                Some(path) if picture && !in_use => Some(format!("image:{}", path.display())),
-                _ => id.clone(),
-            };
-            row.child(
+        // The choices as tiles under the row's words: none, blur, each
+        // picture added (its own way off it), and one that adds another.
+        let refused = self.background_refused.clone().map(|why| div().text_size(px(12.)).line_height(px(18.)).text_color(theme.danger).child(why));
+        let choices = div()
+            .w_full()
+            .px(px(16.))
+            .py(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
                 div()
-                    .id(SharedString::from(format!("settings-bg-{}", id.unwrap_or_default())))
-                    .h(px(26.))
-                    .px(px(11.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .gap(px(5.))
-                    // (The lit segment says which is chosen; a tick as well
-                    // made the chosen one twice the others' width.)
-                    .map(|d| if is_sel { crate::ui::look::lit_segment(d, &theme) } else { d })
-                    .text_color(if is_sel { theme.text } else { theme.text_secondary })
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(!is_sel, |d| d.hover(move |d| d.bg(theme.overlay)))
-                    .children(thumb)
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, window, cx| this.choose_background_entry(pressed.clone(), window, cx))),
+                    .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Background"))
+                    .child(
+                        div()
+                            .mt(px(4.))
+                            .max_w(px(672.))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(theme.text_secondary)
+                            .child("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again. The pre-join screen and the call's camera menu share this choice."),
+                    ),
             )
-        });
+            .child(self.background_gallery("settings-bg", 96., theme, cx))
+            .children(refused);
         let switch = div()
             .id("settings-camera-preview")
             .flex()
@@ -963,7 +947,7 @@ impl AppRoot {
                 d.cursor_pointer().hover(move |d| d.bg(theme.overlay_strong)).on_click(cx.listener(|this, _, _, cx| this.toggle_settings_camera(cx)))
             });
         let mut rows = vec![
-            setting_row(theme, "Background", "Blur what is behind you on camera, or put a picture there. Your picture is kept while it is off; press Picture again to choose another. The pre-join screen and the call's camera menu share this choice.", choices.into_any_element()),
+            choices,
             setting_row(
                 theme,
                 "Preview",
