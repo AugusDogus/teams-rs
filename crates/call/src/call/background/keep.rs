@@ -1,63 +1,118 @@
 //! Things kept with the caller: a microphone in front of them, say, which
 //! the official segmentation takes for the room (it knows people and
-//! nothing else) and blurs. The user clicks on the thing in a preview;
-//! SAM 2 (the tracker of the `teams-matting` crate, on the GPU) outlines
-//! what the clicks are on and follows it from frame to frame, and the
-//! outline is added to the caller's mask before the room is laid in (see
-//! [`super::official`]). The official client has nothing like it.
+//! nothing else) and blurs. The official client has nothing like it.
+//!
+//! A preview asks for a look ([`keep_look`]): the camera's picture as it
+//! is, before the room is blurred or replaced (it is shown to the user
+//! alone, never sent), and the things SAM 2 finds in it, each outlined
+//! from a point of a grid laid over the picture. The preview draws them
+//! for the user to choose from; one picked ([`keep_pick`], or
+//! [`keep_pick_at`] for a point no outline covers) is followed from frame
+//! to frame from then on, each thing a track of its own on the one
+//! tracker (the `teams-matting` crate's, on the GPU), and the outlines
+//! together are added to the caller's mask before the room is laid in
+//! (see [`super::official`]).
 //!
 //! The tracker runs on a thread of its own with a one-frame mailbox, as the
 //! matting does: the camera loop hands it a frame a few times a second and
 //! takes the latest outline, so the camera never waits for it. A thing kept
 //! mostly stands still, and where it moves its outline is a moment behind.
-//! The thread loads the model when the first frame comes with clicks to
-//! follow and lets it go when no camera has handed it a frame for a while.
+//! The thread loads the model when there is something to do and lets it go
+//! when nothing has come for a while; what is kept stays kept.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::any::Any;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use teams_matting::pack::MODEL_FP16;
 use teams_matting::refine::{grey, Refiner};
-use teams_matting::sam2::{Files, Mark, Point, Tracker, MAX_POINTS, MIN_OBJECT_SCORE};
+use teams_matting::sam2::{Features, Files, Mark, Object, Point, Tracker, MIN_OBJECT_SCORE};
 use teams_matting::{engine, frame};
 
 use super::packs_root;
 
 /// The least time between two frames handed to the tracker.
 const EVERY: Duration = Duration::from_millis(150);
-/// How long the model is kept with no frame coming.
+/// How long the model is kept with nothing to do.
 const LINGER: Duration = Duration::from_secs(20);
-/// The most of a frame an outline may cover and still be kept: past it the
-/// clicks have landed on the room (a wall, the desk) and keeping that
-/// would show what the background is there to hide.
+/// The most of a frame an outline may cover and still be kept: past it
+/// the point is on the room (a wall, the desk) and keeping that would
+/// show what the background is there to hide.
 const MOST: f32 = 0.2;
+/// The least of a frame a thing covers: under it, nothing was there.
+const LEAST: f32 = 0.0008;
+/// The least of a frame a thing a look offers covers: under it, a speck
+/// (a point on one can still pick it).
+const SPECK: f32 = 0.004;
+/// The grid of points a look outlines from, across and down the picture.
+const GRID: (usize, usize) = (10, 6);
+/// Two outlines that share this much (of their union) are one thing.
+const SAME: f32 = 0.7;
+/// A thing found this much inside the caller's own mask is the caller.
+const CALLER: f32 = 0.6;
+/// The most things kept at once: each is followed in every frame.
+pub const KEPT_MOST: usize = 6;
 
 /// Where the keeping stands, for a preview to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum KeepStatus {
-    /// Nothing was clicked.
+    /// Nothing is kept.
     Off = 0,
-    /// The model is loading, or the first outline is being made.
+    /// The model is loading.
     Loading,
-    /// The thing is outlined and kept.
+    /// A look at the picture is being made.
+    Looking,
+    /// What is kept is outlined and in the picture.
     Following,
-    /// The thing is not in view, or the clicks took in too much of the
-    /// picture: nothing is kept.
+    /// Nothing of what is kept is in view.
     Lost,
     /// The model could not be run (the log says why).
     Failed,
 }
 
-/// Outlines what clicks are on in a frame, then follows it.
+/// The camera's picture as it is, and the things found in it, for a
+/// preview to offer.
+pub struct Look {
+    /// Which picture it is of: what [`keep_pick`] is told.
+    pub scene: u64,
+    /// Changes whenever anything of it does.
+    pub number: u64,
+    pub width: usize,
+    pub height: usize,
+    /// The picture, three bytes a pixel.
+    pub rgb: Arc<Vec<u8>>,
+    /// The side of each thing's alpha: a square laid over the whole picture.
+    pub side: usize,
+    pub things: Vec<LookThing>,
+    /// The whole picture has been gone over.
+    pub done: bool,
+    /// Why the last pick was not taken, if it was not.
+    pub note: Option<&'static str>,
+}
+
+pub struct LookThing {
+    /// 0 the room to 1 the thing.
+    pub alpha: Arc<Vec<f32>>,
+    pub kept: bool,
+}
+
+/// One thing's track, as its outliner knows it.
+pub(super) type Thing = Box<dyn Any + Send>;
+
+/// Outlines what points are on in a frame, and follows each in later ones.
 pub(super) trait Outliner {
-    /// The thing `points` (each 0..1 across and down the frame) are on in
-    /// `square` (the frame squashed to the model's square): its alpha.
-    fn start(&mut self, square: &[u8], points: &[(f32, f32)]) -> Result<Vec<f32>>;
-    /// The same thing in a later frame; `None` when it is not in view.
-    fn next(&mut self, square: &[u8]) -> Result<Option<Vec<f32>>>;
+    /// Take a frame in (squashed to the model's square): what
+    /// [`Self::start`] and [`Self::next`] then work on.
+    fn look(&mut self, square: &[u8]) -> Result<()>;
+    /// The thing `at` (0..1 across and down the frame) is on: its track
+    /// and its alpha.
+    fn start(&mut self, at: (f32, f32)) -> Result<(Thing, Vec<f32>)>;
+    /// `thing` in the frame now taken in; `None` when it is not in view.
+    fn next(&mut self, thing: &mut Thing) -> Result<Option<Vec<f32>>>;
     /// The alpha's side.
     fn side(&self) -> usize;
 }
@@ -66,6 +121,7 @@ pub(super) trait Outliner {
 struct Sam {
     tracker: Tracker,
     image: Vec<f32>,
+    features: Option<Features>,
 }
 
 impl Sam {
@@ -74,21 +130,28 @@ impl Sam {
         let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
         let mut tracker = Tracker::load(&Files::in_dir(&MODEL_FP16.dir(&packs_root())), teams_matting::SIDE, &providers, None)?;
         tracker.warm_up()?;
-        Ok(Box::new(Self { tracker, image: Vec::new() }))
+        Ok(Box::new(Self { tracker, image: Vec::new(), features: None }))
     }
 }
 
 impl Outliner for Sam {
-    fn start(&mut self, square: &[u8], points: &[(f32, f32)]) -> Result<Vec<f32>> {
-        let side = self.tracker.geometry().side();
-        frame::normalise(square, side, &mut self.image);
-        let points: Vec<Point> = points.iter().map(|(x, y)| Point { x: x * side as f32, y: y * side as f32, mark: Mark::Person }).collect();
-        self.tracker.start(&self.image, &points)
+    fn look(&mut self, square: &[u8]) -> Result<()> {
+        frame::normalise(square, self.tracker.geometry().side(), &mut self.image);
+        self.features = Some(self.tracker.features(&self.image)?);
+        Ok(())
     }
 
-    fn next(&mut self, square: &[u8]) -> Result<Option<Vec<f32>>> {
-        frame::normalise(square, self.tracker.geometry().side(), &mut self.image);
-        let step = self.tracker.next(&self.image, None)?;
+    fn start(&mut self, at: (f32, f32)) -> Result<(Thing, Vec<f32>)> {
+        let side = self.tracker.geometry().side() as f32;
+        let features = self.features.as_ref().context("no frame was taken in")?;
+        let (object, alpha) = self.tracker.start_object(features, &self.image, &[Point { x: at.0 * side, y: at.1 * side, mark: Mark::Person }])?;
+        Ok((Box::new(object), alpha))
+    }
+
+    fn next(&mut self, thing: &mut Thing) -> Result<Option<Vec<f32>>> {
+        let features = self.features.as_ref().context("no frame was taken in")?;
+        let object = thing.downcast_mut::<Object>().context("a track that is not this tracker's")?;
+        let step = self.tracker.next_object(features, &self.image, object)?;
         Ok((step.score > MIN_OBJECT_SCORE).then_some(step.alpha))
     }
 
@@ -97,49 +160,105 @@ impl Outliner for Sam {
     }
 }
 
-/// What was clicked, and which set of clicks it is.
-#[derive(Clone, Default)]
-struct Clicks {
-    points: Vec<(f32, f32)>,
-    set: u64,
+/// A thing kept: its track and its latest outline.
+struct Kept {
+    id: u64,
+    thing: Thing,
+    alpha: Vec<f32>,
+    present: bool,
+}
+
+/// A thing found in a look.
+struct Found {
+    /// The point it was outlined from.
+    at: (f32, f32),
+    alpha: Arc<Vec<f32>>,
+    /// The kept thing it is, if it is kept.
+    kept: Option<u64>,
+}
+
+/// The picture a look is of, and what was found in it so far.
+struct Scene {
+    id: u64,
+    square: Vec<u8>,
+    rgb: Arc<Vec<u8>>,
+    width: usize,
+    height: usize,
+    found: Vec<Found>,
+    done: bool,
+    note: Option<&'static str>,
+}
+
+/// The camera's picture for a look, from a camera loop.
+pub(super) struct Still {
+    rgb: Vec<u8>,
+    width: usize,
+    height: usize,
+    /// The caller's own mask for it (a byte a pixel), when there is one.
+    caller: Option<Vec<u8>>,
+}
+
+enum Ask {
+    /// Keep the thing of this number in the scene, or let it go if kept.
+    Thing(u64, usize),
+    /// Keep what is at this point of the scene.
+    At(u64, f32, f32),
+    Clear,
+    /// The look is over.
+    Close,
+}
+
+enum Job {
+    Ask(Ask),
+    Still(Still),
+    Frame(Vec<u8>),
 }
 
 #[derive(Default)]
 struct Inbox {
-    clicks: Clicks,
+    /// A look was asked for, and no camera loop has handed its picture in.
+    wanted: bool,
+    still: Option<Still>,
+    asks: VecDeque<Ask>,
     /// The latest frame handed in, not yet taken.
     frame: Option<Vec<u8>>,
-    /// The tracker's thread is up (loading, or waiting for a frame).
+    /// The tracker's thread is up (loading, or waiting for work).
     running: bool,
-    /// The set of clicks the model failed under: not tried again until
-    /// something else is clicked.
-    failed: Option<u64>,
+    /// The model failed: not tried again until a look is asked for.
+    failed: bool,
     stop: bool,
 }
 
-/// The thing's alpha in one frame.
+/// The outlines of what is kept, together, in one frame.
 pub(super) struct Outline {
-    /// Which outline it is: a later one has a larger number.
+    /// Which outline it is: no two have one number.
     number: u64,
-    /// `side` by `side`, 0 room to 1 the thing; `None` with nothing to keep.
+    /// `side` by `side`, 0 room to 1 kept; `None` with nothing in view.
     alpha: Option<Vec<f32>>,
     side: usize,
 }
 
 type Make = Box<dyn Fn() -> Result<Box<dyn Outliner>> + Send + Sync>;
 
-/// The clicks and the tracker that follows them.
+/// What is kept and the tracker that follows it.
 pub(super) struct Keep {
     inbox: Mutex<Inbox>,
     wake: Condvar,
+    /// What is kept, and the look that is open: the tracker's thread's
+    /// while it runs, and left here for the next when it goes.
+    kept: Mutex<Vec<Kept>>,
+    scene: Mutex<Option<Scene>>,
+    count: AtomicUsize,
     latest: Mutex<Option<Arc<Outline>>>,
+    look: Mutex<Option<Arc<Look>>>,
     status: AtomicU8,
+    numbers: AtomicU64,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     make: Make,
     linger: Duration,
 }
 
-/// The process's: every camera loop keeps what was clicked.
+/// The process's: every camera loop keeps what was picked.
 static KEEP: LazyLock<Arc<Keep>> = LazyLock::new(|| Arc::new(Keep::new(Box::new(Sam::load), LINGER)));
 
 /// Whether the tracker's weights are on this machine: without them nothing
@@ -148,20 +267,43 @@ pub fn keep_fetched() -> bool {
     MODEL_FP16.ready(&packs_root())
 }
 
-/// Keep what is at (`x`, `y`) of the camera's picture (each 0..1, across
-/// and down) with the caller, beside what was clicked before.
-pub fn keep_click(x: f32, y: f32) {
-    KEEP.click(x, y);
+/// Ask for a look at the camera's picture: a running camera loop with a
+/// background on hands its next frame in, and [`keep_looked`] has it, and
+/// then the things found in it as they are found.
+pub fn keep_look() {
+    KEEP.want_look();
+}
+
+/// The look, as far as it has got.
+pub fn keep_looked() -> Option<Arc<Look>> {
+    KEEP.look.lock().ok().and_then(|look| look.clone())
+}
+
+/// Keep thing `index` of the look of `scene` with the caller, or let it
+/// go if it is kept.
+pub fn keep_pick(scene: u64, index: usize) {
+    KEEP.ask(Ask::Thing(scene, index));
+}
+
+/// Keep what is at (`x`, `y`) of the look of `scene` (each 0..1, across
+/// and down the picture).
+pub fn keep_pick_at(scene: u64, x: f32, y: f32) {
+    KEEP.ask(Ask::At(scene, x.clamp(0., 1.), y.clamp(0., 1.)));
+}
+
+/// The look is over: its picture is let go.
+pub fn keep_close() {
+    KEEP.close();
 }
 
 /// Keep nothing but the caller again.
 pub fn keep_clear() {
-    KEEP.clear();
+    KEEP.ask(Ask::Clear);
 }
 
-/// How many clicks are kept, and where the keeping stands.
+/// How many things are kept, and where the keeping stands.
 pub fn keep_state() -> (usize, KeepStatus) {
-    (KEEP.clicks().points.len(), KEEP.status())
+    (KEEP.count(), KEEP.status())
 }
 
 /// Stop the tracker and wait for it, on the way out of the process (see
@@ -170,9 +312,36 @@ pub fn keep_shutdown() {
     KEEP.shutdown();
 }
 
+/// How much of their union two alphas share.
+fn shared(a: &[f32], b: &[f32]) -> f32 {
+    let (mut both, mut either) = (0f32, 0f32);
+    for (a, b) in a.iter().zip(b) {
+        both += a.min(*b);
+        either += a.max(*b);
+    }
+    both / either.max(1e-6)
+}
+
 impl Keep {
     fn new(make: Make, linger: Duration) -> Self {
-        Self { inbox: Mutex::default(), wake: Condvar::new(), latest: Mutex::default(), status: AtomicU8::new(KeepStatus::Off as u8), thread: Mutex::default(), make, linger }
+        Self {
+            inbox: Mutex::default(),
+            wake: Condvar::new(),
+            kept: Mutex::default(),
+            scene: Mutex::default(),
+            count: AtomicUsize::new(0),
+            latest: Mutex::default(),
+            look: Mutex::default(),
+            status: AtomicU8::new(KeepStatus::Off as u8),
+            numbers: AtomicU64::new(1),
+            thread: Mutex::default(),
+            make,
+            linger,
+        }
+    }
+
+    fn number(&self) -> u64 {
+        self.numbers.fetch_add(1, Ordering::Relaxed)
     }
 
     fn say(&self, status: KeepStatus) {
@@ -182,67 +351,115 @@ impl Keep {
     fn status(&self) -> KeepStatus {
         match self.status.load(Ordering::Relaxed) {
             1 => KeepStatus::Loading,
-            2 => KeepStatus::Following,
-            3 => KeepStatus::Lost,
-            4 => KeepStatus::Failed,
+            2 => KeepStatus::Looking,
+            3 => KeepStatus::Following,
+            4 => KeepStatus::Lost,
+            5 => KeepStatus::Failed,
             _ => KeepStatus::Off,
         }
     }
 
-    fn clicks(&self) -> Clicks {
-        self.inbox.lock().map(|inbox| inbox.clicks.clone()).unwrap_or_default()
-    }
-
-    fn click(&self, x: f32, y: f32) {
-        let Ok(mut inbox) = self.inbox.lock() else { return };
-        // The tracker takes so many points: the oldest gives way.
-        if inbox.clicks.points.len() == MAX_POINTS {
-            inbox.clicks.points.remove(0);
-        }
-        inbox.clicks.points.push((x.clamp(0., 1.), y.clamp(0., 1.)));
-        inbox.clicks.set += 1;
-        self.say(KeepStatus::Loading);
-    }
-
-    fn clear(&self) {
-        if let Ok(mut inbox) = self.inbox.lock() {
-            inbox.clicks.points.clear();
-            inbox.clicks.set += 1;
-            inbox.frame = None;
-        }
-        if let Ok(mut latest) = self.latest.lock() {
-            *latest = None;
-        }
-        self.say(KeepStatus::Off);
+    fn count(&self) -> usize {
+        self.count.load(Ordering::Relaxed)
     }
 
     fn latest(&self) -> Option<Arc<Outline>> {
         self.latest.lock().ok().and_then(|latest| latest.clone())
     }
 
-    /// Hand in the latest frame (squashed to the model's square); an
-    /// earlier one not yet taken is dropped. The tracker's thread is
-    /// started if it is not up.
-    fn submit(self: &Arc<Self>, square: Vec<u8>) {
-        let Ok(mut inbox) = self.inbox.lock() else { return };
-        if inbox.clicks.points.is_empty() || inbox.failed == Some(inbox.clicks.set) {
+    /// The tracker's thread, started if it is not up (and the model has
+    /// not failed since the last look was asked for).
+    fn run_with(self: &Arc<Self>, inbox: &mut Inbox) {
+        if inbox.running || inbox.failed {
             return;
         }
-        inbox.frame = Some(square);
-        if !inbox.running {
-            let keep = self.clone();
-            let thread = std::thread::Builder::new().name("teams-keep".into()).spawn(move || keep.run());
-            inbox.running = thread.is_ok();
-            if let Ok(mut slot) = self.thread.lock() {
-                *slot = thread.ok();
+        let keep = self.clone();
+        let thread = std::thread::Builder::new().name("teams-keep".into()).spawn(move || keep.run());
+        inbox.running = thread.is_ok();
+        if let Ok(mut slot) = self.thread.lock() {
+            *slot = thread.ok();
+        }
+    }
+
+    fn want_look(&self) {
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.wanted = true;
+            inbox.failed = false;
+        }
+        if self.status() == KeepStatus::Off || self.status() == KeepStatus::Failed {
+            self.say(KeepStatus::Loading);
+        }
+    }
+
+    fn wanted(&self) -> bool {
+        self.inbox.lock().is_ok_and(|inbox| inbox.wanted)
+    }
+
+    /// The picture for the look that was asked for.
+    fn still(self: &Arc<Self>, still: Still) {
+        let Ok(mut inbox) = self.inbox.lock() else { return };
+        if !std::mem::take(&mut inbox.wanted) {
+            return;
+        }
+        inbox.still = Some(still);
+        self.run_with(&mut inbox);
+        self.wake.notify_one();
+    }
+
+    fn ask(self: &Arc<Self>, ask: Ask) {
+        let Ok(mut inbox) = self.inbox.lock() else { return };
+        // With no tracker up, clearing needs none: the model is not
+        // loaded to forget what it was following.
+        if matches!(ask, Ask::Clear) && !inbox.running {
+            if let Ok(mut kept) = self.kept.lock() {
+                kept.clear();
             }
+            if let Ok(mut scene) = self.scene.lock() {
+                *scene = None;
+            }
+            if let Ok(mut look) = self.look.lock() {
+                *look = None;
+            }
+            self.count.store(0, Ordering::Relaxed);
+            if let Ok(mut latest) = self.latest.lock() {
+                *latest = None;
+            }
+            self.say(KeepStatus::Off);
+            return;
+        }
+        inbox.asks.push_back(ask);
+        self.run_with(&mut inbox);
+        self.wake.notify_one();
+    }
+
+    fn close(&self) {
+        if let Ok(mut inbox) = self.inbox.lock() {
+            inbox.wanted = false;
+            inbox.still = None;
+            inbox.asks.push_back(Ask::Close);
+        }
+        // Gone from the preview at once, whenever the thread gets to it.
+        if let Ok(mut look) = self.look.lock() {
+            *look = None;
         }
         self.wake.notify_one();
     }
 
-    /// The next frame handed in and the clicks of the moment, or `None` to
-    /// stop: told to, or nothing came for a while.
-    fn next_frame(&self) -> Option<(Vec<u8>, Clicks)> {
+    /// Hand in the latest frame (squashed to the model's square); an
+    /// earlier one not yet taken is dropped.
+    fn submit(self: &Arc<Self>, square: Vec<u8>) {
+        let Ok(mut inbox) = self.inbox.lock() else { return };
+        if self.count() == 0 {
+            return;
+        }
+        inbox.frame = Some(square);
+        self.run_with(&mut inbox);
+        self.wake.notify_one();
+    }
+
+    /// The next thing to do, or `None` to stop: told to, or nothing came
+    /// for a while.
+    fn next_job(&self) -> Option<Job> {
         let mut inbox = self.inbox.lock().ok()?;
         let waiting = Instant::now();
         loop {
@@ -250,11 +467,16 @@ impl Keep {
                 inbox.running = false;
                 return None;
             }
-            if let Some(frame) = inbox.frame.take() {
-                return Some((frame, inbox.clicks.clone()));
+            if let Some(ask) = inbox.asks.pop_front() {
+                return Some(Job::Ask(ask));
             }
-            let left = self.linger.checked_sub(waiting.elapsed()).filter(|left| !left.is_zero());
-            let Some(left) = left else {
+            if let Some(still) = inbox.still.take() {
+                return Some(Job::Still(still));
+            }
+            if let Some(frame) = inbox.frame.take() {
+                return Some(Job::Frame(frame));
+            }
+            let Some(left) = self.linger.checked_sub(waiting.elapsed()).filter(|left| !left.is_zero()) else {
                 log::info!("background: nothing to keep in view for {} s; letting the tracker go", self.linger.as_secs());
                 inbox.running = false;
                 return None;
@@ -263,84 +485,27 @@ impl Keep {
         }
     }
 
+    fn stopping(&self) -> bool {
+        self.inbox.lock().map(|inbox| inbox.stop).unwrap_or(true)
+    }
+
     /// The tracker's thread.
     fn run(&self) {
         let started = Instant::now();
         let outcome = (self.make)().and_then(|mut outliner| {
             log::info!("background: the tracker for what is kept with the caller is ready in {:.1} s", started.elapsed().as_secs_f32());
-            self.follow(outliner.as_mut())
+            self.work(outliner.as_mut())
         });
         if let Err(e) = outcome {
-            log::warn!("background: what was clicked can't be kept with the caller ({e:#}); it goes with the room. Click it again to try once more");
+            log::warn!("background: nothing can be kept with the caller ({e:#}); what was picked goes with the room. Open the picker again to try once more");
             if let Ok(mut inbox) = self.inbox.lock() {
-                inbox.failed = Some(inbox.clicks.set);
+                inbox.failed = true;
                 inbox.frame = None;
+                inbox.still = None;
+                inbox.asks.clear();
                 inbox.running = false;
             }
-            if let Ok(mut latest) = self.latest.lock() {
-                *latest = None;
-            }
             self.say(KeepStatus::Failed);
-        }
-    }
-
-    fn follow(&self, outliner: &mut dyn Outliner) -> Result<()> {
-        let side = outliner.side();
-        let mut following: Option<u64> = None;
-        let mut steadied: Vec<f32> = Vec::new();
-        let mut number = 0u64;
-        let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
-        while let Some((square, clicks)) = self.next_frame() {
-            if clicks.points.is_empty() {
-                continue;
-            }
-            let began = Instant::now();
-            let alpha = if following == Some(clicks.set) {
-                outliner.next(&square).context("following what is kept")?
-            } else {
-                following = Some(clicks.set);
-                steadied.clear();
-                Some(outliner.start(&square, &clicks.points).context("outlining what was clicked")?)
-            };
-            anyhow::ensure!(alpha.as_ref().is_none_or(|alpha| alpha.len() == side * side), "the tracker's outline is not {side}x{side}");
-            let share = alpha.as_ref().map(|alpha| alpha.iter().sum::<f32>() / (side * side) as f32);
-            let alpha = match (alpha, share) {
-                (Some(alpha), Some(share)) if share <= MOST && share > 0. => {
-                    // Eased against the outline before it, as the caller's
-                    // matte is: the edge doesn't flicker.
-                    if steadied.len() == alpha.len() {
-                        engine::steady(&mut steadied, &alpha);
-                    } else {
-                        steadied = alpha;
-                    }
-                    Some(steadied.clone())
-                }
-                (_, share) => {
-                    if let Some(share) = share.filter(|share| *share > MOST) {
-                        log::warn!("background: what was clicked covers {:.0}% of the picture, which is the room and not a thing in front of it; nothing is kept", share * 100.);
-                    }
-                    steadied.clear();
-                    None
-                }
-            };
-            // Clicks cleared or changed while this frame was worked on: its
-            // outline is of the old ones.
-            let current = self.clicks().set == clicks.set;
-            if current {
-                self.say(if alpha.is_some() { KeepStatus::Following } else { KeepStatus::Lost });
-                number += 1;
-                if let Ok(mut latest) = self.latest.lock() {
-                    *latest = Some(Arc::new(Outline { number, alpha, side }));
-                }
-            }
-            frames += 1;
-            spent += began.elapsed().as_secs_f32() * 1000.;
-            if reported.elapsed().as_secs() >= 10 {
-                log::info!("background: following what is kept with the caller, {:.0} ms a frame over {frames} frames", spent / frames.max(1) as f32);
-                frames = 0;
-                spent = 0.;
-                reported = Instant::now();
-            }
         }
         // The tracker goes: an outline of some minutes ago is not laid
         // over the next camera's first frames (the thing may have moved,
@@ -348,9 +513,207 @@ impl Keep {
         if let Ok(mut latest) = self.latest.lock() {
             *latest = None;
         }
-        if !self.clicks().points.is_empty() {
-            self.say(KeepStatus::Loading);
+    }
+
+    fn work(&self, outliner: &mut dyn Outliner) -> Result<()> {
+        let (mut frames, mut spent, mut reported) = (0u32, 0f32, Instant::now());
+        while let Some(job) = self.next_job() {
+            // (What is kept and the look are this thread's while it works.)
+            let mut kept = self.kept.lock().map_err(|_| anyhow::anyhow!("what is kept was left locked"))?;
+            let mut scene = self.scene.lock().map_err(|_| anyhow::anyhow!("the look was left locked"))?;
+            match job {
+                Job::Ask(ask) => self.answer(outliner, ask, &mut kept, &mut scene)?,
+                Job::Still(still) => self.scout(outliner, still, &kept, &mut scene)?,
+                Job::Frame(square) if !kept.is_empty() => {
+                    let began = Instant::now();
+                    self.follow(outliner, &square, &mut kept)?;
+                    frames += 1;
+                    spent += began.elapsed().as_secs_f32() * 1000.;
+                    if reported.elapsed().as_secs() >= 10 {
+                        log::info!("background: following {} kept with the caller, {:.0} ms a frame over {frames} frames", kept.len(), spent / frames.max(1) as f32);
+                        (frames, spent, reported) = (0, 0., Instant::now());
+                    }
+                }
+                Job::Frame(_) => {}
+            }
         }
+        Ok(())
+    }
+
+    /// The outlines of what is kept, together, for the camera loops; and
+    /// the status they make.
+    fn publish(&self, kept: &[Kept], side: usize) {
+        self.count.store(kept.len(), Ordering::Relaxed);
+        // The matting's alpha is sure of people and of little else: a bag
+        // comes out at a half where a person would at one. What a look
+        // outlines is where it passes a half, so that is what is kept:
+        // whole inside the outline, falling away across it.
+        let whole = |a: f32| ((a - 0.4) / 0.2).clamp(0., 1.);
+        let mut all: Option<Vec<f32>> = None;
+        for thing in kept.iter().filter(|thing| thing.present) {
+            match all.as_mut() {
+                None => all = Some(thing.alpha.iter().map(|a| whole(*a)).collect()),
+                Some(all) => all.iter_mut().zip(&thing.alpha).for_each(|(a, b)| *a = a.max(whole(*b))),
+            }
+        }
+        self.say(match (kept.is_empty(), all.is_some()) {
+            (true, _) => KeepStatus::Off,
+            (false, true) => KeepStatus::Following,
+            (false, false) => KeepStatus::Lost,
+        });
+        if let Ok(mut latest) = self.latest.lock() {
+            *latest = (!kept.is_empty()).then(|| Arc::new(Outline { number: self.number(), alpha: all, side }));
+        }
+    }
+
+    /// The look as it stands, for the preview.
+    fn show(&self, scene: &Scene, side: usize) {
+        let things = scene.found.iter().map(|found| LookThing { alpha: found.alpha.clone(), kept: found.kept.is_some() }).collect();
+        let look = Look { scene: scene.id, number: self.number(), width: scene.width, height: scene.height, rgb: scene.rgb.clone(), side, things, done: scene.done, note: scene.note };
+        if let Ok(mut slot) = self.look.lock() {
+            *slot = Some(Arc::new(look));
+        }
+    }
+
+    /// Whether an alpha is a thing: not nothing, and not the room.
+    fn a_thing(alpha: &[f32]) -> Result<(), &'static str> {
+        match alpha.iter().filter(|a| **a >= 0.5).count() as f32 / alpha.len().max(1) as f32 {
+            share if share > MOST => Err("That is the room, not a thing in front of it"),
+            share if share < LEAST => Err("Nothing was found there"),
+            _ => Ok(()),
+        }
+    }
+
+    /// A look: the picture shown at once, then gone over a point of the
+    /// grid at a time, each thing found shown as it is.
+    fn scout(&self, outliner: &mut dyn Outliner, still: Still, kept: &[Kept], scene: &mut Option<Scene>) -> Result<()> {
+        let side = outliner.side();
+        let (w, h) = (still.width, still.height);
+        let mut square = Vec::new();
+        frame::squash(&still.rgb, w, h, teams_matting::SIDE, &mut square);
+        let caller_at = |x: f32, y: f32| still.caller.as_ref().map_or(0., |caller| f32::from(caller[((y * h as f32) as usize).min(h - 1) * w + ((x * w as f32) as usize).min(w - 1)]) / 255.);
+        let mut now = Scene { id: self.number(), square, rgb: Arc::new(still.rgb.clone()), width: w, height: h, found: Vec::new(), done: false, note: None };
+        self.say(KeepStatus::Looking);
+        self.show(&now, side);
+        outliner.look(&now.square).context("taking the picture in for a look")?;
+        let cell = |i: usize| ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
+        'grid: for gy in 0..GRID.1 {
+            for gx in 0..GRID.0 {
+                if self.stopping() {
+                    break 'grid;
+                }
+                let at = ((gx as f32 + 0.5) / GRID.0 as f32, (gy as f32 + 0.5) / GRID.1 as f32);
+                let here = ((at.1 * side as f32) as usize).min(side - 1) * side + ((at.0 * side as f32) as usize).min(side - 1);
+                // On the caller, or on a thing found already: nothing new.
+                if caller_at(at.0, at.1) > 0.5 || now.found.iter().any(|found| found.alpha[here] >= 0.5) {
+                    continue;
+                }
+                let (_, alpha) = outliner.start(at).context("outlining a thing in the look")?;
+                anyhow::ensure!(alpha.len() == side * side, "the tracker's outline is not {side}x{side}");
+                if Self::a_thing(&alpha).is_err() || (alpha.iter().filter(|a| **a >= 0.5).count() as f32) < SPECK * alpha.len() as f32 {
+                    continue;
+                }
+                let (mut on_caller, mut all) = (0f32, 0f32);
+                for (i, a) in alpha.iter().enumerate().filter(|(_, a)| **a > 0.) {
+                    let (x, y) = cell(i);
+                    on_caller += a * caller_at(x / side as f32, y / side as f32);
+                    all += a;
+                }
+                if on_caller > CALLER * all || now.found.iter().any(|found| shared(&found.alpha, &alpha) > SAME) {
+                    continue;
+                }
+                let is_kept = kept.iter().find(|thing| thing.present && shared(&thing.alpha, &alpha) > SAME).map(|thing| thing.id);
+                now.found.push(Found { at, alpha: Arc::new(alpha), kept: is_kept });
+            }
+            self.show(&now, side);
+        }
+        now.done = true;
+        self.show(&now, side);
+        *scene = Some(now);
+        self.publish(kept, side);
+        Ok(())
+    }
+
+    fn answer(&self, outliner: &mut dyn Outliner, ask: Ask, kept: &mut Vec<Kept>, scene: &mut Option<Scene>) -> Result<()> {
+        let side = outliner.side();
+        match ask {
+            Ask::Close => {
+                *scene = None;
+                return Ok(());
+            }
+            Ask::Clear => {
+                kept.clear();
+                if let Some(scene) = scene.as_mut() {
+                    scene.found.iter_mut().for_each(|found| found.kept = None);
+                    scene.note = None;
+                }
+            }
+            Ask::Thing(id, index) => {
+                let Some(scene) = scene.as_mut().filter(|scene| scene.id == id && index < scene.found.len()) else { return Ok(()) };
+                scene.note = None;
+                match scene.found[index].kept.take() {
+                    Some(was) => kept.retain(|thing| thing.id != was),
+                    None if kept.len() >= KEPT_MOST => scene.note = Some("Six things at most can be kept"),
+                    None => {
+                        outliner.look(&scene.square).context("taking the look's picture in again")?;
+                        let (thing, alpha) = outliner.start(scene.found[index].at).context("outlining what was picked")?;
+                        let id = self.number();
+                        kept.push(Kept { id, thing, alpha, present: true });
+                        scene.found[index].kept = Some(id);
+                    }
+                }
+            }
+            Ask::At(id, x, y) => {
+                let Some(scene) = scene.as_mut().filter(|scene| scene.id == id) else { return Ok(()) };
+                scene.note = None;
+                if kept.len() >= KEPT_MOST {
+                    scene.note = Some("Six things at most can be kept");
+                } else {
+                    outliner.look(&scene.square).context("taking the look's picture in again")?;
+                    let (thing, alpha) = outliner.start((x, y)).context("outlining what was picked")?;
+                    match Self::a_thing(&alpha) {
+                        Err(why) => scene.note = Some(why),
+                        Ok(()) => {
+                            let id = self.number();
+                            // One of the things found, or a new one beside them.
+                            match scene.found.iter_mut().find(|found| shared(&found.alpha, &alpha) > SAME) {
+                                Some(found) if found.kept.is_some() => return Ok(()),
+                                Some(found) => found.kept = Some(id),
+                                None => scene.found.push(Found { at: (x, y), alpha: Arc::new(alpha.clone()), kept: Some(id) }),
+                            }
+                            kept.push(Kept { id, thing, alpha, present: true });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(scene) = scene.as_ref() {
+            self.show(scene, side);
+        }
+        self.publish(kept, side);
+        Ok(())
+    }
+
+    /// What is kept, in a frame from the camera.
+    fn follow(&self, outliner: &mut dyn Outliner, square: &[u8], kept: &mut [Kept]) -> Result<()> {
+        let side = outliner.side();
+        outliner.look(square).context("taking a frame in")?;
+        for thing in kept.iter_mut() {
+            let alpha = outliner.next(&mut thing.thing).context("following what is kept")?;
+            anyhow::ensure!(alpha.as_ref().is_none_or(|alpha| alpha.len() == side * side), "the tracker's outline is not {side}x{side}");
+            match alpha.filter(|alpha| Self::a_thing(alpha).is_ok()) {
+                // Eased against the outline before it, as the caller's
+                // matte is: the edge doesn't flicker.
+                Some(alpha) if thing.present && thing.alpha.len() == alpha.len() => engine::steady(&mut thing.alpha, &alpha),
+                Some(alpha) => {
+                    thing.alpha = alpha;
+                    thing.present = true;
+                }
+                // Out of view, or grown onto the room: not kept this frame.
+                None => thing.present = false,
+            }
+        }
+        self.publish(kept, side);
         Ok(())
     }
 
@@ -375,6 +738,8 @@ pub(super) struct Keeper {
     /// The outline the plane last given was made from, and the frame's size.
     given: Option<(u64, usize, usize)>,
     refiner: Refiner,
+    /// The frame as the camera took it, for a look that was asked for.
+    raw: Option<(Vec<u8>, usize, usize)>,
 }
 
 impl Default for Keeper {
@@ -385,15 +750,18 @@ impl Default for Keeper {
 
 impl Keeper {
     fn of(keep: Arc<Keep>) -> Self {
-        Self { keep, square: Vec::new(), sent: None, given: None, refiner: Refiner::default() }
+        Self { keep, square: Vec::new(), sent: None, given: None, refiner: Refiner::default(), raw: None }
     }
 
-    /// Take this frame (`rgb`, `w` by `h`) into account. When what the
-    /// segmenter should keep has changed, it comes back: a plane of the
-    /// frame's size (a byte a pixel, 255 kept whole), or `None` for
-    /// nothing kept any more.
+    /// Take this frame (`rgb`, `w` by `h`, as the camera took it) into
+    /// account. When what the segmenter should keep has changed, it comes
+    /// back: a plane of the frame's size (a byte a pixel, 255 kept whole),
+    /// or `None` for nothing kept any more.
     pub(super) fn follow(&mut self, rgb: &[u8], w: usize, h: usize) -> Option<Option<Vec<u8>>> {
-        if self.keep.clicks().points.is_empty() {
+        if self.keep.wanted() {
+            self.raw = Some((rgb[..w * h * 3].to_vec(), w, h));
+        }
+        if self.keep.count() == 0 {
             self.sent = None;
             return self.given.take().map(|_| None);
         }
@@ -410,6 +778,16 @@ impl Keeper {
         }
         self.given = Some((outline.number, w, h));
         Some(outline.alpha.as_ref().map(|alpha| self.plane(alpha, outline.side, rgb, w, h)))
+    }
+
+    /// The frame last followed has been segmented: `caller` is the
+    /// caller's own mask for it (a byte a pixel), when there is one. A
+    /// look that was asked for gets its picture here.
+    pub(super) fn looked(&mut self, caller: Option<&[u8]>) {
+        if let Some((rgb, width, height)) = self.raw.take() {
+            let caller = caller.filter(|caller| caller.len() == width * height).map(<[u8]>::to_vec);
+            self.keep.still(Still { rgb, width, height, caller });
+        }
     }
 
     /// `alpha` at the frame's size, its edge brought to the picture's own
@@ -459,29 +837,49 @@ impl Keeper {
 mod tests {
     use super::*;
 
-    /// What is bright in the frame is the thing: all of it at the first
-    /// frame, and after that for as long as any of it is there.
+    /// A thing is a patch of the frame that is bright, whole: the one a
+    /// point is on, and after that whatever bright patch is where it began.
     struct Bright {
         side: usize,
-        started: Arc<Mutex<Vec<Vec<(f32, f32)>>>>,
+        bright: Vec<bool>,
+        started: Arc<AtomicUsize>,
     }
 
     impl Bright {
-        fn alpha(&self, square: &[u8]) -> Vec<f32> {
-            let full = teams_matting::SIDE;
-            let step = full / self.side;
-            (0..self.side * self.side).map(|i| if square[((i / self.side) * step * full + (i % self.side) * step) * 3] > 128 { 1. } else { 0. }).collect()
+        /// The bright patch that holds `at`, as an alpha; empty in the dark.
+        fn patch(&self, at: (f32, f32)) -> Vec<f32> {
+            let side = self.side;
+            let mut alpha = vec![0f32; side * side];
+            let seed = ((at.1 * side as f32) as usize).min(side - 1) * side + ((at.0 * side as f32) as usize).min(side - 1);
+            let mut todo = vec![seed];
+            while let Some(i) = todo.pop() {
+                if !self.bright[i] || alpha[i] > 0. {
+                    continue;
+                }
+                alpha[i] = 1.;
+                let (x, y) = (i % side, i / side);
+                todo.extend([(x > 0).then(|| i - 1), (x + 1 < side).then(|| i + 1), (y > 0).then(|| i - side), (y + 1 < side).then(|| i + side)].into_iter().flatten());
+            }
+            alpha
         }
     }
 
     impl Outliner for Bright {
-        fn start(&mut self, square: &[u8], points: &[(f32, f32)]) -> Result<Vec<f32>> {
-            self.started.lock().unwrap().push(points.to_vec());
-            Ok(self.alpha(square))
+        fn look(&mut self, square: &[u8]) -> Result<()> {
+            let full = teams_matting::SIDE;
+            let step = full / self.side;
+            self.bright = (0..self.side * self.side).map(|i| square[((i / self.side) * step * full + (i % self.side) * step) * 3] > 128).collect();
+            Ok(())
         }
 
-        fn next(&mut self, square: &[u8]) -> Result<Option<Vec<f32>>> {
-            let alpha = self.alpha(square);
+        fn start(&mut self, at: (f32, f32)) -> Result<(Thing, Vec<f32>)> {
+            self.started.fetch_add(1, Ordering::Relaxed);
+            Ok((Box::new(at), self.patch(at)))
+        }
+
+        fn next(&mut self, thing: &mut Thing) -> Result<Option<Vec<f32>>> {
+            let at = *thing.downcast_ref::<(f32, f32)>().context("not a thing of this outliner's")?;
+            let alpha = self.patch(at);
             Ok(alpha.iter().any(|a| *a > 0.).then_some(alpha))
         }
 
@@ -490,126 +888,183 @@ mod tests {
         }
     }
 
-    type Started = Arc<Mutex<Vec<Vec<(f32, f32)>>>>;
-
-    fn keep(linger: Duration) -> (Arc<Keep>, Started) {
-        let started: Started = Arc::default();
+    fn keep(linger: Duration) -> (Arc<Keep>, Arc<AtomicUsize>) {
+        let started: Arc<AtomicUsize> = Arc::default();
         let made = started.clone();
-        let make: Make = Box::new(move || Ok(Box::new(Bright { side: teams_matting::SIDE / 2, started: made.clone() }) as Box<dyn Outliner>));
+        let make: Make = Box::new(move || Ok(Box::new(Bright { side: teams_matting::SIDE / 2, bright: Vec::new(), started: made.clone() }) as Box<dyn Outliner>));
         (Arc::new(Keep::new(make, linger)), started)
     }
 
-    /// A dark `w` by `h` frame with a white block of `bw` by `bh` at (`bx`, `by`).
-    fn frame(w: usize, h: usize, (bx, by, bw, bh): (usize, usize, usize, usize)) -> Vec<u8> {
-        let mut rgb = vec![20u8; w * h * 3];
-        for y in by..by + bh {
-            for x in bx..bx + bw {
-                rgb[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[255, 255, 255]);
+    const W: usize = 320;
+    const H: usize = 180;
+    /// Three bright blocks in a dark room: a microphone, a lamp, and the
+    /// caller's shirt.
+    const MIC: (usize, usize, usize, usize) = (40, 60, 40, 30);
+    const LAMP: (usize, usize, usize, usize) = (250, 20, 30, 40);
+    const SHIRT: (usize, usize, usize, usize) = (130, 100, 60, 70);
+
+    /// A dark frame with white blocks, each (x, y, width, height).
+    fn frame(blocks: &[(usize, usize, usize, usize)]) -> Vec<u8> {
+        let mut rgb = vec![20u8; W * H * 3];
+        for (bx, by, bw, bh) in blocks {
+            for y in *by..by + bh {
+                for x in *bx..bx + bw {
+                    rgb[(y * W + x) * 3..(y * W + x) * 3 + 3].copy_from_slice(&[255, 255, 255]);
+                }
             }
         }
         rgb
     }
 
-    /// Hand frames in until the keeper has something new to say.
-    fn until_change(keeper: &mut Keeper, rgb: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
+    /// The caller's mask: the shirt.
+    fn caller() -> Vec<u8> {
+        let mut mask = vec![0u8; W * H];
+        for y in SHIRT.1..SHIRT.1 + SHIRT.3 {
+            mask[y * W + SHIRT.0..y * W + SHIRT.0 + SHIRT.2].fill(255);
+        }
+        mask
+    }
+
+    fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(change) = keeper.follow(rgb, w, h) {
-                return change;
+            if let Some(done) = ready() {
+                return done;
             }
-            assert!(Instant::now() < deadline, "the keeper said nothing new");
-            std::thread::sleep(Duration::from_millis(10));
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
-    #[test]
-    fn what_is_clicked_comes_back_as_a_plane_at_the_frames_size_and_goes_when_cleared() {
-        let (keep, started) = keep(Duration::from_secs(5));
-        let mut keeper = Keeper::of(keep.clone());
-        let (w, h) = (320, 180);
-        let rgb = frame(w, h, (100, 60, 40, 30));
-        // Nothing clicked: nothing to say, and no tracker.
-        assert!(keeper.follow(&rgb, w, h).is_none());
-        assert_eq!(keep.status(), KeepStatus::Off);
-        keep.click(0.37, 0.4);
-        assert_eq!(keep.status(), KeepStatus::Loading);
-        let plane = until_change(&mut keeper, &rgb, w, h).expect("a plane");
-        assert_eq!(plane.len(), w * h);
-        assert_eq!(keep.status(), KeepStatus::Following);
-        assert_eq!(*started.lock().unwrap(), vec![vec![(0.37, 0.4)]]);
-        // The block is kept and the room well away from it is not.
-        assert!(plane[75 * w + 120] > 240, "the block's middle is {}", plane[75 * w + 120]);
-        assert_eq!(plane[20 * w + 20], 0);
-        assert_eq!(plane[150 * w + 300], 0);
-        let kept = plane.iter().filter(|p| **p > 128).count();
-        assert!((1000..1500).contains(&kept), "{kept} pixels kept of the block's 1200");
-        // A second click starts over with both.
-        keep.click(0.4, 0.45);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while started.lock().unwrap().len() < 2 {
-            assert!(Instant::now() < deadline, "the second click was not taken up");
-            keeper.follow(&rgb, w, h);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(started.lock().unwrap()[1], vec![(0.37, 0.4), (0.4, 0.45)]);
-        // Cleared: said once, at the next frame.
-        keep.clear();
-        assert_eq!(keeper.follow(&rgb, w, h), Some(None));
-        assert!(keeper.follow(&rgb, w, h).is_none());
-        assert_eq!(keep.status(), KeepStatus::Off);
-        keep.shutdown();
+    /// A camera loop's frame: followed, then segmented.
+    fn pass(keeper: &mut Keeper, rgb: &[u8]) -> Option<Option<Vec<u8>>> {
+        let change = keeper.follow(rgb, W, H);
+        keeper.looked(Some(&caller()));
+        change
+    }
+
+    /// A finished look at the three blocks.
+    fn looked(keep: &Arc<Keep>, keeper: &mut Keeper, rgb: &[u8]) -> Arc<Look> {
+        keep.want_look();
+        until("the look was not made", || {
+            pass(keeper, rgb);
+            keep.look.lock().unwrap().clone().filter(|look| look.done)
+        })
+    }
+
+    /// The thing of a look that covers a point of the frame.
+    fn thing_at(look: &Look, x: usize, y: usize) -> Option<usize> {
+        look.things.iter().position(|thing| thing.alpha[(y * look.side / H) * look.side + x * look.side / W] > 0.5)
     }
 
     #[test]
-    fn a_thing_gone_from_view_or_too_much_of_the_picture_is_not_kept() {
+    fn a_look_finds_the_things_that_are_not_the_caller_and_a_pick_keeps_one() {
         let (keep, _) = keep(Duration::from_secs(5));
         let mut keeper = Keeper::of(keep.clone());
-        let (w, h) = (320, 180);
-        keep.click(0.37, 0.4);
-        assert!(until_change(&mut keeper, &frame(w, h, (100, 60, 40, 30)), w, h).is_some());
-        // The thing leaves: nothing kept, and the status says so.
-        std::thread::sleep(EVERY);
-        assert!(until_change(&mut keeper, &frame(w, h, (0, 0, 0, 0)), w, h).is_none());
-        assert_eq!(keep.status(), KeepStatus::Lost);
-        // Back, but as half the picture: the room, not a thing.
-        std::thread::sleep(EVERY);
-        let wall = frame(w, h, (0, 0, 160, 180));
-        keep.click(0.2, 0.5);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while keep.status() != KeepStatus::Lost || keep.latest().is_none_or(|o| o.alpha.is_some()) {
-            assert!(Instant::now() < deadline, "the wall was kept");
-            keeper.follow(&wall, w, h);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let rgb = frame(&[MIC, LAMP, SHIRT]);
+        // Nothing asked: nothing to say, and no tracker.
+        assert!(pass(&mut keeper, &rgb).is_none());
+        assert_eq!(keep.status(), KeepStatus::Off);
+        let look = looked(&keep, &mut keeper, &rgb);
+        assert_eq!((look.width, look.height, look.rgb.len()), (W, H, W * H * 3));
+        assert_eq!(look.things.len(), 2, "the microphone and the lamp, not the shirt");
+        let (mic, lamp) = (thing_at(&look, 60, 75).expect("the microphone"), thing_at(&look, 265, 40).expect("the lamp"));
+        assert!(thing_at(&look, 160, 135).is_none());
+        assert!(look.things.iter().all(|thing| !thing.kept));
+        assert_eq!(keep.count(), 0);
+        // The microphone is picked: it comes back as a plane, and the look says so.
+        keep.ask(Ask::Thing(look.scene, mic));
+        let plane = until("no plane for the microphone", || pass(&mut keeper, &rgb).flatten());
+        assert_eq!(plane.len(), W * H);
+        assert!(plane[75 * W + 60] > 240 && plane[40 * W + 265] == 0 && plane[135 * W + 160] == 0);
+        assert_eq!((keep.count(), keep.status()), (1, KeepStatus::Following));
+        assert!(keep.look.lock().unwrap().as_ref().unwrap().things[mic].kept);
+        // The lamp too: both are in the plane.
+        keep.ask(Ask::Thing(look.scene, lamp));
+        until("no plane with the lamp", || pass(&mut keeper, &rgb).flatten().filter(|plane| plane[40 * W + 265] > 240 && plane[75 * W + 60] > 240));
+        // The microphone picked again is let go.
+        keep.ask(Ask::Thing(look.scene, mic));
+        until("the microphone was not let go", || pass(&mut keeper, &rgb).flatten().filter(|plane| plane[40 * W + 265] > 240 && plane[75 * W + 60] == 0));
+        assert!(!keep.look.lock().unwrap().as_ref().unwrap().things[mic].kept);
+        // Cleared: said once.
+        keep.ask(Ask::Clear);
+        until("the clearing was not said", || pass(&mut keeper, &rgb).filter(Option::is_none));
+        assert!(pass(&mut keeper, &rgb).is_none());
+        assert_eq!((keep.count(), keep.status()), (0, KeepStatus::Off));
+        keep.close();
+        assert!(keep.look.lock().unwrap().is_none());
         keep.shutdown();
     }
 
     #[test]
-    fn the_tracker_is_let_go_when_no_frame_comes_and_started_again_by_the_next() {
+    fn a_point_picks_what_no_outline_covers_and_the_room_is_refused() {
+        let (keep, _) = keep(Duration::from_secs(5));
+        let mut keeper = Keeper::of(keep.clone());
+        // A wall takes up the left of the picture: over a fifth of it.
+        let wall = (0, 0, 100, 180);
+        let rgb = frame(&[wall, LAMP]);
+        let look = looked(&keep, &mut keeper, &rgb);
+        assert_eq!(look.things.len(), 1, "the lamp alone: the wall is the room");
+        keep.ask(Ask::At(look.scene, 0.1, 0.5));
+        let said = until("the wall was not refused", || keep.look.lock().unwrap().clone().filter(|look| look.note.is_some()));
+        assert_eq!(said.note, Some("That is the room, not a thing in front of it"));
+        keep.ask(Ask::At(look.scene, 0.5, 0.9));
+        until("the dark was not refused", || keep.look.lock().unwrap().clone().filter(|look| look.note == Some("Nothing was found there")));
+        assert_eq!(keep.count(), 0);
+        // On the lamp: the thing found is the thing kept, not a second one.
+        keep.ask(Ask::At(look.scene, 0.83, 0.2));
+        let kept = until("the lamp was not kept", || keep.look.lock().unwrap().clone().filter(|look| look.things.iter().any(|thing| thing.kept)));
+        assert_eq!((kept.things.len(), kept.note, keep.count()), (1, None, 1));
+        keep.shutdown();
+    }
+
+    #[test]
+    fn a_thing_gone_from_view_is_not_kept_until_it_is_back() {
+        let (keep, _) = keep(Duration::from_secs(5));
+        let mut keeper = Keeper::of(keep.clone());
+        let rgb = frame(&[MIC, LAMP]);
+        let look = looked(&keep, &mut keeper, &rgb);
+        keep.ask(Ask::Thing(look.scene, thing_at(&look, 60, 75).expect("the microphone")));
+        until("no plane for the microphone", || pass(&mut keeper, &rgb).flatten());
+        let gone = frame(&[LAMP]);
+        until("the microphone was kept though gone", || {
+            keeper.sent = None;
+            pass(&mut keeper, &gone).filter(Option::is_none)
+        });
+        assert_eq!((keep.count(), keep.status()), (1, KeepStatus::Lost));
+        until("the microphone did not come back", || {
+            keeper.sent = None;
+            pass(&mut keeper, &rgb).flatten()
+        });
+        assert_eq!(keep.status(), KeepStatus::Following);
+        keep.shutdown();
+    }
+
+    #[test]
+    fn the_tracker_is_let_go_when_nothing_comes_and_what_is_kept_is_followed_by_the_next() {
         let (keep, started) = keep(Duration::from_millis(50));
         let mut keeper = Keeper::of(keep.clone());
-        let (w, h) = (320, 180);
-        let rgb = frame(w, h, (100, 60, 40, 30));
-        keep.click(0.37, 0.4);
-        assert!(until_change(&mut keeper, &rgb, w, h).is_some());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while keep.inbox.lock().unwrap().running {
-            assert!(Instant::now() < deadline, "the tracker was not let go");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // The next frame starts it again, from the clicks.
-        std::thread::sleep(EVERY);
-        while started.lock().unwrap().len() < 2 {
-            assert!(Instant::now() < deadline, "the tracker did not start again");
-            keeper.follow(&rgb, w, h);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let rgb = frame(&[MIC, LAMP]);
+        let look = looked(&keep, &mut keeper, &rgb);
+        keep.ask(Ask::Thing(look.scene, thing_at(&look, 60, 75).expect("the microphone")));
+        until("no plane for the microphone", || pass(&mut keeper, &rgb).flatten());
+        until("the tracker was not let go", || (!keep.inbox.lock().unwrap().running).then_some(()));
+        let outlined = started.load(Ordering::Relaxed);
+        until("its outline stayed", || keep.latest().is_none().then_some(()));
+        // The next frame starts it again, the microphone still kept and
+        // not outlined afresh.
+        until("the tracker did not start again", || {
+            keeper.sent = None;
+            pass(&mut keeper, &rgb);
+            keep.latest().filter(|outline| outline.alpha.is_some())
+        });
+        assert_eq!((keep.count(), started.load(Ordering::Relaxed)), (1, outlined));
         keep.shutdown();
     }
 
     #[test]
-    fn a_model_that_cant_be_run_is_not_tried_again_until_something_else_is_clicked() {
-        let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    fn a_model_that_cant_be_run_is_not_tried_again_until_a_look_is_asked_for() {
+        let tries = Arc::new(AtomicUsize::new(0));
         let tried = tries.clone();
         let make: Make = Box::new(move || {
             tried.fetch_add(1, Ordering::Relaxed);
@@ -617,26 +1072,129 @@ mod tests {
         });
         let keep = Arc::new(Keep::new(make, Duration::from_secs(5)));
         let mut keeper = Keeper::of(keep.clone());
-        let (w, h) = (320, 180);
-        let rgb = frame(w, h, (100, 60, 40, 30));
-        keep.click(0.37, 0.4);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while keep.status() != KeepStatus::Failed {
-            assert!(Instant::now() < deadline, "the failure was not said");
-            keeper.follow(&rgb, w, h);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        keeper.sent = None;
-        keeper.follow(&rgb, w, h);
+        let rgb = frame(&[MIC]);
+        keep.want_look();
+        until("the failure was not said", || {
+            pass(&mut keeper, &rgb);
+            (keep.status() == KeepStatus::Failed).then_some(())
+        });
+        keep.ask(Ask::Clear);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(tries.load(Ordering::Relaxed), 1);
-        keep.click(0.4, 0.4);
-        keeper.sent = None;
+        keep.want_look();
+        until("the second look was not tried", || {
+            pass(&mut keeper, &rgb);
+            (tries.load(Ordering::Relaxed) == 2).then_some(())
+        });
+        keep.shutdown();
+    }
+
+    /// The real tracker, on the CPU, over a real picture: `TEAMS_KEEP_MODELS`
+    /// names the tracker's graphs' folder, `TEAMS_KEEP_FRAME` a 1280x720
+    /// picture as raw RGB, `TEAMS_KEEP_MODULE` the official module's file
+    /// (for the caller's mask), and `TEAMS_KEEP_OUT` where the look is
+    /// drawn (a PPM: the picture with each thing found outlined).
+    #[test]
+    #[ignore = "needs the tracker's graphs and a picture: see the comment"]
+    fn a_look_at_a_real_picture() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let (w, h) = (1280usize, 720usize);
+        let rgb = std::fs::read(var("TEAMS_KEEP_FRAME")).expect("the picture");
+        assert_eq!(rgb.len(), w * h * 3);
+        let mut segmenter = teams_slimcv::native::track::Segmenter::load(&std::fs::read(var("TEAMS_KEEP_MODULE")).expect("the module")).expect("the port");
+        let (mut out, mut mask) = (Vec::new(), Vec::new());
+        for _ in 0..8 {
+            segmenter.process(&rgb, 3, w, h, &mut out, &mut mask).expect("a frame");
+        }
+        let models = std::path::PathBuf::from(var("TEAMS_KEEP_MODELS"));
+        let make: Make = Box::new(move || {
+            teams_matting::init_runtime();
+            let tracker = Tracker::load(&Files::in_dir(&models), teams_matting::SIDE, &[], None)?;
+            Ok(Box::new(Sam { tracker, image: Vec::new(), features: None }) as Box<dyn Outliner>)
+        });
+        let keep = Arc::new(Keep::new(make, Duration::from_secs(60)));
+        let mut keeper = Keeper::of(keep.clone());
+        keep.want_look();
+        let began = Instant::now();
         keeper.follow(&rgb, w, h);
-        while tries.load(Ordering::Relaxed) < 2 {
-            assert!(Instant::now() < deadline, "the second click was not tried");
-            std::thread::sleep(Duration::from_millis(10));
+        keeper.looked(Some(segmenter.caller()));
+        let look = loop {
+            assert!(began.elapsed() < Duration::from_secs(600), "the look was not made");
+            if let Some(look) = keep.look.lock().unwrap().clone().filter(|look| look.done) {
+                break look;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        println!("{} things found in {:.1} s", look.things.len(), began.elapsed().as_secs_f32());
+        // Drawn at half size: a thing's pixels lightened, its edge in a
+        // colour of its own.
+        let (dw, dh) = (w / 2, h / 2);
+        let mut drawn: Vec<u8> = (0..dw * dh).flat_map(|p| {
+            let at = ((p / dw) * 2 * w + (p % dw) * 2) * 3;
+            [rgb[at] / 2, rgb[at + 1] / 2, rgb[at + 2] / 2]
+        }).collect();
+        for (n, thing) in look.things.iter().enumerate() {
+            let inside = |x: usize, y: usize| thing.alpha[(y * look.side / dh) * look.side + x * look.side / dw] >= 0.5;
+            let colour = [[255, 80, 80], [80, 255, 80], [80, 160, 255], [255, 255, 80], [255, 80, 255], [80, 255, 255]][n % 6];
+            let share = thing.alpha.iter().filter(|a| **a >= 0.5).count() as f32 / thing.alpha.len() as f32;
+            println!("thing {n}: {:.1}% of the picture, {:?}", share * 100., colour);
+            for y in 0..dh - 1 {
+                for x in 0..dw - 1 {
+                    let p = (y * dw + x) * 3;
+                    if inside(x, y) != inside(x + 1, y) || inside(x, y) != inside(x, y + 1) {
+                        drawn[p..p + 3].copy_from_slice(&colour);
+                    } else if inside(x, y) {
+                        (0..3).for_each(|c| drawn[p + c] = drawn[p + c].saturating_mul(2));
+                    }
+                }
+            }
+        }
+        let mut ppm = format!("P6\n{dw} {dh}\n255\n").into_bytes();
+        ppm.extend_from_slice(&drawn);
+        std::fs::write(var("TEAMS_KEEP_OUT"), ppm).expect("the drawing");
+        // And one kept, followed in the same picture.
+        if !look.things.is_empty() {
+            keep.ask(Ask::Thing(look.scene, 0));
+            let plane = until_long("no plane for the first thing", || {
+                keeper.sent = None;
+                keeper.follow(&rgb, w, h).flatten()
+            });
+            let outline = keep.latest().expect("an outline");
+            let alpha = outline.alpha.as_ref().expect("in view");
+            println!(
+                "the first thing kept: {} pixels of the frame over a half, {} over none, the most {}; its alpha covers {:.1}% and is at most {:.2}",
+                plane.iter().filter(|p| **p > 128).count(),
+                plane.iter().filter(|p| **p > 0).count(),
+                plane.iter().max().copied().unwrap_or(0),
+                alpha.iter().sum::<f32>() / alpha.len() as f32 * 100.,
+                alpha.iter().copied().fold(0f32, f32::max)
+            );
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(1500));
+                keeper.sent = None;
+                if let Some(Some(plane)) = keeper.follow(&rgb, w, h) {
+                    println!("then {} pixels over a half", plane.iter().filter(|p| **p > 128).count());
+                }
+            }
         }
         keep.shutdown();
+    }
+
+    fn until_long<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(done) = ready() {
+                return done;
+            }
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn two_alphas_share_what_both_cover() {
+        assert_eq!(shared(&[1., 1., 0., 0.], &[1., 1., 0., 0.]), 1.);
+        assert_eq!(shared(&[1., 1., 0., 0.], &[0., 1., 1., 0.]), 1. / 3.);
+        assert_eq!(shared(&[0.; 4], &[0.; 4]), 0.);
     }
 }

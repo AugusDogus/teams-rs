@@ -338,6 +338,27 @@ pub struct Tracker {
     last_choice: Option<usize>,
 }
 
+/// A frame's features from the encoder, for more than one object to be
+/// looked for in the one frame (see [`Tracker::features`]).
+pub struct Features {
+    f0: Vec<f32>,
+    f1: Vec<f32>,
+    f2: Vec<f32>,
+}
+
+/// One object's track, apart from the tracker's own: its prompted
+/// frame's memory and the recent frames'. Several can be followed on one
+/// tracker, a frame's features made once for them all (see
+/// [`Tracker::start_object`], [`Tracker::next_object`]).
+#[derive(Default)]
+pub struct Object {
+    frame: u64,
+    cond: Option<Remembered>,
+    recent: VecDeque<Remembered>,
+    chooser: Chooser,
+    last_choice: Option<usize>,
+}
+
 fn tensor(dims: &[i64], data: Vec<f32>) -> Result<Value> {
     Ok(Tensor::from_array((dims.to_vec(), data)).context("building an input tensor")?.into_dyn())
 }
@@ -473,8 +494,50 @@ impl Tracker {
     /// at most [`MAX_POINTS`]: SAM 2's decoder makes the object they name
     /// the person, at its own extent.
     pub fn start(&mut self, image: &[f32], points: &[Point]) -> Result<Vec<f32>> {
-        anyhow::ensure!(!points.is_empty() && points.len() <= MAX_POINTS, "between 1 and {MAX_POINTS} points");
         let (f0, f1, f2) = self.encode(image)?;
+        self.start_in(Features { f0, f1, f2 }, image, points)
+    }
+
+    /// The features of `image` (the encoder's tensor), for the objects
+    /// started or followed in it.
+    pub fn features(&mut self, image: &[f32]) -> Result<Features> {
+        let (f0, f1, f2) = self.encode(image)?;
+        Ok(Features { f0, f1, f2 })
+    }
+
+    /// Put `object`'s track in the tracker's place, and the tracker's in
+    /// its: the tracker's own steps then work on the object.
+    fn swap(&mut self, object: &mut Object) {
+        std::mem::swap(&mut self.frame, &mut object.frame);
+        std::mem::swap(&mut self.cond, &mut object.cond);
+        std::mem::swap(&mut self.recent, &mut object.recent);
+        std::mem::swap(&mut self.chooser, &mut object.chooser);
+        std::mem::swap(&mut self.last_choice, &mut object.last_choice);
+    }
+
+    /// Start a track of its own on what `points` name in the frame
+    /// `features` are of (see [`Self::start`]): the track and the object's
+    /// alpha. The tracker's own track is left as it was.
+    pub fn start_object(&mut self, features: &Features, image: &[f32], points: &[Point]) -> Result<(Object, Vec<f32>)> {
+        let mut object = Object::default();
+        self.swap(&mut object);
+        let alpha = self.start_in(Features { f0: features.f0.clone(), f1: features.f1.clone(), f2: features.f2.clone() }, image, points);
+        self.swap(&mut object);
+        Ok((object, alpha?))
+    }
+
+    /// `object` in the next frame, which `features` are of (see
+    /// [`Self::next`]; the choice among candidates is SAMURAI's).
+    pub fn next_object(&mut self, features: &Features, image: &[f32], object: &mut Object) -> Result<Step> {
+        self.swap(object);
+        let step = self.next_in(Features { f0: features.f0.clone(), f1: features.f1.clone(), f2: features.f2.clone() }, image, None);
+        self.swap(object);
+        step
+    }
+
+    fn start_in(&mut self, features: Features, image: &[f32], points: &[Point]) -> Result<Vec<f32>> {
+        anyhow::ensure!(!points.is_empty() && points.len() <= MAX_POINTS, "between 1 and {MAX_POINTS} points");
+        let Features { f0, f1, f2 } = features;
         let mut coords = vec![0f32; MAX_POINTS * 2];
         let mut labels = vec![-1i32; MAX_POINTS];
         for (i, p) in points.iter().enumerate() {
@@ -513,11 +576,20 @@ impl Tracker {
     /// of `low` by `low` (see [`Geometry::low`]) that picks among SAM's
     /// candidates ([`fit_guide`]); without one, the choice is SAMURAI's.
     pub fn next(&mut self, image: &[f32], guide: Option<&[f32]>) -> Result<Step> {
-        let cond = self.cond.clone().context("no prompted frame: start the tracker first")?;
-        let g = self.geometry;
+        anyhow::ensure!(self.cond.is_some(), "no prompted frame: start the tracker first");
         let started = std::time::Instant::now();
         let (f0, f1, f2) = self.encode(image)?;
-        let encoded = started.elapsed();
+        if (self.frame + 1).is_multiple_of(60) {
+            log::debug!("matting: frame {}: encoder {:.1} ms", self.frame + 1, started.elapsed().as_secs_f32() * 1000.);
+        }
+        self.next_in(Features { f0, f1, f2 }, image, guide)
+    }
+
+    fn next_in(&mut self, features: Features, image: &[f32], guide: Option<&[f32]>) -> Result<Step> {
+        let cond = self.cond.clone().context("no prompted frame: start the tracker first")?;
+        let g = self.geometry;
+        let Features { f0, f1, f2 } = features;
+        let started = std::time::Instant::now();
         self.frame += 1;
         let frame = self.frame;
         let b = bank(frame, &cond, &self.recent, g);
@@ -561,13 +633,7 @@ impl Tracker {
         let (maskmem, obj_ptr, alpha) = (output(&out, "maskmem")?, output(&out, "obj_ptr")?, output(&out, "alpha")?);
         drop(out);
         if frame.is_multiple_of(60) {
-            log::debug!(
-                "matting: frame {frame}: encoder {:.1} ms, bank {:.1} ms, decode+commit {:.1} ms; chose {best} of {:?}",
-                encoded.as_secs_f32() * 1000.,
-                (banked - encoded).as_secs_f32() * 1000.,
-                (started.elapsed() - banked).as_secs_f32() * 1000.,
-                ious
-            );
+            log::debug!("matting: frame {frame}: bank {:.1} ms, decode+commit {:.1} ms; chose {best} of {:?}", banked.as_secs_f32() * 1000., (started.elapsed() - banked).as_secs_f32() * 1000., ious);
         }
         self.recent.push_back(Remembered { frame, maskmem, obj_ptr, best_iou: ious[best], score });
         // Kept: the last fifteen frames (the pointers' reach) and whatever

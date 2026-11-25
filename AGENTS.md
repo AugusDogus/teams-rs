@@ -330,24 +330,33 @@ adds one. A picture added is copied to `backgrounds` in the data directory
 and listed in `prefs.camera_pictures`, so it stays to be picked again
 until the cross on its tile removes it (blur takes over if it was on).
 
-A thing in front of the caller that the module takes for the room (a
+Things in front of the caller that the module takes for the room (a
 microphone on an arm: it knows people and nothing else) can be kept with
 them, which the official client can't do. "Keep an object" in Settings'
-camera card or the call's camera menu, then a click on the thing in the
-preview (`src/ui/app/keep.rs`): SAM 2 (the tracker of `crates/matting`,
-its fp16 weights on WebGPU, so the control shows only where that pack is)
-outlines what the clicks are on and follows it on a thread of its own, a
-frame every 150 ms (`crates/call/src/call/background/keep.rs`), and the
-outline, fitted to the frame's edges, is added to the caller's mask in
-the port before the room is laid in (`Segmenter::set_kept`; with nothing
-kept the port's frames are the module's still). Up to six clicks, one
-thing: a click far from the rest adds little. An outline over a fifth of
-the picture is the room and is not kept. The clicks last while the app
-runs; the tracker is let go 20 s after the last camera frame. Only the
-port keeps: where the module itself runs, nothing is. Checked on the
-build server on the CPU (`crates/call/examples/keep.rs`: a still of
-Augie's camera, outlined and followed as the picture slides); on a GPU
-and a live camera, not yet as of 2026-11-24.
+camera card or the call's camera menu turns the preview into a picker
+(`src/ui/app/keep.rs`): the camera's picture as it is, the room unblurred
+(shown in the app alone; what a call sends keeps its background), each
+thing found in it outlined, the one under the pointer filled in. A click
+keeps a thing, a click on a kept one lets it go, a click where nothing is
+outlined outlines what is there. The finding and following is
+`crates/call/src/call/background/keep.rs`: SAM 2 (the tracker of
+`crates/matting`, its fp16 weights on WebGPU, so the control shows only
+where that pack is) outlines from a 10 by 6 grid of points over the
+picture, leaving out what is the caller's, the room's (over a fifth of the
+picture), a speck's or another's again; each thing kept is a track of its
+own on the one tracker (`sam2::Object`, a frame's features made once for
+all), followed on a thread of its own, a frame every 150 ms; and the
+outlines together, fitted to the frame's edges, are added to the caller's
+mask in the port before the room is laid in (`Segmenter::set_kept`; with
+nothing kept the port's frames are the module's still). The matting's
+alpha is sure of people only (a bag comes out at a half), so a thing is
+where it passes a half, in the outline and in what is kept alike. Six
+things at most. They last while the app runs; the tracker is let go 20 s
+after the last camera frame and picks them up again. Only the port keeps:
+where the module itself runs, nothing is. Checked on the build server on
+the CPU (the ignored test in `keep.rs`: a still of Augie's camera, nine
+things found in 12 s, one kept and followed); `TEAMS_DEBUG_CAMERA=<a
+picture>` gives a test copy that picture as its camera.
 
 Where neither can be run, the log says so and the earlier pipeline mattes
 instead: SAM2Matting tracked SAMURAI's way (`crates/matting`), on its own

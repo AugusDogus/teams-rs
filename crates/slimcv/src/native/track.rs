@@ -261,6 +261,12 @@ impl Segmenter {
         self.kept = kept;
     }
 
+    /// The caller's own mask for the last frame (a byte a pixel, 255 the
+    /// caller), without what is kept beside them.
+    pub fn caller(&self) -> &[u8] {
+        &self.mask
+    }
+
     /// Where the time went since this was last asked.
     pub fn spent(&mut self) -> Spent {
         std::mem::take(&mut self.spent)

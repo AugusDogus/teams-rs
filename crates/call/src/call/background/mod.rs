@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use teams_matting::frame;
 use teams_matting::refine::Refiner;
 
-pub use keep::{keep_clear, keep_click, keep_fetched, keep_shutdown, keep_state, KeepStatus};
+pub use keep::{keep_clear, keep_close, keep_fetched, keep_look, keep_looked, keep_pick, keep_pick_at, keep_shutdown, keep_state, KeepStatus, Look, LookThing, KEPT_MOST};
 pub use matting::{matting_status, Matted, Matting, MattingLease, MattingStatus, Plan};
 use room::{composite, Blur, Picture, Room};
 
@@ -292,7 +292,9 @@ impl BackgroundEffect {
                 (Background::Image(_), Some(picture)) => official::Room::Picture(picture.fitted(w, h)),
                 _ => official::Room::Blur,
             };
-            match official.apply(rgb, w, h, room) {
+            let applied = official.apply(rgb, w, h, room);
+            self.keeper.looked(official.caller());
+            match applied {
                 Ok(true) => return,
                 // Still loading: all room, as before any engine's first alpha.
                 Ok(false) => return Self::lay(&self.background, self.picture.as_mut(), &mut self.blur, &mut self.refiner, rgb, w, h, None),

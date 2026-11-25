@@ -142,6 +142,15 @@ impl Official {
         self.kept = Some(kept);
     }
 
+    /// The caller's own mask for the frame last applied (a byte a pixel
+    /// at its size), when the port made it.
+    pub(super) fn caller(&self) -> Option<&[u8]> {
+        match &self.state {
+            Some(State::Ready(Engine::Ours(segmenter, _))) => Some(segmenter.caller()),
+            _ => None,
+        }
+    }
+
     pub(super) fn ready(&self) -> bool {
         matches!(self.state, Some(State::Ready(_)))
     }

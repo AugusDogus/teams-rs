@@ -1164,6 +1164,9 @@ pub struct AppRoot {
     /// The next click on a camera preview names something to keep with
     /// the caller (see `keep.rs`).
     pub(in crate::ui) keep_picking: bool,
+    /// The picker's pictures, and the thing in it under the pointer.
+    keep_view: Option<keep::KeepView>,
+    keep_hover: Option<usize>,
     /// The view holds keyboard focus while open, so Escape reaches the
     /// root instead of a text field beneath it.
     org_focus: FocusHandle,
@@ -1844,10 +1847,13 @@ impl PreJoin {
 }
 
 /// The camera a preview or call opens: `device`, else the first one.
-/// `TEAMS_DEBUG_CAMERA=test` puts the moving test pattern in its place.
+/// `TEAMS_DEBUG_CAMERA=test` puts the moving test pattern in its place,
+/// and `TEAMS_DEBUG_CAMERA=<a picture's path>` that picture.
 fn camera_source_for(device: Option<u32>) -> crate::call::media::CameraSource {
-    if std::env::var("TEAMS_DEBUG_CAMERA").as_deref() == Ok("test") {
-        return crate::call::media::CameraSource::TestPattern;
+    match std::env::var("TEAMS_DEBUG_CAMERA") {
+        Ok(test) if test == "test" => return crate::call::media::CameraSource::TestPattern,
+        Ok(path) if !path.is_empty() => return crate::call::media::CameraSource::Picture(path.into()),
+        _ => {}
     }
     crate::call::media::CameraSource::Device(device.unwrap_or(0))
 }
@@ -2494,6 +2500,8 @@ impl AppRoot {
             matting_setup: None,
             background_refused: None,
             keep_picking: false,
+            keep_view: None,
+            keep_hover: None,
             org_focus: cx.focus_handle(),
             org_focus_pending: false,
             copied_email: None,

@@ -973,7 +973,7 @@ impl AppRoot {
                     .hover(move |d| d.bg(theme.overlay_strong))
                     .child(text)
             };
-            let clear = (self.keep_clicks() > 0).then(|| button("settings-keep-clear", "Keep only me", false).on_click(cx.listener(|this, _, _, cx| this.keep_forget(cx))));
+            let clear = (self.keep_count() > 0).then(|| button("settings-keep-clear", "Keep only me", false).on_click(cx.listener(|this, _, _, cx| this.keep_forget(cx))));
             let pick = button("settings-keep", self.keep_label(), self.keep_picking).when(!allowed && !on, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| {
                 // The click is made in the preview: it starts for it.
                 if this.settings_camera.is_none() {
@@ -982,17 +982,17 @@ impl AppRoot {
                     }
                     this.toggle_settings_camera(cx);
                 }
-                this.keep_pick(cx);
+                this.keep_toggle(cx);
             }));
             rows.push(setting_row(
                 theme,
                 "Keep with you",
-                "Something in front of you that the background takes for the room, a microphone say. Press, then click it in the preview: it stays in the picture with you.",
+                "Things in front of you that the background takes for the room, a microphone say. The preview shows the room as it is, to you alone, with what can be kept outlined: click a thing and it stays in the picture with you.",
                 div().flex().gap(px(6.)).children(clear).child(pick).into_any_element(),
             ));
         }
         if on {
-            let keep = self.keep_layer(self.settings_camera_size(), theme, cx);
+            let keep = self.keep_layer(theme, cx);
             rows.push(
                 div().w_full().px(px(20.)).pb(px(16.)).child(
                     div()

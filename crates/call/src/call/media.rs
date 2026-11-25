@@ -2167,6 +2167,9 @@ pub enum CameraSource {
     Device(u32),
     /// A synthetic moving pattern (exercises encode/send without hardware).
     TestPattern,
+    /// A picture on disk (PNG or JPEG) as every frame, at 1280x720: a
+    /// scene for the background's work to be tried on without a camera.
+    Picture(std::path::PathBuf),
 }
 
 /// A camera as presented in the UI.
@@ -2202,6 +2205,7 @@ pub fn list_cameras() -> Vec<CameraDevice> {
 enum FrameSource {
     Camera(nokhwa::Camera),
     Pattern { w: usize, h: usize, n: u64, buf: Vec<u8> },
+    Still { w: usize, h: usize, rgb: Vec<u8> },
 }
 
 impl FrameSource {
@@ -2213,6 +2217,11 @@ impl FrameSource {
         }
         match source {
             CameraSource::TestPattern => Ok(Some((Self::Pattern { w: 640, h: 360, n: 0, buf: vec![0; 640 * 360 * 3] }, 15))),
+            CameraSource::Picture(path) => {
+                let picture = image::open(&path).with_context(|| format!("reading {} as the camera's picture", path.display()))?;
+                let rgb = picture.resize_exact(1280, 720, image::imageops::FilterType::CatmullRom).to_rgb8().into_raw();
+                Ok(Some((Self::Still { w: 1280, h: 720, rgb }, 15)))
+            }
             CameraSource::Device(device) => {
                 #[cfg(target_os = "macos")]
                 {
@@ -2277,6 +2286,10 @@ impl FrameSource {
                     }
                 }
                 Ok((w, h, buf.clone()))
+            }
+            Self::Still { w, h, rgb } => {
+                std::thread::sleep(Duration::from_millis(66));
+                Ok((*w, *h, rgb.clone()))
             }
         }
     }
