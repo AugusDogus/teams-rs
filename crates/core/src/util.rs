@@ -288,6 +288,13 @@ fn classify(line: &str) -> Line<'_> {
 /// a quote (the official client's Quote formatting, a `<blockquote>`), and
 /// the rest is a paragraph with a line break per newline.
 ///
+/// A list stands off from what is above and below it wherever it is
+/// drawn, the official client's message box included (seen 2026-11-30),
+/// so one blank line before a list and one after it are that gap as the
+/// plain box shows it, not lines of the message: they are not sent. Any
+/// more there are empty paragraphs, as the official client sends a blank
+/// line (a line break ending a paragraph would not be drawn).
+///
 /// A numbered list's markup carries no numbers: it counts from 1 wherever
 /// it is. So numbered lines are lists only if every list they make shows
 /// the numbers typed (see `shown_as_typed`); where one would not (numbered
@@ -333,6 +340,9 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
             items.clear();
         }
     };
+    const BLANK: &str = "<p>&nbsp;</p>";
+    // The blank lines since a list ended, while nothing else has followed it.
+    let mut after_list: Option<usize> = None;
     for line in body.split('\n') {
         let line_is = match classify(line) {
             Line::Item { marker: Marker::Number(_), .. } if !number_lists => Line::Text(line),
@@ -340,25 +350,47 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
         };
         match line_is {
             Line::Item { level, marker, text } => {
-                flush_paragraph(&mut out, &mut paragraph);
+                if items.is_empty() {
+                    // The blank lines right above the list: one is its gap
+                    // (and one more the gap of a list right above them).
+                    let above = paragraph.iter().rev().take_while(|line| line.trim().is_empty()).count();
+                    paragraph.truncate(paragraph.len() - above);
+                    let gaps = if paragraph.is_empty() && after_list.is_some() { 2 } else { 1 };
+                    flush_paragraph(&mut out, &mut paragraph);
+                    out.push_str(&BLANK.repeat((above + after_list.take().unwrap_or(0)).saturating_sub(gaps)));
+                }
                 flush_quote(&mut out, &mut quote);
                 items.push((level, marker, text));
             }
             Line::Quote(text) => {
                 flush_paragraph(&mut out, &mut paragraph);
                 flush_list(&mut out, &mut items);
+                out.push_str(&BLANK.repeat(after_list.take().unwrap_or(0).saturating_sub(1)));
                 quote.push(text);
             }
             Line::Block(html) => {
                 flush_paragraph(&mut out, &mut paragraph);
                 flush_list(&mut out, &mut items);
+                out.push_str(&BLANK.repeat(after_list.take().unwrap_or(0).saturating_sub(1)));
                 flush_quote(&mut out, &mut quote);
                 out.push_str(html);
             }
             Line::Text(text) => {
-                flush_list(&mut out, &mut items);
+                if !items.is_empty() {
+                    flush_list(&mut out, &mut items);
+                    after_list = Some(0);
+                }
                 flush_quote(&mut out, &mut quote);
-                paragraph.push(text);
+                match &mut after_list {
+                    // Right under a list: its gap, then blank lines of the message.
+                    Some(blank) if text.trim().is_empty() => *blank += 1,
+                    Some(blank) => {
+                        out.push_str(&BLANK.repeat(blank.saturating_sub(1)));
+                        after_list = None;
+                        paragraph.push(text);
+                    }
+                    None => paragraph.push(text),
+                }
             }
         }
     }
@@ -1697,7 +1729,8 @@ mod compose_tests {
         assert_eq!(compose_html("1. a\n2. b\n3. c"), "<ol><li>a</li><li>b</li><li>c</li></ol>");
         assert_eq!(compose_html("1. a\n1. b\n1. c"), "<ol><li>a</li><li>b</li><li>c</li></ol>");
         assert_eq!(compose_html("1. a\n  1. b\n  2. c\n2. d"), "<ol><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ol>");
-        assert_eq!(compose_html("1. a\ntext\n\n1. b\n2. c"), "<ol><li>a</li></ol><p>text<br></p><ol><li>b</li><li>c</li></ol>");
+        // (The blank line above the second list is the list's own gap.)
+        assert_eq!(compose_html("1. a\ntext\n\n1. b\n2. c"), "<ol><li>a</li></ol><p>text</p><ol><li>b</li><li>c</li></ol>");
     }
 
     #[test]
@@ -2121,6 +2154,8 @@ fn markdown_with_quotes(html: &str) -> String {
 fn inline_markdown(html: &str) -> String {
     let mut out = String::new();
     let mut link_hrefs: Vec<Option<String>> = Vec::new();
+    // How many lists are open, one inside another.
+    let mut lists = 0usize;
     let mut chars = html.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -2144,8 +2179,33 @@ fn inline_markdown(html: &str) -> String {
                             out.push('\n');
                         }
                     }
-                    "li" if !closing => out.push_str("\n- "),
-                    "ul" | "ol" if closing => out.push('\n'),
+                    "li" if !closing => {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str("- ");
+                    }
+                    // A list stands off from what is around it, as it is
+                    // drawn: a blank line above the outermost and one
+                    // below (which the send takes for that gap again,
+                    // see `wrap_blocks`).
+                    "ul" | "ol" if !closing => {
+                        if lists == 0 && !out.is_empty() {
+                            while !out.ends_with("\n\n") {
+                                out.push('\n');
+                            }
+                        }
+                        lists += 1;
+                    }
+                    "ul" | "ol" => {
+                        lists = lists.saturating_sub(1);
+                        if !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        if lists == 0 {
+                            out.push('\n');
+                        }
+                    }
                     "b" | "strong" => out.push_str("**"),
                     "i" | "em" => out.push('*'),
                     "s" | "del" | "strike" => out.push_str("~~"),
@@ -2219,7 +2279,40 @@ mod markdown_copy_tests {
     #[test]
     fn paragraphs_lists_and_images_keep_their_shape() {
         let html = "<p>plan:</p><ul><li>one</li><li>two</li></ul><p><img src=\"x\" alt=\"🙂\"> and <img src=\"y\"></p>";
-        assert_eq!(html_to_markdown(html), "plan:\n\n- one\n- two\n🙂 and [Image]");
+        assert_eq!(html_to_markdown(html), "plan:\n\n- one\n- two\n\n🙂 and [Image]");
+    }
+
+    /// Text copied from a rendered page (2026-11-30, a list between
+    /// paragraphs): the box had a blank line above each list and none
+    /// below.
+    #[test]
+    fn a_list_stands_off_from_what_follows_it_as_from_what_it_follows() {
+        let html = "<p>These five:</p>\n<ul>\n<li><a href=\"https://x.dev/1\">6103</a> Costs</li>\n<li><a href=\"https://x.dev/2\">6099</a> Floors</li>\n</ul>\n<p>These two:</p>\n<ul>\n<li>6122 Builds</li>\n</ul>";
+        let markdown = "These five:\n\n- [6103](https://x.dev/1) Costs\n- [6099](https://x.dev/2) Floors\n\nThese two:\n\n- 6122 Builds";
+        assert_eq!(html_to_markdown(html), markdown);
+        assert_eq!(message_markdown(html), markdown);
+    }
+
+    #[test]
+    fn a_list_inside_a_list_makes_no_blank_line() {
+        let html = "<ul><li>one<ul><li>sub</li></ul></li><li>two</li></ul><p>after</p>";
+        assert_eq!(message_markdown(html), "- one\n- sub\n- two\n\nafter");
+    }
+
+    /// The blank lines the box shows around a list are the list's own gap:
+    /// a message read into the box and sent from it again is the message.
+    #[test]
+    fn the_gap_around_a_list_is_not_sent() {
+        for html in [
+            "<p>intro</p><ul><li>a</li><li>b</li></ul><p>after</p><ul><li>c</li></ul>",
+            "<ul><li>a</li></ul><ul><li>b</li></ul>",
+            "<p>intro</p><p>&nbsp;</p><ul><li>a</li></ul><p>&nbsp;</p><p>after</p>",
+            "<ul><li>a</li></ul><p>&nbsp;</p><ul><li>b</li></ul>",
+        ] {
+            assert_eq!(compose_html(&message_markdown(html)), html, "{}", message_markdown(html));
+        }
+        // Typed by hand with no blank lines, it is the same message.
+        assert_eq!(compose_html("intro\n- a\n- b\nafter"), "<p>intro</p><ul><li>a</li><li>b</li></ul><p>after</p>");
     }
 
     #[test]
