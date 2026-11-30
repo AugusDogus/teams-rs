@@ -677,9 +677,75 @@ impl AppRoot {
                     .max_w(px(FEED_MAX_W))
                     .h_full()
                     .children(self.render_reminders_section(&t, cx))
+                    .children(self.render_unread_chats_section(&t, cx))
                     .child(div().flex_1().min_h_0().flex().child(self.render_activity(cx).into_any_element())),
             )
             .into_any_element()
+    }
+
+    /// The chats and channels with something unread, above the feed. The
+    /// service's feed has what was aimed at you (a mention, a reaction, a
+    /// reply), not a plain message, yet an unread chat lights the bell's
+    /// dot as those do (`unread_badge_count`): on 2026-11-30 the dot was
+    /// lit for a message in a chat far down the sidebar, and this page
+    /// had nothing to say which. A row opens its chat, which reads it.
+    fn render_unread_chats_section(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const MOST: usize = 8;
+        let mut unread = self.unread_chats();
+        // Dev hook: `TEAMS_DEBUG_UNREAD_CHATS=<n>` lists the first n chats
+        // as unread here, for a look at the section in a test copy.
+        if let Some(n) = std::env::var("TEAMS_DEBUG_UNREAD_CHATS").ok().and_then(|n| n.parse::<usize>().ok()) {
+            unread = self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()).take(n).collect();
+        }
+        if unread.is_empty() {
+            return None;
+        }
+        let hover_bg = t.overlay;
+        let mut section = v_flex().px(px(8.)).pt(px(8.)).pb(px(4.)).border_b_1().border_color(t.border);
+        section = section.child(div().px(px(12.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.text_tertiary).child(format!("Unread · {}", unread.len())));
+        for chat in unread.iter().take(MOST) {
+            let (id, title) = (chat.id.clone(), chat.title.clone());
+            // A channel is named with its team, as its header names it.
+            let team = self.teams.iter().find(|team| team.channels.iter().any(|c| c.id == chat.id)).map(|team| self.shown_name(&team.name));
+            let face = if team.is_some() {
+                div().size(px(36.)).flex_none().rounded(px(9.)).bg(t.overlay).flex().items_center().justify_center().child(icon("message-square", 16., t.text_secondary)).into_any_element()
+            } else {
+                self.look().chat_avatar_el(chat, 36.)
+            };
+            section = section.child(
+                h_flex()
+                    .id(SharedString::from(format!("unread-{}", chat.id)))
+                    .a11y_button(format!("{}, unread", self.shown_name(&chat.title)))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .gap(px(12.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(face)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                h_flex()
+                                    .gap(px(6.))
+                                    .min_w_0()
+                                    .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_clip(div()).child(self.name_el(&chat.title))))
+                                    .children(team.map(|team| div().flex_none().text_size(px(12.)).text_color(t.text_tertiary).child(format!("in {team}")))),
+                            )
+                            .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(chat.preview.clone())),
+                    )
+                    .children(chat.last_time.as_deref().and_then(rel_time).map(|age| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(age)))
+                    .child(div().size(px(8.)).flex_none().rounded_full().bg(t.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_conversation(id.clone(), title.clone(), cx))),
+            );
+        }
+        if unread.len() > MOST {
+            section = section.child(div().px(px(12.)).py(px(4.)).text_size(px(12.)).text_color(t.text_tertiary).child(format!("and {} more in the sidebar", unread.len() - MOST)));
+        }
+        Some(section.into_any_element())
     }
 
     fn open_activity_row(&mut self, a: &ActivityVm, cx: &mut Context<Self>) {

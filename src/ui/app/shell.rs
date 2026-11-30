@@ -78,7 +78,7 @@ impl AppRoot {
     }
 
     /// The unread chats the badge counts (see [`Self::unread_badge_count`]),
-    /// newest first: what the Activity view's Unread tab lists.
+    /// newest first: what the Activity view lists over its feed.
     pub(super) fn unread_chats(&self) -> Vec<&ChatVm> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut chats: Vec<&ChatVm> = self
