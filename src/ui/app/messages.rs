@@ -1298,7 +1298,7 @@ impl AppRoot {
             .rounded(px(8.))
             // (On the glass every overlay floats on, at the opacity the
             // settings give it.)
-            .map(|d| t.glass(d))
+            .map(|d| t.glass_chip(d))
             .child(zone_recorder(&chat!(self).msg_hover.panel_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
@@ -1785,7 +1785,7 @@ impl AppRoot {
                             .flex()
                             .items_center()
                             .rounded(px(6.))
-                            .map(|d| t.glass(d))
+                            .map(|d| t.glass_chip(d))
                             .text_size(px(11.5))
                             .text_color(t.text_secondary)
                             .child(div().min_w_0().truncate().child(url))
@@ -1816,7 +1816,7 @@ impl AppRoot {
                         // are made of: what is behind it shows through,
                         // blurred.)
                         div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
-                            t.glass(div())
+                            t.glass_chip(div())
                                 .h(px(22.))
                                 .px(px(10.))
                                 .flex()
@@ -1885,7 +1885,7 @@ impl AppRoot {
                                         .occlude()
                                         .size(px(34.))
                                         .rounded_full()
-                                        .map(|d| t.glass(d))
+                                        .map(|d| t.glass_chip(d))
                                         .flex()
                                         .items_center()
                                         .justify_center()

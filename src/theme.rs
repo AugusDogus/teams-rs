@@ -690,6 +690,10 @@ impl Default for Look {
     }
 }
 
+/// The most a small floating thing's glass blurs what is behind it (see
+/// [`Theme::glass_chip`]).
+const CHIP_BLUR: f32 = 3.;
+
 /// A frosted-glass surface: see [`Theme::glass_surface`].
 #[derive(Clone, Debug)]
 pub struct Glass {
@@ -801,6 +805,23 @@ impl Theme {
             .border_1()
             .border_color(glass.outline)
             .backdrop_blur(gpui::px(glass.blur))
+            .backdrop_matrix(saturate(glass.saturation))
+            .shadow(glass.shadows())
+    }
+
+    /// The glass of a small thing floating over what is read (a message's
+    /// hover bar, the jump to the latest, the pinned day, a link's
+    /// address): `glass` with a light frost. The full blur is wider than
+    /// such a thing is tall, and smeared the words behind it into an even
+    /// grey: at any opacity it looked solid (2026-11-30). With this the
+    /// words show through as blurred shapes, as much as the opacity set
+    /// in Settings lets them.
+    pub fn glass_chip<E: gpui::Styled>(&self, el: E) -> E {
+        let glass = self.glass_surface();
+        el.bg(glass.surface)
+            .border_1()
+            .border_color(glass.outline)
+            .backdrop_blur(gpui::px(glass.blur.min(CHIP_BLUR)))
             .backdrop_matrix(saturate(glass.saturation))
             .shadow(glass.shadows())
     }
