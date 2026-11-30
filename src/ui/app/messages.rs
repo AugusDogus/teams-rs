@@ -1814,16 +1814,16 @@ impl AppRoot {
                         // A pill by itself, with no band or rule of its
                         // own under the header's: the messages scroll
                         // behind it.
+                        // (On the glass the message box and the menus
+                        // are made of: what is behind it shows through,
+                        // blurred.)
                         div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
-                            div()
+                            t.glass(div())
                                 .h(px(22.))
                                 .px(px(10.))
                                 .flex()
                                 .items_center()
                                 .rounded_full()
-                                .bg(t.raised)
-                                .border_1()
-                                .border_color(t.border_strong)
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(crate::theme::mix(t.text_secondary, t.text, 0.5))
