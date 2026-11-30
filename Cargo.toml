@@ -145,6 +145,10 @@ rusty_h264-decoder = { version = "0.14", default-features = false, features = ["
 audiopus = "0.3.0-rc.0"
 nnnoiseless = "0.5"
 openh264 = "0.9"
+# AV1, which the web client offers to receive (a meeting's share comes as it): libdav1d.
+dav1d = "0.12"
+# A decoded AV1 picture to BGRA.
+yuv = "0.8"
 webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
 hound = "3"

@@ -767,7 +767,7 @@ async fn run_call(
         sdp_offer: shaped,
         media: slots
             .described()
-            .map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() })
+            .map(|i| MediaDescription { mid: slots.mid(i).to_string(), direction: "recvonly".into() })
             .collect(),
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
         from: from.clone(),
@@ -1208,7 +1208,7 @@ async fn run_call(
             match call.set_answer(&webrtc_answer) {
                 Ok(()) => {
                     answered = true;
-                    subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&answer, &slot.to_string())?))).collect();
+                    subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&answer, &slots.mid(slot).to_string())?))).collect();
                     log::info!("video slots the answer names: {:?} of {} offered ({} cameras)", subs.msids.keys().collect::<Vec<_>>(), slots.count(), slots.cameras);
                     roster_dirty = true;
                 }
@@ -1667,14 +1667,14 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
         .described()
         .map(|i| {
             if i == CAMERA_SLOT && camera_on {
-                json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})
+                json!({"mid": slots.mid(i).to_string(), "direction": "sendrecv", "label": "main-video"})
             } else if i == slots.share() && sharing {
                 // The web client marks the presenter by a *sendonly*
                 // applicationsharing-video stream (its roster check is
                 // `direction === "sendonly"`); sendrecv wasn't forwarded.
-                json!({"mid": i.to_string(), "direction": "sendonly", "label": "applicationsharing-video"})
+                json!({"mid": slots.mid(i).to_string(), "direction": "sendonly", "label": "applicationsharing-video"})
             } else {
-                json!({"mid": i.to_string(), "direction": "recvonly"})
+                json!({"mid": slots.mid(i).to_string(), "direction": "recvonly"})
             }
         })
         .collect();
@@ -1691,7 +1691,7 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
         mids.push(CAMERA_SLOT.to_string());
     }
     if sharing {
-        mids.push(slots.share().to_string());
+        mids.push(slots.mid(slots.share()).to_string());
     }
     if !mids.is_empty() {
         let (w, h, fps) = if sharing { (1920, 1920, 15) } else { (1280, 1280, 30) };

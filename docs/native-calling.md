@@ -266,11 +266,15 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   server granted the first camera alone in every meeting; since then a
   meeting's offer has the official client's eleven (`media::VideoSlots`:
   nine cameras, the last three receive-only, the section that stands for
-  eight more streams, the share), its six kinds of H264 on each
-  (`MEETING_H264`; no AV1, which nothing here decodes) and its rewriting
-  of the sections (`sdp::to_meeting_offer`). A join with it that fails
-  before connecting sends the next one with the six-camera offer
-  (`PLAIN_MEETING_OFFER`). A
+  eight more streams, the share), its six kinds of H264 and AV1 on each
+  (`MEETING_H264`, `AV1_PT`; AV1 is decoded by dav1d, `call/av1.rs`, and a
+  share that comes as AV1 is recorded as H264) and the whole offer
+  written as its offer is, line for line (`sdp::to_meeting_offer`: we sign
+  in and are configured as the web client, so the offer is to read as
+  its does). What differs is three payload type numbers, its first
+  camera's simulcast form, and Satin and redundant audio, which nothing
+  here decodes. A join with it that fails before connecting sends the
+  next one with the six-camera offer (`PLAIN_MEETING_OFFER`). A
   direct call offers one of each, an answered offer whatever the caller sent;
   the session subscribes each remote camera onto a camera slot of its own
   (newest sources first when there are more cameras than slots, a slot

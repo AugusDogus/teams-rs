@@ -380,6 +380,32 @@ needs the desktop: not while Augie is in a call. The port and the module
 can be run anywhere (the build server has no GPU): the ignored test in
 `official.rs` says how, and holds the port's frame against the module's.
 
+### A meeting's media offer
+
+We sign in and are configured as the web client, so a meeting's media
+offer is written to read as the web client's does, line for line
+(`sdp::to_meeting_offer` in `crates/call/src/call/sdp.rs`, held against its
+join of 2026-11-30): eleven video sections (`media::VideoSlots::MEETING`:
+nine cameras, the last three receive-only, one that stands for eight more
+streams, the share), its six kinds of H264 and AV1 on each, its twelve
+header extensions, its feedback and receive capabilities, its mids, its
+audio codecs. The engine takes what it offers: H264 at baseline, main and
+high on any offered payload type (OpenH264), AV1 by dav1d
+(`crates/call/src/call/av1.rs`; a share that comes as AV1 is recorded as
+H264). What differs, knowingly: three payload type numbers (the engine
+sends and receives a codec on one number, and the server wants ours on
+107), the first camera's simulcast form, and Satin and redundant audio,
+which nothing here decodes and an offer naming them is sent. Until
+2026-11-30 the offer was the stack's own with a few Teams lines, and the
+server granted one camera section of six in every meeting. To compare:
+`api-probe offer` prints ours (nothing is joined); the web client's is in
+any capture's join (`mediaContent.blob`), its answer gzipped in the
+websocket frames. A join that fails before connecting sends the next one
+with the old six-camera offer (`PLAIN_MEETING_OFFER` in `session.rs`), and
+the log's `video slots the answer names` line says which was offered (11
+or 7) and what the server granted. Not yet run against the meeting server
+as of 2026-11-30.
+
 ### Testing the microphone and speaker
 
 Settings, Calls, Devices has a test with no call (`MicTest` in

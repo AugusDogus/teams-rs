@@ -118,8 +118,12 @@ impl VideoSlots {
     pub const PLAIN_MEETING: VideoSlots = VideoSlots { cameras: 6, receive_only: 0, spare: 0 };
     pub const DIRECT: VideoSlots = VideoSlots { cameras: 1, receive_only: 0, spare: 0 };
 
-    /// The layout of an offer with `sections` video sections (a caller's).
+    /// The layout of an offer with `sections` video sections (a caller's;
+    /// or the meeting server's, offering our own sections again).
     pub fn of_sections(sections: usize) -> VideoSlots {
+        if sections == VideoSlots::MEETING.count() {
+            return VideoSlots::MEETING;
+        }
         VideoSlots { cameras: sections.saturating_sub(1), receive_only: 0, spare: 0 }
     }
 
@@ -152,6 +156,17 @@ impl VideoSlots {
     /// only receive.
     pub fn described(self) -> impl Iterator<Item = usize> {
         self.all().filter(move |slot| !self.receives_only(*slot))
+    }
+
+    /// The mid of `slot`'s section in the offer. A slot's number, but for
+    /// a meeting's last two video sections: the web client's mids leave
+    /// room after the cameras for the streams its multi-stream section
+    /// stands for (9, then 17 for that section and 18 for the share).
+    pub fn mid(self, slot: usize) -> usize {
+        match self.for_meeting() && slot > self.cameras {
+            true => slot + crate::call::sdp::MULTI_STREAMS - 1,
+            false => slot,
+        }
     }
 
     /// Whether this is a meeting's layout, offered to the meeting server.
@@ -437,6 +452,10 @@ pub struct RustMedia {
 /// which is what it wants ours sent on. The first kind has those, so what
 /// we send and what we say we receive there are one payload type, which is
 /// all the engine can do.
+/// AV1's payload type in a meeting's sections and its retransmission's
+/// (Chrome's own numbers for it).
+const AV1_PT: (u8, u8) = (45, 46);
+
 const MEETING_H264: [(u8, u8, bool, u32); 6] = [
     (H264_PT, 99, true, 0x64001f),
     (102, 103, true, 0x42001f),
@@ -446,16 +465,19 @@ const MEETING_H264: [(u8, u8, bool, u32); 6] = [
     (39, 40, false, 0x4d001f),
 ];
 
-/// The WebRTC engine a session runs on. Codecs: Opus and H264. A call
+/// The WebRTC engine a session runs on. Codecs: Opus, H264 and AV1. A call
 /// between two people offers one kind of H264, on the payload types Teams
 /// answers with (107 and 99 for its retransmission); a meeting's sections
-/// offer the kinds the web client's do ([`MEETING_H264`]).
+/// offer what the web client's do ([`MEETING_H264`], then AV1).
 fn new_rtc(meeting: bool) -> Rtc {
     let mut cfg = Rtc::builder().clear_codecs().enable_opus(true).set_ice_lite(false);
     if meeting {
         for (pt, rtx, split, profile) in MEETING_H264 {
             cfg.codec_config().add_h264(Pt::from(pt), Some(Pt::from(rtx)), split, profile);
         }
+        // And AV1 after them, as the web client's sections have it. The
+        // server takes it for the share, so a share may come as AV1.
+        cfg.codec_config().add_config(Pt::from(AV1_PT.0), Some(Pt::from(AV1_PT.1)), Codec::Av1, Frequency::NINETY_KHZ, None, Default::default());
     } else {
         cfg.codec_config().add_h264(Pt::from(H264_PT), Some(Pt::from(99u8)), true, 0x42e01f);
     }
@@ -1066,9 +1088,11 @@ fn set_receive_buffer(socket: &UdpSocket) {
 /// 30 fps stream.
 const DECODE_QUEUE: usize = 60;
 
-/// A received H.264 access unit, for the decode thread.
+/// A received picture as it was sent (an H264 access unit, or an AV1
+/// temporal unit), for the decode thread.
 struct AccessUnit {
     mid: Mid,
+    codec: Codec,
     /// The Teams slot it came on.
     slot: usize,
     /// Where its picture goes in [`VideoState::frames`].
@@ -1091,33 +1115,48 @@ fn spawn_video_decoder(
     let (tx, rx) = mpsc::sync_channel::<AccessUnit>(DECODE_QUEUE);
     let (keyframe_tx, keyframe_rx) = mpsc::channel();
     std::thread::Builder::new().name("teams-video-decode".into()).spawn(move || {
-        let mut decoders: std::collections::HashMap<Mid, openh264::decoder::Decoder> = Default::default();
+        let mut decoders: std::collections::HashMap<Mid, StreamDecoder> = Default::default();
         let mut video_seq: u64 = 0;
         let mut rgba_buf: Vec<u8> = Vec::new();
-        for AccessUnit { mid, slot, key, data } in rx {
+        // A share that comes as AV1 is recorded as H264 (the recording's
+        // file and player are H264's).
+        let mut for_recording: Option<crate::call::av1::ForRecording> = None;
+        for AccessUnit { mid, codec, slot, key, data } in rx {
+            // A section's stream may change codec (a share taken up by
+            // someone whose client sends the other): a new decoder then.
+            if decoders.get(&mid).is_some_and(|d| d.codec() != codec) {
+                decoders.remove(&mid);
+            }
             let dec = match decoders.entry(mid) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(v) => match openh264::decoder::Decoder::new() {
-                    Ok(dec) => v.insert(dec),
+                std::collections::hash_map::Entry::Vacant(v) => match StreamDecoder::new(codec) {
+                    Ok(dec) => {
+                        log::info!("video decode: slot {slot} is {codec:?}");
+                        v.insert(dec)
+                    }
                     Err(e) => {
-                        log::warn!("h264 decoder: {e}");
+                        log::warn!("no decoder for {codec:?} on slot {slot}: {e:#}");
                         continue;
                     }
                 },
             };
-            match dec.decode(&data) {
-                Ok(Some(yuv)) => {
-                    use openh264::formats::YUVSource as _;
-                    let (w, h) = yuv.dimensions();
-                    rgba_buf.resize(w * h * 4, 0);
-                    yuv.write_rgba8(&mut rgba_buf);
-                    // RGBA → BGRA in place.
-                    for px in rgba_buf.as_chunks_mut::<4>().0 {
-                        px.swap(0, 2);
-                    }
+            match dec.decode(&data, &mut rgba_buf) {
+                Ok(Some((w, h))) => {
                     video_seq += 1;
                     if let (Some(r), true) = (&recorder, slot == share_slot) {
-                        r.share(w as u32, h as u32, &data);
+                        match codec {
+                            Codec::Av1 => {
+                                let again = match &mut for_recording {
+                                    Some(again) => Ok(again),
+                                    none => crate::call::av1::ForRecording::new().map(|again| none.insert(again)),
+                                };
+                                match again.and_then(|again| again.encode(&rgba_buf, w, h)) {
+                                    Ok((w, h, unit)) => r.share(w as u32, h as u32, &unit),
+                                    Err(e) => log::debug!("the share is not recorded: {e:#}"),
+                                }
+                            }
+                            _ => r.share(w as u32, h as u32, &data),
+                        }
                     }
                     if let Ok(mut v) = video.lock() {
                         v.frames.insert(key, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq });
@@ -1125,13 +1164,56 @@ fn spawn_video_decoder(
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    log::debug!("h264 decode (slot {slot}): {e}; requesting keyframe");
+                    log::debug!("{codec:?} decode (slot {slot}): {e:#}; requesting keyframe");
                     let _ = keyframe_tx.send(mid);
                 }
             }
         }
     })?;
     Ok((tx, keyframe_rx))
+}
+
+/// One received stream's decoder: H264 by OpenH264, AV1 by dav1d.
+enum StreamDecoder {
+    H264(openh264::decoder::Decoder),
+    Av1(crate::call::av1::Decoder),
+}
+
+impl StreamDecoder {
+    fn new(codec: Codec) -> Result<Self> {
+        match codec {
+            Codec::H264 => Ok(Self::H264(openh264::decoder::Decoder::new().context("h264 decoder")?)),
+            Codec::Av1 => Ok(Self::Av1(crate::call::av1::Decoder::new()?)),
+            other => anyhow::bail!("{other:?} is not a codec a call's video comes in"),
+        }
+    }
+
+    fn codec(&self) -> Codec {
+        match self {
+            Self::H264(_) => Codec::H264,
+            Self::Av1(_) => Codec::Av1,
+        }
+    }
+
+    /// Decode one picture into `bgra`; its size, or none when it shows
+    /// nothing yet.
+    fn decode(&mut self, data: &[u8], bgra: &mut Vec<u8>) -> Result<Option<(usize, usize)>> {
+        match self {
+            Self::H264(dec) => {
+                use openh264::formats::YUVSource as _;
+                let Some(yuv) = dec.decode(data).map_err(|e| anyhow::anyhow!("{e}"))? else { return Ok(None) };
+                let (w, h) = yuv.dimensions();
+                bgra.resize(w * h * 4, 0);
+                yuv.write_rgba8(bgra);
+                // RGBA → BGRA in place.
+                for px in bgra.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                }
+                Ok(Some((w, h)))
+            }
+            Self::Av1(dec) => dec.decode(data, bgra),
+        }
+    }
 }
 
 fn net_loop(n: NetLoop) {
@@ -1278,7 +1360,7 @@ fn net_loop(n: NetLoop) {
                             text.chars().take(300).collect::<String>()
                         );
                     }
-                    Event::MediaData(d) if d.params.spec().codec == Codec::H264 => {
+                    Event::MediaData(d) if matches!(d.params.spec().codec, Codec::H264 | Codec::Av1) => {
                         let Some(slot) = slot_of(d.mid) else { continue };
                         let key = if slot == share_slot { REMOTE_SHARE } else { slot };
                         video_rx_units += 1;
@@ -1286,7 +1368,7 @@ fn net_loop(n: NetLoop) {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
                         }
                         let Some(tx) = &decode_tx else { continue };
-                        match tx.try_send(AccessUnit { mid: d.mid, slot, key, data: d.data }) {
+                        match tx.try_send(AccessUnit { mid: d.mid, codec: d.params.spec().codec, slot, key, data: d.data }) {
                             Ok(()) => {
                                 decode_behind.remove(&d.mid);
                             }
@@ -1642,8 +1724,8 @@ fn net_loop(n: NetLoop) {
                     let codec = (!is_rtcp)
                         .then(|| rtc.codec_config().params().iter().find(|p| p.pt() == Pt::from(pt)).map(|p| p.spec().codec))
                         .flatten();
-                    if matches!(codec, Some(Codec::Opus) | Some(Codec::H264)) {
-                        let is_video = codec == Some(Codec::H264);
+                    if matches!(codec, Some(Codec::Opus) | Some(Codec::H264) | Some(Codec::Av1)) {
+                        let is_video = codec != Some(Codec::Opus);
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
                         if is_video {
                             video_rx_ssrcs.insert(ssrc);
@@ -3101,7 +3183,7 @@ mod receive_tests {
             };
             assert_eq!(profile_of(&picture), Some(idc), "{profile}");
             let slot = slot + 1;
-            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), slot, key: slot, data: picture }).expect("queued");
+            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), codec: Codec::H264, slot, key: slot, data: picture }).expect("queued");
             seen += 1;
         }
         drop(tx);
@@ -3119,9 +3201,9 @@ mod receive_tests {
         let video: Arc<Mutex<VideoState>> = Default::default();
         let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 7).expect("decode thread");
         let camera = Mid::from("1");
-        tx.send(AccessUnit { mid: camera, slot: 1, key: 1, data: keyframe() }).expect("queued");
+        tx.send(AccessUnit { mid: camera, codec: Codec::H264, slot: 1, key: 1, data: keyframe() }).expect("queued");
         let broken = Mid::from("2");
-        tx.send(AccessUnit { mid: broken, slot: 2, key: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
+        tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, key: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
         assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)).ok(), Some(broken));
         let frame = video.lock().ok().and_then(|v| v.frames.get(&1).map(|f| (f.width, f.height)));
         assert_eq!(frame, Some((64, 48)));
@@ -3264,39 +3346,74 @@ mod meeting_offer_tests {
         let raw = offer.to_sdp_string();
         let teams = sdp::to_meeting_offer(&raw);
 
+        // The web client's sections: the audio, eleven of video, the data;
+        // their mids in order to the ninth camera, then 17, 18 and 19.
+        assert!(teams.contains("a=group:BUNDLE 0 1 2 3 4 5 6 7 8 9 17 18 19\r\n"));
         let sections: Vec<&str> = teams.split("\r\nm=").skip(1).collect();
-        assert_eq!(sections.len(), 13, "audio, eleven video, data");
+        assert_eq!(sections.len(), 13);
+        assert!(sections[0].starts_with("audio 40000 RTP/SAVP 111 9 0 8 13 110 126\r\n"));
         let video: Vec<&str> = sections.iter().copied().filter(|s| s.starts_with("video ")).collect();
         assert_eq!(video.len(), slots.count());
+        // How each line of a section begins, in order: the web client's
+        // (its join of 2026-11-30), line for line.
+        let begins = |section: &str| -> Vec<String> {
+            section.lines().map(|l| l.split([':', ' ']).next().unwrap_or("").to_string()).collect()
+        };
+        let run = |name: &str, n: usize| vec![name.to_string(); n];
+        let web_clients = |receives_only: bool, stands_for_more: bool| -> Vec<String> {
+            let codecs = if receives_only { 20 } else { 14 };
+            [
+                vec!["video".into(), "c=IN".into()],
+                run("a=x-multi-stream", usize::from(stands_for_more)),
+                vec!["a=x-signaling-fb".into()],
+                run("a=x-ssrc-range", usize::from(!stands_for_more)),
+                run("a=rtpmap", codecs),
+                run("a=fmtp", codecs),
+                vec!["a=rtcp".into()],
+                run("a=rtcp-fb", 5),
+                run("a=extmap", 12),
+                vec!["a=setup".into(), "a=mid".into()],
+                run("a=msid", usize::from(!receives_only)),
+                vec![if receives_only { "a=recvonly" } else { "a=sendrecv" }.to_string()],
+                vec!["a=ice-ufrag".into(), "a=ice-pwd".into(), "a=fingerprint".into(), "a=ice-options".into()],
+                run("a=ssrc", if receives_only { 1 } else { 4 }),
+                run("a=ssrc-group", usize::from(!receives_only)),
+                vec!["a=rtcp-mux".into(), "a=rtcp-rsize".into(), "a=label".into()],
+            ]
+            .concat()
+        };
         for (i, section) in video.iter().enumerate() {
             let slot = i + 1;
-            assert!(section.contains(&format!("a=mid:{slot}\r\n")), "slot {slot} is mid {slot}");
-            assert!(section.starts_with("video 40000 RTP/SAVP 107 102 104 114 116 39 99 103 105 115 117 40\r\n"), "{}", section.lines().next().unwrap_or(""));
-            assert!(section.contains("a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps="));
-            assert!(section.contains("a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f\r\n"));
-            assert_eq!(section.matches("a=rtcp-fb:").count(), 5);
+            let receives_only = slots.receives_only(slot);
+            assert_eq!(begins(section), web_clients(receives_only, slot == 10), "slot {slot}");
+            assert!(section.contains(&format!("a=mid:{}\r\n", slots.mid(slot))), "slot {slot}");
+            let payloads = match receives_only {
+                true => "107 102 104 114 116 39 41 43 45 47 99 103 105 115 117 40 42 44 46 48",
+                false => "107 102 104 114 116 39 45 99 103 105 115 117 40 46",
+            };
+            assert!(section.starts_with(&format!("video 40000 RTP/SAVP {payloads}\r\n")), "slot {slot}");
+            let max_fps = if slot == slots.share() { 1500 } else { 3000 };
+            assert!(section.contains(&format!(
+                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps={max_fps}\r\na=fmtp:99 apt=107\r\n"
+            )));
+            assert!(section.contains("a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f\r\na=fmtp:40 apt=39\r\n"));
+            assert!(section.contains("a=fmtp:45 level-idx=5;profile=0;tier=0\r\na=fmtp:46 apt=45\r\n"));
+            assert!(section.contains("a=extmap:9 http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised\r\n"));
             let label = if slot == slots.share() { "applicationsharing-video" } else { "main-video" };
-            assert!(section.contains(&format!("a=label:{label}\r\n")), "slot {slot}");
-            match slots.receives_only(slot) {
-                true => {
-                    assert!(section.contains("a=recvonly\r\n") && section.contains("a=ssrc:1 cname:"), "slot {slot}");
-                    assert_eq!(section.matches("a=ssrc:").count(), 1, "slot {slot}");
-                }
-                false => assert!(section.contains("a=sendrecv\r\n") && section.contains("a=ssrc-group:FID "), "slot {slot}"),
-            }
+            assert!(section.ends_with(&format!("a=label:{label}")), "slot {slot}");
         }
         // Cameras 7 to 9 receive only, each with the range 1 to 1; the
         // tenth section stands for eight more streams and has no range.
         for slot in 7..=9 {
-            assert!(video[slot - 1].contains("a=x-ssrc-range:1-1\r\n"), "slot {slot}");
-            assert!(!video[slot - 1].contains("a=x-multi-stream"), "slot {slot}");
+            assert!(video[slot - 1].contains("a=x-ssrc-range:1-1\r\n") && video[slot - 1].contains("a=ssrc:1 cname:"), "slot {slot}");
         }
-        assert!(video[9].contains("a=x-multi-stream:8 1 1 1\r\n") && !video[9].contains("a=x-ssrc-range:"));
-        assert_eq!(slots.described().collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6, 11]);
+        assert!(video[9].contains("a=x-multi-stream:8 1 1 1\r\n"));
+        // The join names the sections that send, by their mids.
+        assert_eq!(slots.described().map(|slot| slots.mid(slot)).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6, 18]);
 
         let answer = server_answer(&teams);
         for slot in slots.all() {
-            assert!(sdp::source_stream_id(&answer, &slot.to_string()).is_some(), "slot {slot} has a stream id");
+            assert!(sdp::source_stream_id(&answer, &slots.mid(slot).to_string()).is_some(), "slot {slot} has a stream id");
         }
         let templated = sdp::from_teams_answer(&raw, &answer);
         let parsed = SdpAnswer::from_sdp_string(&templated).expect("the answer parses");
@@ -3316,5 +3433,131 @@ mod meeting_offer_tests {
         let writer = rtc.writer(video_mids[0]).expect("a writer for the camera");
         let h264: Vec<u8> = writer.payload_params().filter(|p| p.spec().codec == Codec::H264).map(|p| *p.pt()).collect();
         assert_eq!(h264, vec![107, 102, 104, 114, 116, 39]);
+        assert!(writer.payload_params().any(|p| p.spec().codec == Codec::Av1 && *p.pt() == 45), "AV1 is taken too");
+    }
+}
+
+#[cfg(test)]
+mod av1_tests {
+    use super::*;
+
+    /// A few 320×240 pictures as AV1 (SVT-AV1 through ffmpeg), one temporal
+    /// unit each, without their delimiters: what an encoder hands the RTP
+    /// stack. None where ffmpeg is not there to make them (the build image
+    /// has it).
+    fn pictures() -> Option<Vec<Vec<u8>>> {
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-frames:v", "4"])
+            .args(["-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p", "-f", "obu", "-"])
+            .output()
+            .ok()?;
+        if !made.status.success() || made.stdout.is_empty() {
+            return None;
+        }
+        // The stream is OBUs, each a header byte (its type in bits 3 to
+        // 6, an extension byte when bit 2 is set), a LEB128 size and that
+        // many bytes; a temporal delimiter (type 2) begins each picture.
+        let stream = made.stdout;
+        let mut units: Vec<Vec<u8>> = Vec::new();
+        let mut at = 0;
+        while at < stream.len() {
+            let header = stream[at];
+            let mut size_at = at + 1 + usize::from(header & 0b100 != 0);
+            let (mut size, mut shift) = (0usize, 0);
+            loop {
+                let byte = *stream.get(size_at)?;
+                size |= usize::from(byte & 0x7f) << shift;
+                shift += 7;
+                size_at += 1;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+            let end = size_at + size;
+            match (header >> 3) & 0xf {
+                2 => units.push(Vec::new()),
+                _ => units.last_mut()?.extend_from_slice(stream.get(at..end)?),
+            }
+            at = end;
+        }
+        units.retain(|u| !u.is_empty());
+        (!units.is_empty()).then_some(units)
+    }
+
+    /// AV1 pictures sent by one engine and received by another, over the
+    /// RTP stack's own packets, come out as dav1d decodes: the path a
+    /// share that comes as AV1 takes. And a decoded one goes into a
+    /// recording as H264.
+    #[test]
+    fn av1_sent_over_rtp_is_decoded_and_recorded_as_h264() {
+        let Some(units) = pictures() else {
+            eprintln!("no ffmpeg with SVT-AV1 here; AV1 not tried");
+            return;
+        };
+        let (addr_a, addr_b): (SocketAddr, SocketAddr) = ("192.168.1.2:40000".parse().expect("address"), "192.168.1.3:40000".parse().expect("address"));
+        let (mut a, mut b) = (new_rtc(true), new_rtc(true));
+        a.add_local_candidate(Candidate::host(addr_a, "udp").expect("candidate"));
+        b.add_local_candidate(Candidate::host(addr_b, "udp").expect("candidate"));
+        let mut change = a.sdp_api();
+        let mid = change.add_media(MediaKind::Video, Direction::SendRecv, None, None, None);
+        let (offer, pending) = change.apply().expect("an offer");
+        let answer = b.sdp_api().accept_offer(offer).expect("an answer");
+        a.sdp_api().accept_answer(pending, answer).expect("the answer taken");
+
+        let mut now = Instant::now();
+        let mut received: Vec<Arc<[u8]>> = Vec::new();
+        let mut to_send = units.into_iter().enumerate();
+        for _ in 0..4000 {
+            for sender_is_a in [true, false] {
+                let (from, to, source, destination) = if sender_is_a { (&mut a, &mut b, addr_a, addr_b) } else { (&mut b, &mut a, addr_b, addr_a) };
+                loop {
+                    match from.poll_output().expect("output") {
+                        Output::Timeout(_) => break,
+                        Output::Transmit(t) => {
+                            let Ok(contents) = (&*t.contents).try_into() else { continue };
+                            let receive = Receive { proto: str0m::net::Protocol::Udp, source, destination, contents };
+                            to.handle_input(Input::Receive(now, receive)).expect("input");
+                        }
+                        Output::Event(Event::MediaData(d)) if !sender_is_a => {
+                            assert_eq!(d.params.spec().codec, Codec::Av1);
+                            received.push(d.data);
+                        }
+                        Output::Event(_) => {}
+                    }
+                }
+            }
+            if a.is_connected() && b.is_connected() {
+                if let (Some((i, unit)), Some(writer)) = (to_send.next(), a.writer(mid)) {
+                    let time = MediaTime::new(3000 * i as u64, Frequency::NINETY_KHZ);
+                    writer.write(Pt::from(AV1_PT.0), now, time, unit).expect("written");
+                }
+            }
+            if received.len() == 4 {
+                break;
+            }
+            now += Duration::from_millis(5);
+            a.handle_input(Input::Timeout(now)).expect("time");
+            b.handle_input(Input::Timeout(now)).expect("time");
+        }
+        assert_eq!(received.len(), 4, "every picture came through");
+
+        let mut decoder = StreamDecoder::new(Codec::Av1).expect("an AV1 decoder");
+        let mut bgra = Vec::new();
+        let mut again = crate::call::av1::ForRecording::new().expect("an encoder");
+        let mut h264 = openh264::decoder::Decoder::new().expect("an H264 decoder");
+        let mut shown = 0;
+        for unit in &received {
+            let Some((w, h)) = decoder.decode(unit, &mut bgra).expect("decoded") else { continue };
+            assert_eq!((w, h, bgra.len()), (320, 240, 320 * 240 * 4));
+            // The test card is not one flat colour.
+            assert!(bgra.chunks_exact(4).any(|px| px[..3] != bgra[..3]));
+            shown += 1;
+            let (rw, rh, recorded) = again.encode(&bgra, w, h).expect("encoded for the recording");
+            assert_eq!((rw, rh), (320, 240));
+            use openh264::formats::YUVSource as _;
+            let picture = h264.decode(&recorded).expect("the recording's picture decodes").expect("a picture");
+            assert_eq!(picture.dimensions(), (320, 240));
+        }
+        assert_eq!(shown, 4, "every picture was shown");
     }
 }

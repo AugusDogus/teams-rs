@@ -65,46 +65,117 @@ pub fn to_meeting_offer(webrtc_sdp: &str) -> String {
 /// The feedback the web client offers on a video section, in its order.
 const VIDEO_FEEDBACK: [&str; 5] = ["goog-remb", "transport-cc", "ccm fir", "nack", "nack pli"];
 
-/// The two header extensions whose addresses the meeting server writes
-/// with backslashes, and the web client with them (its `transformExtensions`).
-const ENCODED_EXTENSIONS: [(&str, &str); 2] = [
+/// The header extensions of the web client's video sections, in its order
+/// (its join of 2026-11-30): the number, the address as the engine names
+/// it, and as the offer spells it. Two are spelt with backslashes, as the
+/// meeting server spells them (the client's `transformExtensions`). The
+/// engine declares six of the twelve, under these same numbers, and uses
+/// them; the rest are Chrome's, named because the web client names them:
+/// what comes under their numbers is passed over.
+const VIDEO_EXTENSIONS: [(&str, &str, &str); 12] = [
+    ("14", "urn:ietf:params:rtp-hdrext:toffset", "urn:ietf:params:rtp-hdrext:toffset"),
     (
+        "2",
         "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
         "http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time",
     ),
+    ("13", "urn:3gpp:video-orientation", "urn:3gpp:video-orientation"),
     (
+        "3",
         "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
         "http:\\\\www.ietf.org\\id\\draft-holmer-rmcat-transport-wide-cc-extensions-01",
+    ),
+    (
+        "6",
+        "http://www.webrtc.org/experiments/rtp-hdrext/video-content-type",
+        "http://www.webrtc.org/experiments/rtp-hdrext/video-content-type",
+    ),
+    ("7", "http://www.webrtc.org/experiments/rtp-hdrext/video-timing", "http://www.webrtc.org/experiments/rtp-hdrext/video-timing"),
+    ("8", "http://www.webrtc.org/experiments/rtp-hdrext/color-space", "http://www.webrtc.org/experiments/rtp-hdrext/color-space"),
+    ("4", "urn:ietf:params:rtp-hdrext:sdes:mid", "urn:ietf:params:rtp-hdrext:sdes:mid"),
+    ("10", "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id", "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"),
+    ("11", "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id", "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id"),
+    (
+        "12",
+        "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
+        "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension",
+    ),
+    (
+        "9",
+        "http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised",
+        "http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised",
     ),
 ];
 
 /// How many further streams the web client's last receive-only camera
 /// section stands for (`a=x-multi-stream:8 1 1 1`: so many, from ssrc 1, one
 /// ssrc each, one to a group).
-const MULTI_STREAMS: usize = 8;
+pub(crate) const MULTI_STREAMS: usize = 8;
 
-/// A meeting's video sections as the web client writes them for the meeting
-/// server, in the things its code changes on purpose and ours left as the
-/// stack wrote them (its `toMsSdp` and SDP modifiers, read from the
-/// 2026-11-30 capture):
-/// - the feedback once for every payload (`a=rtcp-fb:* nack`), not a line
-///   for each payload type;
+/// What the web client's receive-only camera sections offer beyond the
+/// others' codecs, Chrome's decode-only ones: (payload type, its
+/// retransmission's, the codec, its parameters, the codec they are listed
+/// after). The meeting server answers a camera section with its one kind of
+/// H264 whatever is offered (every answer captured), so nothing comes on
+/// these; they are named because the web client names them. OpenH264 has
+/// no 4:4:4.
+const RECEIVE_ONLY_CODECS: [(&str, &str, &str, &str, &str); 3] = [
+    ("41", "42", "H264/90000", "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f", "H264/90000"),
+    ("43", "44", "H264/90000", "level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f", "H264/90000"),
+    ("47", "48", "AV1/90000", "level-idx=5;profile=1;tier=0", "AV1/90000"),
+];
+
+/// AV1's parameters in the web client's sections.
+const AV1_FORMAT: &str = "level-idx=5;profile=0;tier=0";
+
+/// What a video section of a meeting's offer is for.
+#[derive(Clone, Copy, PartialEq)]
+enum VideoSection {
+    /// A camera section that sends and receives.
+    Camera,
+    /// A camera section that only receives.
+    ReceiveOnly,
+    /// The last of those, which stands for [`MULTI_STREAMS`] more.
+    MultiStream,
+    Share,
+}
+
+/// A meeting's offer as the web client writes it for the meeting server:
+/// we sign in and are configured as the web client, and the offer is to
+/// read as its offer does. The session lines and each video section are
+/// written again in the web client's order with what its code puts there
+/// (its `toMsSdp` and SDP modifiers, and its join of 2026-11-30):
+/// - `o=- <id> 2 IN IP4 127.0.0.1`, and the session's attributes in its
+///   order;
+/// - the payload types on a section's `m=` line with the retransmissions
+///   after the codecs, the codecs' lines first, then their parameters;
 /// - what the section can receive on its first H264 payload (`max-fs`,
-///   `max-mbps`, `max-fps`; a share at half the rate);
-/// - `a=rtcp:<port>` and `a=rtcp-rsize`;
-/// - the two extension addresses the server spells with backslashes;
+///   `max-mbps`, `max-fps`; a share at half the rate), and AV1's level;
+/// - `a=rtcp:<port>`, the feedback once for every payload
+///   (`a=rtcp-fb:* nack`), `a=rtcp-rsize`;
+/// - its twelve header extensions ([`VIDEO_EXTENSIONS`]);
 /// - a camera section that only receives names ssrc 1 under the cameras'
 ///   CNAME and the range 1 to 1 (the stack gives it a stream and ssrcs to
-///   send on, as it gives every section), and the last of them stands for
-///   [`MULTI_STREAMS`] more instead of having a range;
-/// - the payload types on the `m=` line with the retransmissions after
-///   the codecs.
+///   send on, as it gives every section), offers Chrome's decode-only
+///   codecs too, and the last of them stands for [`MULTI_STREAMS`] more
+///   instead of having a range.
 ///
 /// Through 2026-11-30 the server answered our six camera sections with the
 /// first alone, and that one with no feedback line at all, where the web
-/// client's answer has every section and `a=rtcp-fb:*` in each: it had read
-/// none of ours. A camera section of ours and one of the web client's
-/// differed in nothing else but the codecs offered.
+/// client's answer has every section and `a=rtcp-fb:*` in each.
+///
+/// - the mids from the section that stands for more streams on, which
+///   leave room for those streams' own (9, then 17: see
+///   `media::VideoSlots::mid`).
+///
+/// The audio and the data sections are in its order too, the audio with
+/// its codecs (see [`as_the_web_client_writes_audio`]).
+///
+/// What still differs from the web client's, knowingly: three payload
+/// type numbers (see `media::MEETING_H264`), its first camera section's
+/// simulcast form (a hundred ssrcs and no stream lines), and in the audio
+/// Satin, Microsoft's own codec, and the redundant audio that goes with
+/// it, which nothing here decodes: an offer naming them is sent them.
 ///
 /// An offer with one camera section is a direct call's, which goes to the
 /// other person's client and works as it is: it is left alone.
@@ -114,117 +185,273 @@ fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
         return teams_sdp.to_string();
     }
     let sep = line_sep(teams_sdp);
-    // The camera sections that only receive, the last of which stands for
-    // more streams, and the CNAME the cameras send under.
-    let mut receive_only: Vec<usize> = Vec::new();
-    let mut camera_cname: Option<&str> = None;
-    let mut retransmissions: Vec<&str> = Vec::new();
-    let mut at: Option<usize> = None;
+    let ends_with_break = teams_sdp.ends_with(sep);
+    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
     for line in teams_sdp.split(sep) {
         if line.starts_with("m=") {
-            at = Some(at.map_or(0, |i| i + 1));
+            sections.push(Vec::new());
         }
-        if let Some((pt, _)) = line.strip_prefix("a=rtpmap:").and_then(|l| l.split_once(" rtx/")) {
-            if !retransmissions.contains(&pt) {
-                retransmissions.push(pt);
-            }
-        }
-        let Some(i) = at.filter(|i| labels.get(*i).is_some_and(|l| l == "main-video")) else { continue };
-        if line == "a=recvonly" {
-            receive_only.push(i);
-        } else if let (None, Some((_, cname))) = (camera_cname, line.strip_prefix("a=ssrc:").and_then(|l| l.split_once(" cname:"))) {
-            camera_cname = Some(cname);
+        if let (false, Some(last)) = (line.is_empty(), sections.last_mut()) {
+            last.push(line);
         }
     }
-    let multi_stream = receive_only.last().copied();
-    let camera_cname = camera_cname.unwrap_or("-");
+    let session = sections.remove(0);
+    // The camera sections that only receive, the last of which stands for
+    // more streams, and the CNAME the cameras send under.
+    let camera = |i: usize| labels.get(i).is_some_and(|l| l == "main-video");
+    let receive_only: Vec<usize> = (0..sections.len()).filter(|i| camera(*i) && sections[*i].contains(&"a=recvonly")).collect();
+    let camera_cname = sections
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| camera(*i))
+        .flat_map(|(_, lines)| lines.iter())
+        .find_map(|l| l.strip_prefix("a=ssrc:").and_then(|l| l.split_once(" cname:")).map(|(_, cname)| cname))
+        .unwrap_or("-");
 
-    let mut section: Option<usize> = None;
-    let mut port = String::new();
-    // Of the section being read: its H264 payload types, and whether its
-    // feedback and its receive capabilities are written yet.
-    let mut h264: Vec<String> = Vec::new();
-    let mut feedback_written = false;
-    let mut capabilities_written = false;
     let mut out: Vec<String> = Vec::new();
-    for line in teams_sdp.split(sep) {
-        if let Some(rest) = line.strip_prefix("m=") {
-            section = Some(section.map_or(0, |i| i + 1));
-            port = rest.split_whitespace().nth(1).unwrap_or("9").to_string();
-            h264.clear();
-            feedback_written = false;
-            capabilities_written = false;
-        }
-        let receives_only = section.is_some_and(|i| receive_only.contains(&i));
-        let stands_for_more = receives_only && section == multi_stream;
-        if let Some(rest) = line.strip_prefix("m=video ") {
-            let parts: Vec<&str> = rest.split_whitespace().collect();
-            if let [port, proto, pts @ ..] = parts.as_slice() {
-                let (resent, codecs): (Vec<&str>, Vec<&str>) = pts.iter().partition(|pt| retransmissions.contains(*pt));
-                out.push(format!("m=video {port} {proto} {} {}", codecs.join(" "), resent.join(" ")));
-                continue;
+    // The session, in the web client's order.
+    let mut rest: Vec<&str> = Vec::new();
+    let (mut mixed, mut semantic, mut group) = (None, None, None);
+    for line in session {
+        if let Some(origin) = line.strip_prefix("o=") {
+            let f: Vec<&str> = origin.split_whitespace().collect();
+            match f.as_slice() {
+                [_, id, version, ..] => out.push(format!("o=- {id} {version} IN IP4 127.0.0.1")),
+                _ => out.push(line.to_string()),
             }
+        } else if line == "a=extmap-allow-mixed" {
+            mixed = Some(line);
+        } else if line.starts_with("a=msid-semantic:") {
+            semantic = Some(line);
+        } else if line.starts_with("a=group:") {
+            group = Some(line);
+        } else if line.starts_with("a=") {
+            rest.push(line);
+        } else {
+            out.push(line.to_string());
         }
-        // A section that only receives sends nothing: the stream and
-        // the ssrcs the stack wrote for it go.
-        if receives_only && ["a=ssrc:", "a=ssrc-group:", "a=msid:", "a=x-ssrc-range:"].iter().any(|p| line.starts_with(p)) {
-            continue;
-        }
-        let max_fps = match section.and_then(|i| labels.get(i)).map(String::as_str) {
-            Some("main-video") => 3000,
-            Some("applicationsharing-video") => 1500,
-            _ => {
-                out.push(line.to_string());
+    }
+    // The mids: in order up to the section that stands for more streams,
+    // which leaves room for theirs before its own.
+    let skipped = receive_only.last().map(|root| (*root, MULTI_STREAMS - 1));
+    let mid_of = |section: usize| match skipped {
+        Some((root, room)) if section >= root => section + room,
+        _ => section,
+    };
+    let group = group.map(|g| {
+        let mids: Vec<String> = g.split_whitespace().skip(1).map(|m| m.parse().map_or(m.to_string(), |i: usize| mid_of(i).to_string())).collect();
+        format!("a=group:BUNDLE {}", mids.join(" "))
+    });
+    out.extend([mixed, semantic].into_iter().flatten().map(String::from));
+    out.extend(group);
+    out.extend(rest.into_iter().map(String::from));
+
+    for (i, lines) in sections.iter().enumerate() {
+        let kind = match labels.get(i).map(String::as_str) {
+            Some("main-video") if receive_only.last() == Some(&i) => VideoSection::MultiStream,
+            Some("main-video") if receive_only.contains(&i) => VideoSection::ReceiveOnly,
+            Some("main-video") => VideoSection::Camera,
+            Some("applicationsharing-video") => VideoSection::Share,
+            other => {
+                let lines: Vec<String> = lines
+                    .iter()
+                    .map(|l| match l.starts_with("a=mid:") {
+                        true => format!("a=mid:{}", mid_of(i)),
+                        false => l.to_string(),
+                    })
+                    .collect();
+                out.extend(match other {
+                    Some("main-audio") => in_order(as_the_web_client_writes_audio(lines), &AUDIO_ORDER),
+                    Some("data") => in_order(lines, &DATA_ORDER),
+                    _ => lines,
+                });
                 continue;
             }
         };
-        if line.starts_with("a=rtcp-fb:") {
-            if !feedback_written {
-                out.extend(VIDEO_FEEDBACK.iter().map(|f| format!("a=rtcp-fb:* {f}")));
-                feedback_written = true;
-            }
+        write_video_section(lines, kind, mid_of(i), camera_cname, &mut out);
+    }
+    let mut text = out.join(sep);
+    if ends_with_break {
+        text.push_str(sep);
+    }
+    text
+}
+
+/// The web client's order of an audio section's lines, by how each
+/// begins; `*` is where a line of no listed kind goes.
+const AUDIO_ORDER: [&str; 23] = [
+    "m=", "c=", "a=x-signaling-fb:", "a=x-ssrc-range:", "a=rtpmap:", "a=fmtp:", "a=rtcp:", "a=rtcp-fb:", "a=extmap:", "a=setup:",
+    "a=mid:", "a=msid:", "a=sendrecv", "a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=candidate:", "a=end-of-candidates", "*",
+    "a=ice-options:", "a=ssrc:", "a=rtcp-mux", "a=label:",
+];
+
+/// And of the data section's.
+const DATA_ORDER: [&str; 16] = [
+    "m=", "c=", "a=x-data-protocol:", "a=x-ssrc-range:", "a=rtpmap:", "a=fmtp:", "a=setup:", "a=mid:", "a=sendrecv", "a=ice-ufrag:",
+    "a=ice-pwd:", "a=fingerprint:", "a=ice-options:", "a=rtcp-mux", "a=label:", "*",
+];
+
+/// `lines` in `order`: the lines beginning as its first entry, then as
+/// its second, and so on, each kind in the order it came; a line of no
+/// listed kind where `*` is.
+fn in_order(lines: Vec<String>, order: &[&str]) -> Vec<String> {
+    let kind = |line: &str| order.iter().position(|p| *p != "*" && line.starts_with(p));
+    let other = order.iter().position(|p| *p == "*").unwrap_or(order.len());
+    let mut keyed: Vec<(usize, String)> = lines.into_iter().map(|l| (kind(&l).unwrap_or(other), l)).collect();
+    keyed.sort_by_key(|(at, _)| *at);
+    keyed.into_iter().map(|(_, l)| l).collect()
+}
+
+/// The codecs the web client's audio section names after Opus when Satin
+/// (Microsoft's own codec, which nothing here decodes) and redundant
+/// audio are off for it, as in its offer of 2026-09-17: each a payload
+/// type the server knows by its number. We send Opus and are sent Opus.
+const AUDIO_CODECS: [(&str, &str); 6] =
+    [("9", "G722/8000"), ("0", "PCMU/8000"), ("8", "PCMA/8000"), ("13", "CN/8000"), ("110", "telephone-event/48000"), ("126", "telephone-event/8000")];
+
+/// A meeting's audio section with what the web client's has: its codecs
+/// after Opus, Opus's parameters as it gives them, `a=rtcp:<port>`, the
+/// transport feedback and no other, and its four header extensions (two
+/// spelt with backslashes). A section that does not lead with Opus on 111
+/// is left as it is.
+fn as_the_web_client_writes_audio(lines: Vec<String>) -> Vec<String> {
+    let m: Vec<&str> = lines.first().map(|l| l.split_whitespace().collect()).unwrap_or_default();
+    let ["m=audio", port, proto, "111", ..] = m.as_slice() else { return lines };
+    let (port, proto) = (port.to_string(), proto.to_string());
+    let codecs: Vec<&str> = AUDIO_CODECS.iter().map(|(pt, _)| *pt).collect();
+    let mut out = vec![format!("m=audio {port} {proto} 111 {}", codecs.join(" "))];
+    for line in lines.iter().skip(1) {
+        if line.starts_with("a=rtcp-fb:") || line.starts_with("a=rtpmap:") && !line.starts_with("a=rtpmap:111 ") {
             continue;
         }
-        if receives_only && line.starts_with("a=x-signaling-fb:") {
-            if stands_for_more {
-                out.push(format!("a=x-multi-stream:{MULTI_STREAMS} 1 1 1"));
-            }
-            out.push(line.to_string());
-            if !stands_for_more {
-                out.push("a=x-ssrc-range:1-1".to_string());
-            }
+        if line.starts_with("a=fmtp:111 ") {
+            out.push("a=fmtp:111 minptime=10;useinbandfec=1".to_string());
             continue;
-        }
-        if line == "a=rtcp-mux" {
-            if receives_only {
-                out.push(format!("a=ssrc:1 cname:{camera_cname}"));
-            }
-            out.push(format!("a=rtcp:{port}"));
-            out.push(line.to_string());
-            out.push("a=rtcp-rsize".to_string());
-            continue;
-        }
-        if let Some((pt, codec)) = line.strip_prefix("a=rtpmap:").and_then(|l| l.split_once(' ')) {
-            if codec.starts_with("H264/") {
-                h264.push(pt.to_string());
-            }
-        }
-        if let Some((pt, params)) = line.strip_prefix("a=fmtp:").and_then(|l| l.split_once(' ')) {
-            if !capabilities_written && h264.iter().any(|p| p == pt) && !params.contains("max-fs=") {
-                out.push(format!("{line};max-fs=8160;max-mbps=244800;max-fps={max_fps}"));
-                capabilities_written = true;
-                continue;
-            }
         }
         if let Some((id, address)) = line.strip_prefix("a=extmap:").and_then(|l| l.split_once(' ')) {
-            if let Some((_, encoded)) = ENCODED_EXTENSIONS.iter().find(|(plain, _)| *plain == address.trim()) {
-                out.push(format!("a=extmap:{id} {encoded}"));
+            // Its audio names the level, the two times and the mid.
+            if !["1", "2", "3", "4"].contains(&id) {
                 continue;
             }
+            let spelt = VIDEO_EXTENSIONS.iter().find(|(_, plain, _)| *plain == address.trim()).map_or(address, |(_, _, spelt)| *spelt);
+            out.push(format!("a=extmap:{id} {spelt}"));
+            continue;
         }
-        out.push(line.to_string());
+        out.push(line.clone());
+        if line.starts_with("a=rtpmap:111 ") {
+            out.extend(AUDIO_CODECS.iter().map(|(pt, codec)| format!("a=rtpmap:{pt} {codec}")));
+        }
     }
-    out.join(sep)
+    out.push(format!("a=rtcp:{port}"));
+    out.push("a=rtcp-fb:111 transport-cc".to_string());
+    out
+}
+
+/// One video section of a meeting's offer, in the web client's order (see
+/// [`as_the_web_client_writes_video`]).
+fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, out: &mut Vec<String>) {
+    let receives_only = matches!(kind, VideoSection::ReceiveOnly | VideoSection::MultiStream);
+    let first = |prefix: &str| lines.iter().copied().find(|l| l.starts_with(prefix));
+    let m: Vec<&str> = lines.first().map(|l| l.split_whitespace().collect()).unwrap_or_default();
+    let [_, port, proto, offered @ ..] = m.as_slice() else {
+        out.extend(lines.iter().map(|l| l.to_string()));
+        return;
+    };
+    let named = |prefix: &str| -> Vec<(&str, &str)> {
+        lines.iter().filter_map(|l| l.strip_prefix(prefix)).filter_map(|l| l.split_once(' ')).collect()
+    };
+    let (rtpmaps, formats) = (named("a=rtpmap:"), named("a=fmtp:"));
+    let codec_of = |pt: &str| rtpmaps.iter().find(|(p, _)| *p == pt).map(|(_, codec)| *codec).unwrap_or("");
+    let format_of = |pt: &str| formats.iter().find(|(p, _)| *p == pt).map(|(_, f)| *f);
+    let resend_of = |pt: &str| formats.iter().find(|(_, f)| f.strip_prefix("apt=") == Some(pt)).map(|(p, _)| *p);
+
+    // The codecs: (payload type, its retransmission's, codec, parameters).
+    let mut codecs: Vec<(String, Option<String>, String, Option<String>)> = offered
+        .iter()
+        .filter(|pt| !codec_of(pt).starts_with("rtx/"))
+        .map(|pt| (pt.to_string(), resend_of(pt).map(String::from), codec_of(pt).to_string(), format_of(pt).map(String::from)))
+        .collect();
+    let max_fps = if kind == VideoSection::Share { 1500 } else { 3000 };
+    if let Some((_, _, _, Some(format))) = codecs.iter_mut().find(|c| c.2.starts_with("H264/")) {
+        if !format.contains("max-fs=") {
+            format.push_str(&format!(";max-fs=8160;max-mbps=244800;max-fps={max_fps}"));
+        }
+    }
+    for av1 in codecs.iter_mut().filter(|c| c.2.starts_with("AV1/")) {
+        av1.3 = Some(AV1_FORMAT.to_string());
+    }
+    if receives_only {
+        for (pt, resend, codec, format, after) in RECEIVE_ONLY_CODECS {
+            if offered.contains(&pt) || offered.contains(&resend) {
+                continue;
+            }
+            let Some(at) = codecs.iter().rposition(|c| c.2 == after) else { continue };
+            codecs.insert(at + 1, (pt.to_string(), Some(resend.to_string()), codec.to_string(), Some(format.to_string())));
+        }
+    }
+    let resends = || codecs.iter().filter_map(|c| c.1.as_deref());
+
+    let pts: Vec<&str> = codecs.iter().map(|c| c.0.as_str()).chain(resends()).collect();
+    out.push(format!("m=video {port} {proto} {}", pts.join(" ")));
+    out.extend(first("c=").map(String::from));
+    if kind == VideoSection::MultiStream {
+        out.push(format!("a=x-multi-stream:{MULTI_STREAMS} 1 1 1"));
+    }
+    out.extend(first("a=x-signaling-fb:").map(String::from));
+    match kind {
+        VideoSection::ReceiveOnly => out.push("a=x-ssrc-range:1-1".to_string()),
+        VideoSection::MultiStream => {}
+        VideoSection::Camera | VideoSection::Share => out.extend(first("a=x-ssrc-range:").map(String::from)),
+    }
+    out.extend(codecs.iter().map(|c| format!("a=rtpmap:{} {}", c.0, c.2)));
+    out.extend(resends().map(|pt| format!("a=rtpmap:{pt} rtx/90000")));
+    for (pt, resend, _, format) in &codecs {
+        out.extend(format.iter().map(|f| format!("a=fmtp:{pt} {f}")));
+        out.extend(resend.iter().map(|r| format!("a=fmtp:{r} apt={pt}")));
+    }
+    out.push(format!("a=rtcp:{port}"));
+    out.extend(VIDEO_FEEDBACK.iter().map(|f| format!("a=rtcp-fb:* {f}")));
+    // The web client's extensions, where ours are among them under its
+    // numbers (they are, by the engine's own numbering); else ours alone.
+    let ours = named("a=extmap:");
+    let among = ours.iter().all(|(id, address)| VIDEO_EXTENSIONS.iter().any(|(i, plain, _)| i == id && *plain == address.trim()));
+    match among {
+        true => out.extend(VIDEO_EXTENSIONS.iter().map(|(id, _, spelt)| format!("a=extmap:{id} {spelt}"))),
+        false => out.extend(ours.iter().map(|(id, address)| {
+            let spelt = VIDEO_EXTENSIONS.iter().find(|(_, plain, _)| *plain == address.trim()).map_or(*address, |(_, _, spelt)| *spelt);
+            format!("a=extmap:{id} {spelt}")
+        })),
+    }
+    out.extend(first("a=setup:").map(String::from));
+    out.push(format!("a=mid:{mid}"));
+    if !receives_only {
+        out.extend(first("a=msid:").map(String::from));
+    }
+    out.extend(lines.iter().copied().find(|l| matches!(*l, "a=sendrecv" | "a=recvonly" | "a=sendonly" | "a=inactive")).map(String::from));
+    out.extend(first("a=ice-ufrag:").map(String::from));
+    out.extend(first("a=ice-pwd:").map(String::from));
+    out.extend(first("a=fingerprint:").map(String::from));
+    out.extend(first("a=ice-options:").map(String::from));
+    // Anything else the stack wrote for the section (its candidates, were
+    // it to list them here) is kept.
+    const WRITTEN: [&str; 17] = [
+        "m=", "c=", "a=x-signaling-fb:", "a=x-ssrc-range:", "a=rtpmap:", "a=fmtp:", "a=rtcp-fb:", "a=extmap:", "a=setup:", "a=mid:",
+        "a=msid:", "a=ice-ufrag:", "a=ice-pwd:", "a=fingerprint:", "a=ice-options:", "a=ssrc", "a=label:",
+    ];
+    const WRITTEN_WHOLE: [&str; 7] = ["a=sendrecv", "a=recvonly", "a=sendonly", "a=inactive", "a=rtcp-mux", "a=rtcp-rsize", "a=bundle-only"];
+    out.extend(
+        lines
+            .iter()
+            .filter(|l| !WRITTEN.iter().any(|p| l.starts_with(p)) && !WRITTEN_WHOLE.contains(l) && !l.starts_with("a=rtcp:"))
+            .map(|l| l.to_string()),
+    );
+    match receives_only {
+        true => out.push(format!("a=ssrc:1 cname:{camera_cname}")),
+        false => out.extend(lines.iter().filter(|l| l.starts_with("a=ssrc")).map(|l| l.to_string())),
+    }
+    out.push("a=rtcp-mux".to_string());
+    out.push("a=rtcp-rsize".to_string());
+    out.extend(first("a=label:").map(String::from));
 }
 
 /// The camera sections under one CNAME, the first's, as the web client
@@ -855,64 +1082,101 @@ mod tests {
     }
 
     #[test]
-    fn a_meetings_video_sections_are_written_as_the_web_client_writes_them() {
-        let camera = |mid: u8, ssrc: u32| {
+    fn a_meetings_sections_are_written_as_the_web_client_writes_them() {
+        let camera = |mid: u8, ssrc: u32, direction: &str| {
             [
-                "m=video 43433 RTP/SAVP 107 99".to_string(),
+                "m=video 43433 RTP/SAVP 107 99 45 46".to_string(),
                 "c=IN IP4 10.1.2.3".to_string(),
+                "a=x-signaling-fb:* x-message app send:src recv:src,vc".to_string(),
+                format!("a=x-ssrc-range:{ssrc}-{ssrc}"),
                 "a=label:main-video".to_string(),
+                "a=ice-ufrag:U".to_string(),
+                "a=setup:actpass".to_string(),
                 format!("a=mid:{mid}"),
                 "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time".to_string(),
                 "a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01".to_string(),
                 "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid".to_string(),
-                "a=sendrecv".to_string(),
+                format!("a={direction}"),
+                "a=msid:- track".to_string(),
                 "a=rtcp-mux".to_string(),
                 "a=rtpmap:107 H264/90000".to_string(),
                 "a=rtcp-fb:107 goog-remb".to_string(),
-                "a=rtcp-fb:107 ccm fir".to_string(),
-                "a=rtcp-fb:107 nack".to_string(),
                 "a=rtcp-fb:107 nack pli".to_string(),
-                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_string(),
+                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f".to_string(),
                 "a=rtpmap:99 rtx/90000".to_string(),
                 "a=fmtp:99 apt=107".to_string(),
+                "a=rtpmap:45 AV1/90000".to_string(),
+                "a=rtpmap:46 rtx/90000".to_string(),
+                "a=fmtp:46 apt=45".to_string(),
                 format!("a=ssrc:{ssrc} cname:cam"),
             ]
             .join("\r\n")
         };
-        let audio = "m=audio 43433 RTP/SAVP 111\r\nc=IN IP4 10.1.2.3\r\na=label:main-audio\r\na=mid:0\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 rrtr";
-        let share = camera(3, 30).replace("main-video", "applicationsharing-video");
-        let data = "m=x-data 43433 RTP/SAVP 127 126\r\na=rtcp-mux\r\na=label:data\r\na=mid:4\r\n";
-        let meeting = ["v=0", audio, &camera(1, 10), &camera(2, 20), &share, data].join("\r\n");
+        let session = "v=0\r\no=str0m-0.23.1 77 2 IN IP4 0.0.0.0\r\ns=-\r\nb=CT:4000\r\nt=0 0\r\na=group:BUNDLE 0 1 2 3 4 5 6\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS *";
+        let audio = "m=audio 43433 RTP/SAVP 111 13 126 0 8\r\nc=IN IP4 10.1.2.3\r\na=label:main-audio\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\r\na=sendrecv\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 rrtr\r\na=rtpmap:13 CN/8000\r\na=fmtp:111 minptime=10;useinbandfec=1;usedtx=1";
+        let share = camera(5, 50, "sendrecv").replace("main-video", "applicationsharing-video");
+        let data = "m=x-data 43433 RTP/SAVP 127 126\r\na=rtcp-mux\r\na=label:data\r\na=mid:6\r\n";
+        let cameras = [camera(1, 10, "sendrecv"), camera(2, 20, "sendrecv"), camera(3, 30, "recvonly"), camera(4, 40, "recvonly")];
+        let meeting = [session, audio, &cameras[0], &cameras[1], &cameras[2], &cameras[3], &share, data].join("\r\n");
         let out = as_the_web_client_writes_video(&meeting);
         let sections: Vec<&str> = out.split("\r\nm=").collect();
-        assert_eq!(sections.len(), 6);
+        assert_eq!(sections.len(), 8);
 
-        // The audio and the data sections are as they were.
-        assert!(sections[1].contains("a=rtcp-fb:111 rrtr"));
-        assert!(sections[1].contains("a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"));
-        assert!(!sections[1].contains("a=rtcp:") && !sections[1].contains("a=rtcp-rsize"));
-        assert_eq!(sections[5], "x-data 43433 RTP/SAVP 127 126\r\na=rtcp-mux\r\na=label:data\r\na=mid:4\r\n");
+        // The session: the origin as Chrome writes it, the attributes in
+        // its order, and the mids making room after the cameras for the
+        // streams the last receive-only section stands for.
+        assert_eq!(
+            sections[0],
+            "v=0\r\no=- 77 2 IN IP4 127.0.0.1\r\ns=-\r\nb=CT:4000\r\nt=0 0\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS *\r\na=group:BUNDLE 0 1 2 3 11 12 13"
+        );
+        // The audio: the web client's codecs after Opus, its parameters,
+        // its feedback and its extensions, in its order.
+        assert_eq!(
+            sections[1],
+            "audio 43433 RTP/SAVP 111 9 0 8 13 110 126\r\nc=IN IP4 10.1.2.3\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp:43433\r\na=rtcp-fb:111 transport-cc\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\na=mid:0\r\na=sendrecv\r\na=rtcp-mux\r\na=label:main-audio"
+        );
+        assert_eq!(sections[7], "x-data 43433 RTP/SAVP 127 126\r\na=mid:13\r\na=rtcp-mux\r\na=label:data\r\n");
 
-        for (camera, max_fps) in [(sections[2], 3000), (sections[3], 3000), (sections[4], 1500)] {
-            assert!(
-                camera.contains("a=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\n"),
-                "{camera}"
-            );
-            assert_eq!(camera.matches("a=rtcp-fb:").count(), 5, "no payload type keeps a line of its own");
-            assert!(camera.contains(&format!(
-                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;max-fs=8160;max-mbps=244800;max-fps={max_fps}\r\n"
-            )));
-            assert!(camera.contains("a=fmtp:99 apt=107\r\n"), "the retransmission payload says nothing of sizes");
-            assert!(camera.contains("a=rtcp:43433\r\na=rtcp-mux\r\na=rtcp-rsize\r\n"));
-            assert!(camera.contains("a=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n"));
-            assert!(camera.contains("a=extmap:3 http:\\\\www.ietf.org\\id\\draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"));
-            assert!(camera.contains("a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"));
-        }
+        // A camera that sends, whole.
+        let extensions: String = VIDEO_EXTENSIONS.iter().map(|(id, _, spelt)| format!("a=extmap:{id} {spelt}\r\n")).collect();
+        let sends = |mid: u8, ssrc: u32, max_fps: u32, label: &str| {
+            format!(
+                "video 43433 RTP/SAVP 107 45 99 46\r\nc=IN IP4 10.1.2.3\r\na=x-signaling-fb:* x-message app send:src recv:src,vc\r\na=x-ssrc-range:{ssrc}-{ssrc}\r\n\
+                 a=rtpmap:107 H264/90000\r\na=rtpmap:45 AV1/90000\r\na=rtpmap:99 rtx/90000\r\na=rtpmap:46 rtx/90000\r\n\
+                 a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps={max_fps}\r\na=fmtp:99 apt=107\r\n\
+                 a=fmtp:45 level-idx=5;profile=0;tier=0\r\na=fmtp:46 apt=45\r\na=rtcp:43433\r\n\
+                 a=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\n\
+                 {extensions}a=setup:actpass\r\na=mid:{mid}\r\na=msid:- track\r\na=sendrecv\r\na=ice-ufrag:U\r\na=ssrc:{ssrc} cname:cam\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=label:{label}"
+            )
+        };
+        assert_eq!(sections[2], sends(1, 10, 3000, "main-video"));
+        assert_eq!(sections[3], sends(2, 20, 3000, "main-video"));
+        assert_eq!(sections[6], sends(12, 50, 1500, "applicationsharing-video"));
+
+        // One that only receives: Chrome's decode-only codecs too, ssrc 1
+        // under the cameras' CNAME, no stream of its own; the last stands
+        // for more streams where the other has the range 1 to 1.
+        let receives = |mid: u8, range: &str| {
+            format!(
+                "video 43433 RTP/SAVP 107 41 43 45 47 99 42 44 46 48\r\nc=IN IP4 10.1.2.3\r\n{range}\
+                 a=rtpmap:107 H264/90000\r\na=rtpmap:41 H264/90000\r\na=rtpmap:43 H264/90000\r\na=rtpmap:45 AV1/90000\r\na=rtpmap:47 AV1/90000\r\n\
+                 a=rtpmap:99 rtx/90000\r\na=rtpmap:42 rtx/90000\r\na=rtpmap:44 rtx/90000\r\na=rtpmap:46 rtx/90000\r\na=rtpmap:48 rtx/90000\r\n\
+                 a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps=3000\r\na=fmtp:99 apt=107\r\n\
+                 a=fmtp:41 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f\r\na=fmtp:42 apt=41\r\n\
+                 a=fmtp:43 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f\r\na=fmtp:44 apt=43\r\n\
+                 a=fmtp:45 level-idx=5;profile=0;tier=0\r\na=fmtp:46 apt=45\r\na=fmtp:47 level-idx=5;profile=1;tier=0\r\na=fmtp:48 apt=47\r\na=rtcp:43433\r\n\
+                 a=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\n\
+                 {extensions}a=setup:actpass\r\na=mid:{mid}\r\na=recvonly\r\na=ice-ufrag:U\r\na=ssrc:1 cname:cam\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=label:main-video"
+            )
+        };
+        assert_eq!(sections[4], receives(3, "a=x-signaling-fb:* x-message app send:src recv:src,vc\r\na=x-ssrc-range:1-1\r\n"));
+        assert_eq!(sections[5], receives(11, "a=x-multi-stream:8 1 1 1\r\na=x-signaling-fb:* x-message app send:src recv:src,vc\r\n"));
+
         // What is sent comes back as the stack wrote it.
         assert!(from_teams_offer(&out).contains("a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"));
 
         // One camera section is a direct call's offer, left as it is.
-        let direct = ["v=0", audio, &camera(1, 10), &share, data].join("\r\n");
+        let direct = [session, audio, &cameras[0], &share, data].join("\r\n");
         assert_eq!(as_the_web_client_writes_video(&direct), direct);
     }
 

@@ -46,6 +46,8 @@ rusty_h264-decoder.workspace = true
 audiopus.workspace = true
 nnnoiseless.workspace = true
 openh264.workspace = true
+dav1d.workspace = true
+yuv.workspace = true
 # Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
 # from the bundled source (meson + ninja; abseil comes in as a meson wrap).
 webrtc-audio-processing.workspace = true
