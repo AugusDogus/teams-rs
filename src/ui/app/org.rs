@@ -235,15 +235,7 @@ impl AppRoot {
             .child(self.look().avatar_el(&self.shown_name(name), id, Some(id), size))
             .when_some(availability, |d, a| {
                 d.child(
-                    div()
-                        .absolute()
-                        .right(px(-1.))
-                        .bottom(px(-1.))
-                        .size(px(dot))
-                        .rounded_full()
-                        .bg(presence_color(Some(a), t))
-                        .border_2()
-                        .border_color(t.raised),
+                    presence_badge(Some(a), dot, t.raised, t).absolute().right(px(-1.)).bottom(px(-1.)),
                 )
             })
             .into_any_element()

@@ -723,7 +723,7 @@ impl AppRoot {
                         if label == "Unknown" {
                             return d;
                         }
-                        d.child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                        d.child(presence_dot(availability.as_deref(), 8., &t))
                             .child(div().text_size(px(12.)).font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(label))
                     })
                     .child(div().flex_1().min_w(px(12.)))
@@ -1102,7 +1102,7 @@ impl AppRoot {
                             .flex_none()
                             .when(!present, |d| d.opacity(0.55))
                             .child(look.avatar_el(&look.shown_name(&name), &id, Some(&id), 32.))
-                            .child(div().absolute().right(px(-1.)).bottom(px(-1.)).size(px(11.)).rounded_full().bg(presence_color(availability.as_deref(), &t)).border_2().border_color(t.sidebar)),
+                            .child(presence_badge(availability.as_deref(), 11., t.sidebar, &t).absolute().right(px(-1.)).bottom(px(-1.))),
                     )
                     .child(
                         v_flex()
@@ -1223,7 +1223,7 @@ impl AppRoot {
                     })
                     .child(self.look().avatar_el(&self.shown_name(&name), &id, Some(&id), 22.))
                     .child(div().flex_1().min_w_0().map(|d| self.name_clip(d)).text_size(px(13.)).child(self.name_el(&name)))
-                    .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                    .child(presence_dot(availability.as_deref(), 8., &t))
                     .when(removable && hovered, |d| {
                         d.child(
                             div()

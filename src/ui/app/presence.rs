@@ -184,7 +184,7 @@ impl AppRoot {
                 .relative()
                 .when(status_open, |d| d.bg(hover_bg))
                 .child(div().flex_1())
-                .child(div().size(px(8.)).rounded_full().bg(presence_color(availability.as_deref(), &t)))
+                .child(presence_dot(availability.as_deref(), 8., &t))
                 .child(chevron())
                 .child(zone_recorder(&self.status_row_zone))
                 .on_hover(open_sub(PresenceSub::Status))

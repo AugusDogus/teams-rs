@@ -84,6 +84,7 @@ impl AppRoot {
             if let Some((id, name, pos)) = self.profile_pending.clone() {
                 self.overlays_pane = self.pane;
                 self.profile_card = Some(ProfileCardState { user_id: id.clone(), name: name.clone(), pos });
+                self.reply_open = None;
                 self.ensure_people_card(&id, &name, cx);
                 cx.notify();
             }
@@ -219,17 +220,7 @@ impl AppRoot {
                     .relative()
                     .flex_none()
                     .child(self.look().avatar_el(&self.shown_name(&name), &state.user_id, Some(&state.user_id), 56.))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-1.))
-                            .bottom(px(-1.))
-                            .size(px(16.))
-                            .rounded_full()
-                            .bg(presence_color(availability.as_deref(), &t))
-                            .border_2()
-                            .border_color(t.raised),
-                    ),
+                    .child(presence_badge(availability.as_deref(), 16., t.raised, &t).absolute().right(px(-1.)).bottom(px(-1.))),
             )
             .child(
                 v_flex()
@@ -327,10 +318,53 @@ impl AppRoot {
                     m => format!("Last seen {} d ago", m / (60 * 24)),
                 }
             });
-        let status = c.next_availability(chrono::Utc::now(), *chrono::Local::now().offset());
-        if c.out_of_office {
-            lines.push("Out of office".into());
-        }
+        // While their automatic replies are on, that and when they end, as
+        // the official client's card says it: "Out of office until 7:00 PM".
+        let status = match &c.out_of_office {
+            Some(away) => Some(match away.until.map(|until| until.with_timezone(&chrono::Local)) {
+                Some(until) if until.date_naive() == chrono::Local::now().date_naive() => format!("Out of office until {}", until.format("%-I:%M %p")),
+                Some(until) => format!("Out of office until {}", until.format("%b %d")),
+                None => "Out of office".to_string(),
+            }),
+            None => c.next_availability(chrono::Utc::now(), *chrono::Local::now().offset()),
+        };
+        // Their reply, over the facts as the official client's card has
+        // it: two lines of it, and the rest on a click.
+        let note = c.out_of_office.as_ref().map(|away| away.note.clone()).filter(|note| !note.is_empty()).map(|note| {
+            let mark = presence_color(Some("OutOfOffice"), t);
+            let open = self.reply_open.as_deref() == Some(c.email.as_str());
+            let long = note.chars().count() > 90 || note.contains('\n');
+            let who = c.email.clone();
+            h_flex()
+                .id("profile-reply")
+                .mx(px(14.))
+                .mt(px(10.))
+                .items_start()
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(t.inset)
+                .child(div().w(px(3.)).flex_none().self_stretch().bg(mark))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(2.))
+                        .text_size(px(12.))
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(mark).child("Out of office"))
+                        // (Closed, it is one run of words: a reply's own line breaks
+                        // would each count as a line, uncut.)
+                        .child(if open { div().text_color(t.text).child(note) } else { div().text_color(t.text).line_clamp(2).child(note.split_whitespace().collect::<Vec<_>>().join(" ")) })
+                        .when(long, |d| d.child(div().text_color(t.link()).child(if open { "See less" } else { "See more" }))),
+                )
+                .when(long, |d| {
+                    d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                        this.reply_open = if this.reply_open.as_deref() == Some(who.as_str()) { None } else { Some(who.clone()) };
+                        cx.notify();
+                    }))
+                })
+        });
         match (seen, status) {
             (Some(a), Some(b)) => lines.push(format!("{a} · {b}")),
             (Some(a), None) => lines.push(a),
@@ -403,6 +437,6 @@ impl AppRoot {
         }
         // Nothing known of their presence or hours (someone from another
         // organisation): no empty box for it.
-        v_flex().when(has_facts, |d| d.child(facts)).child(contact).into_any_element()
+        v_flex().children(note).when(has_facts, |d| d.child(facts)).child(contact).into_any_element()
     }
 }

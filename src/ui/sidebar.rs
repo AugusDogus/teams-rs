@@ -752,17 +752,7 @@ impl SidebarView {
                 .relative()
                 .flex_none()
                 .child(avatar)
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(-1.))
-                        .bottom(px(-1.))
-                        .size(px(11.))
-                        .rounded_full()
-                        .bg(super::app::presence_color(Some(&av), &t))
-                        .border_2()
-                        .border_color(if is_sel { t.sidebar_item_background } else { t.sidebar }),
-                )
+                .child(super::app::presence_badge(Some(&av), 11., if is_sel { t.sidebar_item_background } else { t.sidebar }, &t).absolute().right(px(-1.)).bottom(px(-1.)))
                 .into_any_element(),
             None => avatar.into_any_element(),
         };
@@ -1543,7 +1533,7 @@ impl SidebarView {
                             .relative()
                             .flex_none()
                             .child(look.avatar_el(&look.shown_name(&self.data.my_name), &self.data.my_id, Some(&self.data.my_id), FACE))
-                            .child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(11.)).rounded_full().bg(super::app::presence_color(availability.as_deref(), t)).border_2().border_color(t.sidebar)),
+                            .child(super::app::presence_badge(availability.as_deref(), 11., t.sidebar, t).absolute().right(px(-2.)).bottom(px(-2.))),
                     )
                     .child(
                         v_flex()

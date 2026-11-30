@@ -412,14 +412,52 @@ fn end_of_local_date(date: chrono::NaiveDate) -> chrono::DateTime<chrono::Utc> {
 pub(super) fn presence_color(availability: Option<&str>, t: &Theme) -> Hsla {
     match availability {
         Some("Available") => hsla(0.36, 0.7, 0.42, 1.),
-        // The official client's busy red (#C4314B), not the palette's:
-        // a theme's danger or accent can be the unread badge's hue.
+        // The official client's busy red, not the palette's: a theme's
+        // danger or accent can be the unread badge's hue. On a dark
+        // ground it is the truer red the official client has there
+        // (#D13438, read off its window on 2026-11-30; #C4314B on a
+        // light one), which stands further from the out-of-office mark.
+        Some("Busy") | Some("DoNotDisturb") if t.is_dark => gpui::rgb(0xD13438).into(),
         Some("Busy") | Some("DoNotDisturb") => hsla(0.972, 0.6, 0.48, 1.),
         Some("BeRightBack") | Some("Away") => hsla(0.12, 0.9, 0.5, 1.),
-        // The official client's out-of-office purple (#B4009E).
+        // The official client's out-of-office purple: #D161C4 on a dark
+        // ground (read off its window the same day), #B4009E on a light.
+        Some("OutOfOffice") if t.is_dark => gpui::rgb(0xD161C4).into(),
         Some("OutOfOffice") => hsla(0.84, 1.0, 0.353, 1.),
         _ => t.text_ghost,
     }
+}
+
+/// The presence mark for an availability, `across` wide: a dot of its
+/// colour, and for out of office the official client's ring, what is
+/// under it showing through, with its arrow where there is room for one.
+/// (As a dot it was told from busy by its hue alone.)
+pub(super) fn presence_dot(availability: Option<&str>, across: f32, t: &Theme) -> gpui::Div {
+    let color = presence_color(availability, t);
+    let dot = div().flex_none().size(px(across)).rounded_full();
+    if availability != Some("OutOfOffice") {
+        return dot.bg(color);
+    }
+    dot.border_2()
+        .border_color(color)
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(across >= 11., |d| d.child(icon("arrow-left", across - 5., color)))
+}
+
+/// [`presence_dot`] on a disc of the `ground` it sits on, two pixels of
+/// it showing around the dot: the mark at an avatar's corner. `across` is
+/// the disc's width.
+pub(super) fn presence_badge(availability: Option<&str>, across: f32, ground: Hsla, t: &Theme) -> gpui::Div {
+    div()
+        .size(px(across))
+        .rounded_full()
+        .bg(ground)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(presence_dot(availability, across - 4., t))
 }
 
 /// A uniform list's scrolling as a `ScrollTarget`: the plain handle it
@@ -1160,6 +1198,8 @@ pub struct AppRoot {
     badge_shown: Option<u64>,
     /// The profile card over a hovered avatar, and the hover that opens it.
     profile_card: Option<ProfileCardState>,
+    /// Whose out-of-office reply the card shows in full (their address).
+    reply_open: Option<String>,
     /// The organization view opened from a card.
     org_modal: Option<org::OrgModalState>,
     /// The camera-background setup dialog (weights to fetch), when open.
@@ -2510,6 +2550,7 @@ impl AppRoot {
             event_tracking_smooth: SmoothScroll::default(),
             badge_shown: None,
             profile_card: None,
+            reply_open: None,
             org_modal: None,
             matting_setup: None,
             background_refused: None,

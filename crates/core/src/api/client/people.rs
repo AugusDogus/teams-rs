@@ -12,6 +12,41 @@ use super::{trace_request, truncate, TeamsClient};
 /// The People Cards service, as the token audience.
 pub const RES_PEOPLE_CARDS: &str = "394866fc-eedb-4f01-8536-3ff84b16be2a/.default";
 const LOKI_DEFAULT: &str = "https://nam.loki.delve.office.com/";
+/// A person's automatic replies while they are on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OutOfOffice {
+    /// When a scheduled spell of them ends; none where they were switched
+    /// on by hand.
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    /// What colleagues are answered with, as text.
+    pub note: String,
+}
+
+impl OutOfOffice {
+    /// What the card's `oofstatus` answer says of `now`: the replies are
+    /// on when its state is "Enabled", and when it is "Scheduled" and
+    /// `now` is within the spell it names. (A scheduled spell read as off
+    /// until 2026-11-30: a colleague out until that evening had an away
+    /// dot on the card and no word of it, where the official client's
+    /// card said "Out of office until 7:00 PM" over their reply.)
+    pub fn at(answer: &Value, now: chrono::DateTime<chrono::Utc>) -> Option<Self> {
+        let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("");
+        let time = |key: &str| chrono::DateTime::parse_from_rfc3339(text(key)).ok().map(|t| t.with_timezone(&chrono::Utc));
+        let until = match text("outOfOfficeState") {
+            "Enabled" => None,
+            "Scheduled" => {
+                let (start, end) = (time("durationStartTimeUtc")?, time("durationEndTimeUtc")?);
+                if now < start || now >= end {
+                    return None;
+                }
+                Some(end)
+            }
+            _ => return None,
+        };
+        Some(Self { until, note: crate::util::html_to_text(text("internalReplyMessage")).trim().to_string() })
+    }
+}
+
 const LPC_VERSION: &str = "1.20260802.8.1";
 
 /// What the card shows about a person.
@@ -29,7 +64,8 @@ pub struct PeopleCard {
     pub activity: String,
     /// ISO-8601, when they were last active.
     pub last_active: String,
-    pub out_of_office: bool,
+    /// Their automatic replies, while those are on.
+    pub out_of_office: Option<OutOfOffice>,
     /// Working hours "HH:MM:SS" and the days, in the zone below.
     pub work_start: String,
     pub work_end: String,
@@ -101,6 +137,38 @@ impl PeopleCard {
             ("Busy", None) => Some(self.status_now.clone()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod out_of_office_tests {
+    use super::OutOfOffice;
+    use chrono::{DateTime, Utc};
+
+    fn at(time: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(time).expect("a time").with_timezone(&Utc)
+    }
+
+    /// The answer captured on 2026-11-30 for a colleague out until that
+    /// evening (its reply and address put in other words).
+    const SCHEDULED: &str = r#"{"outOfOfficeState":"Scheduled","externalAudience":"Unknown","durationStartTimeUtc":"2026-11-28T01:00:00+00:00","durationEndTimeUtc":"2026-12-01T01:00:00+00:00","internalReplyMessage":"<div>I am out of the office.</div><div>Back Tuesday.</div>","emailAddress":"x@example.com"}"#;
+
+    #[test]
+    fn a_scheduled_spell_is_out_of_office_while_it_lasts() {
+        let answer = serde_json::from_str(SCHEDULED).expect("json");
+        let within = OutOfOffice::at(&answer, at("2026-11-30T16:35:00Z")).expect("out of office");
+        assert_eq!(within.until, Some(at("2026-12-01T01:00:00Z")));
+        assert_eq!(within.note, "I am out of the office.\nBack Tuesday.");
+        assert_eq!(OutOfOffice::at(&answer, at("2026-11-27T16:00:00Z")), None);
+        assert_eq!(OutOfOffice::at(&answer, at("2026-12-01T01:00:00Z")), None);
+    }
+
+    #[test]
+    fn replies_switched_on_by_hand_have_no_end_and_ones_off_are_nothing() {
+        let on = serde_json::json!({"outOfOfficeState": "Enabled", "internalReplyMessage": "Away."});
+        assert_eq!(OutOfOffice::at(&on, at("2026-11-30T16:35:00Z")), Some(OutOfOffice { until: None, note: "Away.".into() }));
+        let off = serde_json::json!({"outOfOfficeState": "Disabled", "internalReplyMessage": "Away."});
+        assert_eq!(OutOfOffice::at(&off, at("2026-11-30T16:35:00Z")), None);
     }
 }
 
@@ -378,8 +446,8 @@ impl TeamsClient {
             out.manager_title = s(&m, "/jobTitle");
         }
         if let Ok(o) = oof {
-            out.out_of_office = s(&o, "/outOfOfficeState") == "Enabled";
-            out.availability = crate::api::models::shown_availability(&out.availability, &out.activity, out.out_of_office).to_string();
+            out.out_of_office = OutOfOffice::at(&o, chrono::Utc::now());
+            out.availability = crate::api::models::shown_availability(&out.availability, &out.activity, out.out_of_office.is_some()).to_string();
         }
         Ok(out)
     }
