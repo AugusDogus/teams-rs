@@ -788,12 +788,9 @@ pub struct AppRoot {
     /// Resolved display names, keyed by user object id (cached to avoid title
     /// flicker across sidebar rebuilds, and to name group chats by members).
     names: HashMap<String, String>,
-    /// People from other organisations, by object id: their address and
-    /// organisation, from the federated lookup (the card service knows
-    /// nothing of them).
-    externals: HashMap<String, crate::api::models::Profile>,
-    /// Everyone the directory has answered for, by object id: their title
-    /// and department head a profile card before the card's own answer.
+    /// Everyone the directory has answered for, by object id (people from
+    /// other organisations by the federated lookup): what heads their
+    /// profile card.
     directory: HashMap<String, crate::api::models::Profile>,
     /// Fetched profile pictures, keyed by user object id.
     avatars: Arc<HashMap<String, Arc<gpui::Image>>>,
@@ -1053,6 +1050,8 @@ pub struct AppRoot {
     /// Others' availability by object id (the people in the sidebar and the
     /// open chat), refreshed with ours.
     presence_by_id: HashMap<String, String>,
+    /// When each was last active (ISO-8601), where their presence says.
+    last_active_by_id: HashMap<String, String>,
     /// The status toast being shown and since when (it dismisses itself).
     status_shown: Option<(String, std::time::Instant)>,
     /// Our follow state per thread root, from the channels we have loaded.
@@ -2361,7 +2360,6 @@ impl AppRoot {
             cal_mini_month: None,
             expanded: HashMap::new(),
             names: HashMap::new(),
-            externals: HashMap::new(),
             directory: HashMap::new(),
             avatars: Arc::new(HashMap::new()),
             avatars_requested: std::collections::HashSet::new(),
@@ -2495,6 +2493,7 @@ impl AppRoot {
             video_player: None,
             player_frame: None,
             presence_by_id: HashMap::new(),
+            last_active_by_id: HashMap::new(),
             status_shown: None,
             thread_follow: HashMap::new(),
             followed_threads: Vec::new(),

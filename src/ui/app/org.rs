@@ -100,7 +100,7 @@ impl AppRoot {
         let (uid, uname) = state.person.clone();
         let card = self.people_cards.get(&uid).cloned();
         let name = card.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| uname.clone());
-        let availability = self.card_presence(&uid, card.as_ref());
+        let availability = self.card_presence(&uid);
         let hover_bg = t.overlay;
         let action = |id: &'static str, glyph: &'static str| {
             div()

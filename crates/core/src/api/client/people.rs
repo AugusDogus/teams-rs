@@ -47,9 +47,12 @@ impl OutOfOffice {
     }
 }
 
-const LPC_VERSION: &str = "1.20260802.8.1";
+/// The card's version and the host's, as the web client's requests of
+/// 2026-11-30 name them.
+const LPC_VERSION: &str = "1.20261018.15.2";
 
-/// What the card shows about a person.
+/// What the card shows about a person, but for their presence, which is
+/// Teams' own (the sidebar's dot).
 #[derive(Debug, Clone, Default)]
 pub struct PeopleCard {
     pub name: String,
@@ -58,12 +61,6 @@ pub struct PeopleCard {
     pub office: String,
     pub email: String,
     pub phone: String,
-    /// "Available", "Away", "Busy", … ("OutOfOffice" when their automatic
-    /// replies are on and they are not at their desk) and a finer activity.
-    pub availability: String,
-    pub activity: String,
-    /// ISO-8601, when they were last active.
-    pub last_active: String,
     /// Their automatic replies, while those are on.
     pub out_of_office: Option<OutOfOffice>,
     /// Working hours "HH:MM:SS" and the days, in the zone below.
@@ -312,10 +309,10 @@ impl TeamsClient {
         base.unwrap_or_else(|| LOKI_DEFAULT.to_string())
     }
 
-    /// One converted GET: `path` under the Loki base, `query` its own
-    /// parameters (the person's identifiers are added), `scenario` the
-    /// card's name for the call.
-    async fn loki_get(&self, base: &str, path: &str, query: Vec<(&str, &str)>, person: &PersonRef<'_>, scenario: &str) -> Result<Value> {
+    /// One converted GET: `path` under the Loki base, about the person by
+    /// the identifiers a chat's card names them with and then `query`,
+    /// the call's own parameters; `scenario` is the card's name for it.
+    async fn loki_get(&self, base: &str, path: &str, query: &[(&str, &str)], person: &PersonRef<'_>, scenario: &str) -> Result<Value> {
         let token = self.tokens.token(RES_PEOPLE_CARDS).await?;
         let correlation = uuid::Uuid::new_v4().to_string();
         let mut params: Vec<(String, String)> = Vec::new();
@@ -349,8 +346,8 @@ impl TeamsClient {
             "X-HostAppPlatform": "Web",
             "X-LPCVersion": LPC_VERSION,
             "X-HostAppRing": "general",
-            "X-HostAppVersion": "1415/26081319314",
-            "X-HostAppCapabilities": "{\"isLinkedInEnabledInHostApp\":true,\"isLokiContactDataDisabled\":false}",
+            "X-HostAppVersion": "1415/26110100723",
+            "X-HostAppCapabilities": "{\"isLinkedInEnabledInHostApp\":true,\"isLokiContactDataDisabled\":true}",
             "X-AccountLinkedIn3S": "false",
             "X-Client-Language": "en-us",
             "authorization": format!("Bearer {token}"),
@@ -373,37 +370,62 @@ impl TeamsClient {
         serde_json::from_str(&text).with_context(|| format!("parsing people card {path}"))
     }
 
-    /// Everything the card shows, gathered the way the official client
-    /// does on hover: the card template, presence, working hours, contact
-    /// details and the manager, each on its own request.
-    pub async fn people_card(&self, person: PersonRef<'_>) -> Result<PeopleCard> {
+    /// The card for a person, gathered as the official client's card in a
+    /// chat gathers it: headed by Teams' own record of them (`profile`,
+    /// the directory's), with their working hours, manager and automatic
+    /// replies each asked of the card service, and its person record,
+    /// which the official card asks for on "Show more" (ours has no such
+    /// fold, so it asks with the rest): it has phone numbers the
+    /// directory has not, a mobile from their Microsoft 365 profile.
+    /// (Until 2026-11-30 the card template and a presence were asked of
+    /// it too: in 77 captures the official client asks for those from
+    /// its calendar's card alone, never from a chat's.)
+    pub async fn people_card(&self, id: &str, profile: &crate::api::models::Profile) -> Result<PeopleCard> {
+        let person = PersonRef { id, name: &profile.name, email: profile.email.as_deref() };
         let base = self.loki_base().await;
-        let (card, presence, schedule, detail, manager, oof) = futures::join!(
-            self.loki_get(&base, "v3/personacards", vec![("viewType", "Card")], &person, "CardTemplate"),
-            self.loki_get(&base, "v2/presence", vec![("recipientType", "UserMailbox")], &person, "RichPresence"),
-            self.loki_get(&base, "v1/schedule", vec![("recipientType", "UserMailbox")], &person, "Schedule"),
-            self.loki_get(&base, "v2/person", vec![("recipientType", "UserMailbox"), ("locale", "en-us")], &person, "PersonaInfo"),
-            self.loki_get(&base, "v1/organization/manager", vec![("recipientType", "UserMailbox")], &person, "Organization"),
-            self.loki_get(&base, "v1/oofstatus", vec![("recipientType", "UserMailbox")], &person, "OofMessage"),
+        let (schedule, manager, oof, detail) = futures::join!(
+            self.loki_get(&base, "v1/schedule", &[], &person, "Schedule"),
+            self.loki_get(&base, "v1/organization/manager", &[], &person, "Organization"),
+            self.loki_get(&base, "v1/oofstatus", &[], &person, "OofMessage"),
+            self.loki_get(&base, "v2/person", &[("locale", "en-us")], &person, "PersonaInfo"),
         );
-        let card = card.context("the card itself")?;
         let s = |v: &Value, path: &str| v.pointer(path).and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let header = "/Card/headerInfo/attributedUserHeaderInfo";
         let mut out = PeopleCard {
-            name: s(&card, &format!("{header}/displayName/value")),
-            title: s(&card, &format!("{header}/title/value")),
-            department: s(&card, &format!("{header}/department/value")),
-            office: s(&card, &format!("{header}/location/value")),
-            email: s(&card, &format!("{header}/email/value")),
+            name: profile.name.clone(),
+            title: profile.title.clone(),
+            // Someone from another organisation has no department here:
+            // their organisation stands where it would.
+            department: if profile.department.is_empty() { profile.organisation.clone().unwrap_or_default() } else { profile.department.clone() },
+            office: profile.office.clone(),
+            email: profile.email.clone().unwrap_or_default(),
+            phone: profile.phone.clone(),
             ..Default::default()
         };
-        if out.name.is_empty() {
-            out.name = person.name.to_string();
+        // With no answer at all the card is asked for again, not kept as
+        // a card with nothing under its head.
+        if let (Err(e), Err(_), Err(_), Err(_)) = (&schedule, &manager, &oof, &detail) {
+            bail!("the card service answered nothing for this person; working hours: {e:#}");
         }
-        if let Ok(p) = presence {
-            out.availability = s(&p, "/presence/availability");
-            out.activity = s(&p, "/presence/activity");
-            out.last_active = s(&p, "/presence/lastActiveTime");
+        if let Ok(d) = detail {
+            let first = |list: &str, path: &str| {
+                d.pointer(&format!("/person/{list}"))
+                    .and_then(|a| a.as_array())
+                    .and_then(|a| a.iter().find_map(|e| e.pointer(path).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string)))
+            };
+            // The person record's phone before the directory's: it is
+            // the one the official card shows once unfolded.
+            if let Some(phone) = first("phones", "/value/number") {
+                out.phone = phone;
+            }
+            if out.email.is_empty() {
+                out.email = first("emailAddresses", "/value/address").unwrap_or_default();
+            }
+            if out.office.is_empty() {
+                out.office = first("workDetails", "/value/office").unwrap_or_default();
+            }
+            if out.title.is_empty() {
+                out.title = first("workDetails", "/value/jobTitle").unwrap_or_default();
+            }
         }
         if let Ok(sch) = schedule {
             out.status_now = s(&sch, "/nextAvailability/currentStatus");
@@ -419,27 +441,6 @@ impl TeamsClient {
             out.tz_offset_hours = sch.pointer("/workingHoursCalendar/timeZone/offset").and_then(|o| o.as_f64()).map(|o| o as f32);
             out.tz_name = s(&sch, "/workingHoursCalendar/timeZone/name");
         }
-        if let Ok(d) = detail {
-            let first = |list: &str, path: &str| {
-                d.pointer(&format!("/person/{list}"))
-                    .and_then(|a| a.as_array())
-                    .and_then(|a| a.iter().find_map(|e| e.pointer(path).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string)))
-                    .unwrap_or_default()
-            };
-            out.phone = first("phones", "/value/number");
-            if out.email.is_empty() {
-                out.email = first("emailAddresses", "/value/address");
-            }
-            // The person record names the office ("Chicago Corporate"); the
-            // card header's location is the department again.
-            let office = first("workDetails", "/value/office");
-            if !office.is_empty() {
-                out.office = office;
-            }
-            if out.title.is_empty() {
-                out.title = first("workDetails", "/value/jobTitle");
-            }
-        }
         if let Ok(m) = manager {
             out.manager_name = s(&m, "/displayName");
             out.manager_id = s(&m, "/aadObjectId");
@@ -447,7 +448,6 @@ impl TeamsClient {
         }
         if let Ok(o) = oof {
             out.out_of_office = OutOfOffice::at(&o, chrono::Utc::now());
-            out.availability = crate::api::models::shown_availability(&out.availability, &out.activity, out.out_of_office.is_some()).to_string();
         }
         Ok(out)
     }

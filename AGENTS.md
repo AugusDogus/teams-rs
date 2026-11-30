@@ -406,6 +406,25 @@ the log's `video slots the answer names` line says which was offered (11
 or 7) and what the server granted. Not yet run against the meeting server
 as of 2026-11-30.
 
+### Profile cards
+
+A person's card (`src/ui/app/profile.rs`) is gathered as the official
+client's card in a chat gathers it. Its head (name, title, department,
+office, address, phone) is Teams' own record of the person, the directory's
+(`users/fetch`, `models::Profile`; looked up on the hover for someone the
+sidebar never asked about). Its dot and "Last seen" are Teams' presence,
+the sidebar's, so a person out of office by their calendar alone is out of
+office on both. The card service (Loki) is asked for four things: working
+hours and next availability, the manager, automatic replies, and its
+person record (`v2/person`), which the official card asks for on "Show
+more" (captured 2026-11-30; ours has no such fold and asks with the rest).
+That record has phone numbers the directory has not: a mobile someone put
+in their Microsoft 365 profile comes labelled "SharePoint", the
+directory's "Organisation". The card template and a presence
+(`v3/personacards`, `v2/presence`) are asked for by the official client
+from its calendar's card alone (77 captures), so nothing here asks for
+them.
+
 ### Testing the microphone and speaker
 
 Settings, Calls, Devices has a test with no call (`MicTest` in

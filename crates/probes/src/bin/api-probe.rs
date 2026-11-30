@@ -822,10 +822,11 @@ async fn main() -> Result<()> {
             let id = std::env::args().nth(2).context("need <object id>")?;
             let name = std::env::args().nth(3).unwrap_or_default();
             let email = std::env::args().nth(4);
-            let card = client.people_card(teams_core::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await?;
-            println!("{card:#?}");
             let mri = format!("8:orgid:{id}");
-            println!("profile lookup: {:?}", client.fetch_profile_details(std::slice::from_ref(&mri)).await?.remove(&mri));
+            let profile = client.fetch_profile_details(std::slice::from_ref(&mri)).await?.remove(&mri);
+            println!("profile lookup: {profile:?}");
+            let card = client.people_card(&id, &profile.unwrap_or_else(|| teams_core::api::models::Profile { name: name.clone(), email: email.clone(), ..Default::default() })).await?;
+            println!("{card:#?}");
             match client.org_chart(teams_core::api::PersonRef { id: &id, name: &name, email: email.as_deref() }).await {
                 Ok(org) => println!("org: chain={:?} directs={} works_with={}", org.chain.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), org.directs.len(), org.works_with.len()),
                 Err(e) => println!("org chart: {e:#}"),

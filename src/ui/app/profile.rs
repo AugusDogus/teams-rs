@@ -116,36 +116,33 @@ impl AppRoot {
         let client = self.client.clone();
         let (uid, uname) = (id.to_string(), name.to_string());
         let key = uid.clone();
-        let known = self.externals.get(id).cloned();
+        let known = self.directory.get(id).cloned();
         self.spawn_api(
             cx,
             async move {
-                let mut card = client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await?;
-                // Someone from another organisation: the card service knows
-                // nothing of them (an empty card), and the federated lookup
-                // has their address and organisation. Asked here when the
-                // sidebar's resolution didn't (a name cached from before).
-                if card.email.is_empty() {
-                    let ext = match known {
-                        Some(k) => Some(k),
-                        None => {
-                            let mri = format!("8:orgid:{uid}");
-                            client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut m| m.remove(&mri))
-                        }
-                    };
-                    if let Some(ext) = ext {
-                        card.email = ext.email.unwrap_or_default();
-                        if card.department.is_empty() {
-                            card.department = ext.organisation.unwrap_or_default();
+                // The card is headed by Teams' own record of the person:
+                // the directory's, looked up here for someone the sidebar
+                // never asked about (a channel's poster).
+                let (profile, looked_up) = match known {
+                    Some(profile) => (profile, false),
+                    None => {
+                        let mri = format!("8:orgid:{uid}");
+                        match client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut found| found.remove(&mri)) {
+                            Some(profile) => (profile, true),
+                            None => (crate::api::models::Profile { name: uname, ..Default::default() }, false),
                         }
                     }
-                }
-                Ok(card)
+                };
+                let card = client.people_card(&uid, &profile).await?;
+                Ok((card, looked_up.then_some(profile)))
             },
             move |this, result, cx| {
                 this.people_loading.remove(&key);
                 match result {
-                    Ok(card) => {
+                    Ok((card, profile)) => {
+                        if let Some(profile) = profile {
+                            this.directory.insert(key.clone(), profile);
+                        }
                         this.people_cards_at.insert(key.clone(), std::time::Instant::now());
                         this.people_cards.insert(key, card);
                         cx.notify();
@@ -192,17 +189,16 @@ impl AppRoot {
     /// Teams' own presence, the sidebar's (its card asks the card service
     /// for none), so the two never differ. (They did on 2026-11-30: out of
     /// office in the sidebar by their calendar, offline on the card, whose
-    /// service knew only that their automatic replies were off.) The card
-    /// service's, where Teams has said nothing of them yet.
-    pub(super) fn card_presence(&self, id: &str, card: Option<&PeopleCard>) -> Option<String> {
-        self.presence_by_id.get(id).cloned().or_else(|| card.map(|c| c.availability.clone()).filter(|a| !a.is_empty()))
+    /// service knew only that their automatic replies were off.)
+    pub(super) fn card_presence(&self, id: &str) -> Option<String> {
+        self.presence_by_id.get(id).cloned()
     }
 
     pub(super) fn render_profile_card(&self, state: ProfileCardState, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let card = self.people_cards.get(&state.user_id).cloned();
         let name = card.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| state.name.clone());
-        let availability = self.card_presence(&state.user_id, card.as_ref());
+        let availability = self.card_presence(&state.user_id);
         let directory = self.directory.get(&state.user_id);
         let known = |from_card: fn(&PeopleCard) -> &str, from_directory: fn(&crate::api::models::Profile) -> &str| -> Option<String> {
             card.as_ref()
@@ -325,8 +321,10 @@ impl AppRoot {
     pub(super) fn render_card_body(&self, id: &str, c: &PeopleCard, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut lines: Vec<String> = Vec::new();
         // "Last seen 53 m ago · Free"
-        let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active)
-            .ok()
+        let seen = self
+            .last_active_by_id
+            .get(id)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.with_timezone(&chrono::Utc))
             .map(|at| {
                 let ago = chrono::Utc::now().signed_duration_since(at);

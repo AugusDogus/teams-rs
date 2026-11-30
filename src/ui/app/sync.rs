@@ -176,8 +176,8 @@ impl AppRoot {
                 for p in people {
                     if p.mri == me {
                         self.my_presence = Some(p.presence);
-                    } else if let (Some(id), Some(availability)) = (p.mri.strip_prefix("8:orgid:"), p.presence.shown_availability()) {
-                        self.presence_by_id.insert(id.to_string(), availability);
+                    } else if let Some(id) = p.mri.strip_prefix("8:orgid:") {
+                        self.note_presence(id, &p.presence);
                     }
                 }
                 cx.notify();
@@ -804,9 +804,6 @@ impl AppRoot {
                     for (mri, profile) in map {
                         if let Some(id) = mri.strip_prefix("8:orgid:") {
                             this.names.insert(id.to_string(), profile.name.clone());
-                            if profile.email.is_some() || profile.organisation.is_some() {
-                                this.externals.insert(id.to_string(), profile.clone());
-                            }
                             this.directory.insert(id.to_string(), profile);
                         }
                     }

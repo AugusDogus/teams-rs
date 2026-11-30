@@ -49,10 +49,22 @@ impl AppRoot {
                 self.my_presence = entry.presence;
                 continue;
             }
-            if let (Some(id), Some(availability)) = (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.shown_availability())) {
-                self.presence_by_id.insert(id.to_string(), availability);
+            if let (Some(id), Some(presence)) = (entry.mri.strip_prefix("8:orgid:"), entry.presence) {
+                self.note_presence(id, &presence);
             }
         }
+    }
+
+    /// Someone's presence as read or pushed: their dot, and when they
+    /// were last active (their card's "Last seen").
+    pub(super) fn note_presence(&mut self, id: &str, presence: &crate::api::models::Presence) {
+        if let Some(availability) = presence.shown_availability() {
+            self.presence_by_id.insert(id.to_string(), availability);
+        }
+        match presence.last_active_time.as_deref().filter(|at| !at.is_empty()) {
+            Some(at) => self.last_active_by_id.insert(id.to_string(), at.to_string()),
+            None => self.last_active_by_id.remove(id),
+        };
     }
 
     /// Run a presence write, then re-read our presence.

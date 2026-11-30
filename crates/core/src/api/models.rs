@@ -463,24 +463,66 @@ pub struct UserProfile {
     pub job_title: Option<String>,
     #[serde(default)]
     pub department: Option<String>,
-    /// The federated lookup's fields for someone outside the tenant.
+    /// Their address (the federated lookup's for someone outside the
+    /// tenant), and for them their organisation.
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
+    pub mail: Option<String>,
+    #[serde(default)]
     pub tenant_name: Option<String>,
+    #[serde(default)]
+    pub telephone_number: Option<String>,
+    #[serde(default)]
+    pub phones: Option<Vec<UserPhone>>,
+    /// Their office ("Chicago Corporate").
+    #[serde(default)]
+    pub physical_delivery_office_name: Option<String>,
 }
 
-/// What is known of a person, by MRI: their name, the directory's title
-/// and department, and for someone outside the tenant their address and
-/// organisation (the directory has neither, the federated lookup both).
+#[derive(Debug, Clone, Deserialize)]
+pub struct UserPhone {
+    #[serde(default)]
+    pub number: Option<String>,
+}
+
+impl UserProfile {
+    /// The directory's answer for a colleague as their profile, by MRI
+    /// (none without an MRI and a name).
+    pub fn into_directory_profile(self) -> Option<(String, Profile)> {
+        let filled = |text: Option<String>| text.filter(|t| !t.is_empty());
+        let phone = filled(self.telephone_number).or_else(|| self.phones.unwrap_or_default().into_iter().find_map(|p| filled(p.number)));
+        Some((
+            self.mri?,
+            Profile {
+                name: self.display_name?,
+                title: self.job_title.unwrap_or_default(),
+                department: self.department.unwrap_or_default(),
+                phone: phone.unwrap_or_default(),
+                office: self.physical_delivery_office_name.unwrap_or_default(),
+                email: filled(self.email).or(filled(self.mail)),
+                organisation: None,
+            },
+        ))
+    }
+}
+
+/// What is known of a person, by MRI: their name and address, the
+/// directory's title, department, phone and office, and for someone
+/// outside the tenant their organisation (the federated lookup's; the
+/// directory has nothing of them). It is what heads their card, as the
+/// official client's card is headed by Teams' own record of a person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
     pub name: String,
-    /// The directory's job title and department (empty for someone
-    /// outside the tenant).
+    /// The directory's job title, department, phone and office (empty for
+    /// someone outside the tenant).
     pub title: String,
     pub department: String,
+    pub phone: String,
+    pub office: String,
     pub email: Option<String>,
+    /// Set for someone outside the tenant alone.
     pub organisation: Option<String>,
 }
 
@@ -745,6 +787,37 @@ pub fn shown_availability<'a>(availability: &'a str, activity: &str, out_of_offi
         "OutOfOffice"
     } else {
         availability
+    }
+}
+
+#[cfg(test)]
+mod directory_profile_tests {
+    use super::{FetchUsersResponse, Profile};
+
+    /// The fields of the directory's answers of 2026-11-23 (made-up values).
+    #[test]
+    fn a_colleagues_card_is_headed_by_what_the_directory_says_of_them() {
+        let answer = r#"{"value":[
+            {"mri":"8:orgid:a","displayName":"Ada Byron","jobTitle":"Engineer","department":"MIS","email":"ada@example.com","mail":"ada@example.com",
+             "telephoneNumber":"5550100","phones":[{"type":"Business","number":"5550100"}],"physicalDeliveryOfficeName":"Chicago Corporate","userLocation":"US"},
+            {"mri":"8:orgid:b","displayName":"Bo Lee","mail":"bo@example.com","telephoneNumber":"","phones":[{"type":"Mobile","number":"5550111"}]},
+            {"mri":"8:orgid:c","displayName":"Cy Dax","phones":null,"telephoneNumber":null,"email":""},
+            {"mri":"8:orgid:d","isShortProfile":true,"accountEnabled":true}
+        ]}"#;
+        let parsed: FetchUsersResponse = serde_json::from_str(answer).expect("the answer parses");
+        let profiles: Vec<(String, Profile)> = parsed.value.into_iter().filter_map(super::UserProfile::into_directory_profile).collect();
+        let ada = Profile {
+            name: "Ada Byron".into(),
+            title: "Engineer".into(),
+            department: "MIS".into(),
+            phone: "5550100".into(),
+            office: "Chicago Corporate".into(),
+            email: Some("ada@example.com".into()),
+            organisation: None,
+        };
+        let bo = Profile { name: "Bo Lee".into(), phone: "5550111".into(), email: Some("bo@example.com".into()), ..Default::default() };
+        let cy = Profile { name: "Cy Dax".into(), ..Default::default() };
+        assert_eq!(profiles, vec![("8:orgid:a".to_string(), ada), ("8:orgid:b".to_string(), bo), ("8:orgid:c".to_string(), cy)]);
     }
 }
 
