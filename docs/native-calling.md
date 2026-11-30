@@ -261,9 +261,17 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   was on it. The official client offers a meeting eleven video sections
   (mids 1 to 10 `main-video`, 1 to 6 sendrecv, the rest recvonly; mid 11
   `applicationsharing-video`) and its join lists mids 1 to 6 and 11; a
-  direct call gets one camera section and the share. Ours now offers a
-  meeting six camera sections and the share (`media::VideoSlots`), a
-  direct call one of each, an answered offer whatever the caller sent;
+  direct call gets one camera section and the share. Ours offered a
+  meeting six camera sections and the share until 2026-11-30, and the
+  server granted the first camera alone in every meeting; since then a
+  meeting's offer has the official client's eleven (`media::VideoSlots`:
+  nine cameras, the last three receive-only, the section that stands for
+  eight more streams, the share), its six kinds of H264 on each
+  (`MEETING_H264`; no AV1, which nothing here decodes) and its rewriting
+  of the sections (`sdp::to_meeting_offer`). A join with it that fails
+  before connecting sends the next one with the six-camera offer
+  (`PLAIN_MEETING_OFFER`). A
+  direct call offers one of each, an answered offer whatever the caller sent;
   the session subscribes each remote camera onto a camera slot of its own
   (newest sources first when there are more cameras than slots, a slot
   keeping its source while it stays wanted) and incoming video ssrcs are

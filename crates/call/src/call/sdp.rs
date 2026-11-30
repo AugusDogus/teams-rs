@@ -53,7 +53,13 @@ fn line_sep(sdp: &str) -> &'static str {
 /// (`x-signaling-fb`, `x-ssrc-range`, `label`, per-payload `rrtr` feedback) the
 /// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
-    as_the_web_client_writes_video(&as_one_endpoint(&shape(webrtc_sdp, None)))
+    as_one_endpoint(&shape(webrtc_sdp, None))
+}
+
+/// A meeting's offer, for the meeting server: [`to_teams_offer`], with its
+/// video sections written as the web client writes them.
+pub fn to_meeting_offer(webrtc_sdp: &str) -> String {
+    as_the_web_client_writes_video(&to_teams_offer(webrtc_sdp))
 }
 
 /// The feedback the web client offers on a video section, in its order.
@@ -72,16 +78,27 @@ const ENCODED_EXTENSIONS: [(&str, &str); 2] = [
     ),
 ];
 
+/// How many further streams the web client's last receive-only camera
+/// section stands for (`a=x-multi-stream:8 1 1 1`: so many, from ssrc 1, one
+/// ssrc each, one to a group).
+const MULTI_STREAMS: usize = 8;
+
 /// A meeting's video sections as the web client writes them for the meeting
-/// server, in the four things its code changes on purpose and ours left as
-/// the stack wrote them (its `toMsSdp` and SDP modifiers, read from the
+/// server, in the things its code changes on purpose and ours left as the
+/// stack wrote them (its `toMsSdp` and SDP modifiers, read from the
 /// 2026-11-30 capture):
 /// - the feedback once for every payload (`a=rtcp-fb:* nack`), not a line
 ///   for each payload type;
 /// - what the section can receive on its first H264 payload (`max-fs`,
 ///   `max-mbps`, `max-fps`; a share at half the rate);
 /// - `a=rtcp:<port>` and `a=rtcp-rsize`;
-/// - the two extension addresses the server spells with backslashes.
+/// - the two extension addresses the server spells with backslashes;
+/// - a camera section that only receives names ssrc 1 under the cameras'
+///   CNAME and the range 1 to 1 (the stack gives it a stream and ssrcs to
+///   send on, as it gives every section), and the last of them stands for
+///   [`MULTI_STREAMS`] more instead of having a range;
+/// - the payload types on the `m=` line with the retransmissions after
+///   the codecs.
 ///
 /// Through 2026-11-30 the server answered our six camera sections with the
 /// first alone, and that one with no feedback line at all, where the web
@@ -89,14 +106,39 @@ const ENCODED_EXTENSIONS: [(&str, &str); 2] = [
 /// none of ours. A camera section of ours and one of the web client's
 /// differed in nothing else but the codecs offered.
 ///
-/// Only an offer with several camera sections is rewritten: a direct call's
-/// offer goes to the other person's client, and works as it is.
+/// An offer with one camera section is a direct call's, which goes to the
+/// other person's client and works as it is: it is left alone.
 fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
     let labels = section_labels(teams_sdp);
     if labels.iter().filter(|l| *l == "main-video").count() < 2 {
         return teams_sdp.to_string();
     }
     let sep = line_sep(teams_sdp);
+    // The camera sections that only receive, the last of which stands for
+    // more streams, and the CNAME the cameras send under.
+    let mut receive_only: Vec<usize> = Vec::new();
+    let mut camera_cname: Option<&str> = None;
+    let mut retransmissions: Vec<&str> = Vec::new();
+    let mut at: Option<usize> = None;
+    for line in teams_sdp.split(sep) {
+        if line.starts_with("m=") {
+            at = Some(at.map_or(0, |i| i + 1));
+        }
+        if let Some((pt, _)) = line.strip_prefix("a=rtpmap:").and_then(|l| l.split_once(" rtx/")) {
+            if !retransmissions.contains(&pt) {
+                retransmissions.push(pt);
+            }
+        }
+        let Some(i) = at.filter(|i| labels.get(*i).is_some_and(|l| l == "main-video")) else { continue };
+        if line == "a=recvonly" {
+            receive_only.push(i);
+        } else if let (None, Some((_, cname))) = (camera_cname, line.strip_prefix("a=ssrc:").and_then(|l| l.split_once(" cname:"))) {
+            camera_cname = Some(cname);
+        }
+    }
+    let multi_stream = receive_only.last().copied();
+    let camera_cname = camera_cname.unwrap_or("-");
+
     let mut section: Option<usize> = None;
     let mut port = String::new();
     // Of the section being read: its H264 payload types, and whether its
@@ -113,6 +155,21 @@ fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
             feedback_written = false;
             capabilities_written = false;
         }
+        let receives_only = section.is_some_and(|i| receive_only.contains(&i));
+        let stands_for_more = receives_only && section == multi_stream;
+        if let Some(rest) = line.strip_prefix("m=video ") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if let [port, proto, pts @ ..] = parts.as_slice() {
+                let (resent, codecs): (Vec<&str>, Vec<&str>) = pts.iter().partition(|pt| retransmissions.contains(*pt));
+                out.push(format!("m=video {port} {proto} {} {}", codecs.join(" "), resent.join(" ")));
+                continue;
+            }
+        }
+        // A section that only receives sends nothing: the stream and
+        // the ssrcs the stack wrote for it go.
+        if receives_only && ["a=ssrc:", "a=ssrc-group:", "a=msid:", "a=x-ssrc-range:"].iter().any(|p| line.starts_with(p)) {
+            continue;
+        }
         let max_fps = match section.and_then(|i| labels.get(i)).map(String::as_str) {
             Some("main-video") => 3000,
             Some("applicationsharing-video") => 1500,
@@ -128,7 +185,20 @@ fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
             }
             continue;
         }
+        if receives_only && line.starts_with("a=x-signaling-fb:") {
+            if stands_for_more {
+                out.push(format!("a=x-multi-stream:{MULTI_STREAMS} 1 1 1"));
+            }
+            out.push(line.to_string());
+            if !stands_for_more {
+                out.push("a=x-ssrc-range:1-1".to_string());
+            }
+            continue;
+        }
         if line == "a=rtcp-mux" {
+            if receives_only {
+                out.push(format!("a=ssrc:1 cname:{camera_cname}"));
+            }
             out.push(format!("a=rtcp:{port}"));
             out.push(line.to_string());
             out.push("a=rtcp-rsize".to_string());
@@ -696,6 +766,12 @@ pub fn from_teams_answer(local_offer: &str, teams_sdp: &str) -> String {
         }
         if line.starts_with("a=setup:") {
             out.push(format!("a=setup:{r_setup}"));
+            continue;
+        }
+        // The template is our offer, so a section offered one way is
+        // answered the other way round.
+        if line == "a=recvonly" || line == "a=sendonly" {
+            out.push(if line == "a=recvonly" { "a=sendonly" } else { "a=recvonly" }.to_string());
             continue;
         }
         // Our local transport/stream lines are replaced by Teams' (flushed at

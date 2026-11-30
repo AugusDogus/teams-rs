@@ -482,11 +482,22 @@ pub fn join_call(
     let local: Arc<std::sync::Mutex<Option<LocalMic>>> = Arc::new(std::sync::Mutex::new(None));
     let state_for_err = state_tx.clone();
     let local2 = local.clone();
+    let offered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     rt.spawn(async move {
-        let feeds = CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, control: ctl_rx, local: local2 };
+        let feeds = CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, control: ctl_rx, local: local2, offered: offered.clone() };
         if let Err(e) = run_call(tokens, my_id, my_name, target, media, feeds, warm).await {
             log::warn!("call failed: {e:#}");
-            let _ = state_for_err.send(CallState::Failed(e.to_string()));
+            // A meeting whose offer went to the server and never connected:
+            // the web client's sections (new on 2026-11-30, never yet taken
+            // by the server) may be why, so the next join here offers the
+            // sections every earlier meeting was joined with.
+            let connected = matches!(*state_for_err.borrow(), CallState::Connected);
+            let mut reason = e.to_string();
+            if offered.load(std::sync::atomic::Ordering::Relaxed) && !connected && !PLAIN_MEETING_OFFER.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::warn!("a meeting's join failed before it connected: joins offer the plain video sections (six cameras, one kind of H264) until the app restarts");
+                reason.push_str(" Join again: the next try offers the simpler video sections.");
+            }
+            let _ = state_for_err.send(CallState::Failed(reason));
         }
     });
     CallHandle {
@@ -512,6 +523,11 @@ pub fn stub_call(thread: Option<String>, roster: Vec<CallParticipant>) -> CallHa
     CallHandle { state, roster, thread, control, local: Arc::new(std::sync::Mutex::new(None)) }
 }
 
+/// Set once a meeting's join with the web client's video sections has
+/// failed before connecting: joins offer [`VideoSlots::PLAIN_MEETING`]
+/// from then on (see [`join_call`]).
+static PLAIN_MEETING_OFFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The handle's far ends: what the call flow reports and takes orders from.
 struct CallFeeds {
     state: watch::Sender<CallState>,
@@ -519,6 +535,9 @@ struct CallFeeds {
     thread: watch::Sender<Option<String>>,
     control: mpsc::UnboundedReceiver<CallControl>,
     local: Arc<std::sync::Mutex<Option<LocalMic>>>,
+    /// Set when a meeting's offer with the web client's video sections has
+    /// gone to the server.
+    offered: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A call's signalling identity, bound to one warm session: what the
@@ -599,7 +618,7 @@ async fn run_call(
     feeds: CallFeeds,
     warm: Option<Arc<CallingSession>>,
 ) -> Result<()> {
-    let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, local } = feeds;
+    let CallFeeds { state: state_tx, roster: roster_tx, thread: thread_tx, mut control, local, offered } = feeds;
     let started = std::time::Instant::now();
     let http = reqwest::Client::new();
 
@@ -610,7 +629,11 @@ async fn run_call(
     // A meeting's offer has the official client's camera slots, a direct
     // call's one (an incoming call answers the caller's sections).
     let media = MediaOptions {
-        slots: if matches!(target, Target::Mri(_)) { VideoSlots::DIRECT } else { VideoSlots::MEETING },
+        slots: match &target {
+            Target::Mri(_) => VideoSlots::DIRECT,
+            _ if PLAIN_MEETING_OFFER.load(std::sync::atomic::Ordering::Relaxed) => VideoSlots::PLAIN_MEETING,
+            _ => VideoSlots::MEETING,
+        },
         // A call placed to someone or taken from them is between two
         // clients; anything else goes to a meeting's media server.
         peer: if matches!(target, Target::Mri(_) | Target::Incoming(_)) { Peer::Person } else { Peer::Server },
@@ -730,7 +753,7 @@ async fn run_call(
             video: call.video_state(),
         });
     }
-    let shaped = sdp::to_teams_offer(&raw_offer);
+    let shaped = if slots.for_meeting() { sdp::to_meeting_offer(&raw_offer) } else { sdp::to_teams_offer(&raw_offer) };
     log::debug!("raw offer:\n{raw_offer}");
     // The offer and the answer whole, at info: what the SFU made of each
     // video section is the first question when a slot comes back unnamed.
@@ -743,7 +766,7 @@ async fn run_call(
     let join = JoinRequest::new(JoinParams {
         sdp_offer: shaped,
         media: slots
-            .all()
+            .described()
             .map(|i| MediaDescription { mid: i.to_string(), direction: "recvonly".into() })
             .collect(),
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
@@ -759,6 +782,7 @@ async fn run_call(
     // person's acceptance comes back over Trouter.
     let mut subs = subs;
     if !direct && incoming.is_none() {
+        offered.store(slots.for_meeting(), std::sync::atomic::Ordering::Relaxed);
         let resp = calling_headers(
             http.post(&controller)
                 .header("x-skypetoken", &auth.skype_token)
@@ -1640,7 +1664,7 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
         return;
     };
     let descriptions: Vec<serde_json::Value> = slots
-        .all()
+        .described()
         .map(|i| {
             if i == CAMERA_SLOT && camera_on {
                 json!({"mid": i.to_string(), "direction": "sendrecv", "label": "main-video"})

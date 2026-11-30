@@ -93,35 +93,43 @@ pub const REMOTE_SHARE: usize = usize::MAX - 1;
 /// Our own screen share, as sent, under this key (so the sharer sees it too).
 pub const LOCAL_SHARE: usize = usize::MAX;
 
-/// How many video sections a call's offer has, as the official client
-/// sizes them (captured 2026-10-14): the cameras first, the share last. A
-/// meeting offers six camera sections and the share (its join lists mids
-/// 1 to 6 and 11; the four recvonly sections between we leave out), a
-/// direct call one of each. When more than one camera section was first
-/// offered (before source requests went over the control plane) Teams
-/// answered the extras rejected, so a slot the answer gives no
-/// `x-source-streamid` is simply never subscribed.
+/// The video sections of a call's offer, as the official client lays them
+/// out (its joins of 2026-10-01 to 2026-11-30): the cameras first, the
+/// share last. A meeting's are the web client's eleven: six camera sections
+/// that send and receive, three that only receive, one more that stands for
+/// eight further streams (`a=x-multi-stream`, which nothing of ours is put
+/// on), and the share. A direct call has one camera and the share. A slot
+/// the answer gives no `x-source-streamid` is never subscribed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoSlots {
+    /// The camera sections a remote camera can be put on.
     pub cameras: usize,
+    /// How many of them, the last ones, only receive.
+    pub receive_only: usize,
+    /// Sections between the cameras and the share that nothing is put on.
+    pub spare: usize,
 }
 
 impl VideoSlots {
-    pub const MEETING: VideoSlots = VideoSlots { cameras: 6 };
-    pub const DIRECT: VideoSlots = VideoSlots { cameras: 1 };
+    pub const MEETING: VideoSlots = VideoSlots { cameras: 9, receive_only: 3, spare: 1 };
+    /// What every meeting was joined with through 2026-11-30, and the
+    /// server took (granting one camera of the six): the layout a join
+    /// falls back to after one with [`VideoSlots::MEETING`] failed.
+    pub const PLAIN_MEETING: VideoSlots = VideoSlots { cameras: 6, receive_only: 0, spare: 0 };
+    pub const DIRECT: VideoSlots = VideoSlots { cameras: 1, receive_only: 0, spare: 0 };
 
     /// The layout of an offer with `sections` video sections (a caller's).
     pub fn of_sections(sections: usize) -> VideoSlots {
-        VideoSlots { cameras: sections.saturating_sub(1) }
+        VideoSlots { cameras: sections.saturating_sub(1), receive_only: 0, spare: 0 }
     }
 
     /// The share slot: the last section.
     pub fn share(self) -> usize {
-        self.cameras + 1
+        self.cameras + self.spare + 1
     }
 
     pub fn count(self) -> usize {
-        self.cameras + 1
+        self.share()
     }
 
     /// The camera slots, [`CAMERA_SLOT`] first.
@@ -132,6 +140,23 @@ impl VideoSlots {
     /// Every slot, cameras then the share.
     pub fn all(self) -> std::ops::RangeInclusive<usize> {
         1..=self.count()
+    }
+
+    /// Whether `slot`'s section is offered to receive only.
+    pub fn receives_only(self, slot: usize) -> bool {
+        slot != self.share() && slot > self.cameras - self.receive_only
+    }
+
+    /// The slots a join's media descriptions name, as the web client's
+    /// do: the sections that send as well, which leaves out those that
+    /// only receive.
+    pub fn described(self) -> impl Iterator<Item = usize> {
+        self.all().filter(move |slot| !self.receives_only(*slot))
+    }
+
+    /// Whether this is a meeting's layout, offered to the meeting server.
+    pub fn for_meeting(self) -> bool {
+        self.spare > 0
     }
 }
 
@@ -398,15 +423,67 @@ pub struct RustMedia {
     mcp_packetizer: Mutex<crate::call::mcp::Packetizer>,
 }
 
-/// The WebRTC engine a session runs on. Codecs: Opus, plus a single H.264
-/// entry on the payload types Teams' SFU actually uses (it answers with PT
-/// 107 = H264 constrained baseline, packetization-mode 1, and PT 99 = its
-/// RTX) rather than echoing ours. Offering exactly that pair means the
-/// answer maps 1:1 onto our config.
-fn new_rtc() -> Rtc {
+/// The kinds of H264 a meeting's video sections offer to receive, as the
+/// web client's do (its join of 2026-11-30, in its order): payload type,
+/// its retransmission's, whether a picture may be split over packets
+/// (packetization-mode 1), and the profile. High first, the profile the web
+/// client prefers and other web clients send. The decoder (OpenH264 2.6)
+/// takes all three profiles, and a stream is taken on whichever of these
+/// payload types it comes on.
+///
+/// The numbers are ours: the web client's change from build to build (107
+/// was a kind of H264 in October and a retransmission in November), and the
+/// server answers with its own whatever is offered, [`H264_PT`] and 99,
+/// which is what it wants ours sent on. The first kind has those, so what
+/// we send and what we say we receive there are one payload type, which is
+/// all the engine can do.
+const MEETING_H264: [(u8, u8, bool, u32); 6] = [
+    (H264_PT, 99, true, 0x64001f),
+    (102, 103, true, 0x42001f),
+    (104, 105, false, 0x42001f),
+    (114, 115, false, 0x42e01f),
+    (116, 117, true, 0x4d001f),
+    (39, 40, false, 0x4d001f),
+];
+
+/// The WebRTC engine a session runs on. Codecs: Opus and H264. A call
+/// between two people offers one kind of H264, on the payload types Teams
+/// answers with (107 and 99 for its retransmission); a meeting's sections
+/// offer the kinds the web client's do ([`MEETING_H264`]).
+fn new_rtc(meeting: bool) -> Rtc {
     let mut cfg = Rtc::builder().clear_codecs().enable_opus(true).set_ice_lite(false);
-    cfg.codec_config().add_h264(Pt::from(H264_PT), Some(Pt::from(99u8)), true, 0x42e01f);
+    if meeting {
+        for (pt, rtx, split, profile) in MEETING_H264 {
+            cfg.codec_config().add_h264(Pt::from(pt), Some(Pt::from(rtx)), split, profile);
+        }
+    } else {
+        cfg.codec_config().add_h264(Pt::from(H264_PT), Some(Pt::from(99u8)), true, 0x42e01f);
+    }
     cfg.build(Instant::now())
+}
+
+/// Add an offer's sections to `rtc`: the audio, each video section of
+/// `slots` (sending and receiving, or receiving only), and the media
+/// control plane's data channel. Returns the audio mid, the video mids in
+/// slot order and the channel.
+fn offer_sections(change: &mut str0m::change::SdpApi<'_>, slots: VideoSlots) -> (Mid, Vec<Mid>, ChannelId) {
+    let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+    // Video channels are offered sendrecv like the real client (its join
+    // still declares them recvonly in `mediaDescriptions`); that also gives
+    // each one an ssrc for the `x-ssrc-range` Teams wants. Their stream is
+    // "-", none, as the real client's are (see `sdp::to_teams_offer`). The
+    // sections that only receive have no stream of ours at all.
+    let video_mids: Vec<Mid> = slots
+        .all()
+        .map(|slot| match slots.receives_only(slot) {
+            true => change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None),
+            false => change.add_media(MediaKind::Video, Direction::SendRecv, Some("-".into()), None, None),
+        })
+        .collect();
+    // The media control plane: a data channel the SFU takes video source
+    // requests on (the web client's "main-channel").
+    let data_cid = change.add_channel("main-channel".into());
+    (mid, video_mids, data_cid)
 }
 
 impl RustMedia {
@@ -422,7 +499,7 @@ impl RustMedia {
         set_receive_buffer(&socket);
         let local_addr = socket.local_addr().context("socket local addr")?;
 
-        let mut rtc = new_rtc();
+        let mut rtc = new_rtc(opts.remote_offer.is_none() && opts.slots.for_meeting());
         let cand = Candidate::host(local_addr, "udp").context("host candidate")?;
         rtc.add_local_candidate(cand);
         // Our address as the internet sees it, as a server-reflexive
@@ -478,17 +555,7 @@ impl RustMedia {
             }
             None => {
                 let mut change = rtc.sdp_api();
-                let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
-                // Video channels are offered sendrecv like the real client (its join
-                // still declares them recvonly in `mediaDescriptions`); that also gives
-                // each one an ssrc for the `x-ssrc-range` Teams wants. Their stream is
-                // "-", none, as the real client's are (see `sdp::to_teams_offer`).
-                let video_mids: Vec<Mid> = (0..opts.slots.count())
-                    .map(|_| change.add_media(MediaKind::Video, Direction::SendRecv, Some("-".into()), None, None))
-                    .collect();
-                // The media control plane: a data channel the SFU takes video source
-                // requests on (the web client's "main-channel").
-                let data_cid = change.add_channel("main-channel".into());
+                let (mid, video_mids, data_cid) = offer_sections(&mut change, opts.slots);
                 let (offer, pending) = change.apply().context("no SDP changes to offer")?;
                 let offer_text = offer.to_sdp_string();
                 log::info!("str0m offer: {} bytes, audio mid={mid}, {} video mids", offer_text.len(), video_mids.len());
@@ -538,6 +605,7 @@ impl RustMedia {
                         socket,
                         audio_mid: mid,
                         video_mids,
+                        slots,
                         data_cid,
                         mcp_tx,
                         pending,
@@ -931,6 +999,7 @@ struct NetLoop {
     socket: UdpSocket,
     audio_mid: Mid,
     video_mids: Vec<Mid>,
+    slots: VideoSlots,
     /// Our media control plane channel; none when answering an offer.
     data_cid: Option<ChannelId>,
     mcp_tx: tokio::sync::mpsc::UnboundedSender<McpEvent>,
@@ -1071,6 +1140,7 @@ fn net_loop(n: NetLoop) {
         socket,
         audio_mid: mid,
         video_mids,
+        slots,
         data_cid,
         mcp_tx,
         mut pending,
@@ -1091,7 +1161,7 @@ fn net_loop(n: NetLoop) {
     let relayed_addr = relay.borrow().as_ref().map(|r| r.relayed());
     // Teams slot (1-based) for a video mid; the last section is the share.
     let slot_of = |m: Mid| video_mids.iter().position(|x| *x == m).map(|i| i + 1);
-    let share_slot = video_mids.len();
+    let share_slot = slots.share();
     let (decode_tx, keyframe_rx) = match spawn_video_decoder(video.clone(), recorder.clone(), share_slot) {
         Ok((tx, rx)) => (Some(tx), Some(rx)),
         Err(e) => {
@@ -1472,11 +1542,19 @@ fn net_loop(n: NetLoop) {
             }
             let Some(m) = video_mids.get(f.slot.saturating_sub(1)).copied() else { continue };
             let Some(writer) = rtc.writer(m) else { continue };
-            // Baseline, packetization-mode=1: what the camera encoder produces.
+            // The payload type Teams answers with and wants ours on (its
+            // answer asks for constrained baseline there, packetization-mode
+            // 1: what the encoders produce). A caller's offer may number it
+            // otherwise: then the kind that matches, else any H264.
             let Some(pt) = writer
                 .payload_params()
                 .filter(|p| p.spec().codec == Codec::H264)
-                .find(|p| p.spec().format.packetization_mode == Some(1) && p.spec().format.profile_level_id == Some(0x42e01f))
+                .find(|p| p.pt() == Pt::from(H264_PT))
+                .or_else(|| {
+                    writer.payload_params().filter(|p| p.spec().codec == Codec::H264).find(|p| {
+                        p.spec().format.packetization_mode == Some(1) && p.spec().format.profile_level_id == Some(0x42e01f)
+                    })
+                })
                 .or_else(|| writer.payload_params().find(|p| p.spec().codec == Codec::H264))
                 .map(|p| p.pt())
             else {
@@ -2990,6 +3068,52 @@ mod receive_tests {
         enc.encode(&yuv).expect("encoded").to_vec().into()
     }
 
+    /// One 320×240 picture as another client's encoder might send it:
+    /// x264 at `profile`, no reordering. None where ffmpeg is not there
+    /// to make it (the build image has it).
+    fn picture_at(profile: &str) -> Option<Arc<[u8]>> {
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-frames:v", "1"])
+            .args(["-c:v", "libx264", "-profile:v", profile, "-bf", "0", "-tune", "zerolatency", "-pix_fmt", "yuv420p"])
+            .args(["-f", "h264", "-"])
+            .output()
+            .ok()?;
+        (made.status.success() && !made.stdout.is_empty()).then(|| made.stdout.into())
+    }
+
+    /// The profile a stream says it is, from its sequence parameter set.
+    fn profile_of(stream: &[u8]) -> Option<u8> {
+        let at = stream.windows(4).position(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 7)?;
+        stream.get(at + 4).copied()
+    }
+
+    /// A meeting's sections say they take baseline, main and high H264
+    /// (`MEETING_H264`): a picture at each is decoded.
+    #[test]
+    fn a_picture_at_each_profile_a_meeting_offers_is_decoded() {
+        let video: Arc<Mutex<VideoState>> = Default::default();
+        let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 11).expect("decode thread");
+        let mut seen = 0;
+        for (slot, (profile, idc)) in [("baseline", 66u8), ("main", 77), ("high", 100)].into_iter().enumerate() {
+            let Some(picture) = picture_at(profile) else {
+                eprintln!("no ffmpeg with x264 here; {profile} not tried");
+                continue;
+            };
+            assert_eq!(profile_of(&picture), Some(idc), "{profile}");
+            let slot = slot + 1;
+            tx.send(AccessUnit { mid: Mid::from(slot.to_string().as_str()), slot, key: slot, data: picture }).expect("queued");
+            seen += 1;
+        }
+        drop(tx);
+        // The thread ends having decoded each: none asked for a keyframe.
+        assert!(keyframes.recv_timeout(Duration::from_secs(10)).is_err(), "a picture was not decoded");
+        let frames = video.lock().map(|v| v.frames.len()).unwrap_or(0);
+        assert_eq!(frames, seen);
+        if let Some(f) = video.lock().ok().and_then(|v| v.frames.get(&1).map(|f| (f.width, f.height))) {
+            assert_eq!(f, (320, 240));
+        }
+    }
+
     #[test]
     fn a_received_picture_is_decoded_off_the_network_thread_and_a_broken_one_asks_a_keyframe() {
         let video: Arc<Mutex<VideoState>> = Default::default();
@@ -3032,7 +3156,7 @@ mod renegotiation_tests {
     #[test]
     fn a_callers_reoffers_are_answered_by_the_running_engine() {
         let [first, reoffers @ ..] = FIXTURES;
-        let mut rtc = new_rtc();
+        let mut rtc = new_rtc(false);
         let host = Candidate::host("192.168.1.2:40000".parse().expect("address"), "udp").expect("candidate");
         rtc.add_local_candidate(host);
         let answer = |rtc: &mut Rtc, offer: &str| {
@@ -3054,5 +3178,143 @@ mod renegotiation_tests {
         assert_eq!(ufrag(&answers[1]), ufrag(&a0));
         assert_ne!(ufrag(&answers[2]), ufrag(&a0), "the caller restarted ICE");
         assert_eq!(ufrag(&answers[3]), ufrag(&answers[2]));
+    }
+}
+
+#[cfg(test)]
+mod meeting_offer_tests {
+    use super::*;
+    use crate::call::sdp;
+
+    /// The meeting server's answer to `teams_offer`, as it answers the web
+    /// client's (2026-11-30): every section taken, its own payload types
+    /// whatever was offered (107 and 99), a range of a hundred ssrcs and a
+    /// stream id for each, the receive-only sections answered `sendonly`,
+    /// and the one that stands for more streams with their ssrcs instead
+    /// of a range.
+    fn server_answer(teams_offer: &str) -> String {
+        let mut out = vec!["v=0", "o=- 348530 0 IN IP4 127.0.0.1", "s=session", "c=IN IP4 52.113.27.14", "b=CT:10000000", "t=0 0"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let group = teams_offer.lines().find(|l| l.starts_with("a=group:BUNDLE")).expect("a bundle");
+        out.push(group.to_string());
+        let transport = ["a=rtcp:3480", "a=setup:passive", "a=ice-ufrag:fx00", "a=ice-pwd:fixtureIcePassword000003", "a=rtcp-mux"];
+        let fingerprint = "a=fingerprint:sha-256 AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:03";
+        let mut ssrc = 111_306u32;
+        for (i, section) in teams_offer.split("\r\nm=").skip(1).enumerate() {
+            let kind = section.split_whitespace().next().expect("a kind");
+            let line = |prefix: &str| section.lines().find_map(|l| l.strip_prefix(prefix)).map(str::to_string);
+            let mid = line("a=mid:").expect("a mid");
+            let label = line("a=label:").expect("a label");
+            let multi = section.contains("a=x-multi-stream:");
+            out.push(match kind {
+                "audio" => "m=audio 3480 RTP/SAVP 111 13 101 0 8".to_string(),
+                "video" => "m=video 3480 RTP/SAVP 107 99".to_string(),
+                _ => "m=x-data 3480 RTP/SAVP 127 126".to_string(),
+            });
+            out.push("c=IN IP4 52.113.27.14".to_string());
+            if multi {
+                out.push(format!("a=x-multi-stream:8 {ssrc} 100 50"));
+            }
+            out.push(format!("a=x-source-streamid:{}", 1470 + i));
+            out.extend(transport.iter().map(|l| l.to_string()));
+            out.push(format!("a=label:{label}"));
+            out.push(format!("a=mid:{mid}"));
+            if section.lines().any(|l| l == "a=recvonly") {
+                out.push("a=sendonly".to_string());
+            }
+            match kind {
+                "audio" => out.push("a=rtpmap:111 OPUS/48000/2".to_string()),
+                "video" => out.extend(
+                    [
+                        "a=rtpmap:107 H264/90000",
+                        "a=fmtp:107 profile-level-id=42C01E;packetization-mode=1;max-mbps=108000;max-fs=3600;max-br=2000;max-fps=3000",
+                        "a=rtpmap:99 rtx/90000",
+                        "a=fmtp:99 apt=107;rtx-time=3000",
+                    ]
+                    .map(String::from),
+                ),
+                _ => out.push("a=rtpmap:127 x-data/90000".to_string()),
+            }
+            out.push(fingerprint.to_string());
+            let width = if kind == "audio" { 1 } else { 100 };
+            if !multi {
+                out.push(format!("a=x-ssrc-range:{ssrc}-{}", ssrc + width - 1));
+            }
+            ssrc += if multi { 800 } else { width };
+        }
+        out.push(String::new());
+        out.join("\r\n")
+    }
+
+    /// A meeting's offer has the web client's sections and kinds of H264,
+    /// and the server's answer to them (every section taken, on its own
+    /// payload types) is one the engine accepts: each camera slot named,
+    /// and what we send goes on the payload type the answer asks for.
+    #[test]
+    fn a_meetings_offer_is_the_web_clients_and_its_answer_is_taken() {
+        let slots = VideoSlots::MEETING;
+        let mut rtc = new_rtc(true);
+        let host = Candidate::host("192.168.1.2:40000".parse().expect("address"), "udp").expect("candidate");
+        rtc.add_local_candidate(host);
+        let mut change = rtc.sdp_api();
+        let (_, video_mids, _) = offer_sections(&mut change, slots);
+        let (offer, pending) = change.apply().expect("an offer");
+        let raw = offer.to_sdp_string();
+        let teams = sdp::to_meeting_offer(&raw);
+
+        let sections: Vec<&str> = teams.split("\r\nm=").skip(1).collect();
+        assert_eq!(sections.len(), 13, "audio, eleven video, data");
+        let video: Vec<&str> = sections.iter().copied().filter(|s| s.starts_with("video ")).collect();
+        assert_eq!(video.len(), slots.count());
+        for (i, section) in video.iter().enumerate() {
+            let slot = i + 1;
+            assert!(section.contains(&format!("a=mid:{slot}\r\n")), "slot {slot} is mid {slot}");
+            assert!(section.starts_with("video 40000 RTP/SAVP 107 102 104 114 116 39 99 103 105 115 117 40\r\n"), "{}", section.lines().next().unwrap_or(""));
+            assert!(section.contains("a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f;max-fs=8160;max-mbps=244800;max-fps="));
+            assert!(section.contains("a=fmtp:39 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f\r\n"));
+            assert_eq!(section.matches("a=rtcp-fb:").count(), 5);
+            let label = if slot == slots.share() { "applicationsharing-video" } else { "main-video" };
+            assert!(section.contains(&format!("a=label:{label}\r\n")), "slot {slot}");
+            match slots.receives_only(slot) {
+                true => {
+                    assert!(section.contains("a=recvonly\r\n") && section.contains("a=ssrc:1 cname:"), "slot {slot}");
+                    assert_eq!(section.matches("a=ssrc:").count(), 1, "slot {slot}");
+                }
+                false => assert!(section.contains("a=sendrecv\r\n") && section.contains("a=ssrc-group:FID "), "slot {slot}"),
+            }
+        }
+        // Cameras 7 to 9 receive only, each with the range 1 to 1; the
+        // tenth section stands for eight more streams and has no range.
+        for slot in 7..=9 {
+            assert!(video[slot - 1].contains("a=x-ssrc-range:1-1\r\n"), "slot {slot}");
+            assert!(!video[slot - 1].contains("a=x-multi-stream"), "slot {slot}");
+        }
+        assert!(video[9].contains("a=x-multi-stream:8 1 1 1\r\n") && !video[9].contains("a=x-ssrc-range:"));
+        assert_eq!(slots.described().collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6, 11]);
+
+        let answer = server_answer(&teams);
+        for slot in slots.all() {
+            assert!(sdp::source_stream_id(&answer, &slot.to_string()).is_some(), "slot {slot} has a stream id");
+        }
+        let templated = sdp::from_teams_answer(&raw, &answer);
+        let parsed = SdpAnswer::from_sdp_string(&templated).expect("the answer parses");
+        rtc.sdp_api().accept_answer(pending, parsed).expect("the answer is accepted");
+        for (i, mid) in video_mids.iter().enumerate() {
+            let slot = i + 1;
+            let media = rtc.media(*mid).expect("the section is kept");
+            let want = if slots.receives_only(slot) { Direction::RecvOnly } else { Direction::SendRecv };
+            assert_eq!(media.direction(), want, "slot {slot}");
+            // The server's ssrcs for the section are declared on it.
+            if slot != 10 {
+                assert!(templated.contains(&format!("a=ssrc:{} cname:teams-sfu", 111_307 + 100 * if slot < 10 { slot as u32 - 1 } else { 17 })), "slot {slot}");
+            }
+        }
+        // Ours goes out on 107, a kind of H264, and any offered kind is
+        // taken coming in.
+        let writer = rtc.writer(video_mids[0]).expect("a writer for the camera");
+        let h264: Vec<u8> = writer.payload_params().filter(|p| p.spec().codec == Codec::H264).map(|p| *p.pt()).collect();
+        assert_eq!(h264, vec![107, 102, 104, 114, 116, 39]);
     }
 }

@@ -413,7 +413,7 @@ async fn main() -> Result<()> {
             let shaped = tokio::task::spawn_blocking(move || {
                 let call = teams_call::call::media::RustMedia::new(opts)?;
                 let raw = call.create_offer()?;
-                anyhow::Ok(teams_call::call::sdp::to_teams_offer(&raw))
+                anyhow::Ok(teams_call::call::sdp::to_meeting_offer(&raw))
             })
             .await??;
             println!("{shaped}");
