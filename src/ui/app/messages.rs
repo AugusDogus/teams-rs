@@ -1296,9 +1296,9 @@ impl AppRoot {
             .gap(px(1.))
             .p(px(3.))
             .rounded(px(8.))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.border_strong)
+            // (On the glass every overlay floats on, at the opacity the
+            // settings give it.)
+            .map(|d| t.glass(d))
             .child(zone_recorder(&chat!(self).msg_hover.panel_zone));
         for key in self.top_reactions() {
             let mine = msg.reactions.iter().any(|(k, _, m)| *k == key && *m);
@@ -1785,9 +1785,7 @@ impl AppRoot {
                             .flex()
                             .items_center()
                             .rounded(px(6.))
-                            .bg(t.raised)
-                            .border_1()
-                            .border_color(t.border_strong)
+                            .map(|d| t.glass(d))
                             .text_size(px(11.5))
                             .text_color(t.text_secondary)
                             .child(div().min_w_0().truncate().child(url))
@@ -1860,13 +1858,16 @@ impl AppRoot {
                     // Scrolled up into history: the round button back to the
                     // newest, centred just above the composer.
                     .when(!chat!(self).messages.is_empty() && !chat!(self).transcript_list.is_following_tail(), |d| {
-                        // The hover wash flattened onto the raised colour: as a
-                        // 5 % tint on its own it left the button see-through
-                        // over the messages it floats on.
-                        let hover_bg = crate::theme::mix(t.raised, gpui::Hsla { a: 1., ..t.overlay }, t.overlay.a);
-                        // Pressed: a stronger solid fill, not a dimming of the
-                        // button (which likewise showed the messages through).
-                        let active_bg = crate::theme::mix(t.raised, gpui::Hsla { a: 1., ..t.overlay }, t.overlay.a * 2.5);
+                        // On the glass every overlay floats on. The hover wash
+                        // is flattened onto the glass's colour at the glass's
+                        // own opacity: as a 5 % tint on its own it was the
+                        // button's whole fill, and the messages showed sharp
+                        // through it.
+                        let glass = t.glass_surface().surface;
+                        let washed = |by: f32| gpui::Hsla { a: glass.a, ..crate::theme::mix(gpui::Hsla { a: 1., ..glass }, gpui::Hsla { a: 1., ..t.overlay }, (t.overlay.a * by).min(1.)) };
+                        let hover_bg = washed(1.);
+                        // Pressed: a stronger fill, not a dimming of the button.
+                        let active_bg = washed(2.5);
                         d.child(
                             div()
                                 .absolute()
@@ -1884,9 +1885,7 @@ impl AppRoot {
                                         .occlude()
                                         .size(px(34.))
                                         .rounded_full()
-                                        .bg(t.raised)
-                                        .border_1()
-                                        .border_color(t.border_strong)
+                                        .map(|d| t.glass(d))
                                         .flex()
                                         .items_center()
                                         .justify_center()

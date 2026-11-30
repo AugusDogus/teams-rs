@@ -1096,9 +1096,7 @@ impl AppRoot {
                     .px(px(24.))
                     .py(px(18.))
                     .rounded(px(12.))
-                    .bg(t.raised)
-                    .border_1()
-                    .border_color(t.border_strong)
+                    .map(|d| t.glass(d))
                     .child(icon("paperclip", 28., t.accent))
                     .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("Drop to attach"))
                     .child(div().text_size(px(12.)).text_color(t.text_tertiary).child(format!("Staged on the message to {}", chat!(self).selected_title))),
