@@ -2242,11 +2242,7 @@ impl AppRoot {
                                 .when(followed && receipt_held, |d| d.invisible())
                                 .child(self.header_stand_in(
                                     msg,
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(t.text_tertiary)
-                                        .child(clock_time(msg))
-                                        .into_any_element(),
+                                    timed(self.pane, msg, div().text_size(px(11.5)).text_color(t.text_tertiary).child(clock_time(msg))).into_any_element(),
                                 ))
                                 .when_some(receipt, |d, receipt| d.child(self.receipt_el(receipt, &seen_by, ix, &t, cx))),
                         )),
@@ -2289,7 +2285,7 @@ impl AppRoot {
                 .pt(px(if run == Run::ContinuesLater { 12. } else { 7. } + if bubble { 0. } else { 7. }))
                 .flex()
                 .justify_end()
-                .child(div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at))
+                .child(timed(self.pane, msg, div().invisible().group_hover(row_group.clone(), |d| d.visible()).text_size(px(10.)).text_color(t.text_tertiary).child(at)))
                 .into_any_element()
         } else {
             let avatar = self.avatar_el(&self.shown_name(&sender_name), sender_id.as_deref().unwrap_or(&sender_name), sender_id.as_deref(), FACE, cx);
@@ -2356,12 +2352,7 @@ impl AppRoot {
                                         .text_color(t.text)
                                         .child(header_name),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(t.text_tertiary)
-                                        .child(clock_time(msg)),
-                                )
+                                .child(timed(self.pane, msg, div().text_size(px(12.)).text_color(t.text_tertiary).child(clock_time(msg))))
                                 .into_any_element(),
                         ))
                     })
@@ -2620,6 +2611,33 @@ fn clock_time(msg: &MessageVm) -> String {
     match chrono::DateTime::parse_from_rfc3339(&msg.iso).map(|d| d.with_timezone(&chrono::Local)) {
         Ok(d) => d.format("%-I:%M %p").to_string(),
         Err(_) => msg.time.clone(),
+    }
+}
+
+/// A moment's day and time in full, as the tip on a message's time says
+/// it (the time drawn is the time alone: the day is its divider's, which
+/// may be far up the transcript).
+fn in_full<Tz: chrono::TimeZone>(at: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    at.format("%A, %B %-d, %Y at %-I:%M %p").to_string()
+}
+
+/// A message's time as drawn, with its day and time in full shown while
+/// the pointer rests on it.
+fn timed(pane: Pane, msg: &MessageVm, time: gpui::Div) -> gpui::Stateful<gpui::Div> {
+    let whole = chrono::DateTime::parse_from_rfc3339(&msg.iso).ok().map(|d| SharedString::from(in_full(&d.with_timezone(&chrono::Local))));
+    time.id(SharedString::from(format!("time-{}-{}", pane as usize, msg.id)))
+        .when_some(whole, |d, whole| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(whole.clone()).build(window, cx)))
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn a_time_in_full_names_its_day() {
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-24T09:00:41-06:00").expect("a date");
+        assert_eq!(super::in_full(&at), "Tuesday, November 24, 2026 at 9:00 AM");
     }
 }
 
