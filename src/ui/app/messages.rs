@@ -1800,21 +1800,20 @@ impl AppRoot {
                             .top_0()
                             .left_0()
                             .right_0()
-                            // (Solid for the pill's own height where a day
-                            // is pinned, then fading: the pill never sits
-                            // on half a line.)
-                            .h(px(if top_day.is_some() { 44. } else { 20. }))
-                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, if top_day.is_some() { 0.6 } else { 0. }), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
+                            // (The same with a day pinned: its pill floats
+                            // over the messages by itself. A band of the
+                            // page's ground behind it, solid for the pill's
+                            // height, read as a bar across the chat.)
+                            .h(px(20.))
+                            .bg(gpui::linear_gradient(180., gpui::linear_color_stop(t.canvas, 0.), gpui::linear_color_stop(Hsla { a: 0., ..t.canvas }, 1.))),
                     )
                     // The day of what is at the top, once its divider has
                     // scrolled away: a heading gives the time alone, and
                     // this says of which day.
                     .children(top_day.clone().map(|day| {
-                        // A band docked under the header on the page's own
-                        // ground, closed by a hairline: what scrolls up
-                        // goes under a clean edge, as it does the header's.
-                        // (A pill, with no rule of its own under the
-                        // header's: what scrolls up fades out behind it.)
+                        // A pill by itself, with no band or rule of its
+                        // own under the header's: the messages scroll
+                        // behind it.
                         div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
                             div()
                                 .h(px(22.))
