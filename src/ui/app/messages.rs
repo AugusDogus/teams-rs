@@ -2018,6 +2018,9 @@ impl AppRoot {
         let in_card = self.pane != Pane::Thread && msg.thread_root.as_deref() == Some(msg.id.as_str());
         let room = pane_w - 2. * crate::ui::composer::SIDE_PAD - FACE - FACE_GAP - if in_card { 2. * 16. } else { 0. };
         let picture_w = if pane_w > 0. { picture_w.min(room.max(120.)) } else { picture_w };
+        // (A file's or a link's card keeps to the same room, inside a
+        // bubble's padding where there is one.)
+        let card_room = if pane_w > 0. { (room - if self.prefs.own_bubbles { 2. * 12. } else { 0. }).max(120.) } else { f32::MAX };
         let mut pictures: Vec<Option<AnyElement>> = self
             .render_msg_images(msg, &t, picture_w, image_only.then(|| context.clone()), cx)
             .into_iter()
@@ -2131,8 +2134,8 @@ impl AppRoot {
             .collect();
         let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =
             if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
-        let mut file_cards = self.render_file_cards(msg, &t, cx);
-        file_cards.extend(self.render_link_cards(msg, &t, cx));
+        let mut file_cards = self.render_file_cards(msg, card_room, &t, cx);
+        file_cards.extend(self.render_link_cards(msg, card_room, &t, cx));
         if own_bubble {
             // Our messages sent within minutes of each other are one run:
             // close together, timed once under the last.

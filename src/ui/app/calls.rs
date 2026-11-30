@@ -1490,17 +1490,23 @@ impl AppRoot {
         // A quiet line across the reading column, not a card: a meeting's
         // sessions mark time between its messages without weighing as
         // much as one.
+        // In a pane too narrow for the line (a meeting's chat beside its
+        // call) it breaks between its pieces, each whole: what it is, its
+        // time, the button.
         let band = h_flex()
             .w_full()
             // (As far under the day's label as the next day's is under it.)
             .mt(px(8.))
-            .h(px(24.))
-            .gap(px(7.))
+            .min_h(px(24.))
+            .flex_wrap()
+            .gap_x(px(7.))
+            .gap_y(px(3.))
             .items_center()
             .justify_center()
             .text_size(px(12.))
-            .text_color(t.text_tertiary)
-            .child(icon("video", 13., t.text_tertiary));
+            .text_color(t.text_tertiary);
+        let piece = || h_flex().flex_none().gap(px(7.)).items_center();
+        let named = |name: &'static str| piece().child(icon("video", 13., t.text_tertiary)).child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(name));
         let band = if event.ended {
             let end = local(&msg.iso);
             let start = end.zip(event.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
@@ -1524,15 +1530,15 @@ impl AppRoot {
                     of_chat && local(&entry.started).is_some_and(|began| began >= s - chrono::Duration::minutes(10) && began <= e)
                 })
             });
-            band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting ended"))
-                .child(div().child(span))
-                .when_some(event.duration_secs, |r, secs| r.child("·").child(div().child(short_duration(secs))))
+            band.child(named("Meeting ended"))
+                .child(piece().child(div().child(span)).when_some(event.duration_secs, |r, secs| r.child("·").child(div().child(short_duration(secs)))))
                 .children(recording.map(|entry| {
                     let id = entry.id.clone();
                     let hover_bg = t.overlay;
                     h_flex()
                         .id(SharedString::from(format!("call-recording-{}", entry.id)))
                         .ml(px(4.))
+                        .flex_none()
                         .h(px(22.))
                         .px(px(8.))
                         .gap(px(5.))
@@ -1555,13 +1561,17 @@ impl AppRoot {
             // has them (the last thing in the transcript agrees with it).
             let live = self.live_meeting().filter(|live| live.call_id == event.call_id);
             let join_url = live.as_ref().and_then(|_| chat!(self).selected.as_deref()).and_then(|id| self.find_chat(id)).and_then(|chat| chat.meeting_join_url.clone());
-            band.child(div().font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child("Meeting started"))
-                .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
-                .when_some(live, |r, live| r.child("·").child(div().child(live_elapsed(live.started_ms))))
+            band.child(named("Meeting started"))
+                .child(
+                    piece()
+                        .child(div().child(local(&msg.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| msg.time.clone())))
+                        .when_some(live, |r, live| r.child("·").child(div().child(live_elapsed(live.started_ms)))),
+                )
                 .children(join_url.map(|url| {
                     div()
                         .id("transcript-join")
                         .ml(px(4.))
+                        .flex_none()
                         .h(px(22.))
                         .px(px(10.))
                         .flex()

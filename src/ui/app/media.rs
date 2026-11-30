@@ -3,6 +3,9 @@ use super::*;
 
 /// The height of a text-like or spreadsheet file card's inline preview.
 pub(super) const TEXT_H: f32 = 214.;
+/// A video's tile in its card, where the pane has the room.
+const VIDEO_W: f32 = 376.;
+const VIDEO_H: f32 = 212.;
 
 impl AppRoot {
     /// Fetch the full-resolution rendition of an image for the lightbox (the
@@ -721,11 +724,11 @@ impl AppRoot {
 
     /// The video playing in its card: the picture at the tile's size with
     /// the compact controls along its bottom.
-    pub(super) fn render_inline_video(&self, view: &VideoPlayerView, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_inline_video(&self, view: &VideoPlayerView, w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut tile = div()
             .relative()
-            .w(px(376.))
-            .h(px(212.))
+            .w(px(w))
+            .h(px(VIDEO_H * w / VIDEO_W))
             .rounded(px(6.))
             .overflow_hidden()
             .bg(gpui::black())
@@ -904,8 +907,10 @@ impl AppRoot {
 
     /// A message's link preview cards: picture, title, description and
     /// site, under the text like the official client's; a click opens the
-    /// link.
-    pub(super) fn render_link_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// link. `room` is the width the pane has for one: a card is no wider
+    /// (a percentage cap does nothing here, the column being as wide as
+    /// what is in it).
+    pub(super) fn render_link_cards(&self, msg: &MessageVm, room: f32, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hover_bg = t.overlay;
         msg.links
             .iter()
@@ -929,7 +934,7 @@ impl AppRoot {
                     .group(card_group.clone())
                     .relative()
                     .mt(px(6.))
-                    .map(|d| if slim { d.max_w(px(420.)) } else { d.w(px(360.)) })
+                    .map(|d| if slim { d.max_w(px(420f32.min(room))) } else { d.w(px(360f32.min(room))) })
                     .max_w_full()
                     .rounded(px(8.))
                     .overflow_hidden()
@@ -1039,7 +1044,7 @@ impl AppRoot {
         cx.notify();
     }
 
-    pub(super) fn render_file_cards(&self, msg: &MessageVm, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_file_cards(&self, msg: &MessageVm, room: f32, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hover_bg = t.overlay;
         msg.files
             .iter()
@@ -1069,13 +1074,18 @@ impl AppRoot {
                         .child(label)
                         .into_any_element()
                 };
-                const IMAGE_W: f32 = 360.;
-                const IMAGE_H: f32 = 240.;
+                // A card is as wide as the pane has room for, and what it
+                // shows keeps its shape inside it (less the card's padding
+                // and border).
+                let inside = |card: f32| card.min(room) - 2. * 11.;
+                let image_w = 360f32.min(inside(400.));
+                let image_h = 240. * image_w / 360.;
+                let video_w = VIDEO_W.min(inside(400.));
                 let video_tile = |poster: Option<Arc<gpui::Image>>| {
                     div()
                         .relative()
-                        .w(px(376.))
-                        .h(px(212.))
+                        .w(px(video_w))
+                        .h(px(VIDEO_H * video_w / VIDEO_W))
                         .rounded(px(6.))
                         .overflow_hidden()
                         .bg(gpui::black())
@@ -1120,8 +1130,8 @@ impl AppRoot {
                     (Some(FilePreview::Image(image)), _) => (
                         Some(
                             div()
-                                .w(px(IMAGE_W))
-                                .h(px(IMAGE_H))
+                                .w(px(image_w))
+                                .h(px(image_h))
                                 .rounded(px(6.))
                                 .overflow_hidden()
                                 .bg(t.inset)
@@ -1132,14 +1142,14 @@ impl AppRoot {
                     ),
                     (Some(FilePreview::Video { .. }), _) if inline_here => {
                         let view = self.video_player.as_ref().expect("checked");
-                        (Some(self.render_inline_video(view, t, cx)), true)
+                        (Some(self.render_inline_video(view, video_w, t, cx)), true)
                     }
                     (Some(FilePreview::Video { poster }), _) => (Some(video_tile(poster.clone())), true),
                     (Some(FilePreview::Sheet(book)), _) => (Some(self.render_sheet_card(book, t)), true),
                     (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Text) | Some(PreviewKind::Sheet)) => (Some(skeleton(None, TEXT_H, why.clone())), true),
-                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, why.clone())), true),
+                    (Some(FilePreview::Unavailable(why)), Some(PreviewKind::Image)) => (Some(skeleton(Some(image_w), image_h, why.clone())), true),
                     (_, Some(PreviewKind::Text) | Some(PreviewKind::Sheet)) => (Some(skeleton(None, TEXT_H, "Loading preview…".into())), true),
-                    (_, Some(PreviewKind::Image)) => (Some(skeleton(Some(IMAGE_W), IMAGE_H, "Loading preview…".into())), true),
+                    (_, Some(PreviewKind::Image)) => (Some(skeleton(Some(image_w), image_h, "Loading preview…".into())), true),
                     (_, Some(PreviewKind::Video)) if !pending => (Some(video_tile(None)), true),
                     _ => (None, false),
                 };
@@ -1217,7 +1227,7 @@ impl AppRoot {
                 v_flex()
                     .id(SharedString::from(format!("file-{}-{n}", msg.id)))
                     .mt(px(6.))
-                    .w(px(if wide { 400. } else { 300. }))
+                    .w(px(if wide { 400f32 } else { 300. }.min(room)))
                     .max_w_full()
                     .gap(px(8.))
                     .px(px(10.))
