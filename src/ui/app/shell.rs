@@ -321,12 +321,20 @@ impl AppRoot {
         };
         // You: a chat of your own with something new is the pip, what is
         // waiting on you the number.
-        let home_lit = space == SidebarSpace::Home;
+        // A tile is lit while its space's chats are what the window shows:
+        // on another page (the calendar, the recordings, Activity) none
+        // is, that page's own button being the one lit.
+        let on_chats = self.view == AppView::Chat;
+        let home_lit = on_chats && space == SidebarSpace::Home;
         // What is waiting on you is listed in the sidebar, under its own
-        // count: your space shown, the sidebar out, neither a filter's
-        // matches nor the calendar's agenda in the list's place.
-        let waiting_listed =
-            home_lit && !self.sidebar_collapsed && !self.sidebar_filter_active() && !(self.view == AppView::Calendar && self.prefs.calendar_agenda_open);
+        // count: your space shown, the sidebar out, and none of a filter's
+        // matches, the calendar's agenda or what is unread beside the
+        // Activity feed in the list's place.
+        let waiting_listed = space == SidebarSpace::Home
+            && !self.sidebar_collapsed
+            && !self.sidebar_filter_active()
+            && !(self.view == AppView::Calendar && self.prefs.calendar_agenda_open)
+            && self.view != AppView::Activity;
         let chat_unread = self.unread_chats().iter().any(|c| !teams_model::is_channel(&c.id));
         let home = tile(
             "strip-home".into(),
@@ -353,7 +361,7 @@ impl AppRoot {
             .map(|(team, label)| {
                 let hue = (ids.iter().position(|id| **id == team.id).unwrap_or(0) as f32 * 0.381_966).fract();
                 let color = gpui::hsla(hue, 0.5, if (0.11..0.53).contains(&hue) { 0.36 } else { 0.45 }, 1.0);
-                let lit = space == SidebarSpace::Team(team.id.clone());
+                let lit = on_chats && space == SidebarSpace::Team(team.id.clone());
                 let unread = !self.team_muted(&team.id) && team.channels.iter().any(|c| c.unread && !c.muted && !self.locally_muted(&c.id));
                 let (id, menu_id) = (team.id.clone(), team.id.clone());
                 tile(
