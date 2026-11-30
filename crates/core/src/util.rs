@@ -1324,7 +1324,11 @@ mod href_tests {
             "links": "[]",
         });
         let kept = super::kept_properties(Some(&held));
-        assert_eq!(kept.keys().map(String::as_str).collect::<Vec<_>>(), vec!["importance", "subject", "files"]);
+        // (In whatever order the map keeps them: by name here, as given where
+        // another crate in the build turns serde_json's `preserve_order` on.)
+        let mut keys: Vec<&str> = kept.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["files", "importance", "subject"]);
         let links = "[{\"itemid\":\"0\",\"url\":\"https://x.io/a?b=1&amp;c=2\"},{\"itemid\":\"1\",\"url\":\"https://gone.io\"}]";
         let sent = super::edit_properties(&kept, Some(links), "<p>see <a href=\"https://x.io/a?b=1&amp;c=2\">x</a></p>", None);
         assert_eq!(
