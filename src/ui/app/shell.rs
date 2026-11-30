@@ -1615,6 +1615,8 @@ impl AppRoot {
             )
             // Mark all read, at the bar's end over the feed.
             .when(self.view == AppView::Activity, |bar| bar.child(div().flex_1()).children(self.render_mark_all_read(cx)))
+            // List or grid, at the bar's end over the recordings.
+            .when(self.view == AppView::Recordings && self.recorded.open.is_none(), |bar| bar.child(div().flex_1()).child(self.render_recordings_layout_switch(cx)))
             .when(self.view == AppView::Calendar, |bar| {
                 // The space between the dates and the views moves the
                 // window; the views and New sit at the right, as the

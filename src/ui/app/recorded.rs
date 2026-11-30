@@ -246,10 +246,8 @@ impl AppRoot {
                 }))
                 .into_any_element();
         }
-        // Prototypes of a list, for choosing among (2026-11-30):
-        // TEAMS_DEBUG_REC_LIST=a|b|c shows one in the grid's place.
-        if let Ok(kind) = std::env::var("TEAMS_DEBUG_REC_LIST") {
-            return self.recordings_list_prototype(&kind, &entries, &t, cx);
+        if self.prefs.recordings_layout == RecordingsLayout::List {
+            return self.recordings_list(&entries, &t, cx);
         }
         for e in entries {
             grid = grid.child(self.recording_card(&e, card_w, &t, cx));
@@ -257,182 +255,144 @@ impl AppRoot {
         div().id("recordings-grid").a11y_list("Recordings").size_full().overflow_y_scroll().child(grid).into_any_element()
     }
 
-    /// A list of the recordings, three ways (see `render_recordings`):
-    /// "a" a file list with columns, "b" rows under the week or month
-    /// they were made in, "c" rows with the grid's picture beside them.
-    fn recordings_list_prototype(&self, kind: &str, entries: &[Entry], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The page's layouts as a two-way switch in the top bar.
+    pub(super) fn render_recordings_layout_switch(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let mut switch = h_flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(t.overlay);
+        for (id, name, glyph, layout) in [("rec-as-list", "List", "layout-list", RecordingsLayout::List), ("rec-as-grid", "Grid", "layout-grid", RecordingsLayout::Grid)] {
+            let on = self.prefs.recordings_layout == layout;
+            switch = switch.child(
+                div()
+                    .id(id)
+                    .a11y_toggle(name, on)
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(name).build(window, cx))
+                    .w(px(28.))
+                    .h(px(22.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(on, |d| crate::ui::look::lit_segment(d, &t))
+                    .child(icon(glyph, 14., if on { t.text } else { t.text_secondary }))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.prefs.recordings_layout != layout {
+                            this.prefs.recordings_layout = layout;
+                            this.prefs.save();
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        switch.into_any_element()
+    }
+
+    /// The recordings as a list: a row each under the week or month it
+    /// was made in, its picture small before when it was, what it was and
+    /// who was in it. A transcript is said of only where it is not simply
+    /// there (on its way, failed, or none): the word on every row said
+    /// nothing.
+    fn recordings_list(&self, entries: &[Entry], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use chrono::Datelike as _;
         let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
-        let status = |e: &Entry| -> (String, Hsla) {
-            match (crate::transcribe::progress(&e.dir), e.has_transcript) {
-                (Some(Progress::Failed(why)), _) => (format!("Failed: {why}"), t.danger),
-                (Some(p), _) => (progress_label(&p), t.text_secondary),
-                (None, true) => ("Transcript".into(), t.text_secondary),
-                (None, false) => ("No transcript".into(), t.text_ghost),
-            }
-        };
         let others = |e: &Entry| -> Vec<String> { e.participants.iter().filter(|name| **name != e.me).cloned().collect() };
         let face = |name: &str, size: f32| {
             let id = self.names.iter().find(|(_, known)| known.as_str() == name).map(|(id, _)| id.as_str());
             self.look().avatar_el(&self.shown_name(name), id.unwrap_or(name), id, size)
         };
-        // The faces of who was in it, overlapping, and how many more.
-        let faces = |e: &Entry, size: f32, most: usize| {
+        let today = chrono::Local::now().date_naive();
+        let mut list = v_flex().px(px(22.)).py(px(16.));
+        let mut heading = String::new();
+        for e in entries {
             let people = others(e);
-            h_flex()
-                .flex_none()
-                .items_center()
-                .children(people.iter().take(most).enumerate().map(|(n, name)| {
-                    div().when(n > 0, |d| d.ml(px(-size * 0.28))).rounded_full().border_2().border_color(t.canvas).child(face(name, size))
-                }))
-                .when(people.len() > most, |d| d.child(div().ml(px(5.)).text_size(px(11.5)).text_color(t.text_tertiary).child(format!("+{}", people.len() - most))))
-        };
-        // "With Julian, Henry and 3 more", by first names.
-        let with = |e: &Entry| -> String {
-            let people = others(e);
+            let at = local(&e.started);
+            let under = match at.map(|d| d.date_naive()) {
+                Some(d) if d.iso_week() == today.iso_week() => "This week".to_string(),
+                Some(d) if d.iso_week() == (today - chrono::Duration::days(7)).iso_week() => "Last week".to_string(),
+                Some(d) if d.year() == today.year() => d.format("%B").to_string(),
+                Some(d) => d.format("%B %Y").to_string(),
+                None => "Undated".to_string(),
+            };
+            if under != heading {
+                list = list.child(
+                    div()
+                        .pt(px(if heading.is_empty() { 0. } else { 18. }))
+                        .pb(px(6.))
+                        .px(px(10.))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_tertiary)
+                        .child(under.to_uppercase()),
+                );
+                heading = under;
+            }
+            // The screen shared, or who was there, small.
+            let thumb = e.dir.join("share.png");
+            let frame = div().w(px(64.)).h(px(36.)).flex_none().rounded(px(5.)).overflow_hidden().bg(t.inset).border_1().border_color(t.border);
+            let picture = if thumb.is_file() {
+                frame.child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover))
+            } else {
+                frame.flex().items_center().justify_center().gap(px(3.)).map(|d| {
+                    if people.is_empty() { d.child(icon("mic", 15., t.text_ghost)) } else { d.children(people.iter().take(2).map(|name| face(name, 20.))) }
+                })
+            };
+            // "With Julian, Henry and 3 more", by first names.
             let first = |name: &String| self.shown_name(name).split_whitespace().next().unwrap_or("").to_string();
-            match people.len() {
-                0 => "Just you".into(),
+            let with = match people.len() {
+                0 => "Just you".to_string(),
                 1..=3 => format!("With {}", people.iter().map(first).collect::<Vec<_>>().join(", ")),
                 n => format!("With {} and {} more", people.iter().take(2).map(first).collect::<Vec<_>>().join(", "), n - 2),
-            }
-        };
-        // The grid's picture, `w` wide: the screen shared, or who was there.
-        let picture = |e: &Entry, w: f32| -> AnyElement {
-            let h = (w * 9. / 16.).round();
-            let thumb = e.dir.join("share.png");
-            let frame = div().w(px(w)).h(px(h)).flex_none().rounded(px(6.)).overflow_hidden().bg(t.inset).border_1().border_color(t.border);
-            if thumb.is_file() {
-                frame.child(gpui::img(thumb).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element()
-            } else {
-                let people = others(e);
-                let size = (h * 0.5).clamp(12., 40.);
-                frame
-                    .flex()
+            };
+            let transcript = match (crate::transcribe::progress(&e.dir), e.has_transcript) {
+                (Some(Progress::Failed(why)), _) => Some((format!("Transcript failed: {why}"), t.danger)),
+                (Some(p), _) => Some((progress_label(&p), t.text_secondary)),
+                (None, false) => Some(("No transcript".to_string(), t.text_tertiary)),
+                (None, true) => None,
+            };
+            let day = at.map(|d| d.format("%a, %b %-d").to_string()).unwrap_or_default();
+            let time = at.map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_default();
+            let said = format!("{day}, {time} · {} · {with}", short_duration(e.seconds));
+            let (id, hover_bg) = (e.id.clone(), t.overlay);
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("rec-{}", e.id)))
+                    .a11y_button(e.title.clone())
+                    .aria_description(said)
+                    .h(px(52.))
+                    .px(px(10.))
+                    .gap(px(14.))
                     .items_center()
-                    .justify_center()
-                    .gap(px(size * 0.18))
-                    .map(|d| if people.is_empty() { d.child(icon("mic", size * 0.8, t.text_ghost)) } else { d.children(people.iter().take(3).map(|name| face(name, size))) })
-                    .into_any_element()
-            }
-        };
-        let hover_bg = t.overlay;
-        let open = |e: &Entry, row: gpui::Div| {
-            let id = e.id.clone();
-            row.id(SharedString::from(format!("rec-{}", e.id)))
-                .a11y_button(e.title.clone())
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_recording(&id, cx)))
-        };
-        let title = |e: &Entry, size: f32| div().min_w_0().truncate().text_size(px(size)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(self.name_clip(div()).child(e.title.clone()));
-        let mut list = v_flex().px(px(22.)).py(px(16.));
-        match kind {
-            // A file list: a line each, in columns under their names.
-            "a" => {
-                let cell = |w: f32| div().w(px(w)).flex_none().text_size(px(12.)).text_color(t.text_secondary);
-                list = list.child(
-                    h_flex()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .gap(px(12.))
-                        .items_center()
-                        .border_b_1()
-                        .border_color(t.border)
-                        .text_size(px(11.5))
-                        .text_color(t.text_tertiary)
-                        .child(div().flex_1().child("Name"))
-                        .child(div().w(px(140.)).flex_none().child("Recorded"))
-                        .child(div().w(px(84.)).flex_none().child("Length"))
-                        .child(div().w(px(104.)).flex_none().child("People"))
-                        .child(div().w(px(120.)).flex_none().child("Transcript")),
-                );
-                for e in entries {
-                    let (word, tone) = status(e);
-                    let when = local(&e.started).map(|d| d.format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default();
-                    let row = h_flex()
-                        .h(px(44.))
-                        .px(px(10.))
-                        .gap(px(12.))
-                        .items_center()
-                        .border_b_1()
-                        .border_color(t.border)
-                        .child(h_flex().flex_1().min_w_0().gap(px(10.)).items_center().child(picture(e, 50.)).child(title(e, 13.)))
-                        .child(cell(140.).child(when))
-                        .child(cell(84.).child(short_duration(e.seconds)))
-                        .child(div().w(px(104.)).flex_none().child(faces(e, 20., 3)))
-                        .child(div().w(px(120.)).flex_none().truncate().text_size(px(12.)).text_color(tone).child(word));
-                    list = list.child(open(e, row));
-                }
-            }
-            // Under the week or month they were made in: when, what, who.
-            "b" => {
-                let today = chrono::Local::now().date_naive();
-                let week = |d: chrono::NaiveDate| d.iso_week();
-                let mut heading = String::new();
-                for e in entries {
-                    let at = local(&e.started);
-                    let under = match at.map(|d| d.date_naive()) {
-                        Some(d) if week(d) == week(today) => "This week".to_string(),
-                        Some(d) if week(d) == week(today - chrono::Duration::days(7)) => "Last week".to_string(),
-                        Some(d) if d.year() == today.year() => d.format("%B").to_string(),
-                        Some(d) => d.format("%B %Y").to_string(),
-                        None => "Undated".to_string(),
-                    };
-                    if under != heading {
-                        list = list.child(div().pt(px(if heading.is_empty() { 0. } else { 18. })).pb(px(6.)).px(px(10.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text_tertiary).child(under.to_uppercase()));
-                        heading = under;
-                    }
-                    let (word, tone) = status(e);
-                    let row = h_flex()
-                        .h(px(52.))
-                        .px(px(10.))
-                        .gap(px(14.))
-                        .items_center()
-                        .rounded(px(8.))
-                        .child(
-                            v_flex()
-                                .w(px(92.))
-                                .flex_none()
-                                .child(div().text_size(px(13.)).text_color(t.text).child(at.map(|d| d.format("%a, %b %-d").to_string()).unwrap_or_default()))
-                                .child(div().text_size(px(11.5)).text_color(t.text_tertiary).child(at.map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_default())),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(title(e, 13.5))
-                                .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(format!("{} · {}", short_duration(e.seconds), with(e)))),
-                        )
-                        .child(faces(e, 24., 4))
-                        .child(div().w(px(110.)).flex_none().truncate().text_size(px(12.)).text_color(tone).child(word));
-                    list = list.child(open(e, row));
-                }
-            }
-            // Rows with the grid's picture beside what the card says.
-            _ => {
-                for e in entries {
-                    let (word, tone) = status(e);
-                    let when = local(&e.started).map(|d| d.format("%a, %b %-d · %-I:%M %p").to_string()).unwrap_or_default();
-                    let row = h_flex()
-                        .p(px(10.))
-                        .gap(px(14.))
-                        .items_center()
-                        .rounded(px(10.))
-                        .child(picture(e, 152.))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(3.))
-                                .child(title(e, 14.))
-                                .child(div().text_size(px(12.)).text_color(t.text_secondary).child(format!("{when} · {}", short_duration(e.seconds))))
-                                .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(with(e)))
-                                .child(div().text_size(px(12.)).text_color(tone).child(word)),
-                        );
-                    list = list.child(open(e, row));
-                }
-            }
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .child(picture)
+                    .child(
+                        v_flex()
+                            .w(px(92.))
+                            .flex_none()
+                            .child(div().text_size(px(13.)).text_color(t.text).child(day))
+                            .child(div().text_size(px(11.5)).text_color(t.text_tertiary).child(time)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(self.name_clip(div()).child(e.title.clone())))
+                            .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_secondary).child(format!("{} · {with}", short_duration(e.seconds)))),
+                    )
+                    .children(transcript.map(|(word, tone)| div().flex_none().max_w(px(220.)).truncate().text_size(px(12.)).text_color(tone).child(word)))
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .items_center()
+                            .children(people.iter().take(4).enumerate().map(|(n, name)| div().when(n > 0, |d| d.ml(px(-7.))).rounded_full().border_2().border_color(t.canvas).child(face(name, 24.))))
+                            // (A count's width kept where there is none, so the faces line up down the list.)
+                            .child(div().w(px(22.)).ml(px(5.)).text_size(px(11.5)).text_color(t.text_tertiary).when(people.len() > 4, |d| d.child(format!("+{}", people.len() - 4)))),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_recording(&id, cx))),
+            );
         }
         div().id("recordings-list").a11y_list("Recordings").size_full().overflow_y_scroll().child(list).into_any_element()
     }
@@ -440,10 +400,11 @@ impl AppRoot {
     fn recording_card(&self, e: &Entry, card_w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = e.id.clone();
         let progress = crate::transcribe::progress(&e.dir);
-        let status: String = match (&progress, e.has_transcript) {
-            (Some(p), _) => progress_label(p),
-            (None, true) => "Transcript ready".into(),
-            (None, false) => "No transcript yet".into(),
+        // (Said of only where it is not simply there, as the list has it.)
+        let status: Option<String> = match (&progress, e.has_transcript) {
+            (Some(p), _) => Some(progress_label(p)),
+            (None, true) => None,
+            (None, false) => Some("No transcript".into()),
         };
         let thumb = e.dir.join("share.png");
         // (A sixteen-by-nine picture, whatever the card's width.)
@@ -508,7 +469,7 @@ impl AppRoot {
                     .gap(px(4.))
                     .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(self.name_clip(div()).child(e.title.clone())))
                     .child(div().text_size(px(12.)).text_color(t.text_secondary).child(format!("{when} · {length}{people}")))
-                    .child(div().text_size(px(12.)).text_color(if matches!(progress, Some(Progress::Failed(_))) { t.danger } else { t.text_tertiary }).child(status)),
+                    .children(status.map(|status| div().text_size(px(12.)).text_color(if matches!(progress, Some(Progress::Failed(_))) { t.danger } else { t.text_tertiary }).child(status))),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.open_recording(&id, cx)))
             .into_any_element()

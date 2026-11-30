@@ -1445,6 +1445,15 @@ pub(super) fn debug_messages() -> Option<Vec<MessageVm>> {
     }
 }
 
+/// The recordings page's layouts: rows under when they were made, or the
+/// cards of their pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingsLayout {
+    List,
+    Grid,
+}
+
 /// User preferences, persisted as `prefs.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1538,6 +1547,8 @@ pub struct Prefs {
     /// and nobody in the call is told.
     #[serde(default)]
     pub record_calls: bool,
+    /// How the recordings page lays the recordings out.
+    pub recordings_layout: RecordingsLayout,
     /// The video player's loudness, 0 to 1.
     #[serde(default = "default_volume")]
     pub video_volume: f32,
@@ -1656,6 +1667,7 @@ impl Default for Prefs {
             confirm_delete: true,
             mcp_server: true,
             record_calls: false,
+            recordings_layout: RecordingsLayout::List,
             video_volume: 1.0,
             shown_calendars: Vec::new(),
             notifications: true,
