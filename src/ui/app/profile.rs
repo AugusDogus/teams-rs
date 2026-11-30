@@ -100,6 +100,19 @@ impl AppRoot {
         if fresh || !self.people_loading.insert(id.to_string()) {
             return;
         }
+        // Their presence is Teams' own, read here for someone whose changes
+        // are not pushed (nobody the sidebar or the open chat shows).
+        let mri = format!("8:orgid:{id}");
+        if !self.presence_subscribed.contains(&mri) {
+            let client = self.client.clone();
+            self.spawn_api(cx, async move { client.get_presence(&[mri]).await }, |this, result, cx| match result {
+                Ok(entries) => {
+                    this.take_presence(entries);
+                    cx.notify();
+                }
+                Err(e) => log::warn!("presence for a card: {e:#}"),
+            });
+        }
         let client = self.client.clone();
         let (uid, uname) = (id.to_string(), name.to_string());
         let key = uid.clone();
@@ -175,15 +188,21 @@ impl AppRoot {
         self.open_person_chat(&person, cx);
     }
 
+    /// A person's dot on their card, as the official client's card has it:
+    /// Teams' own presence, the sidebar's (its card asks the card service
+    /// for none), so the two never differ. (They did on 2026-11-30: out of
+    /// office in the sidebar by their calendar, offline on the card, whose
+    /// service knew only that their automatic replies were off.) The card
+    /// service's, where Teams has said nothing of them yet.
+    pub(super) fn card_presence(&self, id: &str, card: Option<&PeopleCard>) -> Option<String> {
+        self.presence_by_id.get(id).cloned().or_else(|| card.map(|c| c.availability.clone()).filter(|a| !a.is_empty()))
+    }
+
     pub(super) fn render_profile_card(&self, state: ProfileCardState, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current(cx);
         let card = self.people_cards.get(&state.user_id).cloned();
         let name = card.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| state.name.clone());
-        let availability = card
-            .as_ref()
-            .map(|c| c.availability.clone())
-            .filter(|a| !a.is_empty())
-            .or_else(|| self.presence_by_id.get(&state.user_id).cloned());
+        let availability = self.card_presence(&state.user_id, card.as_ref());
         let directory = self.directory.get(&state.user_id);
         let known = |from_card: fn(&PeopleCard) -> &str, from_directory: fn(&crate::api::models::Profile) -> &str| -> Option<String> {
             card.as_ref()
@@ -243,7 +262,7 @@ impl AppRoot {
                 move |this, _, _, cx| this.open_org_modal(&uid, &uname, org::OrgTab::Organization, cx)
             })));
         let body: AnyElement = match card.as_ref() {
-            Some(c) => self.render_card_body(c, &t, cx),
+            Some(c) => self.render_card_body(&state.user_id, c, &t, cx),
             None => Self::render_card_skeleton(&t),
         };
         let panel = v_flex()
@@ -303,7 +322,7 @@ impl AppRoot {
     }
 
     /// The card's facts: presence and hours, then how to reach them.
-    pub(super) fn render_card_body(&self, c: &PeopleCard, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_card_body(&self, id: &str, c: &PeopleCard, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut lines: Vec<String> = Vec::new();
         // "Last seen 53 m ago · Free"
         let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active)
@@ -320,12 +339,15 @@ impl AppRoot {
             });
         // While their automatic replies are on, that and when they end, as
         // the official client's card says it: "Out of office until 7:00 PM".
+        // Out of office by their calendar alone (no replies on), it says
+        // "Out of office" in place of when they are next free.
         let status = match &c.out_of_office {
             Some(away) => Some(match away.until.map(|until| until.with_timezone(&chrono::Local)) {
                 Some(until) if until.date_naive() == chrono::Local::now().date_naive() => format!("Out of office until {}", until.format("%-I:%M %p")),
                 Some(until) => format!("Out of office until {}", until.format("%b %d")),
                 None => "Out of office".to_string(),
             }),
+            None if self.presence_by_id.get(id).is_some_and(|a| a == "OutOfOffice") => Some("Out of office".to_string()),
             None => c.next_availability(chrono::Utc::now(), *chrono::Local::now().offset()),
         };
         // Their reply, over the facts as the official client's card has

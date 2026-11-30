@@ -15,7 +15,7 @@ impl AppRoot {
         ids.retain(|id| *id != self.my_id);
         ids.sort();
         ids.dedup();
-        let mut mris = vec![me.clone()];
+        let mut mris = vec![me];
         mris.extend(ids.iter().map(|id| format!("8:orgid:{id}")));
         // Subscribe to whoever is new to the list: their changes are then
         // pushed (the poll stays as the backstop and the first read).
@@ -34,21 +34,25 @@ impl AppRoot {
         }
         self.spawn_api(cx, async move { client.get_presence(&mris).await }, move |this, result, cx| match result {
             Ok(entries) => {
-                for entry in entries {
-                    if entry.mri == me {
-                        this.my_presence = entry.presence;
-                        continue;
-                    }
-                    if let (Some(id), Some(availability)) =
-                        (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.shown_availability()))
-                    {
-                        this.presence_by_id.insert(id.to_string(), availability);
-                    }
-                }
+                this.take_presence(entries);
                 cx.notify();
             }
             Err(e) => log::warn!("presence: {e:#}"),
         });
+    }
+
+    /// What a presence read answered: ours, and each other person's dot.
+    pub(super) fn take_presence(&mut self, entries: Vec<crate::api::models::PresenceEntry>) {
+        let me = format!("8:orgid:{}", self.my_id);
+        for entry in entries {
+            if entry.mri == me {
+                self.my_presence = entry.presence;
+                continue;
+            }
+            if let (Some(id), Some(availability)) = (entry.mri.strip_prefix("8:orgid:"), entry.presence.and_then(|p| p.shown_availability())) {
+                self.presence_by_id.insert(id.to_string(), availability);
+            }
+        }
     }
 
     /// Run a presence write, then re-read our presence.

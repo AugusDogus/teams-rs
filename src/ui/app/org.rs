@@ -100,11 +100,7 @@ impl AppRoot {
         let (uid, uname) = state.person.clone();
         let card = self.people_cards.get(&uid).cloned();
         let name = card.as_ref().map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| uname.clone());
-        let availability = card
-            .as_ref()
-            .map(|c| c.availability.clone())
-            .filter(|a| !a.is_empty())
-            .or_else(|| self.presence_by_id.get(&uid).cloned());
+        let availability = self.card_presence(&uid, card.as_ref());
         let hover_bg = t.overlay;
         let action = |id: &'static str, glyph: &'static str| {
             div()
@@ -192,7 +188,7 @@ impl AppRoot {
             .child(tab("org-tab-organization", "Organization", OrgTab::Organization));
         let body: AnyElement = match (state.tab, card.as_ref()) {
             (OrgTab::Organization, _) => self.render_org_chart(&state, &t, cx),
-            (OrgTab::Overview, Some(c)) => div().px(px(14.)).py(px(10.)).child(self.render_card_body(c, &t, cx)).into_any_element(),
+            (OrgTab::Overview, Some(c)) => div().px(px(14.)).py(px(10.)).child(self.render_card_body(&uid, c, &t, cx)).into_any_element(),
             (OrgTab::Overview, None) => self.org_loading("org-card-loading", "Looking them up…", &t),
         };
         let panel = v_flex()
