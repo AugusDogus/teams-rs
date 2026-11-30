@@ -49,7 +49,6 @@ fn cue_ms(start: &str) -> Option<u64> {
 
 impl AppRoot {
     pub(in crate::ui) fn show_recordings(&mut self, cx: &mut Context<Self>) {
-        self.note_prev_view(AppView::Recordings);
         self.transcript_leaving();
         self.view = AppView::Recordings;
         chat!(self).composer_focus_pending = true;

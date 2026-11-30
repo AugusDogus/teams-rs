@@ -215,6 +215,12 @@ impl AppRoot {
     /// top (and comes back, if it was put away). What the window shows
     /// stays until something in the list is opened.
     pub(in crate::ui) fn show_space(&mut self, space: crate::ui::sidebar::SidebarSpace, cx: &mut Context<Self>) {
+        // A space's tile is the way to the chats: from another page (the
+        // calendar, the recordings, what has happened) it goes back to
+        // them. (First, as that brings the open chat's own space up.)
+        if self.view != AppView::Chat {
+            self.show_chat(cx);
+        }
         if self.sidebar_space != space {
             // The space asked for, not the open conversation's.
             self.sidebar_reveal_pending = None;

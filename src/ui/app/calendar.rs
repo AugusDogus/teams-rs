@@ -320,7 +320,6 @@ impl AppRoot {
     }
 
     pub(in crate::ui) fn show_calendar(&mut self, cx: &mut Context<Self>) {
-        self.note_prev_view(AppView::Calendar);
         self.transcript_leaving();
         self.view = AppView::Calendar;
         // The composer leaves with the chat view: keep the keyboard alive

@@ -740,9 +740,6 @@ pub struct AppRoot {
 
     pub(super) dark: bool,
     view: AppView,
-    /// The view the calendar or the Activity view was opened from: a
-    /// second click on their sidebar button goes back to it.
-    prev_view: AppView,
 
     folders: Vec<FolderVm>,
     recent: Vec<ChatVm>,
@@ -2328,7 +2325,6 @@ impl AppRoot {
                 Ok("recordings") => AppView::Recordings,
                 _ => AppView::Chat,
             },
-            prev_view: AppView::Chat,
             folders: Vec::new(),
             recent: Vec::new(),
             teams: Vec::new(),
@@ -2988,24 +2984,23 @@ impl AppRoot {
         }
     }
 
-    /// A view's sidebar button: opens the view, or when it is the one
-    /// shown goes back to the view it was opened from (a settings page
-    /// over it closes first, leaving the view).
+    /// A view's sidebar button: opens the view (a settings page over it
+    /// closes). The views are pages, not switches: the button of the one
+    /// shown leaves it shown, and the way back to the chats is a chat or
+    /// a space's tile in the strip (see `show_space`). Until 2026-11-30 a
+    /// second press went back to the view before, and a tile in the strip
+    /// left the calendar where it was.
     pub(in crate::ui) fn view_button(&mut self, view: AppView, cx: &mut Context<Self>) {
-        let target = if self.view == view && self.settings_page.is_none() { self.prev_view } else { view };
+        let shown = self.view == view && self.settings_page.is_none();
         self.settings_page = None;
-        match target {
+        if shown {
+            return;
+        }
+        match view {
             AppView::Chat => self.show_chat(cx),
             AppView::Activity => self.show_activity(cx),
             AppView::Calendar => self.show_calendar(cx),
             AppView::Recordings => self.show_recordings(cx),
-        }
-    }
-
-    /// A view opening: the one it opens from is kept for its button.
-    fn note_prev_view(&mut self, view: AppView) {
-        if self.view != view {
-            self.prev_view = self.view;
         }
     }
 
