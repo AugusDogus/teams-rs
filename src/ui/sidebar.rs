@@ -93,6 +93,8 @@ pub struct WaitingRow {
 #[derive(Clone, PartialEq)]
 pub struct SidebarData {
     pub rows: Vec<SideRow>,
+    /// The rows are what is unread alone (beside the Activity feed).
+    pub unread_only: bool,
     pub selected: Option<String>,
     /// The chat view is showing (so the selected chat's row is highlighted).
     pub chat_view: bool,
@@ -1714,6 +1716,20 @@ impl Render for SidebarView {
                     .when(waiting && self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
             })
             .when(!home, |d| d.child(div().px(px(TEXT_EDGE)).pt(px(6.)).pb(px(4.)).text_size(px(SECTION_TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text_muted).child(spaced_caps("Channels"))))
+            // Beside the Activity feed the list is what is unread, said so.
+            .when(self.data.unread_only, |d| {
+                d.child(div().px(px(TEXT_EDGE)).pt(px(6.)).pb(px(4.)).text_size(px(SECTION_TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text_muted).child(spaced_caps("Unread")))
+                    .when(self.data.rows.is_empty(), |d| {
+                        d.child(
+                            v_flex()
+                                .px(px(TEXT_EDGE))
+                                .pt(px(6.))
+                                .gap(px(3.))
+                                .child(div().text_size(px(13.)).text_color(t.sidebar_text).child("You're all caught up."))
+                                .child(div().text_size(px(12.)).text_color(t.text_tertiary).child("Chats and channels with something new are listed here.")),
+                        )
+                    })
+            })
             // In the calendar, today's meetings in the list's place.
             .children(self.data.agenda.clone().map(|items| self.render_agenda(items, &t, cx)))
             // Virtualized chat / teams list, under a hairline once it scrolls

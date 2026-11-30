@@ -78,7 +78,7 @@ impl AppRoot {
     }
 
     /// The unread chats the badge counts (see [`Self::unread_badge_count`]),
-    /// newest first: what the Activity view lists over its feed.
+    /// newest first.
     pub(super) fn unread_chats(&self) -> Vec<&ChatVm> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut chats: Vec<&ChatVm> = self
@@ -115,12 +115,17 @@ impl AppRoot {
     /// The sidebar's snapshot for this frame; see [`SidebarView`].
     pub(super) fn sidebar_data(&self) -> SidebarData {
         use crate::ui::sidebar::SidebarSpace;
-        let space = self.shown_space();
+        // (Beside the Activity feed the list is what is unread, of every
+        // space: yours and the teams' together.)
+        let unread_only = self.sidebar_unread_only();
+        let space = if unread_only { SidebarSpace::Home } else { self.shown_space() };
         let home = space == SidebarSpace::Home;
-        // (Filtering, the list is the matches alone.)
-        let (waiting, waiting_more) = if home && !self.sidebar_filter_active() { self.waiting_rows(4) } else { (Vec::new(), 0) };
+        // (Filtering, the list is the matches alone. Beside the feed, what
+        // is waiting on you is in the feed.)
+        let (waiting, waiting_more) = if home && !unread_only && !self.sidebar_filter_active() { self.waiting_rows(4) } else { (Vec::new(), 0) };
         SidebarData {
             rows: self.sidebar_rows(),
+            unread_only,
             team_name: match &space {
                 SidebarSpace::Team(id) => self.teams.iter().find(|team| &team.id == id).map(|team| team.name.clone()),
                 SidebarSpace::Home => None,
@@ -502,10 +507,60 @@ impl AppRoot {
         self.sidebar_reveal_pending = None;
     }
 
+    /// Whether the sidebar lists only what is unread: beside the Activity
+    /// feed, as the calendar has its agenda there (a search still looks
+    /// through everything).
+    pub(super) fn sidebar_unread_only(&self) -> bool {
+        self.view == AppView::Activity && !self.sidebar_filter_active()
+    }
+
+    /// The sidebar's rows beside the Activity feed: the chats with
+    /// something unread or waiting on you, then each team's channels that
+    /// have (under the team's name), each with its threads holding
+    /// replies you haven't read. A row opens as it does in the full list.
+    fn unread_rows(&self) -> Vec<SideRow> {
+        let waiting = self.waiting_by_conversation();
+        // Dev hook: `TEAMS_DEBUG_UNREAD_CHATS=<n>` counts the first n
+        // chats as unread here, for a look at the list in a test copy.
+        let pretend: HashSet<&str> = std::env::var("TEAMS_DEBUG_UNREAD_CHATS")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .map(|n| self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()).take(n).map(|c| c.id.as_str()).collect())
+            .unwrap_or_default();
+        let lit = |c: &ChatVm| (c.unread && !c.muted && !self.locally_muted(&c.id)) || waiting.contains_key(&c.id) || pretend.contains(c.id.as_str());
+        let mut seen: HashSet<&str> = HashSet::new();
+        // (Of the recent ones, those the full list shows, as the bell's
+        // dot counts them: further down are old meetings never opened.)
+        let mut chats: Vec<&ChatVm> =
+            self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter().take(self.recent_shown)).filter(|c| lit(c) && seen.insert(c.id.as_str())).collect();
+        chats.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        let mut rows: Vec<SideRow> = chats.into_iter().cloned().map(SideRow::Conv).collect();
+        for team in &self.teams {
+            if self.team_muted(&team.id) {
+                continue;
+            }
+            let unread_thread = |c: &ChatVm| self.followed_threads.iter().any(|f| f.unread && f.channel_id == c.id && !f.root_id.is_empty());
+            let channels: Vec<SideRow> = team.channels.iter().filter(|c| lit(c) || unread_thread(c)).cloned().map(SideRow::Channel).collect();
+            if channels.is_empty() {
+                continue;
+            }
+            let key = format!("__unread_{}", team.id);
+            let expanded = self.expanded_or(&key, true);
+            rows.push(SideRow::Section { key, label: team.name.clone(), expanded });
+            if expanded {
+                rows.extend(self.with_unread_threads(channels));
+            }
+        }
+        rows
+    }
+
     /// The sidebar list's rows: your chats, or the shown team's channels,
     /// or every match while filtering.
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
         use crate::ui::sidebar::SidebarSpace;
+        if self.sidebar_unread_only() {
+            return self.unread_rows();
+        }
         if !self.sidebar_filter_active() {
             if let SidebarSpace::Team(id) = self.shown_space() {
                 // (A channel muted here shown as the service's would be.)

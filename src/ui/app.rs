@@ -2023,6 +2023,7 @@ impl AppRoot {
             let app = cx.entity().downgrade();
             let empty = SidebarData {
                 rows: Vec::new(),
+                unread_only: false,
                 selected: None,
                 chat_view: true,
                 calendar_active: false,

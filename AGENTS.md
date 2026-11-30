@@ -191,10 +191,15 @@ reply and the read mark the lists go by. It is read as the app starts (the
 official client reads it beside the activity feed's), when a push on it says
 it changed, and on a reconnect. The sidebar lists a channel's threads that
 are still going under it (`active_threads`: a reply in the last week, or one
-unread; five at most), and the Activity view the unread ones. A channel's
+unread; five at most). Beside the Activity feed the sidebar lists what is
+unread alone, as the calendar has its agenda there (`unread_rows` in
+`src/ui/app/shell.rs`): the chats with something unread or waiting on you,
+then each team's such channels with every thread holding unread replies; a
+row opens as it does in the full list, which comes back with it. A channel's
 posts come without follow states, so the thread panel's Follow button goes
 by this stream too (`following_thread`). `TEAMS_DEBUG_UNREAD_THREADS=<n>`
-shows the newest n unread in a test copy.
+shows the newest n unread in a test copy, and `TEAMS_DEBUG_UNREAD_CHATS=<n>`
+lists the first n chats as unread beside the feed.
 
 ### Accessibility tree
 

@@ -61,10 +61,26 @@ pub(super) fn active_threads<'a>(followed: &'a [FollowedThread], channel: &str, 
 impl AppRoot {
     /// `rows` with each channel's threads that are still going under it.
     pub(super) fn with_active_threads(&self, rows: Vec<SideRow>) -> Vec<SideRow> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.with_threads(rows, |channel| active_threads(&self.followed_threads, channel, now_ms))
+    }
+
+    /// `rows` with every thread of each channel that holds replies you
+    /// haven't read under it, the one replied to last first: the list
+    /// beside the Activity feed (see `AppRoot::unread_rows`).
+    pub(super) fn with_unread_threads(&self, rows: Vec<SideRow>) -> Vec<SideRow> {
+        self.with_threads(rows, |channel| {
+            let mut unread: Vec<&FollowedThread> = self.followed_threads.iter().filter(|f| f.unread && f.channel_id == channel && !f.root_id.is_empty()).collect();
+            unread.sort_by_key(|f| std::cmp::Reverse(f.latest_ms));
+            unread
+        })
+    }
+
+    /// `rows` with the threads `of` picks for each channel under it.
+    fn with_threads<'a>(&'a self, rows: Vec<SideRow>, of: impl Fn(&str) -> Vec<&'a FollowedThread>) -> Vec<SideRow> {
         if self.followed_threads.is_empty() {
             return rows;
         }
-        let now_ms = chrono::Utc::now().timestamp_millis();
         let main = self.chat_at(Pane::Main);
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -74,7 +90,7 @@ impl AppRoot {
             };
             out.push(row);
             let Some((channel, channel_title)) = channel else { continue };
-            let active = active_threads(&self.followed_threads, &channel, now_ms);
+            let active = of(&channel);
             let count = active.len();
             let here = main.selected.as_deref() == Some(channel.as_str());
             out.extend(active.into_iter().enumerate().map(|(ix, f)| {
@@ -240,48 +256,6 @@ impl AppRoot {
                 log::debug!("followed thread read mark: {e:#}");
             }
         });
-    }
-
-    /// The followed threads with unread replies, above the feed.
-    pub(super) fn render_followed_section(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let unread: Vec<&FollowedThread> = self.followed_threads.iter().filter(|f| f.unread).collect();
-        if unread.is_empty() {
-            return None;
-        }
-        let hover_bg = t.overlay;
-        let mut section = v_flex().px(px(8.)).pt(px(8.)).pb(px(4.)).border_b_1().border_color(t.border);
-        section = section.child(div().px(px(10.)).pb(px(4.)).text_size(px(11.)).text_color(t.text_tertiary).child(format!("Followed threads · {}", unread.len())));
-        for f in unread.into_iter().take(6) {
-            let (channel, root) = (f.channel_id.clone(), f.root_id.clone());
-            section = section.child(
-                h_flex()
-                    .id(SharedString::from(format!("followed-{}", f.root_id)))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .gap(px(10.))
-                    .items_center()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(move |d| d.bg(hover_bg))
-                    .child(div().size(px(8.)).flex_none().rounded_full().bg(t.accent))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .min_w_0()
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(f.actor.clone()))
-                                    .child(div().min_w_0().truncate().text_size(px(13.)).text_color(t.text_secondary).child(format!("replied in {}", f.channel_name))),
-                            )
-                            .child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text_tertiary).child(f.preview.clone())),
-                    )
-                    .children(rel_time(&f.latest_time).map(|age| div().flex_none().text_size(px(11.)).text_color(t.text_ghost).child(age)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_followed_thread(&channel, &root, cx))),
-            );
-        }
-        Some(section.into_any_element())
     }
 }
 
