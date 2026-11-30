@@ -652,7 +652,7 @@ struct SidebarMenu {
 
 /// What a composed reply quotes, for the chip over the composer and the
 /// blockquote the message is sent with.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct ReplyTo {
     id: String,
     author: String,
@@ -667,6 +667,11 @@ pub struct AppRoot {
     /// What this instance changed in the drafts since they were last
     /// written: the text kept for a conversation, or `None` for one dropped.
     draft_changes: HashMap<String, Option<String>>,
+    /// The message a conversation's draft answers, where it is a reply:
+    /// part of the draft, so kept with it across switches and restarts
+    /// (`draft_replies.json`), its changes written as the drafts' are.
+    draft_replies: HashMap<String, ReplyTo>,
+    reply_changes: HashMap<String, Option<ReplyTo>>,
     /// The rest of a conversation's draft, kept in memory while another
     /// chat is open: its staged pictures and files, and the people picked
     /// into its text.
@@ -2251,9 +2256,18 @@ impl AppRoot {
         })
         .detach();
 
+        let drafts: HashMap<String, String> = store::load("drafts.json").unwrap_or_default();
+        // A reply whose words are gone is not taken up again by a new
+        // run of the app: a chat found answering a message with nothing
+        // typed would only puzzle.
+        let mut draft_replies: HashMap<String, ReplyTo> = store::load("draft_replies.json").unwrap_or_default();
+        let reply_changes: HashMap<String, Option<ReplyTo>> = draft_replies.keys().filter(|conv| !drafts.contains_key(*conv)).map(|conv| (conv.clone(), None)).collect();
+        draft_replies.retain(|conv, _| drafts.contains_key(conv));
         let mut this = Self {
-            drafts: store::load("drafts.json").unwrap_or_default(),
+            drafts,
             draft_changes: HashMap::new(),
+            draft_replies,
+            reply_changes,
             staged_drafts: HashMap::new(),
             panes,
             pane: Pane::Main,
@@ -2974,10 +2988,10 @@ impl AppRoot {
         // (Taken out of the transcript below, where it is emptied.)
         let leaving = chat!(self).selected.clone();
         // The composer's text stays with the chat it was written in, and
-        // so do its pictures, files and picked people. An edit or a reply
-        // is to a message in the chat being left, so it ends there, an
-        // edit's text, pictures and people with it: they are the
-        // message's, and the chat keeps its draft from before the edit.
+        // so do the message it answers, its pictures, files and picked
+        // people. An edit is of a message in the chat being left, so it
+        // ends there, its text, pictures and people with it: they are
+        // the message's, and the chat keeps its draft from before the edit.
         self.note_draft(cx);
         chat!(self).composing_reply = None;
         chat!(self).editing_images.clear();
@@ -2989,6 +3003,7 @@ impl AppRoot {
         self.stash_staged();
         self.persist_drafts();
         let draft = self.drafts.get(&id).cloned().unwrap_or_default();
+        let reply = self.draft_replies.get(&id).cloned();
         // Opening the chat answers its notification.
         cx.dismiss_system_notification(&id);
         // A channel's thread panel closes with the channel (the thread pane
@@ -3016,6 +3031,7 @@ impl AppRoot {
         chat!(self).selected = Some(id);
         chat!(self).selected_title = title;
         chat!(self).pending_prefill = Some(draft);
+        chat!(self).composing_reply = reply;
         self.ensure_channel_members(cx);
         let pending: Vec<MessageVm> = std::mem::take(&mut chat!(self).messages).into_iter().filter(|m| m.pending).collect();
         if let Some(leaving) = leaving {

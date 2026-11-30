@@ -54,6 +54,7 @@ impl AppRoot {
         let id = msg.id.clone();
         chat!(self).editing_msg = None;
         chat!(self).composing_reply = Some(ReplyTo { id, author, mri, preview });
+        self.note_reply();
         chat!(self).msg_menu = None;
         // The reply is typed at once: the composer takes focus.
         chat!(self).composer_focus_pending = true;
@@ -227,6 +228,7 @@ impl AppRoot {
         }
         chat!(self).editing_images.clear();
         chat!(self).composing_reply = None;
+        self.note_reply();
         chat!(self).pending_images.clear();
         chat!(self).pending_files.clear();
         cx.notify();

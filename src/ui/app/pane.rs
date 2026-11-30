@@ -511,6 +511,23 @@ impl AppRoot {
         if changed {
             self.draft_changes.insert(conv, (!text.trim().is_empty()).then_some(text));
         }
+        self.note_reply();
+    }
+
+    /// The message the current pane's composer answers, remembered for
+    /// its conversation as part of the draft (and forgotten once it
+    /// answers none).
+    pub(super) fn note_reply(&mut self) {
+        let Some(conv) = chat!(self).selected.clone() else { return };
+        let reply = chat!(self).composing_reply.clone();
+        if self.draft_replies.get(&conv) == reply.as_ref() {
+            return;
+        }
+        match &reply {
+            Some(reply) => self.draft_replies.insert(conv.clone(), reply.clone()),
+            None => self.draft_replies.remove(&conv),
+        };
+        self.reply_changes.insert(conv, reply);
     }
 
     /// The current pane's staged pictures and files, and the people picked
@@ -546,6 +563,9 @@ impl AppRoot {
             if self.drafts.remove(conv).is_some() {
                 self.draft_changes.insert(conv.to_string(), None);
             }
+            if self.draft_replies.remove(conv).is_some() {
+                self.reply_changes.insert(conv.to_string(), None);
+            }
         }
     }
 
@@ -555,18 +575,29 @@ impl AppRoot {
     /// (a second window, a test run) cannot put back a draft this one sent,
     /// nor this one a draft that one sent.
     pub(super) fn persist_drafts(&mut self) {
-        if self.draft_changes.is_empty() {
-            return;
+        if !self.draft_changes.is_empty() {
+            let mut on_disk: HashMap<String, String> = store::load("drafts.json").unwrap_or_default();
+            for (conv, text) in std::mem::take(&mut self.draft_changes) {
+                match text {
+                    Some(text) => on_disk.insert(conv, text),
+                    None => on_disk.remove(&conv),
+                };
+            }
+            store::save("drafts.json", &on_disk);
+            self.drafts = on_disk;
         }
-        let mut on_disk: HashMap<String, String> = store::load("drafts.json").unwrap_or_default();
-        for (conv, text) in std::mem::take(&mut self.draft_changes) {
-            match text {
-                Some(text) => on_disk.insert(conv, text),
-                None => on_disk.remove(&conv),
-            };
+        // The messages the drafts answer, the same way.
+        if !self.reply_changes.is_empty() {
+            let mut on_disk: HashMap<String, ReplyTo> = store::load("draft_replies.json").unwrap_or_default();
+            for (conv, reply) in std::mem::take(&mut self.reply_changes) {
+                match reply {
+                    Some(reply) => on_disk.insert(conv, reply),
+                    None => on_disk.remove(&conv),
+                };
+            }
+            store::save("draft_replies.json", &on_disk);
+            self.draft_replies = on_disk;
         }
-        store::save("drafts.json", &on_disk);
-        self.drafts = on_disk;
     }
 
     /// The current pane's per-frame work: the hover graces, the flash of a
