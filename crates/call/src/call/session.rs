@@ -1160,7 +1160,8 @@ async fn run_call(
                             if let Some(msid) = subs.msids.get(&slot) {
                                 log::info!("no video on slot {slot} for 6s; re-requesting source {source}");
                                 subs.seq += 1;
-                                send_source_request(&call, slot, msid, source, subs.seq);
+                                let size = if slot == slots.share() { FULL_SIZE } else { subs.camera_fs };
+                                send_source_request(&call, msid, source, size, subs.seq);
                             }
                         }
                     }
@@ -1470,13 +1471,39 @@ struct Subscriptions {
     msids: std::collections::BTreeMap<usize, String>,
     /// Audio source id of the current dominant speaker (MCP `dsh`).
     dominant: Option<i64>,
+    /// The picture size the cameras on our slots were last asked for
+    /// (`max-fs`, in macroblocks): see [`camera_size`].
+    camera_fs: i64,
+}
+
+/// A whole 720p picture, in macroblocks: what one camera or a share is
+/// asked for.
+const FULL_SIZE: i64 = 3600;
+
+/// The picture size to ask each camera for when `cameras` are shown, in
+/// macroblocks (`max-fs`): 720p for one, 540p up to four, 360p beyond.
+/// The web client asks by each tile's height; ours shrink as they multiply,
+/// and one thread decodes them all (by its time for one 720p picture, six
+/// of them at 30 a second would take all of it; never measured, since the
+/// server granted one camera until 2026-11-30).
+/// TEAMS_DEBUG_MAX_FS=<macroblocks>: one size whatever the count, to
+/// see what the SFU forwards to a viewer asking for less than is sent.
+fn camera_size(cameras: usize) -> i64 {
+    if let Some(forced) = std::env::var("TEAMS_DEBUG_MAX_FS").ok().and_then(|v| v.parse().ok()) {
+        return forced;
+    }
+    match cameras {
+        0 | 1 => FULL_SIZE,
+        2..=4 => 2040,
+        _ => 920,
+    }
 }
 
 /// Ask the SFU to route `source_id` onto our `mid`: the web client's
 /// "source request", on the media control plane channel. (The same request
 /// as HTTP `applyChannelParameters` is accepted with 202 and ignored.)
-fn send_source_request(call: &RustMedia, mid: usize, stream_msid: &str, source_id: i64, seq: u32) {
-    // 720p30 receive cap, as the web client's defaults: max-fs in macroblocks,
+fn send_source_request(call: &RustMedia, stream_msid: &str, source_id: i64, max_fs: i64, seq: u32) {
+    // The receive cap, as the web client writes it: max-fs in macroblocks,
     // max-fps in hundredths, max-mbps = fs * fps / 100; one fmtp object per
     // acceptable codec, so an array. `streamMsid` is a number on the wire (the
     // web client's SDP parser turns numeric attribute values into numbers).
@@ -1485,10 +1512,6 @@ fn send_source_request(call: &RustMedia, mid: usize, stream_msid: &str, source_i
         Ok(n) => json!(n),
         Err(_) => json!(stream_msid),
     };
-    let _ = mid;
-    // TEAMS_DEBUG_MAX_FS=<macroblocks>: a smaller cap, to see what the SFU
-    // forwards to a viewer asking for less than the sender sends.
-    let max_fs: i64 = std::env::var("TEAMS_DEBUG_MAX_FS").ok().and_then(|v| v.parse().ok()).unwrap_or(3600);
     call.send_mcp(&[json!({"type": "sr", "controlVideoStreaming": {"sequenceNumber": seq, "controlInfo": {
         "sourceId": source_id, "streamMsid": msid,
         "fmtParams": [{"max-fs": max_fs, "max-mbps": max_fs * 30, "max-fps": 3000}]}}})]);
@@ -1527,6 +1550,7 @@ fn reconcile_subscriptions(
     }
     wanted.sort_by_key(|(_, s)| std::cmp::Reverse(*s));
     wanted.truncate(slots.cameras);
+    let size = camera_size(wanted.len());
     // Release the slots whose source is gone or no longer wanted first: the
     // SFU only tells a sender to start on a *new* subscription, so a source
     // that stopped and came back (a camera toggled off/on) never restarts
@@ -1535,11 +1559,22 @@ fn reconcile_subscriptions(
     for slot in stale {
         if let Some(msid) = subs.msids.get(&slot) {
             subs.seq += 1;
-            send_source_request(call, slot, msid, UNSUBSCRIBE, subs.seq);
+            send_source_request(call, msid, UNSUBSCRIBE, size, subs.seq);
         }
         drop_frame(call, frame_key(slots, slot));
         subs.video.remove(&slot);
         changed = true;
+    }
+    // The cameras that stay are asked again when the size for this many has
+    // changed, as the web client asks again when a tile is resized.
+    if size != subs.camera_fs {
+        for (slot, (_, source)) in &subs.video {
+            if let Some(msid) = subs.msids.get(slot) {
+                subs.seq += 1;
+                send_source_request(call, msid, *source, size, subs.seq);
+            }
+        }
+        subs.camera_fs = size;
     }
     // Then the newcomers, each on the lowest free slot the answer kept.
     for source in wanted {
@@ -1555,7 +1590,7 @@ fn reconcile_subscriptions(
             break;
         };
         subs.seq += 1;
-        send_source_request(call, slot, &subs.msids[&slot], source.1, subs.seq);
+        send_source_request(call, &subs.msids[&slot], source.1, size, subs.seq);
         subs.video.insert(slot, source);
         changed = true;
     }
@@ -1567,12 +1602,12 @@ fn reconcile_subscriptions(
     if let (Some(msid), true) = (subs.msids.get(&slots.share()), want_share != subs.share) {
         if subs.share.is_some() {
             subs.seq += 1;
-            send_source_request(call, slots.share(), msid, UNSUBSCRIBE, subs.seq);
+            send_source_request(call, msid, UNSUBSCRIBE, FULL_SIZE, subs.seq);
             drop_frame(call, REMOTE_SHARE);
         }
         if let Some(source) = want_share {
             subs.seq += 1;
-            send_source_request(call, slots.share(), msid, source, subs.seq);
+            send_source_request(call, msid, source, FULL_SIZE, subs.seq);
         }
         subs.share = want_share;
     }

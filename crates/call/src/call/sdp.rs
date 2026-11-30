@@ -53,7 +53,108 @@ fn line_sep(sdp: &str) -> &'static str {
 /// (`x-signaling-fb`, `x-ssrc-range`, `label`, per-payload `rrtr` feedback) the
 /// media controller expects.
 pub fn to_teams_offer(webrtc_sdp: &str) -> String {
-    as_one_endpoint(&shape(webrtc_sdp, None))
+    as_the_web_client_writes_video(&as_one_endpoint(&shape(webrtc_sdp, None)))
+}
+
+/// The feedback the web client offers on a video section, in its order.
+const VIDEO_FEEDBACK: [&str; 5] = ["goog-remb", "transport-cc", "ccm fir", "nack", "nack pli"];
+
+/// The two header extensions whose addresses the meeting server writes
+/// with backslashes, and the web client with them (its `transformExtensions`).
+const ENCODED_EXTENSIONS: [(&str, &str); 2] = [
+    (
+        "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
+        "http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time",
+    ),
+    (
+        "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01",
+        "http:\\\\www.ietf.org\\id\\draft-holmer-rmcat-transport-wide-cc-extensions-01",
+    ),
+];
+
+/// A meeting's video sections as the web client writes them for the meeting
+/// server, in the four things its code changes on purpose and ours left as
+/// the stack wrote them (its `toMsSdp` and SDP modifiers, read from the
+/// 2026-11-30 capture):
+/// - the feedback once for every payload (`a=rtcp-fb:* nack`), not a line
+///   for each payload type;
+/// - what the section can receive on its first H264 payload (`max-fs`,
+///   `max-mbps`, `max-fps`; a share at half the rate);
+/// - `a=rtcp:<port>` and `a=rtcp-rsize`;
+/// - the two extension addresses the server spells with backslashes.
+///
+/// Through 2026-11-30 the server answered our six camera sections with the
+/// first alone, and that one with no feedback line at all, where the web
+/// client's answer has every section and `a=rtcp-fb:*` in each: it had read
+/// none of ours. A camera section of ours and one of the web client's
+/// differed in nothing else but the codecs offered.
+///
+/// Only an offer with several camera sections is rewritten: a direct call's
+/// offer goes to the other person's client, and works as it is.
+fn as_the_web_client_writes_video(teams_sdp: &str) -> String {
+    let labels = section_labels(teams_sdp);
+    if labels.iter().filter(|l| *l == "main-video").count() < 2 {
+        return teams_sdp.to_string();
+    }
+    let sep = line_sep(teams_sdp);
+    let mut section: Option<usize> = None;
+    let mut port = String::new();
+    // Of the section being read: its H264 payload types, and whether its
+    // feedback and its receive capabilities are written yet.
+    let mut h264: Vec<String> = Vec::new();
+    let mut feedback_written = false;
+    let mut capabilities_written = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in teams_sdp.split(sep) {
+        if let Some(rest) = line.strip_prefix("m=") {
+            section = Some(section.map_or(0, |i| i + 1));
+            port = rest.split_whitespace().nth(1).unwrap_or("9").to_string();
+            h264.clear();
+            feedback_written = false;
+            capabilities_written = false;
+        }
+        let max_fps = match section.and_then(|i| labels.get(i)).map(String::as_str) {
+            Some("main-video") => 3000,
+            Some("applicationsharing-video") => 1500,
+            _ => {
+                out.push(line.to_string());
+                continue;
+            }
+        };
+        if line.starts_with("a=rtcp-fb:") {
+            if !feedback_written {
+                out.extend(VIDEO_FEEDBACK.iter().map(|f| format!("a=rtcp-fb:* {f}")));
+                feedback_written = true;
+            }
+            continue;
+        }
+        if line == "a=rtcp-mux" {
+            out.push(format!("a=rtcp:{port}"));
+            out.push(line.to_string());
+            out.push("a=rtcp-rsize".to_string());
+            continue;
+        }
+        if let Some((pt, codec)) = line.strip_prefix("a=rtpmap:").and_then(|l| l.split_once(' ')) {
+            if codec.starts_with("H264/") {
+                h264.push(pt.to_string());
+            }
+        }
+        if let Some((pt, params)) = line.strip_prefix("a=fmtp:").and_then(|l| l.split_once(' ')) {
+            if !capabilities_written && h264.iter().any(|p| p == pt) && !params.contains("max-fs=") {
+                out.push(format!("{line};max-fs=8160;max-mbps=244800;max-fps={max_fps}"));
+                capabilities_written = true;
+                continue;
+            }
+        }
+        if let Some((id, address)) = line.strip_prefix("a=extmap:").and_then(|l| l.split_once(' ')) {
+            if let Some((_, encoded)) = ENCODED_EXTENSIONS.iter().find(|(plain, _)| *plain == address.trim()) {
+                out.push(format!("a=extmap:{id} {encoded}"));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join(sep)
 }
 
 /// The camera sections under one CNAME, the first's, as the web client
@@ -675,6 +776,68 @@ mod tests {
         assert!(out.contains("a=ssrc:6 cname:share\r\n"), "the share sends under its own");
         assert_eq!(out.matches("cname:cam2").count(), 0);
         assert!(out.ends_with("\r\n"));
+    }
+
+    #[test]
+    fn a_meetings_video_sections_are_written_as_the_web_client_writes_them() {
+        let camera = |mid: u8, ssrc: u32| {
+            [
+                "m=video 43433 RTP/SAVP 107 99".to_string(),
+                "c=IN IP4 10.1.2.3".to_string(),
+                "a=label:main-video".to_string(),
+                format!("a=mid:{mid}"),
+                "a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time".to_string(),
+                "a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01".to_string(),
+                "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid".to_string(),
+                "a=sendrecv".to_string(),
+                "a=rtcp-mux".to_string(),
+                "a=rtpmap:107 H264/90000".to_string(),
+                "a=rtcp-fb:107 goog-remb".to_string(),
+                "a=rtcp-fb:107 ccm fir".to_string(),
+                "a=rtcp-fb:107 nack".to_string(),
+                "a=rtcp-fb:107 nack pli".to_string(),
+                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_string(),
+                "a=rtpmap:99 rtx/90000".to_string(),
+                "a=fmtp:99 apt=107".to_string(),
+                format!("a=ssrc:{ssrc} cname:cam"),
+            ]
+            .join("\r\n")
+        };
+        let audio = "m=audio 43433 RTP/SAVP 111\r\nc=IN IP4 10.1.2.3\r\na=label:main-audio\r\na=mid:0\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 rrtr";
+        let share = camera(3, 30).replace("main-video", "applicationsharing-video");
+        let data = "m=x-data 43433 RTP/SAVP 127 126\r\na=rtcp-mux\r\na=label:data\r\na=mid:4\r\n";
+        let meeting = ["v=0", audio, &camera(1, 10), &camera(2, 20), &share, data].join("\r\n");
+        let out = as_the_web_client_writes_video(&meeting);
+        let sections: Vec<&str> = out.split("\r\nm=").collect();
+        assert_eq!(sections.len(), 6);
+
+        // The audio and the data sections are as they were.
+        assert!(sections[1].contains("a=rtcp-fb:111 rrtr"));
+        assert!(sections[1].contains("a=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"));
+        assert!(!sections[1].contains("a=rtcp:") && !sections[1].contains("a=rtcp-rsize"));
+        assert_eq!(sections[5], "x-data 43433 RTP/SAVP 127 126\r\na=rtcp-mux\r\na=label:data\r\na=mid:4\r\n");
+
+        for (camera, max_fps) in [(sections[2], 3000), (sections[3], 3000), (sections[4], 1500)] {
+            assert!(
+                camera.contains("a=rtcp-fb:* goog-remb\r\na=rtcp-fb:* transport-cc\r\na=rtcp-fb:* ccm fir\r\na=rtcp-fb:* nack\r\na=rtcp-fb:* nack pli\r\n"),
+                "{camera}"
+            );
+            assert_eq!(camera.matches("a=rtcp-fb:").count(), 5, "no payload type keeps a line of its own");
+            assert!(camera.contains(&format!(
+                "a=fmtp:107 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;max-fs=8160;max-mbps=244800;max-fps={max_fps}\r\n"
+            )));
+            assert!(camera.contains("a=fmtp:99 apt=107\r\n"), "the retransmission payload says nothing of sizes");
+            assert!(camera.contains("a=rtcp:43433\r\na=rtcp-mux\r\na=rtcp-rsize\r\n"));
+            assert!(camera.contains("a=extmap:2 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n"));
+            assert!(camera.contains("a=extmap:3 http:\\\\www.ietf.org\\id\\draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n"));
+            assert!(camera.contains("a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n"));
+        }
+        // What is sent comes back as the stack wrote it.
+        assert!(from_teams_offer(&out).contains("a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"));
+
+        // One camera section is a direct call's offer, left as it is.
+        let direct = ["v=0", audio, &camera(1, 10), &share, data].join("\r\n");
+        assert_eq!(as_the_web_client_writes_video(&direct), direct);
     }
 
     #[test]
