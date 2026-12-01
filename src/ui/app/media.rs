@@ -1517,7 +1517,7 @@ impl AppRoot {
             .bg(gpui::hsla(0., 0., 0., 0.75))
             .occlude()
             .when(self.lightbox_view.dragging(), |d| d.cursor_grabbing())
-            .children(self.render_toast(cx))
+            .children(self.render_toast(0., cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 // A pan that happens to end over the backdrop is not a dismiss.
                 if !this.lightbox_view.dragged {

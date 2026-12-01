@@ -1354,8 +1354,10 @@ impl AppRoot {
     }
 
     /// The status toast over the transcript: a line of text that dismisses
-    /// itself, with Retry when it's about a send that failed.
-    pub(super) fn render_toast(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// itself, with Retry when it's about a send that failed. `above` is
+    /// what floats over the bottom of where it is drawn (a chat's
+    /// composer), which it sits clear of.
+    pub(super) fn render_toast(&mut self, above: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         const SHOWN_FOR: Duration = Duration::from_secs(8);
         let status = self.status.clone()?;
         match &self.status_shown {
@@ -1470,7 +1472,7 @@ impl AppRoot {
         Some(
             div()
                 .absolute()
-                .bottom(px(12.))
+                .bottom(px(above + 12.))
                 .left_0()
                 .right_0()
                 .flex()

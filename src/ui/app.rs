@@ -3611,7 +3611,7 @@ impl Render for AppRoot {
             // (With the status toast over it: a move's Undo, a refusal.)
             AppView::Calendar => {
                 let calendar = self.render_calendar(cx).into_any_element();
-                div().relative().size_full().child(calendar).children(self.render_toast(cx)).into_any_element()
+                div().relative().size_full().child(calendar).children(self.render_toast(0., cx)).into_any_element()
             }
             AppView::Activity => self.render_activity_view(cx),
             AppView::Recordings => self.render_recordings(cx),

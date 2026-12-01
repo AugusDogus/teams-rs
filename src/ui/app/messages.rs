@@ -1852,7 +1852,7 @@ impl AppRoot {
                     .child(crate::ui::scrollbar::vertical(&target, &chat!(self).transcript_bar))
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
-                    .children(if self.lightbox.is_none() { self.render_toast(cx) } else { None })
+                    .children(if self.lightbox.is_none() { self.render_toast(composer_h, cx) } else { None })
                     .when(chat!(self).file_drag_over && has_selection, |d| d.child(self.render_drop_zone(&t, cx)))
                     // Scrolled up into history: a way back to the newest.
                     // Scrolled up into history: the round button back to the
