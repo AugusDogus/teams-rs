@@ -773,8 +773,9 @@ fn shape(webrtc_sdp: &str, answer_to: Option<&str>) -> String {
 /// WebRTC stack parses: the profile token back, the `x-data` section as an
 /// SCTP data channel, the `x-` attributes, labels and reduced-size feedback
 /// gone, only UDP candidates (`tcp-act` is Teams' own) and only the first
-/// section's when the sections are bundled, and the header extension URIs'
-/// backslashes made slashes again.
+/// section's when the sections are bundled, the header extension URIs'
+/// backslashes made slashes again, and a direction and a DTLS role given to
+/// each section that names none.
 pub fn from_teams_offer(teams_sdp: &str) -> String {
     let sep = line_sep(teams_sdp);
     let mut out: Vec<String> = Vec::new();
@@ -789,16 +790,28 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
     // (Iris Halden's, 2026-09-29) came without one on its audio.
     let mut section_has_direction = true;
     let is_direction = |l: &str| matches!(l.trim_end(), "a=sendrecv" | "a=sendonly" | "a=recvonly" | "a=inactive");
-    let close_section = |out: &mut Vec<String>, has_direction: bool| {
+    // A section that names no DTLS role gets `a=setup:passive`, so that the
+    // answer says `active` as it does to `actpass` (below). The conference
+    // server rings a group call with an offer that names none (2026-12-01):
+    // the engine then answered `passive`, and the service ended the call
+    // within a second, 410 SdpParsingFailure. A desktop client's offer
+    // names none either, and the web client answers it `active` too.
+    let session_names_role = teams_sdp.split(sep).take_while(|l| !l.starts_with("m=")).any(|l| l.starts_with("a=setup:"));
+    let mut section_has_role = true;
+    let close_section = |out: &mut Vec<String>, has_direction: bool, has_role: bool| {
+        let at = out.iter().rposition(|l| l.starts_with("a=mid:")).map(|i| i + 1).unwrap_or(out.len());
+        if !has_role {
+            out.insert(at, "a=setup:passive".to_string());
+        }
         if !has_direction {
-            let at = out.iter().rposition(|l| l.starts_with("a=mid:")).map(|i| i + 1).unwrap_or(out.len());
             out.insert(at, "a=sendrecv".to_string());
         }
     };
     for line in teams_sdp.split(sep) {
         if let Some(rest) = line.strip_prefix("m=") {
-            close_section(&mut out, section_has_direction);
+            close_section(&mut out, section_has_direction, section_has_role);
             section_has_direction = false;
+            section_has_role = session_names_role;
             sections += 1;
             in_data = rest.starts_with("x-data");
             if in_data {
@@ -848,6 +861,9 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
         // `actpass` offer and only inverts a definite one, so the offer is
         // given as `passive` here: our answer then says `active`, and our
         // DTLS engine opens the handshake.
+        if line.starts_with("a=setup:") {
+            section_has_role = true;
+        }
         if line.trim_end() == "a=setup:actpass" {
             out.push("a=setup:passive".to_string());
             continue;
@@ -857,7 +873,7 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
         }
         out.push(line.to_string());
     }
-    close_section(&mut out, section_has_direction);
+    close_section(&mut out, section_has_direction, section_has_role);
     out.join(sep)
 }
 
@@ -1420,6 +1436,32 @@ a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
         let kept = from_teams_offer(CALLER_OFFER);
         assert_eq!(kept.matches("a=sendrecv").count(), 2);
         assert_eq!(kept.matches("a=recvonly").count(), 1);
+    }
+
+    /// The offer the conference server rang a group call with (2026-12-01,
+    /// its addresses and keys replaced): thirteen sections, none naming a
+    /// direction or a DTLS role.
+    const SERVER_RING_OFFER: &str = include_str!("../../../../tests/fixtures/server-ring-offer.sdp");
+
+    #[test]
+    fn an_offer_that_names_no_role_is_answered_as_the_dtls_client() {
+        assert!(!SERVER_RING_OFFER.contains("a=setup:"), "the offer names no role");
+        let standard = from_teams_offer(SERVER_RING_OFFER);
+        assert_eq!(standard.matches("a=setup:passive").count(), 13, "{standard}");
+        let offer = str0m::change::SdpOffer::from_sdp_string(&standard).expect("str0m parses the server's offer");
+        let mut cfg = str0m::Rtc::builder().clear_codecs().enable_opus(true);
+        cfg.codec_config().add_h264(str0m::media::Pt::from(107u8), Some(str0m::media::Pt::from(99u8)), true, 0x42e01f);
+        let mut rtc = cfg.build(std::time::Instant::now());
+        let addr: std::net::SocketAddr = "192.168.1.9:40000".parse().unwrap();
+        rtc.add_local_candidate(str0m::Candidate::host(addr, "udp").unwrap());
+        let answer = rtc.sdp_api().accept_offer(offer).expect("str0m answers").to_sdp_string();
+        let teams = to_teams_answer(&answer, SERVER_RING_OFFER);
+        // Every section as the web client answers the server: the client.
+        assert_eq!(teams.matches("a=setup:active").count(), 13, "{teams}");
+        assert!(!teams.contains("a=setup:passive") && !teams.contains("a=setup:actpass"), "{teams}");
+        assert!(teams.contains("a=group:BUNDLE 1 2 5 6 7 8 9 10 11 12 13 3 4"), "the server's mids, in its order: {teams}");
+        // An offer that names its roles is given none.
+        assert_eq!(from_teams_offer(CALLER_OFFER).matches("a=setup:").count(), CALLER_OFFER.matches("a=setup:").count());
     }
 
     #[test]
