@@ -1054,6 +1054,9 @@ pub struct AppRoot {
     last_active_by_id: HashMap<String, String>,
     /// The status toast being shown and since when (it dismisses itself).
     status_shown: Option<(String, std::time::Instant)>,
+    /// The toast's words just copied with its button, shown as copied for
+    /// a moment.
+    status_copied: Option<String>,
     /// Our follow state per thread root, from the channels we have loaded.
     thread_follow: HashMap<String, ThreadFollow>,
     /// Threads we follow with replies we haven't read, across channels.
@@ -2495,6 +2498,7 @@ impl AppRoot {
             presence_by_id: HashMap::new(),
             last_active_by_id: HashMap::new(),
             status_shown: None,
+            status_copied: None,
             thread_follow: HashMap::new(),
             followed_threads: Vec::new(),
             followed_fetched_at: None,
@@ -2607,7 +2611,9 @@ impl AppRoot {
             chat_area_w: 0.,
             sidebar_rendered_width: super::sidebar::SIDEBAR_W,
             titlebar_move_armed: false,
-            status: None,
+            // Dev hook: `TEAMS_DEBUG_STATUS=<words>` starts a test copy with
+            // them as its toast, so the toast can be seen without a failure.
+            status: if crate::store::persists() { None } else { std::env::var("TEAMS_DEBUG_STATUS").ok().filter(|s| !s.is_empty()) },
             loading_chats_since: None,
             poll_tick: 0,
             call: None,

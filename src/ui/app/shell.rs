@@ -1356,13 +1356,16 @@ impl AppRoot {
     /// The status toast over the transcript: a line of text that dismisses
     /// itself, with Retry when it's about a send that failed. `above` is
     /// what floats over the bottom of where it is drawn (a chat's
-    /// composer), which it sits clear of.
+    /// composer), which it sits clear of. Words too long to take in at a
+    /// glance (a failure with the service's answer) stay longer and have a
+    /// button that copies them.
     pub(super) fn render_toast(&mut self, above: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        const SHOWN_FOR: Duration = Duration::from_secs(8);
         let status = self.status.clone()?;
+        let long = status.chars().count() > 80;
+        let shown_for = Duration::from_secs(if long { 30 } else { 8 });
         match &self.status_shown {
             Some((shown, at)) if *shown == status => {
-                if at.elapsed() > SHOWN_FOR && chat!(self).failed_send.is_none() && self.downloads_active == 0 {
+                if at.elapsed() > shown_for && chat!(self).failed_send.is_none() && self.downloads_active == 0 {
                     self.status = None;
                     self.status_shown = None;
                     return None;
@@ -1371,7 +1374,7 @@ impl AppRoot {
             _ => {
                 self.status_shown = Some((status.clone(), std::time::Instant::now()));
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(SHOWN_FOR + Duration::from_millis(50)).await;
+                    cx.background_executor().timer(shown_for + Duration::from_millis(50)).await;
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();
@@ -1450,6 +1453,23 @@ impl AppRoot {
                         .on_click(cx.listener(|this, _, _, cx| this.cal_undo_last(true, cx))),
                 )
             })
+            .when(long, |d| {
+                let copied = self.status_copied.as_deref() == Some(status.as_str());
+                let words = status.clone();
+                d.child(
+                    div()
+                        .id("toast-copy")
+                        .a11y_button("Copy")
+                        .flex_none()
+                        .p(px(2.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover_bg))
+                        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Copy").build(window, cx))
+                        .child(if copied { icon("check", 12., t.success) } else { icon("copy", 12., t.text_tertiary) })
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_status(words.clone(), cx))),
+                )
+            })
             .child(
                 div()
                     .id("toast-close")
@@ -1480,6 +1500,22 @@ impl AppRoot {
                 .child(crate::ui::motion::pop_in(SharedString::from(format!("toast-{}", self.status_shown.as_ref().map(|(_, at)| at.elapsed().as_secs()).unwrap_or(0) / 100)), toast, 0., 6.))
                 .into_any_element(),
         )
+    }
+
+    /// Copy the toast's words to the clipboard, and show them copied for a
+    /// moment.
+    fn copy_status(&mut self, words: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words.clone()));
+        self.status_copied = Some(words);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.status_copied = None;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Alt+Up / Alt+Down: the previous or next conversation in the sidebar.
