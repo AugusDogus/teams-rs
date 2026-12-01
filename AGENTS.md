@@ -423,6 +423,26 @@ SdpParsingFailure. The web client's acceptance of such a ring has not
 been captured (its answers to the server's offers after someone is added
 have), and no such call has been answered since the fix.
 
+### Finding people
+
+The palette's people (`src/ui/app/search.rs`, New chat and the rest) come
+from three places. The directory's search (`users/searchV2`) answers for
+the tenant's own accounts and its guests, by name or address. Someone of
+another organisation it does not know by name, so those already in a chat
+here are matched by the palette itself, from what the directory answered
+about each this session (`outside_people_matching`; an account that is gone
+gets no answer and is not offered). And an address is also asked of the
+organisation it belongs to (`fetchFederatedByEmails`, read from the web
+client's code, its answer checked live with `api-probe federated-email`):
+where the tenant has a guest for an address, the search and
+`fetchShortProfile` give the guest, and the person reads their messages at
+their own account. That one heads the list, with its organisation under
+the name. On 2026-12-01 a colleague at a partner company could not be found
+at all: one old 1:1 chat was with an account since deleted (sending there
+is refused, 403 with error code 209), and the working one is outside the
+tenant. How the official client's picker lists such people by name has not
+been captured.
+
 ### Profile cards
 
 A person's card (`src/ui/app/profile.rs`) is gathered as the official

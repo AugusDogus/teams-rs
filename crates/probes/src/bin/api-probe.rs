@@ -854,6 +854,13 @@ async fn main() -> Result<()> {
                 .await?;
             println!("{status}\n{text}");
         }
+        // The accounts other organisations have for these addresses, raw:
+        // `federated-email <address>...` (read-only).
+        "federated-email" => {
+            let emails: Vec<String> = std::env::args().skip(2).collect();
+            let (status, text) = client.mt_post_raw("beta/users/fetchFederatedByEmails?includeDisabledAccounts=true", &serde_json::json!(emails)).await?;
+            println!("{status}\n{text}");
+        }
         // Not reversible: there is no captured delete-section call.
         "new-section" => {
             let conv = std::env::args().nth(2).context("need <conv>")?;

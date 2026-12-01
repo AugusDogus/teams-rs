@@ -47,21 +47,39 @@ impl AppRoot {
             cx,
             // The picker's own search, whose results are accounts a chat
             // can take; an address it doesn't know is looked up as one.
+            // An address is also asked of the organisation it belongs to:
+            // where the tenant has a guest for it, the search knows the
+            // guest alone, and the person is at their own account.
             async move {
-                let people = client.search_users(&q).await?;
-                if people.is_empty() && q.contains('@') {
-                    return client.accounts_by_email(std::slice::from_ref(&q)).await;
+                let mut people = client.search_users(&q).await?;
+                if !q.contains('@') {
+                    return Ok((people, Vec::new()));
                 }
-                Ok(people)
+                if people.is_empty() {
+                    people = client.accounts_by_email(std::slice::from_ref(&q)).await?;
+                }
+                let outside = client.federated_by_email(std::slice::from_ref(&q)).await.unwrap_or_else(|e| {
+                    log::warn!("looking an address up at its own organisation failed: {e:#}");
+                    Vec::new()
+                });
+                Ok((people, outside))
             },
             // A reply to an earlier, shorter query can land after the
             // current one's: only the current query's results are shown.
-            move |this, result, cx| {
+            move |this, result: anyhow::Result<(Vec<Person>, Vec<(String, crate::api::models::Profile)>)>, cx| {
                 if this.search_query.trim() != asked {
                     return;
                 }
                 this.search_in_flight = this.search_in_flight.saturating_sub(1);
-                if let Ok(people) = result {
+                if let Ok((mut people, outside)) = result {
+                    // Their own account heads the list, said to be whose
+                    // it is by the directory's record of it.
+                    for (id, profile) in outside.into_iter().rev() {
+                        people.retain(|p| p.object_id != id);
+                        people.insert(0, Person { object_id: id.clone(), display_name: profile.name.clone(), email: profile.email.clone() });
+                        this.names.entry(id.clone()).or_insert_with(|| profile.name.clone());
+                        this.directory.insert(id, profile);
+                    }
                     this.people_results = people;
                 }
                 cx.notify();
@@ -83,6 +101,31 @@ impl AppRoot {
                 cx.notify();
             },
         );
+    }
+
+    /// What the palette lists as people for `q` (lowercased): the search's
+    /// answers, then the people of other organisations already in a chat
+    /// here whose name or address has every word of it. The search knows
+    /// the tenant's own accounts alone, so someone outside it could not be
+    /// found by name, only by the chats they were in (2026-12-01). Only
+    /// accounts the directory has answered for this session are listed: a
+    /// chat's partner whose account is gone is not offered again.
+    fn people_found(&self, q: &str) -> Vec<Person> {
+        let mut people = self.people_results.clone();
+        let known = outside_people_matching(&self.directory, q, |id| id == self.my_id || people.iter().any(|p| p.object_id == id));
+        people.extend(known);
+        people
+    }
+
+    /// The line under a person in the palette: their address, and for
+    /// someone of another organisation its name, which is what tells their
+    /// own account from a guest of the same name here.
+    fn person_subtitle(&self, p: &Person) -> Option<String> {
+        let known = self.directory.get(&p.object_id);
+        let email = p.email.clone().or_else(|| known.and_then(|k| k.email.clone()));
+        let organisation = known.and_then(|k| k.organisation.clone());
+        let parts: Vec<String> = email.into_iter().chain(organisation).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
     /// Open (or start) a 1:1 chat with a person by their object id.
@@ -213,14 +256,14 @@ impl AppRoot {
                     groups.push(PaletteGroup { label: "Recent people", items });
                 } else {
                     let items: Vec<PaletteItem> = self
-                        .people_results
+                        .people_found(&q)
                         .iter()
                         .filter(|p| !picked.contains(&p.object_id))
                         .map(|p| PaletteItem {
                             id: SharedString::from(format!("sr-p-{}", p.object_id)),
                             leading: self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx),
                             title: self.name_el(&p.display_name),
-                            subtitle: p.email.clone(),
+                            subtitle: self.person_subtitle(p),
                             trailing: None,
                             action: action_for(p.clone()),
                         })
@@ -290,15 +333,15 @@ impl AppRoot {
                 if !chats.is_empty() {
                     groups.push(PaletteGroup { label: if q.is_empty() { "Recent chats" } else { "Chats" }, items: chats });
                 }
-                if !q.is_empty() && !self.people_results.is_empty() {
-                    let items: Vec<PaletteItem> = self
-                        .people_results
+                let people = if q.is_empty() { Vec::new() } else { self.people_found(&q) };
+                if !people.is_empty() {
+                    let items: Vec<PaletteItem> = people
                         .iter()
                         .map(|p| PaletteItem {
                             id: SharedString::from(format!("sr-p-{}", p.object_id)),
                             leading: self.avatar_el(&self.shown_name(&p.display_name), &p.object_id, Some(&p.object_id), 26., cx),
                             title: self.name_el(&p.display_name),
-                            subtitle: p.email.clone(),
+                            subtitle: self.person_subtitle(p),
                             trailing: None,
                             action: PaletteAction::OpenPerson(p.clone()),
                         })
@@ -734,4 +777,59 @@ enum PaletteAction {
     Settings,
     ToggleTheme,
     SetStatus(&'static str),
+}
+
+/// The people of other organisations in `directory` whose name or address
+/// has every word of `q` (lowercased), by name, eight at most; `skip` leaves
+/// out by object id.
+fn outside_people_matching(directory: &HashMap<String, crate::api::models::Profile>, q: &str, skip: impl Fn(&str) -> bool) -> Vec<Person> {
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if q.len() < 2 || words.is_empty() {
+        return Vec::new();
+    }
+    let mut known: Vec<Person> = directory
+        .iter()
+        .filter(|(id, profile)| profile.organisation.is_some() && !skip(id))
+        .filter(|(_, profile)| {
+            let text = format!("{} {}", profile.name, profile.email.as_deref().unwrap_or("")).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .map(|(id, profile)| Person { object_id: id.clone(), display_name: profile.name.clone(), email: profile.email.clone() })
+        .collect();
+    known.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.object_id.cmp(&b.object_id)));
+    known.truncate(8);
+    known
+}
+
+#[cfg(test)]
+mod outside_people_tests {
+    use super::*;
+    use crate::api::models::Profile;
+
+    #[test]
+    fn someone_of_another_organisation_is_found_by_the_chats_they_are_in() {
+        let person = |name: &str, email: &str, organisation: Option<&str>| Profile {
+            name: name.into(),
+            email: Some(email.into()),
+            organisation: organisation.map(str::to_string),
+            ..Default::default()
+        };
+        let directory: HashMap<String, Profile> = [
+            ("outside", person("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd"))),
+            ("colleague", person("Robin Vance", "robin.vance@home.example", None)),
+            ("other", person("Alex Moor", "alex@partner.example", Some("Partner Ltd"))),
+            ("me", person("Robin Me", "me@elsewhere.example", Some("Elsewhere"))),
+        ]
+        .into_iter()
+        .map(|(id, p)| (id.to_string(), p))
+        .collect();
+        let found = |q: &str| outside_people_matching(&directory, q, |id| id == "me").into_iter().map(|p| p.object_id).collect::<Vec<_>>();
+        // Every word, in any order, in the name or the address; a
+        // colleague is the search's to answer for, not this list's.
+        assert_eq!(found("robin vance"), ["outside"]);
+        assert_eq!(found("vance rob"), ["outside"]);
+        assert_eq!(found("partner.example"), ["other", "outside"]);
+        assert_eq!(found("robin moor"), Vec::<String>::new());
+        assert_eq!(found("r"), Vec::<String>::new());
+    }
 }

@@ -1970,6 +1970,50 @@ impl TeamsClient {
             .collect())
     }
 
+    /// The accounts other organisations have for these addresses
+    /// (`fetchFederatedByEmails`, the web client's lookup of an outside
+    /// person by address), by object id: name, address and organisation.
+    /// Where the tenant also has a guest for the address,
+    /// [`Self::accounts_by_email`] answers with the guest, which is not the
+    /// account the person is signed in to at their own organisation; an
+    /// address no organisation answers for is left out.
+    pub async fn federated_by_email(&self, emails: &[String]) -> Result<Vec<(String, crate::api::models::Profile)>> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Answer {
+            status: Option<String>,
+            user_profile: Option<crate::api::models::UserProfile>,
+        }
+        if emails.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.tokens.token(consts::RES_MT).await?;
+        let url = format!("{}/api/mt/{}/beta/users/fetchFederatedByEmails?includeDisabledAccounts=true", consts::API_BASE, consts::REGION);
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).json(&emails).send().await.context("federated address lookup request failed")?;
+        let status = resp.status();
+        let text = resp.text().await.context("reading federated address lookup body")?;
+        if !status.is_success() {
+            bail!("federated address lookup returned {status}: {}", truncate(&text));
+        }
+        let answers: HashMap<String, Answer> = serde_json::from_str(&text).context("parsing federated address lookup response")?;
+        Ok(answers
+            .into_values()
+            .filter(|a| a.status.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("success")))
+            .filter_map(|a| {
+                let u = a.user_profile?;
+                let id = u.mri.as_deref()?.strip_prefix("8:orgid:")?.to_string();
+                let profile = crate::api::models::Profile {
+                    name: u.display_name?,
+                    email: u.email.filter(|e| !e.is_empty()),
+                    organisation: u.tenant_name.filter(|t| !t.is_empty()),
+                    ..Default::default()
+                };
+                Some((id, profile))
+            })
+            .collect())
+    }
+
     /// People outside the tenant (`fetchFederated`, as the web client calls
     /// it for external chat members): name, address and organisation.
     async fn fetch_federated_profiles(&self, mris: &[String]) -> Result<HashMap<String, crate::api::models::Profile>> {

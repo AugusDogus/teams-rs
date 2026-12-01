@@ -93,6 +93,7 @@ pub const READ_POSTS: &[&str] = &[
     "fetch_federated_profiles",
     "search_users_raw",
     "accounts_by_email",
+    "federated_by_email",
     "search_people",
     "loki_get",
     "org_chart",
