@@ -176,7 +176,17 @@ by hand becomes its emoji; a custom emoji stays its `:name:`.
 
 A mention is a name in the composer's text that the box's list of
 mentioned people has (`composer_mentions`; `util::mention_spans` finds
-each `@name`, the styler draws it as a chip and the send tags it). Picking
+each `@name`, the styler draws it as a chip and the send tags it). A chip
+is T3 Code's since its pull request 25066: no box, a picture as tall as
+the text and the name at medium weight, in a colour of its own. That
+colour is `Theme::mention` (`src/theme/chip.rs`, T3 Code's solver): the
+theme's accent with only its lightness moved until it reads at 5:1 on the
+canvas, the composer, a card and our own bubble, which a test holds for
+every built-in palette. A sent message's mention is drawn the same by the
+transcript's renderer (`patches/gpui-component-mention-unboxed.patch`,
+the tone handed to it as its `link_hover`); one that names you keeps a
+box. Before 2026-12-01 a chip was T3 Code's older tinted, outlined pill,
+whose words T3 Code had measured under 4.5:1 on coloured themes. Picking
 from the `@` list puts someone in it, and so does pasting: words pasted
 with `@Julian Ashford` in them, or a first name only one person of the
 chat has, mention those people (`mentions_named` in

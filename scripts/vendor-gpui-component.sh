@@ -157,6 +157,14 @@
 #                                colour at
 #                                medium weight, where it had been a name
 #                                in the link tone.
+#   gpui-component-mention-unboxed.patch
+#                                A mention has no box, as T3 Code's chips
+#                                have had none since its pull request
+#                                25066: its name in the mention's tone
+#                                (the theme's `link_hover`, which the app
+#                                solves to read on every surface) at
+#                                medium weight. One of the reader keeps
+#                                its box and the text's colour.
 #   gpui-component-block-edges.patch
 #                                A paragraph with nothing in it is a short
 #                                break, not a whole line. A quote and a
@@ -220,7 +228,7 @@ selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
 table-edge-space text-plates
-mention-chips block-edges tall-lines atoms list-start"
+mention-chips block-edges tall-lines atoms list-start mention-unboxed"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

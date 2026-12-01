@@ -26,7 +26,8 @@ pub(super) struct StylerPalette {
     pub code_text: Hsla,
     pub code_bg: Hsla,
     pub link: Hsla,
-    pub text: Hsla,
+    /// A chip's words (`Theme::mention`).
+    pub mention: Hsla,
     pub accent: Hsla,
     pub border: Hsla,
     /// The line under a misspelled word.
@@ -38,7 +39,7 @@ impl StylerPalette {
     pub fn from_theme(cx: &gpui::App) -> Self {
         let t = Theme::current(cx);
         let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
-        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), text: t.text, accent: t.accent, border: t.border_strong, misspelled: t.danger, mono }
+        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), mention: t.mention(), accent: t.accent, border: t.border_strong, misspelled: t.danger, mono }
     }
 }
 
@@ -285,14 +286,6 @@ impl Mark {
     }
 }
 
-/// The room between the chips of two rows: a chip as tall as its row
-/// touched the one under it.
-const CHIP_ROW_GAP: Pixels = px(4.);
-
-/// The room either side of a chip in its place in the text, so that two
-/// with a space between them stand apart as two.
-const CHIP_SIDE_GAP: Pixels = px(1.5);
-
 /// What a chip in the box stands for.
 enum Chip {
     /// A staged picture's token, `[image N]`.
@@ -311,12 +304,11 @@ impl Chip {
     }
 
     /// A first guess at the room the chip takes past its text, in
-    /// non-breaking spaces, before it has been measured: its picture, gap
-    /// and padding come to about 2.5em, of which the text's own `@` or
-    /// brackets give some and the label, set smaller than the text, gives
-    /// more the longer it is.
+    /// non-breaking spaces, before it has been measured: its picture and
+    /// gap come to 1.2em, most of which the text's own `@` or brackets
+    /// give.
     fn pad_guess(&self) -> usize {
-        (9 - (self.label().chars().count() / 6).min(4)).max(5)
+        2
     }
 }
 
@@ -374,13 +366,12 @@ impl ComposerStyler {
         }
     }
 
-    /// A chip the way T3 Code drew one until 2026-10-27 (its chips have
-    /// had no box since; Augie prefers the box): a bordered, tinted,
-    /// rounded box with a leading picture and a smaller medium-weight
-    /// label, filling the box its text and pad take, and a little shorter
-    /// than its row, so that chips on neighbouring rows do not touch. A
-    /// piece of a chip wrapped across rows carries its part of the label,
-    /// the first piece the picture.
+    /// A chip the way T3 Code draws one (`ContextChip`, since its pull
+    /// request 25066): no box, a picture as tall as the text and the
+    /// label after it at the text's size and medium weight, in the chip's
+    /// colour, which the theme solves to read on every surface
+    /// (`Theme::mention`). A piece of a chip wrapped across rows carries
+    /// its part of the label, the first piece the picture.
     /// The pad `mark` (whose text is `text`) is drawn with, in non-breaking
     /// spaces: as measured, or guessed until then.
     fn pad_count(&self, mark: &Mark, text: &str) -> usize {
@@ -413,9 +404,9 @@ impl ComposerStyler {
     /// label exactly, measured with the box's text system.
     fn chip_width(chip: &Chip, font_size: Pixels, window: &mut Window) -> Pixels {
         let em = |k: f32| px(f32::from(font_size) * k);
-        let label = measure(&chip.label(), em(0.86), FontWeight::MEDIUM, window);
-        // The room either side, border, padding, picture, gap, label.
-        CHIP_SIDE_GAP * 2. + px(2.) + em(1.) + em(1.17) + em(0.33) + label
+        let label = measure(&chip.label(), em(1.), FontWeight::MEDIUM, window);
+        // Picture, gap, label.
+        em(1.) + em(0.2) + label
     }
 
     /// A staged picture in its token's place: at the token's box's corner,
@@ -503,15 +494,15 @@ impl ComposerStyler {
         let look = self.app.upgrade().map(|app| app.read(cx).look());
         let (leading, label): (Option<AnyElement>, AnyElement) = match chip {
             Chip::Image(n) => {
-                let leading = (piece.start == 0).then(|| super::super::icons::icon("image", f32::from(em(1.17)), palette.text).into_any_element());
+                let leading = (piece.start == 0).then(|| super::super::icons::icon("image", f32::from(em(1.)), palette.mention).into_any_element());
                 let label = if whole { format!("image {n}") } else { text[piece].trim_matches(['[', ']']).to_string() };
                 (leading, label.into_any_element())
             }
             Chip::Mention(m) => {
                 let id = m.mri.strip_prefix("8:orgid:").unwrap_or(&m.mri);
                 let leading = (piece.start == 0).then(|| match &look {
-                    Some(look) => look.avatar_el(&look.shown_name(&m.name), id, Some(id), f32::from(em(1.17))),
-                    None => super::super::icons::icon("users", f32::from(em(1.17)), palette.text).into_any_element(),
+                    Some(look) => look.avatar_el(&look.shown_name(&m.name), id, Some(id), f32::from(em(1.))),
+                    None => super::super::icons::icon("users", f32::from(em(1.)), palette.mention).into_any_element(),
                 });
                 let shown = if whole { m.name.as_str() } else { text[piece].trim_start_matches('@') };
                 let label = match &look {
@@ -526,22 +517,13 @@ impl ComposerStyler {
             .h(size.height)
             .flex()
             .items_center()
-            .px(CHIP_SIDE_GAP)
             .child(
                 gpui::div()
                     .w_full()
-                    .h(em(1.41).min(size.height - CHIP_ROW_GAP))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap(em(0.33))
-                    .px(em(0.5))
-                    .rounded(em(0.5))
-                    .border_1()
-                    .border_color(Hsla { a: 0.45, ..palette.link })
-                    .bg(Hsla { a: 0.11, ..palette.link })
-                    .text_color(palette.text)
-                    .text_size(em(0.86))
+                    .gap(em(0.2))
+                    .text_color(palette.mention)
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(em(1.))
                     .children(leading)
@@ -972,7 +954,7 @@ mod link_paste_tests {
         }
         let plain = Hsla::default();
         let styler = ComposerStyler {
-            palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, text: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
+            palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, mention: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
             emoji: Rc::new(RefCell::new(EmojiArt::default())),
             mentions: Rc::new(RefCell::new(vec![Mention::person("Julian Ashford", "8:orgid:ko")])),
             pictures: Rc::new(RefCell::new(Vec::new())),

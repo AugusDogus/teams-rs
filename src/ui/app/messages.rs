@@ -821,14 +821,15 @@ impl AppRoot {
         let t = Theme::current(cx);
         // The text's own colour under its underline: the accent is for what
         // is unread, yours, picked or the thing to press, and a message full
-        // of links reads as text. Hovering one brings up the link tone,
-        // which is also what a mention's name is drawn in.
+        // of links reads as text. Hovering one brings up the link tone.
+        // A mention's name is drawn in the renderer's `link_hover`, which
+        // nothing else in a message takes: the chip's colour.
         // (A restrained tint of the link tone, so a link is told from the
         // words round it by more than its underline.)
         let soft = crate::theme::mix(t.text, t.link(), 0.28);
         let theme = CpntTheme::global_mut(cx);
         theme.link = soft;
-        theme.link_hover = t.link();
+        theme.link_hover = t.mention();
         theme.link_active = t.link();
         // And the text selection, which the renderer paints from its theme.
         theme.selection = t.selection;
@@ -2693,10 +2694,10 @@ mod link_tests {
         );
         assert_eq!(super::short_address("https://larkspur.example/apartments").as_deref(), Some("larkspur.example/apartments"));
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
-        // A mention is its name between the chip's spaces, its link marked where it names you.
+        // A mention of you is marked in its link and set between its box's spaces; another's is left as it is.
         assert_eq!(
             super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron"),
-            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">\u{202f}\u{202f}Julian\u{202f}\u{202f}</a>, see <a href=\"https://x.io\">x</a></p>"
+            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
         );
         // Inline code has room either side of it; a code block has none.
         assert_eq!(
@@ -2920,9 +2921,9 @@ mod run_tests {
     }
 }
 
-/// A message's HTML with each mention set as a chip: its name between the
-/// chip's spaces, and its link marked where it names you (the renderer
-/// draws the chip round a mention's text, firmer for one so marked).
+/// A message's HTML with its mentions as the renderer draws them: a name
+/// in the mention's tone, and one of you marked in its link and set
+/// between the spaces of the box it is drawn in.
 fn mention_chips(html: &str, my_name: &str) -> String {
     const OPEN: &str = "<a href=\"mention:";
     if !html.contains(OPEN) {
@@ -2941,20 +2942,21 @@ fn mention_chips(html: &str, my_name: &str) -> String {
         };
         let inner = &tag[tag_end + 1..close];
         let named = crate::util::html_to_text(inner);
-        // A mention is a chip, as the box you write in draws a person
-        // picked into a message: the name between narrow spaces, which
-        // are the chip's room (the renderer draws the chip
-        // round the mention's text). One of you says so in its link, and
-        // is drawn on a firmer ground.
+        // A mention is its name in the mention's tone, as the box you
+        // write in draws a person picked into a message (T3 Code's chip,
+        // which has no box). One of you says so in its link and is drawn
+        // in a box, which the narrow spaces either side of the name are
+        // the room of (the renderer draws the box round the link's text).
         if named.trim() == my_name {
             out.push_str(&tag[..tag_end - 1]);
             out.push_str("#me\">");
+            out.push_str(INLINE_PAD);
+            out.push_str(inner);
+            out.push_str(INLINE_PAD);
         } else {
             out.push_str(&tag[..=tag_end]);
+            out.push_str(inner);
         }
-        out.push_str(INLINE_PAD);
-        out.push_str(inner);
-        out.push_str(INLINE_PAD);
         out.push_str("</a>");
         rest = &tag[close + 4..];
     }
