@@ -403,8 +403,25 @@ any capture's join (`mediaContent.blob`), its answer gzipped in the
 websocket frames. A join that fails before connecting sends the next one
 with the old six-camera offer (`PLAIN_MEETING_OFFER` in `session.rs`), and
 the log's `video slots the answer names` line says which was offered (11
-or 7) and what the server granted. Not yet run against the meeting server
-as of 2026-11-30.
+or 7) and what the server granted. First run against the meeting server
+on 2026-12-01: all eleven sections granted.
+
+### Answering a call
+
+An incoming call's offer is answered by the engine (`ring_until_answered`
+in `session.rs`; `sdp::from_teams_offer` makes it standard first,
+`sdp::to_teams_answer` shapes the answer). The web client answers every
+offer as the DTLS client (`a=setup:active` in each of its captured
+acceptances and answers), and gives a section that names no role
+`actpass` before its browser sees it; ours gives it `passive`, which the
+engine answers `active`. A call rung by the conference server (a group
+call, a meeting's ring) comes with the server's own offer: thirteen
+sections on `RTP/AVP`, no direction and no role
+(`tests/fixtures/server-ring-offer.sdp`, 2026-12-01). Answered `passive`
+that day, the service ended the call within a second, 410
+SdpParsingFailure. The web client's acceptance of such a ring has not
+been captured (its answers to the server's offers after someone is added
+have), and no such call has been answered since the fix.
 
 ### Profile cards
 
