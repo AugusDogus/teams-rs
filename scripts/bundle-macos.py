@@ -73,7 +73,7 @@ def moltenvk_sdk(target: Path, prefix: Path) -> Path:
 def build(profile: str, package_id: str, core_package_id: str, env: dict[str, str] | None = None) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = None
-    command = ["cargo", "build", "--locked", "--bin", "teams-client", "--message-format=json-render-diagnostics"]
+    command = ["cargo", "build", "--locked", "--bin", "teams", "--message-format=json-render-diagnostics"]
     if profile == "release":
         command.append("--release")
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as process:
@@ -134,7 +134,7 @@ def package(profile: str, dmg: bool) -> None:
         raise RuntimeError(f"Expected cargo-bundle {BUNDLER_VERSION}, got {version}; run cargo install cargo-bundle --version {BUNDLER_VERSION} --locked")
     metadata = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1", capture_output=True, text=True).stdout)
     package = next(p for p in metadata["packages"] if Path(p["manifest_path"]) == ROOT / "Cargo.toml")
-    settings = package["metadata"]["bundle"]["bin"]["teams-client"]
+    settings = package["metadata"]["bundle"]["bin"]["teams"]
     core = next(p for p in metadata["packages"] if Path(p["manifest_path"]) == ROOT / "crates/core/Cargo.toml")
     arch = platform.machine()
     if arch not in ("arm64", "x86_64"):
@@ -153,11 +153,11 @@ def package(profile: str, dmg: bool) -> None:
     stage = Path(tempfile.mkdtemp(prefix="teams-bundle-", dir=output))
     try:
         staged_target = stage / "target"
-        staged_binary = staged_target / profile / "teams-client"
+        staged_binary = staged_target / profile / "teams"
         staged_binary.parent.mkdir(parents=True)
         shutil.copy2(binary, staged_binary)
         environment = dict(os.environ, CARGO_TARGET_DIR=str(staged_target), CARGO_BUNDLE_SKIP_BUILD="1")
-        run("cargo", "bundle", "--bin", "teams-client", "--format", "osx", "--profile",
+        run("cargo", "bundle", "--bin", "teams", "--format", "osx", "--profile",
             "dev" if profile == "debug" else profile, env=environment)
         app = staged_target / profile / "bundle/osx" / app_name
         shutil.copy2(helper, app / "Contents/MacOS/teams-macos")

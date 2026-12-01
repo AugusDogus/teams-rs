@@ -6,11 +6,19 @@ cargo-features = ["profile-rustflags"]
 name = "teams-client"
 version = "0.1.0"
 edition = "2021"
-default-run = "teams-client"
+default-run = "teams"
 license = "GPL-3.0-only"
 description = "A native Microsoft Teams client for Linux and macOS"
 
-[package.metadata.bundle.bin.teams-client]
+# The binary is `teams`, not the package's name: Hex (the dictation app)
+# recognises a Teams call on Linux by the microphone user's executable name,
+# and `teams` is on its list. The app id, desktop entry and data directories
+# keep the name `teams-client`.
+[[bin]]
+name = "teams"
+path = "src/main.rs"
+
+[package.metadata.bundle.bin.teams]
 name = "Microsoft Teams"
 identifier = "gg.augie.teams-client"
 icon = ["assets/branding/teams-macos.icns"]

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN=${1:-}
 if [ -z "$BIN" ]; then
-  for c in target/release/teams-client target/debug/teams-client; do
+  for c in target/release/teams target/debug/teams; do
     [ -x "$c" ] && BIN=$(realpath "$c") && break
   done
 fi

@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: cal-shots.sh <out dir>}"
 mkdir -p "$OUT"
 D=":97"
-BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}"
+BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams}"
 [ -x "$BIN" ] || { echo "missing $BIN" >&2; exit 1; }
 
 if ! DISPLAY="$D" xdotool getdisplaygeometry >/dev/null 2>&1; then

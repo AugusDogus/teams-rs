@@ -85,7 +85,7 @@ To get useful conversation ids for `TEAMS_OPEN`, read them from a live
 
 **The interactive Bash tool's shell has broken job control** — a `cmd &` or
 `nohup cmd &` frequently fails to launch and returns a confusing exit 1, and
-`pgrep -f teams-client` matches your *own* command line (false "alive"). Two
+`pgrep -f target/debug/teams` matches your *own* command line (false "alive"). Two
 consequences:
 
 - Put any backgrounding **inside a script file** (like `scripts/shot.sh`), where
@@ -115,7 +115,7 @@ A cargo workspace; a change rebuilds only the crate it is in and those
 built on it, so the backend is kept apart from the UI:
 
 ```
-src/                 teams-client: the app (a binary; builds on core, model and call)
+src/                 teams-client: the app (binary `teams`; builds on core, model and call)
   main.rs            entry: load session or run login, start tokio + GPUI
   theme.rs           vendored Waku palette (Theme::current(cx) for colors)
   ui/

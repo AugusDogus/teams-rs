@@ -15,7 +15,7 @@
 #   TEAMS_OPEN=<conversationId>   open a conversation on launch
 #   TEAMS_VIEW=chat|calendar      initial view
 #
-# Requires: Xvfb, ffmpeg. Builds are expected to exist (target/debug/teams-client).
+# Requires: Xvfb, ffmpeg. Builds are expected to exist (target/debug/teams).
 set -uo pipefail
 
 DISPLAY_NUM="${TEAMS_SHOT_DISPLAY:-:99}"
@@ -26,7 +26,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # TEAMS_SHOT_BIN picks another build: a debug build made on another machine
 # (scripts/remote-build.sh) reads gpui-component's icons from where it was
 # built, so those icons come out blank here; a release build embeds them.
-BIN="${TEAMS_SHOT_BIN:-$ROOT/target/debug/teams-client}"
+BIN="${TEAMS_SHOT_BIN:-$ROOT/target/debug/teams}"
 
 [ -x "$BIN" ] || { echo "missing $BIN — run: cargo build" >&2; exit 1; }
 
@@ -41,7 +41,7 @@ if ! DISPLAY="$DISPLAY_NUM" xdotool getdisplaygeometry >/dev/null 2>&1; then
 fi
 
 # 2. Launch the app on the headless display (Vulkan on NVIDIA works here).
-pkill -9 -f "DISPLAY=$DISPLAY_NUM.*teams-client" 2>/dev/null
+pkill -9 -f "DISPLAY=$DISPLAY_NUM.*target/(debug|release)/teams( |$)" 2>/dev/null
 env -u WAYLAND_DISPLAY DISPLAY="$DISPLAY_NUM" \
     TEAMS_OPEN="${TEAMS_OPEN:-}" TEAMS_VIEW="${TEAMS_VIEW:-}" \
     TEAMS_NO_NOTIFY=1 TEAMS_NO_PERSIST=1 \

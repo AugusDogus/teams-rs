@@ -101,7 +101,7 @@ impl Holder {
     }
 }
 
-/// The name of the binary at `exe` (`teams-rune`, `teams-client`), as
+/// The name of the binary at `exe` (`teams-rune`, `teams`), as
 /// `/proc/<pid>/exe` gives it: for a binary rebuilt while its process
 /// runs, `<path> (deleted)`.
 fn binary_name(exe: &std::path::Path) -> Option<String> {
@@ -540,7 +540,7 @@ mod tests {
     fn the_holder_is_named_by_its_binary_even_when_rebuilt_under_it() {
         let name = |exe: &str| binary_name(std::path::Path::new(exe));
         assert_eq!(name("/home/u/work/teams-rune/target/release/teams-rune").as_deref(), Some("teams-rune"));
-        assert_eq!(name("/home/u/work/teams/target/release/teams-client (deleted)").as_deref(), Some("teams-client"));
+        assert_eq!(name("/home/u/work/teams/target/release/teams (deleted)").as_deref(), Some("teams"));
         assert_eq!(name("/"), None);
     }
 

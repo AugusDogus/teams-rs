@@ -29,7 +29,7 @@ class PackagingTests(unittest.TestCase):
     def test_build_takes_helper_from_core_and_executable_from_app(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            executable = root / "teams-client"
+            executable = root / "teams"
             helper = root / "core/teams-macos"
             helper.parent.mkdir()
             executable.touch()
@@ -94,7 +94,7 @@ class PackagingTests(unittest.TestCase):
     def check_library(self, reference, minimum="14.0"):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)
-            executable = app / "Contents/MacOS/teams-client"
+            executable = app / "Contents/MacOS/teams"
             executable.parent.mkdir(parents=True)
             executable.touch()
             frameworks = app / "Contents/Frameworks"

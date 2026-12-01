@@ -6,7 +6,7 @@
 #   scripts/council-shots.sh <out dir> [scene ...]    # default: every scene
 #
 # Scenes are named in SCENES below; a review compares the same names across
-# rounds. Uses the release build (target/release/teams-client), which embeds
+# rounds. Uses the release build (target/release/teams), which embeds
 # every icon; a remotely built debug build draws some of them blank.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,7 +74,7 @@ for scene in "${SCENES[@]}"; do
   frame="$OUT/.$name-full.png"
   # The pointer on an empty stretch of the header, so nothing shows a hover
   # state (one warped off the window leaves the last hover drawn).
-  if env "${BASE[@]}" "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams-client}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
+  if env "${BASE[@]}" "${envs[@]}" TEAMS_WINDOW_SIZE="$WIN" TEAMS_SHOT_GEOM="${FB_W}x${FB_H}" TEAMS_SHOT_BIN="${TEAMS_SHOT_BIN:-$ROOT/target/release/teams}" TEAMS_SHOT_DISPLAY="$DPY" TEAMS_SHOT_DRAW_MOUSE=0 TEAMS_SHOT_POINTER=$((WIN_W - 20)),50 "$ROOT/scripts/shot.sh" "$frame" 16 >/dev/null; then
     # The window, where it is put in the framebuffer: 92 across, measured
     # (a crop from 90 showed two columns of the display's black down the
     # left and lost the window's last two, which read as a narrower
