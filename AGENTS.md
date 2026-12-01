@@ -172,6 +172,19 @@ Typing `:` and two letters in a composer lists the emoji they name
 their brackets and its id without leading code points), and a `:name:` closed
 by hand becomes its emoji; a custom emoji stays its `:name:`.
 
+### Mentions
+
+A mention is a name in the composer's text that the box's list of
+mentioned people has (`composer_mentions`; `util::mention_spans` finds
+each `@name`, the styler draws it as a chip and the send tags it). Picking
+from the `@` list puts someone in it, and so does pasting: words pasted
+with `@Julian Ashford` in them, or a first name only one person of the
+chat has, mention those people (`mentions_named` in
+`src/ui/app/composer.rs`, among the chat's own members). The list is
+emptied by a send, so before 2026-12-01 pasted names tagged only whoever
+had been picked into the same box earlier. The official client tags no
+one from pasted text; this is ours.
+
 ### Spelling
 
 The composer underlines misspelled words (`crates/core/src/spell.rs`, drawn by

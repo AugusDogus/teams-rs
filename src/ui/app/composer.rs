@@ -1113,6 +1113,20 @@ impl AppRoot {
     /// keystroke bound to an action is dispatched as the action ahead of
     /// every key listener, so the panes' key claims never see it, and the
     /// current pane is whatever the last render left.
+    /// Take the people a pasted text names with an `@` as mentioned in
+    /// this box. A mention was only ever one picked from the list, so
+    /// words pasted with `@Julian Ashford` in them tagged him only where he
+    /// happened to have been picked into the same box before (2026-12-01).
+    fn note_pasted_mentions(&mut self, text: &str) {
+        let named = mentions_named(text, &self.mention_candidates());
+        let mut mentions = chat!(self).composer_mentions.borrow_mut();
+        for mention in named {
+            if !mentions.iter().any(|known| known.name == mention.name) {
+                mentions.push(mention);
+            }
+        }
+    }
+
     pub(super) fn paste_into_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(pane) = self.focused_pane(window, cx) else { return false };
         self.enter(pane);
@@ -1129,6 +1143,9 @@ impl AppRoot {
             if self.link_composer_selection(&url, window, cx) {
                 return true;
             }
+            // Words written elsewhere that name the people here with an
+            // `@` mention them, as if each had been picked.
+            self.note_pasted_mentions(&url);
         }
         // Text copied with its HTML (from a browser, a message here):
         // the links and formatting come along, as markdown the box
@@ -1241,6 +1258,44 @@ enum ChipBackspace {
     RemoveImage(std::ops::Range<usize>, usize),
 }
 
+/// The people of `candidates` (object id, name) that `text` names with an
+/// `@`: by their whole name, or by a first name that only one of them has.
+/// The `@` starts a word (an address's does not) and the name ends one
+/// (`@Karlsson` is not Julian). A name two people share names neither.
+fn mentions_named(text: &str, candidates: &[(String, String)]) -> Vec<crate::util::Mention> {
+    let ends_word = |rest: &str| !rest.chars().next().is_some_and(char::is_alphanumeric);
+    // The one person among these, if they are one.
+    let only = |ids: Vec<&str>| match ids.split_first() {
+        Some((first, rest)) if rest.iter().all(|id| id == first) => Some(first.to_string()),
+        _ => None,
+    };
+    let mut out: Vec<crate::util::Mention> = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        if text[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+            continue;
+        }
+        let after = &text[at + 1..];
+        let whole: Vec<&(String, String)> = candidates.iter().filter(|(_, name)| !name.is_empty() && after.starts_with(name.as_str()) && ends_word(&after[name.len()..])).collect();
+        let named = match whole.iter().map(|(_, name)| name.len()).max() {
+            Some(longest) => {
+                let of_it: Vec<&&(String, String)> = whole.iter().filter(|(_, name)| name.len() == longest).collect();
+                only(of_it.iter().map(|(id, _)| id.as_str()).collect()).map(|id| (after[..longest].to_string(), id))
+            }
+            None => {
+                let word = &after[..after.find(|c: char| !(c.is_alphanumeric() || c == '-')).unwrap_or(after.len())];
+                let with_it: Vec<&str> = candidates.iter().filter(|(_, name)| !word.is_empty() && name.split_whitespace().next() == Some(word)).map(|(id, _)| id.as_str()).collect();
+                only(with_it).map(|id| (word.to_string(), id))
+            }
+        };
+        if let Some((name, id)) = named {
+            if !out.iter().any(|m| m.name == name) {
+                out.push(crate::util::Mention::person(name, format!("8:orgid:{id}")));
+            }
+        }
+    }
+    out
+}
+
 /// The edit Backspace makes with the caret at `cursor`, when that is right
 /// after a chip; elsewhere Backspace is the box's own.
 fn backspace_into_chip(text: &str, cursor: usize, mentions: &[crate::util::Mention]) -> Option<ChipBackspace> {
@@ -1322,6 +1377,20 @@ mod image_slot_tests {
         // The first message in a chat.
         assert_eq!(answered_placeholders(&[], &[("pending-1", 0)]), (Vec::new(), 0));
         assert_eq!(answered_placeholders(&[7], &[("pending-1", 0)]), (vec!["pending-1".to_string()], 7));
+    }
+
+    #[test]
+    fn pasted_words_mention_the_people_they_name() {
+        let people: Vec<(String, String)> = [("k", "Julian Ashford"), ("d", "Henry Langford"), ("d2", "Henry Moreland"), ("a", "Nora Ellison")].into_iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        let named = |text: &str| mentions_named(text, &people).into_iter().map(|m| (m.name, m.mri)).collect::<Vec<_>>();
+        let person = |name: &str, id: &str| (name.to_string(), format!("8:orgid:{id}"));
+        // By the whole name, wherever it stands, and once.
+        assert_eq!(named("@Julian Ashford, could you look? cc @Nora Ellison\n(@Julian Ashford again)"), [person("Julian Ashford", "k"), person("Nora Ellison", "a")]);
+        // By a first name only one of them has; two Dans are neither.
+        assert_eq!(named("Thanks @Julian's team and @Henry."), [person("Julian", "k")]);
+        assert_eq!(named("@Henry Langford and @Henry Moreland"), [person("Henry Langford", "d"), person("Henry Moreland", "d2")]);
+        // Not an address, not a longer word, not someone who isn't here.
+        assert_eq!(named("mail julian@Julian.example or @Karlsson or @Nobody Here or @ alone"), []);
     }
 
     #[test]
