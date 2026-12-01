@@ -602,6 +602,9 @@ impl AppRoot {
                         this.load_messages(false, cx);
                     }
                     Err(e) => {
+                        // The service's answer whole, for the log: the
+                        // status line cuts it short.
+                        log::warn!("{pending_id} was not sent: {e:#}");
                         this.status = Some(format!("Send failed: {e}"));
                         chat!(this).failed_send = Some(retry);
                     }
