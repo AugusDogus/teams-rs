@@ -125,8 +125,12 @@ fn default_filter(targets: &[&str]) -> String {
 }
 
 /// The GPUI app's crates, as log targets, and whisper.cpp's warnings and
-/// errors.
-pub const GPUI_TARGETS: &[&str] = &["teams_client", "teams_core", "teams_call", "whisper_rs=warn"];
+/// errors. The app's own modules are `teams::…` since its binary took
+/// that name (2026-12-01; with `teams_client` alone nothing of the app's
+/// was logged from then on), and `teams_client` is still what a few lines
+/// name themselves. A filter matches by prefix, so `teams` is every crate
+/// of the workspace.
+pub const GPUI_TARGETS: &[&str] = &["teams", "teams_client", "teams_core", "teams_call", "whisper_rs=warn"];
 
 /// Whether a log over 5 MB is moved aside to `<name>.log.1` as it is
 /// opened.
@@ -203,7 +207,7 @@ mod tests {
 
     #[test]
     fn the_gpui_apps_filter_is_unchanged() {
-        assert_eq!(default_filter(GPUI_TARGETS), "teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn");
+        assert_eq!(default_filter(GPUI_TARGETS), "teams=info,teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn");
     }
 
     #[test]
