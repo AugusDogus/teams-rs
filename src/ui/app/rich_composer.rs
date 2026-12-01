@@ -244,6 +244,12 @@ pub(super) struct ComposerStyler {
     /// The pad each chip's text was measured to need, by that text:
     /// settled at its first paint (see [`Self::chip_el`]).
     pads: RefCell<HashMap<String, usize>>,
+    /// The pad each mark's text was last laid out with. A mark settles
+    /// against this, not against `pads`: two chips of one person share
+    /// their text, and the second, measured in the same frame the first
+    /// had just changed the pad in, took its box for one laid out with
+    /// the new pad and settled short (a name cut to `sen…`, 2026-12-01).
+    laid: RefCell<HashMap<String, usize>>,
     spans: RefCell<(String, Spans)>,
     /// Misspelled words are underlined (a pref; see `spelling.rs`).
     pub spellcheck: Cell<bool>,
@@ -278,6 +284,14 @@ impl Mark {
         }
     }
 }
+
+/// The room between the chips of two rows: a chip as tall as its row
+/// touched the one under it.
+const CHIP_ROW_GAP: Pixels = px(4.);
+
+/// The room either side of a chip in its place in the text, so that two
+/// with a space between them stand apart as two.
+const CHIP_SIDE_GAP: Pixels = px(1.5);
 
 /// What a chip in the box stands for.
 enum Chip {
@@ -360,14 +374,22 @@ impl ComposerStyler {
         }
     }
 
-    /// A chip the way T3 Code draws one: a bordered, tinted, rounded box
-    /// with a leading picture and a smaller medium-weight label, filling
-    /// the box its text and pad take. A piece of a chip wrapped across
-    /// rows carries its part of the label, the first piece the picture.
+    /// A chip the way T3 Code drew one until 2026-10-27 (its chips have
+    /// had no box since; Augie prefers the box): a bordered, tinted,
+    /// rounded box with a leading picture and a smaller medium-weight
+    /// label, filling the box its text and pad take, and a little shorter
+    /// than its row, so that chips on neighbouring rows do not touch. A
+    /// piece of a chip wrapped across rows carries its part of the label,
+    /// the first piece the picture.
     /// The pad `mark` (whose text is `text`) is drawn with, in non-breaking
     /// spaces: as measured, or guessed until then.
     fn pad_count(&self, mark: &Mark, text: &str) -> usize {
         self.pads.borrow().get(text).copied().unwrap_or_else(|| mark.pad_guess())
+    }
+
+    /// The pad `mark`'s box on screen was laid out with.
+    fn laid_pad(&self, mark: &Mark, text: &str) -> usize {
+        self.laid.borrow().get(text).copied().unwrap_or_else(|| self.pad_count(mark, text))
     }
 
     /// The pad that brings the box of `text` (`width` wide with `pad`
@@ -392,8 +414,8 @@ impl ComposerStyler {
     fn chip_width(chip: &Chip, font_size: Pixels, window: &mut Window) -> Pixels {
         let em = |k: f32| px(f32::from(font_size) * k);
         let label = measure(&chip.label(), em(0.86), FontWeight::MEDIUM, window);
-        // Border, padding, picture, gap, label.
-        px(2.) + em(1.) + em(1.17) + em(0.33) + label
+        // The room either side, border, padding, picture, gap, label.
+        CHIP_SIDE_GAP * 2. + px(2.) + em(1.) + em(1.17) + em(0.33) + label
     }
 
     /// A staged picture in its token's place: at the token's box's corner,
@@ -409,7 +431,7 @@ impl ComposerStyler {
         let (w, h) = picture.shown_size();
         if piece.end >= text.len() {
             let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-            let pad = self.pad_count(&Mark::Picture(n, picture.clone()), text);
+            let pad = self.laid_pad(&Mark::Picture(n, picture.clone()), text);
             self.settle(text, size.width, pad, px(w), font_size, window);
         }
         let (accent, border) = {
@@ -475,7 +497,7 @@ impl ComposerStyler {
         let em = |k: f32| px(f32::from(font_size) * k);
         let whole = piece.start == 0 && piece.end >= text.len();
         if whole {
-            let pad = self.pads.borrow().get(text).copied().unwrap_or_else(|| chip.pad_guess());
+            let pad = self.laid.borrow().get(text).or(self.pads.borrow().get(text)).copied().unwrap_or_else(|| chip.pad_guess());
             self.settle(text, size.width, pad, Self::chip_width(chip, font_size, window), font_size, window);
         }
         let look = self.app.upgrade().map(|app| app.read(cx).look());
@@ -504,10 +526,11 @@ impl ComposerStyler {
             .h(size.height)
             .flex()
             .items_center()
+            .px(CHIP_SIDE_GAP)
             .child(
                 gpui::div()
                     .w_full()
-                    .h(em(1.41).min(size.height))
+                    .h(em(1.41).min(size.height - CHIP_ROW_GAP))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -629,10 +652,13 @@ impl TextStyler for ComposerStyler {
                 _ => None,
             })
             .collect();
+        let mut laid = self.laid.borrow_mut();
+        laid.clear();
         marks
             .into_iter()
             .map(|(range, mark)| {
                 let pad = self.pad_count(&mark, &text[range.clone()]);
+                laid.insert(text[range.clone()].to_string(), pad);
                 Inlay { at: range.end, text: SharedString::from("\u{a0}".repeat(pad)), style: HighlightStyle::default() }
             })
             .collect()
@@ -750,6 +776,7 @@ impl RichComposer {
             app,
             pane,
             pads: RefCell::new(HashMap::new()),
+            laid: RefCell::new(HashMap::new()),
             spans: RefCell::new((String::new(), Vec::new())),
             spellcheck: Cell::new(true),
             misspelled: RefCell::new((String::new(), 0, Vec::new())),
@@ -953,6 +980,7 @@ mod link_paste_tests {
             app: WeakEntity::new_invalid(),
             pane: Pane::Main,
             pads: RefCell::new(HashMap::new()),
+            laid: RefCell::new(HashMap::new()),
             spans: RefCell::new((String::new(), Vec::new())),
             spellcheck: Cell::new(true),
             misspelled: RefCell::new((String::new(), 0, Vec::new())),
