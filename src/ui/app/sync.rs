@@ -1182,7 +1182,14 @@ impl AppRoot {
                         // roster when it ends, and its messages with it; what
                         // was read while we were in it is shown from the cache.
                         let gone = text.contains("AclCheckFailed");
-                        if !silent {
+                        // A chat with someone that nobody has written in
+                        // yet is not there to be read (404, the service
+                        // finding no such thread): an empty chat, which
+                        // the first message makes.
+                        let unmade = conv_for_check.ends_with("@unq.gbl.spaces") && text.contains("LocationLookupFailed");
+                        if unmade {
+                            chat!(this).loading_messages_since = None;
+                        } else if !silent {
                             chat!(this).loading_messages_since = None;
                             this.status = Some(if gone {
                                 "This chat is no longer available to you: the meeting was another organization's and has ended. Messages from while you were in it are shown.".into()

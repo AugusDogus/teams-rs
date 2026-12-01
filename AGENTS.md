@@ -443,6 +443,17 @@ is refused, 403 with error code 209), and the working one is outside the
 tenant. How the official client's picker lists such people by name has not
 been captured.
 
+A chat with one person that nobody has written in yet is not on the
+service: reading it answers 404 `LocationLookupFailed`, which the
+transcript takes for an empty chat. The web client makes the chat before
+its first message (`POST v1/threads`, both people Admins, `fixedRoster` and
+`uniquerosterthread`; captured 2026-09-17 and 2026-10-06, both with
+colleagues). Ours posts the message, and where that finds no chat makes it
+that way and posts again (`post_message_to`, `create_one_on_one`). Not yet
+run against the service as of 2026-12-01: whether a post alone makes a
+colleague's chat, and whether someone of another organisation's is made by
+the same request, are both unknown.
+
 ### Profile cards
 
 A person's card (`src/ui/app/profile.rs`) is gathered as the official

@@ -3310,6 +3310,12 @@ impl TeamsClient {
     }
 
     async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
+        self.post_message_to(conv_id, html, properties, ams_ids, None).await
+    }
+
+    /// [`Self::post_message`]; `made_chat` is the chat just made for this
+    /// message, after which a second "no such chat" is the answer.
+    async fn post_message_to(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String], made_chat: Option<String>) -> Result<()> {
         self.write_guard("sending a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -3353,12 +3359,53 @@ impl TeamsClient {
             .await
             .context("send message request failed")?;
         let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let text = resp.text().await.unwrap_or_default();
+        // A chat with one person that nobody has written in yet is not
+        // there to post to: it is made as the web client makes one, and the
+        // message posted again. (The web client makes the chat before its
+        // first message, captured 2026-09-17 and 2026-10-06.)
+        if status == reqwest::StatusCode::NOT_FOUND && made_chat.is_none() {
+            if let Some(members) = one_on_one_members(conv_id) {
+                log::info!("the chat {conv_id} is not made yet ({}): making it", truncate(&text));
+                let made = self.create_one_on_one(&members).await?.unwrap_or_else(|| conv_id.to_string());
+                if made != conv_id {
+                    log::warn!("the chat made for {conv_id} is {made}");
+                }
+                return Box::pin(self.post_message_to(&made, html, properties, ams_ids, Some(made.clone()))).await;
+            }
+        }
+        bail!("send message returned {status}: {}", truncate(&text));
+    }
+
+    /// Make the chat of two people (object ids, ours among them), as the
+    /// web client does before the first message of a new one: both Admins
+    /// of a chat with a fixed roster that is the one chat of the two.
+    /// Returns the thread id the service names for it, if it names one.
+    async fn create_one_on_one(&self, object_ids: &[String; 2]) -> Result<Option<String>> {
+        self.write_guard("making a chat", Change::Other)?;
+        let token = self.tokens.token(consts::RES_CHATSVC).await?;
+        let url = format!("{}/api/chatsvc/{}/v1/threads", consts::API_BASE, consts::REGION);
+        let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
+        let body = json!({"members": members, "properties": {"threadType": "chat", "fixedRoster": true, "uniquerosterthread": true}});
+        trace_request("POST", &url);
+        let resp = self.http.post(&url).bearer_auth(token).header("behavioroverride", "redirectAs404").json(&body).send().await.context("chat creation request failed")?;
+        let status = resp.status();
+        let location = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            bail!("send message returned {status}: {}", truncate(&text));
+            bail!("making the chat returned {status}: {}", truncate(&text));
         }
-        Ok(())
+        Ok(location.as_deref().and_then(|l| l.rsplit('/').next()).filter(|id| id.starts_with("19:")).map(str::to_string))
     }
+}
+
+/// The two people of a one-to-one chat's id (`19:<a>_<b>@unq.gbl.spaces`).
+fn one_on_one_members(conv_id: &str) -> Option<[String; 2]> {
+    let (a, b) = conv_id.strip_prefix("19:")?.strip_suffix("@unq.gbl.spaces")?.split_once('_')?;
+    (!a.is_empty() && !b.is_empty()).then(|| [a.to_string(), b.to_string()])
 }
 
 fn truncate(s: &str) -> String {
