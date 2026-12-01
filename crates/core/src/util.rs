@@ -2158,8 +2158,9 @@ fn markdown_with_quotes(html: &str) -> String {
 fn inline_markdown(html: &str) -> String {
     let mut out = String::new();
     let mut link_hrefs: Vec<Option<String>> = Vec::new();
-    // How many lists are open, one inside another.
-    let mut lists = 0usize;
+    // The lists open, outermost first: whether each is numbered, and the
+    // number of its last item.
+    let mut lists: Vec<(bool, usize)> = Vec::new();
     let mut chars = html.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -2187,26 +2188,37 @@ fn inline_markdown(html: &str) -> String {
                         if !out.is_empty() && !out.ends_with('\n') {
                             out.push('\n');
                         }
-                        out.push_str("- ");
+                        // The marker the box turns back into the list,
+                        // indented two spaces per level.
+                        out.push_str(&"  ".repeat(lists.len().saturating_sub(1)));
+                        match lists.last_mut() {
+                            Some((true, number)) => {
+                                *number += 1;
+                                out.push_str(&format!("{number}. "));
+                            }
+                            _ => out.push_str("- "),
+                        }
                     }
                     // A list stands off from what is around it, as it is
                     // drawn: a blank line above the outermost and one
                     // below (which the send takes for that gap again,
                     // see `wrap_blocks`).
                     "ul" | "ol" if !closing => {
-                        if lists == 0 && !out.is_empty() {
+                        if lists.is_empty() && !out.is_empty() {
                             while !out.ends_with("\n\n") {
                                 out.push('\n');
                             }
                         }
-                        lists += 1;
+                        // (`<ol start="3">` counts from 3.)
+                        let start = attr_values(&format!("<{tag}>"), "start").first().and_then(|start| start.trim().parse::<usize>().ok()).unwrap_or(1);
+                        lists.push((name == "ol", start.saturating_sub(1)));
                     }
                     "ul" | "ol" => {
-                        lists = lists.saturating_sub(1);
+                        lists.pop();
                         if !out.ends_with('\n') {
                             out.push('\n');
                         }
-                        if lists == 0 {
+                        if lists.is_empty() {
                             out.push('\n');
                         }
                     }
@@ -2297,10 +2309,25 @@ mod markdown_copy_tests {
         assert_eq!(message_markdown(html), markdown);
     }
 
+    /// A numbered list read into the box (a message being edited, one
+    /// copied or pasted with its markup) keeps its numbers: it had come
+    /// out as bullets, so an edit sent it back as a bulleted list.
+    #[test]
+    fn a_numbered_list_keeps_its_numbers_as_markdown() {
+        let html = "<ol>\r\n<li>hello</li><li>world</li></ol>\r\n<p>after</p>";
+        assert_eq!(message_markdown(html), "1. hello\n2. world\n\nafter");
+        assert_eq!(html_to_markdown(html), "1. hello\n2. world\n\nafter");
+        assert_eq!(message_markdown("<ol start=\"3\"><li>three</li><li>four</li></ol>"), "3. three\n4. four");
+        // One list inside another is indented, as the box reads it.
+        for html in ["<ol><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ol>", "<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>", "<ul><li>a<ol><li>b</li></ol></li><li>c</li></ul>"] {
+            assert_eq!(compose_html(&message_markdown(html)), html, "{}", message_markdown(html));
+        }
+    }
+
     #[test]
     fn a_list_inside_a_list_makes_no_blank_line() {
         let html = "<ul><li>one<ul><li>sub</li></ul></li><li>two</li></ul><p>after</p>";
-        assert_eq!(message_markdown(html), "- one\n- sub\n- two\n\nafter");
+        assert_eq!(message_markdown(html), "- one\n  - sub\n- two\n\nafter");
     }
 
     /// The blank lines the box shows around a list are the list's own gap:
