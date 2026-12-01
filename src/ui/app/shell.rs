@@ -1356,12 +1356,16 @@ impl AppRoot {
     /// The status toast over the transcript: a line of text that dismisses
     /// itself, with Retry when it's about a send that failed. `above` is
     /// what floats over the bottom of where it is drawn (a chat's
-    /// composer), which it sits clear of. Words too long to take in at a
-    /// glance (a failure with the service's answer) stay longer and have a
-    /// button that copies them.
+    /// composer), which it sits clear of. A failed request, and words too
+    /// long to take in at a glance, stay longer and have a button that
+    /// copies them.
     pub(super) fn render_toast(&mut self, above: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status = self.status.clone()?;
-        let long = status.chars().count() > 80;
+        // A failed request is said as what failed, why, and the service's
+        // codes; its words whole (the service's answer, for whoever
+        // looks into it) are what the button copies.
+        let failure = teams_model::failure::Failure::read(&status);
+        let long = failure.is_some() || status.chars().count() > 80;
         let shown_for = Duration::from_secs(if long { 30 } else { 8 });
         match &self.status_shown {
             Some((shown, at)) if *shown == status => {
@@ -1399,9 +1403,17 @@ impl AppRoot {
             .text_color(t.text)
             // (A second line, where the words have one, is the reason:
             // quieter, under what happened.)
-            .child({
-                let (head, reason) = status.split_once('\n').map_or((status.as_str(), None), |(head, reason)| (head, Some(reason)));
-                v_flex().max_w(px(520.)).gap(px(2.)).child(head.to_string()).children(reason.map(|reason| div().text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child(reason.to_string())))
+            .child(match &failure {
+                Some(failure) => v_flex()
+                    .max_w(px(420.))
+                    .gap(px(2.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(failure.what.clone()))
+                    .children(failure.reason.clone().map(|reason| div().text_size(px(12.)).line_height(px(17.)).text_color(t.text_secondary).child(reason)))
+                    .child(div().text_size(px(11.)).line_height(px(15.)).text_color(t.text_tertiary).child(failure.codes.clone())),
+                None => {
+                    let (head, reason) = status.split_once('\n').map_or((status.as_str(), None), |(head, reason)| (head, Some(reason)));
+                    v_flex().max_w(px(520.)).gap(px(2.)).child(head.to_string()).children(reason.map(|reason| div().text_size(px(11.5)).line_height(px(16.)).text_color(t.text_tertiary).child(reason.to_string())))
+                }
             })
             .when(retry, |d| {
                 d.child(

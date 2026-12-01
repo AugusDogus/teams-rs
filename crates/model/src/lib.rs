@@ -3,6 +3,7 @@
 //! from the API's payloads, and the message HTML made ready to draw. The
 //! GPUI app names these at their old paths through re-exports.
 
+pub mod failure;
 pub mod html;
 pub mod reactions;
 pub mod sidebar;

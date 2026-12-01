@@ -3408,8 +3408,11 @@ fn one_on_one_members(conv_id: &str) -> Option<[String; 2]> {
     (!a.is_empty() && !b.is_empty()).then(|| [a.to_string(), b.to_string()])
 }
 
+/// A service's answer for an error's words: whole where it is an answer
+/// (they are read for what they say, `teams_model::failure`), cut where it
+/// is a page.
 fn truncate(s: &str) -> String {
-    s.chars().take(300).collect()
+    s.chars().take(2000).collect()
 }
 
 /// Minimal percent-encoding for query values (encodes `:` and `+` in ISO times).
