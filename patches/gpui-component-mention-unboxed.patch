@@ -31,10 +31,10 @@ index 740a150..edb7a86 100644
                  highlight.background_color.take().map(|ground| (ground, None))
              } else {
 diff --git a/crates/ui/src/text/node.rs b/crates/ui/src/text/node.rs
-index d90d4eb..3f82d00 100644
+index d90d4eb..eb2b898 100644
 --- a/crates/ui/src/text/node.rs
 +++ b/crates/ui/src/text/node.rs
-@@ -1456,11 +1456,16 @@ impl Paragraph {
+@@ -1456,11 +1456,20 @@ impl Paragraph {
  
                      if let Some(mut link_mark) = style.link.clone() {
                          highlight.color = Some(cx.theme().link);
@@ -44,10 +44,14 @@ index d90d4eb..3f82d00 100644
 +                        // A mention is a chip with no box: its name in
 +                        // the mention's tone, a step heavier. One of the
 +                        // reader keeps the text's own colour, on the box
-+                        // the text's element draws behind it.
++                        // the text's element draws behind it; so does one
++                        // marked "#text", on a ground the tone was not
++                        // made to read on.
                          if link_mark.url.starts_with("mention:") {
 -                            highlight.color = None;
-+                            highlight.color = if link_mark.url.ends_with("#me") {
++                            highlight.color = if link_mark.url.ends_with("#me")
++                                || link_mark.url.ends_with("#text")
++                            {
 +                                None
 +                            } else {
 +                                Some(cx.theme().link_hover)
@@ -55,7 +59,7 @@ index d90d4eb..3f82d00 100644
                              highlight.font_weight = Some(FontWeight::MEDIUM);
                          }
                          // A `mention:` link is a person's name coloured like
-@@ -1586,11 +1591,16 @@ impl Paragraph {
+@@ -1586,11 +1595,20 @@ impl Paragraph {
  
                      if let Some(mut link_mark) = style.link.clone() {
                          highlight.color = Some(cx.theme().link);
@@ -65,10 +69,14 @@ index d90d4eb..3f82d00 100644
 +                        // A mention is a chip with no box: its name in
 +                        // the mention's tone, a step heavier. One of the
 +                        // reader keeps the text's own colour, on the box
-+                        // the text's element draws behind it.
++                        // the text's element draws behind it; so does one
++                        // marked "#text", on a ground the tone was not
++                        // made to read on.
                          if link_mark.url.starts_with("mention:") {
 -                            highlight.color = None;
-+                            highlight.color = if link_mark.url.ends_with("#me") {
++                            highlight.color = if link_mark.url.ends_with("#me")
++                                || link_mark.url.ends_with("#text")
++                            {
 +                                None
 +                            } else {
 +                                Some(cx.theme().link_hover)

@@ -26,8 +26,10 @@ pub(super) struct StylerPalette {
     pub code_text: Hsla,
     pub code_bg: Hsla,
     pub link: Hsla,
-    /// A chip's words (`Theme::mention`).
+    /// A chip's words: a person tagged, and a picture's token
+    /// (`Theme::chip`).
     pub mention: Hsla,
+    pub image: Hsla,
     pub accent: Hsla,
     pub border: Hsla,
     /// The line under a misspelled word.
@@ -39,7 +41,7 @@ impl StylerPalette {
     pub fn from_theme(cx: &gpui::App) -> Self {
         let t = Theme::current(cx);
         let mono = gpui_component::ActiveTheme::theme(cx).mono_font_family.clone();
-        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), mention: t.mention(), accent: t.accent, border: t.border_strong, misspelled: t.danger, mono }
+        StylerPalette { code_text: t.code_text, code_bg: t.code_bg, link: t.link(), mention: t.mention(), image: t.chip(crate::theme::ChipKind::Image), accent: t.accent, border: t.border_strong, misspelled: t.danger, mono }
     }
 }
 
@@ -494,7 +496,7 @@ impl ComposerStyler {
         let look = self.app.upgrade().map(|app| app.read(cx).look());
         let (leading, label): (Option<AnyElement>, AnyElement) = match chip {
             Chip::Image(n) => {
-                let leading = (piece.start == 0).then(|| super::super::icons::icon("image", f32::from(em(1.)), palette.mention).into_any_element());
+                let leading = (piece.start == 0).then(|| super::super::icons::icon("image", f32::from(em(1.)), palette.image).into_any_element());
                 let label = if whole { format!("image {n}") } else { text[piece].trim_matches(['[', ']']).to_string() };
                 (leading, label.into_any_element())
             }
@@ -523,7 +525,10 @@ impl ComposerStyler {
                     .flex()
                     .items_center()
                     .gap(em(0.2))
-                    .text_color(palette.mention)
+                    .text_color(match chip {
+                        Chip::Image(_) => palette.image,
+                        Chip::Mention(_) => palette.mention,
+                    })
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(em(1.))
                     .children(leading)
@@ -954,7 +959,7 @@ mod link_paste_tests {
         }
         let plain = Hsla::default();
         let styler = ComposerStyler {
-            palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, mention: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
+            palette: RefCell::new(StylerPalette { code_text: plain, code_bg: plain, link: plain, mention: plain, image: plain, accent: plain, border: plain, misspelled: gpui::red(), mono: "mono".into() }),
             emoji: Rc::new(RefCell::new(EmojiArt::default())),
             mentions: Rc::new(RefCell::new(vec![Mention::person("Julian Ashford", "8:orgid:ko")])),
             pictures: Rc::new(RefCell::new(Vec::new())),

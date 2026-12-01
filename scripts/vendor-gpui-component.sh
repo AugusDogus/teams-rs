@@ -164,7 +164,10 @@
 #                                (the theme's `link_hover`, which the app
 #                                solves to read on every surface) at
 #                                medium weight. One of the reader keeps
-#                                its box and the text's colour.
+#                                its box and the text's colour; one whose
+#                                link ends "#text" (in a bubble the tone
+#                                was not solved for) is in the text's
+#                                colour too, with no box.
 #   gpui-component-block-edges.patch
 #                                A paragraph with nothing in it is a short
 #                                break, not a whole line. A quote and a

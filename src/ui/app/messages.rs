@@ -1011,7 +1011,7 @@ impl AppRoot {
     /// One list item: the message in the capped, centred column.
     pub(super) fn render_message_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         if let Some(msg) = chat!(self).messages.get(ix) {
-            let (id, html, files, links) = (msg.id.clone(), self.body_html(msg), msg.files.clone(), msg.links.clone());
+            let (id, html, files, links) = (msg.id.clone(), self.body_html(msg, cx), msg.files.clone(), msg.links.clone());
             let handle_keys = Self::copy_handle_keys(msg);
             let forwarded = msg.forwarded.is_some();
             self.ensure_body_states(&id, &html, forwarded, cx);
@@ -1062,12 +1062,17 @@ impl AppRoot {
     }
 
     /// A message's body HTML as drawn: redacted under streamer mode.
-    pub(super) fn body_html(&self, msg: &MessageVm) -> String {
+    pub(super) fn body_html(&self, msg: &MessageVm, cx: &App) -> String {
         let html = match &self.body_smudge {
             Some(style) => crate::ui::streamer::redact_mentions(&msg.html, style),
             None => msg.html.clone(),
         };
-        let html = pad_inline_code(&mention_chips(&shortened_links(&html).0, &self.my_name));
+        // In our own bubble, where that is the opposite shade of the
+        // canvas, a mention is in the bubble's text colour (T3 Code's rule
+        // for a chip there): the chip's colour was solved for the canvas.
+        let own_bubble = msg.from_me && self.prefs.own_bubbles && msg.thread_root.as_deref() != Some(msg.id.as_str());
+        let as_text = own_bubble && Theme::current(cx).message_is_other_shade();
+        let html = pad_inline_code(&mention_chips(&shortened_links(&html).0, &self.my_name, as_text));
         // A channel post's own heading line is its title.
         if msg.thread_root.as_deref() == Some(msg.id.as_str()) { post_title(&html) } else { html }
     }
@@ -1954,7 +1959,7 @@ impl AppRoot {
         let toolbar = (chat!(self).hovered_msg == Some(MsgLoc::Feed(ix)) && self.lightbox.is_none()).then(|| self.render_msg_toolbar(MsgLoc::Feed(ix), cx));
         let t = Theme::current(cx);
         let entity = cx.entity();
-        let html = self.body_html(msg);
+        let html = self.body_html(msg, cx);
         // Whether what it forwards is drawn in a box of its own, headed by
         // who it is from; else that line heads the message.
         let forward_boxed = msg.forwarded.is_some() && msg.recording.is_none() && super::html::split_forward(&html).is_some();
@@ -2696,8 +2701,13 @@ mod link_tests {
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
         // A mention of you is marked in its link and set between its box's spaces; another's is left as it is.
         assert_eq!(
-            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron"),
+            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", false),
             "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
+        );
+        // In a bubble no chip colour reads on, the others are marked for the text's colour.
+        assert_eq!(
+            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a></p>", "Ada Byron", true),
+            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1#text\">Julian</a></p>"
         );
         // Inline code has room either side of it; a code block has none.
         assert_eq!(
@@ -2923,8 +2933,9 @@ mod run_tests {
 
 /// A message's HTML with its mentions as the renderer draws them: a name
 /// in the mention's tone, and one of you marked in its link and set
-/// between the spaces of the box it is drawn in.
-fn mention_chips(html: &str, my_name: &str) -> String {
+/// between the spaces of the box it is drawn in. `as_text` marks the
+/// others for the text's own colour (a bubble no chip colour reads on).
+fn mention_chips(html: &str, my_name: &str, as_text: bool) -> String {
     const OPEN: &str = "<a href=\"mention:";
     if !html.contains(OPEN) {
         return html.to_string();
@@ -2953,6 +2964,10 @@ fn mention_chips(html: &str, my_name: &str) -> String {
             out.push_str(INLINE_PAD);
             out.push_str(inner);
             out.push_str(INLINE_PAD);
+        } else if as_text {
+            out.push_str(&tag[..tag_end - 1]);
+            out.push_str("#text\">");
+            out.push_str(inner);
         } else {
             out.push_str(&tag[..=tag_end]);
             out.push_str(inner);

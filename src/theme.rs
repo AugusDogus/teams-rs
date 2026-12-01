@@ -5,6 +5,7 @@
 use gpui::{hsla, rgb, transparent_black, App, Global, Hsla, WindowAppearance};
 
 mod chip;
+pub use chip::Kind as ChipKind;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ThemePreference {
@@ -750,23 +751,40 @@ impl Theme {
         if self.is_dark { mix(self.accent, gpui::white(), 0.42) } else { mix(self.accent, gpui::black(), 0.15) }
     }
 
-    /// The words of a chip (a person tagged, in the box a message is
-    /// written in and in the message sent), T3 Code's way: a chip has no
-    /// box, and its words are the accent with its lightness moved until
-    /// it reads at 5:1 on every surface a chip stands on, here the canvas,
-    /// the composer, a card and our own bubble. (T3 Code leaves the bubble
-    /// out where its text is the opposite shade of the canvas's and draws
-    /// such a bubble's chips in the bubble's text colour; the transcript's
-    /// renderer has one colour for a mention, so the bubble always counts
-    /// and one colour does the best it can on all four.)
-    pub fn mention(&self) -> Hsla {
-        chip::solve(self.accent, &self.chip_surfaces())
+    /// The words of a chip of `kind`, T3 Code's way (its
+    /// `contextChipVariables`): a chip has no box, and its words are its
+    /// kind's accent with the lightness moved until it reads at 5:1 on
+    /// every surface a chip stands on.
+    pub fn chip(&self, kind: ChipKind) -> Hsla {
+        chip::solve(kind.accent(), &self.chip_surfaces())
     }
 
-    /// The surfaces a chip stands on, each as it is painted over the canvas.
-    fn chip_surfaces(&self) -> [[f64; 3]; 4] {
+    /// A person tagged, in the box a message is written in and in the
+    /// message sent.
+    pub fn mention(&self) -> Hsla {
+        self.chip(ChipKind::Mention)
+    }
+
+    /// Whether our own bubble is the opposite shade of the canvas (a dark
+    /// bubble on a light theme). No one colour could be shared with the
+    /// canvas then, so the bubble is left out of a chip's surfaces and a
+    /// chip in it is drawn in the bubble's own text colour
+    /// (`AppRoot::body_html`), as T3 Code draws one there.
+    pub fn message_is_other_shade(&self) -> bool {
         let canvas = chip::srgb(self.canvas);
-        [canvas, chip::over(canvas, self.composer), chip::over(canvas, self.raised), chip::over(canvas, self.message)]
+        chip::is_dark(chip::over(canvas, self.message)) != chip::is_dark(canvas)
+    }
+
+    /// The surfaces a chip stands on, each as it is painted over the
+    /// canvas: the canvas, the composer, a card, and our own bubble where
+    /// it is the canvas's shade.
+    fn chip_surfaces(&self) -> Vec<[f64; 3]> {
+        let canvas = chip::srgb(self.canvas);
+        let mut surfaces = vec![canvas, chip::over(canvas, self.composer), chip::over(canvas, self.raised)];
+        if !self.message_is_other_shade() {
+            surfaces.push(chip::over(canvas, self.message));
+        }
+        surfaces
     }
 
     /// The colour of the user's own calendar on its events: the accent
@@ -1354,28 +1372,74 @@ mod palette_tests {
         set_imported_themes(Vec::new());
     }
 
-    #[test]
-    fn a_chips_words_read_on_every_surface_of_every_palette() {
+    // T3 Code's own checks of its chip colours ("context chip colors" in
+    // its `themePalette.test.ts`), on our themes, which are its palettes.
+
+    /// Our own two themes and every built-in palette, light and dark.
+    fn every_theme() -> Vec<(String, Theme)> {
         let mut themes: Vec<(String, Theme)> = vec![("own dark".into(), Theme::dark()), ("own light".into(), Theme::light())];
         for palette in built_in_palettes() {
             for dark in [true, false] {
                 themes.push((palette.theme_id(dark), Theme::from_palette(palette.colors(dark), dark)));
             }
         }
+        themes
+    }
+
+    fn solved(theme: &Theme, accent: chip::Oklch) -> [f64; 3] {
+        chip::srgb(chip::solve(accent, &theme.chip_surfaces()))
+    }
+
+    #[test]
+    fn chips_choose_readable_lightness_when_the_text_is_medium_gray() {
+        for (surface, minimum) in [(0xffffff, 5.), (0x777777, 4.5)] {
+            let surface: Hsla = rgb(surface).into();
+            let gray: Hsla = rgb(0x767676).into();
+            let theme = Theme { canvas: surface, composer: surface, raised: surface, message: surface, text: gray, message_text: gray, ..Theme::light() };
+            for (kind, accent) in chip::ACCENTS {
+                let reads = chip::contrast(solved(&theme, accent), chip::srgb(surface));
+                assert!(reads >= minimum, "{kind} reads at {reads:.2}:1 on {surface:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn chips_read_on_every_surface_of_every_built_in_theme_and_keep_each_hue() {
+        let themes = every_theme();
         assert!(themes.len() > 8, "the built-in palettes are tried: {}", themes.len());
         for (name, theme) in themes {
-            let words = chip::srgb(theme.mention());
-            let surfaces = theme.chip_surfaces();
-            // What one colour can reach on these surfaces: 5:1, or less
-            // where they are too far apart for black or white to.
-            let ends = [[0.; 3], [1.; 3]].map(|end| surfaces.iter().map(|s| chip::contrast(end, *s)).fold(f64::INFINITY, f64::min));
-            let wanted = chip::CONTRAST.min(ends[0].max(ends[1]));
-            for (surface, on) in surfaces.iter().zip(["canvas", "composer", "card", "own bubble"]) {
-                let reads = chip::contrast(words, *surface);
-                assert!(reads >= wanted, "{name}: a chip's words read at {reads:.2}:1 on the {on}, under {wanted:.2}:1");
+            assert!(!theme.message_is_other_shade(), "{name}: its own bubble is the canvas's shade");
+            let canvas = chip::srgb(theme.canvas);
+            for (kind, accent) in chip::ACCENTS {
+                let words = solved(&theme, accent);
+                for (surface, on) in [(theme.canvas, "canvas"), (theme.composer, "composer"), (theme.raised, "card"), (theme.message, "own bubble")] {
+                    let reads = chip::contrast(words, chip::over(canvas, surface));
+                    assert!(reads >= 5., "{name}: a {kind} chip reads at {reads:.3}:1 on the {on}");
+                }
+                let now = chip::oklch_of(words);
+                if now.c > 0.04 {
+                    let drift = ((now.h - accent.h + 540.) % 360. - 180.).abs();
+                    assert!(drift < 4., "{name}: a {kind} chip's hue moved {drift:.1} degrees");
+                }
             }
-            assert!(wanted >= 4.5, "{name}: the surfaces are too far apart for a chip's words to read on all ({wanted:.2}:1)");
         }
+    }
+
+    #[test]
+    fn a_bubble_with_opposite_shade_text_is_left_out_of_the_shared_solve() {
+        let theme = Theme { message: rgb(0x1b4ed8).into(), message_text: gpui::white(), ..Theme::light() };
+        assert!(theme.message_is_other_shade());
+        let canvas = chip::srgb(theme.canvas);
+        for (kind, accent) in chip::ACCENTS {
+            let reads = chip::contrast(solved(&theme, accent), canvas);
+            assert!(reads >= 5., "a {kind} chip reads at {reads:.2}:1 on the canvas");
+        }
+        let (_, file) = chip::ACCENTS[2];
+        assert!(chip::oklch_of(solved(&theme, file)).c > 0.08, "a file chip keeps its colour");
+        // The bubble no longer holds the colour back: with it counted, no
+        // colour reaches 5:1 on both it and the canvas.
+        let with_bubble = chip::srgb(chip::solve(ChipKind::Mention.accent(), &[canvas, chip::srgb(theme.message)]));
+        assert!(chip::contrast(with_bubble, canvas).min(chip::contrast(with_bubble, chip::srgb(theme.message))) < 5.);
     }
 
     #[test]

@@ -46,7 +46,7 @@ impl AppRoot {
     pub(in crate::ui) fn start_forward(&mut self, loc: MsgLoc, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.loc_conv(&loc) else { return };
         let Some(msg) = self.msg_at(&loc) else { return };
-        let body = if html_to_text(&msg.html).trim().is_empty() { ForwardBody::Words(Self::preview_of_message(msg).text) } else { ForwardBody::Html(self.body_html(msg)) };
+        let body = if html_to_text(&msg.html).trim().is_empty() { ForwardBody::Words(Self::preview_of_message(msg).text) } else { ForwardBody::Html(self.body_html(msg, cx)) };
         let (sender, sender_id) = if msg.from_me { (self.my_name.clone(), self.my_id.clone()) } else { (msg.sender.clone(), msg.sender_id.clone().unwrap_or_default()) };
         let forward = Forward {
             source,
