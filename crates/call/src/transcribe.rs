@@ -86,8 +86,10 @@ impl Model {
     /// beams, 2026-12-02): 10 s for large-v3-turbo and 6 s for small.en
     /// on an RTX 3070 Ti; on a 2019 MacBook Pro (i9-9980HK, Radeon Pro
     /// Vega 20) 343 s for large-v3-turbo, slower than the call itself,
-    /// 599 s for its quantized form and 88 s for small.en. Apple silicon
-    /// has not been measured.
+    /// 599 s for its quantized form and 88 s for small.en. That is its
+    /// Radeon; its processor alone ([`Device::Cpu`]) took 103 s with
+    /// small.en and 428 s with large-v3-turbo, eight cores busy
+    /// throughout. Apple silicon has not been measured.
     const fn default_here() -> Model {
         if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
             Model::SmallEn
