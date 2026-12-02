@@ -9,6 +9,7 @@ pub mod link;
 pub mod reactions;
 pub mod sidebar;
 pub mod stash;
+pub mod suggested;
 mod types;
 pub mod vm;
 

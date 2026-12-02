@@ -135,13 +135,15 @@ impl AppRoot {
         // The stash: its list over everything else here, or its tab at
         // the right shoulder.
         let (stash_menu, stash_tab) = if has_selection { self.render_stash_dock(cx) } else { (None, None) };
-        if banner.is_none() && typing.is_none() && stash_menu.is_none() && stash_tab.is_none() {
+        // A draft a feed suggests for this chat, over the rest.
+        let suggested = has_selection.then(|| self.render_suggested_card(cx)).flatten();
+        if banner.is_none() && typing.is_none() && stash_menu.is_none() && stash_tab.is_none() && suggested.is_none() {
             return None;
         }
-        let in_column = banner.is_some() || stash_menu.is_some() || stash_tab.is_some();
+        let in_column = banner.is_some() || stash_menu.is_some() || stash_tab.is_some() || suggested.is_some();
         let under = px(-(crate::ui::composer::BOX_TOP_GAP + 1.));
         let dock = crate::ui::composer::composer_column(
-            v_flex().mx(px(crate::ui::composer::BOX_RADIUS)).children(stash_menu).child(
+            v_flex().mx(px(crate::ui::composer::BOX_RADIUS)).children(suggested).children(stash_menu).child(
                 h_flex()
                     .items_end()
                     .gap(px(4.))
@@ -571,6 +573,8 @@ impl AppRoot {
                 this.sends_in_flight.remove(&pending_id);
                 match result {
                     Ok(sent_to) => {
+                        // A suggested draft that was in the box has gone out.
+                        this.suggested_sent(&sent_to, cx);
                         if let Some(made) = pending_created_ms(&pending_id) {
                             log::info!("{pending_id} sent {:.1} s after Enter", (chrono::Utc::now().timestamp_millis() - made) as f64 / 1000.);
                         }

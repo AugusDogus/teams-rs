@@ -228,6 +228,43 @@ the list, the arrows, Enter, Mod+Backspace, the tab, a row, the cross and
 a click elsewhere, and a pasted picture and a file there and back. Not
 seen: the tab beside a reply's banner, and the thread and meeting panes.
 
+### Suggested drafts
+
+Something outside the app can suggest a message for a chat, and the app
+shows it where it would be sent: a *draft feed* (`teams_model::suggested`
+has its JSON, version 1; `teams_core::draft_feed` its address, token and
+requests; `src/ui/app/suggested.rs` the rest). The feed is asked each
+minute (its ETag sent back, so an unchanged list costs little), and a
+draft for the open chat stands over its box as a card: the feed's name,
+the draft's title or first words, Use and a cross. Use puts it in the box
+after what is there, to be read, changed and sent by hand; emptied out of
+the box, or stashed, it is suggested again. The feed is told when one is
+sent (`POST <feed>/<id>` with `{"status": "done"}`, after the send has
+succeeded) or dismissed (`"dismissed"`). A new draft for a chat not on
+screen is said in a toast naming the chat. Nothing is sent by the feed or
+for it, as with every tool here.
+
+The address and token are in Settings, Agents, kept as `draft-feed.url`
+and `draft-feed.token` (0600) beside `session.json`;
+`TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a
+test copy. The address is `https`, or `http` on this computer; the token
+goes to it alone. It is generic by Augie's wish (2026-12-02: other people
+should be able to build on it): Larkspur Studio's Needs you page is the first
+feed, at `https://studio.larkspur.example/api/needs-you/feed`, its shape agreed with
+the Mac Studio's orchestrator that day. A plugin runtime was weighed for
+this and left for a second use to ask for (OpenCode's Rune client runs
+Luau plugins, its terminal client psychoscript ones; see the notes on the
+rune port).
+
+Seen 2026-12-02 against a stand-in feed on this computer, in an observer
+copy on the notes chat: the card, Use, the card back once the box was
+emptied, dismiss (reported), the next draft, a send (reported as done; the
+test message then deleted), the toast, Settings in dark and light, and a
+refused token said there. Not yet: Larkspur Studio's own feed, a draft that
+answers a message (`reply_to` sets the reply where the message is on
+screen, else the draft goes as a new message), a channel's thread, and a
+chat's row in the sidebar says nothing of a draft waiting.
+
 ### Spelling
 
 The composer underlines misspelled words (`crates/core/src/spell.rs`, drawn by

@@ -1,0 +1,191 @@
+//! Messages suggested for a chat by something outside the app: a *draft
+//! feed* (`teams_core::draft_feed`) lists them as JSON, the app shows each
+//! over the box of the chat it is for, and the user puts it in the box and
+//! sends it, or dismisses it. Nothing here sends anything.
+//!
+//! The feed, version 1 (agreed with Larkspur Studio's, 2026-12-02; any service
+//! can serve one):
+//!
+//! ```json
+//! { "version": 1, "source": "Larkspur Studio", "drafts": [ {
+//!     "id": "a stable id", "conversation": "19:...@thread.v2",
+//!     "text": "the message, as markdown", "title": "a short label",
+//!     "reply_to": "a message id", "link": "https://...",
+//!     "updated": "2026-12-02T21:28:26Z" } ] }
+//! ```
+//!
+//! `id`, `text` and a chat are needed; the rest is optional. The chat is
+//! `conversation`, or a Teams link in `destination_link`
+//! (`msteams:/l/chat/<id>/0`, or `/l/message/<id>/<message>` for a reply).
+
+use crate::link::TeamsLink;
+use serde::Deserialize;
+
+/// One suggested message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestedDraft {
+    pub id: String,
+    /// The chat or channel it is for.
+    pub conversation: String,
+    /// The message it answers, if it is a reply.
+    pub reply_to: Option<String>,
+    pub text: String,
+    pub title: Option<String>,
+    /// Where the suggestion can be read at its source.
+    pub link: Option<String>,
+}
+
+impl SuggestedDraft {
+    /// What a row or card says of it: its title, else its first words, on
+    /// one line.
+    pub fn summary(&self) -> String {
+        let said = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(&self.text);
+        said.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// A feed as read: who it is from, its usable drafts, and how many of its
+/// entries were left out for lacking an id, words or a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feed {
+    pub source: String,
+    pub drafts: Vec<SuggestedDraft>,
+    pub left_out: usize,
+}
+
+/// Why a feed's answer could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedError {
+    /// Not the JSON a feed is: what the parser said.
+    Malformed(String),
+    /// A version this app does not read.
+    Version(u64),
+}
+
+impl std::fmt::Display for FeedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FeedError::Malformed(why) => write!(f, "its answer is not a draft feed ({why})"),
+            FeedError::Version(version) => write!(f, "it speaks version {version} of the draft feed, and this app reads version {}", Feed::VERSION),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RawFeed {
+    #[serde(default)]
+    version: Option<u64>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    drafts: Vec<RawDraft>,
+}
+
+#[derive(Deserialize)]
+struct RawDraft {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    conversation: Option<String>,
+    #[serde(default)]
+    destination_link: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    link: Option<String>,
+}
+
+impl Feed {
+    pub const VERSION: u64 = 1;
+
+    /// A feed's answer as its drafts. An entry without an id, words or a
+    /// chat is left out and counted, so one bad entry does not hide the
+    /// rest.
+    pub fn parse(json: &str) -> Result<Feed, FeedError> {
+        let raw: RawFeed = serde_json::from_str(json).map_err(|e| FeedError::Malformed(e.to_string()))?;
+        match raw.version {
+            Some(Self::VERSION) => {}
+            Some(other) => return Err(FeedError::Version(other)),
+            None => return Err(FeedError::Malformed("it names no version".into())),
+        }
+        let listed = raw.drafts.len();
+        let filled = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let drafts: Vec<SuggestedDraft> = raw
+            .drafts
+            .into_iter()
+            .filter_map(|draft| {
+                let id = filled(draft.id)?;
+                let text = draft.text.filter(|t| !t.trim().is_empty())?;
+                // The chat, and the message answered: said outright, or in a Teams link.
+                let linked = filled(draft.destination_link).and_then(|link| match TeamsLink::parse(&link) {
+                    Some(TeamsLink::Conversation { id, message }) => Some((id, message)),
+                    _ => None,
+                });
+                let (conversation, reply_to) = match (filled(draft.conversation), linked) {
+                    (Some(conversation), linked) => (conversation, filled(draft.reply_to).or(linked.and_then(|(_, message)| message))),
+                    (None, Some((conversation, message))) => (conversation, filled(draft.reply_to).or(message)),
+                    (None, None) => return None,
+                };
+                // Only a web link is opened from the app.
+                let link = filled(draft.link).filter(|link| link.starts_with("https://"));
+                Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link })
+            })
+            .collect();
+        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out: listed - drafts.len(), drafts })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_feed_reads_as_its_drafts() {
+        let feed = Feed::parse(
+            r#"{"version":1,"source":"Larkspur Studio","drafts":[
+                {"id":"n1","conversation":"19:abc@thread.v2","text":"Here's the list.\n\n- one","title":"ProdCal list","reply_to":"1796","link":"https://studio.larkspur.example/n/n1","updated":"2026-12-02T21:28:26Z"},
+                {"id":"n2","destination_link":"msteams:/l/message/19:def@thread.v2/1797","text":"Thanks!"},
+                {"id":"n3","destination_link":"msteams:/l/chat/19:ghi@unq.gbl.spaces/0","text":"Hello","link":"javascript:alert(1)"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!((feed.source.as_str(), feed.left_out, feed.drafts.len()), ("Larkspur Studio", 0, 3));
+        assert_eq!(
+            feed.drafts[0],
+            SuggestedDraft { id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()) }
+        );
+        // A Teams link names the chat, and the message answered.
+        assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
+        assert_eq!((feed.drafts[2].conversation.as_str(), feed.drafts[2].reply_to.as_deref(), feed.drafts[2].link.as_deref()), ("19:ghi@unq.gbl.spaces", None, None));
+        assert_eq!((feed.drafts[0].summary(), feed.drafts[1].summary()), ("ProdCal list".to_string(), "Thanks!".to_string()));
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_used_is_left_out_and_counted() {
+        let feed = Feed::parse(
+            r#"{"version":1,"drafts":[
+                {"id":"a","text":"no chat"},
+                {"conversation":"19:abc@thread.v2","text":"no id"},
+                {"id":"c","conversation":"19:abc@thread.v2","text":"  "},
+                {"id":"d","destination_link":"https://example.com/x","text":"not a Teams link"},
+                {"id":"e","conversation":"19:abc@thread.v2","text":"fine"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!((feed.source.as_str(), feed.left_out), ("A draft feed", 4));
+        assert_eq!(feed.drafts.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["e"]);
+        assert_eq!(Feed::parse(r#"{"version":1}"#).unwrap().drafts, []);
+    }
+
+    #[test]
+    fn an_answer_that_is_no_feed_says_why() {
+        assert_eq!(Feed::parse(r#"{"version":2,"drafts":[]}"#), Err(FeedError::Version(2)));
+        assert!(FeedError::Version(2).to_string().contains("version 2"));
+        assert!(matches!(Feed::parse("<html>Sign in</html>"), Err(FeedError::Malformed(_))));
+        assert!(matches!(Feed::parse(r#"{"drafts":[]}"#), Err(FeedError::Malformed(why)) if why.contains("no version")));
+    }
+}

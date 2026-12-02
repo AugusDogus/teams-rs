@@ -229,6 +229,10 @@ impl ChatPane {
                 InputEvent::Change => {
                     // The stash's list is of an untouched box.
                     this.close_stash_menu(cx);
+                    // A suggested draft cleared out of the box is suggested again.
+                    if this.composer_markdown(cx).trim().is_empty() {
+                        this.suggested_left_box(cx);
+                    }
                     this.on_composer_text_changed(cx);
                     this.update_mention_picker(cx);
                     this.update_emoji_completion(cx);

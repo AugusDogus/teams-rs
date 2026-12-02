@@ -39,6 +39,7 @@ mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
 mod stash;
+mod suggested;
 mod links;
 mod delete_confirm;
 mod emoji_complete;
@@ -1329,6 +1330,9 @@ pub struct AppRoot {
     /// The settings page, when it's showing instead of the app.
     pub(super) settings_page: Option<SettingsPage>,
     pub(super) settings_search: Entity<InputState>,
+    /// The draft feed's address and token, as Settings has them typed.
+    pub(super) draft_feed_url_input: Entity<InputState>,
+    pub(super) draft_feed_token_input: Entity<InputState>,
     /// Settings > Appearance > Interface, Motion and Typography controls.
     pub(super) contrast_slider: Entity<SliderState>,
     pub(super) glass_slider: Entity<SliderState>,
@@ -1419,6 +1423,8 @@ pub struct AppRoot {
     stash: teams_model::stash::Stash,
     stash_menu: Option<stash::StashMenu>,
     stash_serial: u64,
+    /// The draft feed and what it suggests (`suggested.rs`).
+    pub(in crate::ui) suggested: suggested::Suggested,
     /// Agents asking to be let in, the front one on a card.
     mcp_approvals: std::collections::VecDeque<crate::mcp::ApprovalRequest>,
     /// True while a repaint tick is running for the call/pre-join surfaces
@@ -2069,6 +2075,22 @@ impl AppRoot {
             cx.new(move |_| SidebarView::new(app, empty, scroll, sidebar_bar))
         };
         let settings_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let (draft_feed_url_input, draft_feed_token_input) = {
+            let source = teams_core::draft_feed::Source::load();
+            let (url, token) = source.map(|source| (source.url, source.token)).unwrap_or_default();
+            (
+                cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/drafts").default_value(url)),
+                cx.new(|cx| InputState::new(window, cx).placeholder("Token").masked(true).default_value(token)),
+            )
+        };
+        for input in [&draft_feed_url_input, &draft_feed_token_input] {
+            cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save_draft_feed_settings(cx);
+                }
+            })
+            .detach();
+        }
         let theme_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Open VSX themes"));
         // The appearance sliders and font pickers: each change is kept and
         // applied at once.
@@ -2642,6 +2664,8 @@ impl AppRoot {
             prefs,
             settings_page: std::env::var("TEAMS_VIEW").ok().and_then(|v| SettingsPage::from_view(&v)),
             settings_search,
+            draft_feed_url_input,
+            draft_feed_token_input,
             add_theme_open: false,
             theme_search_input,
             contrast_slider,
@@ -2685,6 +2709,7 @@ impl AppRoot {
             stash: Self::load_stash(),
             stash_menu: None,
             stash_serial: 0,
+            suggested: Default::default(),
             mcp_approvals: std::collections::VecDeque::new(),
             call_chat_unseen: 0,
             call_title: String::new(),
@@ -2729,6 +2754,8 @@ impl AppRoot {
         this.start_mcp(cx);
         // Teams links clicked outside the app.
         this.start_link_listener(cx);
+        // Messages a draft feed suggests, if the app is set to one.
+        this.start_suggested_drafts(cx);
         // The speech model, if this start is fetching it (`catch_up`).
         if recording_here {
             this.watch_speech_model(cx);

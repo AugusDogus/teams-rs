@@ -141,6 +141,8 @@ impl AppRoot {
         chat.pending_clear = true;
         chat.composer_focus_pending = true;
         self.stash_menu = None;
+        // (A suggested draft set aside is no longer the box's.)
+        self.suggested_left_box(cx);
         cx.notify();
     }
 

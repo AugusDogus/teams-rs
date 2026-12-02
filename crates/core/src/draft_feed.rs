@@ -1,0 +1,220 @@
+//! A draft feed's address and token, and the two requests made of one: its
+//! list of suggested messages, and what became of one of them. What the
+//! list holds is `teams_model::suggested`'s to read.
+//!
+//! The address and token are kept in the config directory beside the
+//! session (`draft-feed.url`, and `draft-feed.token`, readable by the user
+//! alone), set from Settings or written there by whoever runs the feed.
+//! `TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them
+//! (a test copy's way to a feed of its own). The token goes to the feed's
+//! address and nowhere else.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Where a feed is and what lets this app read it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Source {
+    pub url: String,
+    pub token: String,
+}
+
+// (No Debug that prints the token.)
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Source").field("url", &self.url).field("token", &"<kept>").finish()
+    }
+}
+
+/// What a user did with a suggested draft, told to its feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Sent.
+    Done,
+    Dismissed,
+}
+
+impl Outcome {
+    fn status(self) -> &'static str {
+        match self {
+            Outcome::Done => "done",
+            Outcome::Dismissed => "dismissed",
+        }
+    }
+}
+
+/// A feed's answer to being asked for its list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fetched {
+    /// The same list as last time (its ETag still holds).
+    Unchanged,
+    Body { body: String, etag: Option<String> },
+}
+
+/// Why a request of a feed came to nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The address is not one a feed is read from.
+    Address(String),
+    /// The feed turned the token down (401 or 403).
+    Refused(u16),
+    /// Another answer than success.
+    Status(u16),
+    /// No answer: what the connection said.
+    Unreachable(String),
+    /// An answer too large to be a list of drafts.
+    TooLarge,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Address(why) => write!(f, "{why}"),
+            Failure::Refused(code) => write!(f, "it refused the token (HTTP {code}); the token may have been replaced or revoked"),
+            Failure::Status(code) => write!(f, "it answered HTTP {code}"),
+            Failure::Unreachable(why) => write!(f, "it could not be reached ({why})"),
+            Failure::TooLarge => write!(f, "its answer is larger than {} MB, which no list of drafts is", LIMIT / 1_000_000),
+        }
+    }
+}
+
+const LIMIT: usize = 4_000_000;
+const URL_FILE: &str = "draft-feed.url";
+const TOKEN_FILE: &str = "draft-feed.token";
+
+fn config_dir() -> Option<PathBuf> {
+    Some(directories::ProjectDirs::from("gg", "augie", "teams-client")?.config_dir().to_path_buf())
+}
+
+impl Source {
+    /// The feed this app reads, if it has one: from the environment, else
+    /// from the config directory.
+    pub fn load() -> Option<Source> {
+        let said = |name: &str, file: &str| {
+            let value = std::env::var(name).ok().or_else(|| std::fs::read_to_string(config_dir()?.join(file)).ok())?;
+            Some(value.trim().to_string()).filter(|v| !v.is_empty())
+        };
+        Some(Source { url: said("TEAMS_DRAFT_FEED_URL", URL_FILE)?, token: said("TEAMS_DRAFT_FEED_TOKEN", TOKEN_FILE).unwrap_or_default() })
+    }
+
+    /// Whether `url` is one a feed is read from: `https`, or `http` on
+    /// this computer (a token is not sent in the clear across a network).
+    pub fn check(url: &str) -> Result<reqwest::Url, Failure> {
+        let parsed = reqwest::Url::parse(url.trim()).map_err(|e| Failure::Address(format!("{url:?} is not an address ({e})")))?;
+        let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+        match parsed.scheme() {
+            "https" => Ok(parsed),
+            "http" if local => Ok(parsed),
+            _ => Err(Failure::Address(format!("a draft feed's address starts with https:// (http:// only on this computer), and {url:?} does not"))),
+        }
+    }
+
+    /// Keep `source` as this app's feed, or with `None` forget it. A copy
+    /// that keeps nothing (`store::persists`) writes nothing.
+    pub fn save(source: Option<&Source>) -> std::io::Result<()> {
+        if !crate::store::persists() {
+            return Ok(());
+        }
+        let dir = config_dir().ok_or_else(|| std::io::Error::other("this platform has no config directory"))?;
+        let (url, token) = (dir.join(URL_FILE), dir.join(TOKEN_FILE));
+        match source {
+            None => {
+                for path in [url, token] {
+                    match std::fs::remove_file(&path) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+            Some(source) => {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&url, format!("{}\n", source.url))?;
+                write_private(&token, &source.token)
+            }
+        }
+    }
+
+    fn request(&self, method: reqwest::Method, url: reqwest::Url) -> Result<reqwest::RequestBuilder, Failure> {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| Failure::Unreachable(e.to_string()))?;
+        let request = client.request(method, url);
+        Ok(if self.token.is_empty() { request } else { request.bearer_auth(&self.token) })
+    }
+
+    /// The feed's list, or word that it is as it was when it gave `etag`.
+    pub async fn fetch(&self, etag: Option<&str>) -> Result<Fetched, Failure> {
+        let mut request = self.request(reqwest::Method::GET, Self::check(&self.url)?)?.header("Accept", "application/json");
+        if let Some(etag) = etag {
+            request = request.header("If-None-Match", etag);
+        }
+        let response = request.send().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        match response.status().as_u16() {
+            304 => return Ok(Fetched::Unchanged),
+            200 => {}
+            code @ (401 | 403) => return Err(Failure::Refused(code)),
+            code => return Err(Failure::Status(code)),
+        }
+        let etag = response.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
+        if response.content_length().is_some_and(|n| n as usize > LIMIT) {
+            return Err(Failure::TooLarge);
+        }
+        let body = response.text().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        if body.len() > LIMIT {
+            return Err(Failure::TooLarge);
+        }
+        Ok(Fetched::Body { body, etag })
+    }
+
+    /// Tell the feed what became of the draft `id`: `POST <url>/<id>` with
+    /// `{"status": "done" | "dismissed"}`.
+    pub async fn report(&self, id: &str, outcome: Outcome) -> Result<(), Failure> {
+        let mut url = Self::check(&self.url)?;
+        url.path_segments_mut().map_err(|()| Failure::Address(format!("{:?} has no path to add a draft's id to", self.url)))?.pop_if_empty().push(id);
+        let response = self.request(reqwest::Method::POST, url)?.json(&serde_json::json!({ "status": outcome.status() })).send().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            code @ (401 | 403) => Err(Failure::Refused(code)),
+            code => Err(Failure::Status(code)),
+        }
+    }
+}
+
+/// Write `text` to `path`, readable by the user alone from the start.
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    writeln!(file, "{text}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_feed_is_read_over_https_or_from_this_computer() {
+        assert!(Source::check("https://studio.larkspur.example/api/needs-you/feed").is_ok());
+        assert!(Source::check(" http://127.0.0.1:8123/feed ").is_ok());
+        assert!(Source::check("http://localhost:8123/feed").is_ok());
+        for bad in ["http://studio.larkspur.example/feed", "ftp://x/feed", "studio.larkspur.example/feed", "file:///etc/passwd", ""] {
+            assert!(matches!(Source::check(bad), Err(Failure::Address(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_source_is_not_printed_with_its_token() {
+        let printed = format!("{:?}", Source { url: "https://x/feed".into(), token: "s3cret".into() });
+        assert!(printed.contains("https://x/feed") && !printed.contains("s3cret"), "{printed}");
+    }
+}

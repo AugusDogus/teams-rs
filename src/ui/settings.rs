@@ -7,7 +7,7 @@ use gpui::{
     div, px, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_component::input::Input;
+use gpui_component::input::{Input, InputState};
 use gpui_component::select::{Select, SelectState};
 use gpui_component::slider::{Slider, SliderState};
 
@@ -1223,8 +1223,38 @@ impl AppRoot {
             );
         }
         let server = card(theme, server_rows);
+        // The draft feed: where suggested messages are read from.
+        let field = |input: &Entity<InputState>| div().w(px(320.)).h(px(30.)).px(px(8.)).flex().items_center().rounded(px(crate::theme::corner::SMALL)).border_1().border_color(theme.border_strong).child(Input::new(input).appearance(false)).into_any_element();
+        let save = div()
+            .id("draft-feed-save")
+            .flex()
+            .h(px(30.))
+            .px(px(12.))
+            .items_center()
+            .rounded(px(crate::theme::corner::SMALL))
+            .bg(theme.overlay)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |d| d.bg(theme.overlay_strong))
+            .a11y_button("Save the draft feed")
+            .child("Save")
+            .on_click(cx.listener(|this, _, _, cx| this.save_draft_feed_settings(cx)))
+            .into_any_element();
+        let feed = card(
+            theme,
+            vec![
+                setting_row(theme, "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", field(&self.draft_feed_url_input)),
+                setting_row(theme, "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", field(&self.draft_feed_token_input)),
+                agent_row(theme, "Status".to_string(), self.draft_feed_state(), save),
+            ],
+        );
         div().flex().flex_col().child(label("Server")).child(server).child(label("Connected agents"))
             .child(if none_yet { div().w_full().rounded(px(12.)).border_1().border_dashed().border_color(crate::theme::mix(theme.canvas, theme.text, 0.22)).children(agent_rows) } else { card(theme, agent_rows) })
+            .child(label("Draft feed"))
+            .child(feed)
             .into_any_element()
     }
 

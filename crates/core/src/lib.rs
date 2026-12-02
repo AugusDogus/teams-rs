@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod draft_feed;
 pub mod logging;
 pub mod notes;
 pub mod openvsx;
