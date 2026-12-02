@@ -125,34 +125,6 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "requires macOS 15.0"):
             self.check_library("/usr/lib/libSystem.B.dylib", minimum="15.0")
 
-    def homebrew(self, root, *missing):
-        prefix = root / "homebrew"
-        for path in ("lib/libMoltenVK.dylib", "include/vulkan/vulkan.h", "bin/glslc"):
-            if path not in missing:
-                (prefix / path).parent.mkdir(parents=True, exist_ok=True)
-                (prefix / path).touch()
-        return prefix
-
-    def test_intel_vulkan_sdk_links_moltenvk_as_libvulkan(self):
-        # whisper.cpp links -lvulkan from $VULKAN_SDK/lib; MoltenVK there
-        # needs neither Homebrew's loader (macOS 15 and up) nor a manifest.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            prefix = self.homebrew(root)
-            sdk = packaging.moltenvk_sdk(root / "target", prefix)
-            self.assertEqual((sdk / "lib/libvulkan.dylib").resolve(), (prefix / "lib/libMoltenVK.dylib").resolve())
-            self.assertTrue((sdk / "include/vulkan/vulkan.h").is_file())
-            self.assertTrue((sdk / "bin/glslc").is_file())
-            # A second build reuses the layout.
-            self.assertEqual(packaging.moltenvk_sdk(root / "target", prefix), sdk)
-
-    def test_intel_vulkan_sdk_names_the_missing_formula(self):
-        for missing, formula in (("lib/libMoltenVK.dylib", "molten-vk"), ("include/vulkan/vulkan.h", "vulkan-headers"), ("bin/glslc", "shaderc")):
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                with self.assertRaisesRegex(RuntimeError, f"brew install {formula}"):
-                    packaging.moltenvk_sdk(root / "target", self.homebrew(root, missing))
-
 
 if __name__ == "__main__":
     unittest.main()

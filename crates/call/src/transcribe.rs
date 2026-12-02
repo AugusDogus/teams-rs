@@ -1,127 +1,53 @@
 //! A transcript of a recorded call (see `call::record`), made after the
-//! call on this machine: whisper.cpp over each audio track, the speech
-//! found first by energy so silence (most of the mic track) is never fed
-//! to the model, what the others said given the speaker the SFU named
-//! dominant at the time, what we said given our own name; the cues in
-//! time order as `transcript.vtt` with `<v Name>` voice tags, the form
-//! Teams' own transcripts take, so the app reads it like one of those.
+//! call on this machine: NVIDIA's Parakeet, run by transcribe.cpp, over
+//! each audio track, the speech found first by energy so silence (most
+//! of the mic track) is never fed to the model, what the others said
+//! given whoever the mixer named as talking, what we said given our own
+//! name; the cues in time order as `transcript.vtt` with `<v Name>` voice
+//! tags, the form Teams' own transcripts take, so the app reads it like
+//! one of those.
 //!
-//! Each recording is transcribed when its call ends, one at a time (they
-//! share the GPU) on a worker thread of their own, which stops for as
-//! long as any call is on (`call::media::in_call`: placed, joined or
-//! answered, recorded or not), the model let go meanwhile; a card reads
-//! where one is through
-//! [`progress`]. The model ([`Model`]: whisper.cpp's large-v3-turbo,
-//! small.en on an Intel Mac, unless the machine is told another) is
-//! fetched once into the data
+//! Each recording is transcribed when its call ends, one at a time on a
+//! worker thread of their own, which stops for as long as any call is on
+//! (`call::media::in_call`: placed, joined or answered, recorded or not),
+//! the model let go meanwhile; a card reads where one is through
+//! [`progress`]. The model (731 MB) is fetched once into the data
 //! directory, in the background as soon as recording is turned on, so a
-//! call's end never waits on it. The GPU is used through Vulkan where
-//! there is one (MoltenVK on an Intel Mac), Metal on Apple silicon.
+//! call's end never waits on it. It runs on the GPU through Vulkan, on
+//! Metal on Apple silicon, and on the processor of an Intel Mac, which is
+//! quick enough for it.
 //!
-//! Until 2026-12-02 the model was small.en decoded greedily, which heard
-//! fast speech wrong ("I wouldn't rush it" as "went to Russia"). Now the
-//! larger model searches five beams, is told the meeting's title and who
-//! is in it (names are what a model alone spells worst), and a stretch
-//! in which the SFU names a new speaker is cut there.
+//! Until 2026-12-02 this was whisper.cpp: small.en decoded greedily, which
+//! heard fast speech wrong ("I wouldn't rush it" as "went to Russia"), and
+//! for a day large-v3-turbo, which an Intel Mac ran slower than the call
+//! itself. Parakeet is what Hex and Handy transcribe with; on the App Dev
+//! Scrum of that day it was nearer a large-v3 reference than either, in
+//! half large-v3-turbo's time on the desktop and a fifth of small.en's on
+//! the MacBook (see AGENTS.md).
 
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// A whisper.cpp model, from its own files on Hugging Face.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Model {
-    /// large-v3-turbo, 1.6 GB: large-v3's hearing with a decoder a
-    /// seventh the size. For a machine with a GPU to run it on.
-    LargeTurbo,
-    /// The same quantized to five bits, 574 MB: a little less exact,
-    /// a third of the memory.
-    LargeTurboQ5,
-    /// small.en, 488 MB: what every machine ran until 2026-12-02. Quick
-    /// on a CPU alone, and wrong about fast speech and names.
-    SmallEn,
-}
+/// The speech model: Parakeet Unified English (0.6 B weights at eight
+/// bits) as a GGUF file for transcribe.cpp, the build Handy publishes and
+/// Hex ships, at the revision Hex pins.
+const MODEL_FILE: &str = "parakeet-unified-en-0.6b-Q8_0.gguf";
+const MODEL_URL: &str = "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q8_0.gguf";
+const MODEL_SHA256: &str = "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795";
+const MODEL_BYTES: u64 = 731_357_568;
 
-impl Model {
-    const fn file(self) -> &'static str {
-        match self {
-            Model::LargeTurbo => "ggml-large-v3-turbo.bin",
-            Model::LargeTurboQ5 => "ggml-large-v3-turbo-q5_0.bin",
-            Model::SmallEn => "ggml-small.en.bin",
-        }
-    }
-
-    const fn sha256(self) -> &'static str {
-        match self {
-            Model::LargeTurbo => "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
-            Model::LargeTurboQ5 => "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-            Model::SmallEn => "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
-        }
-    }
-
-    const fn bytes(self) -> u64 {
-        match self {
-            Model::LargeTurbo => 1_624_555_275,
-            Model::LargeTurboQ5 => 574_041_195,
-            Model::SmallEn => 487_614_201,
-        }
-    }
-
-    fn url(self) -> String {
-        format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}", self.file())
-    }
-
-    /// The model `TEAMS_TRANSCRIBE_MODEL` names, by the name it goes by.
-    fn named(name: &str) -> Option<Model> {
-        match name.trim() {
-            "large-v3-turbo" => Some(Model::LargeTurbo),
-            "large-v3-turbo-q5" => Some(Model::LargeTurboQ5),
-            "small.en" => Some(Model::SmallEn),
-            _ => None,
-        }
-    }
-
-    /// The model a machine of this kind runs when it is told none:
-    /// large-v3-turbo, but small.en on an Intel Mac, whose GPU is reached
-    /// through MoltenVK. Three minutes of a call (both tracks, five
-    /// beams, 2026-12-02): 10 s for large-v3-turbo and 6 s for small.en
-    /// on an RTX 3070 Ti; on a 2019 MacBook Pro (i9-9980HK, Radeon Pro
-    /// Vega 20) 343 s for large-v3-turbo, slower than the call itself,
-    /// 599 s for its quantized form and 88 s for small.en. That is its
-    /// Radeon; its processor alone ([`Device::Cpu`]) took 103 s with
-    /// small.en and 428 s with large-v3-turbo, eight cores busy
-    /// throughout. Apple silicon has not been measured.
-    const fn default_here() -> Model {
-        if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-            Model::SmallEn
-        } else {
-            Model::LargeTurbo
-        }
-    }
-
-    /// This machine's model: the one `TEAMS_TRANSCRIBE_MODEL` names
-    /// (`large-v3-turbo`, `large-v3-turbo-q5` or `small.en`), else its
-    /// kind's ([`Model::default_here`]). A name that is none of those is
-    /// said in the log and the default taken.
-    pub fn of_this_machine() -> Model {
-        match std::env::var("TEAMS_TRANSCRIBE_MODEL") {
-            Ok(name) => Model::named(&name).unwrap_or_else(|| {
-                let default = Model::default_here();
-                log::warn!("transcribe: TEAMS_TRANSCRIBE_MODEL is {name:?}, which is not large-v3-turbo, large-v3-turbo-q5 or small.en; using {}", default.file());
-                default
-            }),
-            Err(_) => Model::default_here(),
-        }
-    }
-}
+/// whisper.cpp's models, which a build before 2026-12-02 fetched into the
+/// same directory (up to 2.7 GB of them): removed once this one is here.
+const OLD_MODELS: [&str; 3] = ["ggml-small.en.bin", "ggml-large-v3-turbo.bin", "ggml-large-v3-turbo-q5_0.bin"];
 
 /// What the model is run on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
-    /// The GPU the build reaches (Vulkan, or Metal on Apple silicon),
-    /// where there is one; whisper.cpp falls back to the processor itself.
-    Gpu,
+    /// The best the build reaches: the GPU through Vulkan, Metal on Apple
+    /// silicon, else the processor (an Intel Mac's build has no GPU path).
+    Best,
     /// The processor alone.
     Cpu,
 }
@@ -130,28 +56,41 @@ impl Device {
     /// `TEAMS_TRANSCRIBE_DEVICE` as a device (`gpu` or `cpu`).
     fn named(name: &str) -> Option<Device> {
         match name.trim() {
-            "gpu" => Some(Device::Gpu),
+            "gpu" => Some(Device::Best),
             "cpu" => Some(Device::Cpu),
             _ => None,
         }
     }
 
     /// This machine's: the one `TEAMS_TRANSCRIBE_DEVICE` names, else the
-    /// GPU. A name that is neither is said in the log and the GPU taken.
+    /// best it has. A name that is neither is said in the log and the
+    /// best taken.
     pub fn of_this_machine() -> Device {
         match std::env::var("TEAMS_TRANSCRIBE_DEVICE") {
             Ok(name) => Device::named(&name).unwrap_or_else(|| {
-                log::warn!("transcribe: TEAMS_TRANSCRIBE_DEVICE is {name:?}, which is not gpu or cpu; using the GPU");
-                Device::Gpu
+                log::warn!("transcribe: TEAMS_TRANSCRIBE_DEVICE is {name:?}, which is not gpu or cpu; using the best this machine has");
+                Device::Best
             }),
-            Err(_) => Device::Gpu,
+            Err(_) => Device::Best,
+        }
+    }
+
+    fn backend(self) -> transcribe_cpp::Backend {
+        match self {
+            Device::Best => transcribe_cpp::Backend::Auto,
+            Device::Cpu => transcribe_cpp::Backend::Cpu,
         }
     }
 }
 
-/// How many beams the decoder keeps (whisper's own default for a search;
-/// one beam is the greedy decoding that misheard fast speech).
-const BEAMS: i32 = 5;
+/// The run being heard is stopped through this when a call starts.
+static STOP: std::sync::LazyLock<transcribe_cpp::CancelToken> = std::sync::LazyLock::new(transcribe_cpp::CancelToken::new);
+
+/// A call has started (`call::media::InCall`): stop the stretch being
+/// heard at once. The worker sees the call and waits it out.
+pub(crate) fn stop_for_call() {
+    STOP.cancel();
+}
 
 /// Where a recording's transcript is, for a card to show.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,13 +133,12 @@ pub fn transcript_path(dir: &Path) -> PathBuf {
     dir.join("transcript.vtt")
 }
 
-fn model_path(model: Model) -> PathBuf {
-    crate::store::data_dir().join("models").join(model.file())
+fn model_path() -> PathBuf {
+    crate::store::data_dir().join("models").join(MODEL_FILE)
 }
 
 fn have_model() -> bool {
-    let model = Model::of_this_machine();
-    model_path(model).metadata().map(|m| m.len()).unwrap_or(0) == model.bytes()
+    model_path().metadata().map(|m| m.len()).unwrap_or(0) == MODEL_BYTES
 }
 
 /// Fetch the model in the background, unless it is here or on its way.
@@ -271,10 +209,11 @@ fn set(dir: &Path, p: Progress) {
 }
 
 fn work() {
-    // whisper.cpp and ggml print to stderr, which nothing keeps when the
-    // app is opened from Finder or the launcher: their warnings and
+    // transcribe.cpp and ggml print to stderr, which nothing keeps when
+    // the app is opened from Finder or the launcher: their warnings and
     // errors (a failed GPU command buffer, say) go to the log instead.
-    whisper_rs::install_logging_hooks();
+    static LOGGING: std::sync::Once = std::sync::Once::new();
+    LOGGING.call_once(transcribe_cpp::init_logging);
     loop {
         let job = {
             let mut q = queue();
@@ -307,26 +246,33 @@ fn work() {
 
 /// The model file, fetched and checked if it is not here already.
 fn ensure_model() -> Result<PathBuf> {
-    let model = Model::of_this_machine();
-    let path = model_path(model);
-    if have_model() {
-        return Ok(path);
+    let path = model_path();
+    if !have_model() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().context("a runtime for the download")?;
+        queue().fetching = Some((0, MODEL_BYTES));
+        let fetched = rt.block_on(download(&path));
+        queue().fetching = None;
+        fetched?;
+        log::info!("transcribe: model at {}", path.display());
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().context("a runtime for the download")?;
-    queue().fetching = Some((0, model.bytes()));
-    let fetched = rt.block_on(download(model, &path));
-    queue().fetching = None;
-    fetched?;
-    log::info!("transcribe: model at {}", path.display());
+    for old in OLD_MODELS {
+        let old = path.with_file_name(old);
+        if old.is_file() {
+            match std::fs::remove_file(&old) {
+                Ok(()) => log::info!("transcribe: removed {}, a model this build no longer runs", old.display()),
+                Err(e) => log::warn!("transcribe: could not remove the unused model {}: {e}; it only takes up room, and can be deleted by hand", old.display()),
+            }
+        }
+    }
     Ok(path)
 }
 
-async fn download(model: Model, path: &Path) -> Result<()> {
+async fn download(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
     let part = path.with_extension("part");
-    let mut resp = reqwest::Client::new().get(model.url()).send().await.context("fetching the model")?;
+    let mut resp = reqwest::Client::new().get(MODEL_URL).send().await.context("fetching the model")?;
     if !resp.status().is_success() {
         anyhow::bail!("the model download answered {}", resp.status());
     }
@@ -339,12 +285,12 @@ async fn download(model: Model, path: &Path) -> Result<()> {
         file.write_all(&chunk).await?;
         hasher.update(&chunk);
         got += chunk.len() as u64;
-        queue().fetching = Some((got, model.bytes()));
+        queue().fetching = Some((got, MODEL_BYTES));
     }
     file.flush().await?;
     drop(file);
     let digest = format!("{:x}", hasher.finalize());
-    if digest != model.sha256() {
+    if digest != MODEL_SHA256 {
         let _ = tokio::fs::remove_file(&part).await;
         anyhow::bail!("the model download did not match its checksum; try again");
     }
@@ -368,8 +314,7 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     // track, which our own voice is not on.
     let speakers: Vec<(u64, String)> = read_speakers(&dir.join("speakers.jsonl")).into_iter().filter(|(_, name)| *name != me).collect();
     let talkers = read_talkers(&dir.join("talkers.jsonl"), &meta);
-    let names = participants_of(&meta);
-    let prompt = prompt_of(&meta);
+    let names = names_to_listen_for(&participants_of(&meta));
     let started = std::time::Instant::now();
     let others = read_track(&dir.join("others.wav"))?;
     let mine = read_track(&dir.join("me.wav"))?;
@@ -378,7 +323,8 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     let device = Device::of_this_machine();
     // The model, loaded when there is a stretch to hear and let go while
     // a call is on (it holds the GPU's memory as well as its time).
-    let mut engine: Option<whisper_rs::WhisperState> = None;
+    let mut engine: Option<transcribe_cpp::Session> = None;
+    let mut ran_on = String::new();
     let mut cues: Vec<Cue> = Vec::new();
     let mut done_ms = 0u64;
     let percent = |done_ms: u64| (done_ms * 100 / total_ms.max(1)).min(99) as u8;
@@ -386,10 +332,14 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
         for (from, to) in voiced_regions(track) {
             let offset_ms = from as u64 * 1000 / 16_000;
             // A call has the machine: one that starts stops the stretch
-            // being heard, and the transcript goes on from that stretch's
-            // start when the call ends (a meeting straight after the one
-            // recorded had the two competing, 2026-11-06).
+            // being heard (`stop_for_call`), and the transcript goes on
+            // from that stretch's start when the call ends (a meeting
+            // straight after the one recorded had the two competing,
+            // 2026-11-06). The stop is cleared before the call is looked
+            // for, so a call that starts in between is seen by one or
+            // the other.
             let segments = loop {
+                STOP.reset();
                 if crate::call::media::in_call() {
                     engine = None;
                     set(dir, Progress::Paused(percent(done_ms)));
@@ -399,19 +349,21 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
                     }
                     log::info!("transcribe: the call is over; going on");
                     set(dir, Progress::Transcribing(percent(done_ms)));
+                    continue;
                 }
-                let state = match &mut engine {
-                    Some(state) => state,
+                let session = match &mut engine {
+                    Some(session) => session,
                     empty => {
-                        let mut on = whisper_rs::WhisperContextParameters::default();
-                        if device == Device::Cpu {
-                            on.use_gpu(false);
-                        }
-                        let ctx = whisper_rs::WhisperContext::new_with_params(model, on).context("loading the model")?;
-                        empty.insert(ctx.create_state().context("whisper state")?)
+                        let loaded = transcribe_cpp::Model::load_with(model, &transcribe_cpp::ModelOptions { backend: device.backend(), ..Default::default() }).context("loading the model")?;
+                        ran_on = loaded.backend();
+                        // On a processor, half its threads (eight at most): the rest are the user's.
+                        let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 8) as i32;
+                        let mut session = loaded.session_with(&transcribe_cpp::SessionOptions { n_threads: threads, ..Default::default() }).context("a session of the model")?;
+                        session.set_cancel_token(&STOP);
+                        empty.insert(session)
                     }
                 };
-                match transcribe_region(state, &track[from..to], &prompt, name_at.is_none())? {
+                match hear(session, &track[from..to], &names)? {
                     Heard::Segments(segments) => break segments,
                     Heard::Interrupted => continue,
                 }
@@ -422,9 +374,6 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
                 for word in &mut segment.words {
                     word.start_ms += offset_ms;
                     word.end_ms += offset_ms;
-                }
-                if recites_names(&segment.text, &names) {
-                    continue;
                 }
                 match (name_at, cut_by_talkers(&segment, &talkers)) {
                     (None, Some(cut)) => cues.extend(cut),
@@ -440,29 +389,24 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     }
     cues.sort_by_key(|c| c.start_ms);
     std::fs::write(transcript_path(dir), vtt(&cues)).context("writing transcript.vtt")?;
-    log::info!(
-        "transcribe: {} cues for {} ({} s of audio in {:.0} s, {} at {BEAMS} beams, {device:?})",
-        cues.len(),
-        dir.display(),
-        total_ms / 1000,
-        started.elapsed().as_secs_f32(),
-        model.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
-    );
+    log::info!("transcribe: {} cues for {} ({} s of audio in {:.0} s, Parakeet on {ran_on})", cues.len(), dir.display(), total_ms / 1000, started.elapsed().as_secs_f32());
     Ok(())
 }
 
-/// What the model is told before it listens: the meeting's title and who
-/// is in it, as a line of text it takes for what was said before. It
-/// spells what it hears the way that line does, names above all.
-fn prompt_of(meta: &serde_json::Value) -> String {
-    let title = meta.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let names = participants_of(meta);
-    match (title.is_empty(), names.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => format!("{title}."),
-        (true, false) => format!("{}.", names.join(", ")),
-        (false, false) => format!("{title}. {}.", names.join(", ")),
+/// The names the model is asked to listen for: each participant's whole
+/// name and first name. It writes a name it does not know by its sound
+/// ("Aggie" for Augie); a word it is told of is favoured where the sound
+/// fits.
+fn names_to_listen_for(participants: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in participants {
+        for term in [Some(name.as_str()), name.split_whitespace().next()].into_iter().flatten() {
+            if !names.iter().any(|n| n == term) {
+                names.push(term.to_string());
+            }
+        }
     }
+    names
 }
 
 /// Who the recording says was in the call.
@@ -486,7 +430,7 @@ fn read_talkers(path: &Path, meta: &serde_json::Value) -> Vec<(u64, Vec<String>)
         .collect()
 }
 
-/// A word whisper heard, with the space before it, and when.
+/// A word the model heard, with the space before it, and when.
 #[derive(Debug, Clone, PartialEq)]
 struct Word {
     start_ms: u64,
@@ -494,7 +438,7 @@ struct Word {
     text: String,
 }
 
-/// One of whisper's segments of a stretch: its words too, where they
+/// One of the model's segments of a stretch: its words too, where they
 /// were asked for.
 #[derive(Debug, Clone, PartialEq)]
 struct Segment {
@@ -544,17 +488,6 @@ fn cut_by_talkers(segment: &Segment, talkers: &[(u64, Vec<String>)]) -> Option<V
     Some(cues)
 }
 
-/// Whether `text` is the model reciting the names it was told instead
-/// of hearing speech (it does over noise: "Augie Luebbers, Graham Holloway,
-/// Augie Luebbers, Graham Holloway" three times in the call of 2026-12-02):
-/// four words or more, four in five of them words of the names.
-fn recites_names(text: &str, names: &[String]) -> bool {
-    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    let known: Vec<String> = names.iter().flat_map(|n| n.split_whitespace()).map(plain).filter(|w| !w.is_empty()).collect();
-    let words: Vec<String> = text.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
-    words.len() >= 4 && words.iter().filter(|w| known.contains(w)).count() * 5 >= words.len() * 4
-}
-
 /// What came of hearing a stretch.
 enum Heard {
     Segments(Vec<Segment>),
@@ -562,101 +495,52 @@ enum Heard {
     Interrupted,
 }
 
-/// Whisper's segments of one stretch, timed in ms from the stretch's
-/// start; with `words`, each segment's words and their times too. The
-/// model is stopped the moment a call is on (`media::in_call`).
-fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt: &str, words: bool) -> Result<Heard> {
-    let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::BeamSearch { beam_size: BEAMS, patience: -1.0 });
-    params.set_language(Some("en"));
-    if !prompt.is_empty() {
-        params.set_initial_prompt(prompt);
-    }
-    params.set_token_timestamps(words);
-    params.set_print_progress(false);
-    params.set_print_special(false);
-    params.set_print_realtime(false);
-    params.set_print_timestamps(false);
-    params.set_suppress_blank(true);
-    params.set_n_threads((std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 8) as i32);
-    // Whether this run was stopped for a call. A static, because the
-    // closure below must capture nothing (see `stop_when`: a flag
-    // captured here was never set, and its write went astray). One
-    // stretch is heard at a time, on the one worker.
-    static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
-    stop_when(&mut params, || {
-        let call = crate::call::media::in_call();
-        if call {
-            STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        call
-    });
-    let heard = state.full(params, audio);
-    // A run stopped for a call ends as a failure or with what it had got
-    // to: neither is the stretch.
-    if STOPPED.load(std::sync::atomic::Ordering::Relaxed) {
-        return Ok(Heard::Interrupted);
-    }
-    heard.context("whisper")?;
-    let mut out = Vec::new();
-    for segment in state.as_iter() {
-        let text = segment.to_str_lossy().map(|t| t.trim().to_string()).unwrap_or_default();
-        // Bracketed notes ("[BLANK_AUDIO]", "(laughs)") and what the model
-        // itself thinks is not speech are left out.
-        if text.is_empty() || text.starts_with('[') || text.starts_with('(') || segment.no_speech_probability() > 0.8 {
-            continue;
-        }
-        let start_ms = segment.start_timestamp().max(0) as u64 * 10;
-        let end_ms = segment.end_timestamp().max(0) as u64 * 10;
-        let tokens = if words { segment.n_tokens() } else { 0 };
-        let pieces = (0..tokens).filter_map(|i| segment.get_token(i)).filter_map(|token| {
-            let data = token.token_data();
-            Some((data.t0.max(0) as u64 * 10, data.t1.max(0) as u64 * 10, token.to_str_lossy().ok()?.into_owned()))
-        });
-        out.push(Segment { start_ms, end_ms, text, words: words_of(pieces, start_ms, end_ms) });
-    }
-    Ok(Heard::Segments(out))
-}
-
-/// Have whisper stop a run when `stop` says so. `stop` must capture
-/// nothing, which is checked as the app or a probe is built (this
-/// crate's tests alone never reach it, so they would not say):
-/// whisper-rs 0.16's
-/// `set_abort_callback_safe` calls a pointer to the closure's box as the
-/// closure itself (its issue 277, open with a fix in pull request 278 as
-/// of 2026-12-02), so a captured value would be read and written at the
-/// wrong address. A closure of no size has nothing to read there, and is
-/// called as it should be. Once a release has the fix this check can go.
-fn stop_when<F: FnMut() -> bool + 'static>(params: &mut whisper_rs::FullParams, stop: F) {
-    const { assert!(std::mem::size_of::<F>() == 0, "the abort callback must capture nothing (whisper-rs issue 277)") };
-    params.set_abort_callback_safe(stop);
-}
-
-/// A segment's tokens (start, end, text) as words: a token that starts
-/// with a space starts a word, the model's own marks ("[_BEG_]",
-/// "[_TT_150]") are no part of one, and a time outside the segment or
-/// before the word ahead of it is brought back in.
-fn words_of(tokens: impl Iterator<Item = (u64, u64, String)>, start_ms: u64, end_ms: u64) -> Vec<Word> {
-    let mut words: Vec<Word> = Vec::new();
-    for (t0, t1, text) in tokens {
-        if text.starts_with("[_") || text.is_empty() {
-            continue;
-        }
-        let floor = words.last().map_or(start_ms, |w| w.start_ms);
-        let t0 = t0.clamp(floor, end_ms.max(floor));
-        let t1 = t1.clamp(t0, end_ms.max(t0));
-        match words.last_mut() {
-            Some(word) if !text.starts_with(' ') => {
-                word.text.push_str(&text);
-                word.end_ms = word.end_ms.max(t1);
+/// The model's segments of one stretch with their words, timed in ms from
+/// the stretch's start. A run a call stopped is `Interrupted`; one the
+/// model itself cut short (it ran out of room, or fell to repeating) is
+/// taken as far as it got, and said in the log.
+fn hear(session: &mut transcribe_cpp::Session, audio: &[f32], names: &[String]) -> Result<Heard> {
+    let options = transcribe_cpp::RunOptions {
+        timestamps: transcribe_cpp::TimestampKind::Word,
+        language: Some("en".into()),
+        vocabulary: names.to_vec(),
+        ..Default::default()
+    };
+    match session.run(audio, &options) {
+        Ok(transcript) => Ok(Heard::Segments(segments_of(&transcript))),
+        Err(transcribe_cpp::Error::Aborted { .. }) => Ok(Heard::Interrupted),
+        Err(e) => match e.partial() {
+            Some(partial) => {
+                log::warn!("transcribe: a stretch of {} s was not heard to its end ({e}); what was heard of it is kept", audio.len() / 16_000);
+                Ok(Heard::Segments(segments_of(partial)))
             }
-            _ => words.push(Word { start_ms: t0, end_ms: t1, text }),
-        }
+            None => Err(e).context("hearing a stretch"),
+        },
     }
-    words
 }
 
-/// A WAV track as 16 kHz mono f32, what whisper takes: the recording's
+/// A transcript's segments as ours, each with its words (a word is given
+/// the space before it, as `cut_by_talkers` joins them).
+fn segments_of(transcript: &transcribe_cpp::Transcript) -> Vec<Segment> {
+    let ms = |t: i64| t.max(0) as u64;
+    transcript
+        .segments
+        .iter()
+        .filter(|segment| !segment.text.trim().is_empty())
+        .map(|segment| {
+            let first = segment.first_word.max(0) as usize;
+            let words = transcript.words.iter().skip(first).take(segment.n_words.max(0) as usize);
+            Segment {
+                start_ms: ms(segment.t0_ms),
+                end_ms: ms(segment.t1_ms),
+                text: segment.text.trim().to_string(),
+                words: words.filter(|w| !w.text.trim().is_empty()).map(|w| Word { start_ms: ms(w.t0_ms), end_ms: ms(w.t1_ms).max(ms(w.t0_ms)), text: format!(" {}", w.text.trim()) }).collect(),
+            }
+        })
+        .collect()
+}
+
+/// A WAV track as 16 kHz mono f32, what the model takes: the recording's
 /// 48 kHz low-passed (a windowed sinc) and decimated by three.
 fn read_track(path: &Path) -> Result<Vec<f32>> {
     let mut reader = hound::WavReader::open(path).with_context(|| path.display().to_string())?;
@@ -840,50 +724,27 @@ mod tests {
     }
 
     #[test]
-    fn names_recited_over_noise_are_not_speech() {
-        let names = ["Julian Ashford", "Henry Langford", "Augie Luebbers", "Graham Holloway"].map(String::from);
-        assert!(recites_names("Augie Luebbers, Graham Holloway, Augie Luebbers, Graham Holloway,", &names));
-        assert!(recites_names("Julian Ashford, Henry Langford, Augie Luebbers, Graham Holloway, Augie Luebbers, Lee K.", &names));
-        assert!(!recites_names("Speaking of Augie,", &names));
-        assert!(!recites_names("Julian Ashford", &names));
-        assert!(!recites_names("If not, I need Augie and Lee for OneTrust.", &names));
+    fn the_model_listens_for_whole_names_and_first_names() {
+        let people = ["Julian Ashford".to_string(), "Iris Halden".to_string(), "Graham Holloway".to_string(), "Augie".to_string()];
+        assert_eq!(names_to_listen_for(&people), ["Julian Ashford", "Julian", "Iris Halden", "Iris", "Graham Holloway", "Graham", "Augie"]);
+        assert!(names_to_listen_for(&[]).is_empty());
+        assert_eq!((Device::named("cpu"), Device::named(" gpu\n"), Device::named("metal")), (Some(Device::Cpu), Some(Device::Best), None));
     }
 
     #[test]
-    fn tokens_join_into_words_with_times_inside_the_segment() {
-        let tokens = [
-            (0, 0, "[_BEG_]"),
-            (100, 300, " I"),
-            (300, 500, " wouldn"),
-            (500, 600, "'t"),
-            (250, 900, " rush"),
-            (900, 5_000, " it"),
-            (5_000, 5_000, "."),
-            (1_000, 1_000, "[_TT_50]"),
-        ];
-        let words = words_of(tokens.iter().map(|(a, b, s)| (*a, *b, s.to_string())), 100, 1_000);
-        assert_eq!(words, [word(100, 300, " I"), word(300, 600, " wouldn't"), word(300, 900, " rush"), word(900, 1_000, " it.")]);
-    }
-
-    #[test]
-    fn the_model_is_told_the_meeting_and_who_is_in_it() {
-        let meta = serde_json::json!({"title": "App Dev Scrum", "participants": ["Julian Ashford", "", "Iris Halden"]});
-        assert_eq!(prompt_of(&meta), "App Dev Scrum. Julian Ashford, Iris Halden.");
-        assert_eq!(prompt_of(&serde_json::json!({"title": "Julian Ashford"})), "Julian Ashford.");
-        assert_eq!(prompt_of(&serde_json::json!({"participants": ["Henry Langford"]})), "Henry Langford.");
-        assert_eq!(prompt_of(&serde_json::json!({})), "");
-    }
-
-    #[test]
-    fn a_model_goes_by_its_name() {
-        assert_eq!((Device::named("cpu"), Device::named(" gpu\n"), Device::named("metal")), (Some(Device::Cpu), Some(Device::Gpu), None));
-        assert_eq!(Model::named("large-v3-turbo"), Some(Model::LargeTurbo));
-        assert_eq!(Model::named(" large-v3-turbo-q5\n"), Some(Model::LargeTurboQ5));
-        assert_eq!(Model::named("small.en"), Some(Model::SmallEn));
-        assert_eq!(Model::named("large"), None);
-        for model in [Model::LargeTurbo, Model::LargeTurboQ5, Model::SmallEn] {
-            assert!(model.url().ends_with(model.file()) && model.sha256().len() == 64 && model.bytes() > 400_000_000);
-        }
+    fn a_transcripts_segments_take_their_own_words() {
+        let word = |t0_ms, t1_ms, seg_index, text: &str| transcribe_cpp::Word { t0_ms, t1_ms, seg_index, text: text.into(), ..Default::default() };
+        let segment = |t0_ms, t1_ms, first_word, n_words, text: &str| transcribe_cpp::Segment { t0_ms, t1_ms, first_word, n_words, text: text.into(), ..Default::default() };
+        let transcript = transcribe_cpp::Transcript {
+            segments: vec![segment(100, 900, 0, 2, " All right."), segment(1_000, 1_000, 2, 0, "  "), segment(1_200, 2_000, 2, 1, "Yeah.")],
+            words: vec![word(100, 400, 0, "All"), word(400, 900, 0, " right."), word(1_200, 2_000, 2, "Yeah.")],
+            ..Default::default()
+        };
+        let segments = segments_of(&transcript);
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].start_ms, segments[0].end_ms, segments[0].text.as_str()), (100, 900, "All right."));
+        assert_eq!(segments[0].words, [Word { start_ms: 100, end_ms: 400, text: " All".into() }, Word { start_ms: 400, end_ms: 900, text: " right.".into() }]);
+        assert_eq!(segments[1].words, [Word { start_ms: 1_200, end_ms: 2_000, text: " Yeah.".into() }]);
     }
 
     #[test]

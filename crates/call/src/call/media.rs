@@ -410,6 +410,9 @@ pub struct InCall(());
 impl InCall {
     pub fn begin() -> InCall {
         IN_CALL.fetch_add(1, Ordering::Relaxed);
+        // After the count: a transcript that clears its stop and then
+        // looks for a call finds this one either way.
+        crate::transcribe::stop_for_call();
         InCall(())
     }
 }

@@ -119,18 +119,18 @@ pub fn path_of(file_name: &str) -> PathBuf {
 }
 
 /// The filter used when `RUST_LOG` is unset: each crate target at info,
-/// or at the level an entry names (`whisper_rs=warn`).
+/// or at the level an entry names (`transcribe_cpp=warn`).
 fn default_filter(targets: &[&str]) -> String {
     targets.iter().map(|t| if t.contains('=') { t.to_string() } else { format!("{t}=info") }).collect::<Vec<_>>().join(",")
 }
 
-/// The GPUI app's crates, as log targets, and whisper.cpp's warnings and
+/// The GPUI app's crates, as log targets, and transcribe.cpp's warnings and
 /// errors. The app's own modules are `teams::…` since its binary took
 /// that name (2026-12-01; with `teams_client` alone nothing of the app's
 /// was logged from then on), and `teams_client` is still what a few lines
 /// name themselves. A filter matches by prefix, so `teams` is every crate
 /// of the workspace.
-pub const GPUI_TARGETS: &[&str] = &["teams", "teams_client", "teams_core", "teams_call", "whisper_rs=warn"];
+pub const GPUI_TARGETS: &[&str] = &["teams", "teams_client", "teams_core", "teams_call", "transcribe_cpp=warn"];
 
 /// Whether a log over 5 MB is moved aside to `<name>.log.1` as it is
 /// opened.
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn the_gpui_apps_filter_is_unchanged() {
-        assert_eq!(default_filter(GPUI_TARGETS), "teams=info,teams_client=info,teams_core=info,teams_call=info,whisper_rs=warn");
+        assert_eq!(default_filter(GPUI_TARGETS), "teams=info,teams_client=info,teams_core=info,teams_call=info,transcribe_cpp=warn");
     }
 
     #[test]

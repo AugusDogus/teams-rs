@@ -532,38 +532,50 @@ them.
 ### Transcripts of recorded calls
 
 A recorded call is transcribed on this machine when it ends
-(`crates/call/src/transcribe.rs`, whisper.cpp through `whisper-rs`), never
-during it, and never during another: while any call is on
-(`call::media::in_call`, held by the call's engine whether it is recorded
-or not) the transcript stops, the stretch being heard given up and the
-model let go, and goes on from that stretch when the call ends (a card
-says "Paused for the call"). Before 2026-12-02 nothing stopped it, and on
-the MacBook a transcript ran 39 minutes into the meetings after its call.
-The stop is whisper's abort callback, whose closure must capture nothing
-(`stop_when` refuses to compile one that does): whisper-rs 0.16 calls a
-pointer to the closure's box as the closure, so a captured flag is read
-from the wrong place (its issue 277, with pull request 278 open and no
-release as of 2026-12-02). Checked with a stand-in call
-(`transcribe-probe <dir> --call-at 20 15`): paused 15 s, the GPU's memory
-back within 2 s, the words after the pause a little different (the model
-no longer has the text before it). Not yet seen with a real call. Sending
-the audio to another machine was weighed and left out as too much for
-the app (Augie, 2026-12-02). The model is
-large-v3-turbo (1.6 GB, fetched once into `models` in the data directory)
-searched with five beams, told the meeting's title and its participants'
-names first; `TEAMS_TRANSCRIBE_MODEL` picks another for a machine
-(`large-v3-turbo-q5`, `small.en`). An Intel Mac keeps small.en
-(`Model::default_here`): its GPU is reached through MoltenVK, and on the
-2019 MacBook Pro three minutes of a call took 343 s with large-v3-turbo,
-599 s with its quantized form and 88 s with small.en, against 10 s and 6 s
-on the desktop. That is its Radeon (Vulkan's device 0, not the Intel
-graphics beside it), and its processor alone is no better
-(`TEAMS_TRANSCRIBE_DEVICE=cpu`): 103 s with small.en and 428 s with
-large-v3-turbo, with eight cores busy throughout where the GPU's run
-takes a third of one. Apple silicon has not been measured. Until 2026-12-02 it was small.en decoded
-greedily, which misheard fast speech (Julian's "I wouldn't rush it" as "went
-to Russia"). The model recites the names it was told over noise, so a
-segment that is mostly those names is dropped (`recites_names`).
+(`crates/call/src/transcribe.rs`), never during it, and never during
+another: while any call is on (`call::media::in_call`, held by the call's
+engine whether it is recorded or not) the transcript stops, the stretch
+being heard given up and the model let go, and goes on from that stretch
+when the call ends (a card says "Paused for the call"). Before 2026-12-02
+nothing stopped it, and on the MacBook a transcript ran 39 minutes into
+the meetings after its call. A call's start cancels the run through the
+engine's cancel token (`stop_for_call`). Sending the audio to another
+machine was weighed and left out as too much for the app (Augie,
+2026-12-02).
+
+The model is NVIDIA's Parakeet (Unified English, 731 MB as a GGUF file,
+fetched once into `models` in the data directory) run by transcribe.cpp
+(the `transcribe-cpp` crate), which is what Hex and Handy transcribe with:
+on the GPU through Vulkan, Metal on Apple silicon, and the processor on an
+Intel Mac (`TEAMS_TRANSCRIBE_DEVICE=cpu` keeps any machine to its
+processor). It is told the participants' names and first names as its
+vocabulary, without which it writes a name by its sound ("Aggie" three
+times of five for Augie; with them, Augie every time). It is English only;
+the engine runs other models for other languages, none wired in.
+
+Until 2026-12-02 this was whisper.cpp through `whisper-rs`: small.en
+decoded greedily, which misheard fast speech (Julian's "I wouldn't rush it"
+as "went to Russia"), then for a day large-v3-turbo with five beams. On
+the App Dev Scrum of that day (26 minutes), words differing from a
+large-v3 reference: small.en 15.4% of the others' and 22.3% of ours,
+large-v3-turbo 14.3% and 19.0%, Parakeet 12.8% and 16.4%. Time for the
+whole call on the desktop's RTX 3070 Ti: about 30 s, 84 to 90 s, and 20 to
+60 s (the first run after a start is the slow one). On the 2019 MacBook
+Pro three minutes of it took whisper 88 s (small.en) and 343 s
+(large-v3-turbo) on its Radeon through MoltenVK, 103 s and 428 s on its
+processor, and Parakeet 18 s on its processor in a trial program
+(transcribe-cpp 0.4.1, seven cores busy; asking for fewer threads changed
+nothing). Whisper's models left in `models` are removed when Parakeet's
+is there.
+
+Known of the GPU path: after a transcript the process keeps about 1.1 GB
+of the card's memory (0.4 GB if the model was let go early in a run), the
+same after a second and a third transcript; whisper kept about 0.5 GB.
+Dropping the model and its session does not give it back, the engine has
+no call that does, and neither `GGML_VK_SUBALLOCATION_BLOCK_SIZE` nor
+`GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM` changes it. Running the transcript
+in a process of its own would; not done. Building the Vulkan backend needs
+`spirv-headers` (in `scripts/remote-build.Dockerfile`).
 
 Who said what on the others' track comes from the audio itself: the
 mixer names the talkers in each packet (its CSRCs are their audio source
@@ -572,11 +584,12 @@ ids), which a recording keeps as `talkers.jsonl` with the ids' names in
 one talker to another (`cut_by_talkers`). The dominant speaker the SFU
 names (`speakers.jsonl`) runs 0.4 to 4 s behind the speech, so it names
 only a recording made before 2026-12-02, a segment at a time. Checked on
-the App Dev Scrum of 2026-12-02 (26 minutes: 90 s on the desktop's RTX
-3070 Ti, where small.en took about 30) with its talkers rebuilt from the
-log's CSRC lines to the second; no call has been recorded with
-`talkers.jsonl` yet. `transcribe-probe <a copy of a recording>` runs it
-and says how long it took.
+the App Dev Scrum of 2026-12-02 with its talkers rebuilt from the log's
+CSRC lines to the second (kept beside it as `talkers-from-log.jsonl`); no
+call has been recorded with `talkers.jsonl` yet. `transcribe-probe <a copy
+of a recording>` runs it and says how long it took, and `--call-at 20 15`
+stands a call in to try the pause (checked: paused, the run stopped within
+a second, the transcript the same as an uninterrupted one).
 
 ### Testing the microphone and speaker
 

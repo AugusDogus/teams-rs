@@ -1,9 +1,9 @@
 //! Transcribe a recorded call's directory as the app does, and say how
-//! long it took (dev tool, for timing whisper on this machine's GPU).
+//! long it took (dev tool, for timing the speech model on this machine).
 //! Writes `transcript.vtt` into the directory, so point it at a copy.
-//! `TEAMS_TRANSCRIBE_MODEL` picks the model (`large-v3-turbo`, the
-//! default, `large-v3-turbo-q5` or `small.en`); one not yet in the data
-//! directory is fetched first, and that time is in the total.
+//! The model is fetched first if it is not in the data directory yet, and
+//! that time is in the total. `TEAMS_TRANSCRIBE_DEVICE=cpu` keeps it off
+//! the GPU.
 //!
 //! ```sh
 //! cargo run --release --bin transcribe-probe -- <recording dir>
@@ -21,7 +21,7 @@ use anyhow::{bail, Context as _, Result};
 use teams_call::transcribe::{self, Progress};
 
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_call=info,whisper_rs=warn")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_call=info,transcribe_cpp=warn")).init();
     let dir = std::env::args_os().nth(1).map(PathBuf::from).context("usage: transcribe-probe <recording dir>")?;
     let dir = dir.canonicalize().with_context(|| format!("no recording at {}", dir.display()))?;
     let args: Vec<String> = std::env::args().skip(2).collect();

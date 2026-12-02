@@ -203,7 +203,6 @@ same commands:
 
 ```sh
 brew install cmake pkg-config meson ninja
-brew install molten-vk vulkan-headers shaderc   # Intel Macs only, see below
 cargo install cargo-bundle --version 0.11.0 --locked
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
@@ -223,12 +222,11 @@ bundles non-system libraries, and checks their architecture, minimum macOS
 version, and library paths. Version and source revision are recorded inside the
 app. Completed artifacts replace previous builds only after verification.
 
-Transcripts run whisper.cpp on the GPU: Metal on Apple Silicon, Vulkan through
-MoltenVK on Intel (an Intel Mac's AMD Radeon runs 64-wide SIMD groups, which
-ggml's Metal kernels mistake for 32 and so compute garbage). The packaging
-script links MoltenVK directly as the Vulkan library and bundles it. A plain
-`cargo build` on an Intel Mac needs `VULKAN_SDK` set, e.g.
-`VULKAN_SDK=$(brew --prefix)` with `brew install vulkan-loader` as well.
+Transcripts of recorded calls are made by NVIDIA's Parakeet through
+transcribe.cpp: on the GPU with Metal on Apple Silicon, on the processor on an
+Intel Mac (an Intel Mac's AMD Radeon computes garbage with ggml's Metal
+kernels, and its processor is quick enough for this model), so an Intel build
+needs nothing of Vulkan's.
 
 Apps are ad hoc signed locally; no Apple account, certificate, or notarization
 credentials are needed. Downloaded builds may require approval in macOS Privacy

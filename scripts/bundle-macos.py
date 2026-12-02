@@ -30,46 +30,6 @@ def source_revision() -> str:
         return "unknown"
 
 
-def homebrew_prefix() -> Path:
-    try:
-        return Path(run("brew", "--prefix", capture_output=True, text=True).stdout.strip())
-    except (OSError, subprocess.CalledProcessError) as error:
-        raise RuntimeError("Homebrew is needed for MoltenVK on an Intel Mac; install it from https://brew.sh") from error
-
-
-def moltenvk_sdk(target: Path, prefix: Path) -> Path:
-    """A Vulkan SDK layout whose libvulkan is MoltenVK, for whisper.cpp on an Intel Mac.
-
-    whisper-rs-sys links -lvulkan from $VULKAN_SDK/lib. MoltenVK implements
-    the Vulkan API itself, so linked directly it needs neither Homebrew's
-    loader (built for macOS 15 and up, newer than the app supports) nor a
-    driver manifest, and bundle-macos-libs.py copies it into the app like
-    any other dylib.
-    """
-    needed = {
-        "lib/libMoltenVK.dylib": "molten-vk",
-        "include/vulkan/vulkan.h": "vulkan-headers",
-        "bin/glslc": "shaderc",
-    }
-    for path, formula in needed.items():
-        if not (prefix / path).is_file():
-            raise RuntimeError(f"{prefix / path} is missing, which whisper's Vulkan build on an Intel Mac needs; run: brew install {formula}")
-    sdk = target / "moltenvk-sdk"
-    (sdk / "lib").mkdir(parents=True, exist_ok=True)
-    links = {
-        sdk / "lib/libvulkan.dylib": prefix / "lib/libMoltenVK.dylib",
-        sdk / "include": prefix / "include",
-        sdk / "bin": prefix / "bin",
-    }
-    for link, source in links.items():
-        if link.is_symlink() and link.readlink() == source:
-            continue
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(source)
-    return sdk
-
-
 def build(profile: str, package_id: str, core_package_id: str, env: dict[str, str] | None = None) -> tuple[Path, Path]:
     """Read actual artifact paths, including cached build-script output."""
     binary = helper = None
@@ -139,12 +99,7 @@ def package(profile: str, dmg: bool) -> None:
     arch = platform.machine()
     if arch not in ("arm64", "x86_64"):
         raise RuntimeError(f"Unsupported macOS architecture: {arch}")
-    environment = None
-    if arch == "x86_64":
-        # Whisper runs on Vulkan there (see crates/call/Cargo.toml).
-        sdk = moltenvk_sdk(Path(metadata["target_directory"]), homebrew_prefix())
-        environment = dict(os.environ, VULKAN_SDK=str(sdk))
-    binary, helper = build(profile, package["id"], core["id"], environment)
+    binary, helper = build(profile, package["id"], core["id"])
     output = binary.parent
     app_name = settings["name"] + ".app"
 

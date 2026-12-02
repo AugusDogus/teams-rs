@@ -160,7 +160,7 @@ yuv = "0.8"
 webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
 flate2 = "1.1.9"
 hound = "3"
-whisper-rs = "0.16"
+transcribe-cpp = { version = "0.5.2", default-features = false }
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 glib = "0.18"

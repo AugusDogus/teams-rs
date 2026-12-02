@@ -56,7 +56,7 @@ flate2.workspace = true
 hound.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-whisper-rs = { workspace = true, features = ["vulkan", "log_backend"] }
+transcribe-cpp = { workspace = true, features = ["vulkan"] }
 cpal = { workspace = true, features = ["pipewire"] }
 nokhwa = { workspace = true, features = ["input-v4l"] }
 ashpd.workspace = true
@@ -66,14 +66,12 @@ pipewire.workspace = true
 tokio = { workspace = true, features = ["process"] }
 nokhwa = { workspace = true, features = ["input-avfoundation"] }
 
-# Whisper on the GPU: Metal on Apple silicon. An Intel Mac's AMD Radeon
-# runs 64-wide SIMD groups, where ggml's Metal kernels assume 32 and
-# compute garbage, so there it runs on Vulkan (MoltenVK), whose kernels
-# take the device's subgroup size. Building it needs MoltenVK, the Vulkan
-# headers and glslc, and VULKAN_SDK naming them (scripts/bundle-macos.py
-# sets it up).
+# The speech model on the GPU: Metal on Apple silicon. An Intel Mac runs
+# it on its processor, which is quick enough for Parakeet (its AMD Radeon
+# through MoltenVK was fifteen times slower than a desktop's card for
+# whisper, and ggml's Metal kernels compute garbage on it).
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-whisper-rs = { workspace = true, features = ["metal", "log_backend"] }
+transcribe-cpp = { workspace = true, features = ["metal"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
-whisper-rs = { workspace = true, features = ["vulkan", "log_backend"] }
+transcribe-cpp = { workspace = true }
