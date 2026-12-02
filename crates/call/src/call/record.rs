@@ -102,14 +102,6 @@ impl Recorder {
     }
 }
 
-/// The recordings being written now.
-static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Whether a call is being recorded now (what transcribing waits out).
-pub fn live() -> bool {
-    LIVE.load(std::sync::atomic::Ordering::Relaxed) > 0
-}
-
 /// Start recording as `request` says: the directory made, `meta.json`
 /// written, a writer thread waiting for the media. `None` when the
 /// directory cannot be made (logged).
@@ -123,13 +115,11 @@ pub fn start(request: Request) -> Option<Recorder> {
     let dir = request.dir.clone();
     let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
         let dir = request.dir.clone();
-        LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut writer = Writer::open(request);
         for tap in rx {
             writer.take(tap);
         }
         writer.finish();
-        LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         crate::transcribe::transcribe(dir);
     });
     if let Err(e) = spawned {

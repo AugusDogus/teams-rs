@@ -532,8 +532,21 @@ them.
 ### Transcripts of recorded calls
 
 A recorded call is transcribed on this machine when it ends
-(`crates/call/src/transcribe.rs`, whisper.cpp through `whisper-rs`), and
-the worker waits while another call is being recorded. The model is
+(`crates/call/src/transcribe.rs`, whisper.cpp through `whisper-rs`), never
+during it, and never during another: while any call is on
+(`call::media::in_call`, held by the call's engine whether it is recorded
+or not) the transcript stops, the stretch being heard given up and the
+model let go, and goes on from that stretch when the call ends (a card
+says "Paused for the call"). Before 2026-12-02 nothing stopped it, and on
+the MacBook a transcript ran 39 minutes into the meetings after its call.
+The stop is whisper's abort callback, whose closure must capture nothing:
+whisper-rs 0.16 calls a pointer to the closure's box as the closure, so a
+captured flag is read from the wrong place. Checked with a stand-in call
+(`transcribe-probe <dir> --call-at 20 15`): paused 15 s, the GPU's memory
+back within 2 s, the words after the pause a little different (the model
+no longer has the text before it). Not yet seen with a real call. Sending
+the audio to another machine was weighed and left out as too much for
+the app (Augie, 2026-12-02). The model is
 large-v3-turbo (1.6 GB, fetched once into `models` in the data directory)
 searched with five beams, told the meeting's title and its participants'
 names first; `TEAMS_TRANSCRIBE_MODEL` picks another for a machine

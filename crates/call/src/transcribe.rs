@@ -7,8 +7,10 @@
 //! Teams' own transcripts take, so the app reads it like one of those.
 //!
 //! Each recording is transcribed when its call ends, one at a time (they
-//! share the GPU) on a worker thread of their own, which waits while
-//! another call is being recorded; a card reads where one is through
+//! share the GPU) on a worker thread of their own, which stops for as
+//! long as any call is on (`call::media::in_call`: placed, joined or
+//! answered, recorded or not), the model let go meanwhile; a card reads
+//! where one is through
 //! [`progress`]. The model ([`Model`]: whisper.cpp's large-v3-turbo,
 //! small.en on an Intel Mac, unless the machine is told another) is
 //! fetched once into the data
@@ -160,6 +162,9 @@ pub enum Progress {
     Downloading(u64, u64),
     /// Percent of the audio done.
     Transcribing(u8),
+    /// Stopped at that percent while a call is on; it goes on when the
+    /// call ends.
+    Paused(u8),
     Failed(String),
 }
 
@@ -212,7 +217,7 @@ pub fn fetch_model() {
 pub fn transcribe(dir: PathBuf) {
     {
         let mut q = queue();
-        if matches!(q.status.get(&dir), Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_))) {
+        if matches!(q.status.get(&dir), Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_) | Progress::Paused(_))) {
             return;
         }
         q.status.insert(dir.clone(), Progress::Queued);
@@ -371,23 +376,46 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     let total_ms = (others.len().max(mine.len()) as u64) * 1000 / 16_000;
 
     let device = Device::of_this_machine();
-    let mut on = whisper_rs::WhisperContextParameters::default();
-    if device == Device::Cpu {
-        on.use_gpu(false);
-    }
-    let ctx = whisper_rs::WhisperContext::new_with_params(model, on).context("loading the model")?;
-    let mut state = ctx.create_state().context("whisper state")?;
+    // The model, loaded when there is a stretch to hear and let go while
+    // a call is on (it holds the GPU's memory as well as its time).
+    let mut engine: Option<whisper_rs::WhisperState> = None;
     let mut cues: Vec<Cue> = Vec::new();
     let mut done_ms = 0u64;
+    let percent = |done_ms: u64| (done_ms * 100 / total_ms.max(1)).min(99) as u8;
     for (track, name_at) in [(&others, None), (&mine, Some(me.as_str()))] {
         for (from, to) in voiced_regions(track) {
-            // A call being recorded has the machine: the rest waits for
-            // its end (a meeting straight after this one).
-            while crate::call::record::live() {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
             let offset_ms = from as u64 * 1000 / 16_000;
-            let segments = transcribe_region(&mut state, &track[from..to], &prompt, name_at.is_none())?;
+            // A call has the machine: one that starts stops the stretch
+            // being heard, and the transcript goes on from that stretch's
+            // start when the call ends (a meeting straight after the one
+            // recorded had the two competing, 2026-11-06).
+            let segments = loop {
+                if crate::call::media::in_call() {
+                    engine = None;
+                    set(dir, Progress::Paused(percent(done_ms)));
+                    log::info!("transcribe: paused at {}% for a call", percent(done_ms));
+                    while crate::call::media::in_call() {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    log::info!("transcribe: the call is over; going on");
+                    set(dir, Progress::Transcribing(percent(done_ms)));
+                }
+                let state = match &mut engine {
+                    Some(state) => state,
+                    empty => {
+                        let mut on = whisper_rs::WhisperContextParameters::default();
+                        if device == Device::Cpu {
+                            on.use_gpu(false);
+                        }
+                        let ctx = whisper_rs::WhisperContext::new_with_params(model, on).context("loading the model")?;
+                        empty.insert(ctx.create_state().context("whisper state")?)
+                    }
+                };
+                match transcribe_region(state, &track[from..to], &prompt, name_at.is_none())? {
+                    Heard::Segments(segments) => break segments,
+                    Heard::Interrupted => continue,
+                }
+            };
             for mut segment in segments {
                 segment.start_ms += offset_ms;
                 segment.end_ms += offset_ms;
@@ -407,7 +435,7 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
                 }
             }
             done_ms += (to - from) as u64 * 1000 / 16_000;
-            set(dir, Progress::Transcribing((done_ms * 100 / total_ms.max(1)).min(99) as u8));
+            set(dir, Progress::Transcribing(percent(done_ms)));
         }
     }
     cues.sort_by_key(|c| c.start_ms);
@@ -527,9 +555,17 @@ fn recites_names(text: &str, names: &[String]) -> bool {
     words.len() >= 4 && words.iter().filter(|w| known.contains(w)).count() * 5 >= words.len() * 4
 }
 
+/// What came of hearing a stretch.
+enum Heard {
+    Segments(Vec<Segment>),
+    /// A call started while it was being heard: nothing of it is kept.
+    Interrupted,
+}
+
 /// Whisper's segments of one stretch, timed in ms from the stretch's
-/// start; with `words`, each segment's words and their times too.
-fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt: &str, words: bool) -> Result<Vec<Segment>> {
+/// start; with `words`, each segment's words and their times too. The
+/// model is stopped the moment a call is on (`media::in_call`).
+fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt: &str, words: bool) -> Result<Heard> {
     let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::BeamSearch { beam_size: BEAMS, patience: -1.0 });
     params.set_language(Some("en"));
     if !prompt.is_empty() {
@@ -542,7 +578,28 @@ fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt
     params.set_print_timestamps(false);
     params.set_suppress_blank(true);
     params.set_n_threads((std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 8) as i32);
-    state.full(params, audio).context("whisper")?;
+    // Whether this run was stopped for a call. A static, because the
+    // closure below must capture nothing: whisper-rs 0.16 hands its
+    // trampoline a pointer to a box of the closure and calls it as the
+    // closure itself, so anything captured is read from the wrong place
+    // (a flag captured here was never set, and its write went astray).
+    // One stretch is heard at a time, on the one worker.
+    static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
+    params.set_abort_callback_safe(|| {
+        let call = crate::call::media::in_call();
+        if call {
+            STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        call
+    });
+    let heard = state.full(params, audio);
+    // A run stopped for a call ends as a failure or with what it had got
+    // to: neither is the stretch.
+    if STOPPED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(Heard::Interrupted);
+    }
+    heard.context("whisper")?;
     let mut out = Vec::new();
     for segment in state.as_iter() {
         let text = segment.to_str_lossy().map(|t| t.trim().to_string()).unwrap_or_default();
@@ -560,7 +617,7 @@ fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt
         });
         out.push(Segment { start_ms, end_ms, text, words: words_of(pieces, start_ms, end_ms) });
     }
-    Ok(out)
+    Ok(Heard::Segments(out))
 }
 
 /// A segment's tokens (start, end, text) as words: a token that starts

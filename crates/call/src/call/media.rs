@@ -24,7 +24,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -393,7 +393,36 @@ fn offered_mids(offer: &str) -> (Option<Mid>, Vec<Mid>) {
 }
 
 /// A live media session. Drop to stop everything.
+/// The calls whose media is up now.
+static IN_CALL: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a call is on: one placed, joined or answered, from its media
+/// starting until it ends. Work that can wait (a recording's transcript)
+/// waits it out, so nothing competes with a call for the machine.
+pub fn in_call() -> bool {
+    IN_CALL.load(Ordering::Relaxed) > 0
+}
+
+/// A call's hold on [`in_call`], let go when it is dropped.
+#[derive(Debug)]
+pub struct InCall(());
+
+impl InCall {
+    pub fn begin() -> InCall {
+        IN_CALL.fetch_add(1, Ordering::Relaxed);
+        InCall(())
+    }
+}
+
+impl Drop for InCall {
+    fn drop(&mut self) {
+        IN_CALL.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub struct RustMedia {
+    /// This call, for what waits a call out.
+    _in_call: InCall,
     offer: String,
     /// The video sections as negotiated.
     slots: VideoSlots,
@@ -671,6 +700,7 @@ impl RustMedia {
         }
 
         Ok(Self {
+            _in_call: InCall::begin(),
             offer: offer_text,
             slots,
             recorder,

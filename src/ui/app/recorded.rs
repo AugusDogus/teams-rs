@@ -478,7 +478,7 @@ impl AppRoot {
     fn render_recording(&self, e: &Entry, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = e.id.clone();
         let progress = crate::transcribe::progress(&e.dir);
-        let running = matches!(progress, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_)));
+        let running = matches!(progress, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_) | Progress::Paused(_)));
         let cues = self.recorded.transcripts.get(&e.id);
         let button = |id: &'static str, label: String, filled: bool| {
             div()
@@ -495,7 +495,7 @@ impl AppRoot {
                 .child(label)
         };
         let action_label = match &progress {
-            Some(p @ (Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_))) => progress_label(p),
+            Some(p @ (Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_) | Progress::Paused(_))) => progress_label(p),
             Some(Progress::Failed(_)) => "Try again".to_string(),
             _ if cues.is_some() => "Transcribe again".to_string(),
             _ => "Transcribe".to_string(),
@@ -656,6 +656,7 @@ fn progress_label(p: &Progress) -> String {
         Progress::Queued => "Waiting to transcribe".into(),
         Progress::Downloading(got, all) => format!("Fetching the speech model, {} of {} MB", got >> 20, all >> 20),
         Progress::Transcribing(pct) => format!("Transcribing, {pct}%"),
+        Progress::Paused(pct) => format!("Paused for the call, {pct}%"),
         Progress::Failed(e) => format!("Failed: {e}"),
     }
 }
