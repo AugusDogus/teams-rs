@@ -132,18 +132,23 @@ impl AppRoot {
         let t = Theme::current(cx);
         let banner = has_selection.then(|| self.render_compose_context(cx)).flatten();
         let typing = has_selection.then(|| self.render_typing(&t)).flatten();
-        if banner.is_none() && typing.is_none() {
+        // The stash: its list over everything else here, or its tab at
+        // the right shoulder.
+        let (stash_menu, stash_tab) = if has_selection { self.render_stash_dock(cx) } else { (None, None) };
+        if banner.is_none() && typing.is_none() && stash_menu.is_none() && stash_tab.is_none() {
             return None;
         }
-        let in_column = banner.is_some();
+        let in_column = banner.is_some() || stash_menu.is_some() || stash_tab.is_some();
         let under = px(-(crate::ui::composer::BOX_TOP_GAP + 1.));
         let dock = crate::ui::composer::composer_column(
-            h_flex()
-                .mx(px(crate::ui::composer::BOX_RADIUS))
-                .items_end()
-                .gap(px(4.))
-                .children(typing)
-                .children(banner.map(|banner| banner.flex_1().min_w_0())),
+            v_flex().mx(px(crate::ui::composer::BOX_RADIUS)).children(stash_menu).child(
+                h_flex()
+                    .items_end()
+                    .gap(px(4.))
+                    .children(typing)
+                    .children(banner.map(|banner| banner.flex_1().min_w_0()))
+                    .children(stash_tab),
+            ),
         );
         Some(if in_column {
             dock.mb(under).into_any_element()
@@ -178,29 +183,9 @@ impl AppRoot {
         // the box and masks all but the first row of that away, as the box
         // is glass; here it simply stops 1px inside the box's top edge,
         // with no bottom border.
-        let glass = t.glass_surface();
         let hover_bg = t.overlay;
         Some(
-                h_flex()
-                    // Root, density "comfortable": 4px across, 5px above and
-                    // below the row (the 1px inside the box added under).
-                    .px(px(4.))
-                    .pt(px(5.))
-                    .pb(px(6.))
-                    .rounded_t(px(16.))
-                    .border_1()
-                    .border_b_0()
-                    .border_color(glass.outline)
-                    .bg(glass.surface)
-                    .backdrop_blur(px(glass.blur))
-                    .backdrop_matrix(crate::theme::saturate(glass.saturation))
-                    // Row: 24px tall; Content without an icon starts 6px in,
-                    // the title medium weight, the detail muted beside it.
-                    .min_h(px(24.))
-                    .items_center()
-                    .gap(px(4.))
-                    .text_size(px(12.))
-                    .line_height(px(16.))
+                attached_banner(&t)
                     .child(div().flex_none().pl(px(6.)).font_weight(FontWeight::MEDIUM).text_color(t.text).child(label.to_string()))
                     .child(div().flex_1().min_w_0().text_color(t.text_secondary).child(detail))
                     // Dismiss: a ghost icon-xs button, 24px, the x 14px.
@@ -1317,6 +1302,35 @@ fn token_lines(text: &str, selection: std::ops::Range<usize>, tokens: &[String])
     let opens_line = before.is_empty() || before.ends_with('\n');
     let closes_line = after.starts_with('\n');
     format!("{}{}{}", if opens_line { "" } else { "\n" }, tokens.join("\n"), if closes_line { "" } else { "\n" })
+}
+
+/// T3 Code's attached composer banner (`ComposerBanner.Root`, placement
+/// "attached", density "comfortable"), empty: a row over the box with the
+/// box's glass and outline, its top corners 16px, running 1px into the
+/// box's top edge with no bottom border. What stands on it: the banner of
+/// a reply or an edit, the stash's tab and its list.
+pub(super) fn attached_banner(t: &Theme) -> gpui::Div {
+    let glass = t.glass_surface();
+    h_flex()
+        // Root, density "comfortable": 4px across, 5px above and below the
+        // row (the 1px inside the box added under).
+        .px(px(4.))
+        .pt(px(5.))
+        .pb(px(6.))
+        .rounded_t(px(16.))
+        .border_1()
+        .border_b_0()
+        .border_color(glass.outline)
+        .bg(glass.surface)
+        .backdrop_blur(px(glass.blur))
+        .backdrop_matrix(crate::theme::saturate(glass.saturation))
+        // Row: 24px tall; Content without an icon starts 6px in, the title
+        // medium weight, the detail muted beside it.
+        .min_h(px(24.))
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(12.))
+        .line_height(px(16.))
 }
 
 fn image_tokens_to_slots(text: &str, count: usize) -> String {

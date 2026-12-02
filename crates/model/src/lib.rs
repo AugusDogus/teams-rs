@@ -8,6 +8,7 @@ pub mod html;
 pub mod link;
 pub mod reactions;
 pub mod sidebar;
+pub mod stash;
 mod types;
 pub mod vm;
 

@@ -38,6 +38,7 @@ mod call_chat;
 mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
+mod stash;
 mod links;
 mod delete_confirm;
 mod emoji_complete;
@@ -1413,6 +1414,11 @@ pub struct AppRoot {
     mcp: Option<crate::mcp::McpServer>,
     /// A Teams link from outside the app, waiting for the sidebar to load.
     pending_link: Option<teams_model::link::TeamsLink>,
+    /// The messages set aside from a composer (`stash.rs`), its list
+    /// while that is open, and a count that keeps its entries' ids apart.
+    stash: teams_model::stash::Stash,
+    stash_menu: Option<stash::StashMenu>,
+    stash_serial: u64,
     /// Agents asking to be let in, the front one on a card.
     mcp_approvals: std::collections::VecDeque<crate::mcp::ApprovalRequest>,
     /// True while a repaint tick is running for the call/pre-join surfaces
@@ -2676,6 +2682,9 @@ impl AppRoot {
             incoming: None,
             mcp: None,
             pending_link: None,
+            stash: Self::load_stash(),
+            stash_menu: None,
+            stash_serial: 0,
             mcp_approvals: std::collections::VecDeque::new(),
             call_chat_unseen: 0,
             call_title: String::new(),
@@ -2997,6 +3006,7 @@ impl AppRoot {
                 }
                 self.select_adjacent_conversation(command == Command::ChatNext, cx);
             }
+            Command::ComposerStash => self.stash_shortcut(window, cx),
             Command::CallMute => self.toggle_mute(cx),
             Command::CallCamera => self.toggle_camera(cx),
             Command::CallHangUp => self.end_call(cx),
@@ -3773,6 +3783,10 @@ impl Render for AppRoot {
             // through whenever there is text to move around in.
             .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
                 this.enter_focused_pane(window, cx);
+                if this.move_stash_highlight(false, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(-1, cx);
                     cx.stop_propagation();
@@ -3799,6 +3813,8 @@ impl Render for AppRoot {
                 if this.forward_to_focused(window, cx) {
                     this.forward_move(true, cx);
                     cx.stop_propagation();
+                } else if this.move_stash_highlight(true, cx) {
+                    cx.stop_propagation();
                 } else if chat!(this).mention_picker.is_some() {
                     this.move_mention_selection(1, cx);
                     cx.stop_propagation();
@@ -3817,9 +3833,21 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 }
             }))
+            // The stash's list: Mod+Backspace deletes its highlighted
+            // message (the box, empty while the list is open, has no word
+            // for the key to take).
+            .capture_action(cx.listener(|this, _: &gpui_component::input::DeleteToPreviousWordStart, window, cx| {
+                this.enter_focused_pane(window, cx);
+                if this.delete_highlighted_stash(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
                 this.enter_focused_pane(window, cx);
-                if chat!(this).mention_picker.is_some() {
+                if this.stash_menu_open_here() {
+                    this.close_stash_menu(cx);
+                    cx.stop_propagation();
+                } else if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);
                     cx.stop_propagation();
                 } else if this.close_emoji_completion(cx) {

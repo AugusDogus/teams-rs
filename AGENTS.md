@@ -202,6 +202,32 @@ emptied by a send, so before 2026-12-01 pasted names tagged only whoever
 had been picked into the same box earlier. The official client tags no
 one from pasted text; this is ours.
 
+### The stash
+
+A message being written can be set aside and brought back later, in any
+chat, as T3 Code's prompt stash does it (`teams_model::stash`,
+`src/ui/app/stash.rs`; its `promptStashStore.ts`, `useComposerStash.ts`,
+`ComposerStashBadge` and `ComposerStashMenu`). The shortcut
+(`composer.stash`, Ctrl+S, in Settings' Keybindings) stashes the box's
+words with its pictures, files and mentions and empties it; in an empty
+box it brings the one stashed message back, or opens the list where there
+is another number of them. A tab at the box's right shoulder says how
+many are set aside and opens the list: a row a message (its words, what
+it holds, how long ago, a cross that deletes it), the arrows and Enter,
+Mod+Backspace to delete, Escape or a click elsewhere to close. A message
+brought back goes after what the box already has, a blank line between,
+its picture tokens counting on from the box's pictures. The stash holds
+twenty, the oldest discarded for the twenty-first, and is kept in
+`stash.json` in the cache directory with each entry's files in `stash/`
+beside it (T3 Code re-encodes pictures into the browser's storage and
+drops what does not fit; here they are kept whole). A message being
+edited is not stashed, and a reply's banner stays with its chat. What
+T3 Code's has and this does not: the tab's pulse as a message lands in
+it. Seen 2026-12-02 in an observer copy, dark and light: stashing two,
+the list, the arrows, Enter, Mod+Backspace, the tab, a row, the cross and
+a click elsewhere, and a pasted picture and a file there and back. Not
+seen: the tab beside a reply's banner, and the thread and meeting panes.
+
 ### Spelling
 
 The composer underlines misspelled words (`crates/core/src/spell.rs`, drawn by

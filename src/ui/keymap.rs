@@ -28,6 +28,8 @@ pub enum Command {
     ChatPrevious,
     #[serde(rename = "chat.next")]
     ChatNext,
+    #[serde(rename = "composer.stash")]
+    ComposerStash,
     #[serde(rename = "call.mute")]
     CallMute,
     #[serde(rename = "call.camera")]
@@ -58,7 +60,7 @@ impl Group {
 
 impl Command {
     /// Every command, in the order the settings list them.
-    pub const ALL: [Command; 12] = [
+    pub const ALL: [Command; 13] = [
         Command::SidebarSearch,
         Command::SearchOpen,
         Command::ViewActivity,
@@ -68,6 +70,7 @@ impl Command {
         Command::ChatNew,
         Command::ChatPrevious,
         Command::ChatNext,
+        Command::ComposerStash,
         Command::CallMute,
         Command::CallCamera,
         Command::CallHangUp,
@@ -84,6 +87,7 @@ impl Command {
             Command::ChatNew => "New chat",
             Command::ChatPrevious => "Previous chat",
             Command::ChatNext => "Next chat",
+            Command::ComposerStash => "Stash the message",
             Command::CallMute => "Mute or unmute",
             Command::CallCamera => "Turn the camera on or off",
             Command::CallHangUp => "Hang up",
@@ -101,6 +105,7 @@ impl Command {
             Command::ChatNew => "Pick someone to write to.",
             Command::ChatPrevious => "Open the chat above the open one in the sidebar.",
             Command::ChatNext => "Open the chat below the open one in the sidebar.",
+            Command::ComposerStash => "Set the message being written aside with its attachments. In an empty box, bring a stashed one back.",
             Command::CallMute | Command::CallCamera | Command::CallHangUp => "In a call.",
         }
     }
@@ -108,7 +113,7 @@ impl Command {
     pub fn group(self) -> Group {
         match self {
             Command::SidebarSearch | Command::SearchOpen | Command::SettingsOpen | Command::ViewActivity | Command::ViewChat | Command::ViewCalendar => Group::Navigation,
-            Command::ChatNew | Command::ChatPrevious | Command::ChatNext => Group::Chats,
+            Command::ChatNew | Command::ChatPrevious | Command::ChatNext | Command::ComposerStash => Group::Chats,
             Command::CallMute | Command::CallCamera | Command::CallHangUp => Group::Calls,
         }
     }
@@ -130,6 +135,7 @@ impl Command {
             Command::ChatNew => &["mod+n"],
             Command::ChatPrevious => &["alt+up"],
             Command::ChatNext => &["alt+down"],
+            Command::ComposerStash => &["mod+s"],
             Command::CallMute => &["mod+shift+m"],
             Command::CallCamera => &["mod+shift+o"],
             Command::CallHangUp => &["mod+shift+h"],

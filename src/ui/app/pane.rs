@@ -216,7 +216,8 @@ impl ChatPane {
                 // Shift+Enter is a line break; plain Enter sends, or takes the
                 // mention picker's choice while it's up.
                 InputEvent::PressEnter { shift: false, .. } => {
-                    if chat!(this).mention_picker.is_some() {
+                    if this.restore_highlighted_stash(cx) {
+                    } else if chat!(this).mention_picker.is_some() {
                         this.pick_selected_mention(cx);
                     } else if this.pick_selected_emoji_completion(cx) {
                     } else if pane == Pane::Forward {
@@ -226,6 +227,8 @@ impl ChatPane {
                     }
                 }
                 InputEvent::Change => {
+                    // The stash's list is of an untouched box.
+                    this.close_stash_menu(cx);
                     this.on_composer_text_changed(cx);
                     this.update_mention_picker(cx);
                     this.update_emoji_completion(cx);
