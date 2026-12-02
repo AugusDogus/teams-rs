@@ -511,7 +511,11 @@ the worker waits while another call is being recorded. The model is
 large-v3-turbo (1.6 GB, fetched once into `models` in the data directory)
 searched with five beams, told the meeting's title and its participants'
 names first; `TEAMS_TRANSCRIBE_MODEL` picks another for a machine
-(`large-v3-turbo-q5`, `small.en`). Until 2026-12-02 it was small.en decoded
+(`large-v3-turbo-q5`, `small.en`). An Intel Mac keeps small.en
+(`Model::default_here`): its GPU is reached through MoltenVK, and on the
+2019 MacBook Pro three minutes of a call took 343 s with large-v3-turbo,
+599 s with its quantized form and 88 s with small.en, against 10 s and 6 s
+on the desktop. Apple silicon has not been measured. Until 2026-12-02 it was small.en decoded
 greedily, which misheard fast speech (Julian's "I wouldn't rush it" as "went
 to Russia"). The model recites the names it was told over noise, so a
 segment that is mostly those names is dropped (`recites_names`).

@@ -9,8 +9,9 @@
 //! Each recording is transcribed when its call ends, one at a time (they
 //! share the GPU) on a worker thread of their own, which waits while
 //! another call is being recorded; a card reads where one is through
-//! [`progress`]. The model ([`Model`]: whisper.cpp's large-v3-turbo
-//! unless this machine is told another) is fetched once into the data
+//! [`progress`]. The model ([`Model`]: whisper.cpp's large-v3-turbo,
+//! small.en on an Intel Mac, unless the machine is told another) is
+//! fetched once into the data
 //! directory, in the background as soon as recording is turned on, so a
 //! call's end never waits on it. The GPU is used through Vulkan where
 //! there is one (MoltenVK on an Intel Mac), Metal on Apple silicon.
@@ -79,17 +80,34 @@ impl Model {
         }
     }
 
+    /// The model a machine of this kind runs when it is told none:
+    /// large-v3-turbo, but small.en on an Intel Mac, whose GPU is reached
+    /// through MoltenVK. Three minutes of a call (both tracks, five
+    /// beams, 2026-12-02): 10 s for large-v3-turbo and 6 s for small.en
+    /// on an RTX 3070 Ti; on a 2019 MacBook Pro (i9-9980HK, Radeon Pro
+    /// Vega 20) 343 s for large-v3-turbo, slower than the call itself,
+    /// 599 s for its quantized form and 88 s for small.en. Apple silicon
+    /// has not been measured.
+    const fn default_here() -> Model {
+        if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            Model::SmallEn
+        } else {
+            Model::LargeTurbo
+        }
+    }
+
     /// This machine's model: the one `TEAMS_TRANSCRIBE_MODEL` names
-    /// (`large-v3-turbo`, `large-v3-turbo-q5` or `small.en`), else
-    /// large-v3-turbo. A name that is none of those is said in the log
-    /// and the default taken.
+    /// (`large-v3-turbo`, `large-v3-turbo-q5` or `small.en`), else its
+    /// kind's ([`Model::default_here`]). A name that is none of those is
+    /// said in the log and the default taken.
     pub fn of_this_machine() -> Model {
         match std::env::var("TEAMS_TRANSCRIBE_MODEL") {
             Ok(name) => Model::named(&name).unwrap_or_else(|| {
-                log::warn!("transcribe: TEAMS_TRANSCRIBE_MODEL is {name:?}, which is not large-v3-turbo, large-v3-turbo-q5 or small.en; using large-v3-turbo");
-                Model::LargeTurbo
+                let default = Model::default_here();
+                log::warn!("transcribe: TEAMS_TRANSCRIBE_MODEL is {name:?}, which is not large-v3-turbo, large-v3-turbo-q5 or small.en; using {}", default.file());
+                default
             }),
-            Err(_) => Model::LargeTurbo,
+            Err(_) => Model::default_here(),
         }
     }
 }
