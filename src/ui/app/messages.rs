@@ -2082,6 +2082,17 @@ impl AppRoot {
                     body_col = body_col.children(forward_box.take()).child(child);
                 }
             }
+            // What was forwarded brings its files: their cards go in its
+            // box, under its words, as the official client sets them (they
+            // had stood under the box, as if the sender's own; the dialog a
+            // forward is sent from attaches none).
+            let forwarded_files = if forward_boxed { self.render_file_cards(msg, (card_room - FORWARD_BOX_INSET).max(120.), &t, cx) } else { Vec::new() };
+            let forward_box = match forward_box {
+                Some(boxed) => Some(boxed.children(forwarded_files)),
+                // (A file forwarded with no words: the box is its alone.)
+                None if !forwarded_files.is_empty() => Some(Self::forward_box(&t).children(forward_head.take()).children(forwarded_files)),
+                None => None,
+            };
             body_col.children(forward_box).into_any_element()
         };
         // Sending, Not sent, Sent or Seen under our newest message, and
@@ -2138,7 +2149,7 @@ impl AppRoot {
             .collect();
         let (bubble_images, bare_images): (Vec<AnyElement>, Vec<AnyElement>) =
             if image_only { (Vec::new(), images) } else { (images, Vec::new()) };
-        let mut file_cards = self.render_file_cards(msg, card_room, &t, cx);
+        let mut file_cards = if forward_boxed { Vec::new() } else { self.render_file_cards(msg, card_room, &t, cx) };
         file_cards.extend(self.render_link_cards(msg, card_room, &t, cx));
         if own_bubble {
             // Our messages sent within minutes of each other are one run:
@@ -2555,6 +2566,10 @@ impl AppRoot {
         v_flex().w_full().pl(px(10.)).pr(px(10.)).py(px(7.)).gap(px(6.)).rounded(px(8.)).bg(t.inset).border_l_2().border_color(t.border_strong)
     }
 }
+
+/// How much narrower than its message a forward's box leaves what is in
+/// it: its padding either side and its left rule.
+const FORWARD_BOX_INSET: f32 = 10. + 10. + 2.;
 
 /// Someone else's bubble: a neutral step off the transcript, the canvas
 /// lifted toward the text rather than the palette's card (which a tinted
