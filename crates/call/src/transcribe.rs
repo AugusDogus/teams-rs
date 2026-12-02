@@ -112,6 +112,39 @@ impl Model {
     }
 }
 
+/// What the model is run on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    /// The GPU the build reaches (Vulkan, or Metal on Apple silicon),
+    /// where there is one; whisper.cpp falls back to the processor itself.
+    Gpu,
+    /// The processor alone.
+    Cpu,
+}
+
+impl Device {
+    /// `TEAMS_TRANSCRIBE_DEVICE` as a device (`gpu` or `cpu`).
+    fn named(name: &str) -> Option<Device> {
+        match name.trim() {
+            "gpu" => Some(Device::Gpu),
+            "cpu" => Some(Device::Cpu),
+            _ => None,
+        }
+    }
+
+    /// This machine's: the one `TEAMS_TRANSCRIBE_DEVICE` names, else the
+    /// GPU. A name that is neither is said in the log and the GPU taken.
+    pub fn of_this_machine() -> Device {
+        match std::env::var("TEAMS_TRANSCRIBE_DEVICE") {
+            Ok(name) => Device::named(&name).unwrap_or_else(|| {
+                log::warn!("transcribe: TEAMS_TRANSCRIBE_DEVICE is {name:?}, which is not gpu or cpu; using the GPU");
+                Device::Gpu
+            }),
+            Err(_) => Device::Gpu,
+        }
+    }
+}
+
 /// How many beams the decoder keeps (whisper's own default for a search;
 /// one beam is the greedy decoding that misheard fast speech).
 const BEAMS: i32 = 5;
@@ -335,7 +368,12 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     let mine = read_track(&dir.join("me.wav"))?;
     let total_ms = (others.len().max(mine.len()) as u64) * 1000 / 16_000;
 
-    let ctx = whisper_rs::WhisperContext::new_with_params(model, whisper_rs::WhisperContextParameters::default()).context("loading the model")?;
+    let device = Device::of_this_machine();
+    let mut on = whisper_rs::WhisperContextParameters::default();
+    if device == Device::Cpu {
+        on.use_gpu(false);
+    }
+    let ctx = whisper_rs::WhisperContext::new_with_params(model, on).context("loading the model")?;
     let mut state = ctx.create_state().context("whisper state")?;
     let mut cues: Vec<Cue> = Vec::new();
     let mut done_ms = 0u64;
@@ -373,7 +411,7 @@ fn run(dir: &Path, model: &Path) -> Result<()> {
     cues.sort_by_key(|c| c.start_ms);
     std::fs::write(transcript_path(dir), vtt(&cues)).context("writing transcript.vtt")?;
     log::info!(
-        "transcribe: {} cues for {} ({} s of audio in {:.0} s, {} at {BEAMS} beams)",
+        "transcribe: {} cues for {} ({} s of audio in {:.0} s, {} at {BEAMS} beams, {device:?})",
         cues.len(),
         dir.display(),
         total_ms / 1000,
@@ -767,6 +805,7 @@ mod tests {
 
     #[test]
     fn a_model_goes_by_its_name() {
+        assert_eq!((Device::named("cpu"), Device::named(" gpu\n"), Device::named("metal")), (Some(Device::Cpu), Some(Device::Gpu), None));
         assert_eq!(Model::named("large-v3-turbo"), Some(Model::LargeTurbo));
         assert_eq!(Model::named(" large-v3-turbo-q5\n"), Some(Model::LargeTurboQ5));
         assert_eq!(Model::named("small.en"), Some(Model::SmallEn));
