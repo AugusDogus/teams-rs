@@ -1270,6 +1270,14 @@ fn net_loop(n: NetLoop) {
     // once a second what we can take.
     let mut video_rx_ssrcs: std::collections::HashSet<u32> = Default::default();
     let mut last_remb = Instant::now();
+    // What a frozen picture was (2026-12-02: a camera gave no pictures for
+    // three minutes and the log could not say whether its packets had
+    // stopped coming or had come and been dropped here). Per slot, the
+    // pictures handed over since the last look; per incoming video ssrc,
+    // its packets since then with the first and last sequence numbers.
+    let video_units: std::cell::RefCell<std::collections::HashMap<usize, u32>> = Default::default();
+    let mut video_packets: std::collections::HashMap<u32, (u32, u16, u16)> = Default::default();
+    let mut video_looked = Instant::now();
     let local_addr = match socket.local_addr() {
         Ok(a) => a,
         Err(e) => {
@@ -1364,6 +1372,7 @@ fn net_loop(n: NetLoop) {
                         let Some(slot) = slot_of(d.mid) else { continue };
                         let key = if slot == share_slot { REMOTE_SHARE } else { slot };
                         video_rx_units += 1;
+                        *video_units.borrow_mut().entry(slot).or_default() += 1;
                         if video_rx_units % 60 == 1 {
                             log::info!("video rx: {video_rx_units} access units on slot {slot} ({} B)", d.data.len());
                         }
@@ -1488,6 +1497,30 @@ fn net_loop(n: NetLoop) {
                     rx.request_remb(REMB_BITRATE);
                 }
             }
+        }
+        if video_looked.elapsed() >= Duration::from_secs(10) {
+            video_looked = Instant::now();
+            video_units.borrow_mut().retain(|slot, units| {
+                let had = std::mem::take(units);
+                if had > 0 {
+                    return true;
+                }
+                // The slot's packets: its ssrcs are in its answered range.
+                let came: Vec<String> = video_packets
+                    .iter()
+                    .filter(|(ssrc, _)| rx_ranges.get(*slot).is_some_and(|(lo, hi)| (*lo..=*hi).contains(*ssrc)))
+                    .map(|(ssrc, (packets, first, last))| format!("{packets} on ssrc {ssrc} (seq {first} to {last})"))
+                    .collect();
+                if came.is_empty() {
+                    // Nothing was sent: said once, until pictures come again.
+                    log::info!("video stalled on slot {slot}: no pictures in 10s and no packets came for it");
+                    false
+                } else {
+                    log::warn!("video stalled on slot {slot}: no pictures in 10s though packets came: {}", came.join(", "));
+                    true
+                }
+            });
+            video_packets.clear();
         }
         // Commands (answer / stop).
         while let Ok(cmd) = cmd_rx.try_recv() {
@@ -1729,6 +1762,10 @@ fn net_loop(n: NetLoop) {
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
                         if is_video {
                             video_rx_ssrcs.insert(ssrc);
+                            let seq = u16::from_be_bytes([buf[2], buf[3]]);
+                            let counted = video_packets.entry(ssrc).or_insert((0, seq, seq));
+                            counted.0 += 1;
+                            counted.2 = seq;
                         }
                         if !known_ssrcs.contains(&ssrc) && rtc.direct_api().stream_rx(&ssrc.into()).is_none() {
                             let target = if !is_video {
