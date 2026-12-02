@@ -744,6 +744,9 @@ impl AppRoot {
                                 }
                             }
                         }
+                        // A link the app was started with, or one that came
+                        // before the chats had loaded.
+                        this.open_pending_link(cx);
                         if !silent {
                             this.loading_chats_since = None;
                         }

@@ -10,3 +10,4 @@ Categories=Network;Chat;InstantMessaging;Office;
 Keywords=teams;microsoft;chat;meeting;call;
 StartupWMClass=teams-client
 StartupNotify=true
+MimeType=x-scheme-handler/msteams;

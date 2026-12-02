@@ -37,6 +37,7 @@ mod call_chat;
 mod call_notes;
 pub(in crate::ui) mod resize;
 mod link_menu;
+mod links;
 mod delete_confirm;
 mod emoji_complete;
 pub(in crate::ui) use emoji_complete::EmojiCompletion;
@@ -1409,6 +1410,8 @@ pub struct AppRoot {
     /// The MCP server's sign-in store, while it serves: the agents let in.
     /// The MCP server, while it runs (Settings > Agents turns it off).
     mcp: Option<crate::mcp::McpServer>,
+    /// A Teams link from outside the app, waiting for the sidebar to load.
+    pending_link: Option<teams_model::link::TeamsLink>,
     /// Agents asking to be let in, the front one on a card.
     mcp_approvals: std::collections::VecDeque<crate::mcp::ApprovalRequest>,
     /// True while a repaint tick is running for the call/pre-join surfaces
@@ -2670,6 +2673,7 @@ impl AppRoot {
             call_chat_direct: None,
             incoming: None,
             mcp: None,
+            pending_link: None,
             mcp_approvals: std::collections::VecDeque::new(),
             call_chat_unseen: 0,
             call_title: String::new(),
@@ -2712,6 +2716,8 @@ impl AppRoot {
         this.watch_incoming_calls(cx);
         // An agent's way in, while the app runs.
         this.start_mcp(cx);
+        // Teams links clicked outside the app.
+        this.start_link_listener(cx);
         // A copy spanning more of the transcript than was painted takes the
         // rest from the messages themselves.
         {

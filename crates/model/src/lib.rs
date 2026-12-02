@@ -5,6 +5,7 @@
 
 pub mod failure;
 pub mod html;
+pub mod link;
 pub mod reactions;
 pub mod sidebar;
 mod types;

@@ -26,6 +26,10 @@ done
 mkdir -p "$ICONS/scalable/apps"
 cp assets/branding/teams.svg "$ICONS/scalable/apps/teams-client.svg"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" || true
+# Teams links (`msteams:/l/chat/<id>/0`, a meeting's join link) open in
+# this app: a click on one elsewhere starts the binary with the link,
+# which hands it to the copy running (src/handoff.rs).
+command -v xdg-mime >/dev/null && xdg-mime default teams-client.desktop x-scheme-handler/msteams || true
 # A stale icon-theme.cache hides the new icon from launchers and the shell
 # (a generic icon until something rescans). Regenerate it, and when that
 # fails (unrelated broken icons in the theme make the builder bail), drop

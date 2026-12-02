@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::Root;
 mod badge;
+mod handoff;
 mod idle;
 mod mcp;
 mod notify;
@@ -274,6 +275,18 @@ fn holding_line(lock: &store::LiveLock) -> String {
 }
 
 fn main() -> Result<()> {
+    // Started with a Teams link (the launcher entry's `%U`, a click on an
+    // `msteams:` link elsewhere): the running copy opens it and this one
+    // ends. With none running, this one starts and opens it itself.
+    if let Some(link) = std::env::args().skip(1).find(|arg| teams_model::link::TeamsLink::parse(arg).is_some()) {
+        match handoff::send(&link) {
+            Ok(()) => return Ok(()),
+            Err(handoff::NotHandedOver::NotTaken(why)) => {
+                anyhow::bail!("the running copy of Teams did not take the link {link}: {why}. Nothing was opened; open the chat in the app, or try the link again.")
+            }
+            Err(handoff::NotHandedOver::NoSocket | handoff::NotHandedOver::NobodyListening) => handoff::open_at_launch(link),
+        }
+    }
     // Which copy this is comes before the log: only the live one rotates
     // teams.log, which the copy a refused one found running is writing.
     // The live lock is held until the process ends.

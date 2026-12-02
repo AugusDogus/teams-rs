@@ -484,6 +484,32 @@ run against the service as of 2026-12-01: whether a post alone makes a
 colleague's chat, and whether someone of another organisation's is made by
 the same request, are both unknown.
 
+### Teams links from outside the app
+
+A Teams link clicked elsewhere opens in the app (`TeamsLink` in
+`crates/model/src/link.rs`, `src/handoff.rs`, `src/ui/app/links.rs`): a
+chat or a channel (`/l/chat/<id>/...`, `/l/channel/<id>/...`), a message
+(`/l/message/<id>/<message id>`, the post it is under in a channel) and
+a meeting's join link, under `https` on either of Teams' hosts or under
+`msteams:`. The launcher entry claims the `msteams:` scheme
+(`scripts/install-desktop.sh`; teams-for-linux had it until 2026-12-02),
+so what to write in a page is `msteams:/l/chat/<conversation id>/0` or
+`msteams:/l/message/<conversation id>/<message id>`
+(`TeamsLink::msteams`). An `https` Teams link stays in the browser it is
+clicked in: a desktop gives a browser's own scheme to nothing else.
+
+The desktop starts the binary with the link; that copy hands it to the
+one running over a socket (`$XDG_RUNTIME_DIR/teams-client-open.sock`) and
+ends, and the running one comes forward and opens it, as a notification's
+click does. With none running it starts and opens the link once the
+sidebar has loaded. A test copy uses no socket unless given its own
+(`TEAMS_OPEN_SOCKET`), so it never opens a chat in the user's app.
+Checked 2026-12-02 in an observer copy on its own socket: the chat, a
+message of it, the notes chat, a start with a link, and `xdg-open` through
+the launcher entry. Not yet: a click in a browser on the desktop itself,
+and whether the window comes forward on GNOME (Wayland lets an app raise
+itself only with a token from the click, which is not passed on).
+
 ### Profile cards
 
 A person's card (`src/ui/app/profile.rs`) is gathered as the official
