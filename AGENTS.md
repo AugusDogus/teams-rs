@@ -539,9 +539,11 @@ or not) the transcript stops, the stretch being heard given up and the
 model let go, and goes on from that stretch when the call ends (a card
 says "Paused for the call"). Before 2026-12-02 nothing stopped it, and on
 the MacBook a transcript ran 39 minutes into the meetings after its call.
-The stop is whisper's abort callback, whose closure must capture nothing:
-whisper-rs 0.16 calls a pointer to the closure's box as the closure, so a
-captured flag is read from the wrong place. Checked with a stand-in call
+The stop is whisper's abort callback, whose closure must capture nothing
+(`stop_when` refuses to compile one that does): whisper-rs 0.16 calls a
+pointer to the closure's box as the closure, so a captured flag is read
+from the wrong place (its issue 277, with pull request 278 open and no
+release as of 2026-12-02). Checked with a stand-in call
 (`transcribe-probe <dir> --call-at 20 15`): paused 15 s, the GPU's memory
 back within 2 s, the words after the pause a little different (the model
 no longer has the text before it). Not yet seen with a real call. Sending

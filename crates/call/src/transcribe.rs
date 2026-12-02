@@ -579,14 +579,12 @@ fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt
     params.set_suppress_blank(true);
     params.set_n_threads((std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 8) as i32);
     // Whether this run was stopped for a call. A static, because the
-    // closure below must capture nothing: whisper-rs 0.16 hands its
-    // trampoline a pointer to a box of the closure and calls it as the
-    // closure itself, so anything captured is read from the wrong place
-    // (a flag captured here was never set, and its write went astray).
-    // One stretch is heard at a time, on the one worker.
+    // closure below must capture nothing (see `stop_when`: a flag
+    // captured here was never set, and its write went astray). One
+    // stretch is heard at a time, on the one worker.
     static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
-    params.set_abort_callback_safe(|| {
+    stop_when(&mut params, || {
         let call = crate::call::media::in_call();
         if call {
             STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -618,6 +616,20 @@ fn transcribe_region(state: &mut whisper_rs::WhisperState, audio: &[f32], prompt
         out.push(Segment { start_ms, end_ms, text, words: words_of(pieces, start_ms, end_ms) });
     }
     Ok(Heard::Segments(out))
+}
+
+/// Have whisper stop a run when `stop` says so. `stop` must capture
+/// nothing, which is checked as the app or a probe is built (this
+/// crate's tests alone never reach it, so they would not say):
+/// whisper-rs 0.16's
+/// `set_abort_callback_safe` calls a pointer to the closure's box as the
+/// closure itself (its issue 277, open with a fix in pull request 278 as
+/// of 2026-12-02), so a captured value would be read and written at the
+/// wrong address. A closure of no size has nothing to read there, and is
+/// called as it should be. Once a release has the fix this check can go.
+fn stop_when<F: FnMut() -> bool + 'static>(params: &mut whisper_rs::FullParams, stop: F) {
+    const { assert!(std::mem::size_of::<F>() == 0, "the abort callback must capture nothing (whisper-rs issue 277)") };
+    params.set_abort_callback_safe(stop);
 }
 
 /// A segment's tokens (start, end, text) as words: a token that starts
