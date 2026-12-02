@@ -35,6 +35,8 @@ pub(in crate::ui) struct Recorded {
     pub player_error: Option<(String, String)>,
     /// Who talked when, by id, read as a recording is opened.
     pub talk: HashMap<String, Talk>,
+    /// The speech model's download is being watched (`watch_speech_model`).
+    pub model_watch: bool,
 }
 
 /// The player's key for a recording, so the view knows its own.
@@ -177,6 +179,50 @@ impl AppRoot {
 
     /// While the view is up, follow the transcription queue: the cards
     /// redraw when it moves, and a finished transcript is read.
+    /// Follow the speech model's download while there is one: Settings'
+    /// row is redrawn as it goes, and a toast says when it is here or why
+    /// it is not (the download starts when recording is turned on, with
+    /// no call or recording yet to show it on). Ends when the model is
+    /// here, has failed, or was never asked for.
+    pub(in crate::ui) fn watch_speech_model(&mut self, cx: &mut Context<Self>) {
+        use crate::transcribe::ModelState;
+        if self.recorded.model_watch {
+            return;
+        }
+        self.recorded.model_watch = true;
+        cx.spawn(async move |this, cx| {
+            let mut seen = ModelState::Missing;
+            let mut downloaded = false;
+            // A model asked for a moment ago may not be in the queue yet.
+            let mut idle = 0u8;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let now = crate::transcribe::model_state();
+                idle = if now == ModelState::Missing { idle + 1 } else { 0 };
+                downloaded |= matches!(now, ModelState::Fetching(..));
+                let done = matches!(now, ModelState::Here | ModelState::Failed(_)) || idle >= 8;
+                let updated = this.update(cx, |this, cx| {
+                    if now != seen {
+                        match &now {
+                            ModelState::Here if downloaded => this.status = Some("The speech model is downloaded. Recorded calls are transcribed from now on.".into()),
+                            ModelState::Failed(why) => this.status = Some(speech_model_failure(why)),
+                            _ => {}
+                        }
+                        cx.notify();
+                    }
+                    if done {
+                        this.recorded.model_watch = false;
+                    }
+                });
+                seen = now;
+                if done || updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn start_recorded_tick(&mut self, cx: &mut Context<Self>) {
         if self.recorded.tick_running {
             return;
@@ -651,10 +697,20 @@ impl AppRoot {
     }
 }
 
+/// A size in megabytes as a file manager gives it (731 for the speech model).
+pub(in crate::ui) fn megabytes(bytes: u64) -> u64 {
+    (bytes + 500_000) / 1_000_000
+}
+
+/// Why the speech model is not here, what that means and what to do.
+pub(in crate::ui) fn speech_model_failure(why: &str) -> String {
+    format!("The speech model for transcripts did not download: {why}. Calls are still recorded, and are transcribed once the model is here. Try again in Settings, Calls, Recording.")
+}
+
 fn progress_label(p: &Progress) -> String {
     match p {
         Progress::Queued => "Waiting to transcribe".into(),
-        Progress::Downloading(got, all) => format!("Fetching the speech model, {} of {} MB", got >> 20, all >> 20),
+        Progress::Downloading(got, all) => format!("Downloading the speech model, {} of {} MB", megabytes(*got), megabytes(*all)),
         Progress::Transcribing(pct) => format!("Transcribing, {pct}%"),
         Progress::Paused(pct) => format!("Paused for the call, {pct}%"),
         Progress::Failed(e) => format!("Failed: {e}"),

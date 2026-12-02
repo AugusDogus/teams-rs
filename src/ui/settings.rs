@@ -11,7 +11,7 @@ use gpui_component::input::Input;
 use gpui_component::select::{Select, SelectState};
 use gpui_component::slider::{Slider, SliderState};
 
-use super::app::{AppRoot, PreferredDevice, DEVICE_DEFAULT};
+use super::app::{megabytes, AppRoot, PreferredDevice, DEVICE_DEFAULT};
 use crate::call::media::AudioDevice;
 use super::a11y::Named as _;
 use super::icons::icon;
@@ -829,17 +829,14 @@ impl AppRoot {
             this.toggle_record_calls_pref(cx)
         });
         let label = |text: &'static str| section_title(theme, text);
-        let recording = card(
+        let mut recording_rows = vec![setting_row(
             theme,
-            vec![
-                setting_row(
-                    theme,
-                    "Record calls on this computer",
-                    "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
-                    record_toggle.into_any_element(),
-                ),
-            ],
-        );
+            "Record calls on this computer",
+            "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
+            record_toggle.into_any_element(),
+        )];
+        recording_rows.extend(self.render_speech_model_row(theme, cx));
+        let recording = card(theme, recording_rows);
         // Where they go, as a note under the card: not a setting.
         let recording_note = div()
             .mt(px(8.))
@@ -847,10 +844,65 @@ impl AppRoot {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(theme.text_tertiary)
-            .child("Recordings stay in ~/.local/share/teams-client/recordings. The first one downloads a 487 MB speech model.");
+            .child(format!("Recordings stay in ~/.local/share/teams-client/recordings. Transcripts are made on this computer by a speech model ({} MB), downloaded once when recording is turned on.", megabytes(crate::transcribe::MODEL_BYTES)));
         // Said once, under the two it is true of.
         let devices_note = div().mt(px(8.)).px(px(16.)).text_size(px(12.)).line_height(px(18.)).text_color(theme.text_tertiary).child("You can choose different devices before joining each call.");
         div().flex().flex_col().child(label("Devices")).child(devices).child(devices_note).child(label("Video")).child(camera).child(label("Recording")).child(recording).child(recording_note).into_any_element()
+    }
+
+    /// The speech model's row under the recording switch, while recording
+    /// is on and the model is not here: how far its download is, or why
+    /// it failed, with a way to try again.
+    fn render_speech_model_row(&self, theme: Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        use crate::transcribe::ModelState;
+        if !self.prefs.record_calls {
+            return None;
+        }
+        let total = megabytes(crate::transcribe::MODEL_BYTES);
+        let again = |label: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id("settings-speech-model")
+                .flex()
+                .h(px(30.))
+                .px(px(12.))
+                .items_center()
+                .rounded(px(crate::theme::corner::SMALL))
+                .bg(theme.overlay)
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(move |d| d.bg(theme.overlay_strong))
+                .child(label)
+                .on_click(cx.listener(|this, _, _, cx| this.fetch_speech_model(cx)))
+                .into_any_element()
+        };
+        let bar = |share: f32| {
+            div()
+                .w(px(140.))
+                .h(px(6.))
+                .rounded(px(3.))
+                .bg(theme.overlay)
+                .child(div().h_full().rounded(px(3.)).bg(theme.accent).w(gpui::relative(share.clamp(0., 1.))))
+                .into_any_element()
+        };
+        let (title, description, control) = match crate::transcribe::model_state() {
+            ModelState::Here => return None,
+            ModelState::Fetching(got, all) => (
+                "Downloading the speech model".to_string(),
+                format!("{} of {} MB. Calls are recorded meanwhile, and transcribed once it is here.", megabytes(got), megabytes(all)),
+                bar(if all > 0 { got as f32 / all as f32 } else { 0. }),
+            ),
+            ModelState::Waiting => ("Downloading the speech model".to_string(), format!("Starting ({total} MB)."), bar(0.)),
+            ModelState::Failed(why) => ("The speech model did not download".to_string(), format!("{why}. Calls are still recorded, and are transcribed once the model is here."), again("Try again", cx)),
+            ModelState::Missing => (
+                "The speech model is not downloaded".to_string(),
+                format!("Transcripts need it ({total} MB). It is fetched when a recording is ready for it, or now."),
+                again("Download", cx),
+            ),
+        };
+        Some(agent_row(theme, title, description, control))
     }
 
     /// The test of the microphone and speaker chosen above it: a button

@@ -553,6 +553,15 @@ vocabulary, without which it writes a name by its sound ("Aggie" three
 times of five for Augie; with them, Augie every time). It is English only;
 the engine runs other models for other languages, none wired in.
 
+The model is downloaded when "Record calls on this computer" is turned
+on (and at a start that finds it missing), and said: a toast as it starts
+and when it is here or has failed, and a row under the switch in Settings,
+Calls with how far it is (`render_speech_model_row`,
+`AppRoot::watch_speech_model`, `transcribe::model_state`), a failure there
+with its reason and Try again. Before 2026-12-02 the download was silent
+unless a recording's card was on screen. Seen in a test copy with an empty
+`XDG_DATA_HOME`, a failure by making `models` a file.
+
 Until 2026-12-02 this was whisper.cpp through `whisper-rs`: small.en
 decoded greedily, which misheard fast speech (Julian's "I wouldn't rush it"
 as "went to Russia"), then for a day large-v3-turbo with five beams. On

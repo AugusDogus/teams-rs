@@ -36,7 +36,8 @@ use std::sync::{Mutex, MutexGuard};
 const MODEL_FILE: &str = "parakeet-unified-en-0.6b-Q8_0.gguf";
 const MODEL_URL: &str = "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q8_0.gguf";
 const MODEL_SHA256: &str = "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795";
-const MODEL_BYTES: u64 = 731_357_568;
+/// The model file's size, for saying how big the download is.
+pub const MODEL_BYTES: u64 = 731_357_568;
 
 /// whisper.cpp's models, which a build before 2026-12-02 fetched into the
 /// same directory (up to 2.7 GB of them): removed once this one is here.
@@ -119,10 +120,12 @@ struct Queue {
     status: BTreeMap<PathBuf, Progress>,
     /// The model's download under way: bytes so far, of the whole.
     fetching: Option<(u64, u64)>,
+    /// Why the model's last download failed, until another is tried.
+    fetch_failed: Option<String>,
     worker: bool,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), status: BTreeMap::new(), fetching: None, worker: false });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), status: BTreeMap::new(), fetching: None, fetch_failed: None, worker: false });
 
 fn queue() -> MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner())
@@ -139,6 +142,39 @@ fn model_path() -> PathBuf {
 
 fn have_model() -> bool {
     model_path().metadata().map(|m| m.len()).unwrap_or(0) == MODEL_BYTES
+}
+
+/// Where the speech model is, for Settings to say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelState {
+    /// In the data directory, whole.
+    Here,
+    /// Asked for; its download has not begun.
+    Waiting,
+    /// Downloading: bytes so far, of the whole.
+    Fetching(u64, u64),
+    /// Its last download failed, and why. Asking again ([`fetch_model`],
+    /// or a recording to transcribe) tries again.
+    Failed(String),
+    /// Not here and not asked for.
+    Missing,
+}
+
+pub fn model_state() -> ModelState {
+    let q = queue();
+    if let Some((got, all)) = q.fetching {
+        return ModelState::Fetching(got, all);
+    }
+    if q.jobs.iter().any(|j| matches!(j, Job::Model)) {
+        return ModelState::Waiting;
+    }
+    let failed = q.fetch_failed.clone();
+    drop(q);
+    match failed {
+        _ if have_model() => ModelState::Here,
+        Some(why) => ModelState::Failed(why),
+        None => ModelState::Missing,
+    }
 }
 
 /// Fetch the model in the background, unless it is here or on its way.
@@ -249,9 +285,17 @@ fn ensure_model() -> Result<PathBuf> {
     let path = model_path();
     if !have_model() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().context("a runtime for the download")?;
-        queue().fetching = Some((0, MODEL_BYTES));
+        {
+            let mut q = queue();
+            q.fetching = Some((0, MODEL_BYTES));
+            q.fetch_failed = None;
+        }
         let fetched = rt.block_on(download(&path));
-        queue().fetching = None;
+        {
+            let mut q = queue();
+            q.fetching = None;
+            q.fetch_failed = fetched.as_ref().err().map(|e| format!("{e:#}"));
+        }
         fetched?;
         log::info!("transcribe: model at {}", path.display());
     }
@@ -269,20 +313,20 @@ fn ensure_model() -> Result<PathBuf> {
 
 async fn download(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
+        tokio::fs::create_dir_all(parent).await.with_context(|| format!("the folder for it, {}, could not be made", parent.display()))?;
     }
     let part = path.with_extension("part");
     let mut resp = reqwest::Client::new().get(MODEL_URL).send().await.context("fetching the model")?;
     if !resp.status().is_success() {
-        anyhow::bail!("the model download answered {}", resp.status());
+        anyhow::bail!("the server answered {} for {MODEL_URL}", resp.status());
     }
     use sha2::Digest as _;
     use tokio::io::AsyncWriteExt as _;
-    let mut file = tokio::fs::File::create(&part).await?;
+    let mut file = tokio::fs::File::create(&part).await.with_context(|| format!("{} could not be written", part.display()))?;
     let mut hasher = sha2::Sha256::new();
     let mut got = 0u64;
     while let Some(chunk) = resp.chunk().await.context("reading the model download")? {
-        file.write_all(&chunk).await?;
+        file.write_all(&chunk).await.with_context(|| format!("{} could not be written", part.display()))?;
         hasher.update(&chunk);
         got += chunk.len() as u64;
         queue().fetching = Some((got, MODEL_BYTES));
@@ -292,9 +336,9 @@ async fn download(path: &Path) -> Result<()> {
     let digest = format!("{:x}", hasher.finalize());
     if digest != MODEL_SHA256 {
         let _ = tokio::fs::remove_file(&part).await;
-        anyhow::bail!("the model download did not match its checksum; try again");
+        anyhow::bail!("what was downloaded from {MODEL_URL} did not match the model's checksum, so it was discarded");
     }
-    tokio::fs::rename(&part, path).await?;
+    tokio::fs::rename(&part, path).await.with_context(|| format!("the download could not be moved to {}", path.display()))?;
     Ok(())
 }
 

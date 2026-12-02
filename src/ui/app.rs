@@ -15,6 +15,7 @@ mod sync;
 mod messages;
 mod threads;
 mod recorded;
+pub(in crate::ui) use recorded::megabytes;
 mod composer;
 mod rich_composer;
 pub(super) use rich_composer::{picture_button, picture_buttons, picture_frame, picture_name_tip, StrayPicture, Wrap};
@@ -1971,7 +1972,8 @@ impl AppRoot {
             }
         }
         // A copy that doesn't persist leaves the recordings to the user's own.
-        if prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
+        let recording_here = prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none();
+        if recording_here {
             cx.background_spawn(async { crate::transcribe::catch_up() }).detach();
         }
         let dark = prefers_dark(prefs.theme, cx);
@@ -2718,6 +2720,10 @@ impl AppRoot {
         this.start_mcp(cx);
         // Teams links clicked outside the app.
         this.start_link_listener(cx);
+        // The speech model, if this start is fetching it (`catch_up`).
+        if recording_here {
+            this.watch_speech_model(cx);
+        }
         // A copy spanning more of the transcript than was painted takes the
         // rest from the messages themselves.
         {
@@ -3233,9 +3239,21 @@ impl AppRoot {
         self.prefs.save();
         // The speech model is fetched now, not when the first call ends.
         if self.prefs.record_calls && std::env::var_os("TEAMS_NO_PERSIST").is_none() {
-            crate::transcribe::fetch_model();
+            self.fetch_speech_model(cx);
         }
         cx.notify();
+    }
+
+    /// Download the speech model if it is not here, saying so: nothing
+    /// else on the screen would (Settings' own row is a page away once the
+    /// window is on a chat again).
+    pub(in crate::ui) fn fetch_speech_model(&mut self, cx: &mut Context<Self>) {
+        if crate::transcribe::model_state() == crate::transcribe::ModelState::Here {
+            return;
+        }
+        crate::transcribe::fetch_model();
+        self.status = Some(format!("Downloading the speech model for transcripts ({} MB). Settings, Calls shows how far it is.", recorded::megabytes(crate::transcribe::MODEL_BYTES)));
+        self.watch_speech_model(cx);
     }
 
     pub(super) fn toggle_streamer_mode_pref(&mut self, cx: &mut Context<Self>) {
