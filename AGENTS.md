@@ -503,6 +503,32 @@ directory's "Organisation". The card template and a presence
 from its calendar's card alone (77 captures), so nothing here asks for
 them.
 
+### Transcripts of recorded calls
+
+A recorded call is transcribed on this machine when it ends
+(`crates/call/src/transcribe.rs`, whisper.cpp through `whisper-rs`), and
+the worker waits while another call is being recorded. The model is
+large-v3-turbo (1.6 GB, fetched once into `models` in the data directory)
+searched with five beams, told the meeting's title and its participants'
+names first; `TEAMS_TRANSCRIBE_MODEL` picks another for a machine
+(`large-v3-turbo-q5`, `small.en`). Until 2026-12-02 it was small.en decoded
+greedily, which misheard fast speech (Julian's "I wouldn't rush it" as "went
+to Russia"). The model recites the names it was told over noise, so a
+segment that is mostly those names is dropped (`recites_names`).
+
+Who said what on the others' track comes from the audio itself: the
+mixer names the talkers in each packet (its CSRCs are their audio source
+ids), which a recording keeps as `talkers.jsonl` with the ids' names in
+`meta.json`'s `sources`, and a segment is cut where its words pass from
+one talker to another (`cut_by_talkers`). The dominant speaker the SFU
+names (`speakers.jsonl`) runs 0.4 to 4 s behind the speech, so it names
+only a recording made before 2026-12-02, a segment at a time. Checked on
+the App Dev Scrum of 2026-12-02 (26 minutes: 90 s on the desktop's RTX
+3070 Ti, where small.en took about 30) with its talkers rebuilt from the
+log's CSRC lines to the second; no call has been recorded with
+`talkers.jsonl` yet. `transcribe-probe <a copy of a recording>` runs it
+and says how long it took.
+
 ### Testing the microphone and speaker
 
 Settings, Calls, Devices has a test with no call (`MicTest` in

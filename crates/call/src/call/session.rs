@@ -1453,6 +1453,7 @@ fn merge_roster(
 fn record_participants(roster: &std::collections::BTreeMap<String, CallParticipant>, recorder: Option<&crate::call::record::Recorder>) {
     if let Some(r) = recorder {
         r.participants(roster.values().filter(|p| p.active && !p.name.is_empty()).map(|p| p.name.clone()).collect());
+        r.sources(roster.values().filter(|p| !p.name.is_empty()).filter_map(|p| Some((p.audio_source?, p.name.clone()))).collect());
     }
 }
 

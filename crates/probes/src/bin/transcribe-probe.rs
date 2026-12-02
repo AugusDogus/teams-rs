@@ -1,6 +1,9 @@
 //! Transcribe a recorded call's directory as the app does, and say how
 //! long it took (dev tool, for timing whisper on this machine's GPU).
 //! Writes `transcript.vtt` into the directory, so point it at a copy.
+//! `TEAMS_TRANSCRIBE_MODEL` picks the model (`large-v3-turbo`, the
+//! default, `large-v3-turbo-q5` or `small.en`); one not yet in the data
+//! directory is fetched first, and that time is in the total.
 //!
 //! ```sh
 //! cargo run --release --bin transcribe-probe -- <recording dir>

@@ -1263,6 +1263,8 @@ fn net_loop(n: NetLoop) {
     // in 1001..1100), which tells a camera slot's packets from another's.
     let mut rx_ranges: Vec<(u32, u32)> = Vec::new();
     let mut last_csrcs: Vec<u32> = Vec::new();
+    let mut last_talkers: Option<Vec<u32>> = None;
+    let talkers_to = recorder.clone();
     // Video SSRCs the SFU is currently sending on. Teams' SFU forwards video
     // at whatever downlink rate the receiver advertises via REMB (its packets
     // carry no transport-cc extension, so str0m can't feed back that way);
@@ -1757,6 +1759,17 @@ fn net_loop(n: NetLoop) {
                     let codec = (!is_rtcp)
                         .then(|| rtc.codec_config().params().iter().find(|p| p.pt() == Pt::from(pt)).map(|p| p.spec().codec))
                         .flatten();
+                    // Whose voices this audio packet holds, for a recording
+                    // to tell its talkers by.
+                    if codec == Some(Codec::Opus) && n >= 12 + 4 * cc {
+                        let talkers: Vec<u32> = (0..cc).map(|i| u32::from_be_bytes([buf[12 + 4 * i], buf[13 + 4 * i], buf[14 + 4 * i], buf[15 + 4 * i]])).collect();
+                        if last_talkers.as_ref() != Some(&talkers) {
+                            if let Some(recorder) = &talkers_to {
+                                recorder.talkers(&talkers);
+                            }
+                            last_talkers = Some(talkers);
+                        }
+                    }
                     if matches!(codec, Some(Codec::Opus) | Some(Codec::H264) | Some(Codec::Av1)) {
                         let is_video = codec != Some(Codec::Opus);
                         let ssrc = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);

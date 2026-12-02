@@ -52,7 +52,11 @@ enum Tap {
     /// size given.
     Share { t_ms: u64, width: u32, height: u32, data: Vec<u8> },
     Speaker { t_ms: u64, source: i64, name: String },
+    /// Whose voices the others' audio holds from now on, by audio source.
+    Talkers { t_ms: u64, sources: Vec<u32> },
     Participants(Vec<String>),
+    /// Whose audio source is whose.
+    Sources(Vec<(i64, String)>),
 }
 
 /// A handle the media threads record through. Cloned freely; the writer
@@ -80,9 +84,30 @@ impl Recorder {
         let _ = self.tx.send(Tap::Speaker { t_ms: self.t_ms(), source, name: name.to_string() });
     }
 
+    /// Whose voices are in the others' audio from now on: the sources
+    /// the mixer names in each packet (its CSRCs), given when they change.
+    /// It is exact to the packet, where the dominant speaker
+    /// ([`Recorder::speaker`]) is named up to four seconds late.
+    pub fn talkers(&self, sources: &[u32]) {
+        let _ = self.tx.send(Tap::Talkers { t_ms: self.t_ms(), sources: sources.to_vec() });
+    }
+
     pub fn participants(&self, names: Vec<String>) {
         let _ = self.tx.send(Tap::Participants(names));
     }
+
+    /// The people in the call by their audio sources, what `talkers` names.
+    pub fn sources(&self, sources: Vec<(i64, String)>) {
+        let _ = self.tx.send(Tap::Sources(sources));
+    }
+}
+
+/// The recordings being written now.
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a call is being recorded now (what transcribing waits out).
+pub fn live() -> bool {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed) > 0
 }
 
 /// Start recording as `request` says: the directory made, `meta.json`
@@ -98,11 +123,13 @@ pub fn start(request: Request) -> Option<Recorder> {
     let dir = request.dir.clone();
     let spawned = std::thread::Builder::new().name("teams-record".into()).spawn(move || {
         let dir = request.dir.clone();
+        LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut writer = Writer::open(request);
         for tap in rx {
             writer.take(tap);
         }
         writer.finish();
+        LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         crate::transcribe::transcribe(dir);
     });
     if let Err(e) = spawned {
@@ -168,7 +195,10 @@ struct Writer {
     me: Track,
     share: Option<Mkv>,
     speakers: Option<std::io::BufWriter<std::fs::File>>,
+    talkers: Option<std::io::BufWriter<std::fs::File>>,
     participants: Vec<String>,
+    /// Each audio source's name, for `talkers.jsonl`'s readers.
+    sources: std::collections::BTreeMap<i64, String>,
     /// When the share's picture (`share.png`) was last taken.
     thumb_at: Option<u64>,
 }
@@ -184,13 +214,16 @@ impl Writer {
             "audio": {"others": "others.wav", "me": "me.wav", "sample_rate": SAMPLE_RATE},
             "share": "share.mkv",
             "speakers": "speakers.jsonl",
+            "talkers": "talkers.jsonl",
         });
         let mut w = Writer {
             others: Track::open(&dir.join("others.wav")),
             me: Track::open(&dir.join("me.wav")),
             share: None,
             speakers: std::fs::File::create(dir.join("speakers.jsonl")).ok().map(std::io::BufWriter::new),
+            talkers: std::fs::File::create(dir.join("talkers.jsonl")).ok().map(std::io::BufWriter::new),
             participants: Vec::new(),
+            sources: Default::default(),
             thumb_at: None,
             dir,
             meta,
@@ -202,6 +235,7 @@ impl Writer {
     fn write_meta(&mut self) {
         let mut meta = self.meta.clone();
         meta["participants"] = serde_json::json!(self.participants);
+        meta["sources"] = self.sources.iter().map(|(source, name)| (source.to_string(), serde_json::json!(name))).collect::<serde_json::Map<_, _>>().into();
         if let Err(e) = std::fs::write(self.dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default()) {
             log::warn!("recording: meta.json: {e}");
         }
@@ -238,6 +272,12 @@ impl Writer {
                     let _ = writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "source": source, "name": name}));
                 }
             }
+            Tap::Talkers { t_ms, sources } => {
+                if let Some(f) = self.talkers.as_mut() {
+                    let _ = writeln!(f, "{}", serde_json::json!({"t_ms": t_ms, "sources": sources}));
+                }
+            }
+            Tap::Sources(sources) => self.sources.extend(sources),
             Tap::Participants(names) => {
                 for n in names {
                     if !self.participants.contains(&n) {
@@ -256,7 +296,7 @@ impl Writer {
         if let Some(mkv) = self.share.take() {
             mkv.finish();
         }
-        if let Some(mut f) = self.speakers.take() {
+        for mut f in [self.speakers.take(), self.talkers.take()].into_iter().flatten() {
             let _ = f.flush();
         }
         log::info!("recording finished in {}", self.dir.display());
