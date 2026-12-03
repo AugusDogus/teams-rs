@@ -635,6 +635,7 @@ impl AppRoot {
         }
         self.advance_pending_jump(window, cx);
         self.settle_suggested_reply(cx);
+        self.insert_lone_suggested(cx);
         self.sync_meeting_peek(cx);
         if let Some((_, at)) = chat!(self).flash_msg {
             if at.elapsed() > FLASH {

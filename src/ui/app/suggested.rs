@@ -14,6 +14,10 @@ use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
 /// words (`drafts.json`): chat or thread id to draft id.
 const IN_BOX_FILE: &str = "suggested-in-box.json";
 
+/// The drafts taken out of a box unsent, kept between runs: they are not
+/// put in a box again unasked.
+const HELD_BACK_FILE: &str = "suggested-held-back.json";
+
 /// How often a feed is asked for its list.
 const ASK_EVERY: Duration = Duration::from_secs(60);
 
@@ -43,6 +47,12 @@ pub(in crate::ui) struct Suggested {
     read_once: bool,
     /// The draft whose words are shown whole under its row of the list.
     previewed: Option<String>,
+    /// The drafts taken out of a box unsent (emptied by hand, or stashed):
+    /// each waits on its card for Insert, and is not put in again unasked.
+    held_back: HashSet<String>,
+    /// The drafts already weighed for going into a box unasked, once each
+    /// a run: one passed over (its box had words) stays on its card.
+    weighed: HashSet<String>,
     /// The files of drafts being put in a box, by their address: fetched
     /// at Insert, and handed to the box with the words.
     files: HashMap<String, Vec<u8>>,
@@ -92,6 +102,7 @@ impl AppRoot {
         // its send would not have been told to the feed.)
         let left: HashMap<String, String> = store::load(IN_BOX_FILE).unwrap_or_default();
         self.suggested.in_box = left.into_iter().filter(|(chat, _)| self.drafts.get(chat).is_some_and(|words| !words.trim().is_empty())).collect();
+        self.suggested.held_back = store::load(HELD_BACK_FILE).unwrap_or_default();
         cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this, cx| this.ask_draft_feed(cx)).is_err() {
                 break;
@@ -179,6 +190,26 @@ impl AppRoot {
         suggested.settled.retain(|id| listed.contains(id.as_str()));
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
         suggested.unreached.retain(|id| listed.contains(id.as_str()));
+        suggested.weighed.retain(|id| listed.contains(id.as_str()));
+        if suggested.read_once {
+            // (Not before a list has been read: an unread feed lists nothing.)
+            let held = suggested.held_back.len();
+            suggested.held_back.retain(|id| listed.contains(id.as_str()));
+            if suggested.held_back.len() != held {
+                store::save(HELD_BACK_FILE, &suggested.held_back);
+            }
+            // A draft that arrives for a chat on screen stays on its card:
+            // words do not appear in a box someone is looking at, perhaps
+            // about to type in.
+            let known: HashSet<&str> = suggested.drafts.iter().map(|draft| draft.id.as_str()).collect();
+            let on_screen: Vec<String> = feed
+                .drafts
+                .iter()
+                .filter(|draft| !known.contains(draft.id.as_str()) && self.panes.iter().any(|pane| pane.selected.as_deref().is_some_and(|selected| draft.is_for(selected))))
+                .map(|draft| draft.id.clone())
+                .collect();
+            suggested.weighed.extend(on_screen);
+        }
         let wanted: HashSet<&str> = feed.drafts.iter().flat_map(|draft| draft.attachments.iter().map(|file| file.url.as_str())).collect();
         suggested.files.retain(|url, _| wanted.contains(url.as_str()));
         // (No toast tells of a draft: the sidebar's Drafts lists it and
@@ -373,6 +404,49 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// Each frame, for the main pane: a chat's one draft goes into its box
+    /// as the chat is opened, with no press, where that disturbs nothing
+    /// (Augie, 2026-12-03: "why not just put that message in the composer
+    /// already?"). The box must be empty, with no reply or edit begun and
+    /// nothing staged; the draft must go in where the box is (a reply to a
+    /// loaded message of a chat, or no reply: not one whose message has to
+    /// be gone back for, nor a channel's thread, which a press opens). A
+    /// draft is weighed once a run, so one passed over stays on its card
+    /// and does not drop into the box as soon as a message is sent; one
+    /// taken out of a box, or arriving for a chat on screen, is not put in
+    /// at all. Several drafts for a chat stay a list: which goes first is
+    /// not the app's to say.
+    pub(super) fn insert_lone_suggested(&mut self, cx: &mut Context<Self>) {
+        if self.pane != Pane::Main || self.view != AppView::Chat || !self.suggested.read_once {
+            return;
+        }
+        let Some(selected) = chat!(self).selected.clone() else { return };
+        let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(&selected)).take(2).collect();
+        let [draft] = here.as_slice() else { return };
+        let draft = (*draft).clone();
+        let suggested = &self.suggested;
+        if suggested.weighed.contains(&draft.id) || suggested.held_back.contains(&draft.id) || suggested.fetching.contains(&draft.id) {
+            return;
+        }
+        // (Its message may be in the page still on its way.)
+        let chat = &chat!(self);
+        if draft.reply_to.is_some() && (chat.transcript_reset || chat.loading_messages_since.is_some()) {
+            return;
+        }
+        self.suggested.weighed.insert(draft.id.clone());
+        let chat = &chat!(self);
+        // (A box just opened holds its chat's words at the next frame.)
+        let words = chat.pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx));
+        let untouched = words.trim().is_empty() && chat.editing_msg.is_none() && chat.composing_reply.is_none() && !chat.sending && !chat.has_pending_attachments();
+        let in_place = match &draft.reply_to {
+            None => true,
+            Some(message) => self.locate_by_id(message).is_some_and(|loc| self.msg_at(&loc).is_some_and(|msg| msg.thread_root.is_none())),
+        };
+        if untouched && in_place {
+            self.use_suggested(&draft.id, cx);
+        }
+    }
+
     /// Each frame, for the pane being drawn: a reply draft waiting on its
     /// message goes into the box once the message is loaded, and is given
     /// up with the reason said once the search for it has ended without it.
@@ -455,6 +529,9 @@ impl AppRoot {
         let conversation = chat!(self).selected.clone()?;
         let id = self.suggested.in_box.remove(&conversation)?;
         self.save_suggested_in_box();
+        // (Taken out, it is not put back unasked.)
+        self.suggested.held_back.insert(id.clone());
+        store::save(HELD_BACK_FILE, &self.suggested.held_back);
         cx.notify();
         Some(id)
     }
@@ -790,7 +867,8 @@ impl AppRoot {
     /// how many it has.
     pub(super) fn draft_rows(&self) -> Vec<DraftRowVm> {
         let mut rows: Vec<DraftRowVm> = Vec::new();
-        for draft in self.suggested.waiting() {
+        // (One already in its box is still to be sent, so still listed.)
+        for draft in self.suggested.drafts.iter().filter(|draft| !self.suggested.settled.contains(&draft.id)) {
             match rows.iter_mut().find(|row| row.conversation == draft.conversation) {
                 Some(row) => row.count += 1,
                 None => rows.push(DraftRowVm {
