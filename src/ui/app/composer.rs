@@ -141,6 +141,7 @@ impl AppRoot {
             return None;
         }
         let in_column = banner.is_some() || stash_menu.is_some() || stash_tab.is_some() || suggested.is_some();
+        let stacked = (suggested.is_some() || stash_menu.is_some()) && typing.is_none() && stash_tab.is_none();
         let under = px(-(crate::ui::composer::BOX_TOP_GAP + 1.));
         let dock = crate::ui::composer::composer_column(
             v_flex().mx(px(crate::ui::composer::BOX_RADIUS)).children(suggested).children(stash_menu).child(
@@ -148,7 +149,9 @@ impl AppRoot {
                     .items_end()
                     .gap(px(4.))
                     .children(typing)
-                    .children(banner.map(|banner| banner.flex_1().min_w_0()))
+                    // (Under a draft's banner or the stash's list, which
+                    // end square: its own top corners square to meet them.)
+                    .children(banner.map(|banner| banner.flex_1().min_w_0().when(stacked, |banner| banner.rounded_t(px(0.)))))
                     .children(stash_tab),
             ),
         );

@@ -167,6 +167,24 @@ The catalog gives one glyph to several emoticons (👍 is the `yes` hand and the
 catalog's first; another is said, in a composer's text only, by an invisible
 variation selector after the glyph (`marked_glyph`), which the styler draws
 with the glyph as one unit and the send turns into the emoticon's markup.
+What the official client does with a message's emoji, read from its
+code in the 2026-12-01 capture and Augie's own settings in the
+2026-12-03 one (`~/.local/share/teams-har`): size and movement are two
+rules. Size (`BigEmoticonPreprocessor`): an emoji is large only where
+the message is one to three emoji and nothing else, no words, no other
+picture, no table, no file or card, no line break before an emoji, and
+not inside a forward. Movement (the emoticon picture component and its
+CSS): every emoji of a message, large or in a line of words, plays its
+animation as it is drawn, `maxEmoticonAnimationIterations` times (2 in
+Augie's tenant, 5 where unset), and again under the pointer (to five);
+the `20_anim_f` sprites are fetched for the small ones. Its newer
+per-trigger path (`enableEmojiAnimationConfig`: three plays for a
+message new or first shown, three on hover) is off for the tenant. Ours
+differs, as of 2026-12-03: only a message of nothing but one line of up
+to twelve emoji and no picture plays (`emoji_run`), an emoji among words
+or beside a picture is still, and emoji are drawn large wherever the
+words are emoji alone, however many and with a picture beside them.
+
 Typing `:` and two letters in a composer lists the emoji they name
 (`src/ui/app/emoji_complete.rs`: an emoticon's names are its shortcuts without
 their brackets and its id without leading code points), and a `:name:` closed
@@ -285,15 +303,27 @@ for a chat not on screen is said in a toast naming the chat; what a feed
 lists as the app starts is not, the sidebar having it. Nothing is sent by
 the feed or for it, as with every tool here.
 
-The card is pressed whole and opens the chat's drafts as a list over the
-box, as the stash's tab opens the stash (`render_suggested_list`; with
-several it says "+N more"): a row a draft with its own Insert and cross,
-closed by its head, Escape or a click elsewhere, and by Insert. A card
-and a row say where the draft would go (`suggested_kind`: "Reply", "New
-post" in a channel, "New message" in a chat), and a row pressed shows
-the draft's words whole under it, drawn as they would be sent; one that
-answers a message also takes the transcript to that message and opens a
-post's thread (`show_suggested_target`). Before 2026-12-03 a draft that
+The card is one banner over the box, pressed whole. A chat's one draft
+shows its words whole under its row, in the same banner, at one press
+(and the message it answers is gone to); several open as a list, as the
+stash's tab opens the stash (`render_suggested_list`; the card says "+N
+more"), the first draft's words already shown: a row a draft with its
+own Insert and cross, closed by its head, Escape or a click elsewhere,
+and by Insert. A card and a row say where the draft would go
+(`suggested_kind`: "Reply", "New post" in a channel, "New message" in a
+chat), and a row pressed shows the draft's words whole under it, drawn
+as they would be sent; one that answers a message also takes the
+transcript to that message and opens a post's thread
+(`show_suggested_target`). The words stand on the banner itself, with
+no frame of their own, and a reply's banner under a draft's has square
+top corners so the two read as one panel (`stacked` in
+`render_composer_dock`; not where the typing line or the stash's tab
+shares its row). Until 2026-12-03 the words took three presses (card,
+list, row) and sat in a box, in a row, under a head, over the reply's
+banner, whose round corners left the card's sides hanging: Augie's
+"looks like shit". A draft emptied out of the box by hand takes the
+reply it set with it (`suggested_emptied`); the banner had stayed over
+the empty box. Before 2026-12-03 a draft that
 answered nothing did nothing when pressed and said nowhere that it was a
 post of its own, and Augie pressed two such in a channel looking for
 their thread. Where to go is the sidebar's:
