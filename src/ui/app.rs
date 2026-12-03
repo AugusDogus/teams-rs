@@ -2056,6 +2056,8 @@ impl AppRoot {
                 waiting: Vec::new(),
                 waiting_more: 0,
                 waiting_in: HashMap::new(),
+                drafts: Vec::new(),
+                drafts_from: String::new(),
                 agenda: None,
                 agenda_span: String::new(),
                 recordings_active: false,
@@ -3873,6 +3875,9 @@ impl Render for AppRoot {
                 this.enter_focused_pane(window, cx);
                 if this.stash_menu_open_here() {
                     this.close_stash_menu(cx);
+                    cx.stop_propagation();
+                } else if this.suggested_list_open_here() {
+                    this.close_suggested_list(cx);
                     cx.stop_propagation();
                 } else if chat!(this).mention_picker.is_some() {
                     this.set_mention_picker(None, cx);

@@ -253,6 +253,17 @@ are replies to messages of earlier in the day). A new draft for a chat
 not on screen is said in a toast naming the chat. Nothing is sent by the feed or
 for it, as with every tool here.
 
+A chat with several drafts shows the first on its card with "+N more",
+which opens them all as a list over the box, as the stash's tab opens the
+stash (`render_suggested_list`): a row a draft with its own Use and
+cross, closed by its head, Escape or a click elsewhere, and by Use. Where
+to go is the sidebar's: "Drafts", under "Waiting on you" and made as it
+is (`draft_rows`, `SidebarView::render_drafts`), a row a chat with drafts
+for it (its first draft's words, "+N" for the rest), opening that chat;
+it is there beside the Activity feed too, and more than four chats
+scroll. Augie asked for both on 2026-12-03, the card's "+1 more" having
+been words alone.
+
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;
 `TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a
@@ -280,9 +291,14 @@ notes chat cannot be a draft's. A reply to a message eighty-five back in
 the notes chat was set as a reply with the transcript taken to it, and
 one to a message that does not exist was refused with its reason, then
 put in as a new message by a second Use (the stand-in feed again; nothing
-sent). Not yet: a real draft used and sent from the app Augie runs, a
-channel's thread, and a chat's row in the sidebar says nothing of a draft
-waiting.
+sent). The list and the sidebar's Drafts were seen 2026-12-03 the same
+way, dark and light: eight drafts for five chats, the list opened,
+closed by Escape and by a click elsewhere, a draft dismissed from it and
+a reply used from it, a row of the sidebar opening its chat, and the
+section beside the Activity feed. Not yet: a real draft used and sent
+from the app Augie runs, a channel's thread, the list's rows by the
+arrow keys (the stash's have them), and a chat's own row in the sidebar
+says nothing of a draft waiting.
 
 ### Spelling
 
@@ -516,7 +532,9 @@ websocket frames. A join that fails before connecting sends the next one
 with the old six-camera offer (`PLAIN_MEETING_OFFER` in `session.rs`), and
 the log's `video slots the answer names` line says which was offered (11
 or 7) and what the server granted. First run against the meeting server
-on 2026-12-01: all eleven sections granted.
+on 2026-12-01: all eleven sections granted. On 2026-12-03 three cameras
+drew at once in a meeting of five (Augie's screenshot of the App Dev
+Scrum).
 
 ### Answering a call
 

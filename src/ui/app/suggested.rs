@@ -34,6 +34,8 @@ pub(in crate::ui) struct Suggested {
     /// Reply drafts whose message could not be loaded: a second Use puts
     /// one in as a new message.
     unreached: HashSet<String>,
+    /// The chat whose drafts are open as a list over its box.
+    listed_for: Option<String>,
     /// Why the last asking came to nothing, as last said in a toast.
     pub problem: Option<String>,
     /// When the feed last answered.
@@ -153,8 +155,13 @@ impl AppRoot {
         let elsewhere: Vec<String> = fresh.iter().filter(|draft| open.as_deref() != Some(draft.conversation.as_str()) || self.view != AppView::Chat).map(|draft| self.suggested_chat_name(&draft.conversation)).collect();
         let fresh_ids: Vec<String> = fresh.iter().map(|draft| draft.id.clone()).collect();
         if !elsewhere.is_empty() {
-            let mut chats = elsewhere;
-            chats.dedup();
+            // (Each chat once, however many drafts it has.)
+            let mut chats: Vec<String> = Vec::new();
+            for chat in elsewhere {
+                if !chats.contains(&chat) {
+                    chats.push(chat);
+                }
+            }
             let many = fresh_ids.len() > 1;
             self.status = Some(format!(
                 "{} suggests {} for {}. Open {} to use or dismiss {}.",
@@ -177,12 +184,6 @@ impl AppRoot {
             Some(chat) => self.shown_name(&chat.title),
             None => "a chat not in the sidebar".to_string(),
         }
-    }
-
-    /// The draft suggested for the chat the current pane shows.
-    fn suggested_here(&self) -> Option<&SuggestedDraft> {
-        let conversation = chat!(self).selected.as_deref()?;
-        self.suggested.waiting().find(|draft| draft.conversation == conversation)
     }
 
     /// Put the draft `id` in the current pane's box, after what is there:
@@ -236,6 +237,7 @@ impl AppRoot {
         }
         chat!(self).composer_focus_pending = true;
         self.suggested.in_box.insert(conversation, draft.id.clone());
+        self.suggested.listed_for = None;
         cx.notify();
     }
 
@@ -316,65 +318,200 @@ impl AppRoot {
         });
     }
 
-    /// The card over the box for the draft suggested here: the feed's
-    /// name, the draft's first words, Use and a cross.
+    /// What is suggested for the chat the current pane shows, over its
+    /// box: one draft as a card (the feed's name, the draft's first words,
+    /// Use and a cross), and where there are more a count that opens them
+    /// all as a list, as the stash's tab opens the stash.
     pub(super) fn render_suggested_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let draft = self.suggested_here()?;
+        let conversation = chat!(self).selected.as_deref()?;
+        let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.conversation == conversation).collect();
+        let draft = *here.first()?;
         let t = Theme::current(cx);
-        let more = self.suggested.waiting().filter(|other| other.conversation == draft.conversation).count() - 1;
         let from = if self.suggested.name.is_empty() { "a draft feed".to_string() } else { self.suggested.name.clone() };
-        let summary = match &self.body_smudge {
-            Some(_) => "Suggested message".to_string(),
-            None => draft.summary(),
-        };
-        let (use_id, dismiss_id) = (draft.id.clone(), draft.id.clone());
-        // While its message is being found, Use waits.
-        let seeking = self.suggested.seeking.as_ref().is_some_and(|seeking| seeking.draft == draft.id);
+        if here.len() > 1 && self.suggested.listed_for.as_deref() == Some(conversation) {
+            return Some(self.render_suggested_list(&here, &from, &t, cx));
+        }
         let kind = if draft.reply_to.is_some() { "Reply" } else { "Draft" };
-        let (hover_bg, use_bg, use_hover) = (t.overlay, t.overlay, t.overlay_strong);
+        let (more_hover, more_text) = (t.overlay, t.text);
         Some(
             super::composer::attached_banner(&t)
                 .id("suggested-draft")
                 .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
                 .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{kind} from {from}")))
-                .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(summary.clone()))
-                .children((more > 0).then(|| div().flex_none().text_color(t.text_tertiary).child(format!("+{more} more"))))
-                .child(
+                .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(self.suggested_summary(draft)))
+                .children((here.len() > 1).then(|| {
                     div()
-                        .id("suggested-use")
+                        .id("suggested-more")
                         .flex_none()
                         .h(px(24.))
-                        .px(px(10.))
+                        .pl(px(8.))
+                        .pr(px(5.))
                         .rounded(px(8.))
                         .flex()
                         .items_center()
-                        .bg(use_bg)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
+                        .gap(px(3.))
+                        .text_color(t.text_secondary)
                         .cursor_pointer()
-                        .hover(move |d| d.bg(use_hover))
-                        .a11y_button(format!("Use the suggested draft: {summary}"))
-                        .child(if seeking { "Finding the message…" } else { "Use" })
-                        .when(seeking, |d| d.opacity(0.6))
-                        .when(!seeking, |d| d.on_click(cx.listener(move |this, _, _, cx| this.use_suggested(&use_id, cx)))),
-                )
-                .child(
-                    div()
-                        .id("suggested-dismiss")
-                        .flex_none()
-                        .size(px(24.))
-                        .rounded(px(8.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(hover_bg))
-                        .a11y_button("Dismiss the suggested draft")
-                        .child(icon("x", 14., t.text_secondary))
-                        .on_click(cx.listener(move |this, _, _, cx| this.dismiss_suggested(&dismiss_id, cx))),
-                )
+                        .hover(move |d| d.bg(more_hover).text_color(more_text))
+                        .a11y_button(format!("Show all {} drafts suggested for this chat", here.len()))
+                        .child(format!("+{} more", here.len() - 1))
+                        .child(icon("chevron-up", 13., t.text_tertiary))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested_list(cx)))
+                }))
+                .children(self.suggested_controls(draft, &t, cx))
                 .into_any_element(),
         )
+    }
+
+    /// What a card or row says of a draft: nothing of its words while the
+    /// screen is being shown to others.
+    fn suggested_summary(&self, draft: &SuggestedDraft) -> String {
+        match &self.body_smudge {
+            Some(_) => "Suggested message".to_string(),
+            None => draft.summary(),
+        }
+    }
+
+    /// A draft's Use and its cross, on its card or its row of the list.
+    fn suggested_controls(&self, draft: &SuggestedDraft, t: &Theme, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let summary = self.suggested_summary(draft);
+        let (use_id, dismiss_id) = (draft.id.clone(), draft.id.clone());
+        // While its message is being found, Use waits.
+        let seeking = self.suggested.seeking.as_ref().is_some_and(|seeking| seeking.draft == draft.id);
+        let (hover_bg, use_bg, use_hover) = (t.overlay, t.overlay, t.overlay_strong);
+        [
+            div()
+                .id(SharedString::from(format!("suggested-use-{}", draft.id)))
+                .flex_none()
+                .h(px(24.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .bg(use_bg)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(move |d| d.bg(use_hover))
+                .a11y_button(format!("Use the suggested draft: {summary}"))
+                .child(if seeking { "Finding the message…" } else { "Use" })
+                .when(seeking, |d| d.opacity(0.6))
+                .when(!seeking, |d| d.on_click(cx.listener(move |this, _, _, cx| this.use_suggested(&use_id, cx))))
+                .into_any_element(),
+            div()
+                .id(SharedString::from(format!("suggested-dismiss-{}", draft.id)))
+                .flex_none()
+                .size(px(24.))
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover_bg))
+                .a11y_button(format!("Dismiss the suggested draft: {summary}"))
+                .child(icon("x", 14., t.text_secondary))
+                .on_click(cx.listener(move |this, _, _, cx| this.dismiss_suggested(&dismiss_id, cx)))
+                .into_any_element(),
+        ]
+    }
+
+    /// Every draft suggested for this chat, the card opened into a list as
+    /// the stash's is (`render_stash_menu`): its head closes it, a row is a
+    /// draft with its own Use and cross.
+    fn render_suggested_list(&self, here: &[&SuggestedDraft], from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let head = h_flex()
+            .id("suggested-head")
+            .min_h(px(24.))
+            .px(px(6.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .a11y_button("Close the list of suggested drafts")
+            .child(icon("notebook-pen", 14., t.text_secondary))
+            .child(div().flex_1().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("Drafts from {from}")))
+            .child(div().text_color(t.text_tertiary).child(here.len().to_string()))
+            .child(icon("chevron-down", 14., t.text_tertiary))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_suggested_list(cx);
+            }));
+        let hover_bg = t.overlay;
+        let rows = here.iter().map(|draft| {
+            h_flex()
+                .id(SharedString::from(format!("suggested-row-{}", draft.id)))
+                .min_h(px(28.))
+                .pl(px(6.))
+                .pr(px(2.))
+                .gap(px(6.))
+                .items_center()
+                .rounded(px(8.))
+                .hover(move |d| d.bg(hover_bg))
+                .child(icon(if draft.reply_to.is_some() { "reply" } else { "file" }, 14., t.text_tertiary))
+                .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(self.suggested_summary(draft)))
+                .children(self.suggested_controls(draft, t, cx))
+        });
+        super::composer::attached_banner(t)
+            .id("suggested-list")
+            .flex_col()
+            .items_stretch()
+            .gap(px(2.))
+            .a11y_list(format!("Drafts from {from}"))
+            .child(head)
+            .child(v_flex().id("suggested-rows").max_h(px(208.)).overflow_y_scroll().gap(px(1.)).children(rows))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.close_suggested_list(cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The count on a card pressed: every draft for this chat, listed.
+    fn toggle_suggested_list(&mut self, cx: &mut Context<Self>) {
+        let here = chat!(self).selected.clone();
+        self.suggested.listed_for = if self.suggested.listed_for == here { None } else { here };
+        // (The box's keys close it: Escape is the box's to hear.)
+        chat!(self).composer_focus_pending = true;
+        cx.notify();
+    }
+
+    /// Whether the list of this chat's drafts is open over the pane's box.
+    pub(in crate::ui) fn suggested_list_open_here(&self) -> bool {
+        let Some(conversation) = chat!(self).selected.as_deref() else { return false };
+        self.suggested.listed_for.as_deref() == Some(conversation) && self.suggested.waiting().filter(|draft| draft.conversation == conversation).count() > 1
+    }
+
+    pub(in crate::ui) fn close_suggested_list(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.suggested.listed_for.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The chats with drafts waiting, for the sidebar's list of them: a
+    /// row a chat, in the feed's order, with its first draft's words and
+    /// how many it has.
+    pub(super) fn draft_rows(&self) -> Vec<crate::ui::sidebar::DraftRow> {
+        let mut rows: Vec<crate::ui::sidebar::DraftRow> = Vec::new();
+        for draft in self.suggested.waiting() {
+            match rows.iter_mut().find(|row| row.conversation == draft.conversation) {
+                Some(row) => row.count += 1,
+                None => rows.push(crate::ui::sidebar::DraftRow {
+                    conversation: draft.conversation.clone(),
+                    chat: self.find_chat(&draft.conversation).cloned(),
+                    line: self.suggested_summary(draft),
+                    reply: draft.reply_to.is_some(),
+                    count: 1,
+                }),
+            }
+        }
+        rows
+    }
+
+    /// A row of the sidebar's drafts pressed: its chat, where the draft
+    /// stands over the box.
+    pub(in crate::ui) fn open_suggested_chat(&mut self, conversation: &str, cx: &mut Context<Self>) {
+        let title = self.find_chat(conversation).map(|chat| chat.title.clone()).unwrap_or_default();
+        self.select_conversation(conversation.to_string(), title, cx);
     }
 
     /// Settings' Save: the address and token as typed there.
