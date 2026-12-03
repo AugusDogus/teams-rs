@@ -74,6 +74,7 @@
     --code-bg: #1d1c23;
     --night: #0c0b0f;
     --night-2: #15141a;
+    --night-glow: 70%;
     color-scheme: dark;
   }
 }
@@ -92,6 +93,7 @@
   --code-bg: #1d1c23;
   --night: #0c0b0f;
   --night-2: #15141a;
+  --night-glow: 70%;
   color-scheme: dark;
 }
 
@@ -157,9 +159,9 @@ p { margin: 0; }
 /* Hero */
 .hero { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: var(--gap); min-height: 720px; }
 .pane { background: var(--pane); border-radius: var(--r-pane); border: 1px solid var(--line); }
-.hero-copy { padding: 36px 32px 32px; display: flex; flex-direction: column; gap: 22px; }
+.hero-copy { padding: 36px 32px 32px; display: flex; flex-direction: column; gap: 22px; container-type: inline-size; }
 .hero-copy .spacer { flex: 1; }
-.wordmark { font: 700 clamp(54px, 6.4vw, 84px)/0.9 var(--f-display); letter-spacing: -0.045em; font-variation-settings: "opsz" 96; }
+.wordmark { font: 700 min(84px, 25cqi)/0.9 var(--f-display); letter-spacing: -0.045em; font-variation-settings: "opsz" 96; }
 .wordmark .rs { color: var(--accent); }
 .lede { font: 400 21px/1.3 var(--f-display); letter-spacing: -0.012em; color: var(--ink); max-width: 22ch; }
 .lede span { color: var(--ink-3); }
@@ -241,7 +243,7 @@ p { margin: 0; }
 .chips button .av .dot { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--app-bg); }
 .chips button[aria-selected="true"] { background: rgba(255,255,255,.12); color: var(--app-text); }
 .chips button:focus-visible { outline: 2px solid var(--app-accent); }
-.log { overflow-y: auto; padding: 16px 18px 150px; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
+.log { overflow-y: auto; padding: 16px 18px var(--dock, 150px); display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
 .day { align-self: center; font-size: 11.5px; color: var(--app-muted); border: 1px solid var(--app-line); padding: 2px 10px; border-radius: 999px; margin: 2px 0 10px; }
 .grp { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 10px; margin-top: 12px; }
 .grp .av { width: 32px; height: 32px; }
@@ -291,8 +293,8 @@ p { margin: 0; }
   position: relative; z-index: 1;
 }
 .field { position: relative; }
-.hint { position: absolute; left: 0; right: 0; top: 0; font: 400 13.5px/1.55 var(--f-body); color: var(--app-ghost); pointer-events: none; white-space: pre-wrap; }
-.hint .tab { pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; margin-left: 6px; padding: 0 6px; height: 19px; border-radius: 5px; font: 500 11px/1 var(--f-mono); color: var(--app-muted); background: rgba(255,255,255,.07); vertical-align: 1px; }
+.hint { position: absolute; left: 0; right: 0; top: 0; z-index: 2; font: 400 13.5px/1.55 var(--f-body); color: var(--app-ghost); pointer-events: none; white-space: pre-wrap; }
+.hint .tab { all: unset; pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; margin-left: 6px; padding: 0 6px; height: 19px; border-radius: 5px; font: 500 11px/1 var(--f-mono); color: var(--app-muted); background: rgba(255,255,255,.07); vertical-align: 1px; }
 .tools { display: flex; align-items: center; gap: 14px; margin-top: 8px; color: var(--app-muted); }
 .tools svg { width: 17px; height: 17px; }
 .tools .send { all: unset; cursor: pointer; margin-left: auto; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.07); }
@@ -306,7 +308,7 @@ p { margin: 0; }
 .msg .q b { color: var(--app-text); font-weight: 500; display: block; }
 .stashtab {
   all: unset; cursor: pointer; position: absolute; right: 18px; top: -21px; height: 21px; padding: 0 10px;
-  border-radius: 8px 8px 0 0; background: var(--app-composer); border: 1px solid rgba(255,255,255,.09); border-bottom: 0;
+  border-radius: 8px 8px 0 0; background: var(--app-composer); border: 1px solid rgba(255,255,255,.09); border-bottom: 0; z-index: 3;
   font: 500 11px/21px var(--f-body); color: var(--app-muted);
 }
 .stashtab:hover { color: var(--app-text); }
@@ -380,13 +382,13 @@ p { margin: 0; }
 .meter header b { font: 600 15px/1.2 var(--f-display); }
 .meter header small { font: 400 12px/1 var(--f-mono); color: var(--ink-3); }
 .lane { display: grid; gap: 8px; }
-.lane .lbl { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--ink-2); }
+.lane .lbl { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
 .lane .lbl span:last-child { font: 500 12.5px/1.4 var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lane canvas { width: 100%; height: 38px; display: block; }
 .meter .note { font-size: 12.5px; color: var(--ink-3); line-height: 1.5; }
 
 /* Agents: night band */
-.night { background: var(--night); color: var(--night-ink); border-radius: var(--r-pane); border: 1px solid rgba(255,255,255,.06); position: relative; overflow: hidden; }
+.night { background: radial-gradient(90% 120% at 85% 0%, color-mix(in srgb, #2a2550 var(--night-glow, 0%), transparent), transparent 70%), var(--night); color: var(--night-ink); border-radius: var(--r-pane); border: 1px solid rgba(255,255,255,.06); position: relative; overflow: hidden; }
 .night::before { content: ""; position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); background-size: 18px 18px; mask-image: radial-gradient(80% 70% at 80% 40%, #000, transparent); pointer-events: none; }
 .night .eyebrow { color: var(--night-ink-3); }
 .night .h2 span { color: var(--night-ink-3); }
@@ -426,6 +428,10 @@ p { margin: 0; }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px; }
 .tile { border-radius: 8px; background: #23222a; display: grid; place-items: center; position: relative; transition: box-shadow .3s ease; aspect-ratio: 16 / 10; }
 .tile .av { width: 30px; height: 30px; font-size: 10.5px; }
+.tile.cam { background: var(--room, #3b3d52); overflow: hidden; }
+.tile.cam::before { content: ""; position: absolute; left: 50%; top: 24%; width: 22%; aspect-ratio: 1 / 1.12; transform: translateX(-50%); border-radius: 46%; background: radial-gradient(circle at 40% 35%, var(--skin-hi), var(--skin)); }
+.tile.cam::after { content: ""; position: absolute; left: 50%; bottom: -12%; width: 64%; height: 40%; transform: translateX(-50%); border-radius: 50% 50% 0 0; background: var(--shirt); }
+.tile .nm { position: absolute; left: 6px; bottom: 5px; z-index: 1; font: 500 9.5px/1 var(--f-body); color: #fff; background: rgba(10,9,13,.55); padding: 3px 5px; border-radius: 4px; }
 .tile.talk { box-shadow: inset 0 0 0 2px var(--app-accent); }
 .tile.share { grid-column: span 3; aspect-ratio: auto; height: 100%; min-height: 54px; background: repeating-linear-gradient(90deg, #2a2933 0 22%, #24232c 22% 24%); font: 500 10.5px/1 var(--f-mono); color: var(--app-muted); }
 
@@ -448,9 +454,12 @@ p { margin: 0; }
 .scene .plant { position: absolute; right: 12%; bottom: 30%; width: 14cqh; height: 24cqh; }
 .scene .plant::before { content: ""; position: absolute; inset: 0 0 7cqh; border-radius: 50% 50% 40% 40%; background: #3f8a5a; }
 .scene .plant::after { content: ""; position: absolute; left: 2.5cqh; right: 2.5cqh; bottom: 0; height: 8cqh; border-radius: 3px; background: #8a5c46; }
-.scene .person .head { position: absolute; left: 50%; top: 32%; width: 20cqh; height: 23cqh; transform: translateX(-50%); border-radius: 46% 46% 44% 44%; background: #d9a988; }
+.scene .person .head { position: absolute; left: 50%; top: 32%; width: 20cqh; height: 23cqh; transform: translateX(-50%); border-radius: 46% 46% 44% 44%; background: radial-gradient(circle at 42% 38%, #ecc3a4, #c98f6e 75%); box-shadow: -8.6cqh 2cqh 0 -7cqh #c98f6e, 8.6cqh 2cqh 0 -7cqh #c98f6e; }
+.scene .person .neck { position: absolute; left: 50%; top: 52%; width: 9cqh; height: 22cqh; transform: translateX(-50%); background: #b98062; }
 .scene .person .hair { position: absolute; left: 50%; top: 29%; width: 22cqh; height: 11.5cqh; transform: translateX(-50%); border-radius: 11cqh 11cqh 3cqh 3cqh; background: #3a2a24; }
-.scene .person .body { position: absolute; left: 50%; bottom: -6%; width: 60cqh; height: 34cqh; transform: translateX(-50%); border-radius: 30cqh 30cqh 0 0; background: #5357c4; }
+.scene .person .body { position: absolute; left: 50%; bottom: -6%; width: 60cqh; height: 34cqh; transform: translateX(-50%); border-radius: 30cqh 30cqh 0 0; background: radial-gradient(120% 90% at 50% 0%, #6a6ed6, #4448b0 70%); }
+.scene .person .body::before { content: ""; position: absolute; left: 50%; top: 0; width: 12cqh; height: 8cqh; transform: translateX(-50%); background: #b98062; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.scene::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0,0,0,.35)); }
 .scene .mic .arm { position: absolute; left: calc(50% + 61cqh); top: -6cqh; width: 1.3cqh; height: 70cqh; background: #15151a; transform-origin: top; transform: rotate(40deg); border-radius: 1cqh; }
 .scene .mic .cap { position: absolute; left: calc(50% + 12cqh); top: 42cqh; width: 7.5cqh; height: 14cqh; border-radius: 4cqh; background: repeating-linear-gradient(0deg, #2a2a30 0 1cqh, #44444d 1cqh 1.8cqh); transform: rotate(40deg); box-shadow: 0 0 0 .5cqh #15151a; }
 .scene .outline { position: absolute; left: calc(50% + 7cqh); top: 36cqh; width: 18cqh; height: 26cqh; border-radius: 10px; border: 1.5px dashed rgba(255,255,255,.75); opacity: 0; transition: opacity .3s ease; pointer-events: none; }
@@ -463,6 +472,9 @@ p { margin: 0; }
 .seg button:focus-visible { outline: 2px solid var(--app-accent); }
 
 .tx { padding: 14px 16px; display: grid; gap: 10px; font-size: 12.5px; color: #cfccd8; align-content: start; height: 100%; }
+.txhead { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.07); }
+.txhead b { color: #edecf2; font-weight: 600; font-size: 13px; }
+.txhead span { font: 400 11px/1.4 var(--f-mono); color: #8a8694; }
 .tx .ln { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px; }
 .tx .ln time { font: 400 11px/1.6 var(--f-mono); color: #8a8694; font-variant-numeric: tabular-nums; }
 .tx .ln b { color: #edecf2; font-weight: 600; margin-right: 6px; }
@@ -487,10 +499,12 @@ p { margin: 0; }
 .ed-big { font-size: 34px; line-height: 1; }
 .ed-small { font-size: 14px; padding: 7px 11px; border-radius: 11px; background: var(--pane-2); border: 1px solid var(--line); }
 .edlbl { margin-left: 12px; font: 400 12px/1 var(--f-mono); color: var(--ink-3); }
-.forced { color: #f4f3f7; background: var(--pane); padding: 2px 0; }
-:root[data-theme="dark"] .forced { color: #2a2930; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .forced { color: #2a2930; } }
-.forced::after { content: "Pasted colour"; margin-left: 10px; font: 500 11px/1 var(--f-mono); color: var(--accent); background: var(--accent-soft); padding: 4px 7px; border-radius: 6px; }
+.demo-tall { height: auto; min-height: 44px; }
+.fmsg { display: grid; gap: 6px; justify-items: start; }
+.fbub { font-size: 14px; padding: 7px 11px; border-radius: 11px; background: var(--pane-2); border: 1px solid var(--line); color: var(--ink); }
+.fnote { font-size: 12px; color: var(--ink-2); }
+.fremove { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.fremove:focus-visible { outline: 2px solid var(--accent); border-radius: 3px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .pill { display: inline-flex; gap: 8px; align-items: center; padding: 5px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 500 12.5px/1 var(--f-mono); white-space: nowrap; }
 
@@ -530,9 +544,10 @@ footer.foot nav { display: flex; gap: 18px; }
   .win { height: 520px; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .grid6 { grid-template-columns: minmax(0, 1fr); }
-  .puck { width: 50px; height: 50px; border-radius: 15px; }
+  .puck { width: min(50px, 11.5vw); height: min(50px, 11.5vw); border-radius: 15px; }
   .puck::before { inset: 6px; border-radius: 10px; }
-  .puck .e { font-size: 22px; }
+  .puck .e { font-size: min(22px, 5.6vw); }
+  .lane .lbl { flex-direction: column; gap: 2px; }
   .puck .k, .puck .n { display: none; }
   .hero-copy { padding: 28px 22px; }
 }
@@ -600,13 +615,13 @@ footer.foot nav { display: flex; gap: 18px; }
             <div class="log" id="log"></div>
             <p class="sr" id="announce" aria-live="polite"></p>
             <div class="dock">
+              <button class="stashtab" id="stashtab" type="button" hidden></button>
               <div class="draft" id="draft" hidden>
                 <span class="txt"><span class="kind">Reply</span><b>Studio</b> suggests a message</span>
                 <button class="chipbtn" id="insert" type="button" title="Puts the words in the box. Nothing is sent.">Insert</button>
                 <button class="x" id="dismiss" type="button" aria-label="Dismiss the suggestion"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
               </div>
               <div class="box" id="box">
-                <button class="stashtab" id="stashtab" type="button" hidden></button>
                 <div class="pop" id="pop" role="listbox" aria-label="Emoji" hidden></div>
                 <div class="quote" id="quote" hidden><span>Replying to <b id="quotewho"></b>: <span id="quotetext"></span></span><button class="x" id="unquote" type="button" aria-label="Stop replying"><svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
                 <div class="field"><div class="hint" id="hint" aria-hidden="true"></div>
@@ -642,14 +657,14 @@ footer.foot nav { display: flex; gap: 18px; }
         <div class="meter" aria-labelledby="meter-h">
           <header><b id="meter-h">One looping emoji, one second</b><small>redraws</small></header>
           <div class="lane">
-            <div class="lbl"><span>Before: every frame the display draws</span><span id="lane-a-n">60, on a 60 Hz display</span></div>
+            <div class="lbl"><span>Before: every frame the display draws</span><span id="lane-a-n">60 draws, at 60 Hz</span></div>
             <canvas id="lane-a" aria-hidden="true"></canvas>
           </div>
           <div class="lane">
-            <div class="lbl"><span>Now: only when the emoji's next frame is due</span><span>21 × 4.9 ms</span></div>
+            <div class="lbl"><span>Now: only when the emoji's next frame is due</span><span>21 draws, 4.9 ms each</span></div>
             <canvas id="lane-b" aria-hidden="true"></canvas>
           </div>
-          <p class="note">An animated picture wakes its view when its own next frame is due. Measured in a test copy with one small emoji looping: 21 draws a second at 4.9 ms each, about a tenth of a core.</p>
+          <p class="note">An animated picture wakes its view when its own next frame is due. Measured in a test copy on a virtual display, one small emoji looping: 21 draws a second at 4.9 ms each, about a tenth of a core.</p>
         </div>
       </div>
     </section>
@@ -672,7 +687,7 @@ footer.foot nav { display: flex; gap: 18px; }
             </details>
             <details>
               <summary>Suggest a message, through a draft feed</summary>
-              <div class="dd">Separate from MCP: any service can serve a small JSON list of drafts, set in Settings, Agents. Each waits over its chat's message box until you take it with <code>Tab</code>, edit it and send it yourself.</div>
+              <div class="dd">Separate from MCP: any service can serve a small JSON list of drafts, set in Settings, Agents. Each waits over its chat's message box until you take it with <code>Tab</code> or Insert, edit it and send it yourself.</div>
             </details>
           </div>
           <div class="never">
@@ -700,8 +715,9 @@ footer.foot nav { display: flex; gap: 18px; }
     <span class="t-key">"text"</span>: <span class="t-str">"Merged. The floating composer is in tonight's build."</span>
   }]
 }
-<span class="t-dim">// Sent or dismissed, the app tells the feed:</span>
-<span class="t-acc">POST</span> /feed/crit-shipped  {<span class="t-key">"status"</span>: <span class="t-str">"done"</span>}</pre>
+<span class="t-dim">// Sent, or dismissed, the app tells the feed:</span>
+<span class="t-acc">POST</span> /feed/crit-shipped  {<span class="t-key">"status"</span>: <span class="t-str">"done"</span>}
+<span class="t-acc">POST</span> /feed/crit-shipped  {<span class="t-key">"status"</span>: <span class="t-str">"dismissed"</span>}</pre>
 <pre id="term-connect" hidden><span class="t-dim"># teams.rs is running. Add it to your agent:</span>
 <span class="t-acc">$</span> claude mcp add --transport http teams http://127.0.0.1:7325/mcp
 <span class="t-dim">  then /mcp in Claude Code to sign in</span>
@@ -733,7 +749,7 @@ footer.foot nav { display: flex; gap: 18px; }
           <div class="vis">
             <div class="scene" id="scene" data-mode="keep" role="img" aria-label="A caller with a blurred room and a microphone kept sharp">
               <div class="room"><div class="wall"></div><div class="win2"></div><div class="shelf"></div><div class="books"></div><div class="plant"></div></div>
-              <div class="person"><div class="body"></div><div class="head"></div><div class="hair"></div></div>
+              <div class="person"><div class="neck"></div><div class="body"></div><div class="head"></div><div class="hair"></div></div>
               <div class="mic"><div class="arm"></div><div class="cap"></div></div>
               <div class="outline"></div>
               <span class="tag">You</span>
@@ -746,20 +762,21 @@ footer.foot nav { display: flex; gap: 18px; }
           </div>
           <figcaption>
             <h3>Backgrounds, and the things you keep</h3>
-            <p>Your camera is cut by a Rust port of the web client's own segmentation, about 15 ms a blurred 720p frame on one core, its masks byte for byte the same. Where its tracker can run, click a microphone arm and it stays in the picture with you (tried so far on a still frame).</p>
+            <p>On Linux, your camera is cut by a Rust port of the web client's own segmentation, about 15 ms to cut and blur a 720p frame on one core, its masks byte for byte the same. Where its tracker can run, click a microphone arm and it stays in the picture with you (tried so far on a still frame).</p>
           </figcaption>
         </figure>
         <figure class="cg">
           <div class="vis"><div class="tiles" id="tiles" aria-hidden="true"></div></div>
           <figcaption>
             <h3>Several cameras at once</h3>
-            <p>The meeting offer reads like the web client's, line for line: eleven video sections, H.264 and AV1. In a meeting of five, three cameras drew at once.</p>
+            <p>The meeting offer is modelled on the web client's, down to its eleven video sections, H.264 and AV1. In a meeting of five, three cameras drew at once.</p>
           </figcaption>
         </figure>
         <figure class="cg">
           <div class="vis">
             <div class="tx" id="tx" aria-label="An example transcript">
-              <span class="state" id="txstate"><i></i>Transcribing on this computer</span>
+              <div class="txhead"><b>Design review</b><span>Recorded on this computer · call ended 2:26 PM</span></div>
+              <span class="state" id="txstate"><i></i>Transcribing after the call</span>
             </div>
           </div>
           <figcaption>
@@ -790,7 +807,7 @@ footer.foot nav { display: flex; gap: 18px; }
         <div class="cell">
           <div class="demo"><button type="button" class="pill pillbtn" id="deeplink">msteams:/l/chat/oskar</button></div>
           <h3>Teams links open here</h3>
-          <p>An <code>msteams:</code> link to a chat, a message or a meeting opens in the running app. This one opens Oskar's chat above.</p>
+          <p>With the launcher entry installed, an <code>msteams:</code> link to a chat, a message or a meeting opens in the running app. This one opens Oskar's chat above.</p>
         </div>
         <div class="cell">
           <div class="demo"><button type="button" class="emojidemo" id="emojidemo" aria-label="Show the emoji alone or among words"><span class="ed-big">🦀</span><span class="ed-small" hidden>ship it 🦀</span></button><small class="edlbl" id="edlbl">alone: large</small></div>
@@ -798,14 +815,14 @@ footer.foot nav { display: flex; gap: 18px; }
           <p>Large only when a message is one to three emoji and nothing else, as the official client sizes them. Press the crab. The animated ones keep moving.</p>
         </div>
         <div class="cell">
-          <div class="demo"><span class="forced">I'll take the late shift.</span></div>
+          <div class="demo demo-tall"><span class="fmsg"><span class="fbub">I'll take the late shift.</span><span class="fnote" id="fnote">This message carries a pasted text colour. <button type="button" class="fremove" id="fremove">Remove</button></span></span></div>
           <h3>Pasted colours, caught</h3>
           <p>Words pasted from a dark app can carry its white text into a light theme. The message says so under its words, with Remove on your own.</p>
         </div>
         <div class="cell">
           <div class="demo"><span class="pill">window › list › message</span></div>
           <h3>Screen readers</h3>
-          <p>The sidebar, messages, menus, the calendar and the call bar are named for assistive tech. Not yet: settings pages and the pickers.</p>
+          <p>The sidebar, messages, menus, the calendar and the call bar are named for assistive tech. Not yet, among others: settings pages, the pickers and a call's tiles.</p>
         </div>
       </div>
     </section>
@@ -817,7 +834,7 @@ footer.foot nav { display: flex; gap: 18px; }
           <p class="eyebrow">Get it</p>
           <h2 class="h2" id="get-h">Build it tonight.</h2>
           <p class="copy">teams.rs builds from source with Cargo. The nightly toolchain it needs is pinned in the repository, and rustup fetches it on the first build. You sign in once, in a small WebKit window, with your work account.</p>
-          <p class="req" id="req">Needs the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
+          <p class="req" id="req">Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
         </div>
         <div class="os">
           <div class="oshead"><div class="ostabs" role="tablist" aria-label="Platform">
@@ -871,7 +888,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
       msgs: [
         m('priya', '9:38 AM', 'Morning! Is the new build out?'),
         m('priya', '9:38 AM', 'Scrolling the chat list feels instant now. What changed?'),
-        m('you', '9:40 AM', "It's virtualized now: eight hundred chats, and it lays out only the dozen on screen."),
+        m('you', '9:40 AM', "It's virtualized now: eight hundred chats, and it lays out only the rows on screen."),
         m('priya', '9:41 AM', '🦀🦀🦀'),
       ] },
     { id: 'oskar', sec: 'Chats', name: 'Oskar Lind', av: 'oskar', unread: true,
@@ -978,7 +995,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     const showDraft = c.draft && !c.draftGone;
     draftEl.hidden = !(showDraft && !c.draftIn);
     const offerHint = showDraft && !c.draftIn && !composer.value && !hintHidden.has(c.id);
-    if (offerHint) hintEl.innerHTML = `${esc(c.draft)}<span class="tab">⇥ Tab</span>`;
+    if (offerHint) hintEl.innerHTML = `${esc(c.draft)}<button type="button" class="tab" tabindex="-1" aria-hidden="true">⇥ Tab</button>`;
     else hintEl.textContent = composer.value ? '' : `Message ${c.name}`;
     sendEl.classList.toggle('on', !!composer.value.trim());
     const target = c.replyTo && c.msgs.find((x) => x.id === c.replyTo);
@@ -986,6 +1003,8 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     if (target) { $('#quotewho').textContent = people[target.from].name; $('#quotetext').textContent = target.text; }
     autosize();
   }
+  const dockEl = document.querySelector('.dock');
+  new ResizeObserver(() => { $('#win').style.setProperty('--dock', dockEl.offsetHeight + 24 + 'px'); logEl.scrollTop = logEl.scrollHeight; }).observe(dockEl);
   function autosize() {
     composer.style.height = 'auto';
     const hintH = composer.value ? 0 : hintEl.offsetHeight;
@@ -1020,7 +1039,8 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
   }
   $('#insert').addEventListener('click', insertDraft);
   hintEl.addEventListener('click', (e) => { if (e.target.closest('.tab')) insertDraft(); });
-  $('#dismiss').addEventListener('click', () => { chat().draftGone = true; renderRows(); syncHint(); });
+  $('#dismiss').addEventListener('click', () => { const c = chat(); c.draftGone = true; c.draftIn = false; c.replyTo = null; renderRows(); syncHint(); if (c.id === 'crit') feedSays('Dismissed. The app told the feed: {"status": "dismissed"}.'); });
+  const feedSays = (t) => { const n = $('#postnote'); if (n) n.textContent = t; };
 
   function send() {
     const c = chat();
@@ -1030,7 +1050,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     const target = c.replyTo && c.msgs.find((x) => x.id === c.replyTo);
     if (target) msg.quote = { who: people[target.from].name, text: target.text };
     c.msgs.push(msg);
-    if (c.draftIn) { c.draftGone = true; c.draftIn = false; }
+    if (c.draftIn) { c.draftGone = true; c.draftIn = false; if (c.id === 'crit') feedSays('Sent, by you. The app told the feed: {"status": "done"}.'); }
     c.replyTo = null;
     composer.value = ''; c.box = '';
     renderRows(); renderLog(c, msg.id); syncHint();
@@ -1100,7 +1120,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     if (e.key === 'Escape' && !composer.value && c.draft && !c.draftGone && !hintHidden.has(c.id)) { hintHidden.add(c.id); syncHint(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (composer.value.trim()) { stash.push(composer.value); composer.value = ''; c.box = ''; if (c.draftIn) c.draftIn = false; syncStash(); syncHint(); }
+      if (composer.value.trim()) { stash.push(composer.value); composer.value = ''; c.box = ''; c.draftIn = false; c.replyTo = null; syncStash(); syncHint(); }
       else unstash();
       return;
     }
@@ -1348,7 +1368,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     }
     function markHinted() {
       if (hinted) return; hinted = true;
-      $('#stagehint').innerHTML = 'Reacted. <b>Drop it again to take it back.</b> Click the dark to ping the room, type <b>:cr</b> in the box, or change your status at the bottom left.';
+      $('#stagehint').innerHTML = 'Reacted. <b>Drop it again to take it back.</b> <span class="wide-only">Click the dark to ping the room, type <b>:cr</b> in the box, or change your status at the bottom left.</span><span class="narrow-only">Tap the dark to ping the room, or type <b>:cr</b> in the box.</span>';
     }
   })();
 
@@ -1397,7 +1417,11 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
   (() => {
     const tiles = $('#tiles');
     const ppl = [['AK', '#8a4a7a'], ['JW', '#3b5680'], ['MT', '#7a5a2e'], ['OL', '#3f6b5a'], ['PR', '#6a3b46'], ['YO', '#5357c4']];
-    tiles.innerHTML = `<div class="tile share">Shared screen</div>` + ppl.map(([i, c]) => `<div class="tile"><span class="av" style="background:${c}">${i}</span></div>`).join('');
+    const cams = { AK: ['#46506e', '#e2b89a', '#c48d6c', '#2f6b55'], MT: ['#5a4b44', '#d7a582', '#ad7552', '#7a3b52'], YO: ['#3b3d52', '#e8bc9c', '#c98f6e', '#5357c4'] };
+    const names = { AK: 'Ana', JW: 'Jonas', MT: 'Mei', OL: 'Oskar', PR: 'Priya', YO: 'You' };
+    tiles.innerHTML = `<div class="tile share">Shared screen</div>` + ppl.map(([i, c]) => cams[i]
+      ? `<div class="tile cam" style="--room:${cams[i][0]};--skin-hi:${cams[i][1]};--skin:${cams[i][2]};--shirt:${cams[i][3]}"><span class="nm">${names[i]}</span></div>`
+      : `<div class="tile"><span class="av" style="background:${c}">${i}</span><span class="nm">${names[i]}</span></div>`).join('');
     const ts = [...tiles.querySelectorAll('.tile:not(.share)')];
     let k = 0;
     ts[0].classList.add('talk');
@@ -1459,14 +1483,15 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     $('#stage').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
     setTimeout(() => open('oskar'), reduce ? 0 : 400);
   });
+  $('#fremove').addEventListener('click', () => { $('#fnote').textContent = 'Colour removed. The words are your theme\u2019s again.'; });
   $('#emojidemo').addEventListener('click', () => {
     const big = $('.ed-big').hidden;
     $('.ed-big').hidden = !big; $('.ed-small').hidden = big;
     $('#edlbl').textContent = big ? 'alone: large' : 'among words: small';
   });
   const REQ = {
-    linux: 'Needs the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.',
-    mac: 'Needs macOS 14 Sonoma or later, Xcode with its command line tools, and Homebrew. Builds natively on Apple silicon and Intel, signed ad hoc on your machine.',
+    linux: 'Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.',
+    mac: 'Needs rustup, macOS 14 Sonoma or later, Xcode with its command line tools, and Homebrew. Builds natively on Apple silicon and Intel, signed ad hoc on your machine.',
   };
   let os = 'linux';
   tabs('[data-os]', 'os', (v) => { os = v; $('#cmd-linux').hidden = v !== 'linux'; $('#cmd-mac').hidden = v !== 'mac'; $('#req').textContent = REQ[v]; });
@@ -1476,7 +1501,7 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     const btn = $('#copy');
     try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; }
     catch { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = 'Selected'; }
-    setTimeout(() => { btn.textContent = 'Copy'; }, 1600);
+    setTimeout(() => { btn.textContent = 'Copy commands'; }, 1600);
   });
 
   open('priya');
