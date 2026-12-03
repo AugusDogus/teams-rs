@@ -958,6 +958,8 @@ pub struct AppRoot {
     /// conversation began; the header and sidebar show a quiet glyph once
     /// it has run for a moment.
     loading_chats_since: Option<std::time::Instant>,
+    /// How many refreshes of the chat list have failed running.
+    chat_list_failures: u8,
     /// The image menu (right-click on a picture, inline or in the lightbox):
     /// AMS object id and where to anchor it.
     image_menu: Option<(String, gpui::Point<Pixels>)>,
@@ -2648,6 +2650,7 @@ impl AppRoot {
             // them as its toast, so the toast can be seen without a failure.
             status: if crate::store::persists() { None } else { std::env::var("TEAMS_DEBUG_STATUS").ok().filter(|s| !s.is_empty()) },
             loading_chats_since: None,
+            chat_list_failures: 0,
             poll_tick: 0,
             call: None,
             call_muted: false,
