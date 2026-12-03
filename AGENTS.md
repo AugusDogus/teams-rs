@@ -298,10 +298,12 @@ A `reply_to` that is a reply inside a thread is not found among the
 channel's posts, and takes the not-reached path. Before that a reply
 whose message was not on screen went in as a new message with nothing
 said (the Mac Studio's orchestrator, 2026-12-02: most of Augie's drafts
-are replies to messages of earlier in the day). A draft that arrives
-for a chat not on screen is said in a toast naming the chat; what a feed
-lists as the app starts is not, the sidebar having it. Nothing is sent by
-the feed or for it, as with every tool here.
+are replies to messages of earlier in the day). No toast tells of a
+draft: the sidebar's Drafts lists it and its chat's box carries it (one
+did until 2026-12-03, and stood over the card it told of where the
+draft's chat was on screen in another pane than the one last drawn;
+Augie asked what it was for). Nothing is sent by the feed or for it, as
+with every tool here.
 
 The card is one banner over the box, pressed whole. A chat's one draft
 shows its words whole under its row, in the same banner, at one press

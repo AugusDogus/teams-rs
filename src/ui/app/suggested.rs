@@ -32,8 +32,6 @@ pub(in crate::ui) struct Suggested {
     /// The draft put in each chat's box and not yet sent, by chat (kept
     /// in `IN_BOX_FILE`, as the boxes' words are kept).
     in_box: HashMap<String, String>,
-    /// The drafts a toast has told of.
-    announced: HashSet<String>,
     /// A reply draft waiting for the message it answers to be loaded.
     seeking: Option<Seeking>,
     /// Reply drafts whose message could not be loaded: a second Insert puts
@@ -180,12 +178,12 @@ impl AppRoot {
         let suggested = &mut self.suggested;
         suggested.settled.retain(|id| listed.contains(id.as_str()));
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
-        suggested.announced.retain(|id| listed.contains(id.as_str()));
         suggested.unreached.retain(|id| listed.contains(id.as_str()));
         let wanted: HashSet<&str> = feed.drafts.iter().flat_map(|draft| draft.attachments.iter().map(|file| file.url.as_str())).collect();
         suggested.files.retain(|url, _| wanted.contains(url.as_str()));
-        // What a feed lists as the app starts is in the sidebar's Drafts,
-        // unannounced: a toast is for a draft that arrives.
+        // (No toast tells of a draft: the sidebar's Drafts lists it and
+        // its chat's box carries it. One did until 2026-12-03, over the
+        // very card it told of, and Augie asked what it was for, twice.)
         let arrived = std::mem::replace(&mut suggested.read_once, true);
         // The first list of a run: a draft whose words a box was left
         // holding, with no record of it (put there by a build that kept
@@ -201,31 +199,6 @@ impl AppRoot {
             }
         }
         store::save(IN_BOX_FILE, &suggested.in_box);
-        let fresh: Vec<&SuggestedDraft> = feed.drafts.iter().filter(|draft| !suggested.settled.contains(&draft.id) && !suggested.announced.contains(&draft.id)).collect();
-        let open = chat!(self).selected.clone();
-        // A draft for the chat on screen shows itself.
-        let elsewhere: Vec<String> = fresh.iter().filter(|draft| open.as_deref() != Some(draft.conversation.as_str()) || self.view != AppView::Chat).map(|draft| self.suggested_chat_name(&draft.conversation)).collect();
-        let fresh_ids: Vec<String> = fresh.iter().map(|draft| draft.id.clone()).collect();
-        if arrived && !elsewhere.is_empty() {
-            // (Each chat once, however many drafts it has.)
-            let mut chats: Vec<String> = Vec::new();
-            for chat in elsewhere {
-                if !chats.contains(&chat) {
-                    chats.push(chat);
-                }
-            }
-            let many = fresh_ids.len() > 1;
-            self.status = Some(format!(
-                "{} suggests {} for {}. Open {} to put {} in the box or dismiss {}.",
-                feed.source,
-                if many { format!("{} messages", fresh_ids.len()) } else { "a message".to_string() },
-                chats.join(", "),
-                if chats.len() > 1 { "each chat" } else { "the chat" },
-                if many { "them" } else { "it" },
-                if many { "them" } else { "it" },
-            ));
-        }
-        self.suggested.announced.extend(fresh_ids);
         self.suggested.name = feed.source;
         self.suggested.drafts = feed.drafts;
         self.suggested.etag = etag;
@@ -234,13 +207,6 @@ impl AppRoot {
 
     fn save_suggested_in_box(&self) {
         store::save(IN_BOX_FILE, &self.suggested.in_box);
-    }
-
-    fn suggested_chat_name(&self, conversation: &str) -> String {
-        match self.find_chat(conversation) {
-            Some(chat) => self.shown_name(&chat.title),
-            None => "a chat not in the sidebar".to_string(),
-        }
     }
 
     /// Put the draft `id` in the current pane's box, after what is there:
