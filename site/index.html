@@ -107,7 +107,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 .window { display: block; }
 .window img { width: 100%; height: 100%; display: block; }
 .window:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
-.lede { margin: 0; font: 500 21px/1.35 var(--f-sans); letter-spacing: -0.012em; color: var(--ink); max-width: 30ch; text-wrap: pretty; }
+.lede { margin: 0; font-weight: 500; font: 500 21px/1.35 var(--f-sans); letter-spacing: -0.012em; color: var(--ink); max-width: 30ch; text-wrap: pretty; }
 .lede span { color: var(--ink-3); }
 .small { margin: 0; font: 400 14px/1.55 var(--f-sans); color: var(--ink-2); max-width: 44ch; }
 
@@ -184,46 +184,46 @@ body { transition: background-color .4s ease, color .4s ease; }
 
   <section class="pane stage" id="stage" aria-label="The app">
     <div class="shot">
-      <img id="shotA" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800">
+      <img id="shotA" src="shots/chat-opencode-light.webp" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800">
       <img id="shotB" class="out" alt="" aria-hidden="true" width="1280" height="800">
     </div>
   </section>
 
-  <nav class="pane themes" aria-label="Theme">
+  <div class="pane themes" role="group" aria-label="Theme">
     <div id="orbs" style="display:contents"></div>
-    <button class="mode" id="mode" type="button" aria-label="Light"></button>
+    <button class="mode" id="mode" type="button" aria-label="Switch to dark"></button>
     <div class="themename" id="themename" aria-live="polite"></div>
-  </nav>
+  </div>
 </section>
 
 <section class="split" aria-labelledby="cal-h">
   <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="calendar-week" alt="The calendar's week view: events by the hour, the month and the chats in the sidebar" width="1280" height="800" loading="lazy"></a></div>
   <div class="pane words">
-    <p class="lede" id="cal-h">Your calendar, where your chats are. <span>Day, work week, week and month, with the month beside your chats. Join a meeting from its event.</span></p>
+    <h2 class="lede" id="cal-h">Your calendar, where your chats are. <span>Day, work week, week and month, with the month beside your chats. Join a meeting from its event.</span></h2>
   </div>
 </section>
 
 <section class="pane dark calls" aria-labelledby="calls-h">
   <div class="words">
-    <p class="lede" id="calls-h">Calls and meetings, in the same app. <span>Audio, cameras, screen share and the roster. Your background blurred or replaced. Meetings join the way the web client joins them, so several cameras come through at once.</span></p>
+    <h2 class="lede" id="calls-h">Calls and meetings, in the same app. <span>Audio, cameras, screen share and the roster. Your background blurred or replaced. Meetings join the way the web client joins them, so several cameras come through at once.</span></h2>
   </div>
   <a class="window" data-full target="_blank" rel="noopener"><img data-scene="call-6" alt="A call of six people with the call's controls along the bottom" width="1280" height="800" loading="lazy"></a>
 </section>
 
 <section class="pair">
   <div class="pane">
-    <div class="words"><p class="lede">Channels and their threads. <span>A thread opens beside its channel, and the ones you follow stay in reach.</span></p></div>
+    <div class="words"><h2 class="lede">Channels and their threads. <span>A thread opens beside its channel, and the ones you follow stay in reach.</span></h2></div>
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="thread" alt="A channel with a thread open beside it" width="1280" height="800" loading="lazy"></a></div>
   </div>
   <div class="pane">
-    <div class="words"><p class="lede">Ctrl K, then anything. <span>Chats, people and messages from one box, by keyboard. Cmd K on a Mac.</span></p></div>
+    <div class="words"><h2 class="lede">Ctrl K, then anything. <span>Chats, people and messages from one box, by keyboard. Cmd K on a Mac.</span></h2></div>
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="search-query" alt="The search palette listing chats, people and messages for a query" width="1280" height="800" loading="lazy"></a></div>
   </div>
 </section>
 
 <section class="pane dark agents" aria-labelledby="agents-h">
   <div class="words" style="padding:0">
-    <p class="lede" id="agents-h">Your agents can read Teams. <span>Only you can send.</span></p>
+    <h2 class="lede" id="agents-h">Your agents can read Teams. <span>Only you can send.</span></h2>
     <p class="small">While it runs, teams.rs serves MCP on your own machine. An agent signs in once, through a card in the app that asks you first. No tool posts to Teams, and the mail token cannot send.</p>
     <ul class="list">
       <li>Read chats, channels, the calendar and mail</li>
@@ -233,7 +233,7 @@ body { transition: background-color .4s ease, color .4s ease; }
     </ul>
   </div>
   <div class="term" role="group" aria-label="Adding teams.rs to an agent">
-<pre><span class="c"># teams.rs is running</span>
+<pre tabindex="0"><span class="c"># teams.rs is running</span>
 <span class="p">$</span> claude mcp add --transport http teams http://127.0.0.1:7325/mcp
 <span class="c">  then /mcp in Claude Code to sign in</span>
 
@@ -244,7 +244,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 
 <section class="pane get" id="get" aria-labelledby="get-h">
   <div class="words" style="padding:0">
-    <p class="lede" id="get-h">Build it from source. <span>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</span></p>
+    <h2 class="lede" id="get-h">Build it from source. <span>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</span></h2>
     <p class="small">The pictures on this page are of the Rune rewrite, drawn from its test data. These steps build the current app.</p>
     <p class="small" id="req">Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
   </div>
@@ -265,7 +265,7 @@ git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
-scripts/bundle-macos.sh release   <span class="c"># target/release</span></pre>
+scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in target/release</span></pre>
     </div>
   </div>
 </section>
@@ -320,7 +320,7 @@ scripts/bundle-macos.sh release   <span class="c"># target/release</span></pre>
   function show() {
     const next = src(theme, mode);
     want = next;
-    if (!front.getAttribute('src')) front.src = next;
+    if (front.getAttribute('src') !== next && !back.getAttribute('src') && document.readyState === 'loading') front.src = next;
     else if (front.getAttribute('src') !== next) {
       back.onload = () => {
         // Only the latest choice is shown, however the loads arrive.
@@ -349,7 +349,7 @@ scripts/bundle-macos.sh release   <span class="c"># target/release</span></pre>
     $('#icon').style.setProperty('--orb', `url(orbs/${theme.id}-dark.png)`);
     document.querySelectorAll('.orb').forEach((o) => o.setAttribute('aria-pressed', String(o.dataset.id === theme.id)));
     $('#mode').innerHTML = mode === 'dark' ? SUN : MOON;
-    $('#mode').setAttribute('aria-label', mode === 'dark' ? 'Light' : 'Dark');
+    $('#mode').setAttribute('aria-label', mode === 'dark' ? 'Switch to light' : 'Switch to dark');
     $('#themename').textContent = `${theme.name}\n${mode}`;
   }
   show();
