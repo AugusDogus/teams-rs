@@ -407,6 +407,9 @@ impl AppRoot {
                 (_, Some(_)) if !chat.selected_title.is_empty() => format!("Message {}", self.shown_name(&chat.selected_title)),
                 _ => COMPOSER_PLACEHOLDER.to_string(),
             };
+            // (A draft offered as the box's hint stands where these would.)
+            let wanted = if self.suggested_hint(pane).is_some() { String::new() } else { wanted };
+            let chat = &self.panes[pane as usize];
             if chat.placeholder != wanted {
                 self.panes[pane as usize].placeholder = wanted.clone();
                 self.panes[pane as usize].input.update(cx, |input, cx| input.set_placeholder(wanted, window, cx));
@@ -635,7 +638,6 @@ impl AppRoot {
         }
         self.advance_pending_jump(window, cx);
         self.settle_suggested_reply(cx);
-        self.insert_lone_suggested(cx);
         self.sync_meeting_peek(cx);
         if let Some((_, at)) = chat!(self).flash_msg {
             if at.elapsed() > FLASH {

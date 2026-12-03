@@ -1221,6 +1221,9 @@ impl AppRoot {
     /// the pattern and the debug outline).
     pub(super) fn render_composer_view(&self, visible: bool, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         chat!(self).composer.update(cx, |v, cx| v.set_state(visible, sending, cx));
+        // The draft offered in the empty box, its words as Tab would put them.
+        let hint = self.suggested_hint(self.pane).map(|draft| SharedString::from(draft.text.trim().to_string()));
+        chat!(self).composer.update(cx, |v, cx| v.set_hint(hint, cx));
         self.sync_composer_pictures(cx);
         if !visible {
             return div().into_any_element();

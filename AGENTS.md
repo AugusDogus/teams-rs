@@ -334,25 +334,32 @@ draft's chat was on screen in another pane than the one last drawn;
 Augie asked what it was for). Nothing is sent by the feed or for it, as
 with every tool here.
 
-A chat's one draft goes into its box as the chat is opened, with no
-press (`insert_lone_suggested`; Augie, 2026-12-03: "why not just put
-that message in the composer already?"), where that disturbs nothing:
-the box empty, with no reply or edit begun and nothing staged, and the
-draft one that goes in where the box is (no reply, or a reply to a
-loaded message of a chat; a channel's thread is opened by a press, and
-a message is not gone back for unasked). Each draft is weighed once a
-run, so one passed over stays on its card and does not drop into the
-box the moment a message is sent. One taken out of a box unsent
-(emptied by hand, or stashed) is not put back unasked, which is kept
-between runs (`suggested-held-back.json`), and one that arrives for a
-chat on screen stays on its card: words do not appear in a box someone
-may be about to type in. Several drafts for a chat stay a list. The
-sidebar's Drafts lists a draft that is in its box too, since it is
-still to be sent. Seen in an observer copy against the stand-in feed:
-the notes chat's one draft in its box at the start, the card back and
-staying once the box was emptied, and a group's one draft in its box
-when opened from the sidebar's Drafts, its `@` name tagged. Not seen: a
-draft arriving for the chat on screen, and a reply.
+A chat's one draft is offered in its empty box as T3 Code offers a
+predicted prompt (`AppRoot::suggested_hint`, `ComposerView::set_hint`;
+its `usePromptSuggestion.ts`, the placeholder and `placeholderSuffix` in
+`ChatComposer.tsx`, Tab and Escape in `composerCommandKey.ts`): the
+draft's words whole in the placeholder's place, wrapped, their
+paragraphs kept, "⇥ Tab" after them; Tab puts the draft in the box as
+Insert does, Escape puts the hint away until the app next starts (the
+banner stays, the feed is told nothing). T3 Code's own has no limit of
+length or lines and draws the words uncut over its whole editor; ours
+are set where typed words would be (the field lies over their first
+line, and they give the box its height, to sixteen lines). The hint is
+offered only where nothing is half done: no reply or edit begun, nothing
+staged, nothing on its way out; several drafts for a chat are a list,
+and none is the hint. Nothing is in the box until Tab. For a few hours
+of 2026-12-03 a chat's one draft went into its box unasked as the chat
+opened (Augie: "why not just put that message in the composer
+already?"), where Enter would send it and anything typed landed after
+it; he proposed T3 Code's way the same day. A single draft's banner no
+longer opens its words (the hint has them): its row goes to the message
+a reply answers, and keeps Insert and the cross. The sidebar's Drafts
+lists a draft that is in its box too, since it is still to be sent.
+Seen in an observer copy against the stand-in feed, dark and light: a
+draft of several paragraphs as the hint, its words where Tab then put
+them, a one-line one with the chip beside it, and Escape bringing the
+placeholder back. Not seen: a reply or a thread's draft taken with Tab,
+and the hint in the thread and meeting panes.
 
 A draft its feed changes after it has gone into a box changes there
 too (`take_changes_to_placed`, `SuggestedDraft::swapped_into`): the box

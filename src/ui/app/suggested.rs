@@ -14,10 +14,6 @@ use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
 /// words (`drafts.json`): chat or thread id to draft id.
 const IN_BOX_FILE: &str = "suggested-in-box.json";
 
-/// The drafts taken out of a box unsent, kept between runs: they are not
-/// put in a box again unasked.
-const HELD_BACK_FILE: &str = "suggested-held-back.json";
-
 /// The words each draft in a box was put there with, by draft, kept
 /// between runs: what a feed's later change to it is held against.
 const PLACED_FILE: &str = "suggested-placed.json";
@@ -61,12 +57,9 @@ pub(in crate::ui) struct Suggested {
     /// The chats whose box holds a draft its feed has withdrawn, the words
     /// there edited by hand: said over the box, not cleared.
     withdrawn: HashSet<String>,
-    /// The drafts taken out of a box unsent (emptied by hand, or stashed):
-    /// each waits on its card for Insert, and is not put in again unasked.
-    held_back: HashSet<String>,
-    /// The drafts already weighed for going into a box unasked, once each
-    /// a run: one passed over (its box had words) stays on its card.
-    weighed: HashSet<String>,
+    /// The drafts whose hint in their chat's empty box was put away with
+    /// Escape, for as long as the app runs (T3 Code's dismissed keys).
+    hushed: HashSet<String>,
     /// The files of drafts being put in a box, by their address: fetched
     /// at Insert, and handed to the box with the words.
     files: HashMap<String, Vec<u8>>,
@@ -125,7 +118,6 @@ impl AppRoot {
         // its send would not have been told to the feed.)
         let left: HashMap<String, String> = store::load(IN_BOX_FILE).unwrap_or_default();
         self.suggested.in_box = left.into_iter().filter(|(chat, _)| self.drafts.get(chat).is_some_and(|words| !words.trim().is_empty())).collect();
-        self.suggested.held_back = store::load(HELD_BACK_FILE).unwrap_or_default();
         self.suggested.placed = store::load(PLACED_FILE).unwrap_or_default();
         cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this, cx| this.ask_draft_feed(cx)).is_err() {
@@ -227,26 +219,7 @@ impl AppRoot {
         suggested.settled.retain(|id| listed.contains(id.as_str()));
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
         suggested.unreached.retain(|id| listed.contains(id.as_str()));
-        suggested.weighed.retain(|id| listed.contains(id.as_str()));
-        if suggested.read_once {
-            // (Not before a list has been read: an unread feed lists nothing.)
-            let held = suggested.held_back.len();
-            suggested.held_back.retain(|id| listed.contains(id.as_str()));
-            if suggested.held_back.len() != held {
-                store::save(HELD_BACK_FILE, &suggested.held_back);
-            }
-            // A draft that arrives for a chat on screen stays on its card:
-            // words do not appear in a box someone is looking at, perhaps
-            // about to type in.
-            let known: HashSet<&str> = suggested.drafts.iter().map(|draft| draft.id.as_str()).collect();
-            let on_screen: Vec<String> = feed
-                .drafts
-                .iter()
-                .filter(|draft| !known.contains(draft.id.as_str()) && self.panes.iter().any(|pane| pane.selected.as_deref().is_some_and(|selected| draft.is_for(selected))))
-                .map(|draft| draft.id.clone())
-                .collect();
-            suggested.weighed.extend(on_screen);
-        }
+        suggested.hushed.retain(|id| listed.contains(id.as_str()));
         let wanted: HashSet<&str> = feed.drafts.iter().flat_map(|draft| draft.attachments.iter().map(|file| file.url.as_str())).collect();
         suggested.files.retain(|url, _| wanted.contains(url.as_str()));
         // (No toast tells of a draft: the sidebar's Drafts lists it and
@@ -625,47 +598,49 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// Each frame, for the main pane: a chat's one draft goes into its box
-    /// as the chat is opened, with no press, where that disturbs nothing
-    /// (Augie, 2026-12-03: "why not just put that message in the composer
-    /// already?"). The box must be empty, with no reply or edit begun and
-    /// nothing staged; the draft must go in where the box is (a reply to a
-    /// loaded message of a chat, or no reply: not one whose message has to
-    /// be gone back for, nor a channel's thread, which a press opens). A
-    /// draft is weighed once a run, so one passed over stays on its card
-    /// and does not drop into the box as soon as a message is sent; one
-    /// taken out of a box, or arriving for a chat on screen, is not put in
-    /// at all. Several drafts for a chat stay a list: which goes first is
-    /// not the app's to say.
-    pub(super) fn insert_lone_suggested(&mut self, cx: &mut Context<Self>) {
-        if self.pane != Pane::Main || self.view != AppView::Chat || !self.suggested.read_once {
-            return;
+    /// The draft offered in `pane`'s empty box as its hint, as T3 Code
+    /// offers a predicted prompt (`usePromptSuggestion.ts`,
+    /// `ChatComposer.tsx`, `composerCommandKey.ts`): the chat's one
+    /// waiting draft, its words whole where the box's placeholder would
+    /// be with "⇥ Tab" after them; Tab puts it in the box, Escape puts the
+    /// hint away for this run. It is offered only where the placeholder
+    /// would show and nothing is half done: no reply or edit begun,
+    /// nothing staged, nothing on its way out. Nothing is in the box until
+    /// Tab, so nothing can be sent or typed onto by mistake, which a draft
+    /// put in the box unasked (2026-12-03, for a few hours) could be.
+    /// Several drafts for a chat are a list, and none is the hint.
+    pub(in crate::ui) fn suggested_hint(&self, pane: Pane) -> Option<&SuggestedDraft> {
+        let chat = &self.panes[pane as usize];
+        let selected = chat.selected.as_deref()?;
+        let mut here = self.suggested.waiting().filter(|draft| draft.is_for(selected));
+        let (draft, None) = (here.next()?, here.next()) else { return None };
+        let free = chat.editing_msg.is_none() && chat.composing_reply.is_none() && !chat.sending && !chat.has_pending_attachments();
+        let busy = self.suggested.hushed.contains(&draft.id) || self.suggested.fetching.contains(&draft.id) || self.suggested.seeking.as_ref().is_some_and(|seeking| seeking.draft == draft.id);
+        (free && !busy && self.body_smudge.is_none()).then_some(draft)
+    }
+
+    /// Tab in the current pane's empty box: its hint's draft goes in, as
+    /// Insert puts it. `true` when there was one to take.
+    pub(in crate::ui) fn accept_suggested_hint(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.suggested_hint(self.pane).map(|draft| draft.id.clone()) else { return false };
+        if !self.composer_markdown(cx).trim().is_empty() {
+            return false;
         }
-        let Some(selected) = chat!(self).selected.clone() else { return };
-        let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(&selected)).take(2).collect();
-        let [draft] = here.as_slice() else { return };
-        let draft = (*draft).clone();
-        let suggested = &self.suggested;
-        if suggested.weighed.contains(&draft.id) || suggested.held_back.contains(&draft.id) || suggested.fetching.contains(&draft.id) {
-            return;
+        self.use_suggested(&id, cx);
+        true
+    }
+
+    /// Escape in the current pane's empty box: its hint is put away until
+    /// the app next starts (the draft stays on its banner, and the feed is
+    /// told nothing). `true` when there was one.
+    pub(in crate::ui) fn hush_suggested_hint(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.suggested_hint(self.pane).map(|draft| draft.id.clone()) else { return false };
+        if !self.composer_markdown(cx).trim().is_empty() {
+            return false;
         }
-        // (Its message may be in the page still on its way.)
-        let chat = &chat!(self);
-        if draft.reply_to.is_some() && (chat.transcript_reset || chat.loading_messages_since.is_some()) {
-            return;
-        }
-        self.suggested.weighed.insert(draft.id.clone());
-        let chat = &chat!(self);
-        // (A box just opened holds its chat's words at the next frame.)
-        let words = chat.pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx));
-        let untouched = words.trim().is_empty() && chat.editing_msg.is_none() && chat.composing_reply.is_none() && !chat.sending && !chat.has_pending_attachments();
-        let in_place = match &draft.reply_to {
-            None => true,
-            Some(message) => self.locate_by_id(message).is_some_and(|loc| self.msg_at(&loc).is_some_and(|msg| msg.thread_root.is_none())),
-        };
-        if untouched && in_place {
-            self.use_suggested(&draft.id, cx);
-        }
+        self.suggested.hushed.insert(id);
+        cx.notify();
+        true
     }
 
     /// Each frame, for the pane being drawn: a reply draft waiting on its
@@ -761,9 +736,6 @@ impl AppRoot {
         self.suggested.placed.remove(&id);
         self.suggested.outdated.remove(&id);
         store::save(PLACED_FILE, &self.suggested.placed);
-        // (Taken out, it is not put back unasked.)
-        self.suggested.held_back.insert(id.clone());
-        store::save(HELD_BACK_FILE, &self.suggested.held_back);
         cx.notify();
         Some(id)
     }
@@ -848,26 +820,25 @@ impl AppRoot {
                     .group_hover("suggested-draft", move |d| d.text_color(lit))
                     .child(format!("+{} more", here.len() - 1))
             }))
-            .child(div().flex_none().pr(px(4.)).child(icon(if open { "chevron-down" } else { "chevron-up" }, 13., t.text_tertiary)))
+            .children(many.then(|| div().flex_none().pr(px(4.)).child(icon("chevron-up", 13., t.text_tertiary))))
             .children(self.suggested_controls(draft, &from, &t, cx))
-            .a11y_button(match (many, open) {
-                (true, _) => format!("Show all {} drafts suggested for this chat", here.len()),
-                (false, false) => format!("Show the suggested draft: {summary}"),
-                (false, true) => format!("Hide the suggested draft: {summary}"),
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested_list(cx)));
+            // Several drafts open as a list. One has its words in the box
+            // as its hint, so its row opens nothing: pressed, it goes to
+            // the message it answers, where it answers one.
+            .map(|row| {
+                let target = draft.id.clone();
+                match (many, draft.reply_to.is_some() && self.pane != Pane::Thread) {
+                    (true, _) => row.a11y_button(format!("Show all {} drafts suggested for this chat", here.len())).on_click(cx.listener(|this, _, _, cx| this.toggle_suggested_list(cx))),
+                    (false, true) => row.a11y_button(format!("Go to the message this draft answers: {summary}")).on_click(cx.listener(move |this, _, _, cx| this.show_suggested_target(&target, cx))),
+                    (false, false) => row.cursor_default(),
+                }
+            });
         Some(
             super::composer::attached_banner(&t)
                 .id("suggested-card")
                 .flex_col()
                 .items_stretch()
                 .child(row)
-                .children(open.then(|| self.render_suggested_preview(draft, 24., &t)))
-                .when(open, |d| {
-                    d.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.close_suggested_list(cx);
-                    }))
-                })
                 .into_any_element(),
         )
     }

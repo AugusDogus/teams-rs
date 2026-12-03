@@ -69,6 +69,9 @@ pub struct ComposerView {
     /// A conversation is open (otherwise there is nothing to compose into).
     visible: bool,
     sending: bool,
+    /// The words offered in the empty box in its placeholder's place: a
+    /// suggested draft, which Tab puts in (`AppRoot::suggested_hint`).
+    hint: Option<SharedString>,
     /// Where the emoji button and the box were last drawn: the button's
     /// picker opens against them.
     emoji_button: super::hover_intent::Zone,
@@ -79,13 +82,20 @@ pub struct ComposerView {
 
 impl ComposerView {
     pub fn new(app: WeakEntity<AppRoot>, input: Entity<TextareaState>, pane: Pane) -> Self {
-        Self { app, pane, input, visible: false, sending: false, emoji_button: Default::default(), box_zone: Default::default(), last_render: Instant::now() }
+        Self { app, pane, input, visible: false, sending: false, hint: None, emoji_button: Default::default(), box_zone: Default::default(), last_render: Instant::now() }
     }
 
     pub fn set_state(&mut self, visible: bool, sending: bool, cx: &mut Context<Self>) {
         if (visible, sending) != (self.visible, self.sending) {
             self.visible = visible;
             self.sending = sending;
+            cx.notify();
+        }
+    }
+
+    pub fn set_hint(&mut self, hint: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.hint != hint {
+            self.hint = hint;
             cx.notify();
         }
     }
@@ -199,6 +209,12 @@ pub(super) const BOX_RADIUS: f32 = 16.;
 pub(super) const BOX_TOP_GAP: f32 = 4.;
 /// How far the input sets its text in from its own edge.
 const TEXT_INSET: f32 = 10.;
+/// A hint's words, set where the field's own first line is: the field's
+/// inset from its edge, and its text's size and line.
+const HINT_INSET_X: f32 = 10.;
+const HINT_INSET_Y: f32 = 8.;
+const HINT_TEXT: f32 = 14.;
+const HINT_LINE: f32 = 20.;
 
 /// The composer's column: centred, capped at its width, padded at the
 /// sides like the box. What sits above the box (a reply or edit card, the
@@ -417,15 +433,64 @@ impl Render for ComposerView {
                             // T3 Code's composer: a line at rest, as the
                             // official client's box is, growing with what's
                             // typed.
-                            .child(
+                            .child({
+                                let field = Textarea::new(&self.input).appearance(false).disabled(self.sending).context_menu(composer_menu(self.app.clone(), self.pane));
+                                // A draft offered in the empty box, as T3 Code
+                                // offers a prompt (its placeholder layer, the
+                                // words whole and wrapped, "⇥ Tab" after them):
+                                // the words give the box its height and the
+                                // field lies over their first line, so the
+                                // caret stands where they begin. Nothing is in
+                                // the box until Tab.
+                                let hint = self.hint.clone().filter(|_| value.is_empty());
+                                let input = self.input.clone();
                                 div()
                                     // (The input sets its text in from its own edge.)
                                     .mx(px(-TEXT_INSET))
                                     .min_h(px(24.))
                                     // (After the box's own handler, which puts the caret at the click.)
                                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.note_composer_right_click(cx))))
-                                    .child(Textarea::new(&self.input).appearance(false).disabled(self.sending).context_menu(composer_menu(self.app.clone(), self.pane))),
-                            )
+                                    .map(|d| match hint {
+                                        None => d.child(field),
+                                        Some(words) => d
+                                            .relative()
+                                            .child(
+                                                h_flex()
+                                                    .id("composer-hint")
+                                                    .flex_wrap()
+                                                    .items_end()
+                                                    .gap_x(px(8.))
+                                                    .gap_y(px(4.))
+                                                    .pl(px(HINT_INSET_X))
+                                                    // (The field wraps its words a little short of its edge.)
+                                                    .pr(px(HINT_INSET_X + 14.))
+                                                    .pt(px(HINT_INSET_Y))
+                                                    .pb(px(4.))
+                                                    .max_h(px(16. * HINT_LINE + 2. * HINT_INSET_Y))
+                                                    .overflow_hidden()
+                                                    .text_size(px(HINT_TEXT))
+                                                    .line_height(px(HINT_LINE))
+                                                    .text_color(t.text_tertiary)
+                                                    .cursor_text()
+                                                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| input.update(cx, |state, cx| state.focus(window, cx)))
+                                                    .child(div().min_w_0().child(words))
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .px(px(5.))
+                                                            .rounded(px(5.))
+                                                            .border_1()
+                                                            .border_color(t.border_strong)
+                                                            .text_size(px(11.5))
+                                                            .line_height(px(17.))
+                                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                                            .text_color(t.text_secondary)
+                                                            .child("⇥ Tab"),
+                                                    ),
+                                            )
+                                            .child(div().absolute().top_0().left_0().right_0().child(field)),
+                                    })
+                            })
                             .when(!stray_pictures.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(stray_pictures)))
                             .when(!file_cards.is_empty(), |col| col.child(h_flex().flex_wrap().gap(px(8.)).pt(px(6.)).pb(px(4.)).children(file_cards)))
                             .child(

@@ -3865,6 +3865,9 @@ impl Render for AppRoot {
                     cx.stop_propagation();
                 } else if this.pick_selected_emoji_completion(cx) {
                     cx.stop_propagation();
+                } else if this.accept_suggested_hint(cx) {
+                    // (The draft offered in the empty box, as T3 Code's Tab.)
+                    cx.stop_propagation();
                 }
             }))
             // The stash's list: Mod+Backspace deletes its highlighted
@@ -3888,6 +3891,8 @@ impl Render for AppRoot {
                     this.set_mention_picker(None, cx);
                     cx.stop_propagation();
                 } else if this.close_emoji_completion(cx) {
+                    cx.stop_propagation();
+                } else if this.hush_suggested_hint(cx) {
                     cx.stop_propagation();
                 } else if this.sidebar_filter_focused(window, cx) {
                     // Escape clears the filter, then leaves the field.
