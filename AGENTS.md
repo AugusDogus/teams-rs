@@ -260,10 +260,17 @@ Seen 2026-12-02 against a stand-in feed on this computer, in an observer
 copy on the notes chat: the card, Use, the card back once the box was
 emptied, dismiss (reported), the next draft, a send (reported as done; the
 test message then deleted), the toast, Settings in dark and light, and a
-refused token said there. Not yet: Larkspur Studio's own feed, a draft that
-answers a message (`reply_to` sets the reply where the message is on
-screen, else the draft goes as a new message), a channel's thread, and a
-chat's row in the sidebar says nothing of a draft waiting.
+refused token said there; and a draft that answers a message, which
+set the reply's banner, went out as a reply and was reported. Against
+Larkspur Studio's own feed that evening, in an observer copy: its six drafts
+read and matched to their chats, the card over a chat with two, a
+throwaway draft dismissed from its card and gone from the feed, and
+"done" taken by Studio for another (posted by hand: nothing was sent to
+anyone). Studio's feed lists chats and channels only (`19:` ids), so the
+notes chat cannot be a draft's. Not yet: a real draft used and sent from
+the app Augie runs, a `reply_to` whose message is not on screen (it goes
+as a new message), a channel's thread, and a chat's row in the sidebar
+says nothing of a draft waiting.
 
 ### Spelling
 
