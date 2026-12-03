@@ -80,7 +80,7 @@ pub fn own_events() -> Vec<EventVm> {
     let mut review = mine(event("fx-ev-review", "Design review", at(mon, 10, 0), at(mon, 11, 0)));
     review.location = "Room Aurora".to_owned();
     vec![
-        online(event("fx-ev-standup-mon", "Fixture standup", at(mon, 9, 0), at(mon, 9, 15)), "fx-standup"),
+        online(event("fx-ev-standup-mon", "Standup", at(mon, 9, 0), at(mon, 9, 15)), "fx-standup"),
         review,
         answered(event("fx-ev-roadmap", "Roadmap sync", at(mon, 10, 30), at(mon, 11, 30)), "TentativelyAccepted"),
         {
@@ -89,15 +89,15 @@ pub fn own_events() -> Vec<EventVm> {
             e.cancelled = true;
             e
         },
-        online(event("fx-ev-standup", "Fixture standup", at(d, 9, 0), at(d, 9, 15)), "fx-standup"),
+        online(event("fx-ev-standup", "Standup", at(d, 9, 0), at(d, 9, 15)), "fx-standup"),
         mine(event("fx-ev-pairing", "Pairing", at(d, 10, 0), at(d, 10, 45))),
         online(event("fx-ev-customer", "Customer call", at(d, 13, 0), at(d, 14, 0)), "fx-customer"),
         answered(event("fx-ev-office", "Office hours", at(d, 13, 30), at(d, 14, 30)), "TentativelyAccepted"),
         event("fx-ev-interview", "Interview", at(d, 13, 45), at(d, 14, 15)),
         answered(event("fx-ev-planning", "Planning", at(thu, 15, 0), at(thu, 16, 0)), "Declined"),
         mine(event("fx-ev-demo", "Demo day", at(fri, 16, 0), at(fri, 17, 30))),
-        all_day("fx-ev-conference", "Fixture conference", d - Duration::days(5), 5),
-        all_day("fx-ev-offsite", "Fixture offsite", thu, 6),
+        all_day("fx-ev-conference", "Conference", d - Duration::days(5), 5),
+        all_day("fx-ev-offsite", "Offsite", thu, 6),
         {
             let mut e = event("fx-ev-review-tue", "Release train", at(tue, 14, 0), at(tue, 15, 30));
             e.series = true;
@@ -109,25 +109,25 @@ pub fn own_events() -> Vec<EventVm> {
 /// The shared calendar's events.
 pub fn shared_events() -> Vec<EventVm> {
     let d = today();
-    let mut holiday = all_day("fx-ev-holiday", "Fixture holiday", d + Duration::days(2), 1);
-    holiday.calendar = Some("Fixture Engineering".to_owned());
+    let mut holiday = all_day("fx-ev-holiday", "Holiday", d + Duration::days(2), 1);
+    holiday.calendar = Some("Engineering".to_owned());
     holiday.calendar_id = Some("fx-cal-eng".to_owned());
     let mut deploy = event("fx-ev-deploy", "Deploy window", at(d - Duration::days(1), 16, 0), at(d - Duration::days(1), 17, 0));
     // Organized by the calendar itself, as a department's PTO is.
-    deploy.organizer = "Fixture Engineering".to_owned();
-    deploy.calendar = Some("Fixture Engineering".to_owned());
+    deploy.organizer = "Engineering".to_owned();
+    deploy.calendar = Some("Engineering".to_owned());
     deploy.calendar_id = Some("fx-cal-eng".to_owned());
     vec![holiday, deploy]
 }
 
 fn graph_calendar(id: &str, name: &str, default: bool) -> GraphCalendar {
-    let owner = if default { GraphEmail { name: "Alex Fixture".to_owned(), address: "alex@example.com".to_owned() } } else { GraphEmail { name: name.to_owned(), address: "eng@example.com".to_owned() } };
+    let owner = if default { GraphEmail { name: "Alex Brandt".to_owned(), address: "alex@example.com".to_owned() } } else { GraphEmail { name: name.to_owned(), address: "eng@example.com".to_owned() } };
     GraphCalendar { id: id.to_owned(), name: name.to_owned(), is_default_calendar: default, can_edit: !default, owner: Some(owner) }
 }
 
 /// The calendars Graph shows the fixtures' user.
 pub fn calendars() -> Vec<GraphCalendar> {
-    vec![graph_calendar("fx-cal-default", "Calendar", true), graph_calendar("fx-cal-eng", "Fixture Engineering", false), graph_calendar("fx-cal-hol", "Fixture Holidays", false)]
+    vec![graph_calendar("fx-cal-default", "Calendar", true), graph_calendar("fx-cal-eng", "Engineering", false), graph_calendar("fx-cal-hol", "Holidays", false)]
 }
 
 /// Outlook's usual working week: weekdays, 8 to 5.
@@ -223,7 +223,7 @@ pub fn calendar_folded(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     let mut events = own_events();
     for i in 0..8 {
-        events.push(all_day(&format!("fx-ev-trip-{i}"), &format!("Fixture trip {i}"), today() - Duration::days(1), 2));
+        events.push(all_day(&format!("fx-ev-trip-{i}"), &format!("Trip {i}"), today() - Duration::days(1), 2));
     }
     s.m.write().calendar.own = events;
     s.merge_events();
@@ -354,7 +354,7 @@ pub fn people() -> Vec<teams_core::api::models::Person> {
 /// invited and their free/busy in.
 fn new_event_with_people(s: &mut Teams) {
     s.open_new_event_at(Some((at(today(), 14, 0), at(today(), 15, 0))));
-    s.ui.new_event.title = rune::TextEdit::new("Fixture kickoff");
+    s.ui.new_event.title = rune::TextEdit::new("Kickoff");
     s.ui.new_event.location = rune::TextEdit::new("Room Aurora");
     for (i, p) in people().into_iter().enumerate() {
         s.add_event_attendee(p, i == 1);

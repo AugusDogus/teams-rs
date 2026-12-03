@@ -256,14 +256,14 @@ fn the_calendars_menu_ticks_from_the_keyboard_and_stays_open() {
     // The default calendar always shows: checked and disabled.
     let default = find_label(&rt, "menuitemcheckbox", "Calendar").expect("the default calendar");
     assert!(!default.focusable);
-    assert_eq!(focused_label(&rt).as_deref(), Some("Fixture Engineering"));
+    assert_eq!(focused_label(&rt).as_deref(), Some("Engineering"));
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Down);
-    assert_eq!(lit(&rt).as_deref(), Some("Fixture Holidays"));
+    assert_eq!(lit(&rt).as_deref(), Some("Holidays"));
     space(&mut rt);
     assert!(rt.state.m.read().prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()), "ticked");
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu), "open still");
-    assert_eq!(lit(&rt).as_deref(), Some("Fixture Holidays"), "the keyboard where it was");
+    assert_eq!(lit(&rt).as_deref(), Some("Holidays"), "the keyboard where it was");
     key(&mut rt, Key::Escape);
     assert_eq!(rt.state.ui.layers.top(), None);
     assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("cal-list"), "back on its button");

@@ -202,7 +202,7 @@ fn a_call_or_the_prejoin_screen_takes_the_camera_from_settings_preview() {
     assert!(held(&look));
     // A Join opens the pre-join screen, which may open the camera: the
     // preview gives it up first.
-    rt.update(|s, _| s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned())));
+    rt.update(|s, _| s.start_call(MEETING_URL, Some("Stand-up".to_owned())));
     assert!(!held(&look), "the pre-join screen took the camera");
     // Back on the page with the screen up (or a call), the preview can't
     // start, and the page says why.

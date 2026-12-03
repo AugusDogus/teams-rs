@@ -38,7 +38,7 @@ struct Open {
 fn meeting_chat() -> ChatVm {
     ChatVm {
         id: MEETING_THREAD.to_owned(),
-        title: "Fixture stand-up".to_owned(),
+        title: "Stand-up".to_owned(),
         preview: String::new(),
         preview_icon: None,
         unread: false,
@@ -61,7 +61,7 @@ fn meeting_chat() -> ChatVm {
 /// `role`'s client (the live copy's, or an observer's), its tokens fixed
 /// and every request on the stub at `port`.
 fn client(role: &Role, port: u16) -> TeamsClient {
-    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Fixture".into()) };
+    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Brandt".into()) };
     let tokens = Arc::new(TokenManager::fixed(session, "fx-token"));
     let client = match role {
         Role::Live => TeamsClient::new(tokens),
@@ -446,7 +446,7 @@ fn the_meeting_window_edits_the_same_page() {
     s.m.write().sidebar.recent.push(meeting_chat());
     let s = testing::online_with(s, client(&Role::Live, stub.port), Role::Live, net.handle().clone());
     let mut main = calls::with_meeting_window(s);
-    main.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    main.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     let mut meeting = main.meeting_sibling(teams_rune::windows::unattached());
     meeting.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_else(|| panic!("joined"));

@@ -291,7 +291,7 @@ fn showcase_then_fillers(n: u64) -> Teams {
         .map(|i| {
             serde_json::json!({
                 "id": (1_761_670_000_000u64 + i * 60_000).to_string(),
-                "sender": "Ana Fixture", "sender_id": "fx-ana", "html": format!("<p>Filler {i}</p>"),
+                "sender": "Ana Ruiz", "sender_id": "fx-ana", "html": format!("<p>Filler {i}</p>"),
                 "time": format!("Oct 28, 11:{i:02} AM"), "iso": "2025-10-28T16:00:00.000Z",
                 "from_me": false, "reactions": [], "images": [],
             })
@@ -378,10 +378,10 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
         md("1761665700000"),
     ];
     for i in 0..last {
-        expected.extend([String::new(), format!("Ana Fixture · Oct 28, 11:{i:02} AM"), format!("Filler {i}")]);
+        expected.extend([String::new(), format!("Ana Ruiz · Oct 28, 11:{i:02} AM"), format!("Filler {i}")]);
     }
     // The last message is reached at its header only.
-    expected.extend([String::new(), format!("Ana Fixture · Oct 28, 11:{last:02} AM")]);
+    expected.extend([String::new(), format!("Ana Ruiz · Oct 28, 11:{last:02} AM")]);
     let expected = expected.join("\n");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
 }

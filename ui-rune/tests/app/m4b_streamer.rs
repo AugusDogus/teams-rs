@@ -16,9 +16,9 @@ const PEOPLE: &[&str] = &[
     "Sam Adeyemi",
     "Mira Okafor",
     "Alex Rivera",
-    "Alex Fixture",
-    "Mira Fixture",
-    "Sam Fixture",
+    "Alex Brandt",
+    "Mira Holm",
+    "Sam Lowe",
     "Clara Novak",
     "Tomas Varga",
     "Tomás Lindqvist",
@@ -104,7 +104,7 @@ fn names_are_blurred_and_pictures_blurred_inside_their_frames() {
     let mut rt = runtime(s);
     frames(&mut rt);
     let title = element(&rt, "chat-title");
-    assert_eq!(title.text.as_deref(), Some(scramble("Fixture showcase").as_str()), "the title scrambled");
+    assert_eq!(title.text.as_deref(), Some(scramble("Showcase").as_str()), "the title scrambled");
     assert!(title.blur > 0.0, "and blurred: {title:?}");
     let in_sidebar = |path: &str| path.contains("/sidebar-rows/");
     let pictures: Vec<_> = rt.elements().into_iter().filter(|e| e.role == "image" && in_sidebar(&e.path)).collect();
@@ -127,7 +127,7 @@ fn the_calendars_menu_blurs_each_calendars_name_and_its_owners() {
     frames(&mut rt);
     let menu = format!("{}/", element(&rt, "calendars-menu").path);
     let drawn: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&menu)).collect();
-    for name in ["Calendar", "Alex Fixture", "Fixture Engineering", "Fixture Holidays"] {
+    for name in ["Calendar", "Alex Brandt", "Engineering", "Holidays"] {
         let words = scramble(name);
         let e = drawn.iter().find(|e| e.text.as_deref() == Some(words.as_str())).unwrap_or_else(|| panic!("{name} isn't drawn scrambled in the menu"));
         assert!(e.blur > 0.0, "{name} blurred: {e:?}");

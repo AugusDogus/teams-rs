@@ -65,7 +65,7 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
     let members: Vec<String> = testing::keys(&rt, "member-fx").into_iter().collect();
     assert_eq!(members, ["member-fx-me", "member-fx-lena", "member-fx-mira", "member-fx-sam"], "me first, then by name");
     let names = texts_in(&rt, "members-list");
-    for name in ["Alex Fixture (you)", "Lena Hoffmann", "Mira Okafor", "Sam Adeyemi"] {
+    for name in ["Alex Brandt (you)", "Lena Hoffmann", "Mira Okafor", "Sam Adeyemi"] {
         assert!(names.contains(&name.to_owned()), "{name} in {names:?}");
     }
     assert!(rt.find("members-menu").is_some() && texts_in(&rt, "members-menu").contains(&"4 members".to_owned()));

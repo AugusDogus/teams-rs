@@ -115,7 +115,7 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "mentionInChat", "activitySubtype": "person", "activityTimestamp": "2026-10-28T11:03:00.000Z",
                 "sourceThreadId": "19:fx-design-review@thread.v2", "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
-                "sourceUserImDisplayName": "Lena Hoffmann", "messagePreview": "Alex Fixture can you check the spacing tokens?", "sourceThreadTopic": "Design review"
+                "sourceUserImDisplayName": "Lena Hoffmann", "messagePreview": "Alex Brandt can you check the spacing tokens?", "sourceThreadTopic": "Design review"
             }),
         ),
         feed_message(
@@ -142,7 +142,7 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "activityTimestamp": "2026-10-27T10:00:00.000Z",
                 "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Clara Novak",
-                "messagePreview": "Fixture planning", "sourceAppDisplayName": "Calendar",
+                "messagePreview": "Planning", "sourceAppDisplayName": "Calendar",
                 "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFXplanning%3D&orderBy=1"
             }),
         ),
@@ -166,7 +166,7 @@ pub fn fixture_followed() -> Vec<Message> {
         serde_json::json!({
             "activityType": "replyToReply", "activityTimestamp": "2026-10-28T09:50:00.000Z",
             "sourceThreadId": INCIDENTS, "sourceMessageId": "1761741200000", "sourceReplyChainId": INCIDENT_POST,
-            "sourceUserImDisplayName": "Alex Fixture", "messagePreview": "Thanks, I'll rerun the pipeline once it's in.", "sourceThreadTopic": "Incidents"
+            "sourceUserImDisplayName": "Alex Brandt", "messagePreview": "Thanks, I'll rerun the pipeline once it's in.", "sourceThreadTopic": "Incidents"
         }),
     )]
 }

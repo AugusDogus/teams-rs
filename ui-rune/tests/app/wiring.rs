@@ -416,7 +416,7 @@ fn a_calendar_notice_in_the_feed_opens_its_day_on_the_calendar_and_then_its_dial
     assert!(rt.state.ui.shell.view == AppView::Calendar);
     assert_eq!(rt.state.ui.cal.anchor, fx::today(), "a notice naming no start opens on today");
     // Graph's answer for the event the notice names opens its dialog.
-    let event = serde_json::from_value(serde_json::json!({ "id": "AAMkFXplanning=", "subject": "Fixture planning" })).unwrap_or_else(|e| panic!("{e}"));
+    let event = serde_json::from_value(serde_json::json!({ "id": "AAMkFXplanning=", "subject": "Planning" })).unwrap_or_else(|e| panic!("{e}"));
     rt.update(move |s, _| {
         s.on_meeting_notice_event(Ok(event));
     });
@@ -515,7 +515,7 @@ fn tick_and_drag(rt: &mut Runtime<Teams>) {
     settle(rt);
     tap(rt, "cal-list");
     settle(rt);
-    testing::tap_label(rt, "menuitemcheckbox", "Fixture Holidays");
+    testing::tap_label(rt, "menuitemcheckbox", "Holidays");
     settle(rt);
 }
 

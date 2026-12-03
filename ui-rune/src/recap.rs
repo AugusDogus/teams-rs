@@ -382,7 +382,7 @@ mod tests {
     use super::*;
 
     fn card(href: &str) -> RecordingCard {
-        RecordingCard { title: "Fixture sync".into(), href: href.into(), thumbnail_id: None, duration: Some("1:05".into()), file_name: None }
+        RecordingCard { title: "Sync".into(), href: href.into(), thumbnail_id: None, duration: Some("1:05".into()), file_name: None }
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_search_finds_words_or_the_speaker() {
-        let cue = VttCue { start: "0:00:05".into(), speaker: Some("Mira Fixture".into()), text: "The release train leaves Friday".into() };
+        let cue = VttCue { start: "0:00:05".into(), speaker: Some("Mira Holm".into()), text: "The release train leaves Friday".into() };
         assert!(matches(&cue, ""));
         assert!(matches(&cue, "friday"));
         assert!(matches(&cue, "mira"));

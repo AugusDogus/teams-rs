@@ -32,7 +32,7 @@ fn reveal(rt: &mut Runtime<Teams>, id: &str) {
 fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     // A quote holding one paragraph of three lines, with inline code and a
     // link, sent by us: nothing else in the bubble.
-    let html = "<blockquote><p><strong>Ana Fixture</strong> wrote at the stand-up this morning:<br>\
+    let html = "<blockquote><p><strong>Ana Ruiz</strong> wrote at the stand-up this morning:<br>\
                 run <code>cargo test --workspace</code> before tagging the release<br>\
                 and check <a href=\"https://example.com/build/42\">the nightly build</a> first</p></blockquote>";
     let message = serde_json::json!({

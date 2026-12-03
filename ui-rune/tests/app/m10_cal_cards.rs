@@ -135,7 +135,7 @@ fn the_all_day_bars_take_their_calendars_colour_without_its_name() {
     let holiday = element(&rt, "eva-fx-ev-holiday-4");
     assert!(is(holiday.fill, t.success, 0.18), "the shared calendar's colour: {:?}", holiday.fill);
     assert!(is(element(&rt, "eva-fx-ev-holiday-4-edge").fill, t.success, 1.0));
-    assert_eq!(texts(&rt, "eva-fx-ev-holiday-4"), ["Fixture holiday"], "without the calendar's name after it");
+    assert_eq!(texts(&rt, "eva-fx-ev-holiday-4"), ["Holiday"], "without the calendar's name after it");
     // One begun before the week has its mark there, not the edge.
     assert!(rt.find("eva-fx-ev-conference-0-edge").is_none());
     assert_eq!(texts(&rt, "eva-fx-ev-conference-0").first().map(String::as_str), Some("‹"));

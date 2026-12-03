@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 /// The signed-in user in the fixtures' calls (the fixtures' own user).
-pub const FIXTURE_ME: &str = "Alex Fixture";
+pub const FIXTURE_ME: &str = "Alex Brandt";
 
 /// One invented call.
 struct Call {
@@ -30,26 +30,26 @@ struct Call {
 
 const CALLS: [Call; 3] = [
     Call {
-        dir: "2026-10-28 09.30 Fixture design sync",
-        title: "Fixture design sync",
+        dir: "2026-10-28 09.30 Design sync",
+        title: "Design sync",
         started: "2026-10-28T09:30:00+00:00",
-        people: &["Alex Fixture", "Mira Fixture", "Sam Fixture"],
+        people: &["Alex Brandt", "Mira Holm", "Sam Lowe"],
         ms: 6_000,
         others: &[(0, 1_800), (4_000, 5_800)],
         me: &[(2_000, 3_800)],
-        speakers: &[(0, "Mira Fixture"), (4_000, "Sam Fixture")],
+        speakers: &[(0, "Mira Holm"), (4_000, "Sam Lowe")],
         transcript: Some(&[
-            ("0:00:00", "Mira Fixture", "Morning, the build is green again."),
-            ("0:00:02", "Alex Fixture", "Then the release train can leave on Friday."),
-            ("0:00:04", "Sam Fixture", "I'll write the notes for it."),
+            ("0:00:00", "Mira Holm", "Morning, the build is green again."),
+            ("0:00:02", "Alex Brandt", "Then the release train can leave on Friday."),
+            ("0:00:04", "Sam Lowe", "I'll write the notes for it."),
         ]),
         share: true,
     },
     Call {
-        dir: "2026-10-27 14.00 Fixture standup",
-        title: "Fixture standup",
+        dir: "2026-10-27 14.00 Standup",
+        title: "Standup",
         started: "2026-10-27T14:00:00+00:00",
-        people: &["Alex Fixture", "Mira Fixture"],
+        people: &["Alex Brandt", "Mira Holm"],
         ms: 3_000,
         others: &[(0, 1_500)],
         me: &[(1_500, 3_000)],
@@ -61,7 +61,7 @@ const CALLS: [Call; 3] = [
         dir: "2026-10-21 11.15 Fixture 1_1",
         title: "Fixture 1:1",
         started: "2026-10-21T11:15:00+00:00",
-        people: &["Alex Fixture", "Sam Fixture"],
+        people: &["Alex Brandt", "Sam Lowe"],
         ms: 2_000,
         others: &[],
         me: &[],

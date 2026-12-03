@@ -282,7 +282,7 @@ fn a_link_preview_is_a_card_and_ours_loses_it_by_its_cross_in_the_notes_chat_onl
     let mut rt = shown(notes());
     let card = within(&rt, &format!("m-{LINK_ROW}"));
     let texts: Vec<String> = card.iter().filter_map(|e| e.text.clone()).collect();
-    assert!(texts.iter().any(|t| t == "Fixture offsite agenda") && texts.iter().any(|t| t == "example.com"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Offsite agenda") && texts.iter().any(|t| t == "example.com"), "{texts:?}");
     let thumb = Pic::LinkThumb("https://www.example.com/offsite.png".to_owned());
     assert!(rt.state.m.read().media.holds(&thumb), "its picture is asked for");
     arrives(&mut rt, thumb, art::landscape("fx-offsite", 720, 320));

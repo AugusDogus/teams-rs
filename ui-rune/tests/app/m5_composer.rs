@@ -397,7 +397,7 @@ fn a_failed_send_is_kept_until_retried_or_given_up() {
     let page = MessagesPage {
         messages: serde_json::from_value(serde_json::json!([{
             "id": newer.to_string(), "type": "Message", "messagetype": "RichText/Html",
-            "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Alex Fixture",
+            "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Alex Brandt",
             "content": "<p>from my phone</p>", "composetime": "2026-10-30T10:00:00.000Z"
         }]))
         .unwrap_or_else(|e| panic!("{e}")),

@@ -26,7 +26,7 @@
  },
  {
   "id": "1761747200000",
-  "sender": "Alex Fixture",
+  "sender": "Alex Brandt",
   "sender_id": "fx-me",
   "html": "<p>Postmortem notes for last week's outage are in the Files tab.</p>",
   "time": "Oct 29, 10:13 AM",

@@ -56,7 +56,7 @@ pub struct SnoozeMenu {
 
 /// The made-up meetings `TEAMS_DEBUG_REMINDER` raises (invented, as the
 /// fixtures are).
-const DEBUG_SUBJECTS: [&str; 3] = ["Fixture design review", "Fixture release check-in", "Fixture planning"];
+const DEBUG_SUBJECTS: [&str; 3] = ["Design review", "Release check-in", "Planning"];
 
 impl Teams {
     /// The clock the reminders run on (the system's in a window).

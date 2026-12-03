@@ -28,7 +28,7 @@ pub const PICTURE_MSG: &str = "1761751060000";
 
 /// The text file: an invented rollout plan.
 pub fn plan_text() -> String {
-    let mut lines = vec!["# Fixture rollout plan".to_owned(), String::new(), "## Steps".to_owned()];
+    let mut lines = vec!["# Rollout plan".to_owned(), String::new(), "## Steps".to_owned()];
     for i in 1..=40 {
         lines.push(format!("{i}. Move the fixture ring {i} to the new build and watch it for a day."));
     }
@@ -46,7 +46,7 @@ pub fn capacity() -> Workbook {
     let width = head.len();
     let mut rows = vec![head];
     for r in 1..60 {
-        let mut line = vec![format!("Fixture squad {r}"), format!("Lead {r}")];
+        let mut line = vec![format!("Squad {r}"), format!("Lead {r}")];
         line.extend((0..width - 2).map(|m| ((r * 7 + m * 3) % 40 + 10).to_string()));
         rows.push(line);
     }
@@ -66,7 +66,7 @@ pub fn capacity() -> Workbook {
 pub fn shared() -> Teams {
     let mut s = crate::scenes::notes();
     let message = serde_json::json!({
-        "id": SHARED_MSG, "sender": "Alex Fixture", "sender_id": "fx-me", "html": "<p>The plan and the numbers.</p>",
+        "id": SHARED_MSG, "sender": "Alex Brandt", "sender_id": "fx-me", "html": "<p>The plan and the numbers.</p>",
         "time": "Oct 29, 9:20 AM", "iso": "2025-10-29T14:20:00.000Z", "from_me": true, "reactions": [], "images": [],
         "files": [
             {"name": "rollout-plan.md", "ext": "md", "url": PLAN_URL},
@@ -91,7 +91,7 @@ pub fn shared() -> Teams {
 pub fn picture_and_pdf() -> Teams {
     let mut s = crate::scenes::notes();
     let message = serde_json::json!({
-        "id": PICTURE_MSG, "sender": "Alex Fixture", "sender_id": "fx-me", "html": "<p>The diagram and the brief.</p>",
+        "id": PICTURE_MSG, "sender": "Alex Brandt", "sender_id": "fx-me", "html": "<p>The diagram and the brief.</p>",
         "time": "Oct 29, 9:21 AM", "iso": "2025-10-29T14:21:00.000Z", "from_me": true, "reactions": [], "images": [],
         "files": [
             {"name": "fixture-diagram.png", "ext": "png", "url": PICTURE_URL},

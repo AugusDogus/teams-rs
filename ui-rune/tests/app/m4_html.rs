@@ -98,7 +98,7 @@ fn a_quote_holds_its_paragraphs_and_a_rule_stands_alone() {
 #[test]
 fn inline_marks_links_and_mentions() {
     let blocks = parse(include_str!("../fixtures/html/inline.html"));
-    let text = "plain bold italic under struck a link Ana Fixture";
+    let text = "plain bold italic under struck a link Ana Ruiz";
     assert_eq!(
         blocks,
         vec![Block::Para(marked(
@@ -109,7 +109,7 @@ fn inline_marks_links_and_mentions() {
                 (18..23, Mark::Underline),
                 (24..30, Mark::Strike),
                 (31..37, Mark::Link("https://example.com/x".into())),
-                (38..49, Mark::Mention("3".into())),
+                (38..46, Mark::Mention("3".into())),
             ]
         ))]
     );

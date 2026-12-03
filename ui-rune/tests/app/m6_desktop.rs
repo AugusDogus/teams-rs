@@ -69,7 +69,7 @@ fn window(mode: Mode, record: &Record) -> Teams {
 fn message(id: i64, from: &str, mentions: &[&str]) -> PushMessage {
     PushMessage {
         id: id.to_string(),
-        sender_name: "Fixture Person".into(),
+        sender_name: "Jordan Price".into(),
         sender_mri: from.into(),
         content: "<p>Hello <b>there</b></p>".into(),
         message_type: "RichText/Html".into(),
@@ -107,7 +107,7 @@ fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is
     let mut s = window(Mode::Live, &record);
     assert!(s.desktop_live());
     s.on_pushes(pushed(DESIGN_REVIEW, message(NOW, SOMEONE, &[])));
-    assert_eq!(record.shown(), [(DESIGN_REVIEW.to_owned(), "Fixture Person in Design review".to_owned(), "Hello there".to_owned())]);
+    assert_eq!(record.shown(), [(DESIGN_REVIEW.to_owned(), "Jordan Price in Design review".to_owned(), "Hello there".to_owned())]);
 
     // Not for the chat on screen, nor our own, nor on Do not disturb, nor
     // with notifications off.
@@ -148,11 +148,11 @@ fn in_streamer_mode_a_notification_names_nobody_and_shows_no_face() {
     let mut s = window(Mode::Live, &record);
     s.m.write().prefs.streamer_mode = true;
     let mut msg = message(NOW, SOMEONE, &[]);
-    msg.content = "<p>Ask Fixture Person about it</p>".into();
+    msg.content = "<p>Ask Jordan Price about it</p>".into();
     s.on_pushes(pushed(DESIGN_REVIEW, msg));
     let asked = record.take();
     let [Asked::Show(shown)] = asked.as_slice() else { panic!("one notification: {asked:?}") };
-    let (person, chat) = (scramble("Fixture Person"), scramble("Design review"));
+    let (person, chat) = (scramble("Jordan Price"), scramble("Design review"));
     assert_eq!(shown.title, format!("{person} in {chat}"));
     assert_eq!(shown.body, format!("Ask {person} about it"));
     assert!(!matches!(shown.image, Some(Picture::Rgba(_))), "the app's icon, never the sender's picture");

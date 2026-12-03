@@ -1,7 +1,7 @@
 [
  {
   "id": "1761750000000",
-  "sender": "Alex Fixture",
+  "sender": "Alex Brandt",
   "sender_id": "fx-me",
   "html": "<p>Agenda for the fixture offsite: <a href=\"https://www.example.com/offsite\">https://www.example.com/offsite</a></p>",
   "time": "Oct 29, 9:00 AM",
@@ -23,16 +23,16 @@
   "links": [
    {
     "url": "https://www.example.com/offsite",
-    "title": "Fixture offsite agenda",
+    "title": "Offsite agenda",
     "description": "Two invented days, three invented workshops.",
     "image_url": "https://www.example.com/offsite.png"
    }
   ],
-  "links_raw": "[{\"url\":\"https://www.example.com/offsite\",\"previewenabled\":true,\"title\":\"Fixture offsite agenda\",\"description\":\"Two invented days, three invented workshops.\",\"imagePreview\":{\"previewurl\":\"https://www.example.com/offsite.png\"}}]"
+  "links_raw": "[{\"url\":\"https://www.example.com/offsite\",\"previewenabled\":true,\"title\":\"Offsite agenda\",\"description\":\"Two invented days, three invented workshops.\",\"imagePreview\":{\"previewurl\":\"https://www.example.com/offsite.png\"}}]"
  },
  {
   "id": "1761750300000",
-  "sender": "Alex Fixture",
+  "sender": "Alex Brandt",
   "sender_id": "fx-me",
   "html": "<!--picture-->",
   "time": "Oct 29, 9:05 AM",
@@ -50,7 +50,7 @@
  },
  {
   "id": "1761750600000",
-  "sender": "Alex Fixture",
+  "sender": "Alex Brandt",
   "sender_id": "fx-me",
   "html": "<p><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/40_f.png\" width=\"40\" height=\"40\" alt=\"😆\"></span></p>",
   "time": "Oct 29, 9:10 AM",
@@ -62,7 +62,7 @@
  },
  {
   "id": "1761750900000",
-  "sender": "Alex Fixture",
+  "sender": "Alex Brandt",
   "sender_id": "fx-me",
   "html": "<p>Remember to book the invented room.</p>",
   "time": "Oct 29, 9:15 AM",

@@ -71,7 +71,7 @@ pub fn calling(n: usize) -> (Teams, Arc<FakeDialer>) {
 /// The meeting's pre-join screen.
 pub fn prejoin() -> (Teams, Arc<FakeDialer>) {
     let (mut s, dialer) = calling(4);
-    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     (s, dialer)
 }
 
@@ -85,7 +85,7 @@ pub fn call_of(n: usize) -> (Teams, Arc<FakeCall>) {
 /// (which opens the camera's previews).
 pub fn joined(n: usize) -> (Teams, Arc<FakeDialer>, Arc<FakeCall>) {
     let (mut s, dialer) = calling(n);
-    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     s.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();
     call.with(|c| {
@@ -237,7 +237,7 @@ fn with_notes(t: &mut Teams, who: Option<teams_core::notes::edit::Attribution>) 
 
 /// The fixtures' writer of the notes: us.
 pub fn fixture_writer() -> teams_core::notes::edit::Attribution {
-    teams_core::notes::edit::Attribution { id: "fx-me@fixture.example".into(), name: "Alex Fixture".into(), email: "alex@fixture.example".into(), oid: "fx-me".into() }
+    teams_core::notes::edit::Attribution { id: "fx-me@fixture.example".into(), name: "Alex Brandt".into(), email: "alex@fixture.example".into(), oid: "fx-me".into() }
 }
 
 /// A meeting's notes page as its snapshot's text chunk has it: headings,
@@ -316,7 +316,7 @@ pub fn call_video(s: &mut Teams) {
 pub fn call_background(s: &mut Teams) {
     let (mut t, dialer) = calling(2);
     t.m.write().prefs.camera_background = teams_model::call::Background::Blur;
-    t.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    t.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     t.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();
     call.with(|c| {
@@ -347,7 +347,7 @@ pub fn with_meeting_window(mut s: Teams) -> Teams {
 pub fn prejoin_apart() -> (Teams, Teams, Arc<FakeDialer>) {
     let (s, dialer) = calling(4);
     let mut s = with_meeting_window(s);
-    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     let meeting = s.meeting_sibling(crate::windows::unattached());
     (s, meeting, dialer)
 }
@@ -357,7 +357,7 @@ pub fn prejoin_apart() -> (Teams, Teams, Arc<FakeDialer>) {
 pub fn call_apart(n: usize) -> (Teams, Teams, Arc<FakeCall>) {
     let (s, dialer) = calling(n);
     let mut s = with_meeting_window(s);
-    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     let mut meeting = s.meeting_sibling(crate::windows::unattached());
     meeting.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();
@@ -403,7 +403,7 @@ fn meeting_notes(s: &mut Teams) {
 pub fn call_elsewhere(s: &mut Teams) {
     let (mut t, dialer) = calling(6);
     t = with_meeting_window(t);
-    t.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    t.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     t.join_from_prejoin();
     let call = dialer.calls().pop().unwrap_or_default();
     call.with(|c| {

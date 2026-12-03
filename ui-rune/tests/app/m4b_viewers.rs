@@ -43,7 +43,7 @@ fn shown() -> Runtime<Teams> {
 fn a_text_files_card_shows_its_first_lines_and_opens_the_whole_file() {
     let mut rt = shown();
     let code = texts_under(&rt, &card_key(0)).join("\n");
-    assert!(code.contains("# Fixture rollout plan") && code.contains("5. Move the fixture ring 5") && code.ends_with('…'), "{code}");
+    assert!(code.contains("# Rollout plan") && code.contains("5. Move the fixture ring 5") && code.ends_with('…'), "{code}");
     assert!(!code.contains("6. Move"), "eight lines, no more: {code}");
     tap(&mut rt, &card_key(0));
     settle(&mut rt);
@@ -77,12 +77,12 @@ fn a_long_file_builds_only_the_lines_in_view() {
 fn a_workbooks_viewer_keeps_its_row_numbers_and_letters_while_the_cells_move() {
     let mut rt = shown();
     let card = texts_under(&rt, &card_key(1));
-    assert!(card.iter().any(|t| t == "Fixture squad 1") && card.iter().any(|t| t == "60 rows · 26 columns · 2 sheets"), "{card:?}");
+    assert!(card.iter().any(|t| t == "Squad 1") && card.iter().any(|t| t == "60 rows · 26 columns · 2 sheets"), "{card:?}");
     tap(&mut rt, &card_key(1));
     settle(&mut rt);
     let at = |rt: &Runtime<Teams>| {
         let number = text_at(rt, "sheet-rows-list/r1/", "2").rect;
-        let cell = text_at(rt, "sheet-rows-list/r1/", "Fixture squad 1").rect;
+        let cell = text_at(rt, "sheet-rows-list/r1/", "Squad 1").rect;
         let letter = text_at(rt, "sheet-head", "A").rect;
         (number, cell, letter)
     };

@@ -28,7 +28,7 @@ fn the_card_opens_the_recap_whose_transcript_says_why_it_isnt_there_offline() {
     let card = format!("rec-card-{RECORDING_MSG}");
     assert!(rt.find(&card).is_some());
     let words = texts_in(&rt, &card);
-    assert!(words.contains(&"Fixture sync".to_owned()) && words.contains(&"View recap".to_owned()) && words.contains(&"Transcript".to_owned()), "{words:?}");
+    assert!(words.contains(&"Sync".to_owned()) && words.contains(&"View recap".to_owned()) && words.contains(&"Transcript".to_owned()), "{words:?}");
     assert!(words.iter().any(|w| w.ends_with("· 1:05")), "when and how long: {words:?}");
     // Each of its three opens the recap.
     for part in ["rec-recap-", "rec-chip-", "rec-tile-"] {
@@ -49,7 +49,7 @@ fn the_transcript_read_lists_its_lines_and_the_search_finds_words_or_a_speaker()
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-0", "recap-cue-1", "recap-cue-2"]);
     let first = texts_in(&rt, "recap-cue-0");
     // Their initials (no picture of them is known), name, time and words.
-    assert_eq!(first, ["MF", "Mira Fixture", "0:00:03", "Morning, the build is green again."]);
+    assert_eq!(first, ["MH", "Mira Holm", "0:00:03", "Morning, the build is green again."]);
     rt.update(|s, _| s.ui.recaps.search.replace_text("friday"));
     settle(&mut rt);
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-1"]);
@@ -82,8 +82,8 @@ fn downloads_are_held_where_this_copy_writes_no_files() {
     let mut rt = shown(recap());
     tap(&mut rt, "recap-dl-video");
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
-    assert!(notice.contains("wasn't saved") && notice.contains("Fixture sync.mp4"), "{notice}");
+    assert!(notice.contains("wasn't saved") && notice.contains("Sync.mp4"), "{notice}");
     tap(&mut rt, "recap-dl-vtt");
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
-    assert!(notice.contains("Fixture sync.vtt wasn't saved"), "{notice}");
+    assert!(notice.contains("Sync.vtt wasn't saved"), "{notice}");
 }

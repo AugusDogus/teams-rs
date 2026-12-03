@@ -194,7 +194,7 @@ pub fn showcase() -> Teams {
     for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Clara Novak"), ("fx-sam", "Sam Adeyemi")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
-    s.open(Pane::Main, SHOWCASE, Some("Fixture showcase".to_owned()));
+    s.open(Pane::Main, SHOWCASE, Some("Showcase".to_owned()));
     if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
         conv.unread_after = Some(1_761_663_600_000);
     }

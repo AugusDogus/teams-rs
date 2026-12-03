@@ -59,7 +59,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     // gate holds before anything reaches it, so no preview or join starts.
     let (with_dialer, dialer) = calls::calling(3);
     let (mut s, _runtime) = testing::as_observer(with_dialer);
-    s.start_call(MEETING_URL, Some("Fixture stand-up".to_owned()));
+    s.start_call(MEETING_URL, Some("Stand-up".to_owned()));
     s.start_direct_call("fx-mira", None);
     assert!(s.m.read().call.prejoin.is_none() && s.m.read().call.call.is_none());
     assert_eq!(s.notice_text(), Some(Held::Observer.notice("Calling someone").as_str()));
@@ -78,7 +78,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
 fn the_prejoin_screen_chooses_devices_and_joins_with_them() {
     let (s, dialer) = calls::prejoin();
     let mut rt = shown(s);
-    assert_eq!(element(&rt, "prejoin-title").text.as_deref(), Some("Fixture stand-up"));
+    assert_eq!(element(&rt, "prejoin-title").text.as_deref(), Some("Stand-up"));
     assert!(!rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on), "the microphone starts off, as the GPUI app's");
     tap(&mut rt, "prejoin-mic");
     assert!(rt.state.m.read().call.prejoin.as_ref().is_some_and(|p| p.mic_on));

@@ -392,7 +392,7 @@ fn the_calendars_menu_ticks_shared_calendars_for_this_window_only() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::CalendarsMenu));
     let generation = rt.state.m.read().calendar.load_gen;
-    tap_label(&mut rt, "menuitemcheckbox", "Fixture Holidays");
+    tap_label(&mut rt, "menuitemcheckbox", "Holidays");
     settle(&mut rt);
     assert!(rt.state.m.read().prefs.shown_calendars.contains(&"fx-cal-hol".to_owned()));
     assert_eq!(rt.state.svc.cache.read("prefs.json").ok().flatten(), file, "an offline window's prefs.json as read, never written");
@@ -475,7 +475,7 @@ fn the_dialog_is_as_tall_as_what_it_holds_up_to_its_cap() {
     escape(&mut rt);
     // A long invitation: the dialog stops at 720, the invitation
     // scrolling in its card inside it.
-    let paragraphs: String = (1..=60).map(|i| format!("<p>Fixture agenda item {i}.</p>")).collect();
+    let paragraphs: String = (1..=60).map(|i| format!("<p>Agenda item {i}.</p>")).collect();
     let detail: teams_core::api::models::GraphEvent =
         serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
     rt.update_if(|s, _| s.on_event_detail(Ok(detail)));

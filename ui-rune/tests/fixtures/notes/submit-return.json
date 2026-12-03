@@ -12,7 +12,7 @@
               "marker": {"refType": 1},
               "props": {
                 "markerId": "<uuid>",
-                "attribution": {"id": "fx-me@fixture.example", "name": "Alex Fixture", "timestamp": "<minute>", "email": "alex@fixture.example", "oid": "fx-me", "dataSource": 0},
+                "attribution": {"id": "fx-me@fixture.example", "name": "Alex Brandt", "timestamp": "<minute>", "email": "alex@fixture.example", "oid": "fx-me", "dataSource": 0},
                 "nodeType": "Paragraph",
                 "list!reference": "0;list!fx-agenda;0"
               }

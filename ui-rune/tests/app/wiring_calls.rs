@@ -38,7 +38,7 @@ fn scrambled_and_blurred(rt: &Runtime<Teams>, under: &str, name: &str) -> usize 
 fn a_call_draws_its_people_scrambled_and_blurred() {
     let rt = streaming("call-4");
     assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-mira", "Mira Okafor") > 0, "Mira's tile");
-    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-me", "Alex Fixture") > 0, "ours");
+    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-me", "Alex Brandt") > 0, "ours");
     let rt = streaming("call-people");
     assert!(scrambled_and_blurred(&rt, "call-person-8:orgid:fx-lena", "Lena Hoffmann") > 0, "the people panel");
     let rt = streaming("call-incoming");
@@ -51,11 +51,11 @@ fn a_call_draws_its_people_scrambled_and_blurred() {
 #[test]
 fn a_recordings_speakers_are_scrambled_and_blurred() {
     let rt = streaming("recap");
-    assert!(scrambled_and_blurred(&rt, "recap-transcript", "Alex Fixture") > 0, "the recap's speaker");
+    assert!(scrambled_and_blurred(&rt, "recap-transcript", "Alex Brandt") > 0, "the recap's speaker");
     #[cfg(feature = "calls")]
     {
         let rt = streaming("recording");
-        assert!(scrambled_and_blurred(&rt, "rec-cue-", "Sam Fixture") > 0, "a recording's speaker");
+        assert!(scrambled_and_blurred(&rt, "rec-cue-", "Sam Lowe") > 0, "a recording's speaker");
     }
 }
 

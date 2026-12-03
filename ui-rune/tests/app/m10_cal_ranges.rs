@@ -37,7 +37,7 @@ fn week_before() -> Range {
 
 /// An invented meeting of the week after the fixtures'.
 fn next_weeks() -> Vec<EventVm> {
-    vec![fx::event("fx-ev-kickoff", "Fixture kickoff", at(3, 10, 0), at(3, 11, 0))]
+    vec![fx::event("fx-ev-kickoff", "Kickoff", at(3, 10, 0), at(3, 11, 0))]
 }
 
 /// The newest fetch asked for.
@@ -73,7 +73,7 @@ fn a_range_seen_is_drawn_at_once_and_fetched_fresh_behind() {
     assert!(asked(&rt) > before, "and fetched fresh behind");
     // The fresh fetch replaces it when in.
     let mut fresh = next_weeks();
-    fresh.push(fx::event("fx-ev-retro", "Fixture retro", at(5, 15, 0), at(5, 16, 0)));
+    fresh.push(fx::event("fx-ev-retro", "Retro", at(5, 15, 0), at(5, 16, 0)));
     let range = rt.state.ui.cal.range();
     let generation = asked(&rt);
     land(&mut rt, range, generation, Ahead::Both, Ok(fresh), Vec::new(), true);
@@ -146,7 +146,7 @@ fn a_change_of_the_calendars_shown_drops_what_is_held() {
     assert!(rt.state.m.read().calendar.cache.holds(next_week()));
     tap(&mut rt, "cal-list");
     settle(&mut rt);
-    testing::tap_label(&mut rt, "menuitemcheckbox", "Fixture Holidays");
+    testing::tap_label(&mut rt, "menuitemcheckbox", "Holidays");
     settle(&mut rt);
     assert!(!rt.state.m.read().calendar.cache.holds(next_week()), "every range held may be stale");
     assert!(asked(&rt) > ahead, "and the days shown are fetched");

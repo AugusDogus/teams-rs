@@ -52,7 +52,7 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
     tap(&mut rt, "ev-send");
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some("Give the event a title."));
-    rt.update(|s, _| s.ui.new_event.title = TextEdit::new("Fixture kickoff"));
+    rt.update(|s, _| s.ui.new_event.title = TextEdit::new("Kickoff"));
     rt.update(|s, _| s.ui.menus.notice = None);
     tap(&mut rt, "ev-send");
     settle(&mut rt);
@@ -61,7 +61,7 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
     assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Saving an event").as_str()));
     let form = rt.state.ui.layers.new_event_form.as_ref().expect("still open");
     assert!(!form.sending, "nothing on its way");
-    assert_eq!(rt.state.ui.new_event.title.text, "Fixture kickoff", "the title kept");
+    assert_eq!(rt.state.ui.new_event.title.text, "Kickoff", "the title kept");
     assert!(Held::Observer.notice("Saving an event").contains("read-only beside teams-client"));
     // With people invited it is an invitation, held the same way.
     rt.update(|s, _| s.add_event_attendee(fx::people()[0].clone(), false));
@@ -75,7 +75,7 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
 fn an_end_before_its_start_is_refused_before_the_gate() {
     let mut rt = opened();
     rt.update(|s, _| {
-        s.ui.new_event.title = TextEdit::new("Fixture kickoff");
+        s.ui.new_event.title = TextEdit::new("Kickoff");
         s.edit_draft(|d| d.end = d.start);
     });
     tap(&mut rt, "ev-send");

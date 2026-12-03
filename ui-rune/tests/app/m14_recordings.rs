@@ -24,8 +24,8 @@ use teams_rune::testing::{self, element, keys, settle, tap};
 use teams_rune::video::{FakeClock, Source, VideoPlayer};
 use teams_rune::{Pane, Teams};
 
-const DESIGN: &str = "2026-10-28 09.30 Fixture design sync";
-const STANDUP: &str = "2026-10-27 14.00 Fixture standup";
+const DESIGN: &str = "2026-10-28 09.30 Design sync";
+const STANDUP: &str = "2026-10-27 14.00 Standup";
 const ONE_ON_ONE: &str = "2026-10-21 11.15 Fixture 1_1";
 
 fn shown(state: Teams) -> Runtime<Teams> {
@@ -68,7 +68,7 @@ fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
     let rt = shown(recordings());
     assert_eq!(keys(&rt, "rec-card-"), [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE)]);
     let card = texts_in(&rt, &card_key(DESIGN));
-    assert_eq!(card[0], "Fixture design sync");
+    assert_eq!(card[0], "Design sync");
     assert!(card[1].ends_with("· 0:06 · 3 people"), "{card:?}");
     assert_eq!(status(&rt, DESIGN), "Transcript ready");
     assert_eq!(status(&rt, STANDUP), "No transcript yet");
@@ -100,8 +100,8 @@ fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     assert!(rt.find("recording").is_some() && rt.find("recordings-grid").is_none());
     assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0", "rec-cue-1", "rec-cue-2"]);
     assert_eq!(keys(&rt, "rec-tile-"), ["rec-tile-0", "rec-tile-1", "rec-tile-2"]);
-    let named: Vec<String> = (0..3).flat_map(|n| texts_in(&rt, &format!("rec-tile-{n}"))).filter(|t| t.ends_with("Fixture")).collect();
-    assert_eq!(named, ["Alex Fixture", "Mira Fixture", "Sam Fixture"], "us first");
+    let named: Vec<String> = (0..3).flat_map(|n| texts_in(&rt, &format!("rec-tile-{n}"))).filter(|t| ["Alex Brandt", "Mira Holm", "Sam Lowe"].contains(&t.as_str())).collect();
+    assert_eq!(named, ["Alex Brandt", "Mira Holm", "Sam Lowe"], "us first");
     // teams-call's player, paused at the start.
     let player = rt.state.recording_player(DESIGN).map(|v| v.shown);
     assert!(player.is_some_and(|s| !s.playing && s.duration_ms == 6_000), "{player:?}");
@@ -132,15 +132,15 @@ fn the_transcript_and_the_tiles_follow_the_players_clock() {
     ticks(&mut rt, 1);
     assert_eq!(rt.state.recording_cue(DESIGN), Some(1));
     assert_eq!(rt.state.ui.recordings.followed, Some(1), "brought to the top");
-    assert_eq!(lit(&rt), ["Alex Fixture"], "we were talking");
+    assert_eq!(lit(&rt), ["Alex Brandt"], "we were talking");
     clock.set(|c| c.position = Duration::from_millis(4_600));
     ticks(&mut rt, 1);
     assert_eq!(rt.state.recording_cue(DESIGN), Some(2));
-    assert_eq!(lit(&rt), ["Sam Fixture"], "the dominant speaker, while the others' sound was on");
+    assert_eq!(lit(&rt), ["Sam Lowe"], "the dominant speaker, while the others' sound was on");
     assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:04 / 0:06"));
     clock.set(|c| c.position = Duration::from_millis(500));
     ticks(&mut rt, 1);
-    assert_eq!(lit(&rt), ["Mira Fixture"]);
+    assert_eq!(lit(&rt), ["Mira Holm"]);
     // A line's time plays from there.
     clock.set(|c| c.playing = false);
     tap(&mut rt, "rec-seek-2");
@@ -181,7 +181,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     assert!(texts_in(&rt, "rec-transcript").contains(&"the speech model didn't come".to_owned()));
     // Written: the transcript is read as the queue lets it go.
     let written = rt.state.ui.recordings.root.join(STANDUP).join("transcript.vtt");
-    std::fs::write(&written, "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\n<v Mira Fixture>Short one today.</v>\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&written, "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\n<v Mira Holm>Short one today.</v>\n").unwrap_or_else(|e| panic!("{e}"));
     set(&mut rt, None);
     assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0"]);
     assert!(texts_in(&rt, "rec-transcribe").contains(&"Transcribe again".to_owned()));

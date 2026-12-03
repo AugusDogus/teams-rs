@@ -94,7 +94,7 @@ fn a_middle_drag_scrolls_an_events_invitation_and_a_drag_over_it_still_selects()
     use teams_model::calendar::CalView;
     let mut rt = testing::runtime_sized(testing::calendar::shown(CalView::WorkWeek), (1200.0, 900.0));
     settle(&mut rt);
-    let paragraphs: String = (1..=60).map(|i| format!("<p>Fixture agenda item {i}.</p>")).collect();
+    let paragraphs: String = (1..=60).map(|i| format!("<p>Agenda item {i}.</p>")).collect();
     let detail: teams_core::api::models::GraphEvent =
         serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
     rt.update(move |s, _| {
@@ -110,7 +110,7 @@ fn a_middle_drag_scrolls_an_events_invitation_and_a_drag_over_it_still_selects()
     assert!(rt.state.ui.layers.event_modal.is_some(), "the dialog stays");
     settle(&mut rt);
     let selected = drag_select(&mut rt, "ev-dlg-body", "ev-body.", true);
-    assert!(selected.is_some_and(|t| t.contains("Fixture agenda item")), "the invitation's text selects");
+    assert!(selected.is_some_and(|t| t.contains("Agenda item")), "the invitation's text selects");
 }
 
 /// The x of a point along `y` from `from` to `to` that a primary click

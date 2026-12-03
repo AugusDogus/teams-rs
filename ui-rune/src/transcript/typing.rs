@@ -76,7 +76,7 @@ impl TypingLine {
     }
 }
 
-/// "Ana" of "Ana Fixture".
+/// "Ana" of "Ana Ruiz".
 fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
 }

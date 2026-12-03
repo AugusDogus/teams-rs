@@ -180,7 +180,7 @@ fn a_picture_chosen_in_a_call_waits_for_the_packs_too() {
     let (s, dialer) = calls::calling(2);
     let mut rt = testing::runtime(s);
     rt.update(|s, _| {
-        s.start_call(calls::MEETING_URL, Some("Fixture stand-up".to_owned()));
+        s.start_call(calls::MEETING_URL, Some("Stand-up".to_owned()));
         s.join_from_prejoin();
     });
     settle(&mut rt);

@@ -355,22 +355,22 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
     rt.update(|s, _| s.toggle_call_side(teams_rune::call::controls::CallSide::People));
     settle(&mut rt);
     shows_press(&mut rt, "call-add-people");
-    let adding = "Adding Ada Fixture to the call…";
+    let adding = "Adding Ada Kerr to the call…";
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Ok("19:fx-group@thread.v2".into()));
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Ok("19:fx-group@thread.v2".into()));
     });
     assert_eq!(rt.state.notice_text(), None, "added: the notice goes");
     assert_eq!(rt.state.m.read().call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Err(anyhow::anyhow!("the service said 403")));
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::anyhow!("the service said 403")));
     });
-    assert_eq!(rt.state.notice_text(), Some("Couldn't add Ada Fixture: the service said 403"));
+    assert_eq!(rt.state.notice_text(), Some("Couldn't add Ada Kerr: the service said 403"));
     // A refusal keeps the gate's words.
     rt.update(|s, _| {
         s.notify("held");
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Fixture", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None })));
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None })));
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
 }
