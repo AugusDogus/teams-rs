@@ -243,7 +243,15 @@ its words name with an `@` are tagged as pasted words' are
 (`note_pasted_mentions`, among the chat's own members; before 2026-12-03
 an inserted `@Miles Carrington` was words alone, and Augie's draft went
 untagged). A channel's members are asked for as the channel opens, so a
-draft inserted before they have come names no one. (It was "Use"
+draft inserted before they have come names no one. A draft's files
+(`attachments`: a name and an address under the feed's own) are fetched
+at Insert with the feed's token and staged as dropped ones are, a
+picture set in the message after the words and any other file a card in
+the box, under the names the feed gave; one file not had and nothing
+goes in, the reason said (`fetch_suggested_files`, `Source::file`). The
+token is sent to no address but one under the feed's
+(`Source::file_url`), whatever the list names. A row says how many files
+a draft has, and its words shown whole name them. (It was "Use"
 until 2026-12-03, which Augie read as something that might send; its tip
 says nothing is sent.) The cross is for good: the feed is told, and its
 tip says so. The feed is told when one is
@@ -327,8 +335,13 @@ card pressed, which opened the post's thread with the card over the
 thread's box, and Insert from the channel, which put the words in the
 thread's box and left the channel's empty. Larkspur Studio's drafts carried
 no `reply_to` that morning; by 09:40 three of its seven did (asked of the
-Mac Studio's orchestrator), and the feed had an `attachments` field,
-empty on every draft, which nothing here reads. Not
+Mac Studio's orchestrator). Files, the same day, against the stand-in
+feed in the notes chat: a draft with a picture and a text file put in
+the box with both, one whose file answered 404 and one whose file was
+at another host both refused with the reason and the box left empty.
+Studio's own feed had no draft with a file then (its agent had tried
+one and removed it), so its files have not been fetched from here, and
+no draft's file has been sent. Not
 yet: a real draft inserted and sent from the app Augie runs, the list's
 rows by the arrow keys (the stash's have them), and a chat's own row in
 the sidebar says nothing of a draft waiting.

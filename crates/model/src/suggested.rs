@@ -11,7 +11,10 @@
 //!     "id": "a stable id", "conversation": "19:...@thread.v2",
 //!     "text": "the message, as markdown", "title": "a short label",
 //!     "reply_to": "a message id", "link": "https://...",
-//!     "updated": "2026-12-02T21:28:26Z" } ] }
+//!     "updated": "2026-12-02T21:28:26Z",
+//!     "attachments": [ { "id": "f1", "name": "home.png",
+//!       "content_type": "image/png", "size": 4641,
+//!       "url": "<the feed's address>/<draft id>/files/f1" } ] } ] }
 //! ```
 //!
 //! `id`, `text` and a chat are needed; the rest is optional. The chat is
@@ -35,6 +38,31 @@ pub struct SuggestedDraft {
     pub title: Option<String>,
     /// Where the suggestion can be read at its source.
     pub link: Option<String>,
+    /// The files it comes with, which go into the box with its words.
+    pub attachments: Vec<DraftFile>,
+}
+
+/// A file a draft comes with: its name, and where the feed gives its
+/// bytes (asked for with the feed's token; `teams_core::draft_feed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFile {
+    pub name: String,
+    pub url: String,
+    /// Its size in bytes, where the feed says.
+    pub size: Option<u64>,
+}
+
+impl DraftFile {
+    /// Whether the composer sets it in the message as a picture (the
+    /// kinds it stages as one); anything else goes as a file.
+    pub fn is_picture(&self) -> bool {
+        is_picture_name(&self.name)
+    }
+}
+
+/// Whether a file of this name is one the composer stages as a picture.
+pub fn is_picture_name(name: &str) -> bool {
+    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"))
 }
 
 impl SuggestedDraft {
@@ -112,6 +140,18 @@ struct RawDraft {
     title: Option<String>,
     #[serde(default)]
     link: Option<String>,
+    #[serde(default)]
+    attachments: Vec<RawFile>,
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
 }
 
 impl Feed {
@@ -119,7 +159,8 @@ impl Feed {
 
     /// A feed's answer as its drafts. An entry without an id, words or a
     /// chat is left out and counted, so one bad entry does not hide the
-    /// rest.
+    /// rest; so is one with a file that has no name or address, which
+    /// could only be sent without it.
     pub fn parse(json: &str) -> Result<Feed, FeedError> {
         let raw: RawFeed = serde_json::from_str(json).map_err(|e| FeedError::Malformed(e.to_string()))?;
         match raw.version {
@@ -153,7 +194,8 @@ impl Feed {
                 };
                 // Only a web link is opened from the app.
                 let link = filled(draft.link).filter(|link| link.starts_with("https://"));
-                Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link })
+                let attachments = draft.attachments.into_iter().map(|file| Some(DraftFile { name: filled(file.name)?, url: filled(file.url)?, size: file.size })).collect::<Option<Vec<_>>>()?;
+                Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link, attachments })
             })
             .collect();
         Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out: listed - drafts.len(), drafts })
@@ -177,12 +219,31 @@ mod tests {
         assert_eq!((feed.source.as_str(), feed.left_out, feed.drafts.len()), ("Larkspur Studio", 0, 3));
         assert_eq!(
             feed.drafts[0],
-            SuggestedDraft { id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()) }
+            SuggestedDraft { id: "n1".into(), conversation: "19:abc@thread.v2".into(), reply_to: Some("1796".into()), text: "Here's the list.\n\n- one".into(), title: Some("ProdCal list".into()), link: Some("https://studio.larkspur.example/n/n1".into()), attachments: vec![] }
         );
         // A Teams link names the chat, and the message answered.
         assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
         assert_eq!((feed.drafts[2].conversation.as_str(), feed.drafts[2].reply_to.as_deref(), feed.drafts[2].link.as_deref()), ("19:ghi@unq.gbl.spaces", None, None));
         assert_eq!((feed.drafts[0].summary(), feed.drafts[1].summary()), ("ProdCal list".to_string(), "Thanks!".to_string()));
+    }
+
+    #[test]
+    fn a_draft_comes_with_its_files() {
+        let feed = Feed::parse(
+            r#"{"version":1,"drafts":[
+                {"id":"f1","conversation":"19:abc@thread.v2","text":"Logos attached.","attachments":[
+                    {"id":"nyf_1","name":"home.PNG","content_type":"image/png","size":4641,"url":"https://feed.example/feed/f1/files/nyf_1"},
+                    {"id":"nyf_2","name":"terms.pdf","url":"https://feed.example/feed/f1/files/nyf_2"}]},
+                {"id":"f2","conversation":"19:abc@thread.v2","text":"None.","attachments":[]},
+                {"id":"f3","conversation":"19:abc@thread.v2","text":"A file with no address.","attachments":[{"name":"lost.pdf"}]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!((feed.drafts.len(), feed.left_out), (2, 1));
+        let files = &feed.drafts[0].attachments;
+        assert_eq!(files.iter().map(|f| (f.name.as_str(), f.size, f.is_picture())).collect::<Vec<_>>(), [("home.PNG", Some(4641), true), ("terms.pdf", None, false)]);
+        assert_eq!(files[0].url, "https://feed.example/feed/f1/files/nyf_1");
+        assert!(feed.drafts[1].attachments.is_empty());
     }
 
     #[test]

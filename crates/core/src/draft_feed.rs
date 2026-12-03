@@ -64,6 +64,8 @@ pub enum Failure {
     Unreachable(String),
     /// An answer too large to be a list of drafts.
     TooLarge,
+    /// A draft's file larger than is taken.
+    FileTooLarge,
 }
 
 impl std::fmt::Display for Failure {
@@ -74,11 +76,14 @@ impl std::fmt::Display for Failure {
             Failure::Status(code) => write!(f, "it answered HTTP {code}"),
             Failure::Unreachable(why) => write!(f, "it could not be reached ({why})"),
             Failure::TooLarge => write!(f, "its answer is larger than {} MB, which no list of drafts is", LIMIT / 1_000_000),
+            Failure::FileTooLarge => write!(f, "the file is larger than {} MB, the most taken from a feed", FILE_LIMIT / 1_000_000),
         }
     }
 }
 
 const LIMIT: usize = 4_000_000;
+/// The most one of a draft's files may be (Larkspur Studio's are 4 MB at most).
+const FILE_LIMIT: usize = 32_000_000;
 const URL_FILE: &str = "draft-feed.url";
 const TOKEN_FILE: &str = "draft-feed.token";
 
@@ -177,6 +182,38 @@ impl Source {
             code => Err(Failure::Status(code)),
         }
     }
+
+    /// Where a draft's file is asked for, if that is the feed's to give:
+    /// an address under the feed's own (its host, and its path before the
+    /// file's). The list is the feed's word, and names any address it
+    /// likes; the token goes to the feed's and nowhere else.
+    fn file_url(&self, url: &str) -> Result<reqwest::Url, Failure> {
+        let (feed, file) = (Self::check(&self.url)?, Self::check(url)?);
+        let under = format!("{}/", feed.path().trim_end_matches('/'));
+        if file.origin() == feed.origin() && file.path().starts_with(&under) {
+            Ok(file)
+        } else {
+            Err(Failure::Address(format!("the file's address ({url}) is not under the feed's ({}), and the feed's token is sent nowhere else", self.url)))
+        }
+    }
+
+    /// The bytes of a file a draft comes with (`DraftFile::url`).
+    pub async fn file(&self, url: &str) -> Result<Vec<u8>, Failure> {
+        let response = self.request(reqwest::Method::GET, self.file_url(url)?)?.send().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        match response.status().as_u16() {
+            200 => {}
+            code @ (401 | 403) => return Err(Failure::Refused(code)),
+            code => return Err(Failure::Status(code)),
+        }
+        if response.content_length().is_some_and(|n| n as usize > FILE_LIMIT) {
+            return Err(Failure::FileTooLarge);
+        }
+        let bytes = response.bytes().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        if bytes.len() > FILE_LIMIT {
+            return Err(Failure::FileTooLarge);
+        }
+        Ok(bytes.to_vec())
+    }
 }
 
 /// Write `text` to `path`, readable by the user alone from the start.
@@ -201,6 +238,28 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_asked_for_only_under_the_feeds_own_address() {
+        let source = Source { url: "https://studio.larkspur.example/api/needs-you/feed".into(), token: "t".into() };
+        assert!(source.file_url("https://studio.larkspur.example/api/needs-you/feed/ny_1/files/nyf_1").is_ok());
+        for elsewhere in [
+            "https://evil.example/api/needs-you/feed/ny_1/files/nyf_1",
+            "https://studio.larkspur.example.evil.example/api/needs-you/feed/x",
+            "https://studio.larkspur.example/api/other",
+            "https://studio.larkspur.example/api/needs-you/feedback/x",
+            "https://studio.larkspur.example/api/needs-you/feed/../../secrets",
+            "http://studio.larkspur.example/api/needs-you/feed/ny_1/files/nyf_1",
+            "https://studio.larkspur.example:8443/api/needs-you/feed/ny_1/files/nyf_1",
+            "file:///etc/passwd",
+        ] {
+            assert!(matches!(source.file_url(elsewhere), Err(Failure::Address(_))), "{elsewhere}");
+        }
+        // A feed on this computer gives its files there.
+        let local = Source { url: "http://127.0.0.1:8747/feed/".into(), token: String::new() };
+        assert!(local.file_url("http://127.0.0.1:8747/feed/n1/files/f1").is_ok());
+        assert!(local.file_url("http://127.0.0.1:9000/feed/n1/files/f1").is_err());
+    }
 
     #[test]
     fn a_feed_is_read_over_https_or_from_this_computer() {

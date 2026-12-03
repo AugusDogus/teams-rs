@@ -8,7 +8,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 use teams_core::draft_feed::{Fetched, Outcome, Source};
-use teams_model::suggested::{Feed, SuggestedDraft};
+use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
 
 /// How often a feed is asked for its list.
 const ASK_EVERY: Duration = Duration::from_secs(60);
@@ -40,6 +40,11 @@ pub(in crate::ui) struct Suggested {
     read_once: bool,
     /// The draft whose words are shown whole under its row of the list.
     previewed: Option<String>,
+    /// The files of drafts being put in a box, by their address: fetched
+    /// at Insert, and handed to the box with the words.
+    files: HashMap<String, Vec<u8>>,
+    /// The drafts whose files are being fetched.
+    fetching: HashSet<String>,
     /// Why the last asking came to nothing, as last said in a toast.
     pub problem: Option<String>,
     /// When the feed last answered.
@@ -165,6 +170,8 @@ impl AppRoot {
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
         suggested.announced.retain(|id| listed.contains(id.as_str()));
         suggested.unreached.retain(|id| listed.contains(id.as_str()));
+        let wanted: HashSet<&str> = feed.drafts.iter().flat_map(|draft| draft.attachments.iter().map(|file| file.url.as_str())).collect();
+        suggested.files.retain(|url, _| wanted.contains(url.as_str()));
         // What a feed lists as the app starts is in the sidebar's Drafts,
         // unannounced: a toast is for a draft that arrives.
         let arrived = std::mem::replace(&mut suggested.read_once, true);
@@ -219,14 +226,18 @@ impl AppRoot {
         if !chat!(self).selected.as_deref().is_some_and(|selected| draft.is_for(selected)) {
             return;
         }
-        // In the thread it answers, the box is already the reply's.
-        if self.pane == Pane::Thread {
-            return self.place_suggested(&draft, None, cx);
-        }
         if chat!(self).editing_msg.is_some() {
             self.status = Some("A suggested draft can't go into a message being edited. Finish or cancel the edit first; the draft is still here.".into());
             cx.notify();
             return;
+        }
+        // Its files first: it goes in the box whole, or not yet.
+        if draft.attachments.iter().any(|file| !self.suggested.files.contains_key(&file.url)) {
+            return self.fetch_suggested_files(&draft, cx);
+        }
+        // In the thread it answers, the box is already the reply's.
+        if self.pane == Pane::Thread {
+            return self.place_suggested(&draft, None, cx);
         }
         match draft.reply_to.clone() {
             None => self.place_suggested(&draft, None, cx),
@@ -245,6 +256,52 @@ impl AppRoot {
                 }
             },
         }
+    }
+
+    /// Fetch the files `draft` comes with, then put it in the box of the
+    /// pane it was asked into, if that still shows its chat. One file not
+    /// had and nothing goes in: a message that was to carry a file is not
+    /// left in the box without it, to be sent that way unnoticed.
+    fn fetch_suggested_files(&mut self, draft: &SuggestedDraft, cx: &mut Context<Self>) {
+        let Some(source) = self.suggested.source.clone() else { return };
+        if !self.suggested.fetching.insert(draft.id.clone()) {
+            return;
+        }
+        let wanted: Vec<DraftFile> = draft.attachments.iter().filter(|file| !self.suggested.files.contains_key(&file.url)).cloned().collect();
+        let (id, pane) = (draft.id.clone(), self.pane);
+        let from = if self.suggested.name.is_empty() { "the draft feed".to_string() } else { self.suggested.name.clone() };
+        cx.notify();
+        self.spawn_api(
+            cx,
+            async move {
+                let mut got: Vec<(String, Vec<u8>)> = Vec::new();
+                for file in wanted {
+                    match source.file(&file.url).await {
+                        Ok(bytes) => got.push((file.url, bytes)),
+                        Err(why) => return Ok(Err((file.name, why.to_string()))),
+                    }
+                }
+                Ok(Ok(got))
+            },
+            move |this, answer, cx| {
+                this.suggested.fetching.remove(&id);
+                let failed = match answer {
+                    Ok(Ok(got)) => {
+                        this.suggested.files.extend(got);
+                        this.enter(pane);
+                        this.use_suggested(&id, cx);
+                        None
+                    }
+                    Ok(Err((name, why))) => Some(format!("its file {name} could not be fetched from {from}: {why}")),
+                    Err(e) => Some(format!("its files could not be fetched from {from}: the request did not finish ({e:#})")),
+                };
+                if let Some(why) = failed {
+                    log::warn!("draft feed: draft {id} was not put in the box: {why}");
+                    this.status = Some(format!("The draft was not put in the box: {why}. Nothing was changed, and the draft is still on its card; press Insert to try again."));
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// The draft into the box as an answer to the message at `loc`: a
@@ -284,7 +341,27 @@ impl AppRoot {
         let Some(conversation) = chat!(self).selected.clone() else { return };
         // (A box just opened holds its chat's words at the next frame.)
         let current = chat!(self).pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx));
-        let next = teams_model::stash::Stash::restored_text(&current, draft.text.trim(), 0);
+        // Its files, staged as dropped ones are: a picture set in the
+        // message after the words (its token on a line of its own), any
+        // other file a card in the box.
+        let pictures_in_box = chat!(self).editing_images.len() + chat!(self).pending_images.len();
+        // (Under the names the feed gave them: those are the draft's, not
+        // this computer's, which is what the names' setting hides.)
+        let anonymise = false;
+        let mut text = draft.text.trim().to_string();
+        let mut pictures = 0;
+        for file in &draft.attachments {
+            let Some(bytes) = self.suggested.files.remove(&file.url) else { continue };
+            if file.is_picture() {
+                pictures += 1;
+                text.push_str(&format!("\n{}", crate::util::image_token(pictures)));
+                let (format, dims) = (guess_image_format(&bytes), image_dimensions(&bytes));
+                chat!(self).pending_images.push(PendingImage::new(bytes, format, dims, file.name.clone(), anonymise));
+            } else {
+                chat!(self).pending_files.push(PendingFile::new(bytes, file.name.clone(), anonymise));
+            }
+        }
+        let next = teams_model::stash::Stash::restored_text(&current, &text, pictures_in_box);
         // The people it names with an `@` are tagged, as pasted words' are.
         self.note_pasted_mentions(&draft.text);
         self.drafts.insert(conversation.clone(), next.clone());
@@ -419,6 +496,7 @@ impl AppRoot {
                 .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
                 .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{kind} from {from}")))
                 .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-draft", move |d| d.text_color(lit)).child(summary.clone()))
+                .children(self.suggested_files_mark(draft, &t))
                 .children(many.then(|| {
                     h_flex()
                         .flex_none()
@@ -469,6 +547,8 @@ impl AppRoot {
         let (use_id, dismiss_id) = (draft.id.clone(), draft.id.clone());
         // While its message is being found, Use waits.
         let seeking = self.suggested.seeking.as_ref().is_some_and(|seeking| seeking.draft == draft.id);
+        let fetching = self.suggested.fetching.contains(&draft.id);
+        let (waiting, seeking) = (seeking || fetching, seeking);
         let (hover_bg, use_bg, use_hover) = (t.overlay, t.overlay, t.overlay_strong);
         [
             div()
@@ -486,12 +566,16 @@ impl AppRoot {
                 .hover(move |d| d.bg(use_hover))
                 .a11y_button(format!("Insert the suggested draft into the message box: {summary}"))
                 .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Put this draft in the message box to read and edit. Nothing is sent until you send it.").build(window, cx))
-                .child(if seeking { "Finding the message…" } else { "Insert" })
-                .when(seeking, |d| d.opacity(0.6))
+                .child(match (fetching, seeking) {
+                    (true, _) => "Getting its files…",
+                    (false, true) => "Finding the message…",
+                    (false, false) => "Insert",
+                })
+                .when(waiting, |d| d.opacity(0.6))
                 // (A press here is not one on the card or row around it.)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if !seeking {
+                    if !waiting {
                         this.use_suggested(&use_id, cx);
                     }
                 }))
@@ -560,6 +644,7 @@ impl AppRoot {
                 .child(icon(if draft.reply_to.is_some() { "reply" } else { "file" }, 14., t.text_tertiary))
                 .child(div().flex_none().text_color(t.text_secondary).child(kind))
                 .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(summary))
+                .children(self.suggested_files_mark(draft, t))
                 .children(self.suggested_controls(draft, from, t, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.press_suggested_row(&target, cx)));
             v_flex().child(row).children(open.then(|| self.render_suggested_preview(draft, t)))
@@ -578,8 +663,15 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// A paperclip and how many files a draft comes with, where it has any.
+    fn suggested_files_mark(&self, draft: &SuggestedDraft, t: &Theme) -> Option<gpui::Div> {
+        let held = draft.attachments.len();
+        (held > 0).then(|| h_flex().flex_none().gap(px(3.)).items_center().text_color(t.text_tertiary).child(icon("paperclip", 12., t.text_tertiary)).child(held.to_string()))
+    }
+
     /// A draft's words whole, under its row: as they would be drawn once
-    /// sent, in a box that scrolls where they are long.
+    /// sent, in a box that scrolls where they are long, and the names of
+    /// the files it comes with.
     fn render_suggested_preview(&self, draft: &SuggestedDraft, t: &Theme) -> AnyElement {
         let words = match &self.body_smudge {
             Some(_) => div().text_color(t.text_secondary).child("Hidden while the screen is being shown.").into_any_element(),
@@ -601,6 +693,10 @@ impl AppRoot {
             .line_height(px(19.))
             .text_color(t.text)
             .child(words)
+            .children((!draft.attachments.is_empty() && self.body_smudge.is_none()).then(|| {
+                let names: Vec<&str> = draft.attachments.iter().map(|file| file.name.as_str()).collect();
+                h_flex().mt(px(6.)).gap(px(5.)).items_center().text_size(px(12.)).text_color(t.text_secondary).child(icon("paperclip", 12., t.text_tertiary)).child(div().flex_1().min_w_0().child(names.join(", ")))
+            }))
             .into_any_element()
     }
 

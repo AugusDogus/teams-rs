@@ -633,10 +633,7 @@ impl AppRoot {
                 skipped.push(name);
                 continue;
             };
-            let is_image = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"));
+            let is_image = teams_model::suggested::is_picture_name(&name);
             let anonymise = self.prefs.anonymise_file_names;
             if is_image {
                 let format = guess_image_format(&bytes);
