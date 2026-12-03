@@ -38,6 +38,8 @@ pub(in crate::ui) struct Suggested {
     listed_for: Option<String>,
     /// A list has been read from the feed since it was set.
     read_once: bool,
+    /// The draft whose words are shown whole under its row of the list.
+    previewed: Option<String>,
     /// Why the last asking came to nothing, as last said in a toast.
     pub problem: Option<String>,
     /// When the feed last answered.
@@ -391,23 +393,22 @@ impl AppRoot {
     }
 
     /// What is suggested for the chat the current pane shows, over its
-    /// box: one draft as a card (the feed's name, the draft's first words,
-    /// Insert and a cross). The card is pressed whole: where there are
-    /// more drafts it opens them all as a list, as the stash's tab opens
-    /// the stash; where there is one that answers a message, it goes to
-    /// that message.
+    /// box: one draft as a card (where it would go, the feed's name, the
+    /// draft's first words, Insert and a cross). The card is pressed
+    /// whole and opens the chat's drafts as a list, as the stash's tab
+    /// opens the stash.
     pub(super) fn render_suggested_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conversation = chat!(self).selected.as_deref()?;
         let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
         let draft = *here.first()?;
         let t = Theme::current(cx);
         let from = if self.suggested.name.is_empty() { "a draft feed".to_string() } else { self.suggested.name.clone() };
-        if here.len() > 1 && self.suggested.listed_for.as_deref() == Some(conversation) {
+        if self.suggested.listed_for.as_deref() == Some(conversation) {
             return Some(self.render_suggested_list(&here, &from, &t, cx));
         }
-        let kind = if draft.reply_to.is_some() { "Reply" } else { "Draft" };
-        let (many, goes) = (here.len() > 1, self.suggested_goes_somewhere(draft));
-        let (lit, target) = (t.text, draft.id.clone());
+        let kind = self.suggested_kind(draft);
+        let many = here.len() > 1;
+        let lit = t.text;
         let summary = self.suggested_summary(draft);
         Some(
             super::composer::attached_banner(&t)
@@ -415,7 +416,7 @@ impl AppRoot {
                 .group("suggested-draft")
                 .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
                 .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{kind} from {from}")))
-                .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).when(many || goes, |d| d.group_hover("suggested-draft", move |d| d.text_color(lit))).child(summary.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-draft", move |d| d.text_color(lit)).child(summary.clone()))
                 .children(many.then(|| {
                     h_flex()
                         .flex_none()
@@ -429,24 +430,22 @@ impl AppRoot {
                         .child(icon("chevron-up", 13., t.text_tertiary))
                 }))
                 .children(self.suggested_controls(draft, &from, &t, cx))
-                .when(many, |d| {
-                    d.cursor_pointer()
-                        .a11y_button(format!("Show all {} drafts suggested for this chat", here.len()))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested_list(cx)))
-                })
-                .when(!many && goes, |d| {
-                    d.cursor_pointer()
-                        .a11y_button(format!("Go to the message this draft answers: {summary}"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_suggested_target(&target, cx)))
-                })
+                .cursor_pointer()
+                .a11y_button(if many { format!("Show all {} drafts suggested for this chat", here.len()) } else { format!("Show the suggested draft: {summary}") })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested_list(cx)))
                 .into_any_element(),
         )
     }
 
-    /// Whether a press on `draft` goes anywhere: it answers a message, and
-    /// this pane is not already that message's thread.
-    fn suggested_goes_somewhere(&self, draft: &SuggestedDraft) -> bool {
-        draft.reply_to.is_some() && self.pane != Pane::Thread
+    /// Where a draft would go, in a word or two: a reply, or a message of
+    /// its own (a channel's is a post), so that one which answers nothing
+    /// is not looked for a thread to go in.
+    fn suggested_kind(&self, draft: &SuggestedDraft) -> &'static str {
+        match (&draft.reply_to, teams_model::is_channel(&draft.conversation)) {
+            (Some(_), _) => "Reply",
+            (None, true) => "New post",
+            (None, false) => "New message",
+        }
     }
 
     /// What a card or row says of a draft: nothing of its words while the
@@ -518,8 +517,9 @@ impl AppRoot {
 
     /// Every draft suggested for this chat, the card opened into a list as
     /// the stash's is (`render_stash_menu`): its head closes it, a row is a
-    /// draft with its own Insert and cross, and one that answers a message
-    /// is pressed to go to that message.
+    /// draft with where it would go, its own Insert and its cross. A row
+    /// pressed shows the draft's words whole under it, and one that
+    /// answers a message goes to that message too.
     fn render_suggested_list(&self, here: &[&SuggestedDraft], from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let head = h_flex()
             .id("suggested-head")
@@ -539,9 +539,11 @@ impl AppRoot {
             }));
         let hover_bg = t.overlay;
         let rows = here.iter().map(|draft| {
-            let (goes, target) = (self.suggested_goes_somewhere(draft), draft.id.clone());
+            let target = draft.id.clone();
             let summary = self.suggested_summary(draft);
-            h_flex()
+            let kind = self.suggested_kind(draft);
+            let open = self.suggested.previewed.as_deref() == Some(draft.id.as_str());
+            let row = h_flex()
                 .id(SharedString::from(format!("suggested-row-{}", draft.id)))
                 .min_h(px(28.))
                 .pl(px(6.))
@@ -549,15 +551,16 @@ impl AppRoot {
                 .gap(px(6.))
                 .items_center()
                 .rounded(px(8.))
+                .cursor_pointer()
+                .when(open, |d| d.bg(hover_bg))
                 .hover(move |d| d.bg(hover_bg))
+                .a11y_button(format!("{kind}: {summary}. Show the draft{}", if draft.reply_to.is_some() { " and the message it answers" } else { "" }))
                 .child(icon(if draft.reply_to.is_some() { "reply" } else { "file" }, 14., t.text_tertiary))
-                .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(summary.clone()))
+                .child(div().flex_none().text_color(t.text_secondary).child(kind))
+                .child(div().flex_1().min_w_0().truncate().text_color(t.text).child(summary))
                 .children(self.suggested_controls(draft, from, t, cx))
-                .when(goes, |d| {
-                    d.cursor_pointer()
-                        .a11y_button(format!("Go to the message this draft answers: {summary}"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_suggested_target(&target, cx)))
-                })
+                .on_click(cx.listener(move |this, _, _, cx| this.press_suggested_row(&target, cx)));
+            v_flex().child(row).children(open.then(|| self.render_suggested_preview(draft, t)))
         });
         super::composer::attached_banner(t)
             .id("suggested-list")
@@ -566,17 +569,55 @@ impl AppRoot {
             .gap(px(2.))
             .a11y_list(format!("Drafts from {from}"))
             .child(head)
-            .child(v_flex().id("suggested-rows").max_h(px(208.)).overflow_y_scroll().gap(px(1.)).children(rows))
+            .child(v_flex().id("suggested-rows").max_h(px(320.)).overflow_y_scroll().gap(px(1.)).children(rows))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.close_suggested_list(cx);
             }))
             .into_any_element()
     }
 
-    /// The count on a card pressed: every draft for this chat, listed.
+    /// A draft's words whole, under its row: as they would be drawn once
+    /// sent, in a box that scrolls where they are long.
+    fn render_suggested_preview(&self, draft: &SuggestedDraft, t: &Theme) -> AnyElement {
+        let words = match &self.body_smudge {
+            Some(_) => div().text_color(t.text_secondary).child("Hidden while the screen is being shown.").into_any_element(),
+            None => TextView::html(SharedString::from(format!("suggested-preview-{}", draft.id)), crate::util::compose_html(draft.text.trim())).style(Self::body_text_style(t)).selectable(true).into_any_element(),
+        };
+        div()
+            .id(SharedString::from(format!("suggested-words-{}", draft.id)))
+            .ml(px(26.))
+            .mr(px(8.))
+            .mt(px(2.))
+            .mb(px(6.))
+            .px(px(10.))
+            .py(px(8.))
+            .max_h(px(180.))
+            .overflow_y_scroll()
+            .rounded(px(8.))
+            .bg(t.overlay)
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .text_color(t.text)
+            .child(words)
+            .into_any_element()
+    }
+
+    /// A row of the list pressed: its draft's words are shown under it (or
+    /// put away again), and the message it answers is gone to.
+    fn press_suggested_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        let open = self.suggested.previewed.as_deref() == Some(id);
+        self.suggested.previewed = (!open).then(|| id.to_string());
+        if !open {
+            self.show_suggested_target(id, cx);
+        }
+        cx.notify();
+    }
+
+    /// A card pressed: the drafts for this chat, listed.
     fn toggle_suggested_list(&mut self, cx: &mut Context<Self>) {
         let here = chat!(self).selected.clone();
         self.suggested.listed_for = if self.suggested.listed_for == here { None } else { here };
+        self.suggested.previewed = None;
         // (The box's keys close it: Escape is the box's to hear.)
         chat!(self).composer_focus_pending = true;
         cx.notify();
@@ -585,7 +626,7 @@ impl AppRoot {
     /// Whether the list of this chat's drafts is open over the pane's box.
     pub(in crate::ui) fn suggested_list_open_here(&self) -> bool {
         let Some(conversation) = chat!(self).selected.as_deref() else { return false };
-        self.suggested.listed_for.as_deref() == Some(conversation) && self.suggested.waiting().filter(|draft| draft.is_for(conversation)).count() > 1
+        self.suggested.listed_for.as_deref() == Some(conversation) && self.suggested.waiting().any(|draft| draft.is_for(conversation))
     }
 
     pub(in crate::ui) fn close_suggested_list(&mut self, cx: &mut Context<Self>) -> bool {

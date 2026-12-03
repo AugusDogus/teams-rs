@@ -264,13 +264,18 @@ for a chat not on screen is said in a toast naming the chat; what a feed
 lists as the app starts is not, the sidebar having it. Nothing is sent by
 the feed or for it, as with every tool here.
 
-The card is pressed whole. With several drafts for the chat it says
-"+N more" and opens them all as a list over the box, as the stash's tab
-opens the stash (`render_suggested_list`): a row a draft with its own
-Insert and cross, closed by its head, Escape or a click elsewhere, and
-by Insert. A draft that answers a message, pressed (its row, or the card
-of a chat's only draft), takes the transcript to that message and opens
-a post's thread (`show_suggested_target`). Where to go is the sidebar's:
+The card is pressed whole and opens the chat's drafts as a list over the
+box, as the stash's tab opens the stash (`render_suggested_list`; with
+several it says "+N more"): a row a draft with its own Insert and cross,
+closed by its head, Escape or a click elsewhere, and by Insert. A card
+and a row say where the draft would go (`suggested_kind`: "Reply", "New
+post" in a channel, "New message" in a chat), and a row pressed shows
+the draft's words whole under it, drawn as they would be sent; one that
+answers a message also takes the transcript to that message and opens a
+post's thread (`show_suggested_target`). Before 2026-12-03 a draft that
+answered nothing did nothing when pressed and said nowhere that it was a
+post of its own, and Augie pressed two such in a channel looking for
+their thread. Where to go is the sidebar's:
 "Drafts", a section of its list over Pinned and folded as one
 (`with_drafts` in `shell.rs`, `SideRow::Draft`), a row a chat with
 drafts for it, drawn as a chat's row with its first draft's words where
@@ -316,7 +321,9 @@ Augie's (an observer copy, so nothing could be written): a reply draft's
 card pressed, which opened the post's thread with the card over the
 thread's box, and Insert from the channel, which put the words in the
 thread's box and left the channel's empty. Larkspur Studio's drafts carried
-no `reply_to` that day, so none of them went anywhere when pressed. Not
+no `reply_to` that morning; by 09:40 three of its seven did (asked of the
+Mac Studio's orchestrator), and the feed had an `attachments` field,
+empty on every draft, which nothing here reads. Not
 yet: a real draft inserted and sent from the app Augie runs, the list's
 rows by the arrow keys (the stash's have them), and a chat's own row in
 the sidebar says nothing of a draft waiting.
