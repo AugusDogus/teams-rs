@@ -537,7 +537,9 @@ pub fn build_message_list(my_id: &str, msgs: Vec<Message>) -> Vec<MessageVm> {
             }
             let from_me = m.from_user_id().as_deref() == Some(my_id);
             let (reactions, reaction_users) = normalized_reactions(&m, my_id);
-            let only_emoji = if images.is_empty() { super::html::emoji_run(&html) } else { Vec::new() };
+            // (A picture, a file or a card beside them, and the official
+            // client draws the emoji small, in the message.)
+            let only_emoji = if images.is_empty() && files.is_empty() && links.is_empty() { super::html::emoji_run(&html) } else { Vec::new() };
             Some(MessageVm {
                 id: m.id.clone(),
                 sender: m.imdisplayname.clone().unwrap_or_else(|| "Unknown".into()),

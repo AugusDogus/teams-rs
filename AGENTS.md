@@ -174,16 +174,44 @@ rules. Size (`BigEmoticonPreprocessor`): an emoji is large only where
 the message is one to three emoji and nothing else, no words, no other
 picture, no table, no file or card, no line break before an emoji, and
 not inside a forward. Movement (the emoticon picture component and its
-CSS): every emoji of a message, large or in a line of words, plays its
-animation as it is drawn, `maxEmoticonAnimationIterations` times (2 in
-Augie's tenant, 5 where unset), and again under the pointer (to five);
-the `20_anim_f` sprites are fetched for the small ones. Its newer
-per-trigger path (`enableEmojiAnimationConfig`: three plays for a
-message new or first shown, three on hover) is off for the tenant. Ours
-differs, as of 2026-12-03: only a message of nothing but one line of up
-to twelve emoji and no picture plays (`emoji_run`), an emoji among words
-or beside a picture is still, and emoji are drawn large wherever the
-words are emoji alone, however many and with a picture beside them.
+CSS): every emoji of a message that has an animation, large or in a
+line of words, plays it as it is drawn,
+`maxEmoticonAnimationIterations` times (2 in Augie's tenant, 5 where
+unset), and again under the pointer (to five); the `20_anim_f` sprites
+are fetched for the small ones; none plays while the client is idle or
+animations are turned off. Its newer per-trigger path
+(`enableEmojiAnimationConfig`) is off for the tenant. Most emoji have no
+animation: their sprite sheet is one frame (26 of 45 sampled from the
+CDN on 2026-12-03: a pancake, a top hat, an arrow), which is why an
+emoji in the official client often sits still.
+
+Ours, since 2026-12-03, by Augie's word ("match the official client on
+all of it", then "looping forever is better"): the size is the official
+client's (`html::big_emoji`; a picture, a file or a card beside the
+emoji is `vm.rs`'s to know), and every emoji that has an animation moves
+wherever it is in a message, looping while the window is active, which
+is ours (no count, so nothing to replay under the pointer). One to three
+emoji alone on one line are a row of their own with no bubble
+(`emoji_run`, the GIFs of `fetch_emoji_anim`, matted on the canvas);
+every other emoji is an inline picture of the text, whose still address
+the app lists with its animation's frames (`fetch_inline_emoji`: the
+`20_anim_f` or `40_anim_f` sheet, kept on disk as `emojistrip-…`, cut
+into frames with their alpha) in `gpui_component::text::InlineImages`
+(`patches/gpui-component-inline-images.patch`), from which the renderer
+draws it. An animated image wakes its view when its next frame is due,
+not at every frame the display draws (`patches/zed-image-frame-timer.patch`):
+measured in a test copy with one small emoji looping,
+`GPUI_DRAW_TIMING=1` gave 21 draws a second at 4.9 ms each (about a
+tenth of a core), where each of the display's frames had been drawn.
+That copy's whole process took 78% of a core against 2% with nothing
+moving, which is taken for the virtual display's presenting of each
+frame and has not been measured on a real one. Before that day only a
+message of nothing but one line of up to twelve emoji and no picture
+moved, an emoji among words or beside a picture was still, and emoji
+were large wherever the words were emoji alone. Seen in an observer
+copy: a message of a picture and an emoji, the emoji small and moving.
+Not done: a tenant's custom emoji keep their size and stillness, and a
+reaction's badge is still.
 
 Typing `:` and two letters in a composer lists the emoji they name
 (`src/ui/app/emoji_complete.rs`: an emoticon's names are its shortcuts without

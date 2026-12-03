@@ -19,6 +19,12 @@
 #                                used by middle-click autoscroll.
 #   zed-draw-timing.patch        `GPUI_DRAW_TIMING=1` prints per-second
 #                                averages of the draw phases to stderr.
+#   zed-image-frame-timer.patch  An animated image wakes its view when its
+#                                next frame is due, not at every frame the
+#                                display draws: an emoji of 25 frames a
+#                                second had the whole window rendered 60
+#                                times a second (or the display's rate) for
+#                                as long as it showed.
 #   zed-clipboard-html.patch     A clipboard read takes the source's HTML
 #                                (text/html) beside its text when offered,
 #                                as the text entry's metadata, so a paste

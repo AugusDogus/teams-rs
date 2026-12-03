@@ -62,6 +62,15 @@
 #                                text::with_document_order_base() lets a host
 #                                order a list's items by index rather than
 #                                by paint order, which is renewed each frame.
+#   gpui-component-inline-images.patch
+#                                `text::InlineImages`, a global of pictures
+#                                an app has ready by address: an inline
+#                                image whose address is listed is drawn
+#                                from it, not loaded. The app lists each
+#                                emoji's animation (frames cut from the
+#                                CDN's sprite sheet, alpha kept) under its
+#                                still picture's address, so emoji in a
+#                                message's words move.
 #   gpui-component-notification-image.patch
 #                                Follows the vendored gpui's notification
 #                                image field (zed-notification-with-image):
@@ -231,7 +240,8 @@ selection-groups copy-headings window-selection-miss copy-gap-filler
 word-drag-selection html-line-break flow-single-run inline-flow-captured-style
 mention-tone list-style inline-code-font
 table-edge-space text-plates
-mention-chips block-edges tall-lines atoms list-start mention-unboxed"
+mention-chips block-edges tall-lines atoms list-start mention-unboxed
+inline-images"
 STAMP=vendor/gpui-component/.git/teams-patches
 CHECKSUM=$({ printf '%s\n' "$REV" "$PATCHES"; cat patches/gpui-component-*.patch; } | cksum)
 # Later patches can change earlier patches' context, so reverse-apply alone

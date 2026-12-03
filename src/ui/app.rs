@@ -818,6 +818,9 @@ pub struct AppRoot {
     /// Teams' emoji artwork for the composers (see `rich_composer::EmojiArt`).
     emoji_art: std::rc::Rc<std::cell::RefCell<rich_composer::EmojiArt>>,
     emoji_anim_requested: std::collections::HashSet<String>,
+    /// The still emoji pictures (their addresses) whose animation has been
+    /// asked for, for the text renderer to draw in their place.
+    inline_emoji_requested: std::collections::HashSet<String>,
     /// Flattened, cached rows for the virtualized sidebar (rebuilt each render).
 
     /// Sidebar sync token from the last `/updates`; polls send it back for a
@@ -2422,6 +2425,7 @@ impl AppRoot {
             emoji_anim: HashMap::new(),
             emoji_art: emoji_art.clone(),
             emoji_anim_requested: std::collections::HashSet::new(),
+            inline_emoji_requested: std::collections::HashSet::new(),
             read_until_by_conv: store::load::<HashMap<String, i64>>("read-horizons.json").unwrap_or_default(),
             // The lists touch their anchors, so they need hardly any grace;
             // like tooltips, they open only once the pointer has rested.

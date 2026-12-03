@@ -13,6 +13,53 @@ impl AppRoot {
         for key in keys {
             self.fetch_emoji_anim(key, cx);
         }
+        // Every emoji in a message's words moves too, where it has an
+        // animation: its picture's address is given its frames.
+        let chat = &chat!(self);
+        let stills: Vec<String> =
+            chat.messages.iter().chain(chat.channel_threads.values().flatten()).flat_map(|m| super::html::emoticon_picture_urls(&m.html)).filter(|still| !self.inline_emoji_requested.contains(*still)).map(str::to_string).collect();
+        for still in stills {
+            self.fetch_inline_emoji(still, cx);
+        }
+    }
+
+    /// The animation of the emoji whose still picture is at `still`, once:
+    /// its sprite sheet from the disk cache, else fetched, as frames the
+    /// text renderer draws in the picture's place
+    /// (`gpui_component::text::InlineImages`), alpha kept, so it sits on
+    /// any bubble. The official client plays each emoji of a message
+    /// (twice, by Augie's tenant's setting, and again under the pointer);
+    /// here it loops while the window is active, by Augie's choice
+    /// (2026-12-03). Most emoji have no animation (a sheet of one frame:
+    /// 26 of 45 sampled that day), and keep their still picture.
+    fn fetch_inline_emoji(&mut self, still: String, cx: &mut Context<Self>) {
+        if !self.inline_emoji_requested.insert(still.clone()) {
+            return;
+        }
+        let Some(sheet) = super::html::emoticon_anim_url(&still) else { return };
+        let cache_key = format!("emojistrip-{}", sheet.rsplit("/emoticons/").next().unwrap_or(&sheet).replace('/', "-"));
+        let client = self.client.clone();
+        self.spawn_api(
+            cx,
+            async move {
+                let strip = match store::load_image(&cache_key) {
+                    Some(strip) => strip,
+                    None => {
+                        let strip = client.fetch_public(&sheet).await?;
+                        store::save_image(&cache_key, &strip);
+                        strip
+                    }
+                };
+                emoji_strip_to_frames(&strip)
+            },
+            move |_, frames, cx| {
+                let Ok(frames) = frames else { return };
+                if frames.frame_count() > 1 {
+                    cx.default_global::<gpui_component::text::InlineImages>().0.insert(still.into(), frames);
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// One emoji's animated artwork, once: from the disk cache, else fetched

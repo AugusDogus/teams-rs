@@ -395,9 +395,10 @@ pub fn process_message_html(html: &str) -> (String, Vec<MsgImage>) {
         }
     }
     let mut html = emoji_to_fluent(&rewrite_emoticon_spans(&out));
-    // Emoji-only messages render large, like Teams does, from the 40px
-    // art (the 20px stretched to 40 is blurred).
-    if emoji_only(&html) {
+    // A message of one to three emoji and nothing else renders large, as
+    // Teams does (`big_emoji`), from the 40px art (the 20px stretched to 40
+    // is blurred). A picture beside them is something else.
+    if images.is_empty() && big_emoji(&html) {
         html = html.replace(r#"width="20" height="20""#, r#"width="40" height="40""#).replace("/default/20_f", "/default/40_f");
     }
     (html, images)
@@ -671,26 +672,38 @@ pub fn emoji_only(html: &str) -> bool {
     html.contains("/emoticons/") && html_to_text(&without_emoji_pictures(html)).trim().is_empty()
 }
 
-/// The most emoji a message of nothing else plays at once: a bound of
-/// ours on what moves in the transcript (the official client's, if it
-/// has one, is in no capture). Past it they are drawn still.
-const EMOJI_RUN_MAX: usize = 12;
+/// The most emoji a message of nothing else draws large: the official
+/// client's (`m=3` in its `BigEmoticonPreprocessor`, read from its code
+/// in the 2026-12-01 capture).
+const BIG_EMOJI_MAX: usize = 3;
 
-/// The emoticon keys, in order, of processed message `html` that is
-/// nothing but emoji on one line, each of which the official client draws
-/// through its animated emoticon (its emoticon deserializer, in the
-/// 2026-10 captures, makes every one of a super-sized message's
-/// "extra-large"). Empty for anything else, more lines than one among
-/// them: those keep their layout as still pictures.
+/// Whether processed message `html` is one the official client draws its
+/// emoji large in: one to three emoji and nothing else (no words, no
+/// table), with no line break before any of them. Its preprocessor counts
+/// emoji as it walks the message, gives up at a fourth, at any other
+/// picture or words, and at an emoji that comes after a `<br>`; a break
+/// after the last changes nothing. (A picture, a file or a card beside
+/// them also makes them small, which is the caller's to know.) It was
+/// "any message of emoji alone" here until 2026-12-03, up to twelve of
+/// them and with a picture beside them.
+pub fn big_emoji(html: &str) -> bool {
+    if !emoji_only(html) || html.contains("<table") {
+        return false;
+    }
+    let count = html.matches(FLUENT_PICTURE_START).count();
+    let before_last = html.rfind(FLUENT_PICTURE_START).map(|last| &html[..last]).unwrap_or(html);
+    (1..=BIG_EMOJI_MAX).contains(&count) && !before_last.contains("<br")
+}
+
+/// The emoticon keys, in order, of processed message `html` whose emoji
+/// are large (`big_emoji`) and on one line: drawn as a row of their own,
+/// with no bubble. Empty for anything else; large emoji over more lines
+/// than one keep their layout in the text.
 pub fn emoji_run(html: &str) -> Vec<String> {
-    if !emoji_only(html) || html.contains("<br") || html.matches("<p").count() > 1 {
+    if !big_emoji(html) || html.contains("<br") || html.matches("<p").count() > 1 {
         return Vec::new();
     }
-    let keys: Vec<String> = html.match_indices("/emoticons/").filter_map(|(i, pat)| html[i + pat.len()..].split('/').next().map(str::to_string)).collect();
-    if keys.len() > EMOJI_RUN_MAX {
-        return Vec::new();
-    }
-    keys
+    html.match_indices("/emoticons/").filter_map(|(i, pat)| html[i + pat.len()..].split('/').next().map(str::to_string)).collect()
 }
 
 /// `html` with its inline Fluent pictures taken out: what text is left.
@@ -718,6 +731,24 @@ const FLUENT_PICTURE_START: &str = "<span><img src=\"https://statics.teams.cdn.o
 /// with the text around it; `alt` is the Unicode fallback.
 pub fn fluent_emoji_img(key: &str, unicode: &str) -> String {
     format!(r#"<span><img src="{}" width="20" height="20" alt="{unicode}"></span>"#, emoticon_asset_url(key, "20_f"))
+}
+
+/// The addresses of the emoji pictures in processed message `html`, as
+/// its `<img>`s name them (the CDN's still art, small or large).
+pub fn emoticon_picture_urls(html: &str) -> Vec<&str> {
+    const START: &str = "src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/";
+    html.match_indices(START).filter_map(|(at, _)| html[at + "src=\"".len()..].split('"').next()).collect()
+}
+
+/// The address of the sprite sheet an emoji's still picture at `still`
+/// is one frame of (`20_f.png` is `20_anim_f.png`'s, a tone's suffix
+/// kept). `None` for an address that is not such a picture's.
+pub fn emoticon_anim_url(still: &str) -> Option<String> {
+    let (folder, name) = still.rsplit_once('/')?;
+    ["20_f", "40_f"].iter().find_map(|size| {
+        let rest = name.strip_prefix(size)?;
+        (rest.starts_with('.') || rest.starts_with("_s")).then(|| format!("{folder}/{}_anim_f{rest}", &size[..2]))
+    })
 }
 
 /// An emoticon key split from its skin tone: `yes-tone1` is `yes` at tone
@@ -1006,7 +1037,30 @@ mod message_html_tests {
         assert_eq!(emoji_run(&html), ["grinningface", "fingerscrossed", "grinningface"]);
         assert!(emoji_run(&process_message_html("<p>😁</p><p>😁</p>").0).is_empty());
         assert!(emoji_run(&process_message_html("<p>ok 😁</p>").0).is_empty());
-        assert!(emoji_run(&process_message_html(&format!("<p>{}</p>", "😁".repeat(EMOJI_RUN_MAX + 1))).0).is_empty());
+        // Each emoji picture's address, and the sprite sheet it is a frame of.
+        let (toned, _) = process_message_html("<p>ok 😁</p>");
+        let urls = emoticon_picture_urls(&toned);
+        assert_eq!(urls, [emoticon_asset_url("grinningface", "20_f").as_str()]);
+        assert_eq!(emoticon_anim_url(urls[0]), Some(emoticon_asset_url("grinningface", "20_anim_f")));
+        assert_eq!(emoticon_anim_url(&emoticon_asset_url("yes-tone3", "40_f")), Some(emoticon_asset_url("yes-tone3", "40_anim_f")));
+        assert_eq!(emoticon_anim_url(&emoticon_asset_url("yes", "40_anim_f")), None);
+        assert_eq!(emoticon_anim_url("https://x/objects/0-a/views/imgo"), None);
+        // Large is for one to three emoji and nothing else, as the official
+        // client has it: a fourth, a picture beside them, a table, or a
+        // line break before one, and they are small in the line.
+        let (three, _) = process_message_html("<p>😁😁😁</p>");
+        assert!(big_emoji(&three) && three.contains("width=\"40\"") && emoji_run(&three).len() == 3, "{three}");
+        let (four, _) = process_message_html("<p>😁😁😁😁</p>");
+        assert!(emoji_only(&four) && !big_emoji(&four) && four.contains("width=\"20\"") && !four.contains("/40_f") && emoji_run(&four).is_empty(), "{four}");
+        let (broken, _) = process_message_html("<p>😁<br>😁</p>");
+        assert!(!big_emoji(&broken) && broken.contains("width=\"20\""), "{broken}");
+        let (trailing, _) = process_message_html("<p>😁<br></p>");
+        assert!(big_emoji(&trailing) && trailing.contains("width=\"40\""), "{trailing}");
+        // (Two lines of them are large, each on its line, and no run.)
+        let (lines, _) = process_message_html("<p>😁</p><p>😁</p>");
+        assert!(big_emoji(&lines) && lines.contains("width=\"40\"") && emoji_run(&lines).is_empty(), "{lines}");
+        let (pictured, images) = process_message_html(r#"<p><img src="https://x/objects/0-a/views/imgo"><br>😁</p>"#);
+        assert!(images.len() == 1 && pictured.contains("width=\"20\"") && !pictured.contains("/40_f"), "{pictured}");
         let (html, _) = process_message_html(&format!("<p>{hand}</p>"));
         assert!(emoji_only(&html), "{html}");
         let (html, _) = process_message_html(&format!("<p>luck {hand}</p>"));
