@@ -1,6 +1,9 @@
 use super::*;
 use teams_model::sidebar::SidebarTree;
 
+/// The key of the sidebar's section of suggested drafts.
+const DRAFTS_SECTION: &str = "__drafts";
+
 impl AppRoot {
     /// See [`Look::name_clip`].
     pub(super) fn name_clip<E: Styled>(&self, e: E) -> E {
@@ -133,9 +136,6 @@ impl AppRoot {
             waiting,
             waiting_more,
             waiting_in: self.waiting_by_conversation(),
-            // (Filtering, the list is the matches alone.)
-            drafts: if home && !self.sidebar_filter_active() { self.draft_rows() } else { Vec::new() },
-            drafts_from: self.suggested.name.clone(),
             selected: chat!(self).selected.clone(),
             chat_view: self.view == AppView::Chat,
             calendar_active: self.view == AppView::Calendar,
@@ -570,7 +570,7 @@ impl AppRoot {
     pub(super) fn sidebar_rows(&self) -> Vec<SideRow> {
         use crate::ui::sidebar::SidebarSpace;
         if self.sidebar_unread_only() {
-            return self.unread_rows();
+            return self.with_drafts(self.unread_rows());
         }
         if !self.sidebar_filter_active() {
             if let SidebarSpace::Team(id) = self.shown_space() {
@@ -604,7 +604,23 @@ impl AppRoot {
                 rows.truncate(teams);
             }
         }
-        self.with_active_threads(rows)
+        self.with_drafts(self.with_active_threads(rows))
+    }
+
+    /// Your own list with the chats a feed has drafts for at its head,
+    /// under "Drafts": a section of the list as Pinned is, folded as one.
+    fn with_drafts(&self, rows: Vec<SideRow>) -> Vec<SideRow> {
+        let drafts = self.draft_rows();
+        if drafts.is_empty() {
+            return rows;
+        }
+        let expanded = self.expanded_or(DRAFTS_SECTION, true);
+        let mut out = vec![SideRow::Section { key: DRAFTS_SECTION.into(), label: "Drafts".into(), expanded }];
+        if expanded {
+            out.extend(drafts.into_iter().map(SideRow::Draft));
+        }
+        out.extend(rows);
+        out
     }
 
     /// The calendar's sidebar agenda: every meeting in the days shown,

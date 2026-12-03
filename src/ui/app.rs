@@ -8,7 +8,7 @@ pub(super) use teams_model::vm::*;
 use teams_model::html;
 use teams_model::html::*;
 pub(in crate::ui) use teams_model::AppView;
-pub(super) use teams_model::{initials, ChatDrop, ChatVm, MemberEvent, SideRow, ThreadRowVm};
+pub(super) use teams_model::{initials, ChatDrop, ChatVm, DraftRowVm, MemberEvent, SideRow, ThreadRowVm};
 use teams_model::{pending_created_ms, CallEvent, EventVm, FolderVm, MessageVm, MsgImage, SidebarSnapshot, TeamVm, PENDING_ID};
 mod shell;
 mod sync;
@@ -2056,8 +2056,6 @@ impl AppRoot {
                 waiting: Vec::new(),
                 waiting_more: 0,
                 waiting_in: HashMap::new(),
-                drafts: Vec::new(),
-                drafts_from: String::new(),
                 agenda: None,
                 agenda_span: String::new(),
                 recordings_active: false,

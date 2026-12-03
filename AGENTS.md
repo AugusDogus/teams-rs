@@ -236,33 +236,49 @@ has its JSON, version 1; `teams_core::draft_feed` its address, token and
 requests; `src/ui/app/suggested.rs` the rest). The feed is asked each
 minute (its ETag sent back, so an unchanged list costs little), and a
 draft for the open chat stands over its box as a card: the feed's name,
-the draft's title or first words, Use and a cross. Use puts it in the box
-after what is there, to be read, changed and sent by hand; emptied out of
-the box, or stashed, it is suggested again. The feed is told when one is
+the draft's title or first words, Insert and a cross. Insert puts it in
+the box after what is there, to be read, changed and sent by hand;
+emptied out of the box, or stashed, it is suggested again. (It was "Use"
+until 2026-12-03, which Augie read as something that might send; its tip
+says nothing is sent.) The cross is for good: the feed is told, and its
+tip says so. The feed is told when one is
 sent (`POST <feed>/<id>` with `{"status": "done"}`, after the send has
 succeeded) or dismissed (`"dismissed"`). A draft that answers a message
 (`reply_to`) goes in as a reply to it and only as one: where the message
 is not loaded the transcript is taken back to it first (as to a
 forward's original, eight pages at most) and the draft waits on its card
 meanwhile; if the message is not reached the draft stays on its card and
-a toast says why, and Use once more puts it in as a new message, said as
-such (`use_suggested`, `settle_suggested_reply`). Before that a reply
+a toast says why, and Insert once more puts it in as a new message, said
+as such (`use_suggested`, `settle_suggested_reply`). A reply to a
+channel's post goes in its thread's box, the thread opened for it, never
+the channel's own, where it would be a new post
+(`place_suggested_reply`); the feed names the post by `reply_to`, or
+the thread whole as `conversation` (`<channel>;messageid=<post>`), and a
+thread's pane shows the drafts that are its own (`SuggestedDraft::is_for`).
+A `reply_to` that is a reply inside a thread is not found among the
+channel's posts, and takes the not-reached path. Before that a reply
 whose message was not on screen went in as a new message with nothing
 said (the Mac Studio's orchestrator, 2026-12-02: most of Augie's drafts
-are replies to messages of earlier in the day). A new draft for a chat
-not on screen is said in a toast naming the chat. Nothing is sent by the feed or
-for it, as with every tool here.
+are replies to messages of earlier in the day). A draft that arrives
+for a chat not on screen is said in a toast naming the chat; what a feed
+lists as the app starts is not, the sidebar having it. Nothing is sent by
+the feed or for it, as with every tool here.
 
-A chat with several drafts shows the first on its card with "+N more",
-which opens them all as a list over the box, as the stash's tab opens the
-stash (`render_suggested_list`): a row a draft with its own Use and
-cross, closed by its head, Escape or a click elsewhere, and by Use. Where
-to go is the sidebar's: "Drafts", under "Waiting on you" and made as it
-is (`draft_rows`, `SidebarView::render_drafts`), a row a chat with drafts
-for it (its first draft's words, "+N" for the rest), opening that chat;
-it is there beside the Activity feed too, and more than four chats
-scroll. Augie asked for both on 2026-12-03, the card's "+1 more" having
-been words alone.
+The card is pressed whole. With several drafts for the chat it says
+"+N more" and opens them all as a list over the box, as the stash's tab
+opens the stash (`render_suggested_list`): a row a draft with its own
+Insert and cross, closed by its head, Escape or a click elsewhere, and
+by Insert. A draft that answers a message, pressed (its row, or the card
+of a chat's only draft), takes the transcript to that message and opens
+a post's thread (`show_suggested_target`). Where to go is the sidebar's:
+"Drafts", a section of its list over Pinned and folded as one
+(`with_drafts` in `shell.rs`, `SideRow::Draft`), a row a chat with
+drafts for it, drawn as a chat's row with its first draft's words where
+the last message's would be and "+N" for the rest; it opens that chat,
+at the message its one draft answers. It heads the list beside the
+Activity feed too. Augie asked for these on 2026-12-03: the "+1 more"
+had been words, then a button of its own, and Drafts a box over the list
+that scrolled by itself, each of which he turned down.
 
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;
@@ -292,13 +308,18 @@ the notes chat was set as a reply with the transcript taken to it, and
 one to a message that does not exist was refused with its reason, then
 put in as a new message by a second Use (the stand-in feed again; nothing
 sent). The list and the sidebar's Drafts were seen 2026-12-03 the same
-way, dark and light: eight drafts for five chats, the list opened,
-closed by Escape and by a click elsewhere, a draft dismissed from it and
-a reply used from it, a row of the sidebar opening its chat, and the
-section beside the Activity feed. Not yet: a real draft used and sent
-from the app Augie runs, a channel's thread, the list's rows by the
-arrow keys (the stash's have them), and a chat's own row in the sidebar
-says nothing of a draft waiting.
+way: the card pressed open, a reply's row taking the transcript to its
+message, Insert's tip, a reply inserted from the list, the list closed
+by Escape and a click elsewhere, a draft dismissed from it, the section
+over Pinned open and folded, and its row opening a chat. In a channel of
+Augie's (an observer copy, so nothing could be written): a reply draft's
+card pressed, which opened the post's thread with the card over the
+thread's box, and Insert from the channel, which put the words in the
+thread's box and left the channel's empty. Larkspur Studio's drafts carried
+no `reply_to` that day, so none of them went anywhere when pressed. Not
+yet: a real draft inserted and sent from the app Augie runs, the list's
+rows by the arrow keys (the stash's have them), and a chat's own row in
+the sidebar says nothing of a draft waiting.
 
 ### Spelling
 

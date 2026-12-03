@@ -21,7 +21,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{h_flex, v_flex, v_virtual_list, Icon, IconName, VirtualListScrollHandle};
 
 use super::a11y::Named as _;
-use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, SideRow, ThreadRowVm, RECENT_PAGE};
+use super::app::{rel_time, ActivityCard, AppRoot, CardKind, ChatDrop, ChatVm, DraftRowVm, SideRow, ThreadRowVm, RECENT_PAGE};
 use super::icons::icon as svg_icon;
 use super::look::Look;
 use super::scrollbar::ScrollbarState;
@@ -89,21 +89,6 @@ pub struct WaitingRow {
     pub meeting: bool,
 }
 
-/// A chat with drafts a feed suggests for it, as the sidebar lists it over
-/// the chats (`AppRoot::draft_rows`).
-#[derive(Clone, PartialEq)]
-pub struct DraftRow {
-    pub conversation: String,
-    /// The chat, where the sidebar knows it.
-    pub chat: Option<ChatVm>,
-    /// Its first draft's title or first words.
-    pub line: String,
-    /// That draft answers a message.
-    pub reply: bool,
-    /// How many drafts wait for this chat.
-    pub count: usize,
-}
-
 /// Everything the sidebar draws from.
 #[derive(Clone, PartialEq)]
 pub struct SidebarData {
@@ -133,10 +118,6 @@ pub struct SidebarData {
     /// How many of all that is waiting on you are in each conversation:
     /// the number on a channel's row, which its team's tile adds up.
     pub waiting_in: HashMap<String, usize>,
-    /// The chats a draft feed has drafts for, and what the feed calls
-    /// itself.
-    pub drafts: Vec<DraftRow>,
-    pub drafts_from: String,
     /// The meetings of the days shown, in the calendar's sidebar (none
     /// outside it), and those days as a heading ("Nov 9 – 13").
     pub agenda: Option<Vec<AgendaItem>>,
@@ -451,6 +432,7 @@ impl SidebarView {
             // (Its own plate: the line down a channel's threads runs
             // through the gaps between their rows.)
             SideRow::Thread(thread) => return self.render_thread_row(&thread, cx),
+            SideRow::Draft(draft) => self.render_draft_row(ix, &draft, cx),
             SideRow::ShowMore { remaining } => {
                 let next = remaining.min(RECENT_PAGE);
                 div()
@@ -643,6 +625,59 @@ impl SidebarView {
                             .child(look.name_el(&thread.title)),
                     )
                     .when(lit, |d| d.child(div().flex_none().size(px(7.)).rounded_full().bg(t.accent))),
+            )
+            .into_any_element()
+    }
+
+    /// A chat with drafts suggested for it, under "Drafts": a chat's row
+    /// (its picture and name) with its first draft's words where the last
+    /// message's would be, and how many more it has. It opens the chat,
+    /// where the draft stands over the box.
+    fn render_draft_row(&self, ix: usize, row: &DraftRowVm, cx: &mut Context<Self>) -> AnyElement {
+        let t = Theme::current(cx);
+        let look = &self.data.look;
+        let tile = |inside: AnyElement| div().size(px(FACE)).flex_none().rounded(px(corner::CONTROL)).bg(t.sidebar_item_background).flex().items_center().justify_center().child(inside).into_any_element();
+        let (picture, name, said) = match &row.chat {
+            Some(chat) if teams_model::is_channel(&chat.id) => {
+                (tile(div().text_size(px(15.)).text_color(t.text_secondary).child("#").into_any_element()), look.chat_title_el(chat), look.shown_name(&chat.title))
+            }
+            Some(chat) => (look.chat_avatar_el(chat, FACE), look.chat_title_el(chat), look.shown_name(&chat.title)),
+            None => (tile(svg_icon("notebook-pen", 15., t.text_secondary).into_any_element()), "A chat not in the sidebar".into_any_element(), "A chat not in the sidebar".to_string()),
+        };
+        let conversation = row.conversation.clone();
+        h_flex()
+            .id(("draft", ix))
+            .a11y_row(format!("{} for {said}", if row.reply { "Reply drafted" } else { "Draft" }), false)
+            .aria_description(if row.count > 1 { format!("{}, and {} more", row.line, row.count - 1) } else { row.line.clone() })
+            .w_full()
+            .h(px(50.))
+            .px(px(8.))
+            .gap(px(FACE_GAP))
+            .rounded(px(corner::ROW))
+            .items_center()
+            .cursor_pointer()
+            .hover(|d| d.bg(t.sidebar_row_hover))
+            .active(|d| d.opacity(0.7))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let conversation = conversation.clone();
+                this.with_app(cx, move |app, cx| app.open_suggested_chat(&conversation, cx));
+            }))
+            .child(picture)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(div().map(|d| look.name_clip(d)).text_size(px(13.5)).text_color(t.sidebar_text).child(name))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .items_center()
+                            .child(svg_icon(if row.reply { "reply" } else { "notebook-pen" }, 12., t.text_tertiary))
+                            .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.text_tertiary).child(row.line.clone()))
+                            .children((row.count > 1).then(|| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(format!("+{}", row.count - 1)))),
+                    ),
             )
             .into_any_element()
     }
@@ -1352,6 +1387,7 @@ pub(crate) fn row_height(row: &SideRow) -> f32 {
         SideRow::Channel(_) => 34.,
         SideRow::ShowMore { .. } => 34.,
         SideRow::Thread(_) => THREAD_ROW_H,
+        SideRow::Draft(_) => 52.,
     }
 }
 
@@ -1510,106 +1546,6 @@ impl SidebarView {
                         .on_click(cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.view_button(super::app::AppView::Activity, cx)))),
                 )
             })
-            .into_any_element()
-    }
-
-    /// The drafts a feed suggests, under what is waiting on you: a row a
-    /// chat with drafts for it, opening that chat, where its draft stands
-    /// over the box to be used or dismissed. More than four chats scroll,
-    /// the fifth half shown.
-    fn render_drafts(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let look = &self.data.look;
-        let hover_bg = t.sidebar_item_background;
-        let total: usize = self.data.drafts.iter().map(|row| row.count).sum();
-        let from = &self.data.drafts_from;
-        let head = h_flex()
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(2.))
-            .gap(px(6.))
-            .items_center()
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(t.text)
-            .child("Drafts")
-            .child(
-                div()
-                    .h(px(16.))
-                    .min_w(px(16.))
-                    .px(px(5.))
-                    .rounded_full()
-                    .bg(t.sidebar_item_background)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(10.5))
-                    .text_color(t.text_secondary)
-                    .child(total.to_string()),
-            )
-            .when(!from.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::NORMAL).text_color(t.text_tertiary).child(format!("from {from}"))));
-        let rows = self.data.drafts.iter().enumerate().map(|(ix, row)| {
-            let conversation = row.conversation.clone();
-            let (picture, name, said) = match &row.chat {
-                Some(chat) if teams_model::is_channel(&chat.id) => (
-                    div().size(px(FACE)).flex_none().rounded(px(corner::CONTROL)).bg(t.sidebar_item_background).flex().items_center().justify_center().text_size(px(15.)).text_color(t.text_secondary).child("#").into_any_element(),
-                    look.chat_title_el(chat),
-                    look.shown_name(&chat.title),
-                ),
-                Some(chat) => (look.chat_avatar_el(chat, FACE), look.chat_title_el(chat), look.shown_name(&chat.title)),
-                None => (
-                    div().size(px(FACE)).flex_none().rounded(px(corner::CONTROL)).bg(t.sidebar_item_background).flex().items_center().justify_center().child(svg_icon("notebook-pen", 15., t.text_secondary)).into_any_element(),
-                    "A chat not in the sidebar".into_any_element(),
-                    "A chat not in the sidebar".to_string(),
-                ),
-            };
-            let kind = if row.reply { "REPLY" } else { "DRAFT" };
-            h_flex()
-                .id(("draft", ix))
-                .a11y_row(format!("{kind} for {said}"), false)
-                .aria_description(if row.count > 1 { format!("{}, and {} more", row.line, row.count - 1) } else { row.line.clone() })
-                .h(px(44.))
-                .flex_none()
-                .px(px(8.))
-                .gap(px(FACE_GAP))
-                .items_center()
-                .rounded(px(corner::ROW))
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover_bg))
-                .active(|d| d.opacity(0.7))
-                .child(picture)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap(px(5.))
-                                .items_center()
-                                .child(div().flex_none().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(t.text_tertiary).child(kind))
-                                .child(div().flex_1().min_w_0().map(|d| look.name_clip(d)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text).child(name)),
-                        )
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap(px(6.))
-                                .items_center()
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(t.sidebar_text).child(row.line.clone()))
-                                .children((row.count > 1).then(|| div().flex_none().text_size(px(11.5)).text_color(t.text_tertiary).child(format!("+{}", row.count - 1)))),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let conversation = conversation.clone();
-                    this.with_app(cx, move |app, cx| app.open_suggested_chat(&conversation, cx));
-                }))
-        });
-        v_flex()
-            .id("suggested-drafts")
-            .a11y_list("Drafts")
-            .px(px(GUTTER))
-            .pb(px(2.))
-            .child(head)
-            .child(v_flex().id("suggested-drafts-rows").max_h(px(44. * 4.5)).overflow_y_scroll().children(rows))
             .into_any_element()
     }
 
@@ -1833,7 +1769,6 @@ impl Render for SidebarView {
                 let waiting = self.data.waiting.len() + self.data.waiting_more > 0;
                 d.children(self.data.mini_month.clone().map(|m| self.render_mini_month(m, &t, cx)))
                     .when(waiting && self.data.agenda.is_none() && self.data.highlight.is_none(), |d| d.child(self.render_waiting(&t, cx)))
-                    .when(!self.data.drafts.is_empty() && self.data.agenda.is_none(), |d| d.child(self.render_drafts(&t, cx)))
             })
             .when(!home, |d| d.child(div().px(px(TEXT_EDGE)).pt(px(6.)).pb(px(4.)).text_size(px(SECTION_TEXT)).font_weight(FontWeight::SEMIBOLD).text_color(t.sidebar_text_muted).child(spaced_caps("Channels"))))
             // Beside the Activity feed the list is what is unread, said so.

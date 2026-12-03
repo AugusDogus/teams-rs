@@ -283,6 +283,22 @@ pub enum SideRow {
     ShowMore { remaining: usize },
     /// A thread of the channel above it that is still going.
     Thread(ThreadRowVm),
+    /// A chat with drafts a feed suggests for it, under "Drafts".
+    Draft(DraftRowVm),
+}
+
+/// A chat with drafts suggested for it, as the sidebar lists it.
+#[derive(Clone, PartialEq)]
+pub struct DraftRowVm {
+    pub conversation: String,
+    /// The chat, where the sidebar knows it.
+    pub chat: Option<ChatVm>,
+    /// Its first draft's title or first words.
+    pub line: String,
+    /// That draft answers a message.
+    pub reply: bool,
+    /// How many drafts wait for this chat.
+    pub count: usize,
 }
 
 /// A channel thread you follow that is still going (replied to lately, or

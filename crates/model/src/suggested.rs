@@ -17,6 +17,8 @@
 //! `id`, `text` and a chat are needed; the rest is optional. The chat is
 //! `conversation`, or a Teams link in `destination_link`
 //! (`msteams:/l/chat/<id>/0`, or `/l/message/<id>/<message>` for a reply).
+//! A reply in a channel is to a post, in its thread: `reply_to` is the
+//! post's id, or `conversation` the thread's (`<channel>;messageid=<post>`).
 
 use crate::link::TeamsLink;
 use serde::Deserialize;
@@ -42,7 +44,20 @@ impl SuggestedDraft {
         let said = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(&self.text);
         said.split_whitespace().collect::<Vec<_>>().join(" ")
     }
+
+    /// Whether a pane showing `selected` is somewhere this draft is
+    /// written: its chat or channel, or the thread of the channel's post
+    /// it answers (`<channel>;messageid=<post>`).
+    pub fn is_for(&self, selected: &str) -> bool {
+        match selected.split_once(THREAD_MARK) {
+            None => selected == self.conversation,
+            Some((channel, post)) => channel == self.conversation && self.reply_to.as_deref() == Some(post),
+        }
+    }
 }
+
+/// Between a channel's id and a post's in a thread's id.
+const THREAD_MARK: &str = ";messageid=";
 
 /// A feed as read: who it is from, its usable drafts, and how many of its
 /// entries were left out for lacking an id, words or a chat.
@@ -130,6 +145,12 @@ impl Feed {
                     (None, Some((conversation, message))) => (conversation, filled(draft.reply_to).or(message)),
                     (None, None) => return None,
                 };
+                // A channel's thread named whole is its channel and the
+                // post it is under, which is what is answered there.
+                let (conversation, reply_to) = match conversation.split_once(THREAD_MARK) {
+                    Some((channel, post)) => (channel.to_string(), Some(post.to_string())),
+                    None => (conversation, reply_to),
+                };
                 // Only a web link is opened from the app.
                 let link = filled(draft.link).filter(|link| link.starts_with("https://"));
                 Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link })
@@ -162,6 +183,21 @@ mod tests {
         assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
         assert_eq!((feed.drafts[2].conversation.as_str(), feed.drafts[2].reply_to.as_deref(), feed.drafts[2].link.as_deref()), ("19:ghi@unq.gbl.spaces", None, None));
         assert_eq!((feed.drafts[0].summary(), feed.drafts[1].summary()), ("ProdCal list".to_string(), "Thanks!".to_string()));
+    }
+
+    #[test]
+    fn a_channel_thread_is_its_channel_and_the_post_answered() {
+        let feed = Feed::parse(
+            r#"{"version":1,"drafts":[
+                {"id":"t1","conversation":"19:abc@thread.tacv2;messageid=1796","text":"In the thread."},
+                {"id":"t2","conversation":"19:abc@thread.tacv2;messageid=1796","reply_to":"1799","text":"To a reply of it."},
+                {"id":"t3","conversation":"19:abc@thread.tacv2","reply_to":"1796","text":"The same thread, said the other way."}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(feed.drafts.iter().map(|d| (d.conversation.as_str(), d.reply_to.as_deref())).collect::<Vec<_>>(), [("19:abc@thread.tacv2", Some("1796")); 3]);
+        assert!(feed.drafts[0].is_for("19:abc@thread.tacv2") && feed.drafts[0].is_for("19:abc@thread.tacv2;messageid=1796"));
+        assert!(!feed.drafts[0].is_for("19:abc@thread.tacv2;messageid=1797") && !feed.drafts[0].is_for("19:abcd@thread.tacv2"));
     }
 
     #[test]
