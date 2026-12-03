@@ -256,7 +256,15 @@ until 2026-12-03, which Augie read as something that might send; its tip
 says nothing is sent.) The cross is for good: the feed is told, and its
 tip says so. The feed is told when one is
 sent (`POST <feed>/<id>` with `{"status": "done"}`, after the send has
-succeeded) or dismissed (`"dismissed"`). A draft that answers a message
+succeeded) or dismissed (`"dismissed"`). Which draft is in which box is
+kept between runs (`suggested-in-box.json` in the cache directory, beside
+the boxes' words in `drafts.json`), and at a run's first list a draft
+whose words a box was left holding is taken for that box's
+(`SuggestedDraft::box_holding`). Before 2026-12-03 it was kept in memory
+alone: a draft inserted and not sent stood over its own words after a
+restart (Augie's screenshot), and its send was not told to the feed.
+Written from that report and its rule tested; not seen across a restart
+of the app itself, a test copy keeping nothing. A draft that answers a message
 (`reply_to`) goes in as a reply to it and only as one: where the message
 is not loaded the transcript is taken back to it first (as to a
 forward's original, eight pages at most) and the draft waits on its card

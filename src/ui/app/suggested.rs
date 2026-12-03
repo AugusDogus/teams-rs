@@ -10,6 +10,10 @@ use std::collections::{HashMap, HashSet};
 use teams_core::draft_feed::{Fetched, Outcome, Source};
 use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
 
+/// Which draft is in which box, kept between runs beside the boxes' own
+/// words (`drafts.json`): chat or thread id to draft id.
+const IN_BOX_FILE: &str = "suggested-in-box.json";
+
 /// How often a feed is asked for its list.
 const ASK_EVERY: Duration = Duration::from_secs(60);
 
@@ -25,7 +29,8 @@ pub(in crate::ui) struct Suggested {
     /// Drafts dealt with here (sent, or dismissed) that the feed may still
     /// list until it hears of it.
     settled: HashSet<String>,
-    /// The draft put in each chat's box and not yet sent, by chat.
+    /// The draft put in each chat's box and not yet sent, by chat (kept
+    /// in `IN_BOX_FILE`, as the boxes' words are kept).
     in_box: HashMap<String, String>,
     /// The drafts a toast has told of.
     announced: HashSet<String>,
@@ -83,6 +88,12 @@ impl AppRoot {
     /// Read the feed this app is set to, and ask it now and each minute.
     pub(super) fn start_suggested_drafts(&mut self, cx: &mut Context<Self>) {
         self.suggested.source = Source::load();
+        // The drafts left in boxes when the app last closed: still theirs
+        // where the box still has words. (Without this a draft inserted
+        // and not yet sent stood over its own words after a restart, and
+        // its send would not have been told to the feed.)
+        let left: HashMap<String, String> = store::load(IN_BOX_FILE).unwrap_or_default();
+        self.suggested.in_box = left.into_iter().filter(|(chat, _)| self.drafts.get(chat).is_some_and(|words| !words.trim().is_empty())).collect();
         cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this, cx| this.ask_draft_feed(cx)).is_err() {
                 break;
@@ -110,6 +121,7 @@ impl AppRoot {
             self.status = Some(format!("The draft feed's address and token could not be saved ({e}). They are used until the app closes; set them again after fixing the config folder."));
         }
         self.suggested = Suggested { source, ..Default::default() };
+        self.save_suggested_in_box();
         self.ask_draft_feed(cx);
         cx.notify();
     }
@@ -162,7 +174,7 @@ impl AppRoot {
     /// it lists for the first time is told of.
     fn take_draft_feed(&mut self, feed: Feed, etag: Option<String>, cx: &mut Context<Self>) {
         if feed.left_out > 0 {
-            log::warn!("draft feed: {} of {} entries were left out for lacking an id, words or a chat", feed.left_out, feed.left_out + feed.drafts.len());
+            log::warn!("draft feed: {} of {} entries were left out for lacking an id, words, a chat, or a file's name or address", feed.left_out, feed.left_out + feed.drafts.len());
         }
         let listed: HashSet<&str> = feed.drafts.iter().map(|draft| draft.id.as_str()).collect();
         let suggested = &mut self.suggested;
@@ -175,6 +187,20 @@ impl AppRoot {
         // What a feed lists as the app starts is in the sidebar's Drafts,
         // unannounced: a toast is for a draft that arrives.
         let arrived = std::mem::replace(&mut suggested.read_once, true);
+        // The first list of a run: a draft whose words a box was left
+        // holding, with no record of it (put there by a build that kept
+        // none), is that box's.
+        if !arrived {
+            for draft in &feed.drafts {
+                if suggested.settled.contains(&draft.id) || suggested.in_box.values().any(|id| *id == draft.id) {
+                    continue;
+                }
+                if let Some(held) = draft.box_holding(&self.drafts).filter(|held| !suggested.in_box.contains_key(*held)) {
+                    suggested.in_box.insert(held.to_string(), draft.id.clone());
+                }
+            }
+        }
+        store::save(IN_BOX_FILE, &suggested.in_box);
         let fresh: Vec<&SuggestedDraft> = feed.drafts.iter().filter(|draft| !suggested.settled.contains(&draft.id) && !suggested.announced.contains(&draft.id)).collect();
         let open = chat!(self).selected.clone();
         // A draft for the chat on screen shows itself.
@@ -204,6 +230,10 @@ impl AppRoot {
         self.suggested.drafts = feed.drafts;
         self.suggested.etag = etag;
         cx.notify();
+    }
+
+    fn save_suggested_in_box(&self) {
+        store::save(IN_BOX_FILE, &self.suggested.in_box);
     }
 
     fn suggested_chat_name(&self, conversation: &str) -> String {
@@ -372,6 +402,7 @@ impl AppRoot {
         }
         chat!(self).composer_focus_pending = true;
         self.suggested.in_box.insert(conversation, draft.id.clone());
+        self.save_suggested_in_box();
         self.suggested.listed_for = None;
         cx.notify();
     }
@@ -429,6 +460,7 @@ impl AppRoot {
     /// box, if one was, is done.
     pub(in crate::ui) fn suggested_sent(&mut self, conversation: &str, cx: &mut Context<Self>) {
         if let Some(id) = self.suggested.in_box.remove(conversation) {
+            self.save_suggested_in_box();
             self.suggested.settled.insert(id.clone());
             self.report_suggested(id, Outcome::Done, cx);
         }
@@ -439,6 +471,7 @@ impl AppRoot {
     pub(in crate::ui) fn suggested_left_box(&mut self, cx: &mut Context<Self>) {
         let Some(conversation) = chat!(self).selected.as_deref() else { return };
         if self.suggested.in_box.remove(conversation).is_some() {
+            self.save_suggested_in_box();
             cx.notify();
         }
     }
