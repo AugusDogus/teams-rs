@@ -58,6 +58,9 @@ pub(in crate::ui) struct Suggested {
     /// Drafts in a box whose feed has changed them since, and whose words
     /// there were edited by hand: said over the box, not overwritten.
     outdated: HashSet<String>,
+    /// The chats whose box holds a draft its feed has withdrawn, the words
+    /// there edited by hand: said over the box, not cleared.
+    withdrawn: HashSet<String>,
     /// The drafts taken out of a box unsent (emptied by hand, or stashed):
     /// each waits on its card for Insert, and is not put in again unasked.
     held_back: HashSet<String>,
@@ -74,6 +77,15 @@ pub(in crate::ui) struct Suggested {
     /// When the feed last answered.
     pub answered: Option<chrono::DateTime<chrono::Local>>,
     asking: bool,
+}
+
+/// A draft in a box that its feed no longer lists.
+struct Gone {
+    chat: String,
+    id: String,
+    /// The words it was put in the box with, where they are on record.
+    placed: Option<String>,
+    reply_to: Option<String>,
 }
 
 /// A reply draft, the chat it is for, the message it answers and what is
@@ -199,6 +211,19 @@ impl AppRoot {
         }
         let listed: HashSet<&str> = feed.drafts.iter().map(|draft| draft.id.as_str()).collect();
         let suggested = &mut self.suggested;
+        // The drafts in boxes that the feed no longer lists: withdrawn at
+        // their source (one sent or dismissed here left its box as it was).
+        let gone: Vec<Gone> = suggested
+            .in_box
+            .iter()
+            .filter(|(_, id)| !listed.contains(id.as_str()))
+            .map(|(chat, id)| Gone {
+                chat: chat.clone(),
+                id: id.clone(),
+                placed: suggested.placed.get(id).cloned(),
+                reply_to: suggested.drafts.iter().find(|draft| draft.id == *id).and_then(|draft| draft.reply_to.clone()),
+            })
+            .collect();
         suggested.settled.retain(|id| listed.contains(id.as_str()));
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
         suggested.unreached.retain(|id| listed.contains(id.as_str()));
@@ -246,6 +271,85 @@ impl AppRoot {
         self.suggested.drafts = feed.drafts;
         self.suggested.etag = etag;
         self.take_changes_to_placed(cx);
+        self.take_withdrawn(gone, cx);
+        cx.notify();
+    }
+
+    /// A feed has withdrawn drafts that are in boxes (removed there, or
+    /// sent or dismissed from somewhere else): each is taken out of its
+    /// box, where its words are still there as they were put (what else
+    /// was typed stays, and the reply it set goes with it), and a toast
+    /// says so. Where the words were edited by hand, or no record of them
+    /// was kept, the box is left and a line over it says the draft was
+    /// withdrawn, with Clear and a cross. Before 2026-12-03 the box kept
+    /// the words and the app forgot whose they were (Augie: "why did you
+    /// keep the draft to todd in my composer?", of one removed at Studio).
+    fn take_withdrawn(&mut self, gone: Vec<Gone>, cx: &mut Context<Self>) {
+        if gone.is_empty() {
+            return;
+        }
+        let from = self.pane;
+        let name = if self.suggested.name.is_empty() { "The draft feed".to_string() } else { self.suggested.name.clone() };
+        for gone in gone {
+            let pane = Pane::ALL.into_iter().find(|pane| self.panes[*pane as usize].selected.as_deref() == Some(gone.chat.as_str()));
+            let words = match pane {
+                Some(pane) => {
+                    self.enter(pane);
+                    chat!(self).pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx))
+                }
+                None => self.drafts.get(&gone.chat).cloned().unwrap_or_default(),
+            };
+            let placed = gone.placed.as_deref().map(str::trim).filter(|placed| !placed.is_empty() && words.contains(placed));
+            let Some(placed) = placed else {
+                log::info!("draft feed: draft {} was withdrawn at its source; its words in the box were edited or not on record, so the box is left", gone.id);
+                if !words.trim().is_empty() {
+                    self.suggested.withdrawn.insert(gone.chat.clone());
+                }
+                continue;
+            };
+            let next = words.replacen(placed, "", 1).trim().to_string();
+            match next.is_empty() {
+                true => {
+                    self.drafts.remove(&gone.chat);
+                    self.draft_changes.insert(gone.chat.clone(), None);
+                }
+                false => {
+                    self.drafts.insert(gone.chat.clone(), next.clone());
+                    self.draft_changes.insert(gone.chat.clone(), Some(next.clone()));
+                }
+            }
+            // The reply it was put in as is no longer being written.
+            match (pane, &gone.reply_to) {
+                (Some(_), answered) => {
+                    chat!(self).pending_prefill = Some(next);
+                    if answered.is_some() && chat!(self).composing_reply.as_ref().map(|reply| &reply.id) == answered.as_ref() {
+                        chat!(self).composing_reply = None;
+                        self.note_reply();
+                    }
+                }
+                (None, Some(answered)) if self.draft_replies.get(&gone.chat).is_some_and(|reply| reply.id == *answered) => {
+                    self.draft_replies.remove(&gone.chat);
+                    self.reply_changes.insert(gone.chat.clone(), None);
+                }
+                (None, _) => {}
+            }
+            let place = self.find_chat(&gone.chat).map(|chat| self.shown_name(&chat.title)).unwrap_or_else(|| "a chat".to_string());
+            log::info!("draft feed: draft {} was withdrawn at its source and taken out of its box", gone.id);
+            self.status = Some(format!("{name} withdrew its draft for {place}, so it was taken out of the box. Nothing was sent."));
+        }
+        self.enter(from);
+        self.persist_drafts();
+    }
+
+    /// The line over a box whose draft was withdrawn, "Clear": the box
+    /// emptied.
+    fn clear_withdrawn(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation) = chat!(self).selected.clone() else { return };
+        self.suggested.withdrawn.remove(&conversation);
+        self.drafts.remove(&conversation);
+        self.draft_changes.insert(conversation, None);
+        chat!(self).pending_prefill = Some(String::new());
+        chat!(self).composer_focus_pending = true;
         cx.notify();
     }
 
@@ -618,6 +722,7 @@ impl AppRoot {
     /// A message went out in `conversation`: the draft that was put in its
     /// box, if one was, is done.
     pub(in crate::ui) fn suggested_sent(&mut self, conversation: &str, cx: &mut Context<Self>) {
+        self.suggested.withdrawn.remove(conversation);
         if let Some(id) = self.suggested.in_box.remove(conversation) {
             self.save_suggested_in_box();
             self.suggested.placed.remove(&id);
@@ -639,6 +744,10 @@ impl AppRoot {
     /// being written (its banner had stayed over the empty box, under the
     /// draft's own card).
     pub(in crate::ui) fn suggested_emptied(&mut self, cx: &mut Context<Self>) {
+        // (Nothing is left of a withdrawn draft to say anything of.)
+        if chat!(self).selected.clone().is_some_and(|conversation| self.suggested.withdrawn.remove(&conversation)) {
+            cx.notify();
+        }
         let Some(id) = self.take_suggested_out_of_box(cx) else { return };
         let answered = self.suggested.drafts.iter().find(|draft| draft.id == id).and_then(|draft| draft.reply_to.clone());
         if answered.is_some() && chat!(self).composing_reply.as_ref().map(|reply| &reply.id) == answered.as_ref() {
@@ -708,6 +817,9 @@ impl AppRoot {
         if let Some(draft) = outdated {
             return Some(self.render_suggested_changed(draft, &from, &t, cx));
         }
+        if self.suggested.withdrawn.contains(conversation) {
+            return Some(self.render_suggested_withdrawn(&from, &t, cx));
+        }
         let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
         let draft = *here.first()?;
         let (many, open) = (here.len() > 1, self.suggested.listed_for.as_deref() == Some(conversation));
@@ -760,6 +872,58 @@ impl AppRoot {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The line over a box whose draft its feed has withdrawn, the words
+    /// there edited by hand: Clear empties the box, the cross keeps it.
+    fn render_suggested_withdrawn(&self, from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (hover_bg, button, button_hover) = (t.overlay, t.overlay, t.overlay_strong);
+        super::composer::attached_banner(t)
+            .id("suggested-withdrawn")
+            .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{from} withdrew this draft")))
+            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child("What is in the box is untouched."))
+            .child(
+                div()
+                    .id("suggested-withdrawn-clear")
+                    .flex_none()
+                    .h(px(24.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .bg(button)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(button_hover))
+                    .a11y_button("Clear the box")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Empty the box. Nothing is sent.").build(window, cx))
+                    .child("Clear")
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_withdrawn(cx))),
+            )
+            .child(
+                div()
+                    .id("suggested-withdrawn-keep")
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .a11y_button("Keep what is in the box")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep what is in the box").build(window, cx))
+                    .child(icon("x", 14., t.text_secondary))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(conversation) = chat!(this).selected.clone() {
+                            this.suggested.withdrawn.remove(&conversation);
+                            cx.notify();
+                        }
+                    })),
+            )
+            .into_any_element()
     }
 
     /// The line over a box whose draft its feed has changed since the

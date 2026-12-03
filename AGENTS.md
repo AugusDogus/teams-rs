@@ -343,6 +343,20 @@ whose draft changed mid-run, in an observer copy: an untouched box
 taking the new words with the toast, and an edited one keeping its own
 under the line, the changed words shown and Replace putting them in.
 
+A draft its feed withdraws while it is in a box (removed there, or
+sent or dismissed from somewhere else) is taken out of the box
+(`take_withdrawn`): its words, where they are still there as they were
+put, with the reply it set, what else was typed staying, and a toast
+says so. Where they were edited by hand, or no record of them was kept,
+the box is left and a line over it says the draft was withdrawn, with
+Clear and a cross. Before 2026-12-03 the box kept the words and the app
+forgot whose they were (Augie: "why did you keep the draft to todd in
+my composer?"); that draft's box had to be emptied by hand, the build
+running then having already dropped its record. Seen against a stand-in
+feed whose draft went away mid-run, in an observer copy: an untouched
+box emptied with the toast, and an edited one left under the line, then
+Clear.
+
 The card is one banner over the box, pressed whole. A chat's one draft
 shows its words whole under its row, in the same banner, at one press
 (and the message it answers is gone to); several open as a list, as the
