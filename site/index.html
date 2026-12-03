@@ -82,6 +82,7 @@ body { transition: background-color .4s ease, color .4s ease; }
   border-radius: 12px; overflow: hidden;
   box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 40px 80px -30px rgba(0,0,0,.55), 0 12px 30px -12px rgba(0,0,0,.35);
 }
+.shot picture { display: contents; }
 .shot img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .35s ease; }
 .shot img.out { opacity: 0; }
 
@@ -108,7 +109,8 @@ body { transition: background-color .4s ease, color .4s ease; }
 .window img { width: 100%; height: 100%; display: block; }
 .window:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
 .lede { margin: 0; font-weight: 500; font: 500 21px/1.35 var(--f-sans); letter-spacing: -0.012em; color: var(--ink); max-width: 30ch; text-wrap: pretty; }
-.lede span { color: var(--ink-3); }
+.lede h2, .lede p { display: inline; font: inherit; margin: 0; }
+.lede p { color: var(--ink-3); }
 .small { margin: 0; font: 400 14px/1.55 var(--f-sans); color: var(--ink-2); max-width: 44ch; }
 
 /* Calendar: the screen on the left, the words on the right. */
@@ -159,7 +161,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 @media (max-width: 1100px) {
   .hero { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; }
   .intro { padding: 28px 24px; gap: 20px; }
-  .stage { aspect-ratio: 4 / 3; }
+  .stage { aspect-ratio: 16 / 11; max-height: 78vh; }
   .shot { width: 92%; }
   .themes { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 14px; gap: 12px; }
   .themename { display: none; }
@@ -183,10 +185,10 @@ body { transition: background-color .4s ease, color .4s ease; }
   </section>
 
   <section class="pane stage" id="stage" aria-label="The app">
-    <div class="shot">
-      <img id="shotA" src="shots/chat-opencode-light.webp" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800">
+    <a class="shot" id="shotlink" href="shots/chat-opencode-light.webp" target="_blank" rel="noopener" aria-label="Open the screenshot full size">
+      <picture id="first"><source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark.webp"><img id="shotA" src="shots/chat-opencode-light.webp" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800"></picture>
       <img id="shotB" class="out" alt="" aria-hidden="true" width="1280" height="800">
-    </div>
+    </a>
   </section>
 
   <div class="pane themes" role="group" aria-label="Theme">
@@ -199,31 +201,31 @@ body { transition: background-color .4s ease, color .4s ease; }
 <section class="split" aria-labelledby="cal-h">
   <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="calendar-week" alt="The calendar's week view: events by the hour, the month and the chats in the sidebar" width="1280" height="800" loading="lazy"></a></div>
   <div class="pane words">
-    <h2 class="lede" id="cal-h">Your calendar, where your chats are. <span>Day, work week, week and month, with the month beside your chats. Join a meeting from its event.</span></h2>
+    <div class="lede"><h2 id="cal-h">Your calendar, where your chats are.</h2> <p>Day, work week, week and month, with the month beside your chats. Join a meeting from its event.</p></div>
   </div>
 </section>
 
 <section class="pane dark calls" aria-labelledby="calls-h">
   <div class="words">
-    <h2 class="lede" id="calls-h">Calls and meetings, in the same app. <span>Audio, cameras, screen share and the roster. Your background blurred or replaced. Meetings join the way the web client joins them, so several cameras come through at once.</span></h2>
+    <div class="lede"><h2 id="calls-h">Calls and meetings, in the same app.</h2> <p>Audio, cameras, screen share and the roster. Your background blurred or replaced. Meetings join the way the web client joins them, so several cameras come through at once.</p></div>
   </div>
   <a class="window" data-full target="_blank" rel="noopener"><img data-scene="call-6" alt="A call of six people with the call's controls along the bottom" width="1280" height="800" loading="lazy"></a>
 </section>
 
 <section class="pair">
   <div class="pane">
-    <div class="words"><h2 class="lede">Channels and their threads. <span>A thread opens beside its channel, and the ones you follow stay in reach.</span></h2></div>
+    <div class="words"><div class="lede"><h2>Channels and their threads.</h2> <p>A thread opens beside its channel, and the ones you follow stay in reach.</p></div></div>
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="thread" alt="A channel with a thread open beside it" width="1280" height="800" loading="lazy"></a></div>
   </div>
   <div class="pane">
-    <div class="words"><h2 class="lede">Ctrl K, then anything. <span>Chats, people and messages from one box, by keyboard. Cmd K on a Mac.</span></h2></div>
+    <div class="words"><div class="lede"><h2>Ctrl K, then anything.</h2> <p>Chats, people and messages from one box, by keyboard. Cmd K on a Mac.</p></div></div>
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="search-query" alt="The search palette listing chats, people and messages for a query" width="1280" height="800" loading="lazy"></a></div>
   </div>
 </section>
 
 <section class="pane dark agents" aria-labelledby="agents-h">
   <div class="words" style="padding:0">
-    <h2 class="lede" id="agents-h">Your agents can read Teams. <span>Only you can send.</span></h2>
+    <div class="lede"><h2 id="agents-h">Your agents can read Teams.</h2> <p>Only you can send.</p></div>
     <p class="small">While it runs, teams.rs serves MCP on your own machine. An agent signs in once, through a card in the app that asks you first. No tool posts to Teams, and the mail token cannot send.</p>
     <ul class="list">
       <li>Read chats, channels, the calendar and mail</li>
@@ -244,7 +246,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 
 <section class="pane get" id="get" aria-labelledby="get-h">
   <div class="words" style="padding:0">
-    <h2 class="lede" id="get-h">Build it from source. <span>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</span></h2>
+    <div class="lede"><h2 id="get-h">Build it from source.</h2> <p>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</p></div>
     <p class="small">The pictures on this page are of the Rune rewrite, drawn from its test data. These steps build the current app.</p>
     <p class="small" id="req">Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
   </div>
@@ -320,8 +322,12 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
   function show() {
     const next = src(theme, mode);
     want = next;
-    if (front.getAttribute('src') !== next && !back.getAttribute('src') && document.readyState === 'loading') front.src = next;
-    else if (front.getAttribute('src') !== next) {
+    // The browser picked the first picture by the system's appearance; from
+    // here the script chooses, so the <source> goes.
+    const first = $('#first source');
+    if (first) { if (front.currentSrc.endsWith(next)) front.src = next; first.remove(); }
+    $('#shotlink').href = next;
+    if (front.getAttribute('src') !== next) {
       back.onload = () => {
         // Only the latest choice is shown, however the loads arrive.
         if (back.getAttribute('src') !== want) return;
