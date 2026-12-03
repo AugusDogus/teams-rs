@@ -191,7 +191,7 @@ fn people_and_messages_found_join_the_list_and_a_late_answer_is_dropped() {
         conversation_id: "19:fx-release-train@thread.v2".into(),
         message_id: "1793184000001".into(),
         parent_id: None,
-        sender: "Priya Raman".into(),
+        sender: "Clara Novak".into(),
         sender_id: Some("fx-priya".into()),
         to: "Release train".into(),
         preview: "The <b>release</b> notes".into(),
@@ -206,7 +206,7 @@ fn people_and_messages_found_join_the_list_and_a_late_answer_is_dropped() {
     settle(&mut rt);
     assert_eq!(labels(&rt), ["Chats", "People", "Messages"]);
     let found = rt.state.palette_groups().pop().map(|g| g.items).unwrap_or_default();
-    assert_eq!(found[0].title, "Priya Raman");
+    assert_eq!(found[0].title, "Clara Novak");
     assert_eq!(found[0].title_rest.as_deref(), Some("in Release train"));
     assert_eq!(found[0].subtitle.as_deref(), Some("The release notes"));
     assert!(rt.find("sr-p-fx-ruth").is_some() && rt.find("sr-m-19:fx-release-train@thread.v2-1793184000001").is_some());

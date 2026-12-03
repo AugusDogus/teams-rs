@@ -14,7 +14,7 @@
     "id": "1761836700000",
     "sender": "Tomas Varga",
     "sender_id": "fx-tomas",
-    "html": "<p>That fixed it <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span> thanks <a href=\"mention:0\">Priya Raman</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span></p><p><strong>Bold <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🔥\"></span> move</strong>, running <code>cargo test</code> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/rocket/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🚀\"></span> now</p>",
+    "html": "<p>That fixed it <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span> thanks <a href=\"mention:0\">Clara Novak</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span></p><p><strong>Bold <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🔥\"></span> move</strong>, running <code>cargo test</code> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/rocket/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🚀\"></span> now</p>",
     "time": "Oct 30, 10:05 AM",
     "iso": "2025-10-30T15:05:00.000Z",
     "from_me": false,
@@ -23,7 +23,7 @@
   },
   {
     "id": "1761837000000",
-    "sender": "Priya Raman",
+    "sender": "Clara Novak",
     "sender_id": "fx-priya",
     "html": "<p>Ship it <span><img src=\"file:///fixtures/img/reaction-fx_parrot\" width=\"20\" height=\"20\" alt=\":fx_parrot:\"></span> today <span><img src=\"file:///fixtures/img/reaction-fx_shipit\" width=\"20\" height=\"20\" alt=\":fx_shipit:\"></span>! The <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/sparkles/default/20_f.png\" width=\"20\" height=\"20\" alt=\"✨\"></span> one is still on its way.</p>",
     "time": "Oct 30, 10:10 AM",

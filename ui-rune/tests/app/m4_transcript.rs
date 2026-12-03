@@ -357,7 +357,7 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
         md(TOMAS),
         String::new(),
         "Lena Hoffmann · Oct 28, 10:10 AM".to_owned(),
-        format!("> ↪ Forwarded from **Priya Raman** · {forwarded_at}"),
+        format!("> ↪ Forwarded from **Clara Novak** · {forwarded_at}"),
         md(LENA_FORWARD),
         String::new(),
         "Sam Adeyemi · Oct 28, 10:15 AM".to_owned(),

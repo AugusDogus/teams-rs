@@ -61,12 +61,12 @@
    "titled": true,
    "last_time": "2026-10-29T08:38:00.000Z",
    "muted": false,
-   "members_label": "Jonah Weiss, Priya Raman, Tomás Lindqvist"
+   "members_label": "Jonah Weiss, Clara Novak, Tomás Lindqvist"
   },
   {
    "id": "19:meeting_fx-weekly-planning@thread.v2",
    "title": "Weekly planning",
-   "preview": "Priya: Notes are in the agenda doc.",
+   "preview": "Clara: Notes are in the agenda doc.",
    "unread": false,
    "member_ids": [
     "fx-priya",
@@ -75,7 +75,7 @@
    "titled": true,
    "last_time": "2026-10-28T16:05:00.000Z",
    "muted": false,
-   "members_label": "Priya Raman, Sam Adeyemi"
+   "members_label": "Clara Novak, Sam Adeyemi"
   },
   {
    "id": "19:fx-me_fx-tomas@unq.gbl.spaces",
@@ -90,7 +90,7 @@
   },
   {
    "id": "19:fx-me_fx-priya@unq.gbl.spaces",
-   "title": "Priya Raman",
+   "title": "Clara Novak",
    "preview": "You: Thanks, that fixed it.",
    "unread": false,
    "member_ids": [],

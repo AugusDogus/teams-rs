@@ -147,7 +147,7 @@ pub fn customer_detail() -> GraphEvent {
         "attendees": [
             attendee("Lena Hoffmann", "lena@example.com", "accepted", "required"),
             attendee("Sam Adeyemi", "sam@example.com", "accepted", "required"),
-            attendee("Priya Raman", "priya@example.com", "tentativelyAccepted", "optional"),
+            attendee("Clara Novak", "clara@example.com", "tentativelyAccepted", "optional"),
             attendee("Tomas Varga", "tomas@example.com", "none", "required"),
         ],
         "body": { "contentType": "html", "content": "<p>Agenda: the fixture rollout, then questions.</p><p><a href=\"https://example.com/agenda\">The agenda</a></p>" }

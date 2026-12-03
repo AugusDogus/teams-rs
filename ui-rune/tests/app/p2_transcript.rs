@@ -250,7 +250,7 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
     rt.pointer_up(x, y);
     settle(&mut rt);
     let conv = rt.state.m.read().panes[0].conv.as_ref().map(|c| (c.id.clone(), c.title.clone()));
-    assert_eq!(conv, Some((elsewhere.to_owned(), "Priya Raman".to_owned())), "opened, titled with the forwarder's name");
+    assert_eq!(conv, Some((elsewhere.to_owned(), "Clara Novak".to_owned())), "opened, titled with the forwarder's name");
 }
 
 #[test]

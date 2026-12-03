@@ -21,10 +21,10 @@ const LENA: &str = "1761836400000";
 /// Tomas's: three in a row, then a mention and a heart; under it bold and
 /// code beside emoji.
 const TOMAS: &str = "1761836700000";
-/// Priya's: a custom emoji, one the tenant's list lacks, and a sparkle
+/// Clara's: a custom emoji, one the tenant's list lacks, and a sparkle
 /// whose art never comes.
 const PRIYA: &str = "1761837000000";
-/// Where the markup says the GPUI app's cache keeps the art of Priya's
+/// Where the markup says the GPUI app's cache keeps the art of Clara's
 /// custom emoji the tenant's list lacks.
 const SHIPIT_FILE: &str = "/fixtures/img/reaction-fx_shipit";
 /// Ours: three emoji alone.
@@ -194,7 +194,7 @@ fn a_selection_across_emoji_tints_their_pictures_and_copies_their_characters() {
     rt.frame(1.0 / 60.0);
     // The characters, as the GPUI app copies a picture's alt; nothing of
     // what keeps the pictures apart and centred.
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("That fixed it 😆😆😆 thanks Priya Raman ❤\u{fe0f}"));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("That fixed it 😆😆😆 thanks Clara Novak ❤\u{fe0f}"));
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn a_double_click_on_a_picture_takes_it_and_a_triple_its_paragraph() {
         text
     };
     assert_eq!(copied(&mut rt, 2).as_deref(), Some("😆"));
-    assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Priya Raman ❤\u{fe0f}"));
+    assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Clara Novak ❤\u{fe0f}"));
 }
 
 #[test]

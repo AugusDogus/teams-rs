@@ -24,7 +24,7 @@ const PEOPLE: [(&str, &str); 8] = [
     ("fx-mira", "Mira Okafor"),
     ("fx-lena", "Lena Hoffmann"),
     ("fx-tomas", "Tomas Varga"),
-    ("fx-priya", "Priya Raman"),
+    ("fx-priya", "Clara Novak"),
     ("fx-sam", "Sam Adeyemi"),
     ("fx-jonah", "Jonah Park"),
     ("fx-ruth", "Ruth Alvarez"),

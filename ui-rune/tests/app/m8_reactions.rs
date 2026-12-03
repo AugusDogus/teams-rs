@@ -127,7 +127,7 @@ fn resting_on_a_chip_others_reacted_with_lists_who_did() {
     assert_eq!(names, ["You", "Lena Hoffmann", "Tomas Varga"]);
     let list = element(&rt, "reaction-people").rect;
     assert!(list[1] + list[3] <= chip[1] + 0.5, "over the chip: {list:?} above {chip:?}");
-    assert_eq!(rt.state.reacted(Pane::Main, FIRST, "heart"), vec![("fx-priya".to_owned(), "Priya Raman".to_owned())], "♥: Priya alone");
+    assert_eq!(rt.state.reacted(Pane::Main, FIRST, "heart"), vec![("fx-priya".to_owned(), "Clara Novak".to_owned())], "♥: Clara alone");
 }
 
 #[test]

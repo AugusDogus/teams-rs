@@ -26,7 +26,7 @@ pub const ENGINEERING_GROUP: &str = "fx-engineering-group";
 pub fn channel() -> Teams {
     let mut s = crate::scenes::fixtures();
     s.m.write().me = crate::testing::fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Priya Raman"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Clara Novak"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     for team in s.m.write().sidebar.teams.iter_mut().filter(|t| t.channels.iter().any(|c| c.id == INCIDENTS)) {
@@ -141,7 +141,7 @@ pub fn fixture_feed() -> Vec<Message> {
             false,
             serde_json::json!({
                 "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "activityTimestamp": "2026-10-27T10:00:00.000Z",
-                "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Priya Raman",
+                "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Clara Novak",
                 "messagePreview": "Fixture planning", "sourceAppDisplayName": "Calendar",
                 "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFXplanning%3D&orderBy=1"
             }),

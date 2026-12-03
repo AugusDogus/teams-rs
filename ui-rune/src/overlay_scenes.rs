@@ -146,7 +146,7 @@ pub fn palette_query(s: &mut Teams) {
         conversation_id: "19:fx-release-train@thread.v2".to_owned(),
         message_id: "1793184000001".to_owned(),
         parent_id: None,
-        sender: "Priya Raman".to_owned(),
+        sender: "Clara Novak".to_owned(),
         sender_id: Some("fx-priya".to_owned()),
         to: "Release train".to_owned(),
         preview: "The release notes are ready for review".to_owned(),
@@ -249,7 +249,7 @@ fn lena_org() -> OrgChart {
             org_person("fx-sam", "Sam Adeyemi", "Engineer", 0),
             org_person("fx-mira", "Mira Okafor", "Engineer", 0),
             org_person("fx-tomas", "Tomás Lindqvist", "Researcher", 0),
-            org_person("fx-priya", "Priya Raman", "Product Manager", 0),
+            org_person("fx-priya", "Clara Novak", "Product Manager", 0),
             org_person("fx-jonah", "Jonah Weiss", "Writer", 0),
         ],
     }

@@ -191,7 +191,7 @@ pub fn emoji_art(keys: &[&str]) -> Vec<(crate::media::Pic, Vec<u8>)> {
 /// membership change, and Sam typing in it.
 pub fn showcase() -> Teams {
     let mut s = fixtures();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Priya Raman"), ("fx-sam", "Sam Adeyemi")] {
+    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Clara Novak"), ("fx-sam", "Sam Adeyemi")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, SHOWCASE, Some("Fixture showcase".to_owned()));

@@ -19,7 +19,7 @@ const PEOPLE: &[&str] = &[
     "Alex Fixture",
     "Mira Fixture",
     "Sam Fixture",
-    "Priya Raman",
+    "Clara Novak",
     "Tomas Varga",
     "Tomás Lindqvist",
     "Jonah Weiss",
