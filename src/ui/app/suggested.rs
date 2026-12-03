@@ -285,6 +285,8 @@ impl AppRoot {
         // (A box just opened holds its chat's words at the next frame.)
         let current = chat!(self).pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx));
         let next = teams_model::stash::Stash::restored_text(&current, draft.text.trim(), 0);
+        // The people it names with an `@` are tagged, as pasted words' are.
+        self.note_pasted_mentions(&draft.text);
         self.drafts.insert(conversation.clone(), next.clone());
         self.draft_changes.insert(conversation.clone(), Some(next.clone()));
         chat!(self).pending_prefill = Some(next);

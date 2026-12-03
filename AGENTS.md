@@ -238,7 +238,12 @@ minute (its ETag sent back, so an unchanged list costs little), and a
 draft for the open chat stands over its box as a card: the feed's name,
 the draft's title or first words, Insert and a cross. Insert puts it in
 the box after what is there, to be read, changed and sent by hand;
-emptied out of the box, or stashed, it is suggested again. (It was "Use"
+emptied out of the box, or stashed, it is suggested again. The people
+its words name with an `@` are tagged as pasted words' are
+(`note_pasted_mentions`, among the chat's own members; before 2026-12-03
+an inserted `@Miles Carrington` was words alone, and Augie's draft went
+untagged). A channel's members are asked for as the channel opens, so a
+draft inserted before they have come names no one. (It was "Use"
 until 2026-12-03, which Augie read as something that might send; its tip
 says nothing is sent.) The cross is for good: the feed is told, and its
 tip says so. The feed is told when one is
