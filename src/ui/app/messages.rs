@@ -479,16 +479,11 @@ impl AppRoot {
     /// key shared between messages (the quoted author's, once) had every
     /// quote of one author in the frame read as one participant, so a
     /// selection on one copied another's text and highlighted neither.
-    /// Whether a message's quote is of the message directly above it.
-    fn quotes_message_above(&self, ix: usize, reply: &ReplyContext) -> bool {
-        let Some(above) = ix.checked_sub(1).and_then(|at| chat!(self).messages.get(at)) else { return false };
-        let author = if above.from_me { &self.my_name } else { &above.sender };
-        let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let said = squash(&crate::util::html_to_text(&above.html));
-        let quoted = squash(reply.preview.trim_end_matches('…'));
-        *author == reply.author && !quoted.is_empty() && said.starts_with(&quoted)
-    }
-
+    /// A reply always carries its quote, as the official client draws it.
+    /// From 2026-11-10 one that answered the message directly above it
+    /// carried none (the same words twice running), and a reply so sent
+    /// read as no reply at all: Augie, 2026-12-03, of one to the message
+    /// just over it, "it didn't send as a reply".
     pub(super) fn render_reply_card(&self, msg: &MessageVm, reply: &ReplyContext, t: Theme) -> AnyElement {
         let mut preview: String = reply.preview.chars().take(200).collect();
         if preview.len() < reply.preview.len() {
@@ -2224,10 +2219,7 @@ impl AppRoot {
                                                     .line_height(px(BODY_LINE))
                                                     .text_size(px(BODY_TEXT))
                                                     .text_color(t.message_text)
-                                                    // (The message directly above, quoted, would be
-                                                // the same words twice running: no card for it,
-                                                // and nothing in its place.)
-                                                .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
+                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                     .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()
@@ -2419,10 +2411,7 @@ impl AppRoot {
                                                 .line_height(px(BODY_LINE))
                                                 .text_size(px(BODY_TEXT))
                                                 .text_color(t.text)
-                                                // (The message directly above, quoted, would be
-                                                // the same words twice running: no card for it,
-                                                // and nothing in its place.)
-                                                .when_some(msg.reply.as_ref().filter(|r| !self.quotes_message_above(ix, r)), |d, r| d.child(self.render_reply_card(msg, r, t)))
+                                                .when_some(msg.reply.as_ref(), |d, r| d.child(self.render_reply_card(msg, r, t)))
                                                 .children(self.subject_el(msg, &t))
                                                     .child(body)
                                                     .relative()

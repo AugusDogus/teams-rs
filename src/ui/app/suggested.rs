@@ -188,7 +188,7 @@ impl AppRoot {
                 }
                 Err(why) => {
                     let problem = format!(
-                        "Suggested drafts are not being read from {}: {why}. Drafts already shown stay, and the app asks again each minute. The address and token are in Settings, Agents.",
+                        "Suggested drafts are not being read from {}: {why}. Drafts already shown stay, and the app asks again every ten seconds. The address and token are in Settings, Agents.",
                         asked.url
                     );
                     // Said once, not each minute it stays so.
