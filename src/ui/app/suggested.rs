@@ -289,7 +289,6 @@ impl AppRoot {
             return;
         }
         let from = self.pane;
-        let name = if self.suggested.name.is_empty() { "The draft feed".to_string() } else { self.suggested.name.clone() };
         for gone in gone {
             let pane = Pane::ALL.into_iter().find(|pane| self.panes[*pane as usize].selected.as_deref() == Some(gone.chat.as_str()));
             let words = match pane {
@@ -335,7 +334,7 @@ impl AppRoot {
             }
             let place = self.find_chat(&gone.chat).map(|chat| self.shown_name(&chat.title)).unwrap_or_else(|| "a chat".to_string());
             log::info!("draft feed: draft {} was withdrawn at its source and taken out of its box", gone.id);
-            self.status = Some(format!("{name} withdrew its draft for {place}, so it was taken out of the box. Nothing was sent."));
+            self.status = Some(format!("A draft for {place} was withdrawn."));
         }
         self.enter(from);
         self.persist_drafts();
@@ -412,10 +411,9 @@ impl AppRoot {
                     self.suggested.placed.insert(draft.id.clone(), draft.text.trim().to_string());
                     self.suggested.outdated.remove(&draft.id);
                     kept = false;
-                    let name = if self.suggested.name.is_empty() { "The draft feed".to_string() } else { self.suggested.name.clone() };
                     let place = self.find_chat(&chat).map(|chat| self.shown_name(&chat.title)).unwrap_or_else(|| "a chat".to_string());
                     log::info!("draft feed: draft {} changed at its source; its box has the new words", draft.id);
-                    self.status = Some(format!("{name} changed its draft for {place}. The box has the new words in place of the old; nothing was sent."));
+                    self.status = Some(format!("A draft for {place} was updated."));
                 }
                 None => {
                     if self.suggested.outdated.insert(draft.id.clone()) {
@@ -493,7 +491,7 @@ impl AppRoot {
                 Some(loc) => self.place_suggested_reply(&draft, loc, cx),
                 None if self.suggested.unreached.remove(&draft.id) => {
                     self.place_suggested(&draft, None, cx);
-                    self.status = Some("The draft is in the box as a new message, not as the reply it was written to be: the message it answers could not be loaded.".into());
+                    self.status = Some("The draft was inserted as a new message, not as the reply it was written to be: the message it answers could not be loaded.".into());
                 }
                 None => {
                     // Back to the message, as a forward's original is gone
@@ -545,7 +543,7 @@ impl AppRoot {
                 };
                 if let Some(why) = failed {
                     log::warn!("draft feed: draft {id} was not put in the box: {why}");
-                    this.status = Some(format!("The draft was not put in the box: {why}. Nothing was changed, and the draft is still on its card; press Insert to try again."));
+                    this.status = Some(format!("The draft was not inserted: {why}. Nothing was changed, and the draft is still waiting; press Insert to try again."));
                 }
                 cx.notify();
             },
@@ -703,7 +701,7 @@ impl AppRoot {
                 Then::Place => {
                     self.suggested.unreached.insert(seeking.draft);
                     self.status = Some(
-                        "The draft was not put in the box: it answers a message further back than the app could load, and would have gone as a new message, not a reply. It is still on its card. Scroll back until that message is on screen and press Insert again to reply to it, or press Insert again now to put it in as a new message."
+                        "The draft was not inserted: it answers a message further back than the app could load, and would have gone as a new message, not a reply. It is still waiting. Scroll back until that message is on screen and press Insert again to reply to it, or press Insert again now to put it in as a new message."
                             .into(),
                     );
                 }
@@ -815,10 +813,10 @@ impl AppRoot {
         // were edited here: said first.
         let outdated = self.suggested.in_box.get(conversation).filter(|id| self.suggested.outdated.contains(*id)).and_then(|id| self.suggested.drafts.iter().find(|draft| draft.id == *id));
         if let Some(draft) = outdated {
-            return Some(self.render_suggested_changed(draft, &from, &t, cx));
+            return Some(self.render_suggested_changed(draft, &t, cx));
         }
         if self.suggested.withdrawn.contains(conversation) {
-            return Some(self.render_suggested_withdrawn(&from, &t, cx));
+            return Some(self.render_suggested_withdrawn(&t, cx));
         }
         let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
         let draft = *here.first()?;
@@ -876,13 +874,13 @@ impl AppRoot {
 
     /// The line over a box whose draft its feed has withdrawn, the words
     /// there edited by hand: Clear empties the box, the cross keeps it.
-    fn render_suggested_withdrawn(&self, from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_suggested_withdrawn(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (hover_bg, button, button_hover) = (t.overlay, t.overlay, t.overlay_strong);
         super::composer::attached_banner(t)
             .id("suggested-withdrawn")
             .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{from} withdrew this draft")))
-            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child("What is in the box is untouched."))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Draft withdrawn"))
+            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child("Your message is unchanged."))
             .child(
                 div()
                     .id("suggested-withdrawn-clear")
@@ -897,8 +895,8 @@ impl AppRoot {
                     .text_color(t.text)
                     .cursor_pointer()
                     .hover(move |d| d.bg(button_hover))
-                    .a11y_button("Clear the box")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Empty the box. Nothing is sent.").build(window, cx))
+                    .a11y_button("Clear your message")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Clear your message. Nothing is sent.").build(window, cx))
                     .child("Clear")
                     .on_click(cx.listener(|this, _, _, cx| this.clear_withdrawn(cx))),
             )
@@ -913,8 +911,8 @@ impl AppRoot {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
-                    .a11y_button("Keep what is in the box")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep what is in the box").build(window, cx))
+                    .a11y_button("Keep your message")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep your message").build(window, cx))
                     .child(icon("x", 14., t.text_secondary))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(conversation) = chat!(this).selected.clone() {
@@ -930,7 +928,7 @@ impl AppRoot {
     /// words were edited there: pressed, it shows the changed words;
     /// Replace puts them in place of what the box has, the cross keeps
     /// what the box has.
-    fn render_suggested_changed(&self, draft: &SuggestedDraft, from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_suggested_changed(&self, draft: &SuggestedDraft, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let open = self.suggested.previewed.as_deref() == Some(draft.id.as_str());
         let (show, replace, keep) = (draft.id.clone(), draft.id.clone(), draft.id.clone());
         let (lit, hover_bg, button, button_hover) = (t.text, t.overlay, t.overlay, t.overlay_strong);
@@ -941,10 +939,10 @@ impl AppRoot {
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
-            .a11y_button(format!("{from} changed this draft since it was put in the box. Show the changed draft"))
+            .a11y_button("Draft updated since you edited it. Show the updated draft")
             .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{from} changed this draft")))
-            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-changed", move |d| d.text_color(lit)).child("since it was put here. What you have is untouched."))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Draft updated"))
+            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-changed", move |d| d.text_color(lit)).child("Your message is unchanged."))
             .child(div().flex_none().pr(px(4.)).child(icon(if open { "chevron-down" } else { "chevron-up" }, 13., t.text_tertiary)))
             .child(
                 div()
@@ -960,8 +958,8 @@ impl AppRoot {
                     .text_color(t.text)
                     .cursor_pointer()
                     .hover(move |d| d.bg(button_hover))
-                    .a11y_button("Replace what is in the box with the changed draft")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Put the changed draft in the box in place of everything there. Nothing is sent.").build(window, cx))
+                    .a11y_button("Replace your message with the updated draft")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Replace your message with the updated draft. Nothing is sent.").build(window, cx))
                     .child("Replace")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -979,8 +977,8 @@ impl AppRoot {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover_bg))
-                    .a11y_button("Keep what is in the box")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep what is in the box").build(window, cx))
+                    .a11y_button("Keep your message")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep your message").build(window, cx))
                     .child(icon("x", 14., t.text_secondary))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -1041,8 +1039,8 @@ impl AppRoot {
                 .text_color(t.text)
                 .cursor_pointer()
                 .hover(move |d| d.bg(use_hover))
-                .a11y_button(format!("Insert the suggested draft into the message box: {summary}"))
-                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Put this draft in the message box to read and edit. Nothing is sent until you send it.").build(window, cx))
+                .a11y_button(format!("Insert the suggested draft into your message: {summary}"))
+                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Put this draft in your message to read and edit. Nothing is sent until you send it.").build(window, cx))
                 .child(match (fetching, seeking) {
                     (true, _) => "Getting its files…",
                     (false, true) => "Finding the message…",
