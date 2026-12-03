@@ -29,11 +29,24 @@ pub(in crate::ui) struct Suggested {
     in_box: HashMap<String, String>,
     /// The drafts a toast has told of.
     announced: HashSet<String>,
+    /// A reply draft waiting for the message it answers to be loaded.
+    seeking: Option<Seeking>,
+    /// Reply drafts whose message could not be loaded: a second Use puts
+    /// one in as a new message.
+    unreached: HashSet<String>,
     /// Why the last asking came to nothing, as last said in a toast.
     pub problem: Option<String>,
     /// When the feed last answered.
     pub answered: Option<chrono::DateTime<chrono::Local>>,
     asking: bool,
+}
+
+/// A reply draft, the chat it is for and the message it answers.
+#[derive(Clone)]
+struct Seeking {
+    conversation: String,
+    draft: String,
+    message: String,
 }
 
 impl Suggested {
@@ -133,6 +146,7 @@ impl AppRoot {
         suggested.settled.retain(|id| listed.contains(id.as_str()));
         suggested.in_box.retain(|_, id| listed.contains(id.as_str()));
         suggested.announced.retain(|id| listed.contains(id.as_str()));
+        suggested.unreached.retain(|id| listed.contains(id.as_str()));
         let fresh: Vec<&SuggestedDraft> = feed.drafts.iter().filter(|draft| !suggested.settled.contains(&draft.id) && !suggested.announced.contains(&draft.id)).collect();
         let open = chat!(self).selected.clone();
         // A draft for the chat on screen shows itself.
@@ -172,27 +186,85 @@ impl AppRoot {
     }
 
     /// Put the draft `id` in the current pane's box, after what is there:
-    /// to be read, changed and sent by hand. A reply's message is set to
-    /// be answered where it is on screen.
+    /// to be read, changed and sent by hand. One that answers a message
+    /// goes in as a reply to it, and only as one: where the message is
+    /// not loaded the transcript is taken back to it first, and the draft
+    /// waits out of the box meanwhile, so a reply is never sent as a new
+    /// message unnoticed. If the message cannot be reached the draft
+    /// stays on its card and the reason is said; Use once more then puts
+    /// it in as a new message, said as such.
     pub(in crate::ui) fn use_suggested(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(draft) = self.suggested.drafts.iter().find(|draft| draft.id == id).cloned() else { return };
-        let Some(conversation) = chat!(self).selected.clone().filter(|open| *open == draft.conversation) else { return };
+        if chat!(self).selected.as_deref() != Some(draft.conversation.as_str()) {
+            return;
+        }
         if chat!(self).editing_msg.is_some() {
             self.status = Some("A suggested draft can't go into a message being edited. Finish or cancel the edit first; the draft is still here.".into());
             cx.notify();
             return;
         }
+        match draft.reply_to.clone() {
+            None => self.place_suggested(&draft, None, cx),
+            Some(message) => match self.locate_by_id(&message) {
+                Some(loc) => self.place_suggested(&draft, Some(loc), cx),
+                None if self.suggested.unreached.remove(&draft.id) => {
+                    self.place_suggested(&draft, None, cx);
+                    self.status = Some("The draft is in the box as a new message, not as the reply it was written to be: the message it answers could not be loaded.".into());
+                }
+                None => {
+                    // Back to the message, as a forward's original is gone
+                    // to; `settle_suggested_reply` takes it from there.
+                    chat!(self).pending_jump = Some(PendingJump { conv: draft.conversation.clone(), id: message.clone(), pages_left: 8, phase: JumpPhase::Seek });
+                    self.suggested.seeking = Some(Seeking { conversation: draft.conversation.clone(), draft: draft.id.clone(), message });
+                    cx.notify();
+                }
+            },
+        }
+    }
+
+    /// The draft into the current pane's box, answering the message at
+    /// `reply` if it answers one.
+    fn place_suggested(&mut self, draft: &SuggestedDraft, reply: Option<MsgLoc>, cx: &mut Context<Self>) {
+        let Some(conversation) = chat!(self).selected.clone() else { return };
         let current = self.composer_markdown(cx);
         let next = teams_model::stash::Stash::restored_text(&current, draft.text.trim(), 0);
         self.drafts.insert(conversation.clone(), next.clone());
         self.draft_changes.insert(conversation.clone(), Some(next.clone()));
         chat!(self).pending_prefill = Some(next);
-        if let Some(loc) = draft.reply_to.as_deref().and_then(|message| self.locate_by_id(message)) {
+        if let Some(loc) = reply {
             self.start_reply(loc, cx);
         }
         chat!(self).composer_focus_pending = true;
-        self.suggested.in_box.insert(conversation, draft.id);
+        self.suggested.in_box.insert(conversation, draft.id.clone());
         cx.notify();
+    }
+
+    /// Each frame, for the pane being drawn: a reply draft waiting on its
+    /// message goes into the box once the message is loaded, and is given
+    /// up with the reason said once the search for it has ended without it.
+    pub(super) fn settle_suggested_reply(&mut self, cx: &mut Context<Self>) {
+        let Some(seeking) = self.suggested.seeking.clone() else { return };
+        if chat!(self).selected.as_deref() != Some(seeking.conversation.as_str()) {
+            // (Another pane's frame; or the chat was left, and the search with it.)
+            if !self.panes.iter().any(|pane| pane.selected.as_deref() == Some(seeking.conversation.as_str())) {
+                self.suggested.seeking = None;
+            }
+            return;
+        }
+        if let Some(loc) = self.locate_by_id(&seeking.message) {
+            self.suggested.seeking = None;
+            if let Some(draft) = self.suggested.drafts.iter().find(|draft| draft.id == seeking.draft).cloned() {
+                self.place_suggested(&draft, Some(loc), cx);
+            }
+        } else if chat!(self).pending_jump.as_ref().is_none_or(|jump| jump.id != seeking.message) {
+            self.suggested.seeking = None;
+            self.suggested.unreached.insert(seeking.draft);
+            self.status = Some(
+                "The draft was not put in the box: it answers a message further back than the app could load, and would have gone as a new message, not a reply. It is still on its card. Scroll back until that message is on screen and press Use again to reply to it, or press Use again now to put it in as a new message."
+                    .into(),
+            );
+            cx.notify();
+        }
     }
 
     pub(in crate::ui) fn dismiss_suggested(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -256,12 +328,15 @@ impl AppRoot {
             None => draft.summary(),
         };
         let (use_id, dismiss_id) = (draft.id.clone(), draft.id.clone());
+        // While its message is being found, Use waits.
+        let seeking = self.suggested.seeking.as_ref().is_some_and(|seeking| seeking.draft == draft.id);
+        let kind = if draft.reply_to.is_some() { "Reply" } else { "Draft" };
         let (hover_bg, use_bg, use_hover) = (t.overlay, t.overlay, t.overlay_strong);
         Some(
             super::composer::attached_banner(&t)
                 .id("suggested-draft")
                 .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
-                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("Draft from {from}")))
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{kind} from {from}")))
                 .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(summary.clone()))
                 .children((more > 0).then(|| div().flex_none().text_color(t.text_tertiary).child(format!("+{more} more"))))
                 .child(
@@ -279,8 +354,9 @@ impl AppRoot {
                         .cursor_pointer()
                         .hover(move |d| d.bg(use_hover))
                         .a11y_button(format!("Use the suggested draft: {summary}"))
-                        .child("Use")
-                        .on_click(cx.listener(move |this, _, _, cx| this.use_suggested(&use_id, cx))),
+                        .child(if seeking { "Finding the message…" } else { "Use" })
+                        .when(seeking, |d| d.opacity(0.6))
+                        .when(!seeking, |d| d.on_click(cx.listener(move |this, _, _, cx| this.use_suggested(&use_id, cx)))),
                 )
                 .child(
                     div()

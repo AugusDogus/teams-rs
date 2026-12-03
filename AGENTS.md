@@ -240,8 +240,17 @@ the draft's title or first words, Use and a cross. Use puts it in the box
 after what is there, to be read, changed and sent by hand; emptied out of
 the box, or stashed, it is suggested again. The feed is told when one is
 sent (`POST <feed>/<id>` with `{"status": "done"}`, after the send has
-succeeded) or dismissed (`"dismissed"`). A new draft for a chat not on
-screen is said in a toast naming the chat. Nothing is sent by the feed or
+succeeded) or dismissed (`"dismissed"`). A draft that answers a message
+(`reply_to`) goes in as a reply to it and only as one: where the message
+is not loaded the transcript is taken back to it first (as to a
+forward's original, eight pages at most) and the draft waits on its card
+meanwhile; if the message is not reached the draft stays on its card and
+a toast says why, and Use once more puts it in as a new message, said as
+such (`use_suggested`, `settle_suggested_reply`). Before that a reply
+whose message was not on screen went in as a new message with nothing
+said (the Mac Studio's orchestrator, 2026-12-02: most of Augie's drafts
+are replies to messages of earlier in the day). A new draft for a chat
+not on screen is said in a toast naming the chat. Nothing is sent by the feed or
 for it, as with every tool here.
 
 The address and token are in Settings, Agents, kept as `draft-feed.url`
@@ -267,10 +276,13 @@ read and matched to their chats, the card over a chat with two, a
 throwaway draft dismissed from its card and gone from the feed, and
 "done" taken by Studio for another (posted by hand: nothing was sent to
 anyone). Studio's feed lists chats and channels only (`19:` ids), so the
-notes chat cannot be a draft's. Not yet: a real draft used and sent from
-the app Augie runs, a `reply_to` whose message is not on screen (it goes
-as a new message), a channel's thread, and a chat's row in the sidebar
-says nothing of a draft waiting.
+notes chat cannot be a draft's. A reply to a message eighty-five back in
+the notes chat was set as a reply with the transcript taken to it, and
+one to a message that does not exist was refused with its reason, then
+put in as a new message by a second Use (the stand-in feed again; nothing
+sent). Not yet: a real draft used and sent from the app Augie runs, a
+channel's thread, and a chat's row in the sidebar says nothing of a draft
+waiting.
 
 ### Spelling
 
