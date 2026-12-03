@@ -761,21 +761,16 @@ impl AppRoot {
                         if !silent {
                             this.loading_chats_since = None;
                         }
-                        // One failed refresh in the background is retried at
-                        // the next poll and said nowhere but the log: on
-                        // 2026-12-03 a single request that got no answer put
-                        // up "Failed to load chats: updates request failed"
-                        // (its cause left out), and the list was read again
-                        // thirty seconds later. A load that was asked for,
-                        // or the third poll running to fail, is said, with
-                        // its cause.
+                        // Every failed refresh is said, as it happens, with
+                        // its cause, and logged. (For a few hours of
+                        // 2026-12-03 a background one was kept quiet until
+                        // the third running, on another agent's asking;
+                        // Augie: "a failed check should raise a toast".)
                         this.chat_list_failures = this.chat_list_failures.saturating_add(1);
                         log::warn!("chat list: refresh {} failed: {e:#}", this.chat_list_failures);
-                        if !silent || this.chat_list_failures == 3 {
-                            this.status = Some(format!(
-                                "The chat list could not be refreshed: {e:#}. The list shown is the last one read, and the app tries again every 30 seconds; messages still arrive as they are sent."
-                            ));
-                        }
+                        this.status = Some(format!(
+                            "The chat list could not be refreshed: {e:#}. The list shown is the last one read, and the app tries again every 30 seconds; messages still arrive as they are sent."
+                        ));
                     }
                 }
                 cx.notify();
