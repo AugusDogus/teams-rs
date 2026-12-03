@@ -43,6 +43,37 @@ impl Outcome {
     }
 }
 
+/// What a feed is told of a draft beside what became of it, each where
+/// there is something to tell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Told {
+    /// The message the draft went out as: its id on the service
+    /// (`sent_message_id`), so the feed reads that message and no other.
+    pub sent_message: Option<String>,
+    /// The user's own words to whoever wrote the draft (`feedback`).
+    pub feedback: Option<String>,
+}
+
+/// The most of a note a feed takes (Larkspur Studio answers 400 past it).
+pub const FEEDBACK_LIMIT: usize = 5000;
+
+impl Told {
+    /// What is posted for `outcome`: the status, and of the rest only what
+    /// a feed takes (an id that is digits, a note that has words, cut at
+    /// [`FEEDBACK_LIMIT`] characters), since Larkspur Studio refuses the whole
+    /// report for one field it does not like.
+    fn body(&self, outcome: Outcome) -> serde_json::Value {
+        let mut body = serde_json::json!({ "status": outcome.status() });
+        if let Some(id) = self.sent_message.as_deref().filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) {
+            body["sent_message_id"] = id.into();
+        }
+        if let Some(note) = self.feedback.as_deref().map(str::trim).filter(|note| !note.is_empty()) {
+            body["feedback"] = note.chars().take(FEEDBACK_LIMIT).collect::<String>().into();
+        }
+        body
+    }
+}
+
 /// A feed's answer to being asked for its list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
@@ -171,11 +202,13 @@ impl Source {
     }
 
     /// Tell the feed what became of the draft `id`: `POST <url>/<id>` with
-    /// `{"status": "done" | "dismissed"}`.
-    pub async fn report(&self, id: &str, outcome: Outcome) -> Result<(), Failure> {
+    /// `{"status": "done" | "dismissed"}`, and with it the message it was
+    /// sent as and a note for its writer, where `told` has them. A draft
+    /// already told of can be told again, for a note that comes later.
+    pub async fn report(&self, id: &str, outcome: Outcome, told: &Told) -> Result<(), Failure> {
         let mut url = Self::check(&self.url)?;
         url.path_segments_mut().map_err(|()| Failure::Address(format!("{:?} has no path to add a draft's id to", self.url)))?.pop_if_empty().push(id);
-        let response = self.request(reqwest::Method::POST, url)?.json(&serde_json::json!({ "status": outcome.status() })).send().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
+        let response = self.request(reqwest::Method::POST, url)?.json(&told.body(outcome)).send().await.map_err(|e| Failure::Unreachable(e.to_string()))?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
             code @ (401 | 403) => Err(Failure::Refused(code)),
@@ -259,6 +292,20 @@ mod tests {
         let local = Source { url: "http://127.0.0.1:8747/feed/".into(), token: String::new() };
         assert!(local.file_url("http://127.0.0.1:8747/feed/n1/files/f1").is_ok());
         assert!(local.file_url("http://127.0.0.1:9000/feed/n1/files/f1").is_err());
+    }
+
+    #[test]
+    fn a_report_names_the_sent_message_and_carries_a_note_only_where_a_feed_takes_them() {
+        use serde_json::json;
+        assert_eq!(Told::default().body(Outcome::Dismissed), json!({ "status": "dismissed" }));
+        let told = Told { sent_message: Some("1764771234567".into()), feedback: Some("  too long \n".into()) };
+        assert_eq!(told.body(Outcome::Done), json!({ "status": "done", "sent_message_id": "1764771234567", "feedback": "too long" }));
+        // An id that is not digits, and a note of nothing, are left out:
+        // either would have the whole report refused.
+        let told = Told { sent_message: Some("pending-12".into()), feedback: Some(" \n ".into()) };
+        assert_eq!(told.body(Outcome::Done), json!({ "status": "done" }));
+        let long = Told { sent_message: None, feedback: Some("é".repeat(FEEDBACK_LIMIT + 40)) };
+        assert_eq!(long.body(Outcome::Dismissed)["feedback"].as_str().map(|note| note.chars().count()), Some(FEEDBACK_LIMIT));
     }
 
     #[test]

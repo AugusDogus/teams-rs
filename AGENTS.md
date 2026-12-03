@@ -463,6 +463,35 @@ line about people named, a message with pictures, a channel's post or a
 thread's reply, the sidebar's row going to the message, the light look,
 and Larkspur Studio's own feed, which listed no edit yet.
 
+What a feed is told of a draft, past its outcome (`draft_feed::Told`;
+asked for by Larkspur Studio's thread and wanted by Augie, 2026-12-03, whose
+agents are told what he changed in a draft before sending it): the
+message it went out as, `sent_message_id`, which is the id the service
+answers a post with (`sent_message_id` in `client.rs`: its
+`OriginalArrivalTime`, the same number the transcript then has), so the
+feed reads that message and does not look for one by the time; and a
+note of his own, `feedback`. The note is typed in a line over the box of
+the chat where a draft was just sent, or dismissed by its cross
+(`src/ui/app/suggested_note.rs`): "Draft sent" or "Draft dismissed", a
+field, "Send feedback" (Enter in the field), a cross (Escape). It is a
+second report of the same outcome with the note, which Studio takes for
+a draft it has closed; a failure is said with the words left in the
+field. The line is a row of the drafts' own banner, over whatever else
+is said there (the list stays open under it), goes by itself after a
+minute with nothing typed, and is not replaced while it has words. Tab
+does nothing in it: left alone, it moved the keyboard to the box under
+it, and the rest of a note with Enter went to the chat as a message (a
+test copy, the notes chat). Once a note is sent the keyboard goes back
+to the box. Only what a feed takes is sent (an id of digits, a note of
+1 to 5000 characters), since Studio refuses the whole report for one
+bad field. A proposed edit dismissed or applied offers no note. Seen in
+an observer copy against a stand-in feed, dark and light, on throwaway
+notes since deleted: a draft dismissed from its card and from the list
+with the note sent, a refusal (HTTP 500) and the second try, a draft
+sent with its id (the one the push then named) and the line after it,
+Tab, and Escape. Not seen: Studio's own feed taking a note, the line in
+the thread and meeting panes, and a note longer than the limit.
+
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;
 `TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a

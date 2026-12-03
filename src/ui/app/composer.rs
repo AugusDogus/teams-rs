@@ -557,8 +557,8 @@ impl AppRoot {
                 // A message that is only files still needs a body.
                 let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
                 if images.is_empty() {
-                    client.send_message_with(&conv_id, &html, properties, &[]).await?;
-                    return Ok(conv_id);
+                    let sent = client.send_message_with(&conv_id, &html, properties, &[]).await?;
+                    return Ok((conv_id, sent));
                 }
                 // Upload each image, then send one message referencing them
                 // all (the official client's AMSImage markup): each in the
@@ -578,8 +578,8 @@ impl AppRoot {
                     }
                     ids.push(id);
                 }
-                client.send_message_with(&conv_id, &html, properties, &ids).await?;
-                Ok(conv_id)
+                let sent = client.send_message_with(&conv_id, &html, properties, &ids).await?;
+                Ok((conv_id, sent))
             },
             move |this, result, cx| {
                 this.enter(pane);
@@ -587,9 +587,9 @@ impl AppRoot {
                 chat!(this).upload_progress.retain(|key, _| !key.starts_with(&progress_prefix));
                 this.sends_in_flight.remove(&pending_id);
                 match result {
-                    Ok(sent_to) => {
+                    Ok((sent_to, sent)) => {
                         // A suggested draft that was in the box has gone out.
-                        this.suggested_sent(&sent_to, cx);
+                        this.suggested_sent(&sent_to, sent, cx);
                         if let Some(made) = pending_created_ms(&pending_id) {
                             log::info!("{pending_id} sent {:.1} s after Enter", (chrono::Utc::now().timestamp_millis() - made) as f64 / 1000.);
                         }

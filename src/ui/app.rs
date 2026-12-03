@@ -41,6 +41,7 @@ mod link_menu;
 mod stash;
 mod suggested;
 mod suggested_edit;
+mod suggested_note;
 mod links;
 mod delete_confirm;
 mod emoji_complete;
@@ -1339,6 +1340,9 @@ pub struct AppRoot {
     /// The draft feed's address and token, as Settings has them typed.
     pub(super) draft_feed_url_input: Entity<InputState>,
     pub(super) draft_feed_token_input: Entity<InputState>,
+    /// The note for a draft's writer, over the box of the chat it was
+    /// sent or dismissed in (`suggested_note.rs`).
+    pub(super) suggested_note_input: Entity<InputState>,
     /// Settings > Appearance > Interface, Motion and Typography controls.
     pub(super) contrast_slider: Entity<SliderState>,
     pub(super) glass_slider: Entity<SliderState>,
@@ -2097,6 +2101,13 @@ impl AppRoot {
             })
             .detach();
         }
+        let suggested_note_input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&suggested_note_input, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.send_suggested_note(window, cx);
+            }
+        })
+        .detach();
         let theme_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Open VSX themes"));
         // The appearance sliders and font pickers: each change is kept and
         // applied at once.
@@ -2674,6 +2685,7 @@ impl AppRoot {
             settings_search,
             draft_feed_url_input,
             draft_feed_token_input,
+            suggested_note_input,
             add_theme_open: false,
             theme_search_input,
             contrast_slider,
@@ -3861,6 +3873,15 @@ impl Render for AppRoot {
             // it to indenting, which a mention in progress outranks).
             .capture_action(cx.listener(|this, _: &gpui_component::input::IndentInline, window, cx| {
                 this.enter_focused_pane(window, cx);
+                // Tab in the note for a draft's writer does nothing: it
+                // is not the box's, and left alone it moved the keyboard
+                // to the box, where the rest of a note was typed and
+                // Enter sent it to the chat (seen in a test copy, the
+                // notes chat, 2026-12-03).
+                if this.suggested_note_focused(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if chat!(this).mention_picker.is_some() {
                     this.pick_selected_mention(cx);
                     cx.stop_propagation();
@@ -3882,7 +3903,10 @@ impl Render for AppRoot {
             }))
             .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
                 this.enter_focused_pane(window, cx);
-                if this.stash_menu_open_here() {
+                if this.suggested_note_focused(window, cx) {
+                    this.close_suggested_note(cx);
+                    cx.stop_propagation();
+                } else if this.stash_menu_open_here() {
                     this.close_stash_menu(cx);
                     cx.stop_propagation();
                 } else if this.suggested_list_open_here() {

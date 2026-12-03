@@ -7,7 +7,7 @@
 
 use super::*;
 use std::collections::{HashMap, HashSet};
-use teams_core::draft_feed::{Fetched, Outcome, Source};
+use teams_core::draft_feed::{Fetched, Outcome, Source, Told};
 use teams_model::suggested::{DraftFile, Feed, SuggestedDraft, SuggestedEdit};
 
 /// Which draft is in which box, kept between runs beside the boxes' own
@@ -36,6 +36,11 @@ pub(in crate::ui) struct Suggested {
     pub(super) edits: Vec<SuggestedEdit>,
     /// The proposed edits being applied.
     pub(super) applying: HashSet<String>,
+    /// The draft just sent or dismissed by hand, whose writer can be told
+    /// why in a line over its chat's box (`suggested_note.rs`).
+    pub(super) note: Option<super::suggested_note::Note>,
+    /// How many such lines there have been.
+    pub(super) note_serial: u64,
     etag: Option<String>,
     /// Drafts dealt with here (sent, or dismissed) that the feed may still
     /// list until it hears of it.
@@ -695,13 +700,25 @@ impl AppRoot {
 
     pub(in crate::ui) fn dismiss_suggested(&mut self, id: &str, cx: &mut Context<Self>) {
         self.suggested.settled.insert(id.to_string());
-        self.report_suggested(id.to_string(), Outcome::Dismissed, cx);
+        self.report_suggested(id.to_string(), Outcome::Dismissed, Told::default(), cx);
         cx.notify();
     }
 
-    /// A message went out in `conversation`: the draft that was put in its
-    /// box, if one was, is done.
-    pub(in crate::ui) fn suggested_sent(&mut self, conversation: &str, cx: &mut Context<Self>) {
+    /// A draft's cross, pressed in the current pane: it is dismissed, and
+    /// a line over the box offers to say why to whoever wrote it.
+    fn dismiss_suggested_by_hand(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.dismiss_suggested(id, cx);
+        if let Some(conversation) = chat!(self).selected.clone() {
+            self.offer_suggested_note(id.to_string(), conversation, Outcome::Dismissed, None, cx);
+        }
+    }
+
+    /// A message went out in `conversation`, as `sent` on the service: the
+    /// draft that was put in its box, if one was, is done. The feed is
+    /// told which message it became, so that it reads that one for what
+    /// was changed in the draft before it went, and a line over the box
+    /// offers to say more.
+    pub(in crate::ui) fn suggested_sent(&mut self, conversation: &str, sent: Option<String>, cx: &mut Context<Self>) {
         self.suggested.withdrawn.remove(conversation);
         if let Some(id) = self.suggested.in_box.remove(conversation) {
             self.save_suggested_in_box();
@@ -709,7 +726,8 @@ impl AppRoot {
             self.suggested.outdated.remove(&id);
             store::save(PLACED_FILE, &self.suggested.placed);
             self.suggested.settled.insert(id.clone());
-            self.report_suggested(id, Outcome::Done, cx);
+            self.report_suggested(id.clone(), Outcome::Done, Told { sent_message: sent.clone(), feedback: None }, cx);
+            self.offer_suggested_note(id, conversation.to_string(), Outcome::Done, sent, cx);
         }
     }
 
@@ -765,11 +783,11 @@ impl AppRoot {
         Some(id)
     }
 
-    pub(super) fn report_suggested(&mut self, id: String, outcome: Outcome, cx: &mut Context<Self>) {
+    pub(super) fn report_suggested(&mut self, id: String, outcome: Outcome, told: Told, cx: &mut Context<Self>) {
         let Some(source) = self.suggested.source.clone() else { return };
         let name = if self.suggested.name.is_empty() { source.url.clone() } else { self.suggested.name.clone() };
-        let told = id.clone();
-        self.spawn_api(cx, async move { Ok(source.report(&told, outcome).await) }, move |this, answer, cx| {
+        let draft = id.clone();
+        self.spawn_api(cx, async move { Ok(source.report(&draft, outcome, &told).await) }, move |this, answer, cx| {
             let failed: Option<String> = match answer {
                 Ok(Ok(())) => None,
                 Ok(Err(failure)) => Some(failure.to_string()),
@@ -805,21 +823,34 @@ impl AppRoot {
     pub(super) fn render_suggested_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conversation = chat!(self).selected.as_deref()?;
         let t = Theme::current(cx);
+        // A draft just sent or dismissed here: the line that takes a note
+        // for its writer, over whatever else is said of drafts, in the
+        // one banner.
+        let note = self.render_suggested_note(conversation, &t, cx);
+        let rest = self.render_suggested_rows(conversation, &t, cx);
+        if note.is_none() && rest.is_none() {
+            return None;
+        }
+        Some(super::composer::attached_banner(&t).id("suggested-card").flex_col().items_stretch().gap(px(2.)).children(note).children(rest).into_any_element())
+    }
+
+    /// The banner's rows for the drafts waiting on `conversation`.
+    fn render_suggested_rows(&self, conversation: &str, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let from = if self.suggested.name.is_empty() { "a draft feed".to_string() } else { self.suggested.name.clone() };
         // The draft in this box, changed at its source since its words
         // were edited here: said first.
         let outdated = self.suggested.in_box.get(conversation).filter(|id| self.suggested.outdated.contains(*id)).and_then(|id| self.suggested.drafts.iter().find(|draft| draft.id == *id));
         if let Some(draft) = outdated {
-            return Some(self.render_suggested_changed(draft, &t, cx));
+            return Some(self.render_suggested_changed(draft, t, cx));
         }
         if self.suggested.withdrawn.contains(conversation) {
-            return Some(self.render_suggested_withdrawn(&t, cx));
+            return Some(self.render_suggested_withdrawn(t, cx));
         }
         let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
         let draft = *here.first()?;
         let (many, open) = (here.len() > 1, self.suggested.listed_for.as_deref() == Some(conversation));
         if many && open {
-            return Some(self.render_suggested_list(&here, &from, &t, cx));
+            return Some(self.render_suggested_list(&here, &from, t, cx));
         }
         let kind = self.suggested_kind(draft);
         let lit = t.text;
@@ -834,7 +865,7 @@ impl AppRoot {
             .child(div().flex_none().pl(px(6.)).child(icon(if draft.reply_to.is_some() { "reply" } else { "notebook-pen" }, 14., t.text_secondary)))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{kind} from {from}")))
             .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-draft", move |d| d.text_color(lit)).child(summary.clone()))
-            .children(self.suggested_files_mark(draft, &t))
+            .children(self.suggested_files_mark(draft, t))
             .children(many.then(|| {
                 h_flex()
                     .flex_none()
@@ -846,7 +877,7 @@ impl AppRoot {
                     .child(format!("+{} more", here.len() - 1))
             }))
             .children(many.then(|| div().flex_none().pr(px(4.)).child(icon("chevron-up", 13., t.text_tertiary))))
-            .children(self.suggested_controls(draft, &from, &t, cx))
+            .children(self.suggested_controls(draft, &from, t, cx))
             // Several drafts open as a list. One has its words in the box
             // as its hint, so its row opens nothing: pressed, it goes to
             // the message it answers, where it answers one.
@@ -858,22 +889,18 @@ impl AppRoot {
                     (false, false) => row.cursor_default(),
                 }
             });
-        Some(
-            super::composer::attached_banner(&t)
-                .id("suggested-card")
-                .flex_col()
-                .items_stretch()
-                .child(row)
-                .into_any_element(),
-        )
+        Some(row.into_any_element())
     }
 
     /// The line over a box whose draft its feed has withdrawn, the words
     /// there edited by hand: Clear empties the box, the cross keeps it.
     fn render_suggested_withdrawn(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (hover_bg, button, button_hover) = (t.overlay, t.overlay, t.overlay_strong);
-        super::composer::attached_banner(t)
+        h_flex()
             .id("suggested-withdrawn")
+            .min_h(px(24.))
+            .gap(px(4.))
+            .items_center()
             .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child("Draft withdrawn"))
             .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child("Your message is unchanged."))
@@ -985,7 +1012,7 @@ impl AppRoot {
                 this.suggested.previewed = (this.suggested.previewed.as_deref() != Some(show.as_str())).then(|| show.clone());
                 cx.notify();
             }));
-        super::composer::attached_banner(t).id("suggested-changed-card").flex_col().items_stretch().child(row).children(open.then(|| self.render_suggested_preview(draft, 24., t))).into_any_element()
+        v_flex().id("suggested-changed-card").child(row).children(open.then(|| self.render_suggested_preview(draft, 24., t))).into_any_element()
     }
 
     /// Where a draft would go, in a word or two: a reply, or a message of
@@ -1066,7 +1093,7 @@ impl AppRoot {
                 .child(icon("x", 14., t.text_secondary))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.dismiss_suggested(&dismiss_id, cx);
+                    this.dismiss_suggested_by_hand(&dismiss_id, cx);
                 }))
                 .into_any_element(),
         ]
@@ -1120,10 +1147,8 @@ impl AppRoot {
                 .on_click(cx.listener(move |this, _, _, cx| this.press_suggested_row(&target, cx)));
             v_flex().child(row).children(open.then(|| self.render_suggested_preview(draft, 26., t)))
         });
-        super::composer::attached_banner(t)
+        v_flex()
             .id("suggested-list")
-            .flex_col()
-            .items_stretch()
             .gap(px(2.))
             .a11y_list(format!("Drafts from {from}"))
             .child(head)

@@ -2759,7 +2759,7 @@ impl TeamsClient {
 
     /// Send an HTML message to a conversation. Returns on 201.
     pub async fn send_message(&self, conv_id: &str, html: &str) -> Result<()> {
-        self.post_message(conv_id, html, serde_json::json!({}), &[]).await
+        self.post_message(conv_id, html, serde_json::json!({}), &[]).await.map(drop)
     }
 
     /// Follow or unfollow a channel thread, the two writes the official
@@ -3203,7 +3203,7 @@ impl TeamsClient {
             "importance": "", "subject": "", "title": "", "cards": "[]", "links": "[]", "mentions": "[]",
             "onbehalfof": null, "files": "[]", "policyViolation": null, "formatVariant": "TEAMS"
         });
-        self.post_message(conv_id, &html, properties, &[]).await
+        self.post_message(conv_id, &html, properties, &[]).await.map(drop)
     }
 
     /// Tell a conversation we're composing: the empty `Control/Typing`
@@ -3240,7 +3240,10 @@ impl TeamsClient {
     /// Send a message with `properties` (`mentions` naming people, as
     /// `util::compose_html_mentions` builds it; `files` for files shared
     /// from OneDrive) that may reference uploaded images.
-    pub async fn send_message_with(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
+    ///
+    /// Returns the id the service gave the message, where its answer has
+    /// one ([`sent_message_id`]).
+    pub async fn send_message_with(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<Option<String>> {
         self.post_message(conv_id, html, properties, ams_ids).await
     }
 
@@ -3248,7 +3251,7 @@ impl TeamsClient {
     /// their ids ride along as `amsreferences`, as the official clients
     /// send them.
     pub async fn send_message_with_ams(&self, conv_id: &str, html: &str, ams_ids: &[String]) -> Result<()> {
-        self.post_message(conv_id, html, serde_json::json!({}), ams_ids).await
+        self.post_message(conv_id, html, serde_json::json!({}), ams_ids).await.map(drop)
     }
 
     /// Create an AMS object shared into `conv_id` and upload the image's
@@ -3309,13 +3312,13 @@ impl TeamsClient {
         Ok(id)
     }
 
-    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
+    async fn post_message(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<Option<String>> {
         self.post_message_to(conv_id, html, properties, ams_ids, None).await
     }
 
     /// [`Self::post_message`]; `made_chat` is the chat just made for this
     /// message, after which a second "no such chat" is the answer.
-    async fn post_message_to(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String], made_chat: Option<String>) -> Result<()> {
+    async fn post_message_to(&self, conv_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String], made_chat: Option<String>) -> Result<Option<String>> {
         self.write_guard("sending a message", Change::Message(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
@@ -3359,10 +3362,10 @@ impl TeamsClient {
             .await
             .context("send message request failed")?;
         let status = resp.status();
-        if status.is_success() {
-            return Ok(());
-        }
         let text = resp.text().await.unwrap_or_default();
+        if status.is_success() {
+            return Ok(sent_message_id(&text));
+        }
         // A chat with one person that nobody has written in yet is not
         // there to post to: it is made as the web client makes one, and the
         // message posted again. (The web client makes the chat before its
@@ -3400,6 +3403,20 @@ impl TeamsClient {
         }
         Ok(location.as_deref().and_then(|l| l.rsplit('/').next()).filter(|id| id.starts_with("19:")).map(str::to_string))
     }
+}
+
+/// The id of a message just posted, from the service's answer to the post
+/// (`{"OriginalArrivalTime": <ms>}`): a message's id is the time it
+/// arrived, in milliseconds. Held against the id the transcript then gave
+/// the message, in the notes chat, 2026-12-03.
+fn sent_message_id(answer: &str) -> Option<String> {
+    let arrived = serde_json::from_str::<serde_json::Value>(answer).ok()?.get("OriginalArrivalTime")?.clone();
+    let id = match arrived {
+        serde_json::Value::Number(ms) => ms.as_u64()?.to_string(),
+        serde_json::Value::String(ms) => ms,
+        _ => return None,
+    };
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
 /// The two people of a one-to-one chat's id (`19:<a>_<b>@unq.gbl.spaces`).
@@ -3455,6 +3472,20 @@ fn folder_request_body(version: u64, actions: Vec<serde_json::Value>, folder_nam
         body["folderName"] = serde_json::Value::from(name);
     }
     body
+}
+
+#[cfg(test)]
+mod sent_message_tests {
+    use super::sent_message_id;
+
+    #[test]
+    fn a_posts_answer_gives_the_messages_id() {
+        assert_eq!(sent_message_id(r#"{"OriginalArrivalTime":1764771234567}"#).as_deref(), Some("1764771234567"));
+        assert_eq!(sent_message_id(r#"{"OriginalArrivalTime":"1764771234567"}"#).as_deref(), Some("1764771234567"));
+        for none in ["", "{}", r#"{"OriginalArrivalTime":"soon"}"#, r#"{"OriginalArrivalTime":-4}"#, r#"{"OriginalArrivalTime":null}"#, "created"] {
+            assert_eq!(sent_message_id(none), None, "{none}");
+        }
+    }
 }
 
 #[cfg(test)]

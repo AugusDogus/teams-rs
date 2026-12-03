@@ -239,7 +239,7 @@ impl AppRoot {
                 Ok(()) => {
                     log::info!("draft feed: proposed edit {edit_id} was applied to its message");
                     this.suggested.settled.insert(edit_id.clone());
-                    this.report_suggested(edit_id, Outcome::Done, cx);
+                    this.report_suggested(edit_id, Outcome::Done, Default::default(), cx);
                     this.load_messages(true, cx);
                 }
                 Err(e) => {
