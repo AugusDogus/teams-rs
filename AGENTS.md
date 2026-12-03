@@ -338,9 +338,11 @@ as they would be sent; one that answers a message also takes the
 transcript to that message and opens a post's thread
 (`show_suggested_target`). The words stand on the banner itself, with
 no frame of their own, and a reply's banner under a draft's has square
-top corners so the two read as one panel (`stacked` in
-`render_composer_dock`; not where the typing line or the stash's tab
-shares its row). Until 2026-12-03 the words took three presses (card,
+top corners so the two read as one panel (`render_composer_dock`). The
+small tabs (who is typing, the stash's) stand on that panel's top edge,
+clear of its corners and taking no height; left in the row under it,
+the wide banner hung over a tab a quarter its width (Augie's screenshot,
+2026-12-03: "weird and fucked up"). Until 2026-12-03 the words took three presses (card,
 list, row) and sat in a box, in a row, under a head, over the reply's
 banner, whose round corners left the card's sides hanging: Augie's
 "looks like shit". A draft emptied out of the box by hand takes the

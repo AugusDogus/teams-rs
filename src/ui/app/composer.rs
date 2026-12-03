@@ -141,20 +141,32 @@ impl AppRoot {
             return None;
         }
         let in_column = banner.is_some() || stash_menu.is_some() || stash_tab.is_some() || suggested.is_some();
-        let stacked = (suggested.is_some() || stash_menu.is_some()) && typing.is_none() && stash_tab.is_none();
         let under = px(-(crate::ui::composer::BOX_TOP_GAP + 1.));
-        let dock = crate::ui::composer::composer_column(
-            v_flex().mx(px(crate::ui::composer::BOX_RADIUS)).children(suggested).children(stash_menu).child(
+        let radius = crate::ui::composer::BOX_RADIUS;
+        let column = if suggested.is_some() || stash_menu.is_some() {
+            // Under a draft's banner or the stash's list, which are as wide
+            // as the box: the reply's banner as wide, its top corners
+            // square to meet theirs, so the three read as one panel. The
+            // small tabs (who is typing, the stash's) stand on that
+            // panel's top edge, clear of its round corners and taking no
+            // height, so it does not move as typing comes and goes. (They
+            // had stayed in the row under the wide banner, which then hung
+            // over a tab a quarter its width: Augie's screenshot of
+            // 2026-12-03.)
+            let tabs = (typing.is_some() || stash_tab.is_some())
+                .then(|| div().relative().h(px(0.)).child(h_flex().absolute().left(px(radius)).right(px(radius)).bottom(px(-1.)).items_end().children(typing).child(div().flex_1()).children(stash_tab)));
+            v_flex().mx(px(radius)).children(tabs).children(suggested).children(stash_menu).children(banner.map(|banner| banner.rounded_t(px(0.))))
+        } else {
+            v_flex().mx(px(radius)).child(
                 h_flex()
                     .items_end()
                     .gap(px(4.))
                     .children(typing)
-                    // (Under a draft's banner or the stash's list, which
-                    // end square: its own top corners square to meet them.)
-                    .children(banner.map(|banner| banner.flex_1().min_w_0().when(stacked, |banner| banner.rounded_t(px(0.)))))
+                    .children(banner.map(|banner| banner.flex_1().min_w_0()))
                     .children(stash_tab),
-            ),
-        );
+            )
+        };
+        let dock = crate::ui::composer::composer_column(column);
         Some(if in_column {
             dock.mb(under).into_any_element()
         } else {
