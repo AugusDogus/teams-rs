@@ -35,7 +35,7 @@ fn spell_fix_action(ix: usize) -> Option<Box<dyn gpui::Action>> {
 
 /// The composer's keys, bound in every text box's context after the
 /// library's own so they are matched first: Discord's, wrapping the
-/// selection in markers.
+/// selection in markers, and Ctrl+Home and Ctrl+End with their Shift.
 pub fn bind_keys(cx: &mut gpui::App) {
     use gpui::KeyBinding;
     let ctx = Some("Input");
@@ -48,6 +48,16 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("cmd-u", WrapUnderline, ctx),
         KeyBinding::new("ctrl-shift-s", WrapStrike, ctx),
         KeyBinding::new("cmd-shift-s", WrapStrike, ctx),
+        // The whole text's start and end, which the library gives keys
+        // on a Mac alone (Cmd+Up and Cmd+Down).
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-home", gpui_component::input::MoveToStart, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-end", gpui_component::input::MoveToEnd, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-home", gpui_component::input::SelectToStart, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-end", gpui_component::input::SelectToEnd, ctx),
     ]);
 }
 
