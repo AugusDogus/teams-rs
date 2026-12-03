@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>teams.rs</title>
 <meta name="description" content="A native Microsoft Teams client for Linux and macOS, written in Rust and drawn by the GPU. Independent and open source.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%2252%22%20height%3D%2252%22%20rx%3D%2215%22%20fill%3D%22%2317161c%22/%3E%3Ctext%20x%3D%2228%22%20y%3D%2242%22%20text-anchor%3D%22middle%22%20font-family%3D%22Arial%2CHelvetica%2Csans-serif%22%20font-weight%3D%22700%22%20font-size%3D%2236%22%20fill%3D%22%23f6f5f9%22%3Et%3C/text%3E%3Ccircle%20cx%3D%2252%22%20cy%3D%2252%22%20r%3D%2210%22%20fill%3D%22%2362c987%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%223%22/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://teams.rs/">
+<meta property="og:title" content="teams.rs">
+<meta property="og:description" content="Microsoft Teams, as a real desktop app. Written in Rust, drawn by your GPU, for Linux and macOS.">
+<meta property="og:image" content="https://teams.rs/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0f0e13">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
@@ -102,6 +110,7 @@
 html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body {
+  margin: 0;
   background: var(--ground);
   color: var(--ink);
   font-family: var(--f-body);
@@ -122,7 +131,7 @@ code, kbd, pre { font-family: var(--f-mono); }
 h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; }
 p { margin: 0; }
 
-.frame { max-width: 1320px; margin: 0 auto; display: grid; gap: var(--gap); }
+.frame { max-width: 1320px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
 
 /* Top bar */
 .top {
@@ -157,11 +166,12 @@ p { margin: 0; }
 .mark-lg::after { width: 19px; height: 19px; right: -5px; bottom: -5px; box-shadow: 0 0 0 5px var(--pane); }
 
 /* Hero */
+.hero, .hero > * { min-width: 0; }
 .hero { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: var(--gap); min-height: 720px; }
 .pane { background: var(--pane); border-radius: var(--r-pane); border: 1px solid var(--line); }
-.hero-copy { padding: 36px 32px 32px; display: flex; flex-direction: column; gap: 22px; container-type: inline-size; }
+.hero-copy { padding: 36px 32px 32px; display: flex; flex-direction: column; justify-content: flex-end; gap: 22px; }
 .hero-copy .spacer { flex: 1; }
-.wordmark { font: 700 min(84px, 25cqi)/0.9 var(--f-display); letter-spacing: -0.045em; font-variation-settings: "opsz" 96; }
+.wordmark { font: 700 clamp(54px, 5.4vw, 76px)/0.9 var(--f-display); letter-spacing: -0.045em; font-variation-settings: "opsz" 96; }
 .wordmark .rs { color: var(--accent); }
 .lede { font: 400 21px/1.3 var(--f-display); letter-spacing: -0.012em; color: var(--ink); max-width: 22ch; }
 .lede span { color: var(--ink-3); }
@@ -243,7 +253,7 @@ p { margin: 0; }
 .chips button .av .dot { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--app-bg); }
 .chips button[aria-selected="true"] { background: rgba(255,255,255,.12); color: var(--app-text); }
 .chips button:focus-visible { outline: 2px solid var(--app-accent); }
-.log { overflow-y: auto; padding: 16px 18px var(--dock, 150px); display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
+.log { -webkit-mask-image: linear-gradient(transparent, #000 28px); mask-image: linear-gradient(transparent, #000 28px); overflow-y: auto; padding: 16px 18px var(--dock, 150px); display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
 .day { align-self: center; font-size: 11.5px; color: var(--app-muted); border: 1px solid var(--app-line); padding: 2px 10px; border-radius: 999px; margin: 2px 0 10px; }
 .grp { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 10px; margin-top: 12px; }
 .grp .av { width: 32px; height: 32px; }
@@ -435,11 +445,23 @@ p { margin: 0; }
 .tile.talk { box-shadow: inset 0 0 0 2px var(--app-accent); }
 .tile.share { grid-column: span 3; aspect-ratio: auto; height: 100%; min-height: 54px; background: repeating-linear-gradient(90deg, #2a2933 0 22%, #24232c 22% 24%); font: 500 10.5px/1 var(--f-mono); color: var(--app-muted); }
 
-.callgrid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto; gap: 28px clamp(20px, 3vw, 40px); margin-top: 12px; }
+.callband { position: relative; overflow: hidden; border-radius: var(--r-pane); background: var(--night); min-height: clamp(560px, 52vw, 720px); color: var(--night-ink); isolation: isolate; }
+.callband .scene { --cx: 64%; z-index: -1; }
+.callcopy { position: absolute; left: 0; bottom: 0; width: min(100%, 640px); padding: clamp(28px, 4.5vw, 60px); display: grid; gap: 16px; }
+.callband::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(90deg, rgba(8,8,11,.88) 0%, rgba(8,8,11,.6) 34%, transparent 62%), linear-gradient(0deg, rgba(8,8,11,.6), transparent 45%); }
+.callcopy .eyebrow { color: var(--night-ink-2); }
+.callcopy .h2 { font-size: clamp(36px, 4.6vw, 60px); color: #fff; }
+.callcopy .copy { color: #d6d3de; max-width: 52ch; }
+.callcopy .seg { position: static; max-width: 420px; margin: 4px 0 0; }
+.micbtn { all: unset; position: absolute; cursor: pointer; border-radius: 12px; }
+.micbtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.michint { position: absolute; display: inline-flex; align-items: center; gap: 7px; font: 500 11.5px/1 var(--f-body); color: #fff; background: rgba(10,9,13,.62); padding: 6px 9px; border-radius: 999px; pointer-events: none; transition: opacity .3s ease; white-space: nowrap; }
+.michint i { width: 7px; height: 7px; border-radius: 50%; background: #7f85f5; box-shadow: 0 0 0 0 rgba(127,133,245,.7); animation: ping 1.6s ease-out infinite; }
+@keyframes ping { to { box-shadow: 0 0 0 9px rgba(127,133,245,0); } }
+.scene:not([data-mode="blur"]) .michint { opacity: 0; }
+.callrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px clamp(20px, 3vw, 40px); }
 .cg { margin: 0; display: grid; gap: 14px; align-content: start; min-width: 0; }
-.cg-main { grid-row: span 2; }
 .cg .vis { position: relative; border-radius: 16px; overflow: hidden; background: var(--night-2); min-height: 200px; }
-.cg-main .vis { aspect-ratio: 16 / 10; max-width: 100%; }
 .cg figcaption { display: grid; gap: 6px; }
 .cg h3 { font: 600 19px/1.2 var(--f-display); letter-spacing: -0.015em; }
 .cg p { font-size: 14.5px; color: var(--ink-2); line-height: 1.6; max-width: 62ch; }
@@ -454,17 +476,20 @@ p { margin: 0; }
 .scene .plant { position: absolute; right: 12%; bottom: 30%; width: 14cqh; height: 24cqh; }
 .scene .plant::before { content: ""; position: absolute; inset: 0 0 7cqh; border-radius: 50% 50% 40% 40%; background: #3f8a5a; }
 .scene .plant::after { content: ""; position: absolute; left: 2.5cqh; right: 2.5cqh; bottom: 0; height: 8cqh; border-radius: 3px; background: #8a5c46; }
-.scene .person .head { position: absolute; left: 50%; top: 32%; width: 20cqh; height: 23cqh; transform: translateX(-50%); border-radius: 46% 46% 44% 44%; background: radial-gradient(circle at 42% 38%, #ecc3a4, #c98f6e 75%); box-shadow: -8.6cqh 2cqh 0 -7cqh #c98f6e, 8.6cqh 2cqh 0 -7cqh #c98f6e; }
-.scene .person .neck { position: absolute; left: 50%; top: 52%; width: 9cqh; height: 22cqh; transform: translateX(-50%); background: #b98062; }
-.scene .person .hair { position: absolute; left: 50%; top: 29%; width: 22cqh; height: 11.5cqh; transform: translateX(-50%); border-radius: 11cqh 11cqh 3cqh 3cqh; background: #3a2a24; }
-.scene .person .body { position: absolute; left: 50%; bottom: -6%; width: 60cqh; height: 34cqh; transform: translateX(-50%); border-radius: 30cqh 30cqh 0 0; background: radial-gradient(120% 90% at 50% 0%, #6a6ed6, #4448b0 70%); }
+.scene .person .head { position: absolute; left: var(--cx, 50%); top: 38%; width: 20cqh; height: 23cqh; transform: translateX(-50%); border-radius: 46% 46% 44% 44%; background: radial-gradient(circle at 42% 38%, #ecc3a4, #c98f6e 75%); box-shadow: -8.6cqh 2cqh 0 -7cqh #c98f6e, 8.6cqh 2cqh 0 -7cqh #c98f6e; }
+.scene .person .neck { position: absolute; left: var(--cx, 50%); top: 58%; width: 9.5cqh; height: 12cqh; transform: translateX(-50%); background: #b98062; }
+.scene .person .hair { position: absolute; left: var(--cx, 50%); top: 35%; width: 22cqh; height: 11.5cqh; transform: translateX(-50%); border-radius: 11cqh 11cqh 3cqh 3cqh; background: #3a2a24; }
+.scene .person .body { position: absolute; left: var(--cx, 50%); bottom: -6%; width: 62cqh; height: 40cqh; transform: translateX(-50%); border-radius: 30cqh 30cqh 0 0; background: radial-gradient(120% 90% at 50% 0%, #6a6ed6, #4448b0 70%); }
 .scene .person .body::before { content: ""; position: absolute; left: 50%; top: 0; width: 12cqh; height: 8cqh; transform: translateX(-50%); background: #b98062; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .scene::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0,0,0,.35)); }
-.scene .mic .arm { position: absolute; left: calc(50% + 61cqh); top: -6cqh; width: 1.3cqh; height: 70cqh; background: #15151a; transform-origin: top; transform: rotate(40deg); border-radius: 1cqh; }
-.scene .mic .cap { position: absolute; left: calc(50% + 12cqh); top: 42cqh; width: 7.5cqh; height: 14cqh; border-radius: 4cqh; background: repeating-linear-gradient(0deg, #2a2a30 0 1cqh, #44444d 1cqh 1.8cqh); transform: rotate(40deg); box-shadow: 0 0 0 .5cqh #15151a; }
-.scene .outline { position: absolute; left: calc(50% + 7cqh); top: 36cqh; width: 18cqh; height: 26cqh; border-radius: 10px; border: 1.5px dashed rgba(255,255,255,.75); opacity: 0; transition: opacity .3s ease; pointer-events: none; }
-.scene .tag { position: absolute; left: 12px; top: 12px; font: 500 11px/1 var(--f-body); color: #fff; background: rgba(10,9,13,.55); padding: 5px 8px; border-radius: 6px; }
-.scene[data-mode="blur"] .room, .scene[data-mode="blur"] .mic, .scene[data-mode="keep"] .room { filter: blur(3.5cqh) saturate(.9); }
+.scene .mic .arm { position: absolute; left: calc(var(--cx, 50%) + 61cqh); top: 0cqh; width: 1.3cqh; height: 70cqh; background: #15151a; transform-origin: top; transform: rotate(40deg); border-radius: 1cqh; }
+.scene .mic .cap { position: absolute; left: calc(var(--cx, 50%) + 12cqh); top: 48cqh; width: 7.5cqh; height: 14cqh; border-radius: 4cqh; background: repeating-linear-gradient(0deg, #2a2a30 0 1cqh, #44444d 1cqh 1.8cqh); transform: rotate(40deg); box-shadow: 0 0 0 .5cqh #15151a; }
+.scene .outline { position: absolute; left: calc(var(--cx, 50%) + 7cqh); top: 42cqh; width: 18cqh; height: 26cqh; border-radius: 10px; border: 1.5px dashed rgba(255,255,255,.75); opacity: 0; transition: opacity .3s ease; pointer-events: none; }
+.scene .michint { left: calc(var(--cx, 50%) + 27cqh); top: 52cqh; }
+@media (max-width: 640px) { .scene .michint { left: auto; right: 10px; top: auto; bottom: 10px; } }
+.scene .tag { position: absolute; right: 14px; top: 14px; font: 500 11px/1 var(--f-body); color: #fff; background: rgba(10,9,13,.55); padding: 5px 8px; border-radius: 6px; }
+.scene[data-mode="blur"] .room, .scene[data-mode="keep"] .room { filter: blur(3.5cqh) saturate(.9); }
+.scene[data-mode="blur"] .mic { filter: blur(1.2cqh); opacity: .85; }
 .scene[data-mode="keep"] .outline { opacity: 1; }
 .seg { position: absolute; left: 12px; right: 12px; bottom: 12px; max-width: 420px; margin-inline: auto; display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: rgba(10,9,13,.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .seg button { all: unset; flex: 1; text-align: center; cursor: pointer; font: 500 11.5px/1 var(--f-body); color: var(--app-muted); padding: 7px 4px; border-radius: 7px; white-space: nowrap; }
@@ -478,7 +503,8 @@ p { margin: 0; }
 .tx .ln { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px; }
 .tx .ln time { font: 400 11px/1.6 var(--f-mono); color: #8a8694; font-variant-numeric: tabular-nums; }
 .tx .ln b { color: #edecf2; font-weight: 600; margin-right: 6px; }
-.tx .ln.now { animation: rise .5s ease both; }
+.tx .ln { transition: opacity .5s ease, transform .5s ease; }
+.tx .ln.pending { opacity: 0; transform: translateY(4px); }
 .tx .state { display: inline-flex; align-items: center; gap: 8px; font: 500 11px/1 var(--f-mono); color: #a8a4b3; padding: 6px 9px; border-radius: 7px; background: rgba(255,255,255,.06); justify-self: start; }
 .tx .state i { width: 7px; height: 7px; border-radius: 50%; background: var(--avail); }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
@@ -533,12 +559,15 @@ footer.foot nav { display: flex; gap: 18px; }
   .split, .get { grid-template-columns: minmax(0, 1fr); }
   .cards3 { grid-template-columns: minmax(0, 1fr); }
   .grid6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .callgrid { grid-template-columns: minmax(0, 1fr); }
-  .cg-main { grid-row: auto; }
+  .callrow { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .nav { display: none; }
   .top .btn { margin-left: auto; }
+  .callband { min-height: 0; display: grid; }
+  .callband .scene { position: relative; inset: auto; aspect-ratio: 4 / 3.4; --cx: 50%; }
+  .callband::after { display: none; }
+  .callcopy { position: static; width: 100%; padding: 24px 20px 26px; }
   .stage { padding: 74px 12px 96px; }
   .stage-hint { left: 14px; right: 14px; bottom: 14px; }
   .win { height: 520px; }
@@ -549,7 +578,10 @@ footer.foot nav { display: flex; gap: 18px; }
   .puck .e { font-size: min(22px, 5.6vw); }
   .lane .lbl { flex-direction: column; gap: 2px; }
   .puck .k, .puck .n { display: none; }
-  .hero-copy { padding: 28px 22px; }
+  .hero-copy { padding: 24px 22px; gap: 14px; }
+  .hero-copy .mark-lg, .hero-copy .fineprint { display: none; }
+  .lede { font-size: 18px; }
+  .term pre { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -576,14 +608,13 @@ footer.foot nav { display: flex; gap: 18px; }
     <section class="hero" aria-label="teams.rs">
       <div class="pane hero-copy">
         <span class="mark mark-lg" aria-hidden="true">t</span>
-        <div class="spacer"></div>
         <h1 class="wordmark">teams<span class="rs">.rs</span></h1>
         <p class="lede">Microsoft Teams, as a real desktop app. <span>Written in Rust, drawn by your GPU, for Linux and macOS.</span></p>
         <div class="cta">
           <a class="btn btn-solid" href="#get">Build from source</a>
           <a class="btn btn-ghost" href="https://github.com/AugusDogus/teams-rs">Source</a>
         </div>
-        <div class="platforms"><span><b>Linux</b> · Wayland &amp; X11</span><span><b>macOS</b> 14+</span><span><b>GPL-3.0</b></span></div>
+        <div class="platforms"><span><b>Linux</b></span><span><b>macOS</b> 14+</span><span><b>GPL-3.0</b></span></div>
         <p class="fineprint">An independent client. Not made, endorsed or supported by Microsoft.</p>
       </div>
 
@@ -617,7 +648,7 @@ footer.foot nav { display: flex; gap: 18px; }
             <div class="dock">
               <button class="stashtab" id="stashtab" type="button" hidden></button>
               <div class="draft" id="draft" hidden>
-                <span class="txt"><span class="kind">Reply</span><b>Studio</b> suggests a message</span>
+                <span class="txt" id="drafttxt"></span>
                 <button class="chipbtn" id="insert" type="button" title="Puts the words in the box. Nothing is sent.">Insert</button>
                 <button class="x" id="dismiss" type="button" aria-label="Dismiss the suggestion"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
               </div>
@@ -625,7 +656,7 @@ footer.foot nav { display: flex; gap: 18px; }
                 <div class="pop" id="pop" role="listbox" aria-label="Emoji" hidden></div>
                 <div class="quote" id="quote" hidden><span>Replying to <b id="quotewho"></b>: <span id="quotetext"></span></span><button class="x" id="unquote" type="button" aria-label="Stop replying"><svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
                 <div class="field"><div class="hint" id="hint" aria-hidden="true"></div>
-                <textarea id="composer" rows="1" aria-label="Message" spellcheck="false"></textarea></div>
+                <textarea id="composer" rows="1" aria-label="Message" aria-describedby="hintsr" spellcheck="false"></textarea><span class="sr" id="hintsr"></span></div>
                 <div class="tools">
                   <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M10.5 4.5L5.2 9.8a1.6 1.6 0 002.3 2.3l5.6-5.6a3 3 0 00-4.3-4.3L3.2 7.8a4.4 4.4 0 006.2 6.2l4.1-4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                   <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="6.8" r=".9" fill="currentColor"/><circle cx="10" cy="6.8" r=".9" fill="currentColor"/><path d="M5.5 9.6c.6 1 1.5 1.5 2.5 1.5s1.9-.5 2.5-1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
@@ -664,7 +695,7 @@ footer.foot nav { display: flex; gap: 18px; }
             <div class="lbl"><span>Now: only when the emoji's next frame is due</span><span>21 draws, 4.9 ms each</span></div>
             <canvas id="lane-b" aria-hidden="true"></canvas>
           </div>
-          <p class="note">An animated picture wakes its view when its own next frame is due. Measured in a test copy on a virtual display, one small emoji looping: 21 draws a second at 4.9 ms each, about a tenth of a core.</p>
+          <p class="note">An animated picture wakes its view when its own next frame is due. GPUI draw time, measured in a test copy on a virtual display with one small emoji looping: 21 draws a second at 4.9 ms each, about a tenth of a core. The 60 Hz lane is the comparison.</p>
         </div>
       </div>
     </section>
@@ -739,32 +770,30 @@ footer.foot nav { display: flex; gap: 18px; }
     </section>
 
     <!-- Calls -->
-    <section class="pane band" id="calls" aria-labelledby="calls-h">
-      <div class="stack" style="max-width: 820px">
-        <p class="eyebrow">Calls &amp; meetings</p>
-        <h2 class="h2" id="calls-h">Meetings, joined the way the web client joins them.</h2>
+    <section class="callband" id="calls" aria-labelledby="calls-h">
+      <div class="scene" id="scene" data-mode="blur" role="img" aria-label="A caller with the room and the microphone blurred">
+        <div class="room"><div class="wall"></div><div class="win2"></div><div class="shelf"></div><div class="books"></div><div class="plant"></div></div>
+        <div class="person"><div class="neck"></div><div class="body"></div><div class="head"></div><div class="hair"></div></div>
+        <div class="mic"><div class="arm"></div><div class="cap"></div></div>
+        <div class="outline"></div>
+        <span class="tag">You · 720p</span>
+        <span class="michint" aria-hidden="true"><i></i>Click the mic</span>
       </div>
-      <div class="callgrid">
-        <figure class="cg cg-main">
-          <div class="vis">
-            <div class="scene" id="scene" data-mode="keep" role="img" aria-label="A caller with a blurred room and a microphone kept sharp">
-              <div class="room"><div class="wall"></div><div class="win2"></div><div class="shelf"></div><div class="books"></div><div class="plant"></div></div>
-              <div class="person"><div class="neck"></div><div class="body"></div><div class="head"></div><div class="hair"></div></div>
-              <div class="mic"><div class="arm"></div><div class="cap"></div></div>
-              <div class="outline"></div>
-              <span class="tag">You</span>
-            </div>
-            <div class="seg" role="group" aria-label="Background">
-              <button type="button" aria-pressed="false" data-mode="none">None</button>
-              <button type="button" aria-pressed="false" data-mode="blur">Blur</button>
-              <button type="button" aria-pressed="true" data-mode="keep">Blur, keep the mic</button>
-            </div>
-          </div>
-          <figcaption>
-            <h3>Backgrounds, and the things you keep</h3>
-            <p>On Linux, your camera is cut by a Rust port of the web client's own segmentation, about 15 ms to cut and blur a 720p frame on one core, its masks byte for byte the same. Where its tracker can run, click a microphone arm and it stays in the picture with you (tried so far on a still frame).</p>
-          </figcaption>
-        </figure>
+      <button type="button" class="micbtn" id="micbtn" aria-label="Keep the microphone in the picture"></button>
+      <div class="callcopy">
+        <p class="eyebrow">Calls &amp; meetings</p>
+        <h2 class="h2" id="calls-h">Blur the room. Keep the mic.</h2>
+        <p class="copy">On Linux the camera is cut by a Rust port of the web client's own segmentation: about 15 ms to cut and blur a 720p frame on one core, its masks byte for byte the module's. Where its tracker can run, click a thing in front of you, a microphone arm, and it stays sharp with you. Tried so far on a still frame.</p>
+        <div class="seg" role="group" aria-label="Background">
+          <button type="button" aria-pressed="false" data-mode="none">None</button>
+          <button type="button" aria-pressed="true" data-mode="blur">Blur</button>
+          <button type="button" aria-pressed="false" data-mode="keep">Blur, keep the mic</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane band" aria-label="More about calls">
+      <div class="callrow">
         <figure class="cg">
           <div class="vis"><div class="tiles" id="tiles" aria-hidden="true"></div></div>
           <figcaption>
@@ -812,7 +841,7 @@ footer.foot nav { display: flex; gap: 18px; }
         <div class="cell">
           <div class="demo"><button type="button" class="emojidemo" id="emojidemo" aria-label="Show the emoji alone or among words"><span class="ed-big">🦀</span><span class="ed-small" hidden>ship it 🦀</span></button><small class="edlbl" id="edlbl">alone: large</small></div>
           <h3>Emoji, sized and moving</h3>
-          <p>Large only when a message is one to three emoji and nothing else, as the official client sizes them. Press the crab. The animated ones keep moving.</p>
+          <p>Large only when a message is one to three emoji and nothing else, as the official client sizes them. Press the crab. The animated ones keep moving while the window is active.</p>
         </div>
         <div class="cell">
           <div class="demo demo-tall"><span class="fmsg"><span class="fbub">I'll take the late shift.</span><span class="fnote" id="fnote">This message carries a pasted text colour. <button type="button" class="fremove" id="fremove">Remove</button></span></span></div>
@@ -846,14 +875,15 @@ footer.foot nav { display: flex; gap: 18px; }
 cd teams-rs
 scripts/vendor-zed.sh   <span class="c"># once: the pinned zed, patched</span>
 scripts/vendor-gpui-component.sh
-cargo run --release</pre>
+cargo run --release
+scripts/install-desktop.sh   <span class="c"># optional: launcher entry, msteams: links</span></pre>
 <pre id="cmd-mac" hidden>brew install cmake pkg-config meson ninja
 cargo install cargo-bundle --version 0.11.0 --locked
 git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
-scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pre>
+scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG in target/release</span></pre>
           </div>
         </div>
       </div>
@@ -994,7 +1024,10 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     const c = chat();
     const showDraft = c.draft && !c.draftGone;
     draftEl.hidden = !(showDraft && !c.draftIn);
+    const to = c.draftReply && c.msgs.find((x) => x.id === c.draftReply);
+    $('#drafttxt').innerHTML = `<span class="kind">${to ? 'Reply' : 'New message'}</span><b>Studio</b> suggests ${to ? `a reply to ${esc(people[to.from].name)}` : 'a message'}`;
     const offerHint = showDraft && !c.draftIn && !composer.value && !hintHidden.has(c.id);
+    $('#hintsr').textContent = offerHint ? `Suggested draft from Studio. Tab puts it in the box: ${c.draft}` : '';
     if (offerHint) hintEl.innerHTML = `${esc(c.draft)}<button type="button" class="tab" tabindex="-1" aria-hidden="true">⇥ Tab</button>`;
     else hintEl.textContent = composer.value ? '' : `Message ${c.name}`;
     sendEl.classList.toggle('on', !!composer.value.trim());
@@ -1112,11 +1145,11 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
   composer.addEventListener('keydown', (e) => {
     if (!popEl.hidden && popItems.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); popSel = (popSel + (e.key === 'ArrowDown' ? 1 : -1) + popItems.length) % popItems.length; drawPop(); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(popSel); return; }
+      if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pick(popSel); return; }
       if (e.key === 'Escape') { e.preventDefault(); closePop(); return; }
     }
     const c = chat();
-    if (e.key === 'Tab' && !composer.value && c.draft && !c.draftGone && !c.draftIn && !hintHidden.has(c.id)) { e.preventDefault(); insertDraft(); return; }
+    if (e.key === 'Tab' && !e.shiftKey && !composer.value && c.draft && !c.draftGone && !c.draftIn && !hintHidden.has(c.id)) { e.preventDefault(); insertDraft(); return; }
     if (e.key === 'Escape' && !composer.value && c.draft && !c.draftGone && !hintHidden.has(c.id)) { hintHidden.add(c.id); syncHint(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
@@ -1429,11 +1462,22 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
 
     const scene = $('#scene');
     const labels = { none: 'A caller in front of their room, no effect', blur: 'A caller with the room and the microphone blurred', keep: 'A caller with a blurred room and a microphone kept sharp' };
-    document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
-      scene.dataset.mode = b.dataset.mode;
-      scene.setAttribute('aria-label', labels[b.dataset.mode]);
-      document.querySelectorAll('.seg button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
-    }));
+    const segs = document.querySelectorAll('.seg button');
+    function mode(m) {
+      scene.dataset.mode = m;
+      scene.setAttribute('aria-label', labels[m]);
+      segs.forEach((o) => o.setAttribute('aria-pressed', String(o.dataset.mode === m)));
+      micbtn.setAttribute('aria-label', m === 'keep' ? 'Let the microphone go' : 'Keep the microphone in the picture');
+    }
+    segs.forEach((b) => b.addEventListener('click', () => mode(b.dataset.mode)));
+    // The microphone itself is the control, as in the app's picker: a click keeps it, another lets it go.
+    const micbtn = $('#micbtn'), band = $('#calls');
+    micbtn.addEventListener('click', () => mode(scene.dataset.mode === 'keep' ? 'blur' : 'keep'));
+    function placeMic() {
+      const o = scene.querySelector('.outline').getBoundingClientRect(), b = band.getBoundingClientRect();
+      Object.assign(micbtn.style, { left: o.left - b.left + 'px', top: o.top - b.top + 'px', width: o.width + 'px', height: o.height + 'px' });
+    }
+    new ResizeObserver(placeMic).observe(band);
 
     const tx = $('#tx'), state = $('#txstate');
     const lines = [
@@ -1443,18 +1487,19 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
       ['00:18', 'You', 'Next week. It needs another pass on spacing.'],
       ['00:24', 'Priya', 'Fine by me. I wouldn’t rush it.'],
     ];
-    let li = 0;
-    function addLine() {
-      if (li >= lines.length) {
-        [...tx.querySelectorAll('.ln')].forEach((n) => n.remove()); li = 0;
-      }
-      const [t, who, said] = lines[li++];
-      const d = document.createElement('div'); d.className = 'ln now';
+    // Every line is laid out from the start, so revealing them moves nothing below.
+    const lns = lines.map(([t, who, said]) => {
+      const d = document.createElement('div'); d.className = reduce ? 'ln' : 'ln pending';
       d.innerHTML = `<time>${t}</time><span><b>${who}</b>${said}</span>`;
-      tx.insertBefore(d, state);
-    }
-    for (let i = 0; i < 3; i++) addLine();
-    if (!reduce) setInterval(addLine, 2600);
+      tx.insertBefore(d, state); return d;
+    });
+    const done = () => { state.lastChild.textContent = 'Transcript ready, on this computer'; };
+    if (reduce) done();
+    else new IntersectionObserver(([en], ob) => {
+      if (!en.isIntersecting) return;
+      ob.disconnect();
+      lns.forEach((d, i) => setTimeout(() => { d.classList.remove('pending'); if (i === lns.length - 1) done(); }, 400 + i * 650));
+    }, { threshold: 0.5 }).observe(tx);
   })();
 
   /* ---------- small tabs ---------- */
@@ -1477,7 +1522,11 @@ scripts/bundle-macos.sh release   <span class="c"># an .app and a DMG</span></pr
     $('#post').firstChild.textContent = 'Served ';
     $('#postnote').textContent = 'It is waiting in the window above, under Drafts.';
     $('#stage').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
-    setTimeout(() => { open('crit'); composer.focus({ preventScroll: true }); field.wave('accent'); }, reduce ? 0 : 450);
+    setTimeout(() => {
+      open('crit'); composer.focus({ preventScroll: true }); field.wave('accent');
+      const t = logEl.querySelector(`[data-id="${crit.draftReply}"]`);
+      if (t) { t.classList.add('target'); setTimeout(() => t.classList.remove('target'), 1600); }
+    }, reduce ? 0 : 450);
   });
   $('#deeplink').addEventListener('click', () => {
     $('#stage').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
