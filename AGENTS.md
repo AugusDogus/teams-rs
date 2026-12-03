@@ -362,6 +362,17 @@ it; he proposed T3 Code's way the same day. A single draft's banner no
 longer opens its words (the hint has them): its row goes to the message
 a reply answers, and keeps Insert and the cross. The sidebar's Drafts
 lists a draft that is in its box too, since it is still to be sent.
+"⇥ Tab" stands in the words' own last line, after the last word, as
+T3 Code's does (its suffix is an inline box after the placeholder's
+text): the words are followed by letters that are not drawn and are as
+wide as the chip, and the chip is drawn where they fell
+(`hint_with_chip` in `src/ui/composer.rs`). Where it does not fit there
+the last word goes to the next line with it, so it never stands alone
+(T3 Code's own can); after a last word ending in a mark gpui would part
+from it ("up?") it is a word of its own. Until 2026-12-03 it was a box
+beside the words' box, and stood alone under them whenever they wrapped
+(Augie's screenshot). Seen in a test copy, dark: a draft of four lines,
+one ending in "?", one line, and two paragraphs.
 Seen in an observer copy against the stand-in feed, dark and light: a
 draft of several paragraphs as the hint, its words where Tab then put
 them, a one-line one with the chip beside it, and Escape bringing the

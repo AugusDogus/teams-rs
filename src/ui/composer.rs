@@ -216,6 +216,69 @@ const HINT_INSET_Y: f32 = 8.;
 const HINT_TEXT: f32 = 14.;
 const HINT_LINE: f32 = 20.;
 
+/// How far "⇥ Tab" stands from a hint's last word (T3 Code's `ml-2`).
+const HINT_CHIP_GAP: f32 = 8.;
+
+/// A hint's words with "⇥ Tab" in their line, after the last word, as
+/// T3 Code sets it (`{placeholder}{placeholderSuffix}`, the suffix an
+/// inline box): the words are followed by letters that are not drawn and
+/// are as wide as the chip, which the lines are wrapped with, and the chip
+/// is drawn where those letters fell. The letters are a word's, so they
+/// go to the next line with the last word and never alone; after a last
+/// word that ends in a mark the wrapping would part from it ("up?", whose
+/// "?" alone would go with them) they are a word of their own, as T3
+/// Code's chip is. (The chip was
+/// a box of its own beside the words' box, and so stood alone under them
+/// whenever they wrapped: Augie's screenshot, 2026-12-03.)
+fn hint_with_chip(words: &SharedString, t: &Theme, window: &mut Window, cx: &gpui::App) -> (gpui::StyledText, impl IntoElement) {
+    const CHIP: &str = "⇥ Tab";
+    const CHIP_TEXT: f32 = 11.5;
+    // The window's own font (`chrome::window_frame`).
+    let font = gpui::Font { fallbacks: Some(gpui::FontFallbacks::from_fonts(vec!["Noto Color Emoji".into(), "Twemoji".into()])), ..gpui::font(crate::theme::ui_font(cx)) };
+    let run = |len: usize, weight: gpui::FontWeight, color: gpui::Hsla| gpui::TextRun { len, font: gpui::Font { weight, ..font.clone() }, color, background_color: None, underline: None, strikethrough: None };
+    let wide = |text: &'static str, size: f32, weight: gpui::FontWeight| f32::from(window.text_system().shape_line(text.into(), px(size), &[run(text.len(), weight, gpui::black())], None).width);
+    // The chip: its words, 5px each side and its outline.
+    let chip_wide = wide(CHIP, CHIP_TEXT, gpui::FontWeight::MEDIUM) + 12.;
+    let letter = wide("m", HINT_TEXT, gpui::FontWeight::NORMAL).max(1.);
+    // (gpui wraps before any character that is neither a letter, a digit
+    // nor one of a few marks: `LineWrapper::is_word_char`.)
+    let joined = words.chars().next_back().is_some_and(|last| last.is_alphanumeric() || matches!(last, '.' | ',' | ':' | ';' | '\'' | '’' | '%'));
+    let (space, gap) = if joined { ("", HINT_CHIP_GAP) } else { (" ", (HINT_CHIP_GAP - wide(" ", HINT_TEXT, gpui::FontWeight::NORMAL)).max(0.)) };
+    let held = "m".repeat(((gap + chip_wide) / letter).ceil().max(1.) as usize);
+    let at = words.len() + space.len();
+    // (A highlight's colour is blended with the text's, so a clear one
+    // would leave the letters drawn: each run has its own colour.)
+    let text = gpui::StyledText::new(format!("{words}{space}{held}"))
+        .with_runs(vec![run(at, gpui::FontWeight::NORMAL, t.text_tertiary), run(held.len(), gpui::FontWeight::NORMAL, gpui::transparent_black())]);
+    let layout = text.layout().clone();
+    let chip = div()
+        .px(px(5.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(t.border_strong)
+        .text_size(px(CHIP_TEXT))
+        .line_height(px(17.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(t.text_secondary)
+        .child(CHIP);
+    let drawn = gpui::canvas(
+        move |_, window, cx| {
+            let held_at = layout.position_for_index(at)?;
+            let mut chip = chip.into_any_element();
+            chip.prepaint_as_root(held_at + gpui::point(px(gap), px(0.5)), gpui::AvailableSpace::min_size(), window, cx);
+            Some(chip)
+        },
+        |_, chip, window, cx| {
+            if let Some(mut chip) = chip {
+                chip.paint(window, cx);
+            }
+        },
+    )
+    .absolute()
+    .size_0();
+    (text, drawn)
+}
+
 /// The composer's column: centred, capped at its width, padded at the
 /// sides like the box. What sits above the box (a reply or edit card, the
 /// staged attachments) goes through here so its edges meet the box's.
@@ -231,7 +294,7 @@ pub(super) fn composer_column(el: impl IntoElement) -> gpui::Div {
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         let t = Theme::current(cx);
         if !self.visible {
@@ -442,7 +505,7 @@ impl Render for ComposerView {
                                 // field lies over their first line, so the
                                 // caret stands where they begin. Nothing is in
                                 // the box until Tab.
-                                let hint = self.hint.clone().filter(|_| value.is_empty());
+                                let hint = self.hint.clone().filter(|_| value.is_empty()).map(|words| hint_with_chip(&words, &t, window, cx));
                                 let input = self.input.clone();
                                 div()
                                     // (The input sets its text in from its own edge.)
@@ -452,15 +515,12 @@ impl Render for ComposerView {
                                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, _, _, cx| this.with_app(cx, |app, cx| app.note_composer_right_click(cx))))
                                     .map(|d| match hint {
                                         None => d.child(field),
-                                        Some(words) => d
+                                        Some((words, chip)) => d
                                             .relative()
                                             .child(
-                                                h_flex()
+                                                div()
                                                     .id("composer-hint")
-                                                    .flex_wrap()
-                                                    .items_end()
-                                                    .gap_x(px(8.))
-                                                    .gap_y(px(4.))
+                                                    .relative()
                                                     .pl(px(HINT_INSET_X))
                                                     // (The field wraps its words a little short of its edge.)
                                                     .pr(px(HINT_INSET_X + 14.))
@@ -473,20 +533,8 @@ impl Render for ComposerView {
                                                     .text_color(t.text_tertiary)
                                                     .cursor_text()
                                                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| input.update(cx, |state, cx| state.focus(window, cx)))
-                                                    .child(div().min_w_0().child(words))
-                                                    .child(
-                                                        div()
-                                                            .flex_none()
-                                                            .px(px(5.))
-                                                            .rounded(px(5.))
-                                                            .border_1()
-                                                            .border_color(t.border_strong)
-                                                            .text_size(px(11.5))
-                                                            .line_height(px(17.))
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(t.text_secondary)
-                                                            .child("⇥ Tab"),
-                                                    ),
+                                                    .child(words)
+                                                    .child(chip),
                                             )
                                             .child(div().absolute().top_0().left_0().right_0().child(field)),
                                     })
