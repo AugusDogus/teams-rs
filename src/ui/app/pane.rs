@@ -166,6 +166,10 @@ pub struct ChatPane {
     pub(super) editing_msg: Option<String>,
     /// Text to put in the composer on the next frame (needs the window).
     pub(super) pending_prefill: Option<String>,
+    /// The text waiting in `pending_prefill` goes in as an edit of the
+    /// box, which Undo takes back (a suggested draft, put in with Tab or
+    /// Insert), not as the box's new starting text.
+    pub(super) prefill_undoable: bool,
     /// The reactor bar over the hovered message (`hovered_msg`): anchor is
     /// the bubble, panel the bar.
     pub(super) msg_hover: HoverIntent,
@@ -230,8 +234,11 @@ impl ChatPane {
                     // The stash's list is of an untouched box.
                     this.close_stash_menu(cx);
                     // A suggested draft cleared out of the box is suggested again.
-                    if this.composer_markdown(cx).trim().is_empty() {
+                    let words = this.composer_markdown(cx);
+                    if words.trim().is_empty() {
                         this.suggested_emptied(cx);
+                    } else {
+                        this.suggested_back_in_box(&words, cx);
                     }
                     this.on_composer_text_changed(cx);
                     this.update_mention_picker(cx);
@@ -309,6 +316,7 @@ impl ChatPane {
             meeting_roster: Vec::new(),
             editing_msg: None,
             pending_prefill: None,
+            prefill_undoable: false,
             msg_hover: HoverIntent::default(),
             transcript_zone: Default::default(),
             row_spans: Default::default(),
@@ -479,8 +487,16 @@ impl AppRoot {
             let text = self.prefill_rich(&text);
             // Editing continues from the end of the text, not its start.
             let end = text.len();
+            // A suggested draft goes in as an edit, so Ctrl+Z takes it out
+            // again (T3 Code's Tab is an edit of its editor too); the box's
+            // own text coming back with its chat starts a clean history.
+            let undoable = std::mem::take(&mut chat!(self).prefill_undoable);
             chat!(self).input.update(cx, |state, cx| {
-                state.set_value(&text, window, cx);
+                if undoable {
+                    state.replace_all(&text, window, cx);
+                } else {
+                    state.set_value(&text, window, cx);
+                }
                 state.set_selected_range(end..end, cx);
             });
         }

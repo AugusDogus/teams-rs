@@ -586,6 +586,7 @@ impl AppRoot {
         self.drafts.insert(conversation.clone(), next.clone());
         self.draft_changes.insert(conversation.clone(), Some(next.clone()));
         chat!(self).pending_prefill = Some(next);
+        chat!(self).prefill_undoable = true;
         if let Some(loc) = reply {
             self.start_reply(loc, cx);
         }
@@ -726,6 +727,24 @@ impl AppRoot {
         if answered.is_some() && chat!(self).composing_reply.as_ref().map(|reply| &reply.id) == answered.as_ref() {
             chat!(self).composing_reply = None;
             self.note_reply();
+        }
+    }
+
+    /// The current pane's box has words again: where they hold a waiting
+    /// draft's own, whole (Redo after an Undo took it out), the draft is
+    /// the box's once more, so its banner goes and its send is told.
+    pub(in crate::ui) fn suggested_back_in_box(&mut self, words: &str, cx: &mut Context<Self>) {
+        let Some(conversation) = chat!(self).selected.clone() else { return };
+        if self.suggested.in_box.contains_key(&conversation) {
+            return;
+        }
+        let back = self.suggested.waiting().find(|draft| draft.is_for(&conversation) && !draft.text.trim().is_empty() && words.contains(draft.text.trim())).map(|draft| (draft.id.clone(), draft.text.trim().to_string()));
+        if let Some((id, placed)) = back {
+            self.suggested.in_box.insert(conversation, id.clone());
+            self.save_suggested_in_box();
+            self.suggested.placed.insert(id, placed);
+            store::save(PLACED_FILE, &self.suggested.placed);
+            cx.notify();
         }
     }
 

@@ -347,7 +347,14 @@ are set where typed words would be (the field lies over their first
 line, and they give the box its height, to sixteen lines). The hint is
 offered only where nothing is half done: no reply or edit begun, nothing
 staged, nothing on its way out; several drafts for a chat are a list,
-and none is the hint. Nothing is in the box until Tab. For a few hours
+and none is the hint. Nothing is in the box until Tab. A draft put in
+(by Tab or Insert) is an edit of the box, so Ctrl+Z takes it out and the
+hint comes back, and Redo puts it in again as the box's draft
+(`prefill_undoable`, `suggested_back_in_box`); at first it went in as the
+box's starting text, which cleared the history, and Augie could not undo
+it (2026-12-03). T3 Code's Tab goes through its editor's `setContent`,
+which its undo history keeps as far as its code shows; not run to see.
+Files a draft brought stay staged when it is undone. For a few hours
 of 2026-12-03 a chat's one draft went into its box unasked as the chat
 opened (Augie: "why not just put that message in the composer
 already?"), where Enter would send it and anything typed landed after
