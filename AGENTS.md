@@ -251,8 +251,9 @@ seen: the tab beside a reply's banner, and the thread and meeting panes.
 Something outside the app can suggest a message for a chat, and the app
 shows it where it would be sent: a *draft feed* (`teams_model::suggested`
 has its JSON, version 1; `teams_core::draft_feed` its address, token and
-requests; `src/ui/app/suggested.rs` the rest). The feed is asked each
-minute (its ETag sent back, so an unchanged list costs little), and a
+requests; `src/ui/app/suggested.rs` the rest). The feed is asked every
+ten seconds (its ETag sent back, so an unchanged list costs little; a
+minute until 2026-12-03), and a
 draft for the open chat stands over its box as a card: the feed's name,
 the draft's title or first words, Insert and a cross. Insert puts it in
 the box after what is there, to be read, changed and sent by hand;
@@ -324,6 +325,23 @@ the notes chat's one draft in its box at the start, the card back and
 staying once the box was emptied, and a group's one draft in its box
 when opened from the sidebar's Drafts, its `@` name tagged. Not seen: a
 draft arriving for the chat on screen, and a reply.
+
+A draft its feed changes after it has gone into a box changes there
+too (`take_changes_to_placed`, `SuggestedDraft::swapped_into`): the box
+takes the new words in place of the ones it was given, what else was
+typed staying, and a toast says so. The words each was given are kept
+(`suggested-placed.json`), so that holds across a restart. Where those
+words were edited by hand nothing is overwritten: a line over the box
+says the draft has changed, shows it when pressed, and offers Replace
+(all the box) or a cross (keep what is there). A draft put in its box by
+a build that kept no such record is held against its words as they are
+now. Before 2026-12-03 a box kept whatever it was first given: Augie's
+"why didn't the draft update?", of one changed at Studio a minute after
+it had gone into his box; the app had read the change nineteen seconds
+after it was made and shown it nowhere. Seen against a stand-in feed
+whose draft changed mid-run, in an observer copy: an untouched box
+taking the new words with the toast, and an edited one keeping its own
+under the line, the changed words shown and Replace putting them in.
 
 The card is one banner over the box, pressed whole. A chat's one draft
 shows its words whole under its row, in the same banner, at one press

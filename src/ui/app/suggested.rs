@@ -18,8 +18,14 @@ const IN_BOX_FILE: &str = "suggested-in-box.json";
 /// put in a box again unasked.
 const HELD_BACK_FILE: &str = "suggested-held-back.json";
 
-/// How often a feed is asked for its list.
-const ASK_EVERY: Duration = Duration::from_secs(60);
+/// The words each draft in a box was put there with, by draft, kept
+/// between runs: what a feed's later change to it is held against.
+const PLACED_FILE: &str = "suggested-placed.json";
+
+/// How often a feed is asked for its list: often enough that a draft
+/// changed at its source is changed here in seconds (an unchanged list is
+/// a 304 by its ETag). It was a minute until 2026-12-03.
+const ASK_EVERY: Duration = Duration::from_secs(10);
 
 /// What the app knows of its draft feed.
 #[derive(Default)]
@@ -47,6 +53,11 @@ pub(in crate::ui) struct Suggested {
     read_once: bool,
     /// The draft whose words are shown whole under its row of the list.
     previewed: Option<String>,
+    /// The words each draft in a box was put there with (`PLACED_FILE`).
+    placed: HashMap<String, String>,
+    /// Drafts in a box whose feed has changed them since, and whose words
+    /// there were edited by hand: said over the box, not overwritten.
+    outdated: HashSet<String>,
     /// The drafts taken out of a box unsent (emptied by hand, or stashed):
     /// each waits on its card for Insert, and is not put in again unasked.
     held_back: HashSet<String>,
@@ -103,6 +114,7 @@ impl AppRoot {
         let left: HashMap<String, String> = store::load(IN_BOX_FILE).unwrap_or_default();
         self.suggested.in_box = left.into_iter().filter(|(chat, _)| self.drafts.get(chat).is_some_and(|words| !words.trim().is_empty())).collect();
         self.suggested.held_back = store::load(HELD_BACK_FILE).unwrap_or_default();
+        self.suggested.placed = store::load(PLACED_FILE).unwrap_or_default();
         cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this, cx| this.ask_draft_feed(cx)).is_err() {
                 break;
@@ -233,6 +245,111 @@ impl AppRoot {
         self.suggested.name = feed.source;
         self.suggested.drafts = feed.drafts;
         self.suggested.etag = etag;
+        self.take_changes_to_placed(cx);
+        cx.notify();
+    }
+
+    /// A feed has changed a draft that is already in a box: the box takes
+    /// the new words in place of the old, where the old are still there as
+    /// they were put (what else was typed stays), and says so; where they
+    /// have been edited by hand nothing is overwritten, and a line over
+    /// the box says the draft has changed and offers it. Before 2026-12-03
+    /// a box kept whatever it was first given (Augie: "why didn't the
+    /// draft update?", of one changed at its source a minute after it had
+    /// gone into his box).
+    fn take_changes_to_placed(&mut self, cx: &mut Context<Self>) {
+        let listed: HashSet<&str> = self.suggested.drafts.iter().map(|draft| draft.id.as_str()).collect();
+        let before = self.suggested.placed.len();
+        self.suggested.placed.retain(|id, _| listed.contains(id.as_str()));
+        self.suggested.outdated.retain(|id| listed.contains(id.as_str()));
+        let mut kept = self.suggested.placed.len() == before;
+        // (A draft put in its box by a build that kept no record of its
+        // words is held against the words it has now: `None`.)
+        let changed: Vec<(String, SuggestedDraft, Option<String>)> = self
+            .suggested
+            .in_box
+            .iter()
+            .filter_map(|(chat, id)| {
+                let draft = self.suggested.drafts.iter().find(|draft| draft.id == *id)?;
+                let placed = self.suggested.placed.get(id);
+                placed.is_none_or(|placed| draft.text.trim() != placed.trim()).then(|| (chat.clone(), draft.clone(), placed.cloned()))
+            })
+            .collect();
+        let from = self.pane;
+        for (chat, draft, placed) in changed {
+            // The box, where a pane shows the chat; else the words it left.
+            let pane = Pane::ALL.into_iter().find(|pane| self.panes[*pane as usize].selected.as_deref() == Some(chat.as_str()));
+            let words = match pane {
+                Some(pane) => {
+                    self.enter(pane);
+                    chat!(self).pending_prefill.clone().unwrap_or_else(|| self.composer_markdown(cx))
+                }
+                None => self.drafts.get(&chat).cloned().unwrap_or_default(),
+            };
+            let Some(placed) = placed else {
+                // No record: its words as they are now are in the box, or
+                // the box has something else and the draft is offered.
+                if words.contains(draft.text.trim()) {
+                    self.suggested.placed.insert(draft.id.clone(), draft.text.trim().to_string());
+                    kept = false;
+                } else {
+                    self.suggested.outdated.insert(draft.id.clone());
+                }
+                continue;
+            };
+            match draft.swapped_into(&words, &placed) {
+                Some(next) => {
+                    self.drafts.insert(chat.clone(), next.clone());
+                    self.draft_changes.insert(chat.clone(), Some(next.clone()));
+                    if pane.is_some() {
+                        chat!(self).pending_prefill = Some(next);
+                        self.note_pasted_mentions(&draft.text);
+                    }
+                    self.suggested.placed.insert(draft.id.clone(), draft.text.trim().to_string());
+                    self.suggested.outdated.remove(&draft.id);
+                    kept = false;
+                    let name = if self.suggested.name.is_empty() { "The draft feed".to_string() } else { self.suggested.name.clone() };
+                    let place = self.find_chat(&chat).map(|chat| self.shown_name(&chat.title)).unwrap_or_else(|| "a chat".to_string());
+                    log::info!("draft feed: draft {} changed at its source; its box has the new words", draft.id);
+                    self.status = Some(format!("{name} changed its draft for {place}. The box has the new words in place of the old; nothing was sent."));
+                }
+                None => {
+                    if self.suggested.outdated.insert(draft.id.clone()) {
+                        log::info!("draft feed: draft {} changed at its source; its words in the box were edited, so they are left as they are", draft.id);
+                    }
+                }
+            }
+        }
+        self.enter(from);
+        self.persist_drafts();
+        if !kept {
+            store::save(PLACED_FILE, &self.suggested.placed);
+        }
+    }
+
+    /// The changed draft into the current pane's box in place of all that
+    /// is there (the line over the box, "Replace").
+    fn replace_with_changed(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(draft) = self.suggested.drafts.iter().find(|draft| draft.id == id).cloned() else { return };
+        let Some(conversation) = chat!(self).selected.clone() else { return };
+        let next = draft.text.trim().to_string();
+        self.drafts.insert(conversation.clone(), next.clone());
+        self.draft_changes.insert(conversation, Some(next.clone()));
+        chat!(self).pending_prefill = Some(next.clone());
+        chat!(self).composer_focus_pending = true;
+        self.note_pasted_mentions(&draft.text);
+        self.keep_over_changed(id, cx);
+    }
+
+    /// What the box holds stays, and the draft's change is no longer said
+    /// (the line's cross, and the end of "Replace").
+    fn keep_over_changed(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(draft) = self.suggested.drafts.iter().find(|draft| draft.id == id) {
+            self.suggested.placed.insert(id.to_string(), draft.text.trim().to_string());
+            store::save(PLACED_FILE, &self.suggested.placed);
+        }
+        self.suggested.outdated.remove(id);
+        self.suggested.previewed = None;
         cx.notify();
     }
 
@@ -400,6 +517,8 @@ impl AppRoot {
         chat!(self).composer_focus_pending = true;
         self.suggested.in_box.insert(conversation, draft.id.clone());
         self.save_suggested_in_box();
+        self.suggested.placed.insert(draft.id.clone(), draft.text.trim().to_string());
+        store::save(PLACED_FILE, &self.suggested.placed);
         self.suggested.listed_for = None;
         cx.notify();
     }
@@ -501,6 +620,9 @@ impl AppRoot {
     pub(in crate::ui) fn suggested_sent(&mut self, conversation: &str, cx: &mut Context<Self>) {
         if let Some(id) = self.suggested.in_box.remove(conversation) {
             self.save_suggested_in_box();
+            self.suggested.placed.remove(&id);
+            self.suggested.outdated.remove(&id);
+            store::save(PLACED_FILE, &self.suggested.placed);
             self.suggested.settled.insert(id.clone());
             self.report_suggested(id, Outcome::Done, cx);
         }
@@ -529,6 +651,9 @@ impl AppRoot {
         let conversation = chat!(self).selected.clone()?;
         let id = self.suggested.in_box.remove(&conversation)?;
         self.save_suggested_in_box();
+        self.suggested.placed.remove(&id);
+        self.suggested.outdated.remove(&id);
+        store::save(PLACED_FILE, &self.suggested.placed);
         // (Taken out, it is not put back unasked.)
         self.suggested.held_back.insert(id.clone());
         store::save(HELD_BACK_FILE, &self.suggested.held_back);
@@ -575,10 +700,16 @@ impl AppRoot {
     /// Augie said how it looked, 2026-12-03).
     pub(super) fn render_suggested_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conversation = chat!(self).selected.as_deref()?;
-        let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
-        let draft = *here.first()?;
         let t = Theme::current(cx);
         let from = if self.suggested.name.is_empty() { "a draft feed".to_string() } else { self.suggested.name.clone() };
+        // The draft in this box, changed at its source since its words
+        // were edited here: said first.
+        let outdated = self.suggested.in_box.get(conversation).filter(|id| self.suggested.outdated.contains(*id)).and_then(|id| self.suggested.drafts.iter().find(|draft| draft.id == *id));
+        if let Some(draft) = outdated {
+            return Some(self.render_suggested_changed(draft, &from, &t, cx));
+        }
+        let here: Vec<&SuggestedDraft> = self.suggested.waiting().filter(|draft| draft.is_for(conversation)).collect();
+        let draft = *here.first()?;
         let (many, open) = (here.len() > 1, self.suggested.listed_for.as_deref() == Some(conversation));
         if many && open {
             return Some(self.render_suggested_list(&here, &from, &t, cx));
@@ -629,6 +760,74 @@ impl AppRoot {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The line over a box whose draft its feed has changed since the
+    /// words were edited there: pressed, it shows the changed words;
+    /// Replace puts them in place of what the box has, the cross keeps
+    /// what the box has.
+    fn render_suggested_changed(&self, draft: &SuggestedDraft, from: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.suggested.previewed.as_deref() == Some(draft.id.as_str());
+        let (show, replace, keep) = (draft.id.clone(), draft.id.clone(), draft.id.clone());
+        let (lit, hover_bg, button, button_hover) = (t.text, t.overlay, t.overlay, t.overlay_strong);
+        let row = h_flex()
+            .id("suggested-changed")
+            .group("suggested-changed")
+            .min_h(px(24.))
+            .gap(px(4.))
+            .items_center()
+            .cursor_pointer()
+            .a11y_button(format!("{from} changed this draft since it was put in the box. Show the changed draft"))
+            .child(div().flex_none().pl(px(6.)).child(icon("notebook-pen", 14., t.text_secondary)))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.text).child(format!("{from} changed this draft")))
+            .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).group_hover("suggested-changed", move |d| d.text_color(lit)).child("since it was put here. What you have is untouched."))
+            .child(div().flex_none().pr(px(4.)).child(icon(if open { "chevron-down" } else { "chevron-up" }, 13., t.text_tertiary)))
+            .child(
+                div()
+                    .id("suggested-changed-replace")
+                    .flex_none()
+                    .h(px(24.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .bg(button)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(button_hover))
+                    .a11y_button("Replace what is in the box with the changed draft")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Put the changed draft in the box in place of everything there. Nothing is sent.").build(window, cx))
+                    .child("Replace")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.replace_with_changed(&replace, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("suggested-changed-keep")
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover_bg))
+                    .a11y_button("Keep what is in the box")
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Keep what is in the box").build(window, cx))
+                    .child(icon("x", 14., t.text_secondary))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.keep_over_changed(&keep, cx);
+                    })),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.suggested.previewed = (this.suggested.previewed.as_deref() != Some(show.as_str())).then(|| show.clone());
+                cx.notify();
+            }));
+        super::composer::attached_banner(t).id("suggested-changed-card").flex_col().items_stretch().child(row).children(open.then(|| self.render_suggested_preview(draft, 24., t))).into_any_element()
     }
 
     /// Where a draft would go, in a word or two: a reply, or a message of

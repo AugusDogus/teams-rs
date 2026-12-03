@@ -97,6 +97,18 @@ impl SuggestedDraft {
     }
 }
 
+impl SuggestedDraft {
+    /// A box's `words` with this draft's words in place of the ones it was
+    /// put there with (`placed`), for a draft its feed has since changed:
+    /// what else the box holds stays. `None` where the box no longer has
+    /// those words as they were put (they have been edited there), so
+    /// nothing written by hand is overwritten.
+    pub fn swapped_into(&self, words: &str, placed: &str) -> Option<String> {
+        let placed = placed.trim();
+        (!placed.is_empty() && words.contains(placed)).then(|| words.replacen(placed, self.text.trim(), 1))
+    }
+}
+
 /// Between a channel's id and a post's in a thread's id.
 const THREAD_MARK: &str = ";messageid=";
 
@@ -265,6 +277,19 @@ mod tests {
         assert_eq!(draft("19:chat@thread.v2", None, "Something else.").box_holding(&left), None);
         assert_eq!(draft("19:nobody@thread.v2", None, "The test link has been updated.").box_holding(&left), None);
         assert_eq!(draft("19:other@thread.v2", None, "  ").box_holding(&left), None);
+    }
+
+    #[test]
+    fn a_changed_draft_takes_the_place_of_its_old_words_unless_they_were_edited() {
+        let draft = SuggestedDraft { id: "d".into(), conversation: "19:c@thread.v2".into(), reply_to: None, text: " Deployment complete - 6032 is live.\n".into(), title: None, link: None, attachments: vec![] };
+        let placed = "Deployment complete! 6032 is live.";
+        assert_eq!(draft.swapped_into(placed, placed).as_deref(), Some("Deployment complete - 6032 is live."));
+        // What else the box holds stays where it is.
+        assert_eq!(draft.swapped_into(&format!("Hi all.\n\n{placed}\n[image 1]"), placed).as_deref(), Some("Hi all.\n\nDeployment complete - 6032 is live.\n[image 1]"));
+        // Edited by hand, or gone: left alone.
+        assert_eq!(draft.swapped_into("Deployment complete! 6032 and 6121 are live.", placed), None);
+        assert_eq!(draft.swapped_into("", placed), None);
+        assert_eq!(draft.swapped_into("anything", "  "), None);
     }
 
     #[test]
