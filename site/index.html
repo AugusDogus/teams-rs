@@ -75,10 +75,10 @@ body { transition: background-color .4s ease, color .4s ease; }
 .platforms { display: flex; gap: 14px; font: 400 13px/1 var(--f-mono); color: var(--ink-3); }
 
 /* The app, on its theme's light */
-.stage { background: var(--wash); transition: background .5s ease; }
+.stage { background: var(--wash); transition: background .5s ease; container-type: size; }
 .shot {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(1180px, 88%); aspect-ratio: 1280 / 800;
+  width: min(1180px, 88cqw, 136cqh); aspect-ratio: 1280 / 800;
   border-radius: 12px; overflow: hidden;
   box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 40px 80px -30px rgba(0,0,0,.55), 0 12px 30px -12px rgba(0,0,0,.35);
 }
@@ -156,13 +156,14 @@ body { transition: background-color .4s ease, color .4s ease; }
 @media (max-width: 900px) {
   .split, .calls, .pair, .agents, .get { grid-template-columns: minmax(0, 1fr); }
   .split .wash { order: 2; }
+  .term pre, .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1280px) {
   .hero { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; }
   .intro { padding: 28px 24px; gap: 20px; }
-  .stage { aspect-ratio: 16 / 11; max-height: 78vh; }
-  .shot { width: 92%; }
+  .stage { height: min(78vh, 66vw); }
+  .shot { width: min(92cqw, 140cqh); }
   .themes { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 14px; gap: 12px; }
   .themename { display: none; }
   .mode { margin: 0 0 0 6px; }
@@ -176,7 +177,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 <section class="hero" aria-label="teams.rs">
   <section class="pane intro">
     <span class="icon" id="icon" aria-hidden="true"></span>
-    <h1 class="title">teams.rs<span>Microsoft Teams, as a real desktop app.</span></h1>
+    <h1 class="title">teams.rs <span>Microsoft Teams, as a real desktop app.</span></h1>
     <div class="cta">
       <a class="btn btn-solid" href="https://github.com/AugusDogus/teams-rs#build--run">Build from source</a>
       <a class="btn btn-soft" href="https://github.com/AugusDogus/teams-rs">Source</a>
