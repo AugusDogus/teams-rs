@@ -326,7 +326,9 @@ reply it set with it (`suggested_emptied`); the banner had stayed over
 the empty box. Before 2026-12-03 a draft that
 answered nothing did nothing when pressed and said nowhere that it was a
 post of its own, and Augie pressed two such in a channel looking for
-their thread. Where to go is the sidebar's:
+their thread; he did again once the row said "New post", so a channel's
+draft that answers nothing says in a line over its words that it is a
+new post with no thread yet, and where Insert puts it. Where to go is the sidebar's:
 "Drafts", a section of its list over Pinned and folded as one
 (`with_drafts` in `shell.rs`, `SideRow::Draft`), a row a chat with
 drafts for it, drawn as a chat's row with its first draft's words where

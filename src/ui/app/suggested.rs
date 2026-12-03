@@ -745,6 +745,14 @@ impl AppRoot {
     /// itself with no frame of their own, scrolling where they are long,
     /// and the names of the files it comes with.
     fn render_suggested_preview(&self, draft: &SuggestedDraft, indent: f32, t: &Theme) -> AnyElement {
+        // A channel's draft that answers nothing is a post of its own, and
+        // says so in a line: pressed, it has no thread to open, which
+        // "New post" on its row alone did not get across (Augie pressed
+        // two looking for their thread, twice, 2026-12-03).
+        let new_post = (draft.reply_to.is_none() && teams_model::is_channel(&draft.conversation)).then(|| {
+            let channel = self.find_chat(&draft.conversation).map(|chat| self.shown_name(&chat.title)).unwrap_or_else(|| "this channel".to_string());
+            format!("A new post for {channel}, not a reply: no thread exists for it yet. Insert puts it in \"Start a new post\" below.")
+        });
         let words = match &self.body_smudge {
             Some(_) => div().text_color(t.text_secondary).child("Hidden while the screen is being shown.").into_any_element(),
             None => TextView::html(SharedString::from(format!("suggested-preview-{}", draft.id)), crate::util::compose_html(draft.text.trim())).style(Self::body_text_style(t)).selectable(true).into_any_element(),
@@ -760,6 +768,7 @@ impl AppRoot {
             .text_size(px(13.))
             .line_height(px(19.))
             .text_color(t.text)
+            .children(new_post.map(|note| div().mb(px(6.)).text_size(px(12.)).line_height(px(16.)).text_color(t.text_secondary).child(note)))
             .child(words)
             .children((!draft.attachments.is_empty() && self.body_smudge.is_none()).then(|| {
                 let names: Vec<&str> = draft.attachments.iter().map(|file| file.name.as_str()).collect();
