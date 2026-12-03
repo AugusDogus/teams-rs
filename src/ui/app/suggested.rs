@@ -8,7 +8,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 use teams_core::draft_feed::{Fetched, Outcome, Source};
-use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
+use teams_model::suggested::{DraftFile, Feed, SuggestedDraft, SuggestedEdit};
 
 /// Which draft is in which box, kept between runs beside the boxes' own
 /// words (`drafts.json`): chat or thread id to draft id.
@@ -31,10 +31,15 @@ pub(in crate::ui) struct Suggested {
     /// What the feed calls itself.
     pub name: String,
     pub drafts: Vec<SuggestedDraft>,
+    /// The changes it proposes to messages already sent
+    /// (`suggested_edit.rs`).
+    pub(super) edits: Vec<SuggestedEdit>,
+    /// The proposed edits being applied.
+    pub(super) applying: HashSet<String>,
     etag: Option<String>,
     /// Drafts dealt with here (sent, or dismissed) that the feed may still
     /// list until it hears of it.
-    settled: HashSet<String>,
+    pub(super) settled: HashSet<String>,
     /// The draft put in each chat's box and not yet sent, by chat (kept
     /// in `IN_BOX_FILE`, as the boxes' words are kept).
     in_box: HashMap<String, String>,
@@ -201,7 +206,7 @@ impl AppRoot {
         if feed.left_out > 0 {
             log::warn!("draft feed: {} of {} entries were left out for lacking an id, words, a chat, or a file's name or address", feed.left_out, feed.left_out + feed.drafts.len());
         }
-        let listed: HashSet<&str> = feed.drafts.iter().map(|draft| draft.id.as_str()).collect();
+        let listed: HashSet<&str> = feed.drafts.iter().map(|draft| draft.id.as_str()).chain(feed.edits.iter().map(|edit| edit.id.as_str())).collect();
         let suggested = &mut self.suggested;
         // The drafts in boxes that the feed no longer lists: withdrawn at
         // their source (one sent or dismissed here left its box as it was).
@@ -242,6 +247,7 @@ impl AppRoot {
         store::save(IN_BOX_FILE, &suggested.in_box);
         self.suggested.name = feed.source;
         self.suggested.drafts = feed.drafts;
+        self.suggested.edits = feed.edits;
         self.suggested.etag = etag;
         self.take_changes_to_placed(cx);
         self.take_withdrawn(gone, cx);
@@ -759,7 +765,7 @@ impl AppRoot {
         Some(id)
     }
 
-    fn report_suggested(&mut self, id: String, outcome: Outcome, cx: &mut Context<Self>) {
+    pub(super) fn report_suggested(&mut self, id: String, outcome: Outcome, cx: &mut Context<Self>) {
         let Some(source) = self.suggested.source.clone() else { return };
         let name = if self.suggested.name.is_empty() { source.url.clone() } else { self.suggested.name.clone() };
         let told = id.clone();
@@ -1231,6 +1237,22 @@ impl AppRoot {
                 }),
             }
         }
+        // The chats with a change proposed to a message already sent.
+        for edit in self.suggested.edits.iter().filter(|edit| !self.suggested.settled.contains(&edit.id)) {
+            match rows.iter_mut().find(|row| row.conversation == edit.conversation) {
+                Some(row) => row.count += 1,
+                None => rows.push(DraftRowVm {
+                    conversation: edit.conversation.clone(),
+                    chat: self.find_chat(&edit.conversation).cloned(),
+                    line: match &self.body_smudge {
+                        Some(_) => "Suggested edit".to_string(),
+                        None => format!("Edit: {}", edit.summary()),
+                    },
+                    reply: false,
+                    count: 1,
+                }),
+            }
+        }
         rows
     }
 
@@ -1243,6 +1265,13 @@ impl AppRoot {
         let here: Vec<String> = self.suggested.waiting().filter(|draft| draft.conversation == conversation).map(|draft| draft.id.clone()).collect();
         if let [only] = here.as_slice() {
             self.show_suggested_target(only, cx);
+        } else if let (true, Some((message, thread))) = (here.is_empty(), self.suggested_edit_target(conversation)) {
+            // No draft, but a change proposed to a message: that message.
+            chat!(self).pending_jump = Some(PendingJump { conv: conversation.to_string(), id: message, pages_left: 8, phase: JumpPhase::Seek });
+            if let Some(thread) = thread {
+                self.set_open_thread(Some(thread), cx);
+            }
+            cx.notify();
         }
     }
 

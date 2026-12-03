@@ -2238,6 +2238,7 @@ impl AppRoot {
                                 .children(toolbar),
                         )
                         .children(self.render_forced_color_note(msg, &t, cx))
+                    .children(self.render_suggested_edit(msg, &t, cx))
                         .when(!msg.reactions.is_empty(), |d| d.child(reactions_under(self.render_reactions(msg, t, cx))))
                         .children(self.render_thread_pill(msg, &t, cx))
                         .when(!followed || receipt.is_some() || receipt_held, |d| d.child(
@@ -2429,6 +2430,7 @@ impl AppRoot {
                             .children(toolbar),
                     )
                     .children(self.render_forced_color_note(msg, &t, cx))
+                    .children(self.render_suggested_edit(msg, &t, cx))
                     // Under a message: its reactions, then whether ours went
                     // and was read on a line of its own (beside the
                     // reactions it read as one of them).

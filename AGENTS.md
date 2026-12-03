@@ -436,6 +436,33 @@ Activity feed too. Augie asked for these on 2026-12-03: the "+1 more"
 had been words, then a button of its own, and Drafts a box over the list
 that scrolled by itself, each of which he turned down.
 
+A feed may also propose a change to a message already sent (its
+`edits`, beside `drafts`: `SuggestedEdit`, `src/ui/app/suggested_edit.rs`;
+the shape agreed with Larkspur Studio's own thread, 2026-12-03, and never
+among the drafts, so a build that knows none cannot send one as a new
+message). It is shown under the message, as Augie chose of three
+layouts prototyped for him: "Suggested edit", the reason, a check and a
+cross, then the proposed words whole with what is new in them marked
+(`added_ranges`, a word diff of the two as plain words) and, where the
+message names people, a line that they will be told again. The check
+edits the message at once (his choice, over opening it to be confirmed)
+as an edit by hand sends it: its quote, title, files and link previews
+kept, its pictures after the words, the people it named tagged and any
+of the chat the new words name; then the feed is told `done`. The cross
+tells it `dismissed`. A proposal is shown only for a message of ours
+that has no reaction and no reply (a later message quoting it, or a
+post's replies in its thread): his rule, of a correction offered for a
+message Elliot had already reacted to. One that becomes too late is
+dismissed here and the feed told (`retire_late_edits`), and the check
+looks again before it edits. The sidebar's Drafts lists its chat
+("Edit: ..."), and the row goes to the message. Seen in an observer copy
+against a stand-in feed, on throwaway notes since deleted: a proposal
+under its message, the cross (the feed told), and the check (the message
+changed, bold and all, the feed told). Not seen: the too-late rule, the
+line about people named, a message with pictures, a channel's post or a
+thread's reply, the sidebar's row going to the message, the light look,
+and Larkspur Studio's own feed, which listed no edit yet.
+
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;
 `TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a

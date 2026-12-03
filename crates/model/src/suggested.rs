@@ -17,6 +17,20 @@
 //!       "url": "<the feed's address>/<draft id>/files/f1" } ] } ] }
 //! ```
 //!
+//! Beside `drafts` a feed may list `edits`: changes proposed to messages
+//! already sent, which the app shows under the message for a yes or no
+//! (agreed with Larkspur Studio's, 2026-12-03). An edit is never among the
+//! drafts, so a build that knows none cannot send one as a new message:
+//!
+//! ```json
+//! "edits": [ { "id": "a stable id", "conversation": "19:...@thread.v2",
+//!     "message_id": "the message to change",
+//!     "thread_id": "a channel reply's thread: its first post",
+//!     "text": "the message's whole new text, as markdown",
+//!     "reason": "why, in a line", "title": "a short label",
+//!     "link": "https://...", "updated": "2026-12-03T21:00:00Z" } ]
+//! ```
+//!
 //! `id`, `text` and a chat are needed; the rest is optional. The chat is
 //! `conversation`, or a Teams link in `destination_link`
 //! (`msteams:/l/chat/<id>/0`, or `/l/message/<id>/<message>` for a reply).
@@ -112,12 +126,105 @@ impl SuggestedDraft {
 /// Between a channel's id and a post's in a thread's id.
 const THREAD_MARK: &str = ";messageid=";
 
-/// A feed as read: who it is from, its usable drafts, and how many of its
-/// entries were left out for lacking an id, words or a chat.
+/// A change proposed to a message already sent: its whole new text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestedEdit {
+    pub id: String,
+    /// The chat or channel the message is in.
+    pub conversation: String,
+    /// The message to change.
+    pub message: String,
+    /// A channel reply's thread (its first post), where it is one.
+    pub thread: Option<String>,
+    pub text: String,
+    /// Why, in a line.
+    pub reason: Option<String>,
+    pub title: Option<String>,
+}
+
+impl SuggestedEdit {
+    /// Whether a pane showing `selected` holds this edit's message: its
+    /// chat or channel, or a thread of that channel.
+    pub fn is_in(&self, selected: &str) -> bool {
+        match selected.split_once(THREAD_MARK) {
+            None => selected == self.conversation,
+            Some((channel, _)) => channel == self.conversation,
+        }
+    }
+
+    /// What a row says of it: its title, else its reason, else its first
+    /// words, on one line.
+    pub fn summary(&self) -> String {
+        let said = [self.title.as_deref(), self.reason.as_deref()].into_iter().flatten().map(str::trim).find(|said| !said.is_empty()).unwrap_or(&self.text);
+        said.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// The parts of `new` that `old` has not, as byte ranges of `new`: its
+/// words held against `old`'s in order (a longest common run of words),
+/// each stretch of new or changed words one range, the spaces between
+/// two of them with them. For marking what a proposed edit would change.
+pub fn added_ranges(old: &str, new: &str) -> Vec<std::ops::Range<usize>> {
+    fn words(text: &str) -> Vec<(usize, &str)> {
+        let mut out = Vec::new();
+        let mut start = None;
+        for (at, c) in text.char_indices() {
+            match (c.is_whitespace(), start) {
+                (false, None) => start = Some(at),
+                (true, Some(from)) => {
+                    out.push((from, &text[from..at]));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(from) = start {
+            out.push((from, &text[from..]));
+        }
+        out
+    }
+    let (a, b) = (words(old), words(new));
+    // (Past this the table is too big to be worth it: all of it is new.)
+    if a.len().saturating_mul(b.len()) > 4_000_000 {
+        return if new.trim().is_empty() { Vec::new() } else { vec![0..new.len()] };
+    }
+    // lcs[i][j]: the longest common run of a[i..] and b[j..].
+    let width = b.len() + 1;
+    let mut lcs = vec![0u32; (a.len() + 1) * width];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i * width + j] = if a[i].1 == b[j].1 { lcs[(i + 1) * width + j + 1] + 1 } else { lcs[(i + 1) * width + j].max(lcs[i * width + j + 1]) };
+        }
+    }
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let (mut i, mut j, mut last_added) = (0, 0, None::<usize>);
+    while j < b.len() {
+        if i < a.len() && a[i].1 == b[j].1 {
+            (i, j) = (i + 1, j + 1);
+        } else if i < a.len() && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1] {
+            i += 1;
+        } else {
+            let (from, word) = b[j];
+            match (out.last_mut(), last_added) {
+                // (The word before it was added too: one range, space and all.)
+                (Some(range), Some(before)) if before + 1 == j => range.end = from + word.len(),
+                _ => out.push(from..from + word.len()),
+            }
+            last_added = Some(j);
+            j += 1;
+        }
+    }
+    out
+}
+
+/// A feed as read: who it is from, its usable drafts and proposed edits,
+/// and how many of its entries were left out for lacking an id, words or
+/// a chat (or, of an edit, its message).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feed {
     pub source: String,
     pub drafts: Vec<SuggestedDraft>,
+    pub edits: Vec<SuggestedEdit>,
     pub left_out: usize,
 }
 
@@ -147,6 +254,26 @@ struct RawFeed {
     source: Option<String>,
     #[serde(default)]
     drafts: Vec<RawDraft>,
+    #[serde(default)]
+    edits: Vec<RawEdit>,
+}
+
+#[derive(Deserialize)]
+struct RawEdit {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    conversation: Option<String>,
+    #[serde(default)]
+    message_id: Option<String>,
+    #[serde(default)]
+    thread_id: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -193,7 +320,7 @@ impl Feed {
             Some(other) => return Err(FeedError::Version(other)),
             None => return Err(FeedError::Malformed("it names no version".into())),
         }
-        let listed = raw.drafts.len();
+        let listed = raw.drafts.len() + raw.edits.len();
         let filled = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let drafts: Vec<SuggestedDraft> = raw
             .drafts
@@ -223,7 +350,22 @@ impl Feed {
                 Some(SuggestedDraft { id, conversation, reply_to, text, title: filled(draft.title), link, attachments })
             })
             .collect();
-        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out: listed - drafts.len(), drafts })
+        let edits: Vec<SuggestedEdit> = raw
+            .edits
+            .into_iter()
+            .filter_map(|edit| {
+                Some(SuggestedEdit {
+                    id: filled(edit.id)?,
+                    conversation: filled(edit.conversation)?,
+                    message: filled(edit.message_id)?,
+                    thread: filled(edit.thread_id),
+                    text: edit.text.filter(|t| !t.trim().is_empty())?,
+                    reason: filled(edit.reason),
+                    title: filled(edit.title),
+                })
+            })
+            .collect();
+        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out: listed - drafts.len() - edits.len(), drafts, edits })
     }
 }
 
@@ -250,6 +392,46 @@ mod tests {
         assert_eq!((feed.drafts[1].conversation.as_str(), feed.drafts[1].reply_to.as_deref()), ("19:def@thread.v2", Some("1797")));
         assert_eq!((feed.drafts[2].conversation.as_str(), feed.drafts[2].reply_to.as_deref(), feed.drafts[2].link.as_deref()), ("19:ghi@unq.gbl.spaces", None, None));
         assert_eq!((feed.drafts[0].summary(), feed.drafts[1].summary()), ("ProdCal list".to_string(), "Thanks!".to_string()));
+    }
+
+    #[test]
+    fn a_feed_lists_edits_apart_from_its_drafts() {
+        let feed = Feed::parse(
+            r#"{"version":1,"drafts":[{"id":"d1","conversation":"19:abc@thread.v2","text":"A draft."}],"edits":[
+                {"id":"e1","conversation":"19:abc@thread.v2","message_id":"1796","text":"The new words.","reason":" 6143 was pulled ","title":"Launch chat"},
+                {"id":"e2","conversation":"19:chan@thread.tacv2","message_id":"1800","thread_id":"1797","text":"In the thread."},
+                {"id":"e3","conversation":"19:abc@thread.v2","text":"No message named."},
+                {"id":"e4","conversation":"19:abc@thread.v2","message_id":"1","text":"  "}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!((feed.drafts.len(), feed.edits.len(), feed.left_out), (1, 2, 2));
+        let first = &feed.edits[0];
+        assert_eq!((first.message.as_str(), first.thread.as_deref(), first.reason.as_deref(), first.summary()), ("1796", None, Some("6143 was pulled"), "Launch chat".to_string()));
+        assert!(first.is_in("19:abc@thread.v2") && !first.is_in("19:abcd@thread.v2"));
+        let reply = &feed.edits[1];
+        assert_eq!((reply.thread.as_deref(), reply.summary()), (Some("1797"), "In the thread.".to_string()));
+        assert!(reply.is_in("19:chan@thread.tacv2") && reply.is_in("19:chan@thread.tacv2;messageid=1797"));
+        // A feed that lists none has none.
+        assert!(Feed::parse(r#"{"version":1,"drafts":[]}"#).unwrap().edits.is_empty());
+    }
+
+    #[test]
+    fn an_edits_new_words_are_found() {
+        let marked = |old: &str, new: &str| added_ranges(old, new).into_iter().map(|range| new[range].to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            marked("Deployment complete! 6032, 6121 and 6143 are live, so Brea is good to go.", "Deployment complete! 6032 and 6121 are live. 6143 is held, so Brea is good to go."),
+            // ("and" is in both, so it is not marked; "6032," lost its comma.)
+            ["6032", "6121", "live. 6143 is held,"]
+        );
+        assert_eq!(marked("on the test link now.", "on the preview link now."), ["preview"]);
+        assert_eq!(marked("same words", "same words"), Vec::<String>::new());
+        assert_eq!(marked("", "all new\nwords"), ["all new\nwords"]);
+        assert_eq!(marked("gone entirely", ""), Vec::<String>::new());
+        // Words taken out leave nothing to mark; what is left is as it was.
+        assert_eq!(marked("one two three", "one three"), Vec::<String>::new());
+        // Ranges are of the new text's bytes, whatever its characters.
+        assert_eq!(marked("café ouvert", "café très ouvert"), ["très"]);
     }
 
     #[test]

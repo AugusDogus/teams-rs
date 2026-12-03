@@ -40,6 +40,7 @@ pub(in crate::ui) mod resize;
 mod link_menu;
 mod stash;
 mod suggested;
+mod suggested_edit;
 mod links;
 mod delete_confirm;
 mod emoji_complete;

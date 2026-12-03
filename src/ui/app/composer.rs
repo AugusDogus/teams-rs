@@ -1118,6 +1118,11 @@ impl AppRoot {
     /// this box. A mention was only ever one picked from the list, so
     /// words pasted with `@Julian Ashford` in them tagged him only where he
     /// happened to have been picked into the same box before (2026-12-01).
+    /// The people of this chat that `text` names with an `@`.
+    pub(super) fn mentions_in(&self, text: &str) -> Vec<crate::util::Mention> {
+        mentions_named(text, &self.mention_candidates())
+    }
+
     pub(super) fn note_pasted_mentions(&mut self, text: &str) {
         let named = mentions_named(text, &self.mention_candidates());
         let mut mentions = chat!(self).composer_mentions.borrow_mut();
