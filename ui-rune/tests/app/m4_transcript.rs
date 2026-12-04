@@ -53,13 +53,12 @@ fn message(rt: &Runtime<Teams>, id: &str) -> teams_model::MessageVm {
 }
 
 #[test]
-fn every_message_keeps_its_own_header_as_the_gpui_app_draws_it() {
+fn repeated_messages_keep_the_senders_first_header() {
     let rt = shown(showcase());
-    // Two in a row from Mira: no grouping, each has her name and its time.
-    for id in [MIRA_PICTURE, MIRA_EMOJI] {
-        assert_eq!(text_in(&rt, id, "hdr").text.as_deref(), Some("Mira Okafor"));
-        assert!(row_elements(&rt, id).iter().any(|e| e.key.as_deref() == Some("hdr.time")));
-    }
+    assert_eq!(text_in(&rt, MIRA_PICTURE, "hdr").text.as_deref(), Some("Mira Okafor"));
+    text_in(&rt, MIRA_PICTURE, "hdr.time");
+    assert!(!row_elements(&rt, MIRA_EMOJI).iter().any(|e| e.key.as_deref() == Some("hdr")));
+    text_in(&rt, MIRA_EMOJI, "run-time");
     // Ours has no name, its time under the bubble.
     let mine = text_in(&rt, "1761665700000", "hdr");
     assert_eq!(mine.text.as_deref(), Some("Oct 28, 10:35 AM"));
@@ -285,6 +284,10 @@ fn copy(rt: &mut Runtime<Teams>) {
 /// The showcase with `n` short messages from Ana after it, so that its
 /// own rows are far above the newest (out of the virtual window's reach
 /// when the list is at its end).
+fn filler_time(i: u64) -> String {
+    format!("Oct 28, {:02}:{:02} {}", 11 + i / 60, i % 60, if i < 60 { "AM" } else { "PM" })
+}
+
 fn showcase_then_fillers(n: u64) -> Teams {
     let mut s = showcase();
     let fillers: Vec<serde_json::Value> = (0..n)
@@ -292,7 +295,7 @@ fn showcase_then_fillers(n: u64) -> Teams {
             serde_json::json!({
                 "id": (1_761_670_000_000u64 + i * 60_000).to_string(),
                 "sender": "Ana Ruiz", "sender_id": "fx-ana", "html": format!("<p>Filler {i}</p>"),
-                "time": format!("Oct 28, 11:{i:02} AM"), "iso": "2025-10-28T16:00:00.000Z",
+                "time": filler_time(i), "iso": "2025-10-28T16:00:00.000Z",
                 "from_me": false, "reactions": [], "images": [],
             })
         })
@@ -309,7 +312,7 @@ fn showcase_then_fillers(n: u64) -> Teams {
 
 #[test]
 fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
-    const FILLERS: u64 = 40;
+    const FILLERS: u64 = 80;
     let mut s = showcase_then_fillers(FILLERS);
     s.jump_to_message(Pane::Main, FIRST);
     let mut rt = shown(s);
@@ -378,10 +381,10 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
         md("1761665700000"),
     ];
     for i in 0..last {
-        expected.extend([String::new(), format!("Ana Ruiz · Oct 28, 11:{i:02} AM"), format!("Filler {i}")]);
+        expected.extend([String::new(), format!("Ana Ruiz · {}", filler_time(i)), format!("Filler {i}")]);
     }
-    // The last message is reached at its header only.
-    expected.extend([String::new(), format!("Ana Ruiz · Oct 28, 11:{last:02} AM")]);
+    // The boundary is at the first byte of a message inside a run.
+    // Its shared header is earlier, and none of this message is selected.
     let expected = expected.join("\n");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
 }

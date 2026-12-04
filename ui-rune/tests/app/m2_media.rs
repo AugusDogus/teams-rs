@@ -21,7 +21,7 @@ const TOMAS: &str = "19:fx-me_fx-tomas@unq.gbl.spaces";
 const LAST_RECENT: &str = "19:fx-me_fx-yara@unq.gbl.spaces";
 /// A message of Mira's in her chat, and the showcase's picture and lone
 /// emoji.
-const MIRA_SAYS: &str = "1793242020025";
+const MIRA_RUN_START: &str = "1793241900024";
 const MIRA_PICTURE: &str = "1761664800000";
 const MIRA_EMOJI: &str = "1761665100000";
 
@@ -78,7 +78,7 @@ fn a_loaded_avatar_takes_the_place_of_the_initials_in_the_sidebar_and_the_transc
     s.open(Pane::Main, MIRA, None);
     let mut rt = shown(s);
     let row = format!("c-{MIRA}");
-    let message = format!("m-{MIRA_SAYS}");
+    let message = format!("m-{MIRA_RUN_START}");
     assert!(texts(&within(&rt, &row)).contains(&"MO".to_owned()), "initials before the picture comes");
     assert!(pictures_in(&within(&rt, &row)).is_empty());
     assert!(texts(&within(&rt, &message)).contains(&"MO".to_owned()));

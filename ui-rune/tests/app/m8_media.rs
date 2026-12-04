@@ -42,7 +42,7 @@ fn frames(rt: &mut Runtime<Teams>, seconds: f64) {
     }
 }
 
-/// The notes chat with forty more messages after it, so its first ones
+/// The notes chat with enough short messages after it that its first ones
 /// can be scrolled out of view.
 fn notes_then_fillers() -> Teams {
     let mut s = notes();
@@ -50,7 +50,7 @@ fn notes_then_fillers() -> Teams {
         && let History::Known(messages) = &mut conv.history
     {
         let template = messages[3].clone();
-        for i in 0..40u64 {
+        for i in 0..80u64 {
             let mut m = template.clone();
             m.id = (1_761_760_000_000 + i * 60_000).to_string();
             m.html = format!("<p>Filler {i}</p>");

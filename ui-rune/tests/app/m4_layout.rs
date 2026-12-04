@@ -29,6 +29,29 @@ fn reveal(rt: &mut Runtime<Teams>, id: &str) {
 }
 
 #[test]
+fn consecutive_messages_share_the_sender_header() {
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, testing::DESIGN_REVIEW, None);
+    let message = |id: &str, iso: &str| serde_json::from_value(serde_json::json!({
+        "id": id, "sender": "Ana Ruiz", "sender_id": "fx-ana", "html": "<p>Hi</p>",
+        "time": "16:00", "iso": iso, "from_me": false, "reactions": [], "images": []
+    })).expect("message fixture");
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
+        conv.history = History::Known(vec![
+            message("1", "2026-10-27T16:00:00Z"),
+            message("2", "2026-10-27T16:04:00Z"),
+            message("3", "2026-10-27T16:15:00Z"),
+            message("4", "2026-10-27T17:16:00Z"),
+        ]);
+    }
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let has = |id, key| row_elements(&rt, id).iter().any(|e| e.key.as_deref() == Some(key));
+    assert!(has("1", "hdr") && !has("2", "hdr") && !has("3", "hdr") && has("4", "hdr"));
+    assert!(has("2", "run-time") && has("3", "run-time"));
+}
+
+#[test]
 fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     // A quote holding one paragraph of three lines, with inline code and a
     // link, sent by us: nothing else in the bubble.

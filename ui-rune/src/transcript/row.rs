@@ -2,8 +2,8 @@
 //! `render_message`): a day's divider over its first message, the "New
 //! messages" line over the first unread one from someone else, then the
 //! message in a column at most 900 pt wide. Someone else's: their avatar,
-//! name and time, then the bubble. Ours: the bubble on the right, its time
-//! under it. Every message has its own header, as in the GPUI app. Calls
+//! name and time, then the message. Consecutive messages share that
+//! header. Right-aligned bubbles show the time at the end of a run. Calls
 //! and membership changes are a quiet line each. A secondary press on a
 //! message's bubble opens its menu; a press on someone's avatar, their
 //! card. The pointer on a message's content brings its hover bar
@@ -58,6 +58,33 @@ struct Above {
     unread: bool,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Run {
+    Starts,
+    Continues,
+    Later,
+}
+
+fn run_between(before: &MessageVm, after: &MessageVm) -> Run {
+    let separates = |m: &MessageVm| m.call_event.is_some() || m.member_event.is_some()
+        || m.thread_root.as_deref() == Some(m.id.as_str());
+    if separates(before) || separates(after) || before.from_me != after.from_me
+        || (!after.from_me && (after.sender_id.is_none() || before.sender_id != after.sender_id))
+    {
+        return Run::Starts;
+    }
+    let local = |m: &MessageVm| chrono::DateTime::parse_from_rfc3339(&m.iso).ok().map(|at| at.with_timezone(&chrono::Local));
+    match (local(before), local(after)) {
+        (Some(a), Some(b)) if a.date_naive() == b.date_naive() && b >= a => {
+            let gap = b - a;
+            if gap <= chrono::Duration::minutes(5) { Run::Continues }
+            else if gap <= chrono::Duration::hours(1) { Run::Later }
+            else { Run::Starts }
+        }
+        _ => Run::Starts,
+    }
+}
+
 fn above(s: &Teams, pane: Pane, i: usize) -> Above {
     let list = messages(s, pane);
     let (Some(m), prev) = (list.get(i), i.checked_sub(1).and_then(|p| list.get(p))) else {
@@ -83,6 +110,10 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     };
     let replies: &[MessageVm] = conv.and_then(|c| c.threads.get(&m.id)).map_or(&[], Vec::as_slice);
     let above = above(s, pane, i);
+    let messages = conv.map(|conv| conv.messages()).unwrap_or_default();
+    let run = if above.day.is_some() || above.unread { Run::Starts }
+        else { i.checked_sub(1).and_then(|p| messages.get(p)).map_or(Run::Starts, |before| run_between(before, m)) };
+    let followed = messages.get(i + 1).is_some_and(|after| run_between(m, after) == Run::Continues);
     let names = &model.sidebar.names;
     let t = Look::current();
     // Its pictures as far as they have come: each one loaded, or not to be
@@ -130,7 +161,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins(pane, &m.id),
             &proposal,
-            model.prefs.own_bubbles,
+            (model.prefs.own_bubbles, run, followed),
         ),
     );
     memo(key, version, || {
@@ -145,7 +176,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed))
             .children(proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t))))
     })
 }
@@ -153,7 +184,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
 /// when it has one, ours with its `receipt` beside its time, its hover
 /// `bar` over it while it shows.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool) -> El {
     let names = &s.m.read().sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
@@ -194,7 +225,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         // Narrower than the bubble's cap in a narrow transcript, as the
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
-        let mut c = col().pt(12.0).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
+        let mut c = col().pt(if run == Run::Continues { 3.0 } else { 12.0 }).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
         if wide {
             c = c.w(BUBBLE_W);
         }
@@ -208,8 +239,10 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         if let Some(p) = pill {
             c = c.child(p);
         }
-        let time = timestamp(m, t).key("hdr").font(TIME);
-        c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
+        if !followed || receipt.receipt.is_some() {
+            let time = if followed { el() } else { timestamp(m, t).key("hdr").font(TIME) };
+            c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
+        }
         return row().w_full().justify_end().child(c);
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
@@ -231,7 +264,15 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         }
     });
     let author = if m.from_me { "You" } else { &m.sender };
-    let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(author, m, t));
+    let top = match (run, bubbles) {
+        (Run::Starts, _) => 12.0,
+        (Run::Continues, true) => 3.0,
+        (Run::Continues, false) => 10.0,
+        (Run::Later, true) => 8.0,
+        (Run::Later, false) => 15.0,
+    };
+    let mut c = col().pt(top).items_start().gap(3.0).grow(1.0).shrink()
+        .children((run == Run::Starts).then(|| header(author, m, t)));
     if let Some(f) = forwarded {
         c = c.child(f);
     }
@@ -245,7 +286,17 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(p) = pill {
         c = c.child(p);
     }
-    row().w_full().gap(10.0).items_start().child(col().pt(14.0).child(avatar)).child(c)
+    let gutter = match run {
+        Run::Starts => col().pt(14.0).child(avatar),
+        _ => {
+            let time = chrono::DateTime::parse_from_rfc3339(&m.iso).ok()
+                .map(|at| at.with_timezone(&chrono::Local).format("%-I:%M").to_string()).unwrap_or_default();
+            let time = text(time).key("run-time").font(crate::look::CAPTION).color(t.tertiary);
+            let time = if run == Run::Later { time } else { time.group_opacity(0.0, 1.0) };
+            col().w(32.0).shrink_by(0.0).pt(top).items_end().child(time)
+        }
+    };
+    row().hover_group().w_full().gap(10.0).items_start().child(gutter).child(c)
 }
 
 /// A channel post's "N replies" pill, which opens its thread beside the
