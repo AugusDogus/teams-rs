@@ -407,9 +407,34 @@ fn the_compact_event_form_fits_beside_or_above_its_slot() {
     let (slot, form) = open((1100.0, 760.0), day(26), 14);
     assert!(form[0] >= slot[0] + slot[2], "room on the right: {slot:?} {form:?}");
 
-    let (slot, form) = open((720.0, 480.0), day(27), 10);
+    let (slot, form) = open((720.0, 480.0), day(26), 10);
     assert!(form[1] + form[3] <= slot[1] || form[1] >= slot[1] + slot[3],
         "narrow window: {slot:?} {form:?}");
+}
+
+#[test]
+fn the_compact_form_edits_its_draft_before_expanding() {
+    use teams_model::new_event::EventPicker;
+
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| s.open_compact_event(at(day(28), 10, 0), at(day(28), 10, 30)));
+    settle(&mut rt);
+    assert!(rt.find("dialog-title").is_none());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Overlaps Pairing")));
+    for (key, which) in [("quick-day", EventPicker::StartDate), ("quick-start", EventPicker::StartTime), ("quick-end", EventPicker::EndTime)] {
+        tap(&mut rt, key);
+        settle(&mut rt);
+        assert_eq!(rt.state.new_event_draft().and_then(|d| d.picker.as_ref().map(|p| p.0)), Some(which));
+        testing::press(&mut rt, Key::Escape, Mods::default());
+        settle(&mut rt);
+    }
+
+    tap(&mut rt, "quick-online");
+    assert!(rt.state.new_event_draft().is_some_and(|d| !d.online));
+    tap(&mut rt, "ev-expand");
+    settle(&mut rt);
+    assert!(rt.find("dialog-title").is_some());
+    assert!(rt.state.new_event_draft().is_some_and(|d| !d.online && d.start == at(day(28), 10, 0)));
 }
 
 #[test]

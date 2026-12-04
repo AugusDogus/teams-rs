@@ -228,15 +228,14 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             );
         }
     }
-    if let Some(form) = s.ui.layers.new_event_form.as_ref().filter(|form| form.compact) {
-        let draft = &form.draft;
-        let day = draft.start.date();
+    if let Some((from, to)) = s.ui.layers.new_event_form.as_ref().and_then(|form| form.compact_at) {
+        let day = from.date();
         let column = (day - start).num_days();
         if (0..days).contains(&column) {
-            let top = cal::hour_of(draft.start.time()) * HOUR_H;
-            let hours = (draft.end - draft.start).num_minutes() as f32 / 60.0;
+            let top = cal::hour_of(from.time()) * HOUR_H;
+            let hours = (to - from).num_minutes() as f32 / 60.0;
             let height = (hours * HOUR_H).clamp(0.0, 24.0 * HOUR_H - top);
-            let label = format!("{} – {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"));
+            let label = format!("{} – {}", from.format("%-I:%M %p"), to.format("%-I:%M %p"));
             cols = cols.child(
                 col().key(DRAFT_SLOT)
                     .pin(Some(column as f32 * colw + 2.0), Some(top), None, None)

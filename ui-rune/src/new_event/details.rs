@@ -4,7 +4,7 @@
 
 use chrono::Duration;
 use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Switch, TextArea, TextInput};
 use teams_core::api::models::Person;
 use teams_model::calendar::{format_hour, minutes_into};
 use teams_model::new_event::{EventPicker, EventView, NewEventDraft, PREVIEW_SLOT_H, Repeat, Standing};
@@ -18,28 +18,79 @@ use crate::look::Look;
 use crate::media::Pic;
 use crate::state::Teams;
 
-pub(super) const COMPACT_WIDTH: f32 = 410.0;
+pub(super) const COMPACT_WIDTH: f32 = 340.0;
 
-pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &'static str, side: rune::Side) -> El {
+pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: rune::Side) -> El {
     let t = Look::current();
-    let title = TextInput::new(&s.ui.new_event.title)
-        .placeholder("Add title")
-        .on_edit(|s: &mut Teams| &mut s.ui.new_event.title)
-        .build(&t.kit)
-        .key("ev-title")
+    let k = &t.kit;
+    let draft = &form.draft;
+    let title = field(&s.ui.new_event.title, "Add title", |s| &mut s.ui.new_event.title, &t)
         .label("Event title")
-        .on_submit(|s: &mut Teams, _| s.send_new_event());
-    let when = format!("{} · {} – {}", form.draft.start.format("%a, %b %-d"),
-        form.draft.start.format("%-I:%M %p"), form.draft.end.format("%-I:%M %p"));
+        .plain()
+        .text_style(rune::TextStyle { size: 14.0, weight: 600.0, ..k.ty.ui })
+        .height(24.0)
+        .disabled(form.sending)
+        .on_submit(|s: &mut Teams, _| s.send_new_event())
+        .build(k)
+        .key("ev-title");
+    let times = row().w_full().px(14.0).py(6.0).gap(6.0).items_center().flex_wrap()
+        .child(quick_picker("quick-day", draft.start.format("%a, %b %-d").to_string(), EventPicker::StartDate, k))
+        .child(quick_picker("quick-start", draft.start.format("%-I:%M %p").to_string(), EventPicker::StartTime, k))
+        .child(text("to").font(k.ty.ui_compact).color(t.tertiary))
+        .child(quick_picker("quick-end", draft.end.format("%-I:%M %p").to_string(), EventPicker::EndTime, k));
+    let toggle = |s: &mut Teams| s.edit_draft(|d| d.online = !d.online);
+    let online = Switch::new(draft.online).label("Teams meeting").hide_label().flat()
+        .disabled(form.sending).on_toggle(toggle).build(k).key("quick-online");
+    let online_text = text("Teams meeting").font(k.ty.ui).color(t.text).a11y_hidden();
+    let online_text = if form.sending { online_text } else { online_text.on_press(toggle).cursor(Cursor::Pointer) };
     let options = Button::new("More options").variant(ButtonVariant::GhostMuted)
         .disabled(form.sending).on_press(|s: &mut Teams| s.expand_event_form())
-        .build(&t.kit).key("ev-expand");
-    let body = col().key("new-event-compact").w_full().px(16.0).pb(16.0).gap(12.0)
-        .child(title)
-        .child(text(when).font(t.kit.ty.ui).color(t.secondary))
-        .child(row().w_full().justify_end().items_center().gap(8.0).child(options).child(primary_button(form, &t)));
-    Dialog::new("new-event", "New event", Teams::dismiss_top_layer)
-        .width(width).anchored(anchor, side).keep().child(body).build(&t)
+        .build(k).key("ev-expand");
+    let mut save_kit = k.clone();
+    save_kit.c.bg_icon_button_contrast = t.accent;
+    save_kit.c.submit_fg = Color::WHITE;
+    let actions = row().w_full().px(10.0).py(8.0).gap(8.0).items_center()
+        .child(options).child(el().grow(1.0)).child(primary(form, &save_kit));
+    let body = col().key("new-event-compact").w_full()
+        .child(col().w_full().px(8.0).pt(9.0).pb(4.0).child(title))
+        .child(times)
+        .children(quick_overlap(s, draft, &t))
+        .child(row().w_full().px(14.0).py(8.0).gap(10.0).items_center().child(online).child(online_text))
+        .child(el().w_full().h(1.0).fill(k.c.border_base))
+        .child(actions);
+    let panel = col().key("new-event-dialog").role("dialog").label("New event")
+        .w(width).radius(12.0).border(1.0, k.c.border_strong)
+        .child(body)
+        .modal(!form.sending && s.ui.new_event.title.text.trim().is_empty(), Teams::dismiss_top_layer)
+        .modal_scope("interaction-scope");
+    let placement = if side == rune::Side::Right { Placement::RightStart } else { Placement::BottomStart };
+    rune_kit::popover::anchored(k, crate::chrome::overlay(&t, panel), anchor, placement, 4.0)
+}
+
+fn quick_picker(key: &'static str, label: String, picker: EventPicker, k: &Kit) -> El {
+    let button = Button::new(label).variant(ButtonVariant::Outline).build(k).key(key);
+    crate::menus::opens_on_press_down(
+        button,
+        move |s: &mut Teams, at| s.open_event_picker_at(picker, key, at),
+        move |s: &Teams| s.new_event_draft().and_then(|d| d.picker.as_ref()).is_some_and(|(which, at)| *which == picker && at == key),
+    )
+}
+
+fn quick_overlap(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> Option<El> {
+    let model = s.m.read();
+    let mut seen = std::collections::HashSet::new();
+    let mut overlapping = model.calendar.events.iter()
+        .filter(|e| !e.all_day && !e.cancelled && seen.insert(&e.id))
+        .filter_map(|e| Some((&e.subject, e.start?.naive_local(), e.end?.naive_local())))
+        .filter(|(_, start, end)| *start < draft.end && *end > draft.start);
+    let (subject, start, end) = overlapping.next()?;
+    let when = format!("{} – {}", start.format("%-I:%M"), end.format("%-I:%M %p"));
+    let more = overlapping.count();
+    let when = if more == 0 { when } else { format!("{when}, and {more} more") };
+    let warning = |words: String| text(words).font(t.kit.ty.small.lh(16.0)).color(t.warning);
+    Some(row().w_full().px(14.0).pb(4.0).gap(6.0).items_start()
+        .child(icon(&icons::INFO, 13.0).mt(1.0).color(t.warning))
+        .child(col().min_w(0.0).child(warning(format!("Overlaps {subject}")).truncate()).child(warning(when))))
 }
 
 /// The dialog, as `chrome::Dialog` draws one: "New event - Calendar" and
@@ -96,6 +147,10 @@ pub fn menu_button(s: &Teams, key: &str, glyph: Option<&'static rune::Icon>, lab
 /// Send, or Save without anyone invited: the kit's submit button, its
 /// label rolling to "Sending…" while on its way.
 pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
+    primary(form, &t.kit)
+}
+
+fn primary(form: &NewEventForm, k: &Kit) -> El {
     let invites = form.draft.invites();
     let label = if form.sending {
         "Sending…"
@@ -104,13 +159,18 @@ pub fn primary_button(form: &NewEventForm, t: &Look) -> El {
     } else {
         "Save"
     };
-    Button::new(label)
-        .icon(if invites { &icons::SEND } else { &icons::SAVE })
+    let mut button = Button::new(label);
+    if invites {
+        button = button.icon(&icons::SEND);
+    } else if form.compact_at.is_none() {
+        button = button.icon(&icons::SAVE);
+    }
+    button
         .variant(ButtonVariant::Submit)
         .control_size(ControlSize::Large)
         .rolling("ev-send-label")
         .on_press(|s: &mut Teams| s.send_new_event())
-        .build(&t.kit)
+        .build(k)
         .key("ev-send")
 }
 

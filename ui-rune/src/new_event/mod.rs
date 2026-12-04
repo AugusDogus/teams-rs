@@ -35,7 +35,8 @@ use crate::timers::Timer;
 pub struct NewEventForm {
     pub draft: NewEventDraft<String>,
     pub sending: bool,
-    pub compact: bool,
+    /// The range that opened the compact form, used as its anchor as the draft changes.
+    pub compact_at: Option<(NaiveDateTime, NaiveDateTime)>,
 }
 
 /// The people suggested for an attendee field, while shown (the GPUI
@@ -77,13 +78,14 @@ impl Teams {
         }
         self.open_new_event_at(Some((start, end)));
         if let Some(form) = &mut self.ui.layers.new_event_form {
-            form.compact = true;
+            form.compact_at = Some((start, end));
         }
     }
 
     fn expand_event_form(&mut self) {
         if let Some(form) = &mut self.ui.layers.new_event_form {
-            form.compact = false;
+            form.compact_at = None;
+            form.draft.picker = None;
             self.ui.new_event.title.focused = true;
         }
     }
@@ -113,7 +115,7 @@ impl Teams {
         f.title.focused = true;
         f.preview_to = Some((chrono::Timelike::hour(&start.time()).saturating_sub(1)) as f32 * 2.0 * ne::PREVIEW_SLOT_H);
         self.ui.layers.event_picker = None;
-        self.ui.layers.new_event_form = Some(NewEventForm { draft: NewEventDraft::new(start, end), sending: false, compact: false });
+        self.ui.layers.new_event_form = Some(NewEventForm { draft: NewEventDraft::new(start, end), sending: false, compact_at: None });
         if self.m.read().calendar.my_email.is_none() {
             self.svc.spawn(|client| async move { client.my_email().await }, |s: &mut Teams, result, _| s.on_my_email(result));
         }
@@ -442,7 +444,7 @@ async fn resolve(client: &teams_core::api::TeamsClient, people: &[Person]) -> an
 
 /// The form over the window `size` points large.
 pub fn view(s: &Teams, form: &NewEventForm, size: [f32; 2], cx: &rune::Cx<Teams>) -> El {
-    if !form.compact {
+    if form.compact_at.is_none() {
         return details::form(s, form, size);
     }
     let (window_width, window_height) = cx.window_size();
