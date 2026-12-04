@@ -25,5 +25,15 @@ env_logger.workspace = true
 libc = "0.2"
 sha2.workspace = true
 rand.workspace = true
-# The recordings' lengths (`recordings`), read off their WAV headers.
 hound.workspace = true
+spellbook.workspace = true
+unicode-segmentation.workspace = true
+
+# The embedded WebKit sign-in.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk.workspace = true
+gtk.workspace = true
+glib.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tokio = { workspace = true, features = ["process"] }

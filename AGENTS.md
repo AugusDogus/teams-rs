@@ -26,9 +26,7 @@ cargo run              # opens the real window on your session
   container there (`scripts/remote-build.Dockerfile`) and fetches the result
   into `target/<profile>/`. Name the machine in a git-ignored
   `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Use it when
-  the desktop is in use: a build takes its CPU, memory and GPU. `--rune`
-  builds (or with `test`, tests) the rune app in `ui-rune/` instead, into
-  `ui-rune/target/<profile>/teams-rune`.
+  the desktop is in use: a build takes its CPU, memory and GPU.
 - **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
   gpui uses unstable features. Don't "fix" this by downgrading.
 - `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must
@@ -56,19 +54,6 @@ TEAMS_VIEW=calendar scripts/shot.sh out.png         # start on a view
 Then `Read` the PNG. Requires `Xvfb` and `ffmpeg` (both installed). The script
 runs the app on `:99`, waits for it to auth/load, grabs one frame, and exits.
 It reuses a running Xvfb, so repeat shots are fast.
-
-The rune app has two of its own. `scripts/rune-snap.sh out.png [--scene chat]`
-renders one frame headless, its element tree beside it (`out.json`), from
-the real cache read-only; with `--remote` it renders in the build container
-on lavapipe with no cache, the place for scenes. `scripts/rune-xshot.sh
-out.png` shoots a real window on an Xvfb of its own (`RUNE_XDISPLAY`, default
-`:98`; a display in use is refused), under `/tmp/teams-live-run.lock`, and
-stops only what it started; `RUNE_XDO` drives it between two grabs (a file
-named there runs as an xdotool script, for text with spaces: `type "…"`, then
-`key Return`), or `RUNE_AGAIN=secs` takes the second grab later with no input. It runs offline
-unless `RUNE_ONLINE=1`, which makes it an observer on the network beside the
-running app (one at a time, by that lock); `RUNE_STRACE=file` runs it under
-`strace -f` for its file syscalls, to show what it opened for writing.
 
 **Every headless instance must run with `TEAMS_NO_PERSIST=1`** (the scripts
 set it). It shares `~/.cache/teams-client` with the user's running app, and
@@ -151,30 +136,6 @@ crates/call/         teams-call: calls and media, recordings, transcripts
 crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
 crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
 crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
-ui-rune/             teams-rune: the UI on rune, beside the GPUI app until it
-                     takes over. An observer: it reads the GPUI app's cache
-                     (img/'s pictures too) and session, then the service
-                     (TeamsClient::new_observer, its writes refused; pushes
-                     report the user inactive), writes none of the shared
-                     files and logs to teams-rune.log; headless runs and
-                     TEAMS_OFFLINE=1 stay on the cache. No session: it
-                     exits. TEAMS_RUNE_LIVE=1 asks for the live copy
-                     (writes taken, sign-in when no session), granted
-                     only with no teams-client running and the live
-                     lock had; test runs never set it. Every write from
-                     its menus and dialogs goes through one gate
-                     (`ui-rune/src/notice.rs`): one this copy may not make
-                     (offline, an observer's, a setting in prefs.json) is
-                     never asked for, and a notice says so once. Entry
-                     points other milestones fill are in `seams.rs`. Its
-                     composer sends, edits and deletes only in 48:notes as
-                     an observer (the gate's rule judged before anything
-                     changes; the box keeps a refused message's text),
-                     and keeps drafts in memory (drafts.json read at
-                     start, written merged by the live copy only).
-                     A workspace of its own with its own
-                     Cargo.lock, which the root excludes, so `cargo build`
-                     skips it: `scripts/remote-build.sh --rune [test]`
 ```
 
 The app, the model and the call crate name the backend's modules as

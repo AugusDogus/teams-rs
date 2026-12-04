@@ -2308,8 +2308,8 @@ impl AppRoot {
         let has_stage = stage_slot.is_some();
         // The tiles fit the stage beside an open side panel (its padding is 24 a side).
         let panel_w = if self.call_chat_open || self.call_people_open || self.call_notes_open { self.prefs.call_panel_w } else { 0. };
-        let stage_w = teams_model::call::stage_w(f32::from(window.viewport_size().width), panel_w);
-        let layout = TileLayout::new(count, has_stage, Some(stage_w));
+        let stage_w = (window.viewport_size().width - px(48. + panel_w)).max(px(160.));
+        let layout = TileLayout::new(count, has_stage, Some(f32::from(stage_w)));
         let tile_w = layout.w;
         let tile = |name: String, id: String, user_id: Option<String>, is_me: bool, show_mute: bool, ring: bool, video: Option<Arc<gpui::RenderImage>>, cx: &mut Context<Self>| {
             self.call_tile(Tile { name, id, user_id, is_me, muted: show_mute, ring, video }, &layout, &t, cx)

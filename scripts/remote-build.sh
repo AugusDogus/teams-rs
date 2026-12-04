@@ -72,15 +72,6 @@ ssh "$HOST" "docker run --rm -v '$DIR':/work \
   -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
   -v teams-build-cache:/root/.cache \
   -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; $CARGO ${ARGS[*]} 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
-# Build the NVIDIA matting helper separately so Cargo does not unify its
-# TensorRT ONNX Runtime features with the app's WebGPU features.
-if [ "$STATUS" = 0 ] && [ "$RUNE" = 0 ] && [ "$CMD" = build ] && [ "${ARGS[*]}" = --release ]; then
-  echo "== cargo build --release -p teams-matting-nv"
-  ssh "$HOST" "docker run --rm -v '$DIR':/work \
-    -v teams-cargo-registry:/root/.cargo/registry -v teams-cargo-git:/root/.cargo/git \
-    -v teams-build-cache:/root/.cache \
-    -e CARGO_BUILD_JOBS=$JOBS $IMAGE sh -c 'set -o pipefail; cargo build --release -p teams-matting-nv 2>&1 | grep -v \"^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\"'" || STATUS=$?
-fi
 # Cargo resolves new dependencies into the lockfile over there (ui-rune's
 # own for --rune); bring it back, failed build or not, or the next sync
 # puts the stale one in its place.
@@ -104,6 +95,6 @@ fi
 
 echo "== fetch target/$PROFILE"
 mkdir -p "$ROOT/target/$PROFILE"
-rsync -az --info=stats0 --include='teams' --include='teams-matting-nv' --include='api-probe' --include='call-probe' --include='video-probe' --include='transcribe-probe' --include='probe' --include='*.so' --exclude='*' \
+rsync -az --info=stats0 --include='teams-client' --include='api-probe' --include='call-probe' --include='video-probe' --include='probe' --include='*.so' --exclude='*' \
   "$HOST:$DIR/target/$PROFILE/" "$ROOT/target/$PROFILE/"
-ls -l --time-style=+%H:%M "$ROOT/target/$PROFILE/teams" | awk '{print $5, $6, $7}'
+ls -l --time-style=+%H:%M "$ROOT/target/$PROFILE/teams-client" | awk '{print $5, $6, $7}'

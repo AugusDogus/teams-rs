@@ -415,12 +415,26 @@ impl AppRoot {
         self.look().name_el(name)
     }
 
-    /// Names of everyone we know of (`teams_model::streamer::known_names`):
-    /// the open chat's senders and quoted authors, resolved ids, the people
-    /// in 1:1 and unnamed group chats, and ourselves.
+    /// Names of everyone we know of: message senders, people in 1:1 and
+    /// unnamed group chats, resolved ids, and ourselves. Longest first so a
+    /// scan matches "Mary Restivo" before "Mary".
     pub(super) fn collect_known_names(&self) -> Vec<String> {
-        let chats = self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter());
-        teams_model::streamer::known_names(&self.my_name, &chat!(self).messages, self.names.values(), chats)
+        let mut names: Vec<String> = Vec::new();
+        names.push(self.my_name.clone());
+        names.extend(chat!(self).messages.iter().map(|m| m.sender.clone()));
+        names.extend(chat!(self).messages.iter().filter_map(|m| m.reply.as_ref()).map(|r| r.author.clone()));
+        names.extend(self.names.values().cloned());
+        for chat in self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()) {
+            if chat.user_id.is_some() {
+                names.push(chat.title.trim_end_matches(" (You)").to_string());
+            } else if !chat.members_label.is_empty() {
+                names.extend(chat.members_label.split(", ").map(str::to_string));
+            }
+        }
+        names.retain(|n| n.split_whitespace().count() >= 2);
+        names.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        names.dedup();
+        names
     }
 
     /// Plain text with any known person's name smudged (streamer mode);
@@ -430,11 +444,32 @@ impl AppRoot {
             return text.to_string().into_any_element();
         }
         let mut row = div().flex().flex_wrap().items_baseline();
-        for piece in teams_model::streamer::pieces(text, &self.known_names) {
-            row = match piece {
-                teams_model::streamer::Piece::Word(word) => row.child(word),
-                teams_model::streamer::Piece::Name(name) => row.child(self.name_el(name)),
-            };
+        let mut rest = text;
+        let mut word = String::new();
+        while !rest.is_empty() {
+            let at_boundary = word.is_empty();
+            let hit = at_boundary
+                .then(|| {
+                    self.known_names.iter().find(|n| {
+                        rest.starts_with(n.as_str())
+                            && rest[n.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric())
+                    })
+                })
+                .flatten();
+            if let Some(name) = hit {
+                row = row.child(self.name_el(name));
+                rest = &rest[name.len()..];
+                continue;
+            }
+            let c = rest.chars().next().unwrap_or(' ');
+            word.push(c);
+            rest = &rest[c.len_utf8()..];
+            if c.is_whitespace() {
+                row = row.child(std::mem::take(&mut word));
+            }
+        }
+        if !word.is_empty() {
+            row = row.child(word);
         }
         row.into_any_element()
     }
@@ -1356,14 +1391,23 @@ impl AppRoot {
         out
     }
 
+    /// A message's name-and-time line as a drag from the name copies it.
+    pub(super) fn header_line(name: &str, time: &str) -> String {
+        format!("{name} · {time}")
+    }
+
     fn forwarded_copy_line(&self, fwd: &ForwardContext) -> String {
-        teams_model::copy::forwarded_copy_line(fwd, &self.names)
+        let who = self.names.get(&fwd.sender_id).cloned().unwrap_or_else(|| "someone".into());
+        let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
+        let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
+        format!("> ↪ Forwarded from **{who}**{when}")
     }
 
     /// The quoted reply's line in a copy spanning messages, and in a copy
     /// of the message: the quote's own participant carries it.
     pub(super) fn reply_copy_line(reply: &ReplyContext) -> String {
-        teams_model::copy::reply_copy_line(reply)
+        let preview: String = reply.preview.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+        format!("> ↩ Replying to **{}**: {preview}", reply.author)
     }
 
     /// The whole message as "Copy message" puts it on the clipboard: the
@@ -1371,12 +1415,48 @@ impl AppRoot {
     /// time, the forwarded-from line, the quoted reply, the text), so the
     /// two ways of copying a message agree.
     pub(super) fn message_copy_text(&self, m: &MessageVm) -> String {
-        teams_model::copy::message_copy_text(m, &self.my_name, &self.names)
+        let mut out = self.message_heading(m);
+        out.push('\n');
+        if let Some(fwd) = &m.forwarded {
+            out.push_str(&self.forwarded_copy_line(fwd));
+            out.push('\n');
+        }
+        if let Some(r) = &m.reply {
+            out.push_str(&Self::reply_copy_line(r));
+            out.push('\n');
+        }
+        if let Some(card) = &m.recording {
+            out.push_str(&Self::recording_copy_line(card));
+        } else {
+            // The pictures, as their placeholders, where the text has
+            // them; any the text has no place for after it.
+            let pieces = super::html::split_pictures(&m.html);
+            let mut text = String::new();
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 && i - 1 < m.images.len() {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text.push_str(&Self::image_placeholder(i - 1, m.images.len()));
+                    text.push('\n');
+                }
+                text.push_str(html_to_text(piece).trim());
+            }
+            for n in pieces.len().saturating_sub(1)..m.images.len() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&Self::image_placeholder(n, m.images.len()));
+            }
+            out.push_str(text.trim());
+        }
+        out
     }
 
     /// A recording card's line in a copy.
     pub(super) fn recording_copy_line(card: &RecordingCard) -> String {
-        teams_model::copy::recording_copy_line(card)
+        let duration = card.duration.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+        format!("[Meeting recording: {}]({}){duration}", card.title, card.href)
     }
 
     /// The keys of the stand-in participants a message's header row (the
@@ -1429,12 +1509,18 @@ impl AppRoot {
     }
 
     pub(super) fn heading_key(msg: &MessageVm) -> u64 {
-        teams_model::copy::heading_key(msg)
+        msg.id.parse().unwrap_or_else(|_| {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            msg.id.hash(&mut h);
+            h.finish()
+        })
     }
 
     /// A message's heading in a copy: name and time.
     pub(super) fn message_heading(&self, msg: &MessageVm) -> String {
-        teams_model::copy::message_heading(msg, &self.my_name)
+        let name = if msg.from_me { self.my_name.as_str() } else { msg.sender.as_str() };
+        Self::header_line(name, &msg.time)
     }
 
     /// `child` (a message's name-and-time row, or the time under our own)

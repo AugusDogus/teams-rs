@@ -36,8 +36,6 @@ frame-profiler = ["gpui/profiler", "dep:hdrhistogram"]
 teams-core = { path = "crates/core" }
 teams-model = { path = "crates/model" }
 teams-call = { path = "crates/call" }
-teams-desktop = { path = "crates/desktop" }
-teams-mcp = { path = "crates/mcp" }
 gpui.workspace = true
 reqwest_client.workspace = true
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
@@ -53,15 +51,30 @@ image.workspace = true
 cosmic-text.workspace = true
 hdrhistogram = { workspace = true, optional = true }
 tokio.workspace = true
+# The in-app MCP server: Streamable HTTP on loopback, served with hyper.
+rmcp.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# Spreadsheets shared in a chat, read for an in-app look at the cells.
+calamine.workspace = true
+# The parts of an xlsx calamine leaves out (column widths), read from its XML.
+quick-xml.workspace = true
+base64.workspace = true
 futures.workspace = true
+url.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 log.workspace = true
+sha2.workspace = true
 rand.workspace = true
+# The notification sound (Teams' own mp3 from its CDN), decoded in Rust.
+cpal.workspace = true
+symphonia.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
-# The refused copy's desktop notification (notify::post_without_window).
+# The launcher icon's unread badge (a LauncherEntry signal on the session bus).
 zbus.workspace = true
 # The idle time on compositors with no D-Bus idle monitor (COSMIC, wlroots),
 # through ext-idle-notify; the versions gpui already links.
@@ -70,6 +83,10 @@ wayland-protocols = { version = "0.32.9", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+# The Dock icon's unread badge (NSDockTile's badge label).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 
 [workspace]
 # The root package is a member without being named (named as ".", every
@@ -78,3 +95,176 @@ members = ["crates/core", "crates/model", "crates/call", "crates/desktop", "crat
 # The app and what it is built from; the NVIDIA matting helper is built on
 # its own (see crates/matting-nv).
 default-members = [".", "crates/core", "crates/model", "crates/call", "crates/desktop", "crates/mcp", "crates/probes", "crates/slimcv"]
+# The vendored zed and gpui-component trees are their own workspaces; path
+# dependencies under our root would otherwise be pulled in as members.
+exclude = ["vendor", "ui-rune"]
+
+# Every crate's dependencies, named once here.
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed" }
+reqwest_client = { git = "https://github.com/zed-industries/zed" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg"] }
+teams-matting = { path = "crates/matting" }
+teams-slimcv = { path = "crates/slimcv" }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native", "webgpu"] }
+cosmic-text = "0.19"
+hdrhistogram = "7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "fs", "sync", "net"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+rmcp = { version = "3.5", features = ["server", "transport-streamable-http-server"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+calamine = { version = "0.36", features = ["dates"] }
+quick-xml = "0.41"
+base64 = "0.22"
+futures = "0.3"
+futures-util = "0.3"
+url = "2"
+directories = "5"
+# Spelling in the composer: a Hunspell-compatible checker, and the word
+# boundaries it is given words by.
+spellbook = "0.4"
+unicode-segmentation = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+env_logger = "0.11"
+sha2 = "0.10"
+rand = "0.8"
+str0m = { version = "0.23", default-features = false, features = ["openssl", "vendored"] }
+# TURN, sans-IO: a relay address of our own on the Teams media relay.
+turn-client-proto = "0.7.3"
+# The media socket's receive buffer (std's UdpSocket doesn't set one).
+socket2 = "0.6"
+# Real-time priority for a call's media threads (rtkit on Linux), as
+# Firefox gives its audio threads.
+audio_thread_priority = "0.38"
+cpal = "0.18"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "isomp4", "aac"] }
+rusty_h264-decoder = { version = "0.14", default-features = false, features = ["std", "global-alloc"] }
+audiopus = "0.3.0-rc.0"
+nnnoiseless = "0.5"
+openh264 = "0.9"
+# AV1, which the web client offers to receive (a meeting's share comes as it): libdav1d.
+dav1d = "0.12"
+# A decoded AV1 picture to BGRA.
+yuv = "0.8"
+webrtc-audio-processing = { version = "2.1", features = ["bundled"] }
+flate2 = "1.1.9"
+hound = "3"
+transcribe-cpp = { version = "0.5.2", default-features = false }
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gtk = "0.18"
+glib = "0.18"
+nokhwa = "0.10"
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"] }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+pipewire = "0.10"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+# The dependencies' debug info made a 1.6 GB binary, slow to link and to
+# bring back from the build machine; ours keeps its line tables.
+debug = false
+
+# A change rebuilds only our crates, and most of that time is LLVM's (the
+# front end is a few seconds), so they alone are built for quick rebuilds;
+# the dependencies, where the heavy work runs, are untouched.
+# Release: incremental in many units, without the ThinLTO across them that
+# rustc otherwise runs on every build (it had been about 20 s of each). A
+# one-line change in the app went from about 48 s to 14 s, and to 11 s once
+# the backend and calls were crates of their own (measured 2026-10-27).
+[profile.release.package.teams-client]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-core]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-call]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+[profile.release.package.teams-model]
+incremental = true
+codegen-units = 256
+rustflags = ["-Clto=off"]
+
+# Debug (the headless test builds): unoptimised, line tables only; a
+# one-line change in the app went from about 28 s to 9 s, then 5 s.
+[profile.dev.package.teams-client]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-core]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-call]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.teams-model]
+opt-level = 0
+debug = "line-tables-only"
+
+# zed-rev: f66ed399cdde86092af8af3dc7b418abf45f37f8
+# gpui with local patches (see scripts/vendor-zed.sh and patches/). The
+# vendored tree is the same revision Cargo.lock pins for the git source.
+# Every zed crate we pull in is redirected, not just gpui: patching one crate
+# alone would leave the others on the git copy and duplicate their shared
+# dependencies (two `http_client`s, two `gpui`s).
+# gpui-component-rev: ff3eb1128ac1058f1bb88e777744ce1237aa3b79
+# (checked out and patched into vendor/gpui-component by
+# scripts/vendor-gpui-component.sh)
+[patch."https://github.com/longbridge/gpui-component"]
+gpui-component = { path = "vendor/gpui-component/crates/ui" }
+gpui-base = { path = "vendor/gpui-component/crates/base" }
+gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
+gpui-component-macros = { path = "vendor/gpui-component/crates/macros" }
+
+[patch."https://github.com/zed-industries/zed"]
+collections = { path = "vendor/zed/crates/collections" }
+derive_refineable = { path = "vendor/zed/crates/refineable/derive_refineable" }
+gpui = { path = "vendor/zed/crates/gpui" }
+gpui_apple = { path = "vendor/zed/crates/gpui_apple" }
+gpui_linux = { path = "vendor/zed/crates/gpui_linux" }
+gpui_macos = { path = "vendor/zed/crates/gpui_macos" }
+gpui_macros = { path = "vendor/zed/crates/gpui_macros" }
+gpui_platform = { path = "vendor/zed/crates/gpui_platform" }
+gpui_shared_string = { path = "vendor/zed/crates/gpui_shared_string" }
+gpui_util = { path = "vendor/zed/crates/gpui_util" }
+gpui_web = { path = "vendor/zed/crates/gpui_web" }
+gpui_wgpu = { path = "vendor/zed/crates/gpui_wgpu" }
+gpui_windows = { path = "vendor/zed/crates/gpui_windows" }
+http_client = { path = "vendor/zed/crates/http_client" }
+http_client_tls = { path = "vendor/zed/crates/http_client_tls" }
+media = { path = "vendor/zed/crates/media" }
+perf = { path = "vendor/zed/tooling/perf" }
+refineable = { path = "vendor/zed/crates/refineable" }
+reqwest_client = { path = "vendor/zed/crates/reqwest_client" }
+scheduler = { path = "vendor/zed/crates/scheduler" }
+sum_tree = { path = "vendor/zed/crates/sum_tree" }
+util_macros = { path = "vendor/zed/crates/util_macros" }
+zlog = { path = "vendor/zed/crates/zlog" }
+ztracing = { path = "vendor/zed/crates/ztracing" }
+ztracing_macro = { path = "vendor/zed/crates/ztracing_macro" }
+
+[dev-dependencies]
+# gpui's headless test window, for driving the scroll helpers against a real list.
+gpui = { workspace = true, features = ["test-support"] }

@@ -130,7 +130,7 @@ fn default_filter(targets: &[&str]) -> String {
 /// was logged from then on), and `teams_client` is still what a few lines
 /// name themselves. A filter matches by prefix, so `teams` is every crate
 /// of the workspace.
-pub const GPUI_TARGETS: &[&str] = &["teams", "teams_client", "teams_core", "teams_call", "transcribe_cpp=warn"];
+pub const GPUI_TARGETS: &[&str] = &["teams", "teams_client", "teams_core", "teams_call", "teams_mcp", "teams_desktop", "transcribe_cpp=warn"];
 
 /// Whether a log over 5 MB is moved aside to `<name>.log.1` as it is
 /// opened.
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn the_gpui_apps_filter_is_unchanged() {
-        assert_eq!(default_filter(GPUI_TARGETS), "teams=info,teams_client=info,teams_core=info,teams_call=info,transcribe_cpp=warn");
+        assert_eq!(default_filter(GPUI_TARGETS), "teams=info,teams_client=info,teams_core=info,teams_call=info,teams_mcp=info,teams_desktop=info,transcribe_cpp=warn");
     }
 
     #[test]

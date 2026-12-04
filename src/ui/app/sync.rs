@@ -547,20 +547,38 @@ impl AppRoot {
     /// background. Opening a chat then renders content that already matches the
     /// live state, so the open never visibly "settles" a stale cache.
     pub(super) fn prefetch_stale_chats(&mut self, cx: &mut Context<Self>) {
-        let selected = chat!(self).selected.clone();
-        let candidates = teams_model::sync::prefetch_candidates(&self.folders, &self.recent, &|id| selected.as_deref() == Some(id));
-        let stale = teams_model::sync::stale_chats(candidates, |conv_id| {
+        let candidates: Vec<(String, String)> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter().take(15))
+            .filter(|c| Some(c.id.as_str()) != chat!(self).selected.as_deref())
+            .filter_map(|c| {
+                c.last_time
+                    .as_deref()
+                    .map(|iso| (c.id.clone(), short_time(iso)))
+            })
+            .collect();
+        let mut spawned = 0;
+        for (conv_id, expected) in candidates {
             // Learn each chat's cached state from disk once per session.
-            if self.cache_checked.insert(conv_id.to_string()) {
-                if let Some(msgs) = store::load::<Vec<MessageVm>>(&format!("msg-{}.json", store::conv_key(conv_id))) {
+            if self.cache_checked.insert(conv_id.clone()) {
+                if let Some(msgs) = store::load::<Vec<MessageVm>>(&format!(
+                    "msg-{}.json",
+                    store::conv_key(&conv_id)
+                )) {
                     if let Some(last) = msgs.last() {
-                        self.cache_last_time.insert(conv_id.to_string(), last.time.clone());
+                        self.cache_last_time.insert(conv_id.clone(), last.time.clone());
                     }
                 }
             }
-            self.cache_last_time.get(conv_id).cloned()
-        });
-        for (conv_id, expected) in stale {
+            if self.cache_last_time.get(&conv_id).map(String::as_str) == Some(expected.as_str()) {
+                continue;
+            }
+            if spawned >= 6 {
+                break;
+            }
+            spawned += 1;
             let client = self.client.clone();
             let my_id = self.my_id.clone();
             let fetch_id = conv_id.clone();
@@ -1265,7 +1283,15 @@ impl AppRoot {
     /// line. Fetch their newest messages directly and fill the preview from
     /// the newest one still there, once per last message.
     pub(super) fn backfill_previews(&mut self, cx: &mut Context<Self>) {
-        let ids = teams_model::sync::backfill_wanted(self.folders.iter().flat_map(|f| f.chats.iter()).chain(self.recent.iter()), &self.preview_backfilled);
+        let ids: Vec<(String, Option<String>)> = self
+            .folders
+            .iter()
+            .flat_map(|f| f.chats.iter())
+            .chain(self.recent.iter())
+            .filter(|c| c.preview.is_empty())
+            .filter(|c| self.preview_backfilled.get(&c.id) != Some(&c.last_id))
+            .map(|c| (c.id.clone(), c.last_id.clone()))
+            .collect();
         for (chat_id, last_id) in ids {
             self.preview_backfilled.insert(chat_id.clone(), last_id);
             let client = self.client.clone();
@@ -1298,12 +1324,17 @@ impl AppRoot {
                     }
                     // The newest message still there (a deleted one is gone
                     // from the list), skipping call events as the row does.
-                    let Some(last) = teams_model::sync::preview_source(&vms) else {
+                    let Some(last) = vms.into_iter().rev().find(|m| m.call_event.is_none() && m.member_event.is_none()) else {
                         return;
                     };
+                    let p = Self::preview_of_message(&last);
                     for c in this.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(this.recent.iter_mut()) {
                         if c.id == chat_id {
-                            teams_model::sync::take_preview(c, last);
+                            c.preview = p.text.clone();
+                            c.preview_icon = p.icon;
+                            if !last.iso.is_empty() {
+                                c.last_time = Some(last.iso.clone());
+                            }
                         }
                     }
                     this.persist_sidebar();
@@ -1419,7 +1450,17 @@ impl AppRoot {
     /// text left for the preview to see; put the pictures back into the
     /// reckoning.
     pub(super) fn preview_of_message(msg: &MessageVm) -> Preview {
-        teams_model::sync::preview_of_message(msg)
+        if html_to_text(&msg.html).trim().is_empty() && msg.images.is_empty() {
+            if let Some(file) = msg.files.first() {
+                let prefix = if msg.from_me { "You: " } else { "" };
+                return Preview { icon: Some(crate::util::PreviewIcon::File), text: format!("{prefix}{}", file.name) };
+            }
+        }
+        if html_to_text(&msg.html).trim().is_empty() && !msg.images.is_empty() {
+            let placeholders: String = msg.images.iter().map(|_| "<img>").collect();
+            return Preview::line(&placeholders, msg.from_me);
+        }
+        Preview::line(&msg.html, msg.from_me)
     }
 
     /// The open conversation's sidebar row follows the transcript's newest
