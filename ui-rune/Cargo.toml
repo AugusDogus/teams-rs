@@ -15,12 +15,12 @@ autotests = false
 
 [dependencies]
 # Keep the app's snapshot and scene flags available in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01", features = ["native-file-dialog", "tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01", features = ["markdown"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02", features = ["native-file-dialog", "tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02", features = ["markdown"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
 teams-core = { path = "../crates/core" }
 teams-model = { path = "../crates/model" }
 # The live copy's notifications, their sound, the launcher badge and the
@@ -104,15 +104,15 @@ zbus = { version = "6", default-features = false, features = ["tokio", "proxy", 
 
 # Rune requires these patches in the consuming workspace at the same revision.
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "fac59e4dfc5b178cf142e6f5a597d691e5697a02" }
 
 # The root workspace's profiles, which a workspace of its own doesn't
 # inherit (see the root Cargo.toml for the measurements behind them).
