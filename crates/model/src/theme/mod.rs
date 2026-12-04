@@ -7,6 +7,7 @@
 //! its own colour type at its edge (GPUI's `src/theme.rs`, rune's
 //! `ui-rune/src/look.rs`).
 
+pub mod chip;
 mod glass;
 mod palettes;
 mod rgba;
