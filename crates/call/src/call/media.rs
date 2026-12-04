@@ -2073,7 +2073,17 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         }
     };
     let out = match find_device(host, false, speaker_device) {
-        Some(dev) => Some(open_playback(&dev, shared.playback.clone(), shared.render_hot.clone(), apm.clone())?),
+        // A speaker that will not open leaves the call without sound to
+        // hear, not without a microphone too: the whole audio loop ended
+        // on it, and nothing was sent (a build server's ALSA names a
+        // device it cannot open; first native answer, 2026-12-04).
+        Some(dev) => match open_playback(&dev, shared.playback.clone(), shared.render_hot.clone(), apm.clone()) {
+            Ok(stream) => Some(stream),
+            Err(e) => {
+                log::warn!("the speaker could not be opened ({e:#}); the call goes on with no playback");
+                None
+            }
+        },
         None => {
             log::warn!("no output device; no playback");
             None
@@ -2116,25 +2126,30 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
     Ok(AudioStreams { _out: out, _in: input, _tone: tone })
 }
 
+/// The tone's next 20 ms, going on from `phase`.
+fn tone_frame(phase: &mut f32) -> Vec<i16> {
+    let step = std::f32::consts::TAU * 440.0 / SAMPLE_RATE as f32;
+    (0..OPUS_FRAME)
+        .map(|_| {
+            *phase = (*phase + step) % std::f32::consts::TAU;
+            (phase.sin() * 0.25 * 32767.0) as i16
+        })
+        .collect()
+}
+
 /// [`MicSource::Tone`]: a 440 Hz tone at a quarter of full scale, a 20 ms
 /// frame every 20 ms by the clock, encoded with no silence suppression.
 fn tone_loop(shared: AudioShared, over: Arc<AtomicBool>) -> Result<()> {
     let AudioShared { frame_tx, muted, stop, rtp_ts: rtp_ts_shared, .. } = shared;
     let mut encoder = audiopus::coder::Encoder::new(audiopus::SampleRate::Hz48000, audiopus::Channels::Mono, audiopus::Application::Voip).context("opus encoder")?;
     encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(32_000)).context("opus bitrate")?;
-    let step = std::f32::consts::TAU * 440.0 / SAMPLE_RATE as f32;
     let (started, mut sent, mut phase) = (Instant::now(), 0u32, 0f32);
     let mut opus_out = vec![0u8; 1500];
     while !stop.load(Ordering::Relaxed) && !over.load(Ordering::Relaxed) {
         let due = started + Duration::from_millis(20) * sent;
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
         sent += 1;
-        let frame: Vec<i16> = (0..OPUS_FRAME)
-            .map(|_| {
-                phase = (phase + step) % std::f32::consts::TAU;
-                (phase.sin() * 0.25 * 32767.0) as i16
-            })
-            .collect();
+        let frame = tone_frame(&mut phase);
         let ts = rtp_ts_shared.fetch_add(OPUS_FRAME as u32, Ordering::Relaxed);
         if muted.load(Ordering::Relaxed) {
             continue;
@@ -3723,5 +3738,40 @@ mod av1_tests {
             assert_eq!(picture.dimensions(), (320, 240));
         }
         assert_eq!(shown, 4, "every picture was shown");
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+
+    /// What the tone's thread sends is heard as a tone at the other end:
+    /// its frames, through Opus and back, are about as loud as they went
+    /// in, with no step where one frame ends and the next begins.
+    #[test]
+    fn the_tone_comes_out_of_opus_as_loud_as_it_went_in() {
+        let mut encoder = audiopus::coder::Encoder::new(audiopus::SampleRate::Hz48000, audiopus::Channels::Mono, audiopus::Application::Voip).unwrap();
+        encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(32_000)).unwrap();
+        let mut decoder = audiopus::coder::Decoder::new(audiopus::SampleRate::Hz48000, audiopus::Channels::Mono).unwrap();
+        let rms = |pcm: &[i16]| (pcm.iter().map(|s| (*s as f32 / 32768.0).powi(2)).sum::<f32>() / pcm.len() as f32).sqrt();
+        let (mut phase, mut packet, mut heard) = (0f32, vec![0u8; 1500], vec![0i16; OPUS_FRAME]);
+        let (mut last, mut loud) = (0i16, Vec::new());
+        for n in 0..50 {
+            let frame = tone_frame(&mut phase);
+            assert_eq!(frame.len(), OPUS_FRAME);
+            // A quarter of full scale as a sine: 0.25 / sqrt(2).
+            assert!((rms(&frame) - 0.177).abs() < 0.005, "frame {n} went in at {}", rms(&frame));
+            if n > 0 {
+                assert!((frame[0] - last).abs() < 600, "a step of {} between frames {} and {n}", frame[0] - last, n - 1);
+            }
+            last = frame[OPUS_FRAME - 1];
+            let len = encoder.encode(&frame, &mut packet).unwrap();
+            assert!(len > 2, "frame {n} was encoded as silence ({len} bytes)");
+            let got = decoder.decode(Some(audiopus::packet::Packet::try_from(&packet[..len]).unwrap()), audiopus::MutSignals::try_from(&mut heard[..]).unwrap(), false).unwrap();
+            loud.push(rms(&heard[..got]));
+        }
+        // (The first frames are the codec settling.)
+        let settled = &loud[10..];
+        assert!(settled.iter().all(|level| (0.12..0.24).contains(level)), "{settled:?}");
     }
 }

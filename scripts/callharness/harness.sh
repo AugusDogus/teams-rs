@@ -7,6 +7,9 @@
 #   harness.sh sh <script>           run a local script file inside the container
 #   harness.sh fill <session> <field> <button> <secret file>
 #                                    type a secret into a field and press a button
+#   harness.sh native <account> [NAME=value ...]
+#                                    our client as that account: call-probe answer,
+#                                    in the build image, on the account's own session
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/../../.remote-build.env"
@@ -36,7 +39,21 @@ case "${1:-}" in
       | ssh "$HOST" docker exec -i teams-harness agent-browser --session "$2" batch --json --omit-command 2>&1 \
       | python3 -I -c 'import json,sys; print([(r.get("success"), (r.get("error") or "")[:80]) for r in json.load(sys.stdin)])'
     ;;
+  native)
+    # The probe the last remote build left (scripts/remote-build.sh --bin
+    # call-probe), run where it was built, with the account's directory
+    # (native-session.sh wrote its session there) as its config, data and
+    # cache: nothing of anyone's real account is in reach.
+    ACCOUNT="${2:?an account}"; shift 2
+    IMAGE="teams-build:$(sha256sum "$HERE/../remote-build.Dockerfile" | cut -c1-12)"
+    ENVS=()
+    for pair in "$@"; do ENVS+=(-e "$pair"); done
+    exec ssh "$HOST" docker run --rm --name "teams-native-$ACCOUNT" --network host \
+      -v "'$TEAMS_BUILD_DIR/target/debug':/probe:ro" -v "'$DIR/state/native/$ACCOUNT':/account" \
+      -e HOME=/account/home -e XDG_CONFIG_HOME=/account/config -e XDG_DATA_HOME=/account/data -e XDG_CACHE_HOME=/account/cache \
+      -e LD_LIBRARY_PATH=/probe -e RUST_LOG="${RUST_LOG:-warn}" "${ENVS[@]}" "$IMAGE" /probe/call-probe answer
+    ;;
   *)
-    sed -n '2,11p' "$0" >&2; exit 2
+    sed -n '2,14p' "$0" >&2; exit 2
     ;;
 esac
