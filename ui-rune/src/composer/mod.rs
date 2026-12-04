@@ -25,7 +25,6 @@ mod keys;
 mod picker;
 mod send;
 mod stage;
-pub(crate) mod spelling;
 mod stash;
 pub mod suggested;
 mod view;

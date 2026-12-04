@@ -316,19 +316,23 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed || heard
 }
 
+fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
+    app.in_window_popup_menus(true).on_field_menu(Teams::open_native_field_menu)
+}
+
 /// The app: the main window, which keeps the app running while a call is
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
 fn app() -> rune::App<Teams> {
     // Each window's native side as rune makes it (its file picker's parent,
     // its Wayland file drop), and the quit's stop of every video surface.
-    let mut app = rune::App::new(app_spec())
+    let mut app = with_field_menu(rune::App::new(app_spec()))
         .keep_running()
         .on_close(windows::main_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
-    let meeting = rune::App::new(meeting_spec_with(&chosen_fonts()))
+    let meeting = with_field_menu(rune::App::new(meeting_spec_with(&chosen_fonts())))
         .windowless()
         .on_close(windows::meeting_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
@@ -345,7 +349,6 @@ fn app() -> rune::App<Teams> {
 /// couldn't start, such as no display to open the window on.
 pub fn run(mode: Mode) -> Result<(), String> {
     rune::set_app_id("teams-rune");
-    teams_core::spell::start();
     let app = app();
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());

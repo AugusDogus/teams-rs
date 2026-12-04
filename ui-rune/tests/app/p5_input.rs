@@ -22,14 +22,6 @@ fn shown(state: Teams) -> Runtime<Teams> {
     rt
 }
 
-/// The design review open, its box focused.
-fn review() -> Runtime<Teams> {
-    let mut s = testing::fixtures();
-    s.open(Pane::Main, DESIGN_REVIEW, None);
-    s.focus_composer(Pane::Main);
-    shown(s)
-}
-
 /// A secondary press on the element keyed `key`, and the frames after it.
 fn right_click(rt: &mut Runtime<Teams>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
@@ -47,7 +39,11 @@ fn paste_enabled(rt: &Runtime<Teams>) -> bool {
 
 #[test]
 fn paste_is_dimmed_while_the_clipboard_holds_nothing() {
-    let mut rt = review();
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = testing::runtime_with_field_menu(s);
+    settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     right_click(&mut rt, "composer-input");

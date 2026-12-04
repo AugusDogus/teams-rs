@@ -20,7 +20,7 @@
 //! the clipboard off the event thread (`Tx::read_clipboard`), so the menu
 //! asks as it opens and dims Paste once the answer says it is empty.
 
-use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx};
+use rune::{El, FieldMenuRequest, Key, KeyEvent, Mods, PopupEntry, TextEdit, Tx};
 use rune_kit::MenuItem;
 
 use crate::menus::Place;
@@ -65,22 +65,24 @@ impl Teams {
     /// The menu for `field`, at the secondary press at `at`, with the
     /// clipboard read for whether Paste has anything to paste.
     pub fn open_field_menu(&mut self, field: Field, at: (f32, f32), tx: &mut Tx) {
-        self.ui.menus.spelling = None;
+        self.ui.menus.native_field_menu = None;
         self.ui.menus.field_menu = Some(FieldMenu { field, at, clipboard: Clipboard::Asked });
         tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _: &mut Tx| s.clipboard_read_for_menu(field, at, !content.is_empty()));
     }
 
-    pub fn open_composer_field_menu(&mut self, pane: Pane, at: (f32, f32), tx: &mut Tx) {
-        self.open_field_menu(Field::Composer(pane), at, tx);
-        if !self.m.read().prefs.spellcheck.unwrap_or(true) {
-            return;
-        }
-        let field = format!("{}-composer-art/composer-input", pane.key());
-        tx.text_offset_at(field, at.0, at.1, move |s: &mut Teams, offset, _| {
-            if s.ui.menus.field_menu.is_some_and(|menu| menu.field == Field::Composer(pane) && menu.at == at) {
-                s.ui.menus.spelling = offset.and_then(|offset| crate::composer::spelling::word_at(s.composer(pane), offset));
-            }
+    /// Rune supplies the spelling actions. The app's menu keeps its clipboard and focus behavior.
+    pub(crate) fn open_native_field_menu(&mut self, request: FieldMenuRequest, tx: &mut Tx) {
+        let pane = Pane::ALL.into_iter().find(|pane| {
+            let art = format!("{}-composer-art", pane.key());
+            request.field_key() == Some("composer-input") && request.field_path().split('/').any(|part| part == art)
         });
+        let Some(pane) = pane else {
+            tx.resolve_field_menu(None);
+            return;
+        };
+        let point = request.point();
+        self.open_field_menu(Field::Composer(pane), (point.x, point.y), tx);
+        self.ui.menus.native_field_menu = Some(request.into_menu());
     }
 
     /// The clipboard's answer for the menu opened for `field` at `at`; a
@@ -93,7 +95,7 @@ impl Teams {
 
     pub fn close_field_menu(&mut self) {
         self.ui.menus.field_menu = None;
-        self.ui.menus.spelling = None;
+        self.ui.menus.native_field_menu = None;
     }
 
     fn field_edit(&mut self, field: Field) -> &mut TextEdit {
@@ -123,6 +125,7 @@ impl Teams {
     pub fn field_edit_key(&mut self, field: Field, edit: EditKey, tx: &mut Tx) {
         tx.instant();
         self.close_field_menu();
+        tx.resolve_field_menu(None);
         self.field_edit(field).focused = true;
         tx.send_key(edit.key_event());
     }
@@ -178,15 +181,30 @@ pub fn view(s: &Teams) -> Option<El> {
     let act = |label: &str, enabled: bool, edit: EditKey| {
         MenuItem::new(label).disabled(!enabled).on_select_tx(move |s: &mut Teams, tx: &mut Tx| s.field_edit_key(field, edit, tx))
     };
-    Some(super::kit_menu("field", Place::At(m.at.0, m.at.1), Teams::close_field_menu, |menu| {
+    let close = |s: &mut Teams, tx: &mut Tx| {
+        s.close_field_menu();
+        tx.resolve_field_menu(None);
+    };
+    Some(super::kit_menu_tx("field", Place::At(m.at.0, m.at.1), close, |menu| {
         let mut menu = menu.min_width(160.0);
-        if let (Field::Composer(pane), Some(word)) = (field, &s.ui.menus.spelling) {
-            for choice in &word.choices {
-                let (choice, word) = (choice.clone(), word.clone());
-                menu = menu.item(MenuItem::new(choice.clone()).on_select(move |s: &mut Teams| s.replace_misspelling(pane, &word, &choice)));
+        if let Some(native) = &s.ui.menus.native_field_menu {
+            let mut has_spelling = false;
+            for entry in native.entries() {
+                let PopupEntry::Item(item) = entry else { continue };
+                let id = item.id();
+                if id == "learn-spelling" || id == "no-guesses" || id.starts_with("suggestion-") {
+                    let id = id.to_owned();
+                    has_spelling = true;
+                    menu = menu.item(MenuItem::new(item.title()).disabled(!item.is_enabled()).on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+                        s.close_field_menu();
+                        tx.instant();
+                        tx.resolve_field_menu(Some(&id));
+                    }));
+                }
             }
-            let learned = word.text.clone();
-            menu = menu.item(MenuItem::new("Add to dictionary").on_select(move |s: &mut Teams| s.learn_spelling(pane, &learned))).separator();
+            if has_spelling {
+                menu = menu.separator();
+            }
         }
         menu
             .item(act("Cut", selected, EditKey::Cut))

@@ -41,12 +41,7 @@ pub fn runtime_sized(state: Teams, size: (f32, f32)) -> Runtime<Teams> {
 /// the app builds it (its view, poll and keys), after its first frame.
 pub fn meeting_runtime(state: Teams) -> Runtime<Teams> {
     let spec = crate::meeting_spec();
-    let mut rt = Runtime::with_text(state, spec.view, spec.size, Env::new(true, 1.0), TextSystem::new(spec.fonts, spec.families));
-    rt.poll = spec.poll;
-    rt.on_key = spec.on_key;
-    rt.set_srgb_blend(true);
-    rt.frame(0.0);
-    rt
+    runtime_with_spec(state, spec.size, Env::new(true, 1.0), spec)
 }
 
 /// `state` drawn by `view` instead of the window's (the shared chrome on
@@ -80,6 +75,20 @@ fn runtime_full(state: Teams, size: (f32, f32), system_dark: bool, scale: f32) -
     let mut rt = Runtime::with_text(state, spec.view, size, Env::new(system_dark, scale), TextSystem::new(spec.fonts, spec.families));
     rt.poll = spec.poll;
     rt.on_key = spec.on_key;
+    rt.set_srgb_blend(true);
+    rt.frame(0.0);
+    rt
+}
+
+/// A main-window runtime with Rune's app-level context menu hook.
+pub fn runtime_with_field_menu(state: Teams) -> Runtime<Teams> {
+    let spec = crate::spec();
+    runtime_with_spec(state, spec.size, Env::new(true, 1.0), spec)
+}
+
+fn runtime_with_spec(state: Teams, size: (f32, f32), env: Env, mut spec: rune::AppSpec<Teams>) -> Runtime<Teams> {
+    spec.setup = None;
+    let mut rt = crate::with_field_menu(rune::App::new(spec)).init(move || state).headless_runtime(size, env);
     rt.set_srgb_blend(true);
     rt.frame(0.0);
     rt

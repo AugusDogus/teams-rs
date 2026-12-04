@@ -51,7 +51,7 @@ pub struct MenusUi {
     pub downloads_active: usize,
     /// A text field's menu (`field.rs`).
     pub field_menu: Option<field::FieldMenu>,
-    pub(crate) spelling: Option<crate::composer::spelling::Word>,
+    pub(crate) native_field_menu: Option<rune::PopupMenu>,
 }
 
 impl Default for MenusUi {
@@ -64,7 +64,7 @@ impl Default for MenusUi {
             profile_hover: Default::default(),
             downloads_active: 0,
             field_menu: None,
-            spelling: None,
+            native_field_menu: None,
         }
     }
 }
@@ -132,22 +132,22 @@ pub fn on_press_down(d: &Drag, tx: &mut Tx, f: impl FnOnce(&mut Tx)) {
 /// ([`Teams::dismiss_top_layer`] for a layer); the press closes it on its
 /// way down, as the GPUI app's backdrop does (a kit Menu's own scrim
 /// closes on a primary press only, G4).
-fn backdrop(key: &str, close: fn(&mut Teams)) -> El {
+fn backdrop(key: &str, close: impl Fn(&mut Teams, &mut Tx) + Copy + 'static) -> El {
     col()
         .key(format!("{key}-backdrop"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         // The panel leaves with it: the backdrop's exit is the panel's.
         .transition(menu_fade())
-        .modal(false, close)
+        .modal_tx(false, close)
         .modal_scope("interaction-scope")
         .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
                 // A drag's phases commit at once; this one fades it out.
                 tx.animated();
-                close(s);
+                close(s, tx);
             }
         })
-        .on_secondary_press(move |s: &mut Teams, _, _| close(s))
+        .on_secondary_press(move |s: &mut Teams, _, tx| close(s, tx))
 }
 
 /// A menu of ours over the window (for one the kit's Menu can't be: a
@@ -162,7 +162,7 @@ fn backdrop(key: &str, close: fn(&mut Teams)) -> El {
 /// above or below its anchor it is at most as tall as the window leaves
 /// it.
 pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(&mut Teams)) -> El {
-    let mut backdrop = backdrop(key, close);
+    let mut backdrop = backdrop(key, move |s, _| close(s));
     let (anchor, placement, gap) = match place {
         Place::At(x, y) => {
             let point = format!("{key}-point");
@@ -190,6 +190,10 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
 /// trigger the kit hands back (an empty row: no trigger is given it) isn't
 /// drawn.
 pub fn kit_menu(key: &str, place: Place, close: fn(&mut Teams), entries: impl FnOnce(Menu) -> Menu) -> El {
+    kit_menu_tx(key, place, move |s, _| close(s), entries)
+}
+
+fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Copy + 'static, entries: impl FnOnce(Menu) -> Menu) -> El {
     let t = crate::look::Look::current();
     let menu = entries(Menu::new(key)).open(true);
     let menu = match place {

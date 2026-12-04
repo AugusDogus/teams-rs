@@ -307,7 +307,8 @@ fn right_click(rt: &mut Runtime<Teams>, key: &str) {
 
 #[test]
 fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
-    let mut rt = shown(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     rt.update(|s, _| {
@@ -363,7 +364,8 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
 /// would.
 #[test]
 fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
-    let mut rt = shown(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     rt.update(|s, _| s.focus_composer(Pane::Main));
@@ -405,7 +407,8 @@ fn shift_f10_and_the_menu_key_open_the_focused_fields_menu() {
     const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
     let shift = Mods { shift: true, ..Mods::default() };
     let menu = |rt: &Runtime<Teams>| rt.state.ui.menus.field_menu.map(|m| m.field);
-    let mut rt = shown(chat(DESIGN_REVIEW));
+    let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));
+    settle(&mut rt);
     rt.update(|s, _| s.focus_composer(Pane::Main));
     settle(&mut rt);
     press(&mut rt, Key::Function(10), shift);

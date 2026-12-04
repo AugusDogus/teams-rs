@@ -92,7 +92,8 @@ fn notice(rt: &Runtime<Teams>) -> String {
 
 #[test]
 fn a_fields_menu_opened_by_shift_f10_is_used_from_the_keyboard_end_to_end() {
-    let mut rt = shown(chat());
+    let mut rt = testing::runtime_with_field_menu(chat());
+    settle(&mut rt);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     // Something to paste, so Paste is lit (`p5_input` dims it on an empty

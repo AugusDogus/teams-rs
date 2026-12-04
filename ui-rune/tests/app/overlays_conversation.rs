@@ -22,14 +22,18 @@ fn shown(state: Teams) -> Runtime<Teams> {
 
 /// The design review open, judged as the live copy, its box focused, Sam
 /// known by name.
-fn review() -> Runtime<Teams> {
+fn review_state() -> Teams {
     let mut s = fixtures();
     s.svc.offline_mode = teams_core::api::Mode::Live;
     s.m.write().me = fixture_me();
     s.m.write().sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
-    let mut rt = shown(s);
+    s
+}
+
+fn review() -> Runtime<Teams> {
+    let mut rt = shown(review_state());
     rt.frame(1.0 / 60.0);
     rt
 }
@@ -220,7 +224,8 @@ fn right_click(rt: &mut Runtime<Teams>, key: &str) {
 
 #[test]
 fn a_text_fields_menu_closes_on_escape_and_a_press_off_it() {
-    let mut rt = review();
+    let mut rt = testing::runtime_with_field_menu(review_state());
+    settle(&mut rt);
     typed(&mut rt, "hello");
     right_click(&mut rt, "composer-input");
     assert!(rt.find("field-menu").is_some(), "the menu");

@@ -123,6 +123,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let sending = c.sending.is_some();
     let forward = pane == Pane::Forward;
     let suggested = super::suggested::hint(s, pane, t);
+    let spellcheck = s.m.read().prefs.spellcheck.unwrap_or(true);
     let mut field = text_input(&c.edit, FIELD)
         .key("composer-input")
         .label(if forward { "Optional message" } else { "Message" })
@@ -143,14 +144,12 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             false
         })
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
-        .on_secondary_press(move |s: &mut Teams, p, tx| s.open_composer_field_menu(pane, (p.x, p.y), tx));
-    let spelling = if s.m.read().prefs.spellcheck.unwrap_or(true) { super::spelling::marks(c, t.danger) } else { Vec::new() };
+        .spellcheck(spellcheck);
     if rich {
         let (mut spans, strikes) = decorations(&c.edit.text, t);
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.
-        spans.extend(spelling);
         spans.extend(super::chips::spans(&s.box_chips(pane), FIELD, s.box_chips_exact(pane)));
         let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
@@ -162,8 +161,6 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         for (start, end) in strikes {
             field = field.strike(start, end, None);
         }
-    } else {
-        field = field.decorations(spelling);
     }
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
     let field = super::art::grow(s, pane, field, FIELD, t.text, (1, 8));
