@@ -15,14 +15,15 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let end = words.len();
     let label = format!("{words}. Press Tab to insert the suggested draft.");
     let tab = Keybind::new(&["Tab"]).build(&t.kit);
+    let style = t.message_font(look::BODY);
     Some(
         text(words)
             .key("suggested-hint")
             .label(label)
-            .font(look::BODY)
+            .font(style)
             .color(t.tertiary)
             .wrap()
-            .max_h(look::BODY.line_px() * 16.0)
+            .max_h(style.line_px() * 16.0)
             .clip_rounded(0.0)
             .inline(
                 end,
@@ -167,7 +168,7 @@ fn preview(words: &str, t: &Look) -> El {
         .w_full()
         .max_h(160.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(words.to_owned()).font(look::BODY).color(t.secondary).wrap())
+        .child(text(words.to_owned()).font(t.message_font(look::BODY)).color(t.secondary).wrap())
 }
 
 fn action(label: &'static str, variant: ButtonVariant, t: &Look) -> El {

@@ -214,7 +214,7 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
         .map(|range| Span::new(range.start, range.end).bg(t.success.alpha(0.18), 1.0))
         .collect();
     let preview = rune::rich(proposal.words.clone(), changes)
-        .font(crate::look::BODY)
+        .font(t.message_font(crate::look::BODY))
         .color(t.text)
         .wrap();
     let label = if proposal.applying { "Applying edit…" } else { "Suggested edit" };

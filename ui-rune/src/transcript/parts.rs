@@ -38,6 +38,7 @@ const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 /// are drawn as names (and its emoji as characters, as the GPUI app's
 /// `text_with_names`).
 pub fn reply_card(reply: &ReplyContext, known: &[String], art: crate::html_view::Art, look: &Look) -> El {
+    let quote_style = look.message_font(QUOTE_TEXT);
     let mut preview: String = reply.preview.chars().take(200).collect();
     if preview.len() < reply.preview.len() {
         preview.push('…');
@@ -61,9 +62,9 @@ pub fn reply_card(reply: &ReplyContext, known: &[String], art: crate::html_view:
                 .gap(1.0)
                 .child(look.name(&reply.author).font(QUOTE_NAME).color(look.secondary))
                 .child(if look.streamer {
-                    look.with_names(known, &preview, QUOTE_TEXT, look.secondary, Some("q"))
+                    look.with_names(known, &preview, quote_style, look.secondary, Some("q"))
                 } else {
-                    crate::html_view::plain(&preview, QUOTE_TEXT, look.secondary, "q", look, art)
+                    crate::html_view::plain(&preview, quote_style, look.secondary, "q", look, art)
                 }),
         )
 }
@@ -106,7 +107,7 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &L
 /// A channel post's title, over its body, the `known` names in it drawn
 /// as names in streamer mode.
 pub fn subject(subject: &str, known: &[String], look: &Look) -> El {
-    col().pb(6.0).child(look.with_names(known, subject, SUBJECT, look.text, None))
+    col().pb(6.0).child(look.with_names(known, subject, look.message_font(SUBJECT), look.text, None))
 }
 
 /// The face a reaction key is drawn as: the classic six and the picker's

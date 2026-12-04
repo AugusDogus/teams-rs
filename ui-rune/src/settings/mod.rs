@@ -53,7 +53,7 @@ impl SettingsPage {
     /// matches (the GPUI app's).
     const ALL: [(SettingsPage, &'static str, &'static str); 5] = [
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
-        (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
+        (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message text size message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
         (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
         (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
@@ -243,6 +243,7 @@ pub enum Dial {
     Contrast,
     GlassOpacity,
     PanelAnimation,
+    MessageTextSize,
 }
 
 impl Dial {
@@ -251,6 +252,7 @@ impl Dial {
             Dial::Contrast => "contrast",
             Dial::GlassOpacity => "glass-opacity",
             Dial::PanelAnimation => "panel-animation",
+            Dial::MessageTextSize => "message-text-size",
         }
     }
 
@@ -259,6 +261,7 @@ impl Dial {
             Dial::Contrast => "Contrast",
             Dial::GlassOpacity => "Glass opacity",
             Dial::PanelAnimation => "Panel animation",
+            Dial::MessageTextSize => "Message text size",
         }
     }
 
@@ -268,6 +271,7 @@ impl Dial {
             Dial::Contrast => (50, 200, 1, 100),
             Dial::GlassOpacity => (40, 100, 1, 80),
             Dial::PanelAnimation => (0, 500, 10, teams_model::motion::PANEL_MS),
+            Dial::MessageTextSize => (12, 22, 1, crate::prefs::DEFAULT_MESSAGE_TEXT_SIZE),
         }
     }
 
@@ -276,6 +280,7 @@ impl Dial {
             Dial::Contrast => p.contrast,
             Dial::GlassOpacity => p.glass_opacity,
             Dial::PanelAnimation => p.panel_animation_ms.min(self.range().1),
+            Dial::MessageTextSize => p.message_text_size.clamp(self.range().0, self.range().1),
         }
     }
 
@@ -284,6 +289,7 @@ impl Dial {
         match self {
             Dial::PanelAnimation if value == 0 => "Off".into(),
             Dial::PanelAnimation => format!("{value} ms"),
+            Dial::MessageTextSize => format!("{value} pt"),
             _ => format!("{value}%"),
         }
     }
@@ -511,6 +517,7 @@ impl Teams {
             Dial::Contrast => p.contrast = value,
             Dial::GlassOpacity => p.glass_opacity = value,
             Dial::PanelAnimation => p.panel_animation_ms = value,
+            Dial::MessageTextSize => p.message_text_size = value,
         }
     }
 

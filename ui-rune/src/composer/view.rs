@@ -10,7 +10,7 @@
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
-use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
 use teams_core::util::{MarkupStyle, markup_spans};
 
@@ -30,8 +30,6 @@ pub const MAX_W: f32 = 900.0;
 const SIDE_PAD: f32 = 20.0;
 /// How far down its column the box starts.
 const BOX_TOP_GAP: f32 = 4.0;
-/// The box's text.
-const FIELD: TextStyle = look::BODY;
 
 /// The key of `pane`'s composer, whose height the transcript keeps clear
 /// below its last message.
@@ -124,7 +122,8 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let forward = pane == Pane::Forward;
     let suggested = super::suggested::hint(s, pane, t);
     let spellcheck = s.m.read().prefs.spellcheck.unwrap_or(true);
-    let mut field = text_input(&c.edit, FIELD)
+    let style = t.message_font(look::BODY);
+    let mut field = text_input(&c.edit, style)
         .key("composer-input")
         .label(if forward { "Optional message" } else { "Message" })
         .w_full()
@@ -150,7 +149,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.
-        spans.extend(super::chips::spans(&s.box_chips(pane), FIELD, s.box_chips_exact(pane)));
+        spans.extend(super::chips::spans(&s.box_chips(pane), style, s.box_chips_exact(pane)));
         let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
             let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };
@@ -163,7 +162,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         }
     }
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
-    let field = super::art::grow(s, pane, field, FIELD, t.text, (1, 8));
+    let field = super::art::grow(s, pane, field, style, t.text, (1, 8));
     let mut text_area = col().key("composer-text-area").w_full().min_h(70.0);
     if let Some(suggested) = suggested {
         text_area = text_area.child(suggested.w_full().inert()).child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));

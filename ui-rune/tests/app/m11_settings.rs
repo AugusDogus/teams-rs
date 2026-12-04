@@ -77,6 +77,33 @@ fn a_custom_accent_recolors_actions_and_can_restore_the_palette() {
 }
 
 #[test]
+fn message_text_size_updates_the_transcript_and_composer_without_zooming_chrome() {
+    let mut rt = review(fixtures());
+    let message = element(&rt, &format!("m-{LENA_LAST}")).path;
+    let body_height = |rt: &Runtime<Teams>| {
+        rt.elements().into_iter().find(|e| e.path.starts_with(&message) && e.key.as_deref() == Some("b0.0")).expect("message text").rect[3]
+    };
+    let height = body_height(&rt);
+    let composer = element(&rt, "composer-input").rect[3];
+    let sidebar = element(&rt, "sidebar-pane").rect[2];
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    reveal(&mut rt, "message-text-size");
+    rt.update(|_, tx| tx.focus("message-text-size", true));
+    settle(&mut rt);
+    press(&mut rt, Key::End, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.message_text_size, 22);
+    assert!(body_height(&rt) > height);
+    assert!(element(&rt, "composer-input").rect[3] > composer);
+    assert_eq!(element(&rt, "sidebar-pane").rect[2], sidebar);
+    assert_eq!(rt.zoom(), 1.0);
+    tap_shown(&mut rt, "message-text-size-reset");
+    settle(&mut rt);
+    assert!((body_height(&rt) - height).abs() < 0.1);
+}
+
+#[test]
 fn layout_controls_resize_the_window_and_change_message_spacing() {
     let mut rt = review(fixtures());
     let message = format!("m-{LENA_LAST}");

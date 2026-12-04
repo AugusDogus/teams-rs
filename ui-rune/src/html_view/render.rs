@@ -50,6 +50,7 @@ pub struct Ctx<'a> {
     /// The list the piece is drawn in, whose glide the wheel over a code
     /// block's sideways scroll keeps (`code_block`).
     within: Option<Surface>,
+    message: bool,
 }
 
 /// What a secondary press on a link opens.
@@ -67,7 +68,21 @@ pub const TABLE_ROW: &str = "tr:";
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None, within: None }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None, within: None, message: false }
+    }
+
+    pub fn message(mut self) -> Self {
+        self.message = true;
+        self
+    }
+
+    fn font(&self, style: TextStyle) -> TextStyle {
+        if self.message { self.look.message_font(style) } else { style }
+    }
+
+    pub fn code_block(&mut self, language: Option<&str>, code: &str) -> El {
+        let key = self.key();
+        styled_code_block(language, code, self.look, key, self.within, self.font(CODE))
     }
 
     /// The piece is drawn in `surface`'s list: the wheel over its code
@@ -139,17 +154,18 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
         }
         Block::List { start, items } => {
             let mut list = col();
+            let marker_style = cx.font(TEXT);
             let marker_width = match (depth, start) {
                 (0, Some(start)) => 8.0 * start.saturating_add(items.len().saturating_sub(1)).to_string().len() as f32 + 8.0,
                 (_, Some(_)) => 18.0,
                 (_, None) => 14.0,
-            };
+            } * (marker_style.size / TEXT.size);
             for (ix, item) in items.iter().enumerate() {
                 let marker = marker(*start, depth, ix);
                 list = list.child(
                     row()
                         .items_start()
-                        .child(row().w(marker_width).child(text(marker).font(TEXT).color(cx.color)))
+                        .child(row().w(marker_width).child(text(marker).font(marker_style).color(cx.color)))
                         .child(blocks_at(item, depth + 1, cx).grow(1.0).shrink()),
                 );
             }
@@ -159,10 +175,7 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
         Block::Table(rows) => table(rows, cx),
         // The renderer's `border`, which the GPUI app sets to the theme's.
         Block::Rule => el().h(2.0).fill(cx.look.border),
-        Block::Code { language, code } => {
-            let key = cx.key();
-            code_block(language.as_deref(), code, cx.look, key, cx.within)
-        }
+        Block::Code { language, code } => cx.code_block(language.as_deref(), code),
     }
 }
 
@@ -255,6 +268,10 @@ fn table(rows: &[Vec<Inline>], cx: &mut Ctx) -> El {
 /// `within`'s list, the wheel up and down over it glides that list (rune
 /// gives the wheel to the nearest scroll view, the code's sideways one).
 pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String, within: Option<Surface>) -> El {
+    styled_code_block(language, code, look, key, within, CODE)
+}
+
+fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: String, within: Option<Surface>, style: TextStyle) -> El {
     let lang = language.map(str::to_ascii_lowercase).filter(|l| !matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt"));
     let label = match &lang {
         None => "Plain Text".to_owned(),
@@ -287,7 +304,7 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String, 
         .child(copy);
     let body = rich(if code.is_empty() { " ".to_owned() } else { code.to_owned() }, spans)
         .key(key)
-        .font(CODE)
+        .font(style)
         .color(look.code_text)
         .selectable(true)
         .selection_color(look.selection);
@@ -308,6 +325,7 @@ pub fn code_block(language: Option<&str>, code: &str, look: &Look, key: String, 
 /// their pictures (`emoji`). In streamer mode a run with a mention is
 /// drawn word by word instead ([`inline_words`]).
 fn inline_el(inline: &Inline, style: TextStyle, color: Color, cx: &mut Ctx) -> El {
+    let style = cx.font(style);
     if cx.look.streamer && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Mention(_))) {
         return inline_words(inline, style, color, cx);
     }

@@ -29,6 +29,9 @@ pub const FILE: &str = "prefs.json";
 pub const INTERFACE_ZOOMS: [u16; 7] = [80, 90, 100, 110, 125, 140, 150];
 const DEFAULT_INTERFACE_ZOOM: u16 = 100;
 
+pub(crate) const DEFAULT_MESSAGE_TEXT_SIZE: u16 = 14;
+
+fn default_message_text_size(size: &u16) -> bool { *size == DEFAULT_MESSAGE_TEXT_SIZE }
 fn default_zoom(zoom: &u16) -> bool { *zoom == DEFAULT_INTERFACE_ZOOM }
 fn enabled(on: &bool) -> bool { *on }
 fn disabled(on: &bool) -> bool { !*on }
@@ -57,6 +60,8 @@ pub struct Prefs {
     pub animate_media: bool,
     #[serde(skip_serializing_if = "MessageSpacing::is_default")]
     pub message_spacing: MessageSpacing,
+    #[serde(skip_serializing_if = "default_message_text_size")]
+    pub message_text_size: u16,
     /// Floating surfaces as frosted glass: this window's own choice (the
     /// GPUI app's are always glass), written only once made; `None` is the
     /// theme's default, off for OpenCode's and on for a palette.
@@ -201,6 +206,7 @@ impl Default for Prefs {
             reduce_motion: false,
             animate_media: true,
             message_spacing: MessageSpacing::Standard,
+            message_text_size: DEFAULT_MESSAGE_TEXT_SIZE,
             glass: None,
             sidebar_w: SIDEBAR_W,
             teams_in_sidebar: None,

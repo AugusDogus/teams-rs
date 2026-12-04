@@ -31,6 +31,7 @@ pub struct Look {
     /// Streamer mode: names scrambled and blurred, pictures blurred
     /// (`streamer`).
     pub streamer: bool,
+    message_text_scale: f32,
     /// Whether floating surfaces (menus, dialogs, notices) are frosted
     /// glass ([`model::Theme::glass_surface`]) rather than the Kit's
     /// opaque raised surfaces.
@@ -228,6 +229,7 @@ struct Key {
     glass: Option<bool>,
     accent: Option<String>,
     panel_animation_ms: u16,
+    message_text_size: u16,
     streamer: bool,
     srgb: bool,
 }
@@ -251,6 +253,7 @@ impl Look {
             glass: prefs.glass,
             accent: prefs.accent_color.clone(),
             panel_animation_ms: prefs.panel_animation_ms,
+            message_text_size: crate::settings::Dial::MessageTextSize.get(prefs),
             streamer: prefs.streamer_mode,
             srgb: rune::theme::blends_srgb(),
         };
@@ -284,9 +287,18 @@ impl Look {
         if let Some(accent) = prefs.accent_color.as_deref().and_then(rune_kit::Hsv::from_hex) {
             look.apply_accent(accent);
         }
+        look.message_text_scale = f32::from(crate::settings::Dial::MessageTextSize.get(prefs)) / f32::from(crate::prefs::DEFAULT_MESSAGE_TEXT_SIZE);
         let ms = prefs.panel_animation_ms.min(crate::settings::Dial::PanelAnimation.range().1);
         look.kit.motion.disclosure = if ms == 0 { rune::Spring::NONE } else { look.kit.motion.disclosure.with_duration(f32::from(ms) / 1000.0) };
         look
+    }
+
+    pub fn message_font(&self, style: TextStyle) -> TextStyle {
+        TextStyle {
+            size: style.size * self.message_text_scale,
+            line_height: style.line_height * self.message_text_scale,
+            ..style
+        }
     }
 
     fn apply_accent(&mut self, choice: rune_kit::Hsv) {
@@ -322,6 +334,7 @@ impl Look {
             dark,
             rev,
             streamer: false,
+            message_text_scale: 1.0,
             glass,
             canvas: c.bg_base,
             sidebar: c.bg_deep,
@@ -402,6 +415,7 @@ impl Look {
             dark: t.is_dark,
             rev,
             streamer: false,
+            message_text_scale: 1.0,
             glass,
             canvas: color(t.canvas),
             sidebar: color(t.sidebar),

@@ -252,6 +252,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
             t,
             "Typography",
             vec![
+                setting_row(t, "row-message-text-size", "Message text size", "Resize message text and the composer independently of interface zoom.", slider(s, Dial::MessageTextSize, t)),
                 setting_row(t, "row-ui-font", "Interface font", "Everything outside code blocks, in front of Inter.", ui_font),
                 setting_row(t, "row-mono-font", "Monospace font", "Code blocks, diffs and file previews, in front of IBM Plex Mono.", mono_font),
             ],

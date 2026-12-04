@@ -54,8 +54,8 @@ pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit:
     let mut placed = vec![false; m.images.len()];
     for (n, segment) in segments(&m.html).into_iter().enumerate() {
         let piece = match segment {
-            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).menu_of(pane, &m.id).emoji_art(art).within(Surface::Transcript(pane))),
-            Segment::Code { language, code } => html_view::code_block(language.as_deref(), &code, look, format!("b{n}.0"), Some(Surface::Transcript(pane))),
+            Segment::Html(h) => html_view::piece(&h, &mut Ctx::new(look, color, format!("b{n}")).message().menu_of(pane, &m.id).emoji_art(art).within(Surface::Transcript(pane))),
+            Segment::Code { language, code } => Ctx::new(look, color, format!("b{n}")).message().within(Surface::Transcript(pane)).code_block(language.as_deref(), &code),
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {
                     placed[k] = true;
