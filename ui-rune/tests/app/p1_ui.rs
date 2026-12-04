@@ -143,7 +143,7 @@ fn a_menu_is_there_at_once_and_fades_out_as_the_kits_do() {
     let menu = element(&rt, "sidebar-menu");
     assert!((menu.opacity - 1.0).abs() < 0.01 && menu.rect == menu.target, "whole at once, where it rests: {} {:?} {:?}", menu.opacity, menu.rect, menu.target);
     // A press off it closes it; it fades out, gone within 0.3 s.
-    tap(&mut rt, "sidebar-menu-backdrop");
+    tap(&mut rt, "sidebar-scrim");
     assert!(rt.find("sidebar-menu").is_none(), "closed");
     assert!(rt.elements().iter().any(|e| e.exiting && e.key.as_deref() == Some("sidebar-menu")), "fading out");
     wait(&mut rt, 0.3);
@@ -332,6 +332,7 @@ fn the_mute_submenu_mutes_the_row_it_was_opened_on() {
     // Its submenu comes out on hover.
     let (x, y) = rt.find("sidebar-menu-mute").unwrap_or_default();
     rt.pointer_move(x, y);
+    wait(&mut rt, 0.4);
     settle(&mut rt);
     tap(&mut rt, "sidebar-mute-1");
     assert!(rt.state.ui.layers.sidebar_menu.is_none(), "closed at once");

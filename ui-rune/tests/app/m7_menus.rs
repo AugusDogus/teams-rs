@@ -91,12 +91,14 @@ fn a_secondary_press_on_a_chat_row_opens_its_menu_where_it_landed() {
     // a plain row puts it away.
     let (sx, sy) = rt.find("sidebar-menu-sections").expect("sections row");
     rt.pointer_move(sx, sy);
+    testing::at_rest(&mut rt, 0.4);
     settle(&mut rt);
     assert!(rt.find("sidebar-section-fx-pinned").is_some() && rt.find("sidebar-section-new").is_some() && rt.find("sidebar-section-remove").is_some());
     let (rx, ry) = rt.find("sidebar-menu-hide").expect("hide row");
     rt.pointer_move(rx, ry);
+    testing::at_rest(&mut rt, 0.4);
     settle(&mut rt);
-    assert!(rt.find("sidebar-submenu").is_none(), "a plain row's hover puts the submenu away");
+    assert!(rt.find("sidebar-section-new").is_none(), "a plain row's hover puts the submenu away");
 
     // A press off the menu closes it, as does a secondary press off it.
     rt.pointer_move(1000.0, 700.0);

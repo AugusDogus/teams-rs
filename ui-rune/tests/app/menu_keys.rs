@@ -432,10 +432,13 @@ fn a_sidebar_rows_submenu_comes_out_on_right_and_goes_on_left() {
     key(&mut rt, Key::Left);
     assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().and_then(|m| m.open), None, "Left puts it away");
     assert_eq!(lit(&rt).as_deref(), Some("Move to section"), "the keyboard back on its row");
-    // Enter brings it out too; Escape closes the whole menu.
+    // Enter brings it out too. Escape returns to the parent menu first.
     key(&mut rt, Key::Enter);
     assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().and_then(|m| m.open), Some(teams_rune::SubMenu::Sections));
     assert_eq!(lit(&rt).as_deref(), Some("Pinned"));
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.ui.layers.sidebar_menu.as_ref().and_then(|m| m.open), None);
+    assert_eq!(focused_label(&rt).as_deref(), Some("Move to section"));
     key(&mut rt, Key::Escape);
     assert_eq!(rt.state.ui.layers.top(), None, "Escape closes the menu");
 
