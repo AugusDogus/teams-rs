@@ -260,7 +260,8 @@ impl Teams {
     /// A gesture on empty time (the columns behind the events): a press
     /// starts blocking out a window from its quarter hour, the pointer
     /// stretches it, and the release opens the new event's form for it
-    /// (half an hour at least).
+    /// (half an hour at least). A second click opens the default half hour
+    /// on release, so the opening click cannot dismiss the form.
     fn drag_on_empty_time(&mut self, d: &mut Drag) {
         let (start, _) = self.ui.cal.range();
         let days = self.ui.cal.view.columns();
@@ -269,16 +270,10 @@ impl Teams {
         }
         let colw = d.w / days as f32;
         match d.phase {
-            Phase::Down if d.clicks == 1 => {
+            Phase::Down if d.clicks <= 2 => {
                 let col = ((d.x / colw).floor().max(0.0) as i64).min(days - 1);
                 let day = start + Duration::days(col);
                 self.ui.cal.drag = Some(cal::CalDrag::create(col as usize, day, cal::minute_at(d.y)));
-            }
-            Phase::Down if d.clicks == 2 => {
-                let col = ((d.x / colw).floor().max(0.0) as i64).min(days - 1);
-                let day = start + Duration::days(col);
-                let start = cal::at_minute(day, cal::minute_at(d.y).min(24 * 60 - 30));
-                self.open_compact_event(start, start + Duration::minutes(30));
             }
             Phase::Down => {}
             Phase::Move => {
@@ -288,7 +283,8 @@ impl Teams {
             }
             Phase::Up => {
                 let Some(drag) = self.ui.cal.drag.take() else { return };
-                if d.cancelled() {
+                let selected_range = matches!(&drag, cal::CalDrag::Create { anchor_min, cur_min, .. } if anchor_min != cur_min);
+                if d.cancelled() || (!selected_range && d.clicks != 2) {
                     return;
                 }
                 if let cal::Released::NewEvent(a, b) = drag.release() {

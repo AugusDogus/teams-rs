@@ -413,6 +413,30 @@ fn the_compact_event_form_fits_beside_or_above_its_slot() {
 }
 
 #[test]
+fn an_empty_slot_opens_a_compact_form_on_a_double_click() {
+    let mut rt = shown(CalView::WorkWeek);
+    let [left, top, width, _] = rect(&rt, "cal-cols");
+    let (x, y) = (left + width * 0.5, top + 11.0 * HOUR_H + 3.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.new_event_draft().is_none());
+
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("new-event-compact").is_some());
+    assert_eq!(rt.state.new_event_draft().map(|d| (d.start, d.end)), Some((at(day(28), 11, 0), at(day(28), 11, 30))));
+
+    rt.pointer_move(x + 30.0, y + 45.0);
+    rt.pointer_down(x + 30.0, y + 45.0);
+    rt.pointer_up(x + 30.0, y + 45.0);
+    settle(&mut rt);
+    assert!(rt.state.new_event_draft().is_none(), "an outside click dismisses the untitled form");
+}
+
+#[test]
 fn the_compact_form_edits_its_draft_before_expanding() {
     use teams_model::new_event::EventPicker;
 
