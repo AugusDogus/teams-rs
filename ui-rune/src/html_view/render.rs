@@ -137,14 +137,19 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
             let style = TextStyle::new(size, weight).lh((size * 1.618_f32).round());
             col().pb(4.8).child(inline_el(inline, style, cx.color, cx))
         }
-        Block::List { ordered, items } => {
+        Block::List { start, items } => {
             let mut list = col();
+            let marker_width = match (depth, start) {
+                (0, Some(start)) => 8.0 * start.saturating_add(items.len().saturating_sub(1)).to_string().len() as f32 + 8.0,
+                (_, Some(_)) => 18.0,
+                (_, None) => 14.0,
+            };
             for (ix, item) in items.iter().enumerate() {
-                let marker = marker(*ordered, depth, ix);
+                let marker = marker(*start, depth, ix);
                 list = list.child(
                     row()
                         .items_start()
-                        .child(text(marker).font(TEXT).color(cx.color))
+                        .child(row().w(marker_width).child(text(marker).font(TEXT).color(cx.color)))
                         .child(blocks_at(item, depth + 1, cx).grow(1.0).shrink()),
                 );
             }
@@ -163,13 +168,14 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
 
 /// A list item's marker, as the renderer words it: `1.` at the top level,
 /// then `A.` and `a.`; bullets by depth.
-fn marker(ordered: bool, depth: usize, ix: usize) -> String {
-    if !ordered {
+fn marker(start: Option<usize>, depth: usize, ix: usize) -> String {
+    let Some(start) = start else {
         return format!("{} ", BULLETS[depth.min(BULLETS.len() - 1)]);
-    }
-    let letters = |set: &str| set.chars().nth(ix % set.len()).unwrap_or('?');
+    };
+    let number = start.saturating_add(ix);
+    let letters = |set: &str| set.chars().nth(number.saturating_sub(1) % set.len()).unwrap_or('?');
     match depth {
-        0 => format!("{}. ", ix + 1),
+        0 => format!("{number}. "),
         1 => format!("{}. ", letters(UPPER)),
         _ => format!("{}. ", letters(LOWER)),
     }
@@ -348,7 +354,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
                 targets.push((start..end, href.clone()));
                 span.color(accent).underline(accent)
             }
-            Mark::Mention(_) => span.color(accent),
+            Mark::Mention(_) => span.weight(500.0).color(look.chip_ink(teams_model::theme::chip::Kind::Mention, color)),
             Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
             // Drawn by `emoji::draw`, whose spans go last.
             Mark::Emoji(..) => continue,
@@ -453,11 +459,12 @@ mod tests {
 
     #[test]
     fn list_markers_number_then_letter_by_depth() {
-        assert_eq!(marker(true, 0, 1), "2. ");
-        assert_eq!(marker(true, 1, 2), "C. ");
-        assert_eq!(marker(true, 2, 0), "a. ");
-        assert_eq!(marker(false, 0, 9), "• ");
-        assert_eq!(marker(false, 7, 0), "⁃ ");
+        assert_eq!(marker(Some(1), 0, 1), "2. ");
+        assert_eq!(marker(Some(9), 0, 1), "10. ");
+        assert_eq!(marker(Some(1), 1, 2), "C. ");
+        assert_eq!(marker(Some(1), 2, 0), "a. ");
+        assert_eq!(marker(None, 0, 9), "• ");
+        assert_eq!(marker(None, 7, 0), "⁃ ");
     }
 
     #[test]

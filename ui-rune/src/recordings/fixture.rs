@@ -58,8 +58,8 @@ const CALLS: [Call; 3] = [
         share: false,
     },
     Call {
-        dir: "2026-10-21 11.15 Fixture 1_1",
-        title: "Fixture 1:1",
+        dir: "2026-10-21 11.15 Project check-in",
+        title: "Project check-in",
         started: "2026-10-21T11:15:00+00:00",
         people: &["Alex Brandt", "Sam Lowe"],
         ms: 2_000,

@@ -16,8 +16,10 @@
 
 mod add_theme;
 pub(crate) mod agents;
+mod audio;
 mod appearance;
 mod camera;
+mod keybindings;
 pub mod scenes;
 mod view;
 
@@ -41,6 +43,7 @@ use crate::state::{Pane, Teams};
 pub enum SettingsPage {
     General,
     Appearance,
+    Keybindings,
     Calls,
     Agents,
 }
@@ -48,9 +51,10 @@ pub enum SettingsPage {
 impl SettingsPage {
     /// The pages in the sidebar's order, with the words the search field
     /// matches (the GPUI app's).
-    const ALL: [(SettingsPage, &'static str, &'static str); 4] = [
+    const ALL: [(SettingsPage, &'static str, &'static str); 5] = [
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
         (SettingsPage::Appearance, "Appearance", "appearance theme dark light system"),
+        (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
         (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
     ];
@@ -63,6 +67,7 @@ impl SettingsPage {
         match self {
             SettingsPage::General => &crate::icons::SETTINGS,
             SettingsPage::Appearance => &crate::icons::APPEARANCE,
+            SettingsPage::Keybindings => &crate::icons::KEYBOARD,
             SettingsPage::Calls => &crate::icons::PHONE,
             SettingsPage::Agents => &crate::icons::USERS,
         }
@@ -78,6 +83,7 @@ pub fn visible_pages(query: &str) -> impl Iterator<Item = (SettingsPage, &'stati
 /// The settings' own state.
 #[derive(Default)]
 pub struct SettingsUi {
+    key_edit: Option<keybindings::Edit>,
     /// The page showing; `None` while the settings are closed.
     pub page: Option<SettingsPage>,
     /// The sidebar's search field.
@@ -93,14 +99,16 @@ pub struct SettingsUi {
     pub fonts_drawn: Option<(String, String)>,
     /// Who teams-client's MCP server has let in, read when Agents shows.
     pub agents: Agents,
+    pub draft_feed_url: TextEdit,
+    pub draft_feed_token: TextEdit,
     /// The Add theme dialog's Open VSX field, and what it found (kept
     /// between openings, as the GPUI app keeps them).
     pub theme_search: TextEdit,
     pub vsx: ThemeSearch,
-    /// Calls' camera preview, while it runs, and whether its background
-    /// list is open.
+    /// Calls' camera preview while it runs.
     pub camera: Option<SettingsCamera>,
-    pub background_open: bool,
+    #[cfg(feature = "calls")]
+    pub audio: audio::Audio,
 }
 
 /// A preference that is on or off, with the switch Settings draws for it
@@ -109,11 +117,15 @@ pub struct SettingsUi {
 pub enum Toggle {
     MeetingWindow,
     ReadReceipts,
+    TeamsInSidebar,
+    MessageBubbles,
     Notifications,
     MeetingReminders,
     NotificationSound,
     AlwaysActive,
     RichText,
+    Spellcheck,
+    ConfirmDelete,
     AnonymiseFiles,
     StreamerMode,
     RecordCalls,
@@ -121,14 +133,18 @@ pub enum Toggle {
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 11] = [
+    pub const ALL: [Toggle; 15] = [
         Toggle::MeetingWindow,
         Toggle::ReadReceipts,
+        Toggle::TeamsInSidebar,
+        Toggle::MessageBubbles,
         Toggle::Notifications,
         Toggle::MeetingReminders,
         Toggle::NotificationSound,
         Toggle::AlwaysActive,
         Toggle::RichText,
+        Toggle::Spellcheck,
+        Toggle::ConfirmDelete,
         Toggle::AnonymiseFiles,
         Toggle::StreamerMode,
         Toggle::RecordCalls,
@@ -140,11 +156,15 @@ impl Toggle {
         match self {
             Toggle::MeetingWindow => "meeting-window-toggle",
             Toggle::ReadReceipts => "read-receipts-toggle",
+            Toggle::TeamsInSidebar => "teams-in-sidebar-toggle",
+            Toggle::MessageBubbles => "own-bubbles-toggle",
             Toggle::Notifications => "notifications-toggle",
             Toggle::MeetingReminders => "meeting-reminders-toggle",
             Toggle::NotificationSound => "notification-sound-toggle",
             Toggle::AlwaysActive => "always-active-toggle",
             Toggle::RichText => "composer-rich-text-toggle",
+            Toggle::Spellcheck => "spellcheck-toggle",
+            Toggle::ConfirmDelete => "confirm-delete-toggle",
             Toggle::AnonymiseFiles => "anonymise-files-toggle",
             Toggle::StreamerMode => "streamer-mode-toggle",
             Toggle::RecordCalls => "record-calls-toggle",
@@ -165,11 +185,15 @@ impl Toggle {
         match self {
             Toggle::MeetingWindow => p.meeting_window,
             Toggle::ReadReceipts => p.read_receipts,
+            Toggle::TeamsInSidebar => p.teams_in_sidebar.unwrap_or(false),
+            Toggle::MessageBubbles => p.own_bubbles.unwrap_or(false),
             Toggle::Notifications => p.notifications,
             Toggle::MeetingReminders => p.meeting_reminders,
             Toggle::NotificationSound => p.notification_sound,
             Toggle::AlwaysActive => p.always_active,
             Toggle::RichText => p.composer_rich_text,
+            Toggle::Spellcheck => p.spellcheck.unwrap_or(true),
+            Toggle::ConfirmDelete => p.confirm_delete.unwrap_or(true),
             Toggle::AnonymiseFiles => p.anonymise_file_names,
             Toggle::StreamerMode => p.streamer_mode,
             Toggle::RecordCalls => p.record_calls,
@@ -181,11 +205,15 @@ impl Toggle {
         match self {
             Toggle::MeetingWindow => &mut p.meeting_window,
             Toggle::ReadReceipts => &mut p.read_receipts,
+            Toggle::TeamsInSidebar => p.teams_in_sidebar.get_or_insert(false),
+            Toggle::MessageBubbles => p.own_bubbles.get_or_insert(false),
             Toggle::Notifications => &mut p.notifications,
             Toggle::MeetingReminders => &mut p.meeting_reminders,
             Toggle::NotificationSound => &mut p.notification_sound,
             Toggle::AlwaysActive => &mut p.always_active,
             Toggle::RichText => &mut p.composer_rich_text,
+            Toggle::Spellcheck => p.spellcheck.get_or_insert(true),
+            Toggle::ConfirmDelete => p.confirm_delete.get_or_insert(true),
             Toggle::AnonymiseFiles => &mut p.anonymise_file_names,
             Toggle::StreamerMode => &mut p.streamer_mode,
             Toggle::RecordCalls => &mut p.record_calls,
@@ -301,15 +329,18 @@ impl Teams {
     pub fn show_settings_page(&mut self, page: SettingsPage) {
         let ui = &mut self.ui.settings;
         ui.page = Some(page);
+        ui.key_edit = None;
         ui.ui_font.close();
         ui.mono_font.close();
-        ui.background_open = false;
         if page != SettingsPage::Calls {
             ui.camera = None;
         }
         match page {
             SettingsPage::Appearance if ui.fonts.is_none() => ui.fonts = Some(crate::fonts::installed_families()),
-            SettingsPage::Agents => ui.agents = agents::read(&self.svc.cache),
+            SettingsPage::Agents => {
+                ui.agents = agents::read(&self.svc.cache);
+                self.fill_draft_feed_settings();
+            }
             SettingsPage::Calls => self.list_call_devices(),
             _ => {}
         }
@@ -330,11 +361,11 @@ impl Teams {
     pub fn leave_settings(&mut self) {
         let ui = &mut self.ui.settings;
         ui.page = None;
+        ui.key_edit = None;
         ui.search.focused = false;
         ui.theme_search.focused = false;
         ui.ui_font.close();
         ui.mono_font.close();
-        ui.background_open = false;
         ui.camera = None;
     }
 
@@ -428,6 +459,10 @@ impl Teams {
                 self.mark_open_read(Pane::Main);
             }
             Toggle::AlwaysActive => self.report_activity(true),
+            Toggle::TeamsInSidebar => {
+                self.ui.shell.reset_sidebar_scroll = true;
+                self.refresh_sidebar();
+            }
             Toggle::RichText => self.set_composer_rich_text(on),
             Toggle::MeetingReminders if on => self.reminders_turned_on(),
             Toggle::RecordCalls if on => self.record_calls_turned_on(),
@@ -506,7 +541,8 @@ mod tests {
     #[test]
     fn the_search_leaves_the_pages_its_words_name() {
         let shown = |q: &str| visible_pages(q).map(|(p, _)| p).collect::<Vec<_>>();
-        assert_eq!(shown("").len(), 4);
+        assert_eq!(shown("").len(), 5);
+        assert_eq!(shown("shortcuts"), [SettingsPage::Keybindings]);
         assert_eq!(shown("theme"), [SettingsPage::Appearance]);
         assert_eq!(shown("meetings"), [SettingsPage::General, SettingsPage::Calls]);
         assert_eq!(shown("mcp"), [SettingsPage::Agents]);

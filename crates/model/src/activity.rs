@@ -98,6 +98,7 @@ pub struct ActivityVm {
     pub when: String,
     /// The message's text as the service previews it.
     pub preview: String,
+    pub parent: Option<String>,
     /// The chat or channel it happened in.
     pub thread_id: String,
     pub message_id: Option<String>,
@@ -340,6 +341,7 @@ fn activity_row(m: &Message) -> Option<ActivityVm> {
         actor_id,
         when,
         preview: field("messagePreview").unwrap_or_default().replace("\r\n", " ").split_whitespace().collect::<Vec<_>>().join(" "),
+        parent: field("parentMessageSubject").or_else(|| field("parentMessagePreview")),
         thread_id: field("sourceThreadId").unwrap_or_default(),
         message_id: field("sourceMessageId").filter(|id| id != "1"),
         reply_chain_id: field("sourceReplyChainId"),
@@ -369,6 +371,8 @@ pub struct FollowedThread {
     pub channel_id: String,
     pub channel_name: String,
     pub root_id: String,
+    pub title: String,
+    pub latest_ms: i64,
     /// The newest reply's id and time.
     pub latest_id: i64,
     pub latest_time: String,
@@ -389,6 +393,8 @@ pub fn followed_threads(msgs: Vec<Message>, title: &dyn Fn(&str) -> Option<Strin
             feed_id: a.id.clone(),
             channel_id: a.thread_id.clone(),
             root_id: a.reply_chain_id.clone().or_else(|| a.message_id.clone()).unwrap_or_default(),
+            title: a.parent.as_deref().unwrap_or(&a.preview).split_whitespace().collect::<Vec<_>>().join(" "),
+            latest_ms: a.when_ms,
             latest_id: a.message_id.as_deref().and_then(|m| m.parse().ok()).unwrap_or(0),
             latest_time: a.when.clone(),
             actor: a.actor.clone(),
@@ -523,6 +529,7 @@ mod tests {
             actor_id: Some("fx-lena".into()),
             when: String::new(),
             preview: String::new(),
+            parent: None,
             thread_id: thread.into(),
             message_id: message.map(str::to_owned),
             reply_chain_id: chain.map(str::to_owned),

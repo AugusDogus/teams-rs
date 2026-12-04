@@ -83,7 +83,7 @@ pub fn bare_pictures(m: &MessageVm, media: &Media, look: &Look, lit: &[String]) 
 
 /// Whether a message is pictures alone: no text, no quote, no recording.
 pub fn image_only(m: &MessageVm) -> bool {
-    m.standalone_emoji.is_none()
+    m.only_emoji.is_empty()
         && m.reply.is_none()
         && m.recording.is_none()
         && !m.images.is_empty()

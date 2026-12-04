@@ -1,0 +1,121 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use rune::{Color, El, SurfaceFit, Tx, col, el, icon, row, text};
+use teams_model::call::Background;
+
+use crate::icons;
+use crate::look::{self, Look};
+use crate::media::Pic;
+use crate::state::Teams;
+
+pub(crate) fn pictures_dir() -> PathBuf {
+    teams_core::store::data_root().join("backgrounds")
+}
+
+/// Save a validated picture under its own name, reusing a byte-identical copy.
+pub(crate) fn keep_picture(source: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+    use std::io::Write as _;
+
+    let bytes = std::fs::read(source).context("read the background picture")?;
+    let format = image::guess_format(&bytes).context("identify the background picture")?;
+    anyhow::ensure!(matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg), "choose a PNG or JPEG picture");
+    image::ImageReader::with_format(std::io::Cursor::new(&bytes), format).into_dimensions().context("read the background dimensions")?;
+    std::fs::create_dir_all(dir).context("create the backgrounds folder")?;
+    let stem = source.file_stem().and_then(|name| name.to_str()).unwrap_or("Background");
+    let extension = format.extensions_str()[0];
+    for index in 1..1000 {
+        let name = if index == 1 { format!("{stem}.{extension}") } else { format!("{stem}-{index}.{extension}") };
+        let target = dir.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(&bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&target);
+                    return Err(error).context("save the background picture");
+                }
+                return Ok(target);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&target).is_ok_and(|saved| saved == bytes) {
+                    return Ok(target);
+                }
+            }
+            Err(error) => return Err(error).context("open a file in the backgrounds folder"),
+        }
+    }
+    anyhow::bail!("the backgrounds folder already has 999 pictures named {stem}")
+}
+
+impl Teams {
+    pub(crate) fn background_pictures(&self) -> Vec<PathBuf> {
+        let model = self.m.read();
+        let mut pictures = model.prefs.camera_pictures.clone();
+        if let Background::Image(path) = &model.prefs.camera_background
+            && !pictures.contains(path)
+        {
+            pictures.push(path.clone());
+        }
+        pictures
+    }
+
+    fn remove_background_picture(&mut self, picture: &Path) {
+        let path = picture.to_path_buf();
+        if self.camera_background() == Background::Image(path.clone()) {
+            self.set_camera_background(Background::Blur);
+            if self.camera_background() == Background::Image(path.clone()) {
+                return;
+            }
+        }
+        self.m.write().prefs.camera_pictures.retain(|entry| *entry != path);
+        if self.svc.live() && teams_core::store::persists() && picture.parent() == Some(pictures_dir().as_path()) {
+            if let Err(error) = std::fs::remove_file(picture)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                self.notify(format!("The background was removed from the gallery. Its copy could not be deleted ({error})."));
+            }
+        }
+        self.prefs_changed();
+    }
+}
+
+pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> El {
+    let current = s.camera_background();
+    let height = (width * 9.0 / 16.0).round();
+    let role = if prefix == "call-video-bg" { "menuitem" } else { "button" };
+    let tile = |key, label: String, selected, face: El| {
+        t.kit.interactive(col().key(key).role(role).label(label).focusable(true).size(width, height).radius(8.0)
+            .fill(t.overlay).border(2.0, if selected { t.accent } else { Color::TRANSPARENT }).clip_rounded(8.0))
+            .child(face)
+    };
+    let symbol = |glyph, word| {
+        col().center().h_full().w_full().gap(2.0)
+            .child(icon(glyph, 14.0).color(t.secondary)).child(text(word).font(look::META).color(t.text))
+    };
+    let mut gallery = row().key(format!("{prefix}-gallery")).w_full().flex_wrap().gap(6.0)
+        .child(tile(format!("{prefix}-"), "None".into(), current == Background::Off, symbol(&icons::BAN, "None"))
+            .on_press(|s: &mut Teams| s.set_camera_background(Background::Off)))
+        .child(tile(format!("{prefix}-blur"), "Blur".into(), current == Background::Blur, symbol(&icons::DROPLET, "Blur"))
+            .on_press(|s: &mut Teams| s.set_camera_background(Background::Blur)));
+    for (index, path) in s.background_pictures().into_iter().enumerate() {
+        let background = Background::Image(path.clone());
+        let label = background.label();
+        let pic = Pic::Local(path.to_string_lossy().into_owned());
+        let face = match s.m.read().media.picture(&pic) {
+            Some(picture) => el().size(width, height).pixels_fit(picture.pixels(), SurfaceFit::Fill).inert(),
+            None => col().center().w_full().h_full().child(text(&label).font(look::META).color(t.text).truncate()),
+        };
+        let on = current == background;
+        let pick = tile(format!("{prefix}-picture-{index}"), label.clone(), on, face)
+            .on_press(move |s: &mut Teams| s.set_camera_background(background.clone()));
+        let remove = format!("Remove {label}");
+        let remove = rune_kit::IconButton::new(t.kit.glyph.close).label(&remove).help(&remove)
+            .on_press(move |s: &mut Teams| s.remove_background_picture(&path)).build(&t.kit)
+            .key(format!("{prefix}-remove-{index}")).pin(None, Some(2.0), Some(2.0), None).size(18.0, 18.0);
+        gallery = gallery.child(el().key(format!("{prefix}-asset-{index}")).size(width, height).child(pick).child(remove).on_mount(move |s: &mut Teams, _| {
+            s.want_picture(&pic);
+        }));
+    }
+    gallery.child(tile(format!("{prefix}-pick"), "Add picture".into(), false, symbol(&icons::PLUS, "Add"))
+        .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx)))
+}

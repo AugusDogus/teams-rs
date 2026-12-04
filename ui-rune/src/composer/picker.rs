@@ -9,6 +9,8 @@
 use teams_core::util::Mention;
 use teams_model::composer::{mention_matches, mention_query, named_people};
 
+use teams_model::emoji_completion::{emoji_closed, emoji_hits, emoji_query, in_code};
+
 use crate::state::{Pane, Teams};
 
 /// The picker's state: where its query starts and the caret was, what it
@@ -28,6 +30,7 @@ pub struct Picker {
 pub enum PickerItem {
     /// A person: object id and name.
     Person { id: String, name: String },
+    Emoji { id: String, name: String },
 }
 
 impl Teams {
@@ -121,6 +124,20 @@ impl Teams {
         true
     }
 
+    /// Recognize the names that are pasted or inserted into the composer.
+    pub fn note_named_mentions(&mut self, pane: Pane, words: &str) {
+        if !words.contains('@') {
+            return;
+        }
+        let candidates = self.mention_candidates(pane);
+        let mentions = &mut self.composer_mut(pane).mentions;
+        for mention in teams_model::composer::mentions_named(words, &candidates) {
+            if !mentions.iter().any(|have| have.name == mention.name && have.mri == mention.mri) {
+                mentions.push(mention);
+            }
+        }
+    }
+
     /// The picker from the box's text and caret: an `@query` offers the
     /// people it matches; anything else closes it.
     pub fn update_picker(&mut self, pane: Pane) {
@@ -138,7 +155,7 @@ impl Teams {
                 items: people.into_iter().map(|(id, name)| PickerItem::Person { id, name }).collect(),
                 selected: 0,
             })
-        });
+        }).or_else(|| self.emoji_picker(&text, caret));
         // The choice stays on the same row while the list stays the same.
         let c = self.composer_mut(pane);
         let picker = match (c.picker.take(), picker) {
@@ -160,6 +177,7 @@ impl Teams {
             .iter()
             .map(|item| match item {
                 PickerItem::Person { id, .. } => crate::media::Pic::Avatar(id.clone()),
+                PickerItem::Emoji { id, .. } => crate::reactions::reaction_pic(id),
             })
             .collect();
         for pic in &pics {
@@ -192,7 +210,7 @@ impl Teams {
 
     /// A press on the mention list's row for person `id`: put in.
     pub fn pick_mention(&mut self, pane: Pane, id: &str) {
-        let ix = self.composer(pane).picker.as_ref().and_then(|p| p.items.iter().position(|item| matches!(item, PickerItem::Person { id: who, .. } if who == id)));
+        let ix = self.composer(pane).picker.as_ref().and_then(|p| p.items.iter().position(|item| matches!(item, PickerItem::Person { id: who, .. } | PickerItem::Emoji { id: who, .. } if who == id)));
         if let Some(ix) = ix {
             self.pick(pane, ix);
         }
@@ -207,20 +225,67 @@ impl Teams {
         }
         let Some(picker) = self.composer_mut(pane).picker.take() else { return };
         let Some(item) = picker.items.get(ix).cloned() else { return };
-        let c = self.composer_mut(pane);
-        let caret = c.edit.focus.max(picker.at);
+        let caret = self.composer(pane).edit.focus.max(picker.at);
         let insert = match item {
             PickerItem::Person { id, name } => {
+                let c = self.composer_mut(pane);
                 if !c.mentions.iter().any(|m| m.name == name) {
-                    c.mentions.push(Mention { name: name.clone(), mri: format!("8:orgid:{id}") });
+                    c.mentions.push(Mention::person(name.clone(), format!("8:orgid:{id}")));
                 }
                 format!("@{name} ")
             }
+            PickerItem::Emoji { id, .. } => self.composed_emoji(&id),
         };
+        let c = self.composer_mut(pane);
         c.edit.set_selection(picker.at, caret);
         c.edit.insert(&insert);
         c.edit.focused = true;
         self.composer_changed(pane);
+    }
+
+    fn emoji_picker(&self, text: &str, caret: usize) -> Option<Picker> {
+        let (at, query) = emoji_query(text, caret).filter(|(at, _)| !in_code(text, *at))?;
+        let model = self.m.read();
+        let book = &model.emoji;
+        let emojis = book.custom.iter().chain(book.catalog.iter().flat_map(|category| &category.emoticons));
+        let hits = emoji_hits(&query.to_ascii_lowercase(), emojis, 10);
+        if hits.is_empty() {
+            return None;
+        }
+        Some(Picker { at, caret, items: hits.into_iter().map(|hit| PickerItem::Emoji { id: hit.key, name: hit.name }).collect(), selected: 0 })
+    }
+
+    pub(super) fn complete_emoji(&mut self, pane: Pane) {
+        let composer = self.composer(pane);
+        let words = composer.edit.text.clone();
+        if composer.completed_shortcode.as_ref() == Some(&words) {
+            return;
+        }
+        let end = composer.edit.focus;
+        let Some((start, name)) = emoji_closed(&words, end).filter(|(start, _)| !in_code(&words, *start)) else { return };
+        let result = {
+            let model = self.m.read();
+            let catalog = model.emoji.catalog.iter().flat_map(|category| &category.emoticons);
+            emoji_hits(&name.to_ascii_lowercase(), catalog, 1).into_iter().find(|hit| hit.name.eq_ignore_ascii_case(name))
+        };
+        if let Some(result) = result {
+            let emoji = self.composed_emoji(&result.key);
+            let composer = self.composer_mut(pane);
+            composer.completed_shortcode = Some(words);
+            composer.edit.undo_group(|edit| {
+                edit.set_selection(start, end);
+                edit.insert(&emoji);
+            });
+        }
+    }
+
+    fn composed_emoji(&self, key: &str) -> String {
+        if let Some((name, _)) = key.split_once(';') {
+            return format!(":{name}:");
+        }
+        let model = self.m.read();
+        let glyph = model.emoji.typed(key);
+        model.emoji.glyphs.marked(&glyph, key)
     }
 
     /// The emoji picked in the emoji grid for the composer (M8's picker):
@@ -228,14 +293,11 @@ impl Teams {
     /// `insert_emoji_into_composer`; a custom emoji (`<name>;<document>`)
     /// as its `:name:`.
     pub fn insert_emoji_into_composer(&mut self, pane: Pane, key: &str, glyph: &str) {
-        let c = self.composer_mut(pane);
         let text = match key.split_once(';') {
             Some((name, _)) => format!(":{name}:"),
-            None => {
-                c.emoji.insert(teams_model::html::bare_glyph(glyph), key.to_owned());
-                glyph.to_owned()
-            }
+            None => self.m.read().emoji.glyphs.marked(glyph, key),
         };
+        let c = self.composer_mut(pane);
         c.edit.insert(&text);
         c.edit.focused = true;
         self.composer_changed(pane);

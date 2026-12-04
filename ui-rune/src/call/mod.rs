@@ -31,6 +31,8 @@ pub mod controls;
 pub mod devices;
 pub mod faces;
 pub mod incoming;
+#[cfg(feature = "calls")]
+pub(crate) mod keep;
 pub mod link;
 #[cfg(feature = "calls")]
 pub mod live;

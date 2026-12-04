@@ -120,7 +120,8 @@ pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Co
             // of the line.
             let k = SCALE.with(Cell::get);
             let (cx, w) = ((r[0] * k).round() / k - o[0], (1.5 * k).round().max(1.0) / k);
-            over.push(el().key("emoji-caret").pin(Some(cx), Some(top + line * 0.1), None, None).size(w, line * 0.8).fill(caret).inert());
+            let (caret_top, caret_height) = (r[1] - o[1], r[3]);
+            over.push(el().key("emoji-caret").pin(Some(cx), Some(caret_top + caret_height * 0.1), None, None).size(w, caret_height * 0.8).fill(caret).inert());
         }
     }
     let (min, max) = (lines.0.max(1), lines.1.max(lines.0.max(1)));
@@ -141,8 +142,8 @@ fn caret_index(s: &Teams, pane: Pane) -> Option<usize> {
         return None;
     }
     let (start, _) = e.range();
-    Some(match &e.preedit {
-        Some((p, Some((_, at)))) => start + (*at).min(p.len()),
+    Some(match e.preedit() {
+        Some((p, Some((_, at)))) => start + at.min(p.len()),
         Some((p, None)) => start + p.len(),
         None => e.focus.min(e.text.len()),
     })
@@ -157,7 +158,7 @@ impl Teams {
         }
         let c = self.composer(pane);
         let (shown, _) = c.edit.display();
-        self.m.read().emoji.glyphs.find(&shown, &c.emoji).into_iter().map(|(range, key)| BoxEmoji { range, key }).collect()
+        self.m.read().emoji.glyphs.find(&shown).into_iter().map(|(range, key)| BoxEmoji { range, key }).collect()
     }
 
     /// The stills and animations `pane`'s box draws, each once: its

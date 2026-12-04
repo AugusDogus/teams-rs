@@ -62,14 +62,21 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
     let mut column = col().key("composer").w_full();
     if let Some(line) = typing {
         column = column.child(
-            row().pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(30.0).child(typing_line(&line, t))),
+            row().key("typing-dock").pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(30.0).child(typing_line(&line, t))),
         );
     }
+    if let Some(tab) = (pane != Pane::Forward).then(|| super::stash::tab(s, pane, t, floating)).flatten() {
+        let dock = row().w_full().justify_end().pr(12.0).child(tab);
+        column = column.child(row().key("stash-dock").pin(Some(0.0), Some(-20.0), Some(0.0), None).child(composer_column(dock)));
+    }
+    if let Some(card) = super::suggested::card(s, pane, t) {
+        column = column.child(composer_column(card).key("suggested-dock"));
+    }
     if !c.staged.is_empty() {
-        column = column.child(composer_column(staged(s, pane, c, t)));
+        column = column.child(composer_column(staged(s, pane, c, t)).key("staged-dock"));
     }
     if let Some(bar) = context_bar(pane, c, t) {
-        column = column.child(composer_column(bar));
+        column = column.child(composer_column(bar).key("context-dock"));
     }
     mentions(s, pane, c, t, floating);
     column.child(composer_box(s, pane, c, t))
@@ -114,11 +121,14 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     // dimmed (the GPUI app's `Textarea::disabled(sending)`, drawn in the
     // muted colour); the field has the keyboard back once it lands.
     let sending = c.sending.is_some();
+    let forward = pane == Pane::Forward;
+    let suggested = super::suggested::hint(s, pane, t);
     let mut field = text_input(&c.edit, FIELD)
         .key("composer-input")
+        .label(if forward { "Optional message" } else { "Message" })
         .w_full()
         .color(if sending { t.secondary } else { t.text })
-        .placeholder("Type a message, press Enter", t.tertiary)
+        .placeholder(if suggested.is_some() { "" } else if forward { "Add a message (optional)" } else { "Type a message, press Enter" }, t.tertiary)
         .caret(t.text, t.selection)
         .on_edit(move |s: &mut Teams| &mut s.ui.composer[pane.ix()].edit)
         .on_input_change(move |s: &mut Teams, _| s.composer_changed(pane))
@@ -127,18 +137,20 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // Ctrl+V's key, which rune offers the field before it reads the
         // clipboard: the window asks too, for a picture rune would lose.
         .on_physical_input(move |s: &mut Teams, input, _| {
-            if crate::clipboard_image::is_paste_key(input) {
+            if pane != Pane::Forward && crate::clipboard_image::is_paste_key(input) {
                 s.probe_paste(pane);
             }
             false
         })
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
-        .on_secondary_press(move |s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Composer(pane), (p.x, p.y), tx));
+        .on_secondary_press(move |s: &mut Teams, p, tx| s.open_composer_field_menu(pane, (p.x, p.y), tx));
+    let spelling = if s.m.read().prefs.spellcheck.unwrap_or(true) { super::spelling::marks(c, t.danger) } else { Vec::new() };
     if rich {
         let (mut spans, strikes) = decorations(&c.edit.text, t);
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.
+        spans.extend(spelling);
         spans.extend(super::chips::spans(&s.box_chips(pane), FIELD, s.box_chips_exact(pane)));
         let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
@@ -150,9 +162,17 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         for (start, end) in strikes {
             field = field.strike(start, end, None);
         }
+    } else {
+        field = field.decorations(spelling);
     }
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
-    let text_area = col().w_full().min_h(70.0).child(super::art::grow(s, pane, field, FIELD, t.text, (1, 8)));
+    let field = super::art::grow(s, pane, field, FIELD, t.text, (1, 8));
+    let mut text_area = col().key("composer-text-area").w_full().min_h(70.0);
+    if let Some(suggested) = suggested {
+        text_area = text_area.child(suggested.w_full().inert()).child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));
+    } else {
+        text_area = text_area.child(field);
+    }
     let text_area = if sending { text_area.inert() } else { text_area };
     let can_send = c.sending.is_none() && c.has_content();
     // The kit's buttons, kept from the keyboard: a press on one leaves the
@@ -183,11 +203,11 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .grow(1.0)
         .min_w(0.0)
         .items_center()
-        .child(chrome::keeps_focus(gif.key("composer-gif")))
+        .children((!forward).then(|| chrome::keeps_focus(gif.key("composer-gif"))))
         .child(chrome::keeps_focus(emoji.key("composer-emoji")))
-        .child(chrome::keeps_focus(attach.key("composer-attach")))
-        .child(hint(s, pane, c, t));
-    let controls = row().w_full().pt(6.0).items_center().child(tools).child(send);
+        .children((!forward).then(|| chrome::keeps_focus(attach.key("composer-attach"))))
+        .children((!forward).then(|| hint(s, pane, c, t)));
+    let controls = row().w_full().pt(6.0).items_center().child(tools).children((!forward).then_some(send));
     let sf = surface(t);
     let mut b = col()
         .key("composer-box")
@@ -437,6 +457,15 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
                 let picture = media.picture(&Pic::Avatar(id.clone()));
                 Suggestion::person(id.clone(), name, crate::avatar::person(name, id, picture.as_ref(), 18.0), None, t)
             }
+            PickerItem::Emoji { id, name } => {
+                let picture = media.picture(&crate::reactions::reaction_pic(id));
+                let face = match picture {
+                    Some(picture) => el().size(18.0, 18.0).pixels(picture.pixels()),
+                    None => text(s.m.read().emoji.glyph(id)).size(18.0, 18.0),
+                };
+                let label = format!(":{name}:");
+                Suggestion { id: id.clone(), label: label.clone(), face, name: text(label).font(t.kit.ty.ui).color(t.text), detail: None }
+            }
         })
         .collect();
     let frame = frame_key(pane);
@@ -445,7 +474,8 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
         tx.instant();
         s.pick_mention(pane, id);
     };
-    floating.push(crate::suggestions::list(&mentions_key(pane), hang, "People to mention", items, Some(picker.selected), choose, t));
+    let label = if matches!(picker.items.first(), Some(PickerItem::Emoji { .. })) { "Emoji suggestions" } else { "People to mention" };
+    floating.push(crate::suggestions::list(&mentions_key(pane), hang, label, items, Some(picker.selected), choose, t));
 }
 
 /// `pane`'s drop zone while files are dragged over it (the GPUI app's

@@ -46,6 +46,12 @@ pub struct Prefs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glass: Option<bool>,
     pub sidebar_w: f32,
+    /// List teams under chats instead of putting them in the leading rail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teams_in_sidebar: Option<bool>,
+    /// Draw messages in bubbles, with our own messages on the right.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_bubbles: Option<bool>,
     /// The thread panel's width, dragged at its edge in the GPUI app.
     pub thread_panel_w: f32,
     /// Channels and teams muted here (a channel's id, or `team:<id>`),
@@ -67,11 +73,19 @@ pub struct Prefs {
     pub read_receipts: bool,
     /// The composer styles its markdown and draws chips; off, plain text.
     pub composer_rich_text: bool,
+    #[serde(skip_serializing_if = "teams_model::keymap::Keymap::is_empty")]
+    pub keybindings: teams_model::keymap::Keymap,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_delete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spellcheck: Option<bool>,
     /// Attachments staged go out under made-up names (each one's mask can
     /// say otherwise).
     pub anonymise_file_names: bool,
     /// The shared calendars ticked to show (the default one always shows).
     pub shown_calendars: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_agenda_open: Option<bool>,
     /// Meetings and calls in a window of their own.
     pub meeting_window: bool,
     /// Names smudged and pictures as initials, for a stream or recording.
@@ -86,6 +100,8 @@ pub struct Prefs {
     pub mcp_server: bool,
     /// Calls recorded on this computer (the GPUI app's, off by default).
     pub record_calls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recordings_layout: Option<RecordingsLayout>,
     /// The video player's loudness, 0 to 1.
     pub video_volume: f32,
     /// How long a panel takes to slide open or closed, in ms (0: at once).
@@ -99,6 +115,8 @@ pub struct Prefs {
     pub call_panel_w: f32,
     /// What the camera does with the room behind the caller.
     pub camera_background: teams_model::call::Background,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub camera_pictures: Vec<std::path::PathBuf>,
     /// Every other field of the file, as it was read.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -110,6 +128,14 @@ pub struct Prefs {
 pub struct PreferredDevice {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingsLayout {
+    #[default]
+    List,
+    Grid,
 }
 
 impl Default for Prefs {
@@ -124,6 +150,8 @@ impl Default for Prefs {
             glass_opacity: look.glass_opacity,
             glass: None,
             sidebar_w: SIDEBAR_W,
+            teams_in_sidebar: None,
+            own_bubbles: None,
             thread_panel_w: THREAD_PANEL_W,
             mutes: HashMap::new(),
             ui_font: None,
@@ -132,8 +160,12 @@ impl Default for Prefs {
             notify_levels: HashMap::new(),
             read_receipts: true,
             composer_rich_text: true,
+            keybindings: teams_model::keymap::Keymap::default(),
+            confirm_delete: None,
+            spellcheck: None,
             anonymise_file_names: true,
             shown_calendars: Vec::new(),
+            calendar_agenda_open: None,
             meeting_window: true,
             streamer_mode: false,
             notifications: true,
@@ -141,12 +173,14 @@ impl Default for Prefs {
             notification_sound: true,
             mcp_server: true,
             record_calls: false,
+            recordings_layout: None,
             video_volume: 1.0,
             panel_animation_ms: teams_model::motion::PANEL_MS,
             mic_device: None,
             speaker_device: None,
             call_panel_w: crate::call::CALL_PANEL_W,
             camera_background: teams_model::call::Background::Off,
+            camera_pictures: Vec::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -175,8 +209,16 @@ impl Prefs {
     pub fn read(cache: &Cache) -> (Prefs, PrefsFile) {
         let read = match cache.read(FILE) {
             Ok(None) => (Prefs::default(), PrefsFile::Missing),
-            Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
-                Ok(prefs) => (prefs, PrefsFile::Read),
+            Ok(Some(bytes)) => match serde_json::from_slice::<Prefs>(&bytes) {
+                Ok(mut prefs) => {
+                    if let Some(serde_json::Value::String(picture)) = prefs.extra.remove("camera_picture") {
+                        let picture = std::path::PathBuf::from(picture);
+                        if !prefs.camera_pictures.contains(&picture) {
+                            prefs.camera_pictures.push(picture);
+                        }
+                    }
+                    (prefs, PrefsFile::Read)
+                }
                 Err(e) => (Prefs::default(), PrefsFile::Unreadable(format!("it doesn't parse as preferences ({e})"))),
             },
             Err(e) => (Prefs::default(), PrefsFile::Unreadable(format!("it couldn't be read ({e})"))),

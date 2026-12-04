@@ -5,7 +5,7 @@
 
 use rune::{ElementInfo, Key, Mods, Runtime};
 use teams_rune::testing::{self, element, fixture_me, fixtures, settle, showcase, tap};
-use teams_rune::{DurationDraft, Escape, Held, Layer, MenuTarget, Pane, PresenceDuration, SearchMode, Teams, VideoPlayer};
+use teams_rune::{DurationDraft, Escape, Held, Layer, MenuTarget, Pane, PresenceDuration, Teams, VideoPlayer};
 
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// Our message in the showcase, with a link in it.
@@ -256,17 +256,16 @@ fn the_message_menu_copies_what_was_selected_as_the_transcript_copies_it() {
 }
 
 #[test]
-fn forward_opens_the_palette_on_the_chats() {
+fn forward_opens_the_destination_picker_and_original_message() {
     let mut rt = shown(showcase());
     reveal(&mut rt, FIRST);
     let first = message_text(&rt, FIRST, "b0.0").rect;
     secondary(&mut rt, first[0] + 4.0, first[1] + first[3] / 2.0);
     tap(&mut rt, "msg-menu-forward");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.palette.mode, SearchMode::Forward(FIRST.to_owned()));
-    assert!(rt.state.ui.palette.open && rt.find("palette-crumb").is_some());
-    let groups = rt.state.palette_groups();
-    assert_eq!(groups.iter().map(|g| g.label).collect::<Vec<_>>(), ["Recent chats"]);
+    assert_eq!(rt.state.ui.forward.as_ref().map(|forward| forward.message_id()), Some(FIRST));
+    assert!(rt.find("forward-message-dialog").is_some());
+    assert!(rt.find("forward-destinations").is_some() && rt.find("forward-original").is_some());
 }
 
 /// Secondary presses along the middle of message `id`'s first line, left

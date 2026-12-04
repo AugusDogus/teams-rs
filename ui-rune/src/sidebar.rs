@@ -17,12 +17,12 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::shell::{SidebarRow, TOOLBAR_HEIGHT};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader};
 use teams_model::AppView;
+use teams_model::keymap::Command;
 
 use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::plain_field::PlainField;
-use crate::shortcuts::{self, Act};
 use crate::sidebar_rows;
 use crate::state::Teams;
 
@@ -91,7 +91,9 @@ pub fn view(s: &Teams, inset: f32, t: &Look) -> El {
     // Offline with nothing cached there is nothing to wait for, so the
     // note says why the list is empty; online the list stays empty under
     // the header's loader until `/updates` fills it, as the GPUI app's.
-    let body = if s.m.read().sidebar.is_empty() && !s.svc.online() {
+    let body = if let Some(agenda) = crate::calendar::agenda::view(s, t) {
+        agenda
+    } else if s.m.read().sidebar.is_empty() && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
             text(
                 "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \
@@ -125,10 +127,10 @@ pub fn view(s: &Teams, inset: f32, t: &Look) -> El {
 
 /// A kit icon button: ghost and muted, 24 points, labelled, its tooltip
 /// its label (and its shortcut when it has one), lit while `on`.
-pub fn icon_button(glyph: &'static rune::Icon, label: &str, act: Option<Act>, on: bool) -> IconButton {
+pub fn icon_button(glyph: &'static rune::Icon, label: &str, shortcut: Option<String>, on: bool) -> IconButton {
     let button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).label(label).help(label).expanded(on);
-    match act {
-        Some(act) => button.shortcut(shortcuts::label(act)),
+    match shortcut {
+        Some(shortcut) => button.shortcut(shortcut),
         None => button,
     }
 }
@@ -159,13 +161,13 @@ fn filter_row(s: &Teams, t: &Look) -> El {
     if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
         field = field.clear_button(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {
-        field = field.trailing(Keybind::new(shortcuts::keys(Act::Filter)).build(k));
+        field = field.trailing(Keybind::new(&s.shortcut_caps(Command::SidebarSearch)).build(k));
     }
     let field = field.build(&field_kit(t)).key("sidebar-filter").label("Search chats");
     let search = el().key("act-search").grow(1.0).min_w(0.0).radius(k.radius.md).child(field);
     // The ground is one colour whether hovered, focused or both.
     let search = if shell.filter.focused { search.fill(k.c.hover).outline(1.0, -1.0, k.alpha(k.c.border_focus, 0.7)) } else { search.hover(k.c.hover) };
-    let new_chat = icon_button(&icons::SQUARE_PEN, "New chat", Some(Act::NewChat), false).on_press(|s: &mut Teams| s.open_new_chat()).build(k).key("act-new");
+    let new_chat = icon_button(&icons::SQUARE_PEN, "New chat", s.shortcut_label(Command::ChatNew), false).on_press(|s: &mut Teams| s.open_new_chat()).build(k).key("act-new");
     row().w_full().pb(6.0).gap(4.0).items_center().child(search).child(new_chat)
 }
 
@@ -203,7 +205,7 @@ fn nav_item(key: &str, glyph: &'static rune::Icon, label: &str, on: bool, view: 
 fn nav_row(s: &Teams, t: &Look) -> El {
     let view = s.ui.shell.view;
     let calendar = nav_item("act-calendar", &icons::component::CALENDAR, "Calendar", view == AppView::Calendar, AppView::Calendar, t);
-    let mut bell = icon_button(&icons::component::BELL, "Activity", Some(Act::Activity), view == AppView::Activity)
+    let mut bell = icon_button(&icons::component::BELL, "Activity", s.shortcut_label(Command::ViewActivity), view == AppView::Activity)
         .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.view_button(AppView::Activity);
@@ -240,7 +242,7 @@ fn footer(s: &Teams, t: &Look) -> El {
         .on_press(|s: &mut Teams| s.open_presence_menu())
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), 24.0))
         .child(el().key("me-presence").size(10.0, 10.0).radius(5.0).fill(dot).border(2.0, t.sidebar).pin(None, None, Some(-2.0), Some(-2.0)));
-    let settings = icon_button(&icons::component::SETTINGS, "Settings", Some(Act::Settings), false)
+    let settings = icon_button(&icons::component::SETTINGS, "Settings", s.shortcut_label(Command::SettingsOpen), false)
         .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
             // The page takes the window at once, as the GPUI app's does.
             tx.instant();

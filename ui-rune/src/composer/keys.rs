@@ -38,19 +38,20 @@ impl Teams {
             tx.instant();
             return true;
         }
-        if ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd && matches!(ev.key, Key::Up | Key::Down) {
-            self.select_adjacent(ev.key == Key::Down, tx);
-            return true;
+        if let Some(command) = self.shortcut_command(ev) {
+            return self.run_shortcut(command, Some(pane), tx);
         }
         let taken = match &ev.key {
             // With nothing to close, the box keeps the keyboard.
             Key::Escape if plain(ev, false) => {
-                self.escape(tx);
+                if !self.hush_suggestion(pane) {
+                    self.escape(tx);
+                }
                 true
             }
             Key::Up if plain(ev, false) => self.edit_last(pane),
             Key::Backspace if plain(ev, false) => self.backspace_chip(pane),
-            Key::Tab if plain(ev, false) => self.indent_composer(pane),
+            Key::Tab if plain(ev, false) => self.accept_suggested_hint(pane) || self.indent_composer(pane),
             Key::Command('b') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Bold),
             Key::Command('i') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Italic),
             Key::Command('u') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Underline),

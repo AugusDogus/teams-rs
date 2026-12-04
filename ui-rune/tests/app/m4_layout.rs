@@ -42,7 +42,7 @@ fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     });
     let mut s = testing::fixtures();
     // T3 Code's t3-chat, whose bubble text and body text differ.
-    s.m.write().prefs = serde_json::from_str(r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark"}"#).unwrap_or_else(|e| panic!("{e}"));
+    s.m.write().prefs = serde_json::from_str(r#"{"theme":"Dark","dark_theme":"builtin:t3-chat:dark","own_bubbles":true}"#).unwrap_or_else(|e| panic!("{e}"));
     s.open(Pane::Main, testing::DESIGN_REVIEW, None);
     if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
         conv.history = History::Known(vec![serde_json::from_value(message).expect("a message")]);

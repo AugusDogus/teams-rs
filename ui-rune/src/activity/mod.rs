@@ -22,7 +22,7 @@
 mod stack;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::Tx;
 use teams_core::api::Change;
@@ -32,7 +32,7 @@ use teams_model::activity::{
     followed_threads,
 };
 use teams_model::sidebar::SidebarTree;
-use teams_model::{AppView, ChatVm};
+use teams_model::{AppView, ChatVm, SideRow};
 
 pub use stack::stack;
 pub use view::{mark_all, tabs, view};
@@ -148,6 +148,9 @@ impl Teams {
                 for id in seen {
                     self.mark_activity_read(&id, Asked::Implied);
                 }
+                if self.m.read().sidebar.unread_only {
+                    self.refresh_sidebar();
+                }
                 // The stack's faces; the view's come as its rows show.
                 self.show_activity_faces(Vec::new());
             }
@@ -222,6 +225,9 @@ impl Teams {
         );
         if let Some((thread, Some(message))) = mention {
             self.mark_mention_row_read(&thread, &message);
+        }
+        if self.m.read().sidebar.unread_only {
+            self.refresh_sidebar();
         }
         true
     }
@@ -375,6 +381,11 @@ impl Teams {
         if self.m.read().activity.followed_at.is_some_and(|at| now - at < FOLLOWED_EVERY) {
             return;
         }
+        self.load_followed_threads();
+    }
+
+    pub fn load_followed_threads(&mut self) {
+        let now = self.ui.clock.now();
         let sent = self.svc.spawn(|client| async move { client.get_messages(THREADS_CONV, FEED_PAGE).await }, |s: &mut Teams, result, _| s.on_followed(result));
         if sent {
             self.m.write().activity.followed_at = Some(now);
@@ -387,6 +398,7 @@ impl Teams {
             Ok(msgs) => {
                 let followed = followed_threads(msgs, &|id| self.m.read().sidebar.title_of(id).map(str::to_owned));
                 self.m.write().activity.followed = followed;
+                self.refresh_sidebar();
                 true
             }
             Err(e) => {
@@ -445,6 +457,43 @@ impl Teams {
 }
 
 impl crate::state::Model {
+    pub(crate) fn activity_sidebar_rows(&self, recent_shown: usize, now_ms: i64) -> Vec<SideRow> {
+        use teams_model::activity::ActivityKind;
+
+        let waiting: HashSet<&str> = self.activity.rows.iter().filter(|a| {
+            !a.read && (matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply)
+                || matches!(&a.kind, ActivityKind::App { subtype, .. } if subtype == "privateMeetingCreated"))
+        }).map(|a| a.thread_id.as_str()).collect();
+        let now = now_ms / 1_000;
+        let listed = |chat: &ChatVm| {
+            (chat.unread && !chat.muted && !self.prefs.muted_at(&chat.id, now)) || waiting.contains(chat.id.as_str())
+        };
+        let sidebar = &self.sidebar;
+        let mut seen = HashSet::new();
+        let mut chats: Vec<_> = sidebar.folders.iter().flat_map(|folder| &folder.chats).chain(sidebar.recent.iter().take(recent_shown))
+            .filter(|chat| listed(chat) && seen.insert(chat.id.as_str())).collect();
+        chats.sort_by(|a, b| b.last_time.cmp(&a.last_time));
+        let mut rows: Vec<_> = chats.into_iter().cloned().map(SideRow::Conv).collect();
+        for team in &sidebar.teams {
+            if self.prefs.muted_at(&crate::prefs::Prefs::team_key(&team.id), now) {
+                continue;
+            }
+            let channels: Vec<_> = team.channels.iter().filter(|channel| {
+                listed(channel) || self.activity.followed.iter().any(|thread| thread.unread && thread.channel_id == channel.id && !thread.root_id.is_empty())
+            }).collect();
+            if channels.is_empty() {
+                continue;
+            }
+            let key = format!("__unread_{}", team.id);
+            let expanded = sidebar.expanded.get(&key).copied().unwrap_or(true);
+            rows.push(SideRow::Section { key, label: team.name.clone(), expanded });
+            if expanded {
+                rows.extend(channels.into_iter().cloned().map(SideRow::Channel));
+            }
+        }
+        rows
+    }
+
     /// The unread chats the bell's dot counts, newest first, with Recent
     /// listing `recent_shown` of its chats.
     pub fn unread_chats(&self, recent_shown: usize) -> Vec<&ChatVm> {

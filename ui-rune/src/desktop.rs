@@ -62,6 +62,7 @@ Terminal=false
 Categories=Network;Chat;InstantMessaging;Office;
 StartupWMClass=teams-rune
 StartupNotify=true
+MimeType=x-scheme-handler/msteams;
 ";
 
 /// What the window keeps for the desktop.

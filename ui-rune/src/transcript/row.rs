@@ -14,7 +14,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use rune::{Color, El, TextStyle, col, memo, row, text};
+use rune::{Color, El, TextStyle, col, el, memo, row, text};
 use teams_model::MessageVm;
 use teams_model::vm::day_label;
 
@@ -67,7 +67,10 @@ fn above(s: &Teams, pane: Pane, i: usize) -> Above {
     let new_day = day.is_some() && prev.map(|p| day_label(&p.iso)) != Some(day.clone());
     let id = |m: &MessageVm| m.id.parse::<i64>().unwrap_or(0);
     let after = s.m.read().panes[pane.ix()].conv.as_ref().and_then(|c| c.unread_after);
-    let unread = after.is_some_and(|after| !m.from_me && id(m) > after && prev.is_none_or(|p| id(p) <= after || p.from_me));
+    let unread = after.is_some_and(|after| {
+        !m.from_me && id(m) > after
+            && list[..i].iter().rev().find(|earlier| !earlier.from_me).is_none_or(|earlier| id(earlier) <= after)
+    });
     Above { day: if new_day { day } else { None }, unread }
 }
 
@@ -93,6 +96,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let known = s.known_names(pane);
     let receipt = if m.from_me { s.receipt_shown(pane, i) } else { Default::default() };
     let bar = s.bar_for(pane, m);
+    let proposal = s.edit_proposal(pane, m);
     // Everything the row draws comes from these, so they are its version
     // (the look's too: a theme changed redraws it).
     let version = (
@@ -125,17 +129,24 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             !m.reactions.is_empty() && s.people_list_instant(),
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins(pane, &m.id),
+            &proposal,
+            model.prefs.own_bubbles,
         ),
     );
     memo(key, version, || {
-        let mut c = col().w_full().items_center().arrives_whole();
+        let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
+        let body = teams_core::util::html_to_text(&m.html);
+        let spoken = if t.streamer { crate::streamer::scramble_names(&body, &known) } else { body };
+        let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.time));
         if let Some(day) = &above.day {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider(day, t.ghost, "day")));
         }
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
-        c.child(col().w_full().max_w(MAX_W).child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t)))
+        c.child(col().w_full().max_w(MAX_W)
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t))
+            .children(proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t))))
     })
 }
 
@@ -150,7 +161,9 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(event) = &m.member_event {
         return parts::member_line(m, event, names, &s.m.read().me.id, known, t);
     }
-    let own = m.from_me;
+    let root = m.thread_root.as_deref() == Some(m.id.as_str());
+    let bubbles = s.m.read().prefs.own_bubbles.unwrap_or(false) && (!root || pane != Pane::Main);
+    let own = m.from_me && bubbles;
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
     let media = &s.m.read().media;
@@ -161,11 +174,11 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let lit = s.lit_stand_ins(pane, &m.id);
     if image_only(m) {
         content = content.child(body::bare_pictures(m, media, t, &lit));
-    } else if let Some(key) = &m.standalone_emoji {
-        content = content.child(lone_emoji(m, key, media, t, lit.iter().any(|k| k == "e")));
+    } else if !m.only_emoji.is_empty() {
+        content = content.child(emoji_run(m, media, t, lit.iter().any(|k| k == "e")));
     } else {
         wide = crate::html_view::wide(&m.html);
-        content = content.child(bubble(s, pane, m, wide, flash, known, t));
+        content = content.child(bubble(s, pane, m, wide, flash, known, t, bubbles));
     }
     if wide {
         content = content.w_full();
@@ -174,7 +187,6 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // on the bubble's wrapper: not the avatar, the name, the time, the
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
-    let root = m.thread_root.as_deref() == Some(m.id.as_str());
     let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t));
     let pill = root.then(|| thread_pill(s, m, replies, t));
     let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
@@ -196,7 +208,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         if let Some(p) = pill {
             c = c.child(p);
         }
-        let time = text(&m.time).key("hdr").font(TIME).color(t.ghost).selectable(true).selection_color(t.selection);
+        let time = timestamp(m, t).key("hdr").font(TIME);
         c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
         return row().w_full().justify_end().child(c);
     }
@@ -218,13 +230,17 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
             s.ensure_people_card(&ask, &ask_name);
         }
     });
-    let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(&m.sender, &m.time, t));
+    let author = if m.from_me { "You" } else { &m.sender };
+    let mut c = col().pt(12.0).items_start().gap(3.0).grow(1.0).shrink().child(header(author, m, t));
     if let Some(f) = forwarded {
         c = c.child(f);
     }
     c = c.child(content);
     if let Some(r) = reactions {
-        c = c.child(col().mt(-11.0).ml(8.0).child(r));
+        c = c.child(col().mt(if bubbles { -11.0 } else { 0.0 }).ml(if bubbles { 8.0 } else { 0.0 }).child(r));
+    }
+    if m.from_me && receipt.receipt.is_some() {
+        c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
     }
     if let Some(p) = pill {
         c = c.child(p);
@@ -251,12 +267,19 @@ fn with_menu(bubble: El, pane: Pane, id: &str) -> El {
 /// Someone else's name and the time, side by side on one baseline (their
 /// line heights put the two baselines the same height over the row's
 /// foot).
-fn header(name: &str, time: &str, t: &Look) -> El {
+fn header(name: &str, m: &MessageVm, t: &Look) -> El {
     row()
         .gap(6.0)
         .items_end()
         .child(t.name(name).key("hdr").font(NAME).color(t.text).selectable(true).selection_color(t.selection))
-        .child(text(time).key("hdr.time").font(TIME_BY_NAME).color(t.ghost).selectable(true).selection_color(t.selection))
+        .child(timestamp(m, t).key("hdr.time").font(TIME_BY_NAME))
+}
+
+fn timestamp(m: &MessageVm, t: &Look) -> El {
+    let label = chrono::DateTime::parse_from_rfc3339(&m.iso)
+        .map(|time| time.with_timezone(&chrono::Local).format("%A, %B %-d, %Y at %-I:%M %p").to_string())
+        .unwrap_or_else(|_| m.time.clone());
+    text(&m.time).help(label).color(t.ghost).selectable(true).selection_color(t.selection)
 }
 
 /// A message that is one emoji: its art in a 40 pt slot, playing once its
@@ -265,6 +288,24 @@ fn header(name: &str, time: &str, t: &Look) -> El {
 /// be had (the GPUI app's picture has no stand-in). The character stays in
 /// the slot, unseen, for a selection to copy; while one reaches it (`lit`)
 /// the slot is lit whole, as the GPUI app's stand-in is.
+fn emoji_run(m: &MessageVm, media: &Media, t: &Look, lit: bool) -> El {
+    if let [key] = m.only_emoji.as_slice() {
+        return lone_emoji(m, key, media, t, lit);
+    }
+    let face = teams_core::util::html_to_text(&m.html);
+    let glyph = text(face).key("e").font(BIG_EMOJI).color(Color::TRANSPARENT).selectable(true).selection_color(super::stand_in::band(lit, t));
+    let artwork = row().gap(4.0).children(m.only_emoji.iter().map(|key| {
+        let pic = Pic::Emoji(key.clone());
+        let slot = col().size(40.0, 40.0).center();
+        match media.animation(&pic).or_else(|| media.picture(&pic).map(|art| art.pixels().clone())) {
+            Some(pixels) => slot.key("emoji-art").role("image").pixels(&pixels),
+            None => slot.key("emoji-slot"),
+        }
+    }));
+    let slot = if m.only_emoji.len() == 1 { "emoji-art" } else { "emoji-run" };
+    super::stand_in::lit(col().key(slot).child(artwork).child(glyph.pin(Some(0.0), Some(0.0), Some(0.0), None)), lit, t)
+}
+
 fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> El {
     let face = teams_core::util::html_to_text(&m.html);
     let glyph = text(face).key("e").font(BIG_EMOJI).color(Color::TRANSPARENT).selectable(true).selection_color(super::stand_in::band(lit, t));
@@ -282,16 +323,16 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> E
 /// previews. A `wide` one fills what holds it (at most 560 pt, as the GPUI
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
-fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look) -> El {
+fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look, bubbles: bool) -> El {
     let media = &s.m.read().media;
     let lit = s.lit_stand_ins(pane, &m.id);
-    let (fill, color): (Color, Color) = if m.from_me { (t.message, t.message_text) } else { (t.raised, t.text) };
+    let (fill, color): (Color, Color) = if m.from_me && bubbles { (t.message, t.message_text) } else { (t.raised, t.text) };
     // Unkeyed, so its texts' key paths stay the row's (`m-<id>/b0.0`).
     let mut b = col().radius(t.kit.radius.lg).max_w(BUBBLE_W);
     if wide {
         b = b.w_full();
     }
-    if m.recording.is_none() {
+    if m.recording.is_none() && bubbles {
         b = b.fill(fill).px(12.0).py(8.0);
     }
     if let Some(reply) = &m.reply {
@@ -322,11 +363,43 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         });
     }
     b = b.children(super::link_cards::cards(pane, m, media, t));
+    b = b.children(forced_color_note(pane, m, t));
     // Last, so it washes over what the bubble holds.
     if let Some(lit) = flash {
         b = b.child(super::jump::flash_overlay(lit, t));
     }
     b
+}
+
+fn forced_color_note(pane: Pane, message: &MessageVm, t: &Look) -> Option<El> {
+    if message.forced_colors.is_empty() {
+        return None;
+    }
+    let id = message.id.clone();
+    let remove = message.from_me.then(|| rune_kit::Button::new("Remove colors")
+        .variant(rune_kit::ButtonVariant::GhostMuted).control_size(rune_kit::ControlSize::Small)
+        .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id)).build(&t.kit));
+    Some(row().key("forced-colors").gap(6.0).items_center()
+        .child(text("This message contains custom colors.").font(t.kit.ty.small).color(t.secondary).wrap())
+        .children(remove))
+}
+
+impl Teams {
+    fn remove_message_colors(&mut self, pane: Pane, id: &str) {
+        let Some(conversation) = self.open_id(pane) else { return };
+        if !self.message_in(pane, id).is_some_and(|message| message.from_me && !message.forced_colors.is_empty()) {
+            return;
+        }
+        let (destination, id) = (conversation.clone(), id.to_owned());
+        self.write("Removing custom colors", teams_core::api::Change::Message(&conversation),
+            move |client| async move { client.remove_forced_colors(&destination, &id).await },
+            move |s, result, _| {
+                if result.is_ok() {
+                    s.load_messages(pane, true);
+                }
+                true
+            });
+    }
 }
 
 /// A hash of everything about a message a row draws.
@@ -339,7 +412,7 @@ fn content_hash(m: &MessageVm) -> u64 {
     for l in &m.links {
         (&l.url, &l.title, &l.description, &l.image_url).hash(&mut h);
     }
-    (&m.subject, &m.standalone_emoji, &m.thread_root, m.pending).hash(&mut h);
+    (&m.subject, &m.only_emoji, &m.forced_colors, &m.thread_root, m.pending).hash(&mut h);
     for im in &m.images {
         (&im.id, im.w.map(f32::to_bits), im.h.map(f32::to_bits)).hash(&mut h);
     }

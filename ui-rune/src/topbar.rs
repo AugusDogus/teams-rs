@@ -49,6 +49,8 @@ pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> Toolbar {
     let title = title.key("chat-title").font(look::HEADING).color(t.text);
     let bar = Toolbar::new();
     match shell.view {
+        #[cfg(feature = "calls")]
+        AppView::Recordings if s.ui.recordings.open.is_none() => bar.leading(title).trailing(crate::recordings::layout_switch(s, t)),
         // The calendar's title keeps its width between its date controls
         // and the space that moves the window.
         AppView::Calendar => bar.leading(crate::calendar::toolbar::lead(t)).leading(title).trailing(crate::calendar::toolbar::trail(s, t, floating)),

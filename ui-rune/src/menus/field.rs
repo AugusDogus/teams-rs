@@ -65,8 +65,22 @@ impl Teams {
     /// The menu for `field`, at the secondary press at `at`, with the
     /// clipboard read for whether Paste has anything to paste.
     pub fn open_field_menu(&mut self, field: Field, at: (f32, f32), tx: &mut Tx) {
+        self.ui.menus.spelling = None;
         self.ui.menus.field_menu = Some(FieldMenu { field, at, clipboard: Clipboard::Asked });
         tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _: &mut Tx| s.clipboard_read_for_menu(field, at, !content.is_empty()));
+    }
+
+    pub fn open_composer_field_menu(&mut self, pane: Pane, at: (f32, f32), tx: &mut Tx) {
+        self.open_field_menu(Field::Composer(pane), at, tx);
+        if !self.m.read().prefs.spellcheck.unwrap_or(true) {
+            return;
+        }
+        let field = format!("{}-composer-art/composer-input", pane.key());
+        tx.text_offset_at(field, at.0, at.1, move |s: &mut Teams, offset, _| {
+            if s.ui.menus.field_menu.is_some_and(|menu| menu.field == Field::Composer(pane) && menu.at == at) {
+                s.ui.menus.spelling = offset.and_then(|offset| crate::composer::spelling::word_at(s.composer(pane), offset));
+            }
+        });
     }
 
     /// The clipboard's answer for the menu opened for `field` at `at`; a
@@ -79,6 +93,7 @@ impl Teams {
 
     pub fn close_field_menu(&mut self) {
         self.ui.menus.field_menu = None;
+        self.ui.menus.spelling = None;
     }
 
     fn field_edit(&mut self, field: Field) -> &mut TextEdit {
@@ -164,7 +179,16 @@ pub fn view(s: &Teams) -> Option<El> {
         MenuItem::new(label).disabled(!enabled).on_select_tx(move |s: &mut Teams, tx: &mut Tx| s.field_edit_key(field, edit, tx))
     };
     Some(super::kit_menu("field", Place::At(m.at.0, m.at.1), Teams::close_field_menu, |menu| {
-        menu.min_width(160.0)
+        let mut menu = menu.min_width(160.0);
+        if let (Field::Composer(pane), Some(word)) = (field, &s.ui.menus.spelling) {
+            for choice in &word.choices {
+                let (choice, word) = (choice.clone(), word.clone());
+                menu = menu.item(MenuItem::new(choice.clone()).on_select(move |s: &mut Teams| s.replace_misspelling(pane, &word, &choice)));
+            }
+            let learned = word.text.clone();
+            menu = menu.item(MenuItem::new("Add to dictionary").on_select(move |s: &mut Teams| s.learn_spelling(pane, &learned))).separator();
+        }
+        menu
             .item(act("Cut", selected, EditKey::Cut))
             .item(act("Copy", selected, EditKey::Copy))
             .item(act("Paste", m.clipboard != Clipboard::Empty, EditKey::Paste))

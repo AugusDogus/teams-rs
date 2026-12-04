@@ -81,6 +81,7 @@ impl Teams {
             Pane::Main => !(self.thread_open() && takes_the_area(self.ui.chat_area_w, self.ui.thread_w)),
             Pane::Thread => self.thread_root().is_some(),
             Pane::Meeting => self.call_chat_shown(),
+            Pane::Forward => self.ui.forward.is_some(),
         }
     }
 
@@ -180,7 +181,10 @@ impl Teams {
 
     /// Whether we follow the open thread.
     pub fn thread_followed(&self) -> bool {
-        self.thread_root().is_some_and(|root| self.m.read().follows.get(&root).is_some_and(|f| f.following()))
+        self.thread_root().is_some_and(|root| {
+            let model = self.m.read();
+            model.follows.get(&root).is_some_and(|f| f.following()) || model.activity.followed.iter().any(|thread| thread.root_id == root)
+        })
     }
 
     /// The header's Follow: follow the open thread, or stop (the GPUI app's
@@ -386,4 +390,63 @@ fn resize_handle(cap: Option<f32>) -> El {
             Phase::Up if d.cancelled() => s.ui.thread_w = d.data,
             Phase::Up => s.thread_drag_ended(),
         })
+}
+
+/// Listed channel threads with an unread reply or activity in the past week.
+pub fn with_followed_rows(
+    rows: Vec<teams_model::SideRow>,
+    follows: &[teams_model::activity::FollowedThread],
+    open: Option<&str>,
+    now: i64,
+) -> Vec<teams_model::SideRow> {
+    const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+    channel_thread_rows(rows, follows, open, 5, |thread| thread.unread || now.saturating_sub(thread.latest_ms) <= WEEK_MS)
+}
+
+pub(crate) fn with_unread_thread_rows(
+    rows: Vec<teams_model::SideRow>,
+    follows: &[teams_model::activity::FollowedThread],
+    open: Option<&str>,
+) -> Vec<teams_model::SideRow> {
+    channel_thread_rows(rows, follows, open, usize::MAX, |thread| thread.unread)
+}
+
+fn channel_thread_rows(
+    rows: Vec<teams_model::SideRow>,
+    follows: &[teams_model::activity::FollowedThread],
+    open: Option<&str>,
+    limit: usize,
+    includes: impl Fn(&teams_model::activity::FollowedThread) -> bool,
+) -> Vec<teams_model::SideRow> {
+    use teams_model::{SideRow, ThreadRowVm};
+    if follows.is_empty() {
+        return rows;
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let threads = if let SideRow::Channel(chat) = &row {
+            let mut active: Vec<_> = follows.iter().filter(|thread| {
+                thread.channel_id == chat.id && !thread.root_id.is_empty() && includes(thread)
+            }).collect();
+            active.sort_by_key(|thread| std::cmp::Reverse(thread.latest_ms));
+            active.truncate(limit);
+            let count = active.len();
+            active.into_iter().enumerate().map(|(index, thread)| SideRow::Thread(ThreadRowVm {
+                channel_id: chat.id.clone(),
+                channel_title: chat.title.clone(),
+                root_id: thread.root_id.clone(),
+                title: if thread.title.is_empty() { "Thread".into() } else { thread.title.clone() },
+                actor: thread.actor.clone(),
+                latest_time: thread.latest_time.clone(),
+                unread: thread.unread,
+                open: open.is_some_and(|id| id == thread_conv(&chat.id, &thread.root_id)),
+                last: index + 1 == count,
+            })).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        out.push(row);
+        out.extend(threads);
+    }
+    out
 }

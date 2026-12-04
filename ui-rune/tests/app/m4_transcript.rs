@@ -252,9 +252,9 @@ fn a_channel_link_opens_here_and_anything_else_outside() {
     // A meeting's link is joined here (its pre-join screen) where the
     // window joins calls, never in the browser; offline, the notice says
     // why not.
-    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned(), chat.to_owned(), message.to_owned()]);
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/build/42".to_owned()]);
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
-    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(channel), "still the channel");
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"), "the message link opens its own chat");
 }
 
 #[test]
@@ -492,6 +492,7 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
     ] {
         let mut s = showcase();
         s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
+        s.m.write().prefs.own_bubbles = Some(true);
         let mut rt = testing::runtime_with(s, system_dark);
         settle(&mut rt);
         let case = format!("{prefs_json} dark={system_dark}");

@@ -124,7 +124,7 @@ impl Teams {
     }
 
     /// Whether the camera menu is open with its preview shown.
-    fn camera_preview_shown(&self) -> bool {
+    pub(super) fn camera_preview_shown(&self) -> bool {
         matches!(self.m.read().call.ui.popover, Some(CallPopover::Camera(Some(_))))
     }
 
@@ -244,7 +244,8 @@ impl Teams {
         if id.as_deref() != Some("pick") {
             return self.set_background_entry(id);
         }
-        let options = FileDialogOptions { title: "Choose".into(), ..Default::default() };
+        let mut options = FileDialogOptions::new().filter("PNG or JPEG pictures", &["png", "jpg", "jpeg"]);
+        options.title = "Choose a background picture".into();
         tx.open_file(options, |s: &mut Teams, result, _| s.on_background_picked(result));
     }
 
@@ -259,7 +260,20 @@ impl Teams {
     /// picked becomes the background (the list names it by its file).
     pub fn on_background_picked(&mut self, result: FileDialogResult) {
         match result {
-            Ok(Some(path)) => self.set_camera_background(Background::Image(path)),
+            Ok(Some(path)) => {
+                let kept = if self.svc.live() && teams_core::store::persists() {
+                    match super::backgrounds::keep_picture(&path, &super::backgrounds::pictures_dir()) {
+                        Ok(kept) => kept,
+                        Err(error) => {
+                            self.notify(format!("The camera background could not be added ({error:#}). Choose a readable PNG or JPEG."));
+                            return;
+                        }
+                    }
+                } else {
+                    path
+                };
+                self.set_camera_background(Background::Image(kept));
+            }
             Ok(None) => {}
             Err(e) => {
                 log::warn!("background: the file picker didn't open: {e}");
@@ -279,7 +293,20 @@ impl Teams {
             self.offer_matting_setup(plan, background);
             return;
         }
-        self.m.write().prefs.camera_background = background.clone();
+        {
+            let prefs = &mut self.m.write().prefs;
+            if let Background::Image(path) = &prefs.camera_background
+                && !prefs.camera_pictures.contains(path)
+            {
+                prefs.camera_pictures.push(path.clone());
+            }
+            if let Background::Image(path) = &background
+                && !prefs.camera_pictures.contains(path)
+            {
+                prefs.camera_pictures.push(path.clone());
+            }
+            prefs.camera_background = background.clone();
+        }
         self.prefs_changed();
         if let Some(p) = self.m.write().call.prejoin.as_mut() {
             p.background = background.clone();
@@ -345,6 +372,12 @@ impl Teams {
     /// bar's menu open in this window (no layer or palette over it); and on the
     /// pre-join screen Enter joins. Whether `ev` was one.
     pub fn call_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        #[cfg(feature = "calls")]
+        if ev.key == Key::Escape && self.keep_open() && self.ui.layers.top().is_none() && !self.search_open() {
+            self.close_keep();
+            tx.instant();
+            return true;
+        }
         if ev.key == Key::Escape && self.m.read().call.ui.popover.is_some() && self.call_drawn_here() && self.ui.layers.top().is_none() && !self.search_open() {
             self.close_call_popover();
             tx.instant();
@@ -355,17 +388,7 @@ impl Teams {
             tx.instant();
             return true;
         }
-        if self.m.read().call.call.is_none() || !ev.mods.shift || ev.mods.alt {
-            return false;
-        }
-        let Some(c) = ['m', 'o', 'h'].into_iter().find(|&c| shifted_command(ev, c)) else { return false };
-        match c {
-            'm' => self.toggle_mute(),
-            'o' => self.toggle_camera(),
-            _ => self.end_call(),
-        }
-        tx.instant();
-        true
+        self.shortcut_command(ev).filter(|command| command.in_call_only()).is_some_and(|command| self.run_shortcut(command, None, tx))
     }
 
     /// The wheel over the shared screen, the pointer at `at` in the stage
@@ -378,9 +401,4 @@ impl Teams {
         let zoom = self.m.read().call.ui.share_view.zoom * (1.0 + delta);
         self.m.write_here().call.ui.share_view.set_zoom(zoom, Some(at), origin, size);
     }
-}
-
-/// Whether `ev` is the command key with Shift and `c`.
-fn shifted_command(ev: &KeyEvent, c: char) -> bool {
-    ev.mods.shift && ev.is_command(c)
 }

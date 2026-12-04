@@ -1,8 +1,8 @@
 //! The calendar's controls in the top bar and the small month in the
 //! sidebar, as the GPUI app draws them (`render_topbar` in shell.rs,
 //! `render_mini_month` in sidebar.rs): Today and the arrows ahead of the
-//! title, and at the bar's right the views as one segmented Day | Work
-//! week | Week | Month control, "+ New", and the Calendars button while
+//! title, and at the bar's right the views in a segmented control, "+ New",
+//! and the Calendars button while
 //! there are calendars to tick; under the sidebar's Calendar row while
 //! the calendar shows, the month with the days shown marked and today
 //! ringed, a day opening the grid there, its arrows walking the months.
@@ -58,7 +58,7 @@ pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
     let labels: Vec<&str> = CalView::ALL.iter().map(|v| v.label()).collect();
     let shown = CalView::ALL.iter().position(|v| *v == c.view);
     let views = SegmentedControl::new(&labels, shown)
-        .fit()
+        .width(Some(300.0))
         .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
             // A view is the hand's choice: drawn at once.
             tx.instant();
@@ -76,6 +76,10 @@ pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
         .on_press(|s: &mut Teams| s.open_new_event())
         .build(k)
         .key("cal-new");
+    let find = arrow(k.glyph.search, "Find in calendar", ControlSize::Regular)
+        .on_press(|s: &mut Teams| s.open_calendar_find())
+        .build(k)
+        .key("cal-find-open");
     let list = (!s.m.read().calendar.calendars.is_empty()).then(|| {
         let button = IconButton::new(&icons::SLIDERS)
             .variant(IconButtonVariant::GhostMuted)
@@ -88,7 +92,7 @@ pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
         // Open as the press goes down, at the press (the GPUI app's).
         crate::menus::opens_on_press_down(button, |s: &mut Teams, at| s.open_calendars_menu_at(at), |s: &Teams| s.ui.layers.calendars_menu.is_some())
     });
-    row().key("cal-controls").gap(8.0).items_center().child(views).child(el_gap(8.0)).child(new).children(list)
+    row().key("cal-controls").gap(8.0).items_center().child(views).child(find).child(new).children(list)
 }
 
 /// The sidebar's month, while the calendar shows: its arrows kit icon
@@ -111,6 +115,10 @@ pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
         .child(text(month.format("%B %Y").to_string()).key("mini-title").font(k.ty.ui_medium).color(k.c.text_base))
         .child(
             row()
+                .child(arrow(&icons::LAYOUT_LIST, "Calendar agenda", ControlSize::Regular)
+                    .expanded(s.m.read().prefs.calendar_agenda_open.unwrap_or(false))
+                    .on_press(|s: &mut Teams| s.toggle_calendar_agenda())
+                    .build(k).key("cal-agenda-toggle"))
                 .child(arrow(&icons::CHEVRON_UP, "Previous month", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_mini_shift(false)).build(k).key("mini-prev"))
                 .child(arrow(&icons::CHEVRON_DOWN, "Next month", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_mini_shift(true)).build(k).key("mini-next")),
         );

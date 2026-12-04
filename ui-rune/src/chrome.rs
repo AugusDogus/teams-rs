@@ -277,6 +277,10 @@ impl Dialog {
     /// The whole window's El: the scrim, the panel keyed `KEY-dialog`, and
     /// what floats over it.
     pub fn build(self, t: &Look) -> El {
+        self.build_with_modal_overlays(t, Vec::new())
+    }
+
+    pub(crate) fn build_with_modal_overlays(self, t: &Look, overlays: Vec<El>) -> El {
         let k = &t.kit;
         let close = self.close;
         let dismiss = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(close).build(k);
@@ -296,7 +300,9 @@ impl Dialog {
         )
         .child(row().key("header").w_full().padding(16.0).items_start().child(title).child(dismiss))
         .child(col().key("body").w_full().children(self.body))
-        .modal(!self.keep, close);
+        .children(overlays)
+        .modal(!self.keep, close)
+        .modal_scope("interaction-scope");
         let panel = match self.keys {
             Some(keys) => panel.on_key(move |s: &mut Teams, ev: &KeyEvent, _: &mut rune::Tx| keys(s, ev)),
             None => panel,

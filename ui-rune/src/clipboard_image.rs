@@ -86,7 +86,7 @@ pub fn choose(mimes: &[String]) -> Offer {
 /// Whether a physical key is the paste key: V with the platform's
 /// shortcut modifier alone (rune's `edit_command`).
 pub fn is_paste_key(input: &rune::PhysicalInput) -> bool {
-    let rune::PhysicalInput::Key { key, mods, pressed: true, repeat: false } = input else { return false };
+    let rune::PhysicalInput::Key { key, mods, pressed: true, repeat: false, .. } = input else { return false };
     let primary = if cfg!(target_os = "macos") { mods.logo && !mods.ctrl } else { mods.ctrl && !mods.logo };
     *key == rune::PhysicalKeyCode::KeyV && primary && mods.cmd && !mods.alt && !mods.shift
 }

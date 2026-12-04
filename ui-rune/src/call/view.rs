@@ -120,23 +120,16 @@ fn menu_point(key: &str, x: f32) -> El {
     el().key(key).pin(Some(x), Some(0.0), None, None).size(0.0, 0.0).inert()
 }
 
-/// A call shortcut's accelerator for a button's tooltip: the command key
-/// (Ctrl here, Cmd on macOS) with Shift and `c`, as `call_key` reads it.
-fn shortcut(c: char) -> String {
-    let command = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-    format!("{command}+shift+{c}")
-}
-
 /// A bar button: a kit ghost icon button, 36 points, with its tooltip
 /// (and its shortcut's keys), its pressed fill while `on`. Out of the Tab
 /// order, and a press leaves the keyboard where it was
 /// ([`chrome::keeps_focus`]): Space after a click on it reaches the
 /// window's keys, never the button again (the keyboard has Ctrl+Shift+M,
 /// O and H).
-fn button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: Option<char>, on: bool, press: fn(&mut Teams)) -> El {
+fn button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, shortcut: Option<String>, on: bool, press: fn(&mut Teams)) -> El {
     let mut b = IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).label(tip).help(tip).expanded(on);
-    if let Some(c) = keys {
-        b = b.shortcut(shortcut(c));
+    if let Some(shortcut) = shortcut {
+        b = b.shortcut(shortcut);
     }
     chrome::keeps_focus(b.on_press(press).build(k).key(key))
 }
@@ -145,8 +138,8 @@ fn button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: Option<char
 /// IconButton has no danger tone, gap G13): the danger tint under a red
 /// edge and glyph, the kit's hover and press over it, the size, tooltip
 /// and keyboard of the other bar buttons.
-fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: char, press: fn(&mut Teams)) -> El {
-    let tooltip = format!("{tip}  {}", shortcut_keys(keys));
+fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, shortcut: Option<String>, press: fn(&mut Teams)) -> El {
+    let tooltip = shortcut.map_or_else(|| tip.to_owned(), |key| format!("{tip}  {key}"));
     let face = row()
         .key(key)
         .role("button")
@@ -160,12 +153,6 @@ fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, keys: char,
     chrome::keeps_focus(k.interactive(face).child(icon(glyph, 18.0).key("icon").color(k.c.danger.icon)).on_press(press))
 }
 
-/// A shortcut's keys as the kit's tooltips write them ("Ctrl+Shift+M").
-fn shortcut_keys(c: char) -> String {
-    let caps = shortcut(c).parse::<rune::Shortcut>().map(|s| s.menu_keycaps()).unwrap_or_default();
-    caps.join(if cfg!(target_os = "macos") { "" } else { "+" })
-}
-
 /// The chevron beside a bar button, opening its menu: a kit ghost button
 /// as tall as the bar's, narrower.
 fn chevron(k: &Kit, key: &str, tip: &str, open: bool, press: fn(&mut Teams)) -> El {
@@ -177,20 +164,22 @@ fn chevron(k: &Kit, key: &str, tip: &str, open: bool, press: fn(&mut Teams)) -> 
 /// The control bar: the controls centred between two equal halves, the
 /// side panels' switches riding the right one.
 fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
+    use teams_model::keymap::Command;
     let k = &t.kit;
     let open = |kind: &str| s.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == kind);
     let muted = call.muted;
     let cam = call.camera;
+    let mute_key = s.shortcut_label(Command::CallMute);
     let mic = if muted {
-        muted_button(k, "call-mic", &icons::MIC_OFF, "Unmute", 'm', |s: &mut Teams| s.toggle_mute())
+        muted_button(k, "call-mic", &icons::MIC_OFF, "Unmute", mute_key, |s: &mut Teams| s.toggle_mute())
     } else {
-        button(k, "call-mic", &icons::MIC, "Mute", Some('m'), false, |s: &mut Teams| s.toggle_mute())
+        button(k, "call-mic", &icons::MIC, "Mute", mute_key, false, |s: &mut Teams| s.toggle_mute())
     };
     let av = pill("call-mic-pill", t)
         .child(mic)
         .child(chevron(k, "call-mic-more", "Audio devices", open("devices"), |s: &mut Teams| s.toggle_call_popover("devices")))
         .child(el().w(6.0))
-        .child(button(k, "call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, Some('o'), false, |s: &mut Teams| s.toggle_camera()))
+        .child(button(k, "call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, s.shortcut_label(Command::CallCamera), false, |s: &mut Teams| s.toggle_camera()))
         .child(chevron(k, "call-video-more", "Camera options", open("camera"), |s: &mut Teams| s.toggle_call_popover("camera")))
         .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
         .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
@@ -204,11 +193,13 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let leave = chrome::filled(k, "Leave", Some(&icons::PHONE_OFF), Tone::Danger)
         .key("call-leave")
         .h(36.0)
-        .help(format!("Leave  {}", shortcut_keys('h')))
+        .help(s.shortcut_label(Command::CallHangUp).map_or_else(|| "Leave".to_owned(), |key| format!("Leave  {key}")))
         .on_press(|s: &mut Teams| s.end_call());
     let controls = row().gap(12.0).items_center().child(av).child(share).child(leave);
     row()
         .key("call-bar")
+        .role("toolbar")
+        .label("Call controls")
         .w_full()
         .h(BAR_H - SHELL_FRAME - 1.0)
         .px(20.0)

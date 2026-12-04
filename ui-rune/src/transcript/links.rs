@@ -1,14 +1,8 @@
-//! A link pressed in a message, as the GPUI app's `on_link` takes it: a
-//! channel link to a channel in the sidebar opens it here (one we aren't
-//! in goes to the browser, as there); a meeting link
-//! opens its pre-join screen where this window joins calls, the notice
-//! saying why not elsewhere (`call::Teams::start_call`; never the browser,
-//! which would join outside the window's gate); anything else, chat and
-//! message links included, opens in the browser. A mention's link is
-//! inert.
+//! Teams conversation and message links open in the app. Meeting links
+//! go to pre-join through the call gate. Other URLs open in the browser.
 
 use rune::Tx;
-use teams_model::vm::{channel_from_link, is_meeting_link};
+use teams_model::link::TeamsLink;
 
 use crate::state::{Pane, Teams};
 
@@ -18,16 +12,16 @@ impl Teams {
         if href.starts_with("mention:") {
             return;
         }
-        if is_meeting_link(href) {
-            self.start_call(href, None);
-            return;
-        }
-        if !is_meeting_link(href)
-            && let Some(channel) = channel_from_link(href)
-            && self.m.read().sidebar.find(&channel).is_some()
-        {
-            self.open_message(&channel, None, None, tx);
-            return;
+        match TeamsLink::parse(href) {
+            Some(TeamsLink::Meeting { url }) => {
+                self.start_call(&url, None);
+                return;
+            }
+            Some(TeamsLink::Conversation { id, message }) => {
+                self.open_message(&id, message.as_deref(), None, tx);
+                return;
+            }
+            None => {}
         }
         if let Err(e) = tx.open_url(href) {
             log::info!("a message's link wasn't opened: {e}");
@@ -40,6 +34,7 @@ impl Teams {
     /// same, titled `title` until the service names it (the GPUI app's
     /// `jump_to_message`, titled with the forwarder's name).
     pub fn open_message(&mut self, conv: &str, message: Option<&str>, title: Option<String>, tx: &mut Tx) {
+        self.show_view(teams_model::AppView::Chat);
         let pane = Pane::Main;
         if self.open_id(pane).as_deref() != Some(conv) {
             self.select_titled(pane, conv, title, tx);

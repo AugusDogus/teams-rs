@@ -48,8 +48,8 @@ fn empty(key: &str, line: &str, t: &Look) -> El {
     col().key(key).w_full().grow(1.0).min_h(0.0).center().px(24.0).child(text(line).font(look::NOTE).color(t.tertiary).wrap())
 }
 
-/// The feed: the followed threads with unread replies, then a row per
-/// activity, newest first.
+/// The feed: a row per activity, newest first. Unread threads are listed
+/// beside it in the sidebar.
 fn feed(s: &Teams, t: &Look) -> El {
     let rows = &s.m.read().activity.rows;
     if rows.is_empty() {
@@ -73,7 +73,7 @@ fn feed(s: &Teams, t: &Look) -> El {
     let scroller = col().key("activity").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let surface = crate::scrollbar::Surface::Activity;
     let scroller = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroller));
-    col().key("activity-view").w_full().grow(1.0).min_h(0.0).children(followed_section(s, t)).child(scroller)
+    col().key("activity-view").w_full().grow(1.0).min_h(0.0).child(scroller)
 }
 
 fn row_key(s: &Teams, i: usize) -> String {
@@ -119,7 +119,7 @@ fn activity_row(s: &Teams, i: usize) -> El {
         let id = a.id.clone();
         let inner = t
             .kit
-            .interactive(row().key("activity-press").w_full().h_full().px(10.0).gap(10.0).items_center().radius(t.kit.radius.lg))
+            .interactive(row().key("activity-press").role("button").label(format!("{} {verb}", t.shown(&a.actor))).w_full().h_full().px(10.0).gap(10.0).items_center().radius(t.kit.radius.lg))
             .child(dot(!a.read, &t))
             .child(avatar::person(&a.actor, &actor_id, picture.as_ref(), 36.0))
             .child(words)

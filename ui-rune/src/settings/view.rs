@@ -36,9 +36,11 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look) -> (El, Vec<El>) {
     let body = match page {
         SettingsPage::General => general(s, t),
         SettingsPage::Appearance => super::appearance::view(s, t, &mut floating),
+        SettingsPage::Keybindings => super::keybindings::view(s, t),
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
     };
+    floating.extend(super::keybindings::editor(s, t));
     let page_row = row()
         .key("settings")
         .fill(t.canvas)
@@ -307,6 +309,8 @@ fn general(s: &Teams, t: &Look) -> El {
                 "Read receipts",
                 "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
             ),
+            toggle(s, Toggle::TeamsInSidebar, t, "Teams in the sidebar", "List teams and channels below your chats instead of in the team rail."),
+            toggle(s, Toggle::MessageBubbles, t, "Message bubbles", "Draw messages in bubbles, with your messages on the right."),
             toggle(
                 s,
                 Toggle::Notifications,
@@ -335,6 +339,20 @@ fn general(s: &Teams, t: &Look) -> El {
                 t,
                 "Rich text composer",
                 "Show formatting as you type, as Discord's box does: **bold**, *italic*, __underline__, ~~strikethrough~~, `code` and links take their look in the box, the markers staying as typed. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+S wrap the selection. Off, the box is plain text.",
+            ),
+            toggle(
+                s,
+                Toggle::Spellcheck,
+                t,
+                "Check spelling",
+                "Underline misspelled words as you type. Right-click a word for suggestions.",
+            ),
+            toggle(
+                s,
+                Toggle::ConfirmDelete,
+                t,
+                "Confirm message deletion",
+                "Ask before deleting a message. Hold Shift while choosing Delete message to skip confirmation.",
             ),
             toggle(
                 s,
@@ -374,15 +392,16 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         Some(_) => Some("This copy joins no calls beside teams-client, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client."),
     };
     rows.extend(note.map(|n| note_row(t, "devices-note", n)));
+    rows.extend(super::audio::mic_test(s, t));
     let recording = toggle(
         s,
         Toggle::RecordCalls,
         t,
         "Record calls on this computer",
-        "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model (487 MB) is fetched once, as soon as this is on.",
+        "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model is fetched once when this is on.",
     );
-    let camera = super::camera::view(s, t, floating);
-    col().w_full().gap(20.0).child(card(t, rows)).child(camera).child(section(t, "Recording", vec![recording]))
+    let camera = super::camera::view(s, t);
+    col().w_full().gap(20.0).child(card(t, rows)).child(camera).child(section(t, "Recording", std::iter::once(recording).chain(super::audio::model_status(s, t)).collect()))
 }
 
 /// Agents: teams-client's MCP server, and who it has let in.
@@ -433,7 +452,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                 .collect(),
         }
     };
-    col().w_full().gap(20.0).child(server).child(section(t, "Connected agents", rows))
+    col().w_full().gap(20.0).child(server).child(crate::composer::suggested::settings(s, t)).child(section(t, "Connected agents", rows))
 }
 
 impl Teams {

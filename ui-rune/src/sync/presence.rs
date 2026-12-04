@@ -10,7 +10,7 @@
 //! takes the subscription without one (logged as it answers); when it
 //! doesn't, the 60 s read alone keeps presence.
 
-use teams_core::api::models::PresenceEntry;
+use teams_core::api::models::{Presence, PresenceEntry};
 use teams_core::realtime::PushPresence;
 
 use crate::people::Subscription;
@@ -73,7 +73,7 @@ impl Teams {
                 // My status message and work location, for the avatar menu.
                 let mine = entries.iter().find(|e| e.mri == me).is_some_and(|mine| self.note_my_presence(mine.presence.as_ref()));
                 // Every entry applied, whichever changed.
-                entries.into_iter().fold(mine, |changed, e| self.set_presence(&e.mri, e.presence.and_then(|p| p.shown_availability()), &me) | changed)
+                entries.into_iter().fold(mine, |changed, e| self.set_presence(&e.mri, e.presence.as_ref(), &me) | changed)
             }
             Err(e) => {
                 log::warn!("presence: {e:#}");
@@ -93,7 +93,7 @@ impl Teams {
             log::info!("presence: the first push came ({} people): the subscription without a presence endpoint delivers", people.len());
         }
         let me = self.m.read().me.mri();
-        people.into_iter().fold(false, |changed, p| self.set_presence(&p.mri, p.presence.shown_availability(), &me) | changed)
+        people.into_iter().fold(false, |changed, p| self.set_presence(&p.mri, Some(&p.presence), &me) | changed)
     }
 
     /// My status message and work location, from my presence. Whether
@@ -108,13 +108,17 @@ impl Teams {
     }
 
     /// `mri` shows as `availability` (`me` is mine). Whether it changed.
-    fn set_presence(&mut self, mri: &str, availability: Option<String>, me: &str) -> bool {
+    fn set_presence(&mut self, mri: &str, presence: Option<&Presence>, me: &str) -> bool {
         let people = &mut self.m.write().people;
+        let availability = presence.and_then(Presence::shown_availability);
         if mri == me {
             return std::mem::replace(&mut people.mine, availability.clone()) != availability;
         }
-        let (Some(id), Some(availability)) = (mri.strip_prefix("8:orgid:"), availability) else { return false };
-        people.presence.insert(id.to_owned(), availability.clone()) != Some(availability)
+        let Some(id) = mri.strip_prefix("8:orgid:") else { return false };
+        let last = presence.and_then(|p| p.last_active_time.as_ref());
+        let last_changed = last.is_some_and(|last| people.last_active.insert(id.to_owned(), last.clone()).as_ref() != Some(last));
+        let availability_changed = availability.is_some_and(|value| people.presence.insert(id.to_owned(), value.clone()) != Some(value));
+        last_changed || availability_changed
     }
 
     /// The push channel registered at `surl`: subscriptions made before it

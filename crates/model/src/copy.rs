@@ -223,7 +223,11 @@ mod tests {
             recording: None,
             iso: String::new(),
             thread_root: None,
-            standalone_emoji: None,
+            only_emoji: Vec::new(),
+            mentions: Vec::new(),
+            kept_properties: Default::default(),
+            forced_colors: Vec::new(),
+            sent_after: 0,
             reply: None,
             call_event: None,
             member_event: None,
@@ -278,7 +282,7 @@ mod tests {
             crate::MsgImage { id: "b".into(), w: None, h: None, url: None },
         ];
         m.forwarded = Some(ForwardContext { sender_id: "fx-ana".into(), time: None, thread_id: None, message_id: None });
-        m.reply = Some(ReplyContext { author: "Ana Fixture".into(), author_id: None, preview: "the   quoted\nline".into() });
+        m.reply = Some(ReplyContext { author: "Ana Fixture".into(), author_id: None, preview: "the   quoted\nline".into(), quote: String::new() });
         let names = HashMap::from([("fx-ana".to_string(), "Ana Fixture".to_string())]);
         assert_eq!(
             message_copy_text(&m, "Me", &names),

@@ -305,7 +305,9 @@ impl Teams {
         match result {
             Ok(c) => {
                 self.keep_json("custom-emoji.json", &c);
-                self.m.write().emoji.set_custom(c);
+                let mut model = self.m.write();
+                model.compose.emoji = crate::composer::EmojiTable::new(Some(c.clone()));
+                model.emoji.set_custom(c);
                 true
             }
             Err(e) => {

@@ -31,7 +31,6 @@ pub fn view(s: &Teams) -> Option<El> {
         SearchMode::All => None,
         SearchMode::People => Some("New chat"),
         SearchMode::NewGroup => Some("New group"),
-        SearchMode::Forward(_) => Some("Forward to"),
         SearchMode::Status => Some("Set status"),
         SearchMode::AddMember(_) => Some("Add people"),
         SearchMode::AddToCall => Some("Add to call"),
@@ -144,6 +143,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .fill(t.scrim)
         .transition(chrome::instant())
         .modal(false, Teams::close_search)
+        .modal_scope("interaction-scope")
         .on_press(Teams::close_search)
         .child(panel);
     let backdrop = if t.glass { backdrop.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { backdrop };
@@ -171,12 +171,8 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
         let spans = teams_core::util::term_spans(&sub, query).into_iter().map(|r| Span::new(r.start, r.end).weight(600.0).color(t.text)).collect();
         rich(sub, spans).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().shrink()
     });
-    // A shortcut as the kit's keycaps (`shortcuts.rs`'s words), a time as
-    // faint text.
-    let trailing = item.trailing.map(|hint| match crate::shortcuts::keys_of(&hint) {
-        Some(keys) => Keybind::new(keys).build(k),
-        None => text(hint).font(k.ty.small).color(k.c.text_faint),
-    });
+    let trailing = item.action.shortcut().map(|command| Keybind::new(&s.shortcut_caps(command)).build(k))
+        .or_else(|| item.trailing.map(|hint| text(hint).font(k.ty.small).color(k.c.text_faint)));
     let action = item.action;
     let r = row()
         .key(item.key)

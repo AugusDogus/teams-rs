@@ -18,7 +18,8 @@ pub enum Block {
     Para(Inline),
     /// `<h1>` to `<h6>`: the level, 1 to 6.
     Heading(u8, Inline),
-    List { ordered: bool, items: Vec<Vec<Block>> },
+    /// `start` is the first number of an ordered list, or absent for bullets.
+    List { start: Option<usize>, items: Vec<Vec<Block>> },
     Quote(Vec<Block>),
     /// Rows of cells, the first row the header.
     Table(Vec<Vec<Inline>>),
@@ -481,7 +482,8 @@ impl Blocks {
                     })
                     .filter(|item| !item.is_empty())
                     .collect();
-                self.blocks.push(Block::List { ordered: name == "ol", items });
+                let start = (name == "ol").then(|| attr(attrs, "start").and_then(|value| value.trim().parse().ok()).unwrap_or(1));
+                self.blocks.push(Block::List { start, items });
             }
             "blockquote" => {
                 self.flush();
@@ -699,7 +701,7 @@ mod tests {
     fn an_unclosed_paragraph_ends_where_a_block_starts() {
         assert_eq!(
             parse("<p>intro<ul><li>one<li>two</ul>after"),
-            vec![para("intro"), Block::List { ordered: false, items: vec![vec![para("one")], vec![para("two")]] }, para("after")]
+            vec![para("intro"), Block::List { start: None, items: vec![vec![para("one")], vec![para("two")]] }, para("after")]
         );
     }
 

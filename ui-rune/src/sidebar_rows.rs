@@ -35,6 +35,8 @@ pub fn list(s: &Teams) -> El {
     // GPUI app's are.
     let rows = col()
         .key("sidebar-rows")
+        .role("list")
+        .label(if s.m.read().sidebar.unread_only { "Unread chats and channels" } else { "Chats and channels" })
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
@@ -63,6 +65,8 @@ pub(crate) fn side_row_key(r: &SideRow) -> String {
         SideRow::Team { id, .. } => format!("t-{id}"),
         SideRow::Channel(c) => format!("ch-{}", c.id),
         SideRow::ShowMore { .. } => "more".to_owned(),
+        SideRow::Draft(draft) => format!("draft-{}", draft.conversation),
+        SideRow::Thread(thread) => format!("thread-{}-{}", thread.channel_id, thread.root_id),
     }
 }
 
@@ -160,6 +164,33 @@ fn build_row(s: &Teams, i: usize) -> El {
             memo(key, &line, || {
                 let channel = channel_row(&t, &line).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
                 slot(32.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+            })
+        }
+        SideRow::Draft(draft) => {
+            let id = draft.conversation.clone();
+            let subtitle = if draft.count > 1 { format!("{} · +{}", draft.line, draft.count - 1) } else { draft.line.clone() };
+            let title = draft.chat.as_ref().map_or("Suggested draft", |chat| chat.title.as_str());
+            let item = if let Some(chat) = &draft.chat {
+                let mut line = ConvLine::of(s, chat, t.rev);
+                line.preview = subtitle;
+                line.media = None;
+                line.when = None;
+                conv_row(&t, &line)
+            } else {
+                col().px(8.0).gap(3.0).child(text(title).font(t.kit.ty.ui_medium).color(t.text))
+                    .child(text(subtitle).font(t.kit.ty.small).color(t.secondary).truncate())
+            };
+            slot(ROW_H, item).key(key).role("button").label(format!("Draft for {title}"))
+                .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+        }
+        SideRow::Thread(thread) => {
+            let (channel, root) = (thread.channel_id.clone(), thread.root_id.clone());
+            let title = if t.streamer { t.name(&thread.title) } else { text(&thread.title) };
+            let item = row().px(24.0).gap(6.0).items_center().child(title.font(t.kit.ty.small).color(if thread.unread { t.text } else { t.secondary }).truncate());
+            slot(28.0, item).key(key).role("button").label(thread.title.clone()).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                s.open_from_sidebar(&channel, tx);
+                s.open_thread_from_pill(&root, tx);
+                s.jump_to_message(Pane::Main, &root);
             })
         }
         SideRow::ShowMore { remaining } => {

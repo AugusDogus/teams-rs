@@ -53,7 +53,8 @@ fn a_clipboard_of_text_and_a_picture_pastes_as_gpui_reads_it() {
     let both = rune::ClipboardContent::new("A1\tB1").with_image(picture.clone());
     let taken = rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Main, &both, Order::TextFirst));
     settle(&mut rt);
-    assert!(!taken, "the text left to the box");
+    assert!(taken, "the composer takes the text so it can recognize pasted mentions");
+    assert!(rt.state.composer(Pane::Main).edit.text.contains("A1\tB1"));
     assert!(rt.state.composer(Pane::Main).staged.images.is_empty(), "on Wayland no picture staged");
     let both = rune::ClipboardContent::new("A1\tB1").with_image(picture.clone());
     let taken = rt.update_if(move |s, _| s.paste_into_composer_as(Pane::Main, &both, Order::PictureFirst));

@@ -96,25 +96,34 @@ fn the_message_menu_hands_reply_edit_and_delete_to_the_composer() {
     escape(&mut rt);
     assert_eq!(context(&rt), Context::New, "Escape lets the edit go");
 
-    // Delete goes at once, as the GPUI app's: here (offline, judged as an
-    // observer would be) the client wouldn't take it outside the notes
-    // chat, so nothing goes and the box says why.
+    // The confirmation still passes through the observer gate.
     menu_on(&mut rt, MINE_IN_REVIEW);
     let before = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().len());
     tap(&mut rt, "msg-menu-delete");
     settle(&mut rt);
     assert!(rt.state.ui.layers.msg_menu.is_none());
+    assert!(rt.find("delete-confirm-dialog").is_some());
+    tap(&mut rt, "delete-confirm-delete");
+    settle(&mut rt);
     assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().len()), before, "nothing deleted");
     assert!(element(&rt, "composer-hint").text.unwrap_or_default().starts_with("Read-only copy"));
 
-    // In the notes chat it goes, with no question asked.
+    // The dialog in the notes chat can be cancelled or confirmed.
     let mut rt = shown(notes());
     menu_on(&mut rt, PLAIN);
     tap(&mut rt, "msg-menu-delete");
     settle(&mut rt);
+    tap(&mut rt, "delete-confirm-cancel");
+    settle(&mut rt);
+    assert!(rt.state.m.read().panes[0].conv.as_ref().is_some_and(|c| c.messages().iter().any(|message| message.id == PLAIN)));
+    menu_on(&mut rt, PLAIN);
+    tap(&mut rt, "msg-menu-delete");
+    settle(&mut rt);
+    tap(&mut rt, "delete-confirm-delete");
+    settle(&mut rt);
     let left: Vec<String> = rt.state.m.read().panes[0].conv.as_ref().map(|c| c.messages().iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
     assert!(!left.iter().any(|id| id == PLAIN), "deleted: {left:?}");
-    assert!(rt.find("compose-context").is_none(), "no bar asks first");
+    assert!(rt.find("delete-confirm-dialog").is_none());
 }
 
 #[test]
@@ -124,13 +133,12 @@ fn forward_says_that_nothing_happened_a_new_group_opens_its_draft_and_a_channel_
     let mut rt = review();
     rt.update(|s, _| s.start_forward(Pane::Main, MINE_IN_REVIEW));
     settle(&mut rt);
-    let row = rt.state.palette_groups().into_iter().flat_map(|g| g.items).position(|i| matches!(i.action, teams_rune::palette::Action::ForwardTo { .. })).expect("a chat to forward to");
-    rt.update(move |s, tx| {
-        s.ui.palette.ix = row;
-        s.run_highlighted_palette_item(tx);
+    rt.update(|s, tx| {
+        s.toggle_forward_target("48:notes", "Notes");
+        s.submit_forward(tx);
     });
     settle(&mut rt);
-    assert!(!rt.state.ui.palette.open);
+    assert!(rt.state.ui.forward.is_none());
     assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Forwarding a message").as_str()));
 
     // A new group: a draft chat, local until its first message, so it
@@ -169,9 +177,8 @@ fn the_hover_bar_hands_edit_to_the_composer_forward_to_the_palette_and_its_menu_
     hover(&mut rt, PLAIN);
     tap(&mut rt, "bar-forward");
     settle(&mut rt);
-    assert!(rt.state.ui.palette.open);
-    assert_eq!(rt.state.ui.palette.mode, SearchMode::Forward(PLAIN.to_owned()), "the chats to forward it to");
-    rt.update(|s, _| s.close_search());
+    assert_eq!(rt.state.ui.forward.as_ref().map(|forward| forward.message_id()), Some(PLAIN));
+    rt.update(|s, _| s.close_forward());
     settle(&mut rt);
 
     hover(&mut rt, PLAIN);
@@ -205,7 +212,7 @@ fn the_composers_emoji_and_gif_buttons_open_the_shared_layers_and_a_pick_lands_i
     settle(&mut rt);
     let like = rt.state.m.read().emoji.typed("like");
     assert!(!like.is_empty());
-    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "the glyph at the caret");
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, rt.state.m.read().emoji.glyphs.marked(&like, "like"), "the glyph at the caret");
     assert_eq!(rt.state.ui.layers.top(), None);
 
     tap(&mut rt, "composer-gif");
@@ -214,7 +221,7 @@ fn the_composers_emoji_and_gif_buttons_open_the_shared_layers_and_a_pick_lands_i
     assert!(rt.find("gif-picker").is_some());
     escape(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
-    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "the box keeps what it had");
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, rt.state.m.read().emoji.glyphs.marked(&like, "like"), "the box keeps what it had");
 }
 
 #[test]

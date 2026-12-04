@@ -1,21 +1,5 @@
-//! Where rune 07c369b keeps a right-click menu from opening as the button
-//! goes down, as the GPUI app's do (`messages.rs`, `sidebar.rs`,
-//! `calendar.rs`, `media.rs`: `on_mouse_down(MouseButton::Right)`), and the
-//! ways round it tried here, each failing. They assert what rune does now,
-//! so a bump that changes it fails here and the gap may be closed
-//! (`docs/app.md`, Rune gaps).
-//!
-//! - `on_secondary_press` is queued on the release, and only when it ends
-//!   on the element the press began on (`runtime/input/secondary.rs`
-//!   38-56); the press itself only notes its target (27-36).
-//! - The secondary button never reaches `on_press` or `on_drag`, whatever
-//!   `El::pointer_buttons` asks: `button_down` hands it to `secondary_down`
-//!   first (`runtime/input/gesture.rs` 172-176), and its bit is none
-//!   (`input/canvas_input.rs` `PointerButton::bit`).
-//! - Nothing else hears it go down: the window passes it straight to
-//!   `secondary_down` (`window/events.rs` 516-520), which moves no hover
-//!   and runs no handler, and `Runtime::pressing` is the primary capture
-//!   alone (`runtime/input/pointer.rs` 351), so a frame hook can't see it.
+//! Rune now starts an opted-in secondary drag on button-down. A context
+//! menu using `on_secondary_press` still waits for the release.
 
 use std::cell::RefCell;
 
@@ -50,22 +34,17 @@ fn view(_: &Teams, _: &mut rune::Cx<Teams>) -> El {
 }
 
 #[test]
-fn a_right_press_reaches_no_handler_until_its_release() {
+fn a_right_press_starts_a_drag_before_dispatching_the_context_menu() {
     let mut rt = testing::runtime_of(testing::fixtures(), view);
     rt.pointer_move(100.0, 100.0);
     rt.frame(1.0 / 60.0);
     take();
     rt.secondary_down(100.0, 100.0);
     rt.frame(1.0 / 60.0);
-    assert!(take().is_empty(), "nothing hears the button go down");
-    assert!(!rt.pressing(), "and a frame hook can't see it held");
-    rt.button_down(100.0, 100.0, PointerButton::Secondary);
-    rt.frame(1.0 / 60.0);
-    assert!(take().is_empty(), "nor through `pointer_buttons`");
+    assert_eq!(take(), ["drag Down"]);
     rt.secondary_up(100.0, 100.0);
     rt.frame(1.0 / 60.0);
-    assert_eq!(take(), ["secondary press"], "the release alone");
-    // The middle button, by contrast, is the element's from the press.
+    assert!(take().iter().any(|event| event == "secondary press"));
     rt.button_down(100.0, 100.0, PointerButton::Middle);
     rt.frame(1.0 / 60.0);
     assert_eq!(take(), ["drag Down"], "a middle press goes down at once");

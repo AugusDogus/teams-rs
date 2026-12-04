@@ -22,6 +22,7 @@ pub mod call;
 pub mod chrome;
 pub mod clipboard_image;
 pub mod composer;
+mod delete_confirm;
 pub mod desktop;
 mod downloads;
 mod escape;
@@ -32,8 +33,10 @@ pub mod fixture_art;
 mod fling;
 mod folders;
 mod fonts;
+pub mod forward;
 mod gate;
 mod gifs;
+mod keymap;
 pub mod host;
 pub mod html_view;
 pub mod icons;
@@ -69,7 +72,7 @@ mod scenes;
 mod services;
 pub mod settings;
 mod shell;
-pub mod shortcuts;
+mod spaces;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_rows;
@@ -279,6 +282,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.sync_transcript_animations();
     s.play_media(tx);
     changed |= s.advance_jumps(tx);
+    changed |= s.poll_draft_feed(tx);
     changed |= s.meeting_window_failed();
     changed |= s.sync_call_home();
     changed |= s.sync_call_pane();
@@ -291,12 +295,17 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
         changed |= s.sync_live_meeting();
         s.sidebar_poll(tx);
         changed |= s.settings_camera_poll();
+        changed |= s.settings_audio_poll(tx);
     }
     changed |= s.video_poll(tx);
     if main {
         changed |= s.recordings_poll(tx);
     }
     changed |= s.matting_setup_poll(tx);
+    #[cfg(feature = "calls")]
+    {
+        changed |= s.camera_keep_poll(tx);
+    }
     changed |= s.uploads_poll(tx);
     changed |= s.breathe(tx);
     s.autoscroll_poll(now, tx);
@@ -336,6 +345,7 @@ fn app() -> rune::App<Teams> {
 /// couldn't start, such as no display to open the window on.
 pub fn run(mode: Mode) -> Result<(), String> {
     rune::set_app_id("teams-rune");
+    teams_core::spell::start();
     let app = app();
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());
@@ -424,6 +434,8 @@ fn run_online(
         })
         .on_ready(move |_| {
             sync::start(&handle);
+            #[cfg(unix)]
+            open_desktop_links(&handle);
             #[cfg(feature = "calls")]
             call::live::start(&handle);
         })
@@ -440,4 +452,27 @@ fn run_online(
     call::live::stop_matting();
     rt.shutdown_background();
     result
+}
+
+#[cfg(unix)]
+fn open_desktop_links(handle: &rune::AppHandle<Teams>) {
+    use teams_core::link_handoff;
+
+    if let Some(link) = link_handoff::launch_link() {
+        handle.update(move |s, tx| s.open_link(link, tx));
+    }
+    // The live lock is already held here. An observer may listen only on a
+    // socket explicitly assigned to its own session.
+    if !teams_core::store::persists() && std::env::var_os("TEAMS_OPEN_SOCKET").is_none() {
+        return;
+    }
+    let handle = handle.clone();
+    if let Err(error) = link_handoff::listen(move |link| {
+        if teams_model::link::TeamsLink::parse(&link).is_some() {
+            handle.open();
+            handle.update(move |s, tx| s.open_link(&link, tx));
+        }
+    }) {
+        log::warn!("could not listen for Teams links ({error})");
+    }
 }

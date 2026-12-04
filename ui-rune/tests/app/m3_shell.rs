@@ -174,7 +174,8 @@ fn the_sidebars_edge_drags_between_the_gpui_apps_limits_folds_past_half_the_narr
     // Above half the narrowest, it stops at the narrowest.
     drag_edge(&mut rt, -340.0);
     assert_eq!(rt.state.ui.shell.sidebar_w(), 220.0, "no narrower than its narrowest");
-    assert_eq!(element(&rt, "main").rect[0], 220.0, "the chat pane takes the room");
+    let [left, _, width, _] = element(&rt, "pane-content").rect;
+    assert_eq!(element(&rt, "main").rect[0], left + width, "the chat pane takes the room");
     // Past half of it, it folds away, keeping its width for its return.
     drag_edge(&mut rt, -200.0);
     assert!(rt.state.ui.shell.collapsed(), "dragged past half its narrowest, it folds away");
@@ -336,6 +337,7 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
     // a note without it.
     assert!(rt.find("view-placeholder").is_some() || rt.find("recordings-empty").is_some());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Recordings"));
+    settle(&mut rt);
     tap(&mut rt, &format!("c-{MIRA}"));
     assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));
     assert!(rt.find("view-placeholder").is_none());
@@ -343,7 +345,28 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
 }
 
 #[test]
-fn a_views_button_pressed_again_goes_back_to_the_view_it_was_opened_from() {
+fn team_tiles_switch_the_sidebar_between_channels_and_chats() {
+    let mut teams = fixtures();
+    teams.m.write().prefs.teams_in_sidebar = Some(false);
+    teams.refresh_sidebar();
+    let mut rt = testing::runtime(teams);
+    let original = rt.state.open_id(Pane::Main);
+    let team = "space-19:fx-eng-general@thread.tacv2";
+    let channel = "ch-19:fx-eng-general@thread.tacv2";
+    assert!(rt.find(channel).is_none());
+    tap(&mut rt, team);
+    settle(&mut rt);
+    assert!(rt.find(channel).is_some());
+    assert_eq!(rt.state.open_id(Pane::Main), original);
+    assert!(rt.find(&format!("c-{MIRA}")).is_none());
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    assert!(rt.find(&format!("c-{MIRA}")).is_some());
+    assert!(rt.find(channel).is_none());
+}
+
+#[test]
+fn a_views_button_pressed_again_keeps_its_view_selected() {
     let mut rt = testing::runtime(fixtures());
     let shown = |rt: &rune::Runtime<teams_rune::Teams>| rt.state.ui.shell.view;
     // The calendar's month in the sidebar comes and goes with it, moving
@@ -355,15 +378,14 @@ fn a_views_button_pressed_again_goes_back_to_the_view_it_was_opened_from() {
     press(&mut rt, "act-calendar");
     assert!(shown(&rt) == AppView::Calendar);
     press(&mut rt, "act-calendar");
-    assert!(shown(&rt) == AppView::Chat, "back to the chat it was opened from");
-    press(&mut rt, "act-calendar");
+    assert!(shown(&rt) == AppView::Calendar);
     press(&mut rt, "open-activity");
     assert!(shown(&rt) == AppView::Activity);
     press(&mut rt, "open-activity");
-    assert!(shown(&rt) == AppView::Calendar, "back to the calendar, which Activity was opened from");
+    assert!(shown(&rt) == AppView::Activity);
     press(&mut rt, "act-recordings");
     press(&mut rt, "act-recordings");
-    assert!(shown(&rt) == AppView::Calendar);
+    assert!(shown(&rt) == AppView::Recordings);
 }
 
 #[test]
@@ -448,7 +470,7 @@ fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     let mut s = fixtures();
     // Builds for good, Operations as a team, and a mute on Engineering's
     // General that ran out long ago.
-    s.m.write().prefs = serde_json::from_str(&format!(r#"{{"mutes": {{"{BUILDS}": null, "team:{operations}": null, "{eng_general}": 1}}}}"#))
+    s.m.write().prefs = serde_json::from_str(&format!(r#"{{"teams_in_sidebar":true,"mutes": {{"{BUILDS}": null, "team:{operations}": null, "{eng_general}": 1}}}}"#))
         .unwrap_or_else(|e| panic!("{e}"));
     s.toggle(engineering, false);
     s.toggle(operations, false);

@@ -196,8 +196,8 @@ fn backspace_takes_one_emoji_whole_and_its_picture_with_it() {
     assert_eq!(rt.state.composer(Pane::Main).edit.focus, 7, "after it");
     press(&mut rt, Key::Command('z'), CMD);
     settle(&mut rt);
-    assert_eq!(rt.state.composer(Pane::Main).edit.text, "ok 😆😆");
-    assert_eq!(pictures(&rt).len(), 2);
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, "ok 😆😆❤\u{fe0f}", "undo restores the two consecutive deletes as one group");
+    assert_eq!(pictures(&rt).len(), 3);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn the_send_gives_the_emoji_and_the_emoticon_picked_for_it() {
     assert!(row.html.contains("❤\u{fe0f}") && row.html.contains("😆"), "the characters go: {}", row.html);
     match &rt.state.composer(Pane::Main).sending {
         Some(teams_rune::Sending::Message { unsent: Some(u), .. }) => {
-            assert_eq!(u.emoji.get("❤").map(String::as_str), Some("rainbowheart2"), "the pick goes with it, for its markup");
+            assert!(u.text.chars().any(teams_model::html::is_emoticon_mark), "the alternate emoticon travels with its glyph");
         }
         other => panic!("not sending: {}", other.is_some()),
     }
@@ -274,7 +274,7 @@ fn the_selection_is_under_the_pictures_and_the_caret_over_them() {
 fn an_ime_composition_before_them_moves_them_with_it() {
     let mut rt = boxed("😆 and 🚀");
     caret_to(&mut rt, 0);
-    rt.ime(Ime::Preedit("abcdef".into(), Some((6, 6))));
+    rt.ime(Ime::Preedit("abcdef".into(), Some((6, 6)), Vec::new()));
     rt.frame(1.0 / 60.0);
     assert_over_their_characters(&rt, "behind a composition");
     rt.ime(Ime::Commit("abcdef".into()));
@@ -427,7 +427,8 @@ fn a_new_line_keeps_every_picture_on_its_own_line() {
 #[test]
 fn a_like_waits_as_the_gpui_apps_still_then_plays_its_own_strip() {
     let mut rt = boxed("");
-    typed(&mut rt, "👍");
+    rt.update(|s, _| s.insert_emoji_into_composer(Pane::Main, "like", "👍"));
+    settle(&mut rt);
     // The GPUI app's box draws `emoticon_art_url`'s still, a reaction's:
     // "like" with "yes"'s frame, then its own animation.
     assert!(rt.state.m.read().media.holds(&Pic::Emoji("yes".to_owned())), "the still asked for");

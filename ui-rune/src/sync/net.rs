@@ -85,6 +85,7 @@ impl Teams {
         self.refresh_presence();
         self.load_emoji();
         self.load_activity();
+        self.refresh_followed_threads();
         self.load_folders();
         self.load_calendar();
         self.load_reminders();

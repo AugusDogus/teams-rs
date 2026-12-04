@@ -223,6 +223,10 @@ pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], 
             }
         }
         let last = pieces.len().saturating_sub(1);
+        let ink = match c.what {
+            Chip::Person { .. } => t.chip_ink(teams_model::theme::chip::Kind::Mention, t.text),
+            Chip::Picture(_) => t.chip_ink(teams_model::theme::chip::Kind::Image, t.text),
+        };
         // Where the pill starts on its line: its first character's box less
         // the pill's room before it.
         let pill = rune::memo::layout(&lead_key(pane, n)).filter(|_| exact).map(|r| r[0] - origin[0] - pill_lead(em, super::art::scale()));
@@ -251,8 +255,6 @@ pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], 
                 .pin(Some(x0 - lead), Some(top), None, None)
                 .size(x1 - x0 + lead + tail, h)
                 .radius(RADIUS * em)
-                .border(1.0, t.accent.alpha(0.45))
-                .fill(t.accent.alpha(0.11))
                 .items_center()
                 .pl(if first { AFTER * em } else { 0.0 })
                 .gap(0.33 * em)
@@ -264,10 +266,10 @@ pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], 
                         let picture = media.picture(&Pic::Avatar(id.clone()));
                         crate::avatar::person(name, id, picture.as_ref(), PICTURE * em)
                     }
-                    Chip::Picture(_) => icon(&icons::IMAGE, PICTURE * em).color(t.text),
+                    Chip::Picture(_) => icon(&icons::IMAGE, PICTURE * em).color(ink),
                 });
             }
-            out.push(chip.child(label_el.font(label).color(t.text).truncate().shrink()));
+            out.push(chip.child(label_el.font(label).color(ink).truncate().shrink()));
         }
     }
     out

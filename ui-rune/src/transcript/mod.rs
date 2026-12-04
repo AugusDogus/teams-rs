@@ -8,7 +8,7 @@
 //! height clear below the last message, as the GPUI app's does. The
 //! transcript is one selection, copied in the GPUI app's format (`copy`).
 
-mod body;
+pub(crate) mod body;
 mod copy;
 mod icons;
 mod jump;

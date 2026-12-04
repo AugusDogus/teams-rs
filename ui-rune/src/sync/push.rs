@@ -33,6 +33,7 @@ struct Burst {
     presence: bool,
     /// The activity feed changed.
     activity: bool,
+    followed: bool,
 }
 
 impl Teams {
@@ -55,6 +56,9 @@ impl Teams {
         for pane in Pane::ALL.into_iter().filter(|p| burst.reload[p.ix()]) {
             self.load_messages(pane, true);
         }
+        if burst.followed {
+            self.load_followed_threads();
+        }
         if burst.activity {
             self.load_activity();
         }
@@ -66,6 +70,10 @@ impl Teams {
         // The activity feed is a conversation of its own: a push on it is a
         // new activity (or one read elsewhere), which the sidebar's stack
         // and the bell show once the feed is fetched again.
+        if conv == teams_model::activity::THREADS_CONV {
+            burst.followed = true;
+            return;
+        }
         if conv == FEED_CONV {
             burst.activity = true;
             return;
@@ -117,6 +125,7 @@ impl Teams {
                 burst.rows = true;
                 burst.updates = true;
                 self.on_push_channel(surl);
+                burst.followed = true;
             }
             PushKind::Typing { sender_mri, sender_name, active } => {
                 burst.typing |= self.note_typing(&conv, &sender_mri, &sender_name, active);

@@ -42,6 +42,7 @@ fn people(rt: &Runtime<Teams>) -> Vec<String> {
         .into_iter()
         .map(|item| match item {
             PickerItem::Person { id, .. } => id,
+            PickerItem::Emoji { .. } => panic!("the mention picker returned an emoji"),
         })
         .collect()
 }
@@ -179,7 +180,7 @@ fn a_picked_persons_chip_starts_where_its_at_sign_does() {
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
     c.set_text("thanks @Sam Adeyemi for the review");
     s.restyle_composer(Pane::Main);
     let mut rt = testing::runtime(s);
@@ -211,7 +212,7 @@ fn with_struck_text_in_the_box_a_chips_at_sign_keeps_the_labels_size() {
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
     c.set_text("@Sam Adeyemi drop ~~the old one~~");
     s.restyle_composer(Pane::Main);
     let mut rt = testing::runtime(s);

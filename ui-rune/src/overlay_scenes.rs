@@ -224,7 +224,7 @@ fn lena_card() -> PeopleCard {
         office: "Building 4, Floor 2".to_owned(),
         email: "lena.hoffmann@example.com".to_owned(),
         phone: "+1 555 0100".to_owned(),
-        availability: "Available".to_owned(),
+
         manager_name: "Ruth Mbeki".to_owned(),
         work_start: "09:00:00.0000000".to_owned(),
         work_end: "17:30:00.0000000".to_owned(),

@@ -25,6 +25,9 @@ mod keys;
 mod picker;
 mod send;
 mod stage;
+pub(crate) mod spelling;
+mod stash;
+pub mod suggested;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -35,7 +38,6 @@ use rune::{Mark, MarkRange, TextEdit};
 use teams_core::util::{Mention, image_tokens, mention_spans};
 use teams_model::composer::ReplyTo;
 use teams_model::drafts::Drafts;
-use teams_model::html::EmojiPicks;
 use teams_model::send::Outgoing;
 
 pub use art::{BoxEmoji, note_scale};
@@ -44,6 +46,7 @@ pub use emoji::{EmojiGlyphs, EmojiTable};
 pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
 pub use stage::{Staged, StagedFile, StagedImage, StagedName};
+pub use stash::MessageStash;
 pub use view::{drop_zone, key_path, mentions_key, toast, view};
 
 use crate::state::{Pane, Teams};
@@ -53,11 +56,18 @@ use crate::state::{Pane, Teams};
 pub struct Composer {
     /// The box's text: the markdown it sends.
     pub edit: TextEdit,
+    pub stash_open: bool,
+    pub completed_shortcode: Option<String>,
+    pub suggestions_open: bool,
+    pub previewed_suggestion: Option<String>,
+    pub pending_suggestion: Option<suggested::Insert>,
+    pub unreached_suggestion: Option<String>,
+    pub fetching_suggestion: Option<String>,
+    pub draft_feedback: Option<suggested::Feedback>,
+    pub draft_feedback_text: TextEdit,
     /// People picked into the text: their `@name` is a chip, and a mention
     /// once sent.
     pub mentions: Vec<Mention>,
-    /// The emoticon each picked glyph stands for.
-    pub emoji: EmojiPicks,
     /// What goes with the next message besides its text.
     pub staged: Staged,
     /// A reply to a message, or an edit of one of ours.
@@ -116,7 +126,6 @@ pub struct Editing {
 pub struct Unsent {
     pub text: String,
     pub mentions: Vec<Mention>,
-    pub emoji: EmojiPicks,
     pub staged: Staged,
     pub context: Context,
 }
@@ -147,9 +156,13 @@ pub const TOAST_FOR: f64 = 8.0;
 pub struct ComposeModel {
     /// Unsent text by conversation.
     pub drafts: Drafts,
+    draft_replies: HashMap<String, ReplyTo>,
+    reply_changes: HashMap<String, Option<ReplyTo>>,
     /// Each conversation's staged pictures and files and picked people
     /// while another chat is open (the GPUI app's `staged_drafts`).
     pub stashed: HashMap<String, Stash>,
+    pub message_stash: MessageStash,
+    pub suggested: suggested::Suggested,
     /// A channel's members, for its mention picker: `(object id, name)`.
     pub channel_members: HashMap<String, Vec<(String, String)>>,
     /// Channels whose members are being asked for.
@@ -164,10 +177,20 @@ pub struct ComposeModel {
 pub struct Stash {
     pub staged: Staged,
     pub mentions: Vec<Mention>,
-    pub emoji: EmojiPicks,
 }
 
 impl ComposeModel {
+    fn note_reply(&mut self, conversation: &str, reply: Option<ReplyTo>) {
+        if self.draft_replies.get(conversation) == reply.as_ref() {
+            return;
+        }
+        match &reply {
+            Some(reply) => self.draft_replies.insert(conversation.to_owned(), reply.clone()),
+            None => self.draft_replies.remove(conversation),
+        };
+        self.reply_changes.insert(conversation.to_owned(), reply);
+    }
+
     /// What the GPUI app's cache holds for the composers: the drafts and
     /// the custom emoji (read only). A cache on disk also gives the
     /// process its emoji table, which the send makes the official markup
@@ -180,9 +203,15 @@ impl ComposeModel {
                 c.categories.iter().flat_map(|c| c.emoticons.iter()).filter_map(|e| e.unicode.clone().map(|u| (u, e.id.clone(), e.description.clone()))).collect(),
             );
         }
+        let drafts = Drafts::new(cache.load(teams_model::drafts::FILE).unwrap_or_default());
+        let mut draft_replies: HashMap<String, ReplyTo> = cache.load("draft_replies.json").unwrap_or_default();
+        draft_replies.retain(|conversation, _| drafts.get(conversation).is_some());
         ComposeModel {
-            drafts: Drafts::new(cache.load(teams_model::drafts::FILE).unwrap_or_default()),
+            drafts,
+            draft_replies,
             emoji: EmojiTable::new(cache.load("custom-emoji.json")),
+            message_stash: MessageStash::load(cache),
+            suggested: suggested::Suggested::load(cache),
             ..ComposeModel::default()
         }
     }
@@ -190,7 +219,7 @@ impl ComposeModel {
 
 impl Stash {
     fn is_empty(&self) -> bool {
-        self.staged.is_empty() && self.mentions.is_empty() && self.emoji.is_empty()
+        self.staged.is_empty() && self.mentions.is_empty()
     }
 }
 
@@ -211,6 +240,16 @@ impl Composer {
         let focused = self.edit.focused;
         self.edit = TextEdit::new(text);
         self.edit.focused = focused;
+    }
+
+    /// Replace the text as one undo step while preserving the editor.
+    pub fn replace_text(&mut self, text: &str) {
+        if text != self.edit.text {
+            self.edit.undo_group(|edit| {
+                edit.set_selection(0, edit.text.len());
+                edit.insert(text);
+            });
+        }
     }
 
     /// The edit's pictures, which hold the first `[image N]` numbers.
@@ -272,23 +311,28 @@ impl Teams {
 
     /// `pane`'s conversation is being left: its text goes to the drafts
     /// (an edit's doesn't: the chat's draft from before it is kept), an
-    /// edit or a reply ends with it (an edit's pictures and people with
-    /// it), and what it staged and picked is kept for it (the GPUI app's
+    /// reply stays with its draft, an edit ends with it, and what it
+    /// staged and picked is kept for it (the GPUI app's
     /// `note_draft`, `stash_staged`).
     pub(crate) fn stash_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
         let c = &mut self.ui.composer[pane.ix()];
         let editing = matches!(c.context, Context::Edit(_));
         if !editing {
-            self.m.write().compose.drafts.note(&conv, &c.edit.text);
+            let mut model = self.m.write();
+            model.compose.drafts.note(&conv, &c.edit.text);
+            let reply = match &c.context {
+                Context::Reply(reply) => Some(reply.clone()),
+                _ => None,
+            };
+            model.compose.note_reply(&conv, reply);
         }
         c.context = Context::New;
         if editing {
             c.staged = Staged::default();
             c.mentions.clear();
-            c.emoji.clear();
         }
-        let stash = Stash { staged: std::mem::take(&mut c.staged), mentions: std::mem::take(&mut c.mentions), emoji: std::mem::take(&mut c.emoji) };
+        let stash = Stash { staged: std::mem::take(&mut c.staged), mentions: std::mem::take(&mut c.mentions) };
         if stash.is_empty() {
             self.m.write().compose.stashed.remove(&conv);
         } else {
@@ -302,14 +346,27 @@ impl Teams {
     /// left stays (its picker, note).
     pub(crate) fn restore_composer(&mut self, pane: Pane) {
         let Some(conv) = self.open_id(pane) else { return };
-        let draft = self.m.read().compose.drafts.get(&conv).unwrap_or_default().to_owned();
+        let (draft, reply) = {
+            let model = self.m.read();
+            let compose = &model.compose;
+            (compose.drafts.get(&conv).unwrap_or_default().to_owned(), compose.draft_replies.get(&conv).cloned())
+        };
         let stash = self.m.write().compose.stashed.remove(&conv).unwrap_or_default();
         let c = &mut self.ui.composer[pane.ix()];
         c.set_text(&draft);
+        c.context = reply.map_or(Context::New, Context::Reply);
         c.staged = stash.staged;
         c.mentions = stash.mentions;
-        c.emoji = stash.emoji;
         c.picker = None;
+        c.stash_open = false;
+        c.completed_shortcode = None;
+        c.suggestions_open = false;
+        c.previewed_suggestion = None;
+        c.pending_suggestion = None;
+        c.unreached_suggestion = None;
+        c.fetching_suggestion = None;
+        c.draft_feedback = None;
+        c.draft_feedback_text.clear();
         c.note = None;
         c.typing_sent = None;
         self.restyle_composer(pane);
@@ -325,21 +382,42 @@ impl Teams {
             return;
         }
         use teams_model::drafts::FILE;
-        self.m.write().compose.drafts.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
+        let mut model = self.m.write();
+        let compose = &mut model.compose;
+        compose.drafts.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
+        if !compose.reply_changes.is_empty() {
+            let file = "draft_replies.json";
+            let mut replies: HashMap<String, ReplyTo> = teams_core::store::load(file).unwrap_or_default();
+            for (conversation, reply) in std::mem::take(&mut compose.reply_changes) {
+                match reply {
+                    Some(reply) => replies.insert(conversation, reply),
+                    None => replies.remove(&conversation),
+                };
+            }
+            teams_core::store::save(file, &replies);
+        }
     }
 
     /// The text changed in `pane`'s box (typed, pasted, picked): its chips
     /// follow it, the picker follows the caret, the chat hears we are
     /// typing, and the draft is noted.
     pub(crate) fn composer_changed(&mut self, pane: Pane) {
+        self.complete_emoji(pane);
         self.restyle_composer(pane);
         self.update_picker(pane);
         self.maybe_send_typing(pane);
         let Some(conv) = self.open_id(pane) else { return };
+        self.suggestion_words_changed(pane, &conv);
         let c = &self.ui.composer[pane.ix()];
         if !matches!(c.context, Context::Edit(_)) {
             let text = c.edit.text.clone();
-            self.m.write().compose.drafts.note(&conv, &text);
+            let reply = match &c.context {
+                Context::Reply(reply) => Some(reply.clone()),
+                _ => None,
+            };
+            let mut model = self.m.write();
+            model.compose.drafts.note(&conv, &text);
+            model.compose.note_reply(&conv, reply);
         }
     }
 

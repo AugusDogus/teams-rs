@@ -23,6 +23,15 @@ fn main() {
     // First, before anything else runs: this copy shares the GPUI app's
     // cache, drafts and session, and writes none of them unless it becomes
     // the live copy (`mode::decide`, holding the live lock).
+    #[cfg(unix)]
+    if let Some(link) = std::env::args().nth(1).filter(|argument| teams_model::link::TeamsLink::parse(argument).is_some()) {
+        if !std::env::var_os("TEAMS_OBSERVER").is_some_and(|value| value == "1")
+            && teams_core::link_handoff::send(&link).is_ok()
+        {
+            return;
+        }
+        teams_core::link_handoff::open_at_launch(link);
+    }
     teams_core::store::set_read_only(true);
     // Its own log, teams-rune.log beside the GPUI app's teams.log.
     teams_core::logging::init_at("teams-rune.log", teams_rune::LOG_TARGETS);

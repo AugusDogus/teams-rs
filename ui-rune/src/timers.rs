@@ -83,6 +83,8 @@ pub enum Timer {
     GifSearch(u64),
     /// The calendar's minute: the now line moves.
     CalNow,
+    /// The calendar search field's most recent edit has settled.
+    CalFind(u64),
     /// The meeting reminders' half minute.
     Reminders,
     /// Typing in a new event's attendee field (the optional one when
@@ -171,6 +173,7 @@ impl Teams {
                 }
                 Timer::GifSearch(seq) => self.gif_search_due(seq),
                 Timer::CalNow => self.tick_calendar_clock(),
+                Timer::CalFind(seq) => self.calendar_find_due(seq),
                 Timer::Reminders => self.tick_reminders(),
                 Timer::AttendeeSearch(seq, optional) => self.attendee_search_due(seq, optional),
                 Timer::CallTick => self.call_tick_due(),

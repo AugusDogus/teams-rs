@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use rune::{Align, El, Side, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::models::{Person, Profile};
-use teams_core::api::{OrgChart, PeopleCard, PersonRef};
+use teams_core::api::{OrgChart, PeopleCard};
 
 use crate::chrome;
 use crate::layers::Layer;
@@ -102,21 +102,13 @@ impl Teams {
         let known = self.m.read().cards.externals.get(id).cloned();
         let went = self.svc.spawn(
             move |client| async move {
-                let mut card = client.people_card(PersonRef { id: &uid, name: &uname, email: None }).await?;
-                if card.email.is_empty() {
-                    let mri = format!("8:orgid:{uid}");
-                    let ext = match known {
-                        Some(known) => Some(known),
-                        None => client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut m| m.remove(&mri)),
-                    };
-                    if let Some(ext) = ext {
-                        card.email = ext.email.unwrap_or_default();
-                        if card.department.is_empty() {
-                            card.department = ext.organisation.unwrap_or_default();
-                        }
-                    }
-                }
-                anyhow::Ok(card)
+                let mri = format!("8:orgid:{uid}");
+                let profile = match known {
+                    Some(profile) => profile,
+                    None => client.fetch_profile_details(std::slice::from_ref(&mri)).await.ok().and_then(|mut profiles| profiles.remove(&mri))
+                        .unwrap_or_else(|| Profile { name: uname, ..Profile::default() }),
+                };
+                client.people_card(&uid, &profile).await
             },
             move |s: &mut Teams, result, _| s.on_people_card(&key, result),
         );
@@ -151,7 +143,11 @@ impl Teams {
     /// The chat view on conversation `id` in the main pane, titled `title`
     /// when the sidebar doesn't list it.
     pub fn show_chat_titled(&mut self, id: &str, title: Option<String>, tx: &mut Tx) {
+        let show_full_sidebar = self.ui.shell.view == teams_model::AppView::Activity;
         self.ui.shell.view = teams_model::AppView::Chat;
+        if show_full_sidebar {
+            self.refresh_sidebar();
+        }
         self.select_titled(crate::state::Pane::Main, id, title, tx);
     }
 
@@ -184,9 +180,7 @@ impl Teams {
 }
 
 /// The presence a card shows: the card's, else what the window knows.
-fn shown_presence<'a>(m: &'a crate::state::Model, card: Option<&'a PeopleCard>, id: &str) -> Option<&'a str> {
-    card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| m.people.of(id))
-}
+
 
 /// The card, under the avatar it was opened from.
 pub fn view(s: &Teams, p: &ProfileCard) -> El {
@@ -194,7 +188,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
     let t = Look::current();
     let card = model.cards.cards.get(&p.user_id);
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| p.name.clone());
-    let availability = shown_presence(&model, card, &p.user_id);
+    let availability = model.people.of(&p.user_id);
     // The directory's title and department stand in until the card's
     // own answer comes.
     let title = model.cards.known(&p.user_id, |c| &c.title, |d| &d.title);
@@ -219,7 +213,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
     let org = action("Org", &crate::icons::USERS).on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)).build(&t.kit).key("profile-org");
     let actions = row().px(10.0).pt(8.0).gap(4.0).child(chat).child(org);
     let body = match card {
-        Some(c) => card_body(s, c, &t),
+        Some(c) => card_body(s, &p.user_id, c, &t),
         None => skeleton(&t),
     };
     // No backdrop: the pointer is free to leave it, which closes it. A
@@ -239,7 +233,8 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
             s.note_card_hover(inside);
             s.wake_for_timers(tx);
         });
-    chrome::raised_in(k, card, &p.anchor, Side::Bottom, Align::Start, 6.0)
+    let side = if p.anchor.starts_with("person-anchor-") { Side::Right } else { Side::Bottom };
+    chrome::raised_in(k, card, &p.anchor, side, Align::Start, 6.0)
 }
 
 /// A person's avatar with their presence dot when it is known.
@@ -274,19 +269,19 @@ fn skeleton(t: &Look) -> El {
 
 /// The card's facts: presence and hours, then how to reach them (the
 /// org view's Overview too).
-pub fn card_body(s: &Teams, c: &PeopleCard, t: &Look) -> El {
+pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
     let now = chrono::Utc::now();
     let mut lines: Vec<String> = Vec::new();
     // "Last seen 53 m ago · Free"
-    let seen = chrono::DateTime::parse_from_rfc3339(&c.last_active).ok().map(|at| match now.signed_duration_since(at.with_timezone(&chrono::Utc)).num_minutes() {
+    let seen = s.m.read().people.last_active.get(id).and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok()).map(|at| match now.signed_duration_since(at.with_timezone(&chrono::Utc)).num_minutes() {
         m if m < 1 => "Active now".to_owned(),
         m if m < 60 => format!("Last seen {m} m ago"),
         m if m < 60 * 24 => format!("Last seen {} h ago", m / 60),
         m => format!("Last seen {} d ago", m / (60 * 24)),
     });
     let status = c.next_availability(now, *chrono::Local::now().offset());
-    if c.out_of_office {
-        lines.push("Out of office".to_owned());
+    if let Some(out) = &c.out_of_office {
+        lines.push(if out.note.is_empty() { "Out of office".to_owned() } else { format!("Out of office: {}", out.note) });
     }
     match (seen, status) {
         (Some(a), Some(b)) => lines.push(format!("{a} · {b}")),

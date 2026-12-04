@@ -300,7 +300,7 @@ fn only_the_live_copy_fetches_stale_chats_ahead_and_it_keeps_what_it_fetched() {
 }
 
 fn profile(name: &str, title: &str, email: Option<&str>) -> Profile {
-    Profile { name: name.into(), title: title.into(), department: "Fixture Department".into(), email: email.map(str::to_owned), organisation: email.map(|_| "Elsewhere Ltd".to_owned()) }
+    Profile { name: name.into(), title: title.into(), department: "Fixture Department".into(), email: email.map(str::to_owned), organisation: email.map(|_| "Elsewhere Ltd".to_owned()), ..Default::default() }
 }
 
 #[test]

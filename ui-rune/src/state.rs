@@ -121,6 +121,8 @@ pub struct WinUi {
     pub menus: crate::menus::MenusUi,
     /// By [`Pane`]: its composer.
     pub composer: [crate::composer::Composer; Pane::COUNT],
+    pub forward: Option<crate::forward::Forward>,
+    pub forward_query: rune::TextEdit,
     /// Reactions' own state: the hover bar, the chips' lists, the picker.
     pub reacts: crate::reactions::ReactUi,
     /// The GIF picker's search.
@@ -187,6 +189,9 @@ pub struct Sidebar {
     /// as the rows were last made: the meeting window rebuilds the rows
     /// (a name it learned) as the main window lists them.
     pub listed: (usize, String),
+    /// Whether the main window currently shows the unread Activity sidebar.
+    pub unread_only: bool,
+    pub team_space: Option<String>,
 }
 
 /// A chat pane: the main one, a channel post's thread in the panel beside
@@ -197,11 +202,12 @@ pub enum Pane {
     Main,
     Thread,
     Meeting,
+    Forward,
 }
 
 impl Pane {
-    pub const COUNT: usize = 3;
-    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main, Pane::Thread, Pane::Meeting];
+    pub const COUNT: usize = 4;
+    pub const ALL: [Pane; Pane::COUNT] = [Pane::Main, Pane::Thread, Pane::Meeting, Pane::Forward];
 
     pub fn ix(self) -> usize {
         self as usize
@@ -214,6 +220,7 @@ impl Pane {
             Pane::Main => "pane-main",
             Pane::Thread => "pane-thread",
             Pane::Meeting => "pane-meeting",
+            Pane::Forward => "pane-forward",
         }
     }
 
@@ -390,6 +397,10 @@ impl Teams {
         if pane == Pane::Main && self.open_id(Pane::Main).as_deref() != Some(id) {
             self.main_conv_left();
         }
+        if pane == Pane::Main {
+            let team = self.m.read().sidebar.team_of(id).map(str::to_owned);
+            self.change_space(team);
+        }
         // Opening the chat answers its notification.
         self.dismiss_notification(id);
         // A glide or fling of the chat left goes with it, as the GPUI app
@@ -453,13 +464,30 @@ impl Teams {
 
     /// The sidebar's rows made again, as the main window lists them.
     pub fn refresh_sidebar(&mut self) {
-        let listed = match self.m.win() {
+        let win = self.m.win();
+        let listed = match win {
             crate::host::Win::Main => (self.ui.recent_shown, self.ui.shell.filter_text().to_owned()),
             crate::host::Win::Meeting => self.m.read().sidebar.listed.clone(),
         };
         let mut m = self.m.write();
         let m = &mut *m;
+        if win == crate::host::Win::Main {
+            let unread_only = self.ui.shell.view == teams_model::AppView::Activity && listed.1.trim().is_empty();
+            self.ui.shell.reset_sidebar_scroll |= m.sidebar.unread_only != unread_only;
+            m.sidebar.unread_only = unread_only;
+        }
         m.sidebar.refresh(listed.0, &listed.1, &m.prefs);
+        let open = m.open_id(Pane::Thread).map(str::to_owned);
+        let follows = &m.activity.followed;
+        let now = chrono::Utc::now().timestamp_millis();
+        m.sidebar.rows = if m.sidebar.unread_only {
+            let rows = m.activity_sidebar_rows(listed.0, now);
+            crate::threads::with_unread_thread_rows(rows, follows, open.as_deref())
+        } else {
+            crate::threads::with_followed_rows(std::mem::take(&mut m.sidebar.rows), follows, open.as_deref(), now)
+        };
+        let drafts = m.compose.suggested.sidebar_rows(&m.sidebar, &listed.1.to_lowercase());
+        m.sidebar.rows.splice(0..0, drafts);
         m.sidebar.listed = listed;
     }
 
@@ -504,6 +532,8 @@ impl WinUi {
             palette: Default::default(),
             menus: Default::default(),
             composer: Default::default(),
+            forward: None,
+            forward_query: Default::default(),
             reacts: Default::default(),
             gifs: Default::default(),
             thread_w: crate::threads::resting_width(prefs.thread_panel_w),
@@ -566,6 +596,8 @@ impl Sidebar {
             rows: Vec::new(),
             rev: 0,
             listed: (RECENT_PAGE, String::new()),
+            unread_only: false,
+            team_space: None,
         };
         (sidebar, selected)
     }
@@ -587,7 +619,16 @@ impl Sidebar {
             recent_shown,
             filter,
         };
-        let rows = tree.rows(&muted, &team_muted);
+        let rows = if prefs.teams_in_sidebar.unwrap_or(false) || !filter.trim().is_empty() {
+            tree.rows(&muted, &team_muted)
+        } else if let Some(team) = self.team_space.as_ref().and_then(|id| self.teams.iter().find(|team| team.id == *id)) {
+            team.channels.iter().cloned().map(|mut channel| {
+                channel.muted |= muted(&channel.id);
+                SideRow::Channel(channel)
+            }).collect()
+        } else {
+            SidebarTree { teams: &[], ..tree }.rows(&muted, &team_muted)
+        };
         self.rows = rows;
         self.rev += 1;
     }

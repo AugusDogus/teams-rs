@@ -63,6 +63,52 @@ fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
 }
 
 #[test]
+fn the_three_day_view_pages_in_three_day_steps() {
+    let mut rt = shown(CalView::Day);
+    tap_label(&mut rt, "radio", "3 days");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 28 – 30, 2026"));
+    assert!(rt.find("cal-day-2").is_some());
+    assert!(rt.find("cal-day-3").is_none());
+    tap(&mut rt, "cal-next");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 31 – Nov 2, 2026"));
+}
+
+#[test]
+fn calendar_find_goes_to_a_date_and_can_start_a_named_event() {
+    let mut rt = shown(CalView::Day);
+    tap(&mut rt, "cal-find-open");
+    rt.update(|s, _| s.set_calendar_find_text("tomorrow"));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("calendar-find-input").is_none());
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Thu, Oct 29, 2026"));
+    tap(&mut rt, "cal-find-open");
+    rt.update(|s, _| s.set_calendar_find_text("Design sync tomorrow 1pm"));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the event form");
+    assert_eq!(draft.start.to_string(), "2026-10-29 13:00:00");
+    assert_eq!(rt.state.ui.new_event.title.text, "Design sync");
+}
+
+#[test]
+fn arrow_keys_focus_events_and_enter_opens_one() {
+    let mut rt = shown(CalView::WorkWeek);
+    testing::press(&mut rt, rune::Key::Down, rune::Mods::default());
+    let first = rt.state.ui.cal.focus.clone().expect("an event has focus");
+    testing::press(&mut rt, rune::Key::Down, rune::Mods::default());
+    let next = rt.state.ui.cal.focus.as_deref().expect("another event has focus");
+    assert_ne!(first, next);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_modal.is_some());
+}
+
+#[test]
 fn today_is_marked_and_the_days_gone_by_are_dimmed() {
     let rt = shown(CalView::WorkWeek);
     let t = Look::current();

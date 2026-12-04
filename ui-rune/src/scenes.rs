@@ -76,7 +76,16 @@ fn scene_prefs() -> Option<(String, String)> {
 
 /// The fixtures' window with nothing open.
 pub fn fixtures() -> Teams {
-    Teams::from_cache(fixture_cache(), None)
+    let mut teams = Teams::from_cache(fixture_cache(), None);
+    // Preserve the comparison layout for fixtures without a supplied profile.
+    if teams.svc.cache.load::<serde_json::Value>(crate::prefs::FILE).is_none() {
+        let mut model = teams.m.write();
+        model.prefs.teams_in_sidebar = Some(true);
+        model.prefs.own_bubbles = Some(true);
+        drop(model);
+        teams.refresh_sidebar();
+    }
+    teams
 }
 
 /// [`fixtures`] signed in as the fixtures' own user, as a scene shows it.
@@ -255,7 +264,7 @@ pub fn composer() -> Teams {
         s.start_reply(Pane::Main, &id);
     }
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
     c.set_text("@Sam Adeyemi the **spacing** looks _right_ now, see `tokens.json` and ~~the old one~~ ");
     let shot = rune::ClipboardImage::from_png(crate::fixture_art::landscape("fx-shot", 320, 180));
     if let Some(image) = shot {
@@ -388,12 +397,88 @@ pub fn emoji_picker(query: &str) -> Teams {
     s
 }
 
+fn design_draft() -> teams_model::suggested::Feed {
+    teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/design-review.json"))
+        .unwrap_or_else(|error| panic!("draft fixture: {error}"))
+}
+
+fn draft_scene() -> Teams {
+    let mut s = signed_in();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.receive_draft_feed(design_draft());
+    s.focus_composer(Pane::Main);
+    s
+}
+
+fn stash_scene(open: bool) -> Teams {
+    let mut s = signed_in();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    let stash = serde_json::from_str(include_str!("../tests/fixtures/drafts/stash.json"))
+        .unwrap_or_else(|error| panic!("stash fixture: {error}"));
+    s.m.write().compose.message_stash.entries = stash;
+    s.composer_mut(Pane::Main).stash_open = open;
+    s
+}
+
 pub const SCENES: &[(&str, fn(&mut Teams))] = &[
+    ("team-space", |s| {
+        *s = crate::panel_scenes::channel();
+        s.m.write().prefs.teams_in_sidebar = Some(false);
+        s.m.write().prefs.own_bubbles = Some(false);
+        let team = s.m.read().sidebar.team_of(crate::panel_scenes::INCIDENTS).map(str::to_owned);
+        s.change_space(team);
+        s.refresh_sidebar();
+    }),
     ("default", |s| *s = signed_in()),
     ("chat", |s| {
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
+    ("suggested-draft", |s| *s = draft_scene()),
+    ("suggested-updated", |s| {
+        *s = draft_scene();
+        s.insert_suggestion(Pane::Main, "design-review-next-steps");
+        s.composer_mut(Pane::Main).set_text("I’ll include the mobile states and the keyboard walkthrough.");
+        let mut feed = design_draft();
+        if let Some(draft) = feed.drafts.first_mut() {
+            draft.text = "I can have the updated comparison ready by Friday. I’ll include the smaller header and the empty states.".into();
+        }
+        s.receive_draft_feed(feed);
+    }),
+    ("suggested-edit", |s| {
+        *s = draft_scene();
+        let mut feed = design_draft();
+        feed.drafts.clear();
+        feed.edits.push(teams_model::suggested::SuggestedEdit {
+            id: "design-review-clarify".into(), conversation: DESIGN_REVIEW.into(), message: "1793184720027".into(), thread: None,
+            text: "I’ll share the mobile layouts on Thursday with the keyboard walkthrough and updated spacing.".into(),
+            reason: Some("Clarify what will be ready for review".into()), title: None,
+        });
+        s.receive_draft_feed(feed);
+    }),
+    ("suggested-withdrawn", |s| {
+        *s = draft_scene();
+        let mut feed = design_draft();
+        let id = feed.drafts.first().map(|draft| draft.id.clone()).unwrap_or_default();
+        s.receive_draft_feed(feed.clone());
+        s.insert_suggestion(Pane::Main, &id);
+        s.composer_mut(Pane::Main).set_text("I’ll send the revised layouts with the keyboard notes on Friday.");
+        feed.drafts.clear();
+        s.receive_draft_feed(feed);
+    }),
+    ("forward-dialog", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.start_forward(Pane::Main, "1793184720027");
+        s.toggle_forward_target("19:fx-me_fx-mira@unq.gbl.spaces", "Mira Okafor");
+        s.composer_mut(Pane::Forward).set_text("Sharing this for our design review on Thursday.");
+    }),
+    ("delete-confirm", |s| {
+        *s = draft_scene();
+        s.request_message_delete(Pane::Main, "1793184720027", false);
+    }),
+    ("stash", |s| *s = stash_scene(false)),
+    ("stash-open", |s| *s = stash_scene(true)),
     ("no-cache", |s| *s = no_cache()),
     // Two agents asking to be let in through the MCP server, the card
     // asking of the first over the design review.
@@ -581,6 +666,16 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("sidebar-drag", crate::panel_scenes::scene_sidebar_drag),
     ("calendar", crate::cal_scenes::calendar),
     ("calendar-week", crate::cal_scenes::calendar_week),
+    ("calendar-three-days", |s| *s = crate::cal_scenes::shown(teams_model::calendar::CalView::ThreeDays)),
+    ("calendar-agenda", |s| {
+        *s = crate::cal_scenes::shown(teams_model::calendar::CalView::WorkWeek);
+        s.m.write().prefs.calendar_agenda_open = Some(true);
+    }),
+    ("calendar-find", |s| {
+        *s = crate::cal_scenes::shown(teams_model::calendar::CalView::WorkWeek);
+        s.open_calendar_find();
+        s.set_calendar_find_text("pairing");
+    }),
     ("calendar-day", crate::cal_scenes::calendar_day),
     ("calendar-month", crate::cal_scenes::calendar_month),
     ("calendar-folded", crate::cal_scenes::calendar_folded),
@@ -603,7 +698,9 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("settings-general", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::General)),
     ("settings-appearance", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Appearance)),
     ("settings-calls", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Calls)),
+    ("settings-keybindings", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Keybindings)),
     ("settings-calls-preview", crate::settings::scenes::calls_preview),
+    ("settings-backgrounds", crate::settings::scenes::background_gallery),
     ("settings-agents", |s| crate::settings::scenes::page(s, crate::settings::SettingsPage::Agents)),
     ("add-theme", crate::settings::scenes::add_theme),
     // A shared text file's and workbook's cards, and each open (`viewers`).

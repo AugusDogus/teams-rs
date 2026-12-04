@@ -12,7 +12,7 @@ use rune::Runtime;
 use teams_model::call::Background;
 use teams_rune::call::link::{Asked, FakeDialer, FakePreview};
 use teams_rune::testing::calls::{self, MEETING_URL};
-use teams_rune::testing::{self, element, settle, tap, tap_label};
+use teams_rune::testing::{self, element, settle, tap};
 use teams_rune::{SettingsPage, Teams};
 
 fn shown(s: Teams) -> Runtime<Teams> {
@@ -156,9 +156,7 @@ fn settings_previews_the_camera_when_asked_and_lets_it_go_with_the_page() {
     assert!(rt.find("settings-camera-video").is_some(), "the camera's picture");
     assert!(rt.find("settings-camera-starting").is_none());
     // A background chosen here goes on it, as it runs.
-    tap(&mut rt, "settings-bg-select-trigger");
-    settle(&mut rt);
-    tap_label(&mut rt, "option", "Blur");
+    tap(&mut rt, "settings-bg-blur");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur);
     assert_eq!(look.backgrounds.lock().map(|b| b.clone()).unwrap_or_default(), vec![Background::Blur], "the preview took it");
@@ -240,7 +238,7 @@ fn an_observer_never_opens_the_camera_from_settings() {
     let (mut s, _runtime) = testing::as_observer(with_dialer);
     s.open_settings_at(SettingsPage::Calls);
     let mut rt = shown(s);
-    assert!(rt.find("settings-bg-select-trigger").is_some(), "the background still shows");
+    assert!(rt.find("settings-bg-gallery").is_some(), "the background still shows");
     tap(&mut rt, "settings-camera-preview");
     settle(&mut rt);
     rt.update(|s, _| s.toggle_settings_camera());
@@ -297,24 +295,23 @@ fn in_a_window_settings_preview_is_drawn_once_its_thread_has_a_picture() {
 }
 
 #[test]
-fn settings_tells_a_picture_named_as_a_fixed_choice_apart() {
-    // A picture whose file is named "Blur" is listed as "Blur (2)", as on
-    // the pre-join screen, so each label chooses its own background.
+fn settings_keeps_the_picture_when_blur_is_selected_and_removes_it_on_request() {
     let (mut s, _dialer) = calls::calling(2);
     let picture = Background::Image("/fixtures/backgrounds/Blur".into());
     s.m.write().prefs.camera_background = picture.clone();
     s.open_settings_at(SettingsPage::Calls);
     let mut rt = shown(s);
-    tap(&mut rt, "settings-bg-select-trigger");
-    settle(&mut rt);
-    let options: Vec<String> = rt.elements().into_iter().filter(|e| e.role == "option").filter_map(|e| e.label).collect();
-    assert_eq!(options, ["None", "Blur", "Blur (2)", "Choose a picture…"]);
-    tap_label(&mut rt, "option", "Blur (2)");
+    tap(&mut rt, "settings-bg-picture-0");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.camera_background, picture, "the picture's own label keeps the picture");
-    tap(&mut rt, "settings-bg-select-trigger");
-    settle(&mut rt);
-    tap_label(&mut rt, "option", "Blur");
+    tap(&mut rt, "settings-bg-blur");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur, "and Blur is blur");
+    assert!(rt.find("settings-bg-picture-0").is_some());
+    tap(&mut rt, "settings-bg-picture-0");
+    settle(&mut rt);
+    tap(&mut rt, "settings-bg-remove-0");
+    settle(&mut rt);
+    assert!(rt.find("settings-bg-picture-0").is_none());
+    assert_eq!(rt.state.m.read().prefs.camera_background, Background::Blur, "removing the active picture keeps the room hidden");
 }

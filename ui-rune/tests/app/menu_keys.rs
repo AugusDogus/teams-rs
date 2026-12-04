@@ -175,7 +175,9 @@ fn a_links_menu_is_the_kits_and_takes_the_keyboard() {
     rt.update(move |s, _| s.open_link_menu(url, (300.0, 300.0)));
     settle(&mut rt);
     let _ = rt.take_url_requests();
-    assert_eq!(lit(&rt).as_deref(), Some("Open link"), "lit at once, the keyboard having moved");
+    assert_eq!(focused_label(&rt).as_deref(), Some("Open link"));
+    key(&mut rt, Key::Down);
+    assert_eq!(lit(&rt).as_deref(), Some("Open link"));
     key(&mut rt, Key::Enter);
     assert_eq!(rt.take_url_requests(), vec![url.to_owned()], "Open link from the keyboard");
 
@@ -316,7 +318,8 @@ fn new_events_times_switches_and_days_take_the_keyboard() {
     settle(&mut rt);
     assert_eq!(focused_label(&rt).as_deref(), Some("Optional attendees"));
     let optional = rt.state.new_event_draft().is_some_and(|d| d.show_optional);
-    assert_eq!(lit(&rt).as_deref(), Some("Optional attendees"), "lit at once, the keyboard having moved");
+    key(&mut rt, Key::Down);
+    assert_eq!(lit(&rt).as_deref(), Some("Optional attendees"));
     space(&mut rt);
     assert_eq!(rt.state.new_event_draft().map(|d| d.show_optional), Some(!optional));
     assert!(rt.state.new_event_draft().is_some_and(|d| d.picker.is_some()), "open still");
@@ -329,6 +332,7 @@ fn new_events_times_switches_and_days_take_the_keyboard() {
     settle(&mut rt);
     let day = start.date();
     assert_eq!(focused(&rt).and_then(|e| e.key), Some(format!("ev-day-{day}")));
+    key(&mut rt, Key::Right);
     key(&mut rt, Key::Right);
     key(&mut rt, Key::Enter);
     let picked = rt.state.new_event_draft().map(|d| d.start.date()).expect("the form");

@@ -58,7 +58,7 @@
   "from_me": true,
   "reactions": [],
   "images": [],
-  "standalone_emoji": "laugh"
+  "only_emoji": ["laugh"]
  },
  {
   "id": "1761750900000",

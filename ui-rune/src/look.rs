@@ -109,6 +109,33 @@ pub fn color(c: Rgba) -> Color {
     Color { r: d(c.r), g: d(c.g), b: d(c.b), a: c.a }
 }
 
+impl Look {
+    pub fn chip_ink(&self, kind: model::chip::Kind, body: Color) -> Color {
+        use model::chip::{is_dark, solve};
+        let surface = |fill: Color| {
+            let Rgba { r, g, b, .. } = rgba(fill);
+            [f64::from(r), f64::from(g), f64::from(b)]
+        };
+        let canvas = surface(self.canvas);
+        let composer = if self.glass { color(self.theme.glass_surface().surface) } else { self.kit.c.layer_01 };
+        let over = |fill: Color| {
+            let alpha = f64::from(fill.a);
+            let rgb = surface(fill);
+            std::array::from_fn(|index| rgb[index] * alpha + canvas[index] * (1.0 - alpha))
+        };
+        let bubble = over(self.message);
+        let other_shade = is_dark(bubble) != is_dark(canvas);
+        if other_shade && body == self.message_text && body != self.text {
+            return body;
+        }
+        let mut surfaces = vec![canvas, over(composer), over(self.raised)];
+        if !other_shade {
+            surfaces.push(bubble);
+        }
+        color(solve(kind.accent(), &surfaces))
+    }
+}
+
 /// A rune colour as the palettes' sRGB one.
 pub fn rgba(c: Color) -> Rgba {
     let e = rune::color::srgb_encode;

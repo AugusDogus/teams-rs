@@ -148,7 +148,7 @@ impl Teams {
             let near = messages.get(around).unwrap_or_default();
             let mut pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
             pics.extend(m.emoji.top().iter().map(|key| crate::reactions::reaction_pic(key)));
-            let strips: Vec<Pic> = near.iter().filter_map(|m| m.standalone_emoji.clone()).map(Pic::Emoji).collect();
+            let strips = pics.iter().filter(|pic| matches!(pic, Pic::Emoji(_) | Pic::EmojiFrame(_))).cloned().collect::<Vec<_>>();
             (pics, strips)
         };
         for pic in &pics {
@@ -203,12 +203,14 @@ impl Teams {
     /// composer), asked for the first time only: the GIF the GPUI app keeps
     /// of it, as its `fetch_emoji_anim` reads it first, else its strip.
     pub(crate) fn want_strip(&mut self, pic: &Pic) {
-        let Pic::Emoji(key) = pic else { return };
         if !self.m.write().media.anims.want_strip(pic) {
             return;
         }
         let dark = crate::look::Look::current().theme.is_dark;
-        let kept = self.m.read().media.kept_emoji_animation(key, dark);
+        let kept = match pic {
+            Pic::Emoji(key) => self.m.read().media.kept_emoji_animation(key, dark),
+            _ => None,
+        };
         match kept {
             Some(gif) => self.m.write().media.offer_kept_animation(pic, gif),
             None => self.fetch_strip(pic.clone()),
@@ -219,10 +221,14 @@ impl Teams {
     /// offline nothing goes out, and it stays still. The live copy keeps
     /// it as the GPUI app does, a GIF on the canvas, made off this thread.
     fn fetch_strip(&mut self, pic: Pic) {
-        let Pic::Emoji(key) = &pic else { return };
-        let url = teams_model::html::emoticon_asset_url(key, "40_anim_f");
+        let url = match &pic {
+            Pic::Emoji(key) => Some(teams_model::html::emoticon_asset_url(key, "40_anim_f")),
+            Pic::EmojiFrame(url) if url.starts_with(super::EMOJI_CDN) => teams_model::html::emoticon_anim_url(url),
+            _ => None,
+        };
+        let Some(url) = url else { return };
         let look = crate::look::Look::current();
-        let kept = self.keeps_fetched().then(|| (look.theme.is_dark, matte(look.theme.canvas)));
+        let kept = (matches!(pic, Pic::Emoji(_)) && self.keeps_fetched()).then(|| (look.theme.is_dark, matte(look.theme.canvas)));
         self.svc.spawn(
             move |client| async move {
                 let strip = client.fetch_public(&url).await?;
@@ -260,10 +266,10 @@ fn matte(c: teams_model::theme::Rgba) -> [u8; 3] {
 /// their keys in the tenant's `custom` emoji.
 pub fn message_animations(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     let mut pics: Vec<Pic> = m.images.iter().filter(|im| im.url.is_some()).filter_map(Pic::of_image).collect();
-    if let Some(key) = &m.standalone_emoji {
-        pics.push(Pic::Emoji(key.clone()));
+    if m.only_emoji.is_empty() {
+        pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)).filter(|pic| matches!(pic, Pic::EmojiFrame(_)) || pic.is_custom_emoji()));
     } else {
-        pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)).filter(Pic::is_custom_emoji));
+        pics.extend(m.only_emoji.iter().cloned().map(Pic::Emoji));
     }
     pics
 }
@@ -278,10 +284,10 @@ pub fn message_pictures(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
         pics.push(Pic::Avatar(id.clone()));
     }
     pics.extend(m.images.iter().filter_map(Pic::of_image));
-    if let Some(key) = &m.standalone_emoji {
-        pics.push(Pic::Emoji(key.clone()));
-    } else {
+    if m.only_emoji.is_empty() {
         pics.extend(crate::html_view::parse::emoji_in(&m.html).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));
+    } else {
+        pics.extend(m.only_emoji.iter().cloned().map(Pic::Emoji));
     }
     if let Some(reply) = &m.reply {
         pics.extend(crate::html_view::plain_emoji(&reply.preview).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));

@@ -17,11 +17,14 @@
 //! last fetched are `teams_model::calendar`'s, which the GPUI app draws
 //! from too.
 
+pub mod agenda;
 mod card;
 pub mod event;
 mod fetch;
+pub mod find;
 mod grid;
 mod hatch;
+mod keys;
 mod month;
 pub mod toolbar;
 
@@ -150,6 +153,8 @@ pub struct Press {
 /// The calendar's own state in the window.
 pub struct CalUi {
     pub view: CalView,
+    pub find: find::Find,
+    pub focus: Option<String>,
     /// The day the views are around.
     pub anchor: NaiveDate,
     /// The month the sidebar's small calendar shows when it isn't the one
@@ -181,6 +186,8 @@ impl Default for CalUi {
         let now = wall.now(0.0);
         CalUi {
             view: CalView::WorkWeek,
+            find: find::Find::default(),
+            focus: None,
             anchor: now.date(),
             mini_month: None,
             allday_expanded: false,
@@ -276,6 +283,7 @@ impl Teams {
             return;
         }
         self.ui.cal.view = view;
+        self.ui.cal.focus = None;
         self.load_calendar();
         self.ui.cal.to_morning = view != CalView::Month;
     }
@@ -283,6 +291,7 @@ impl Teams {
     /// The arrows: the previous or next day, week or month.
     pub fn cal_shift(&mut self, forward: bool) {
         let c = &mut self.ui.cal;
+        c.focus = None;
         c.anchor = c.view.shift(c.anchor, forward);
         if c.view != CalView::Month {
             c.mini_month = None;
@@ -292,6 +301,7 @@ impl Teams {
 
     /// Open the grid on `day` (Today, or a day of the sidebar's month).
     pub fn cal_go_to(&mut self, day: NaiveDate) {
+        self.ui.cal.focus = None;
         self.ui.cal.anchor = day;
         self.ui.cal.mini_month = None;
         if self.ui.shell.view != teams_model::AppView::Calendar {

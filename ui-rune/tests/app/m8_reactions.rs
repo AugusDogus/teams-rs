@@ -206,7 +206,7 @@ fn the_composers_picker_hands_the_composer_what_is_picked() {
     assert_eq!(rt.state.ui.layers.top(), None);
     let like = rt.state.m.read().emoji.typed("like");
     assert!(!like.is_empty());
-    assert_eq!(rt.state.composer(Pane::Main).edit.text, like, "into the composer at its caret");
+    assert_eq!(rt.state.composer(Pane::Main).edit.text, rt.state.m.read().emoji.glyphs.marked(&like, "like"), "into the composer at its caret");
     assert_eq!(rt.state.notice_text(), None);
     assert!(reactions(&rt, PLAIN).is_empty(), "no message reacted to");
 }

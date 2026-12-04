@@ -3,7 +3,8 @@
 //! recording's stage, controls and transcript.
 
 use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Progress as Bar};
+use rune_kit::{Button, ButtonVariant, ControlSize, Progress as Bar, SegmentedControl};
+use chrono::Datelike;
 use teams_call::call::record::Entry;
 use teams_call::transcribe::Progress;
 
@@ -11,6 +12,7 @@ use super::{Tile, progress_label, running};
 use crate::icons;
 use crate::look::Look;
 use crate::media::Pic;
+use crate::prefs::RecordingsLayout;
 use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER, speaker};
 use crate::state::Teams;
 
@@ -47,8 +49,92 @@ pub fn view(s: &Teams, width: f32) -> El {
             .child(text("No recordings yet.").font(EMPTY).color(t.secondary))
             .child(text(note).font(EMPTY_NOTE).color(t.tertiary));
     }
-    let grid = row().key("recordings-cards").w_full().flex_wrap().gap(14.0).padding(18.0).children(r.entries.iter().map(|e| card(s, e, &t)));
-    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings), col().key("recordings-grid").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(grid))
+    let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
+        RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t)),
+        RecordingsLayout::Grid => {
+            let area = (width - 44.0).max(260.0);
+            let columns = ((area + 16.0) / 276.0).floor();
+            let card_width = ((area - 16.0 * (columns - 1.0)) / columns).floor();
+            let grid = row().key("recordings-cards").w_full().flex_wrap().gap(16.0).padding(22.0).children(r.entries.iter().map(|e| card(s, e, card_width, &t)));
+            ("recordings-grid", grid)
+        }
+    };
+    let surface = crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recordings);
+    let list = col().key(surface.key()).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
+        .child(content.key(key).role("list").label("Recordings"));
+    crate::scrollbar::watch(s, surface, list)
+}
+
+pub fn layout_switch(s: &Teams, t: &Look) -> El {
+    let layout = s.m.read().prefs.recordings_layout.unwrap_or_default();
+    let selected = usize::from(layout == RecordingsLayout::Grid);
+    SegmentedControl::new(&["List", "Grid"], Some(selected)).fit().on_pick(|s: &mut Teams, index, _| {
+        let layout = if index == 0 { RecordingsLayout::List } else { RecordingsLayout::Grid };
+        s.m.write().prefs.recordings_layout = Some(layout);
+        s.prefs_changed();
+    }).build(&t.kit).key("recordings-layout")
+}
+
+fn list(s: &Teams, entries: &[Entry], t: &Look) -> El {
+    let today = chrono::Local::now().date_naive();
+    let mut list = col().w_full().px(22.0).py(16.0);
+    let mut previous = String::new();
+    for entry in entries {
+        let at = chrono::DateTime::parse_from_rfc3339(&entry.started).ok().map(|date| date.with_timezone(&chrono::Local));
+        let group = match at.map(|date| date.date_naive()) {
+            Some(day) if day.iso_week() == today.iso_week() => "This week".to_owned(),
+            Some(day) if day.iso_week() == (today - chrono::Duration::days(7)).iso_week() => "Last week".to_owned(),
+            Some(day) if day.year() == today.year() => day.format("%B").to_string(),
+            Some(day) => day.format("%B %Y").to_string(),
+            None => "Undated".to_owned(),
+        };
+        if group != previous {
+            list = list.child(text(group.to_uppercase()).font(crate::look::SECTION).color(t.tertiary).px(10.0).pt(if previous.is_empty() { 0.0 } else { 18.0 }).pb(6.0));
+            previous = group;
+        }
+        let date = at.map(|date| (date.format("%a, %b %-d").to_string(), date.format("%-I:%M %p").to_string())).unwrap_or_default();
+        list = list.child(list_row(s, entry, date, t));
+    }
+    list
+}
+
+fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) -> El {
+    let model = s.m.read();
+    let people: Vec<_> = entry.participants.iter().filter(|name| **name != entry.me).collect();
+    let face = |name: &str, size| {
+        let id = model.sidebar.names.iter().find_map(|(id, known)| (known == name).then_some(id));
+        let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
+        crate::avatar::person(name, id.map_or(name, String::as_str), picture.as_ref(), size)
+    };
+    let count = people.len();
+    let shown_name = |name: &str| {
+        let shown = if t.streamer { teams_model::streamer::scramble(name) } else { name.to_owned() };
+        shown.split_whitespace().next().unwrap_or_default().to_owned()
+    };
+    let with = match count {
+        0 => "Just you".to_owned(),
+        1..=3 => format!("With {}", people.iter().map(|name| shown_name(name)).collect::<Vec<_>>().join(", ")),
+        _ => format!("With {} and {} more", people[..2].iter().map(|name| shown_name(name)).collect::<Vec<_>>().join(", "), count - 2),
+    };
+    let share = Pic::Local(entry.dir.join("share.png").to_string_lossy().into_owned());
+    let thumb = row().size(64.0, 36.0).center().gap(3.0).radius(5.0).clip_rounded(5.0).fill(t.inset).border(1.0, t.border);
+    let thumb = match model.media.picture(&share) {
+        Some(picture) => thumb.child(el().size(64.0, 36.0).pixels_fit(picture.pixels(), SurfaceFit::Fill)),
+        None if people.is_empty() => thumb.child(icon(&icons::MIC, 15.0).color(t.ghost)),
+        None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
+    };
+    let duration = format!("{}:{:02}", entry.seconds / 60, entry.seconds % 60);
+    let details = format!("{duration} · {with}");
+    let label = if t.streamer { teams_model::streamer::scramble(&entry.title) } else { entry.title.clone() };
+    let id = entry.id.clone();
+    t.kit.interactive(row().key(card_key(&id)).role("button").label(label).w_full().h(52.0).px(10.0).gap(14.0).items_center().radius(8.0))
+        .child(thumb)
+        .child(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))
+        .child(col().min_w(0.0).grow(1.0).child(t.name(&entry.title).font(crate::look::LABEL_STRONG).color(t.text).truncate()).child(text(details).font(CARD_LINE).color(t.secondary).truncate()))
+        .children(transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate()))
+        .child(row().gap(3.0).items_center().children(people.iter().take(4).map(|name| face(name, 24.0)))
+            .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).font(CARD_LINE).color(t.tertiary)))
+        .on_press(move |s: &mut Teams| s.open_recording(&id))
 }
 
 /// A recording's card's key: its id hashed. The id is its directory's
@@ -70,26 +156,20 @@ fn started(e: &Entry) -> String {
 /// A recording's card: the shared screen's picture (a microphone without
 /// one), the title, when, how long and how many people, and where its
 /// transcript is.
-fn card(s: &Teams, e: &Entry, t: &Look) -> El {
-    let progress = s.ui.recordings.queue.get(&e.id);
-    let status = match (progress, e.has_transcript) {
-        (Some(p), _) => progress_label(p),
-        (None, true) => "Transcript ready".to_owned(),
-        (None, false) => "No transcript yet".to_owned(),
-    };
+fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
-    let mut picture = col().w_full().h(140.0).center().fill(t.kit.c.bg_deep);
+    let mut picture = col().w_full().h((width * 9.0 / 16.0).round()).center().fill(t.kit.c.bg_deep);
     picture = match s.m.read().media.picture(&share) {
         Some(p) => picture.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
         None => picture.child(icon(&icons::MIC, 28.0).color(t.ghost)),
     };
     let length = format!("{}:{:02}", e.seconds / 60, e.seconds % 60);
     let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
-    let failed = matches!(progress, Some(Progress::Failed(_)));
     let id = e.id.clone();
     let k = &t.kit;
     // Lit under the pointer and pressed as the kit's rows are.
-    k.interactive(col().key(card_key(&e.id)).w(260.0).radius(k.radius.xl).clip_rounded(k.radius.xl).fill(k.c.layer_01).border(1.0, k.c.border_muted))
+    let label = if t.streamer { teams_model::streamer::scramble(&e.title) } else { e.title.clone() };
+    k.interactive(col().key(card_key(&e.id)).role("button").label(label).w(width).radius(k.radius.xl).clip_rounded(k.radius.xl).fill(k.c.layer_01).border(1.0, k.c.border_muted))
         .child(picture)
         .child(
             col()
@@ -98,9 +178,19 @@ fn card(s: &Teams, e: &Entry, t: &Look) -> El {
                 .gap(4.0)
                 .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
                 .child(text(format!("{} · {length}{people}", started(e))).font(CARD_LINE).color(t.secondary))
-                .child(text(status).key("rec-status").font(CARD_LINE).color(if failed { t.danger } else { t.tertiary })),
+                .children(transcript_status(s, e, t)),
         )
         .on_press(move |s: &mut Teams| s.open_recording(&id))
+}
+
+fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
+    let (status, color) = match (s.ui.recordings.queue.get(&entry.id), entry.has_transcript) {
+        (Some(Progress::Failed(why)), _) => (format!("Transcript failed: {why}"), t.danger),
+        (Some(progress), _) => (progress_label(progress), t.secondary),
+        (None, true) => return None,
+        (None, false) => ("No transcript".to_owned(), t.tertiary),
+    };
+    Some(text(status).key("rec-status").font(CARD_LINE).color(color))
 }
 
 /// Where a recording is: its directory, which is named for its title, so

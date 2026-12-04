@@ -19,6 +19,7 @@ pub struct People {
     pub presence: HashMap<String, String>,
     /// Mine.
     pub mine: Option<String>,
+    pub last_active: HashMap<String, String>,
     /// My status message, as text, and my work location ("Office",
     /// "Remote"), when set: the avatar menu shows them.
     pub my_note: Option<String>,

@@ -37,12 +37,14 @@ pub enum Layer {
     AddThemeDialog,
     OrgModal,
     MattingSetup,
+    DeleteConfirm,
 }
 
 impl Layer {
     /// Topmost first.
-    pub const STACK: [Layer; 28] = [
+    pub const STACK: [Layer; 29] = [
         Layer::MattingSetup,
+        Layer::DeleteConfirm,
         Layer::AddMemberDialog,
         Layer::LinkMenu,
         Layer::SnoozeMenu,

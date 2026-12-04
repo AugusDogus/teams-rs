@@ -51,6 +51,7 @@ pub struct MenusUi {
     pub downloads_active: usize,
     /// A text field's menu (`field.rs`).
     pub field_menu: Option<field::FieldMenu>,
+    pub(crate) spelling: Option<crate::composer::spelling::Word>,
 }
 
 impl Default for MenusUi {
@@ -63,6 +64,7 @@ impl Default for MenusUi {
             profile_hover: Default::default(),
             downloads_active: 0,
             field_menu: None,
+            spelling: None,
         }
     }
 }
@@ -137,6 +139,7 @@ fn backdrop(key: &str, close: fn(&mut Teams)) -> El {
         // The panel leaves with it: the backdrop's exit is the panel's.
         .transition(menu_fade())
         .modal(false, close)
+        .modal_scope("interaction-scope")
         .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
                 // A drag's phases commit at once; this one fades it out.
@@ -227,6 +230,9 @@ fn hang(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
         Placement::Left => (Side::Left, Align::Center),
         Placement::Right => (Side::Right, Align::Center),
         Placement::RightStart => (Side::Right, Align::Start),
+        Placement::RightEnd => (Side::Right, Align::End),
+        Placement::LeftStart => (Side::Left, Align::Start),
+        Placement::LeftEnd => (Side::Left, Align::End),
     };
     match side {
         Side::Top | Side::Bottom => surface.anchored_fit(anchor, side, align, gap),

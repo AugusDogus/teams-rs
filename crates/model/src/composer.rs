@@ -99,7 +99,7 @@ pub fn trimmed_mention(text: &str, range: &Range<usize>, replacement: &str, ment
     }
     let whole = text.get(range.clone()).and_then(|t| t.strip_prefix('@'));
     if let Some(mri) = mentions.iter().find(|m| whole == Some(m.name.as_str())).map(|m| m.mri.clone()) {
-        mentions.push(Mention { name: first.to_string(), mri });
+        mentions.push(Mention::person(first, mri));
     }
 }
 
@@ -191,7 +191,7 @@ pub fn last_editable(messages: &[MessageVm]) -> Option<usize> {
 
 /// What a composed reply quotes, for the card over the composer and the
 /// blockquote the message is sent with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReplyTo {
     pub id: String,
     pub author: String,
@@ -222,12 +222,48 @@ impl ReplyTo {
     }
 }
 
+/// Resolve pasted mention names against members of the conversation.
+pub fn mentions_named(text: &str, candidates: &[(String, String)]) -> Vec<Mention> {
+    let ends_word = |rest: &str| !rest.chars().next().is_some_and(char::is_alphanumeric);
+    // The one person among these, if they are one.
+    let only = |ids: Vec<&str>| match ids.split_first() {
+        Some((first, rest)) if rest.iter().all(|id| id == first) => Some(first.to_string()),
+        _ => None,
+    };
+    let mut out: Vec<Mention> = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        if text[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+            continue;
+        }
+        let after = &text[at + 1..];
+        let whole: Vec<&(String, String)> = candidates.iter().filter(|(_, name)| !name.is_empty() && after.starts_with(name.as_str()) && ends_word(&after[name.len()..])).collect();
+        let named = match whole.iter().map(|(_, name)| name.len()).max() {
+            Some(longest) => {
+                let of_it: Vec<&&(String, String)> = whole.iter().filter(|(_, name)| name.len() == longest).collect();
+                only(of_it.iter().map(|(id, _)| id.as_str()).collect()).map(|id| (after[..longest].to_string(), id))
+            }
+            None => {
+                let word = &after[..after.find(|c: char| !(c.is_alphanumeric() || c == '-')).unwrap_or(after.len())];
+                let with_it: Vec<&str> = candidates.iter().filter(|(_, name)| !word.is_empty() && name.split_whitespace().next() == Some(word)).map(|(id, _)| id.as_str()).collect();
+                only(with_it).map(|id| (word.to_string(), id))
+            }
+        };
+        if let Some((name, id)) = named {
+            if !out.iter().any(|m| m.name == name) {
+                out.push(Mention::person(name, format!("8:orgid:{id}")));
+            }
+        }
+    }
+    out
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn people() -> Vec<Mention> {
-        vec![Mention { name: "Lena Hoffmann".into(), mri: "8:orgid:fx-lena".into() }, Mention { name: "Lena".into(), mri: "8:orgid:fx-lena".into() }]
+        vec![Mention::person("Lena Hoffmann", "8:orgid:fx-lena"), Mention::person("Lena", "8:orgid:fx-lena")]
     }
 
     #[test]
@@ -246,9 +282,9 @@ mod tests {
 
     #[test]
     fn a_mention_trimmed_to_its_first_name_stays_picked_for_the_same_person() {
-        let mut picked = vec![Mention { name: "Lena Hoffmann".into(), mri: "8:orgid:fx-lena".into() }];
+        let mut picked = vec![Mention::person("Lena Hoffmann", "8:orgid:fx-lena")];
         trimmed_mention("hey @Lena Hoffmann", &(4..18), "@Lena", &mut picked);
-        assert_eq!(picked[1], Mention { name: "Lena".into(), mri: "8:orgid:fx-lena".into() });
+        assert_eq!(picked[1], Mention::person("Lena", "8:orgid:fx-lena"));
         // Taken out whole, nobody new is picked.
         trimmed_mention("hey @Lena", &(4..9), "", &mut picked);
         assert_eq!(picked.len(), 2);
@@ -296,7 +332,7 @@ mod tests {
         assert_eq!(ids(mention_matches(all.clone(), "an", &[])), Some(vec!["a".to_string(), "b".to_string()]));
         assert_eq!(ids(mention_matches(all.clone(), "", &[])), Some(vec!["a".to_string(), "b".to_string(), "c".to_string()]));
         assert_eq!(mention_matches(all.clone(), "zz", &[]), None);
-        let picked = [Mention { name: "Cy".into(), mri: "8:orgid:c".into() }];
+        let picked = [Mention::person("Cy", "8:orgid:c")];
         assert_eq!(mention_matches(all, "Cy ", &picked), None);
     }
 

@@ -51,8 +51,9 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Mira Okafor".to_owned(), "reacted to your message".to_owned()]);
     assert_eq!(texts_in(&rt, &format!("activity-{LENA_MENTION}"))[1], "mentioned you in Design review");
     assert_eq!(texts_in(&rt, &format!("activity-{TOMAS_REPLY}"))[1], "replied in Incidents");
-    // The followed thread with an unread reply heads the view.
-    assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
+    // The followed thread with an unread reply appears in the sidebar.
+    assert!(rt.find(&format!("thread-{INCIDENTS}-{INCIDENT_POST}")).is_some());
+    assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_none());
     rt.update(|s, _| s.ui.activity.tab = ActivityTab::Unread);
     settle(&mut rt);
     assert!(rt.find("activity-unread").is_some() && rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
@@ -117,7 +118,7 @@ fn a_thread_opened_from_the_feed_or_the_followed_list_slides_open() {
     // As the GPUI app's `set_open_thread`, which slides whenever no thread
     // was open, here on the kit's disclosure spring (0.3 s, the sidebar
     // pane's): a tenth of a second in, it is on its way.
-    for row in [format!("activity-{TOMAS_REPLY}"), format!("followed-{INCIDENT_POST}")] {
+    for row in [format!("activity-{TOMAS_REPLY}"), format!("thread-{INCIDENTS}-{INCIDENT_POST}")] {
         let mut rt = shown(activity());
         tap(&mut rt, &row);
         for _ in 0..5 {

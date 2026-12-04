@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
-use teams_model::html::{EmojiPicks, bare_glyph};
+use teams_model::html::{bare_glyph, emoticon_mark_at, glyph_meaning_first, glyph_sharers, marked_glyph};
 
 /// The custom emoji known to the composer.
 #[derive(Clone, Debug, Default)]
@@ -36,13 +36,17 @@ impl EmojiTable {
 #[derive(Clone, Debug, Default)]
 pub struct EmojiGlyphs {
     by_first: HashMap<char, Vec<(String, String)>>,
+    shared: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl EmojiGlyphs {
     /// The glyphs of `catalog`'s emoticons, in its order.
     pub fn new(catalog: &[EmojiCategory]) -> EmojiGlyphs {
         let mut by_first: HashMap<char, Vec<(String, String)>> = HashMap::new();
-        for e in catalog.iter().flat_map(|c| &c.emoticons) {
+        let mut emoticons: Vec<_> = catalog.iter().flat_map(|c| &c.emoticons).collect();
+        glyph_meaning_first(&mut emoticons, |e| &e.id);
+        let shared = glyph_sharers(emoticons.iter().filter_map(|e| Some((e.id.as_str(), e.unicode.as_deref()?))));
+        for e in emoticons {
             let Some(glyph) = e.unicode.as_deref().filter(|g| !g.is_empty()) else { continue };
             let bare = bare_glyph(glyph);
             let forms = if bare != glyph && !bare.is_empty() { vec![glyph.to_owned(), bare] } else { vec![glyph.to_owned()] };
@@ -56,22 +60,28 @@ impl EmojiGlyphs {
             // Stable: among equals the catalog's order holds.
             list.sort_by_key(|(glyph, _)| std::cmp::Reverse(glyph.len()));
         }
-        EmojiGlyphs { by_first }
+        EmojiGlyphs { by_first, shared }
     }
 
     /// Every catalog emoji in `text`: its byte range and the key its
-    /// picture is filed under, the one picked for its glyph when there is
-    /// one (`picks`, by the glyph without its variation selector).
-    pub fn find(&self, text: &str, picks: &EmojiPicks) -> Vec<(Range<usize>, String)> {
+    /// picture is filed under, reading an alternate emoticon selector when present.
+    pub fn marked(&self, glyph: &str, key: &str) -> String {
+        let index = self.shared.get(&bare_glyph(glyph)).and_then(|keys| keys.iter().position(|id| id == key)).unwrap_or(0);
+        marked_glyph(glyph, index)
+    }
+
+    pub fn find(&self, text: &str) -> Vec<(Range<usize>, String)> {
         let mut out = Vec::new();
         let mut i = 0;
         while let Some(first) = text[i..].chars().next() {
             let found = self.by_first.get(&first).and_then(|list| list.iter().find(|(glyph, _)| text[i..].starts_with(glyph.as_str())));
             match found {
                 Some((glyph, key)) => {
-                    let key = picks.get(&bare_glyph(glyph)).unwrap_or(key);
-                    out.push((i..i + glyph.len(), key.clone()));
-                    i += glyph.len();
+                    let (index, bytes) = emoticon_mark_at(&text[i + glyph.len()..]);
+                    let key = self.shared.get(&bare_glyph(glyph)).and_then(|keys| keys.get(index)).unwrap_or(key);
+                    let end = i + glyph.len() + bytes;
+                    out.push((i..end, key.clone()));
+                    i = end;
                 }
                 None => i += first.len_utf8(),
             }
@@ -97,23 +107,23 @@ mod tests {
         vec![EmojiCategory { emoticons, ..EmojiCategory::default() }]
     }
 
-    fn keys(glyphs: &EmojiGlyphs, text: &str, picks: &EmojiPicks) -> Vec<String> {
-        glyphs.find(text, picks).into_iter().map(|(_, k)| k).collect()
+    fn keys(glyphs: &EmojiGlyphs, text: &str) -> Vec<String> {
+        glyphs.find(text).into_iter().map(|(_, k)| k).collect()
     }
 
     #[test]
-    fn a_glyph_two_emoticons_share_is_the_first_the_catalog_lists() {
+    fn a_shared_glyph_uses_the_official_default() {
         let glyphs = EmojiGlyphs::new(&catalog(&[("sweatgrinning", "😅"), ("whew", "😅"), ("grinningface", "😁")]));
-        assert_eq!(keys(&glyphs, "ok 😅 😁", &EmojiPicks::new()), ["sweatgrinning", "grinningface"]);
+        assert_eq!(keys(&glyphs, "ok 😅 😁"), ["sweatgrinning", "grinningface"]);
         let glyphs = EmojiGlyphs::new(&catalog(&[("whew", "😅"), ("sweatgrinning", "😅")]));
-        assert_eq!(keys(&glyphs, "😅", &EmojiPicks::new()), ["whew"], "the other order picks the other: the catalog decides");
+        assert_eq!(keys(&glyphs, "😅"), ["sweatgrinning"]);
     }
 
     #[test]
     fn a_picked_emoticon_is_drawn_for_its_glyph_with_or_without_its_selector() {
         let glyphs = EmojiGlyphs::new(&catalog(&[("fingerscrossed", "🤞"), ("crossedfingers", "🤞"), ("heart", "❤\u{fe0f}")]));
-        let picks = EmojiPicks::from([("🤞".to_owned(), "crossedfingers".to_owned()), ("❤".to_owned(), "heart".to_owned())]);
-        assert_eq!(keys(&glyphs, "🤞 ❤\u{fe0f} ❤", &picks), ["crossedfingers", "heart", "heart"]);
+        let alternate = glyphs.marked("🤞", "crossedfingers");
+        assert_eq!(keys(&glyphs, &format!("🤞 {alternate} ❤\u{fe0f} ❤")), ["fingerscrossed", "crossedfingers", "heart", "heart"]);
     }
 
     #[test]
@@ -121,10 +131,10 @@ mod tests {
         // A toned thumb is one emoji, not a thumb and a tone; the selector
         // is part of the heart it follows.
         let glyphs = EmojiGlyphs::new(&catalog(&[("like", "👍"), ("like-tone2", "👍🏼"), ("heart", "❤\u{fe0f}")]));
-        let found = glyphs.find("a👍🏼b❤\u{fe0f}c👍", &EmojiPicks::new());
+        let found = glyphs.find("a👍🏼b❤\u{fe0f}c👍");
         let ranges: Vec<Range<usize>> = found.iter().map(|(r, _)| r.clone()).collect();
-        assert_eq!(keys(&glyphs, "a👍🏼b❤\u{fe0f}c👍", &EmojiPicks::new()), ["like-tone2", "heart", "like"]);
+        assert_eq!(keys(&glyphs, "a👍🏼b❤\u{fe0f}c👍"), ["like-tone2", "heart", "like"]);
         assert_eq!(ranges, [1..9, 10..16, 17..21]);
-        assert!(glyphs.find("plain text, :shipit: stays text", &EmojiPicks::new()).is_empty());
+        assert!(glyphs.find("plain text, :shipit: stays text").is_empty());
     }
 }

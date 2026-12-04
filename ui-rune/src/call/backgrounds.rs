@@ -27,6 +27,9 @@ use crate::layers::Layer;
 use crate::look::{self, Look};
 use crate::state::Teams;
 
+mod gallery;
+pub(crate) use gallery::{gallery, keep_picture, pictures_dir};
+
 /// One pack the background still needs: what it is, its terms, its size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackOffer {
@@ -228,7 +231,7 @@ fn button(label: String, submit: bool) -> Button {
 /// draws one: it stays open on a press beside it, closing by its own
 /// buttons, its Close and Escape. The download's progress is a kit
 /// Progress.
-pub fn view(m: &MattingSetup) -> El {
+pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
     let t = Look::current();
     let k = &t.kit;
     let mut list = col().key("matting-packs").w_full().px(16.0).child(el().w_full().h(1.0).fill(k.c.border_muted));
@@ -264,7 +267,7 @@ pub fn view(m: &MattingSetup) -> El {
         .keep()
         .child(list)
         .child(col().w_full().px(16.0).pt(14.0).pb(16.0).child(footer))
-        .build(&t)
+        .build_with_modal_overlays(&t, camera_overlays)
 }
 
 /// A plan for tests and scenes: `packs` missing, fetched by `fetch`.

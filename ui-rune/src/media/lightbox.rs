@@ -322,7 +322,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             .on_secondary_press(move |s: &mut Teams, p: PointerPress, _| s.open_image_menu_on(viewed.clone(), (p.x, p.y)));
         backdrop = backdrop.child(image);
     }
-    Some(backdrop.children(crate::notice::view(s, 12.0)))
+    Some(backdrop.children(menu_view(s, size)).children(crate::notice::view(s, 12.0)))
 }
 
 /// A picture's menu, while open: Copy image, rune_kit's Menu

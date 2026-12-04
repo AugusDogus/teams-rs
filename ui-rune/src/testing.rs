@@ -249,6 +249,8 @@ pub fn online_with(state: Teams, client: teams_core::api::TeamsClient, role: cra
 
 /// Press `key` with `mods` held, and the frame after it.
 pub fn press(rt: &mut Runtime<Teams>, key: rune::Key, mods: rune::Mods) {
-    rt.key(rune::KeyEvent { key, mods });
+    let event = rune::KeyEvent { key, mods };
+    rt.key(event.clone());
+    rt.key_up(event);
     rt.frame(1.0 / 60.0);
 }

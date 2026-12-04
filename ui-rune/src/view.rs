@@ -12,7 +12,7 @@
 //! The pane folds and unfolds on the kit's disclosure spring (its toggle,
 //! Ctrl+Shift+B, Ctrl+E), and its edge drags (`shell.rs` keeps the width).
 
-use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
 use rune_kit::shell::{SidebarToggle, SplitView};
 use teams_model::AppView;
 
@@ -54,7 +54,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // The main card's width: the window's, less the open pane and the
     // frame on its free sides.
     let shown = shell.pane.shown_width();
-    let main_w = width - shown - FRAME - if shell.collapsed() { FRAME } else { 0.0 };
+    let show_spaces = !s.m.read().prefs.teams_in_sidebar.unwrap_or(false) && !s.m.read().sidebar.teams.is_empty();
+    let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
+    let main_w = width - shown - rail - FRAME - if shell.collapsed() { FRAME } else { 0.0 };
     // Under a call's surface (or its pre-join screen) the window takes
     // neither the pointer nor the keyboard, and the notice is drawn over
     // the call (the GPUI app's call has a window of its own, the main
@@ -123,6 +125,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     if !under {
         floating.extend(bar_floating);
     }
+    let split = if show_spaces {
+        let spaces = crate::spaces::view(s, &t);
+        let spaces = if under { spaces.inert() } else { spaces };
+        row().w_full().h_full().child(spaces).child(col().grow(1.0).min_w(0.0).h_full().child(split))
+    } else {
+        split
+    };
     let window = col()
         .key("root")
         .w_full()
@@ -149,14 +158,23 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // row being dragged has its name over everything, and an autoscroll's
     // cursor layer is over that.
     let call = crate::call::view::view(s, [width, height], &mut floating);
-    whole
+    // Call controls can remain actionable above their own setup dialog.
+    let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() {
+        std::mem::take(&mut floating)
+    } else {
+        Vec::new()
+    };
+    let interaction = whole
         .children(call)
-        .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::palette::view(s))
-        .children(crate::layers::view(s, [width, height]))
+        .children(crate::calendar::find::view(s, &t))
+        .children(crate::forward::view(s, &t))
+        .children(crate::layers::view(s, [width, height], call_menus))
         .children(crate::menus::field::view(s))
-        // Over the window's own, as `rune_kit::root` mounts them.
-        .children(floating)
+        .children(floating);
+    let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
+    col().w_full().h_full().child(interaction)
+        .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))

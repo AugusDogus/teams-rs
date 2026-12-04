@@ -282,7 +282,7 @@ fn a_pasted_picture_goes_with_the_message_and_its_row_draws_it() {
 }
 
 #[test]
-fn escape_lets_a_reply_go_and_a_delete_goes_at_once() {
+fn escape_lets_a_reply_go_and_an_empty_edit_confirms_deletion() {
     let mut rt = composing(DESIGN_REVIEW);
     let theirs = messages(&rt).into_iter().rev().find(|m| !m.from_me).map(|m| m.id).unwrap_or_default();
     rt.update(move |s, _| s.start_reply(Pane::Main, &theirs));
@@ -302,10 +302,19 @@ fn escape_lets_a_reply_go_and_a_delete_goes_at_once() {
     let count = messages(&rt).len();
     rt.update(move |s, _| s.delete_own_message(Pane::Main, &theirs));
     assert_eq!(messages(&rt).len(), count);
-    // An edit emptied out and sent deletes its message at once.
+    // An edit emptied out and sent asks before deleting its message.
     let mut rt = composing(DESIGN_REVIEW);
     press(&mut rt, Key::Up, Mods::default());
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text(""));
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("delete-confirm-dialog").is_some());
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(messages(&rt).iter().any(|m| m.id == MINE_IN_REVIEW));
+    assert!(matches!(rt.state.composer(Pane::Main).context, Context::Edit(_)));
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert!(!messages(&rt).iter().any(|m| m.id == MINE_IN_REVIEW));
@@ -313,13 +322,19 @@ fn escape_lets_a_reply_go_and_a_delete_goes_at_once() {
 }
 
 #[test]
-fn a_colon_opens_no_picker_and_a_custom_emojis_name_stays_text() {
+fn a_colon_lists_matches_and_a_custom_emojis_name_stays_text() {
     use teams_core::api::models::{EmojiCatalog, EmojiCategory, Emoticon};
     let mut rt = composing(MIRA);
     let parrot = Emoticon { id: "partyparrot;fx-doc".into(), shortcuts: vec!["partyparrot".into()], ..Emoticon::default() };
-    rt.state.m.write().compose.emoji = teams_rune::EmojiTable::new(Some(EmojiCatalog { categories: vec![EmojiCategory { emoticons: vec![parrot], ..EmojiCategory::default() }] }));
-    typed(&mut rt, "yay :partyparrot: see :done");
-    assert!(rt.state.composer(Pane::Main).picker.is_none(), "the GPUI app has no : picker");
+    rt.update(move |s, _| {
+        assert!(s.on_custom_emoji(Ok(EmojiCatalog { categories: vec![EmojiCategory { emoticons: vec![parrot], ..EmojiCategory::default() }] })));
+    });
+    typed(&mut rt, "yay :partyparrot");
+    assert!(rt.state.composer(Pane::Main).picker.is_some(), "the custom emoji is offered for its name");
+    press(&mut rt, Key::Tab, Mods::default());
+    typed(&mut rt, " see :done");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(text(&rt), "yay :partyparrot: see :done");
     assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0, "and draws no chip for :name:");
     press(&mut rt, Key::Enter, Mods::default());
     let row = pending(&rt).and_then(|id| messages(&rt).into_iter().find(|m| m.id == id)).unwrap_or_else(|| panic!("Enter sent it"));

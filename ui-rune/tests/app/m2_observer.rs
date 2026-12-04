@@ -451,7 +451,7 @@ fn the_people_messages_were_forwarded_from_are_asked_for_by_name() {
     // asked for, once.
     rt.update_if(|s, _| s.on_page(Pane::Main, testing::SHOWCASE, true, Ok(page(Vec::new()))));
     assert!(rt.state.m.read().sync.names_asked.contains("fx-priya"));
-    let profile = teams_core::api::models::Profile { name: "Clara Novak".into(), title: String::new(), department: String::new(), email: None, organisation: None };
+    let profile = teams_core::api::models::Profile { name: "Clara Novak".into(), title: String::new(), department: String::new(), email: None, organisation: None, ..Default::default() };
     rt.update_if(|s, _| s.on_profiles(Ok([("8:orgid:fx-priya".to_owned(), profile)].into())));
     settle(&mut rt);
     assert!(line(&rt).is_some_and(|l| l.starts_with("↪ Forwarded from Clara Novak")), "{:?}", line(&rt));

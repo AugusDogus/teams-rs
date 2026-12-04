@@ -110,6 +110,9 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
     if let Some(outline) = tint.outline {
         card = card.border(1.0, hue.alpha(outline));
     }
+    if s.ui.cal.focus.as_deref() == Some(e.id.as_str()) {
+        card = card.outline(2.0, -2.0, t.accent);
+    }
     if rows.one_row {
         card = card.justify_center();
     }
@@ -220,6 +223,11 @@ pub fn month_row(s: &Teams, e: &EventVm, key: &str, t: &Look) -> El {
 /// landed, and its dialog on a double press.
 fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
     let (ev, ev2, k, k2) = (e.clone(), e.clone(), key.to_owned(), key.to_owned());
+    let chip = if s.ui.cal.focus.as_deref() == Some(e.id.as_str()) {
+        chip.outline(2.0, -2.0, Look::current().accent)
+    } else {
+        chip
+    };
     chip.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| {
         if d.phase == Phase::Down {
             // A press of its own: whatever a gesture before it let go of
@@ -314,7 +322,7 @@ impl Teams {
     /// client's drag does), what is held dropped and the grid loading
     /// again after; anywhere else
     /// it stays where it was, and the notice says why.
-    fn move_event(&mut self, event_id: String, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, what: &'static str) {
+    pub(super) fn move_event(&mut self, event_id: String, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, what: &'static str) {
         if self.held(Change::Other).is_none() {
             let c = &mut self.m.write().calendar;
             for e in c.events.iter_mut().chain(c.own.iter_mut()).chain(c.shared.iter_mut()).filter(|e| e.id == event_id) {
@@ -336,6 +344,7 @@ impl Teams {
         if std::mem::take(&mut self.ui.cal.just_dragged) {
             return;
         }
+        self.ui.cal.focus = Some(e.id.clone());
         self.open_event_flyout(e.clone(), key);
     }
 }

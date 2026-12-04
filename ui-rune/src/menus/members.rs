@@ -229,6 +229,7 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         }
         if removable && hovered {
             let (conv, who) = (m.conv.clone(), id.clone());
+            let remove_key = format!("member-remove-{id}");
             let remove = IconButton::new(t.kit.glyph.close)
                 .variant(IconButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
@@ -239,7 +240,15 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             // An item of the menu's group draws no focus ring of its own
             // (rune leaves a menu's to its highlight): the Kit's, inside
             // its edge, while the keyboard is on it.
-            member = member.child(remove.key(format!("member-remove-{id}")).focus_ring(1.0, -1.0, t.kit.c.border_focus));
+            let next = remove_key.clone();
+            member = member.child(remove.key(remove_key).press_on_return().focus_ring(1.0, -1.0, t.kit.c.border_focus))
+                .on_key(move |_: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    if ev.key != rune::Key::Down || tx.focused().is_some_and(|key| key.ends_with(&next)) {
+                        return false;
+                    }
+                    tx.focus(next.clone(), true);
+                    true
+                });
         }
         rows = rows.child(member);
     }

@@ -109,7 +109,7 @@ impl Plain {
             Plain::Recap => "recap-scroll",
             Plain::Alerts => "activity-alerts",
             Plain::Unread => "activity-unread",
-            Plain::Recordings => "recordings-grid",
+            Plain::Recordings => "recordings-scroll",
             Plain::CallPeople => "call-people-scroll",
             Plain::CallNotes => "call-notes-page",
             Plain::Palette => "palette-results",
@@ -238,25 +238,12 @@ impl Bar {
 /// Every surface's scrollbar.
 pub struct Scrollbars {
     bars: HashMap<Surface, Bar>,
-    /// Moves held for the next frame's poll: asked for while a glide ran,
-    /// whose step this frame rune would apply after them ([`Teams::reveal_in`]).
-    held: Vec<HeldMove>,
-}
-
-/// A move of a list that rune applies before an offset asked for in the
-/// same frame (a glide's step), held for the next frame.
-#[derive(Clone, Debug, PartialEq)]
-enum HeldMove {
-    /// `Tx::scroll_into_view_in` (or `scroll_into_view`, no scope).
-    Reveal { scope: Option<String>, key: String },
-    /// `Tx::scroll_to_bottom`.
-    End(String),
 }
 
 impl Default for Scrollbars {
     fn default() -> Scrollbars {
         let plain = Plain::ALL.into_iter().map(Surface::Plain);
-        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect(), held: Vec::new() }
+        Scrollbars { bars: Surface::ALL.into_iter().chain(plain).map(|s| (s, Bar::default())).collect() }
     }
 }
 
@@ -324,11 +311,9 @@ impl Scrollbars {
 /// jump, a key, a reveal) stops its glide or fling, as the GPUI app's
 /// `SmoothScroll` gives way to any move it didn't make (`scroll.rs`
 /// `tick`). rune runs the poll, which asks for a running glide's step,
-/// before the frame's handlers, and applies a reveal or a move to the end
-/// before any offset asked for (rune 07c369b `runtime/frame.rs` 428, 459,
-/// 592 to 601): the step would win. So a move made while a glide ran goes
-/// as an offset, which rune applies after the step, or is held for the
-/// next frame's poll, which asks for no step once the glide stopped.
+/// before the frame's handlers, and applies reveals and bottom requests
+/// before offsets (`runtime/scroll/requests.rs`). If a step is pending,
+/// put the new destination in the same offset queue after it.
 impl Teams {
     /// `surface`'s list to its end at once (a chat opened).
     pub(crate) fn list_to_end_now(&mut self, surface: Surface, tx: &mut Tx) {
@@ -345,7 +330,7 @@ impl Teams {
     pub(crate) fn list_to_end(&mut self, surface: Surface, tx: &mut Tx) {
         let key = surface.key();
         if self.ui.scrollbars.give_way(surface) {
-            self.hold_move(HeldMove::End(key), tx);
+            tx.scroll_to_y(key, f32::MAX);
         } else {
             tx.scroll_to_bottom(key);
         }
@@ -355,28 +340,17 @@ impl Teams {
     /// `scope` when given (`Tx::scroll_into_view_in`).
     pub(crate) fn reveal_in(&mut self, surface: Surface, scope: Option<String>, key: String, tx: &mut Tx) {
         if self.ui.scrollbars.give_way(surface) {
-            self.hold_move(HeldMove::Reveal { scope, key }, tx);
+            let path = match scope {
+                Some(scope) if surface == Surface::Sidebar => format!("{scope}/sidebar-rows/{key}"),
+                Some(scope) => format!("{scope}/{key}"),
+                None => key,
+            };
+            tx.scroll_key_to(path, 0.0);
             return;
         }
         match scope {
             Some(scope) => tx.scroll_into_view_in(scope, key),
             None => tx.scroll_into_view(key),
-        }
-    }
-
-    fn hold_move(&mut self, held: HeldMove, tx: &mut Tx) {
-        self.ui.scrollbars.held.push(held);
-        tx.wake_after(Duration::ZERO);
-    }
-
-    /// The moves held from the last frame, asked for now.
-    fn ask_held(&mut self, tx: &mut Tx) {
-        for held in std::mem::take(&mut self.ui.scrollbars.held) {
-            match held {
-                HeldMove::Reveal { scope: Some(scope), key } => tx.scroll_into_view_in(scope, key),
-                HeldMove::Reveal { scope: None, key } => tx.scroll_into_view(key),
-                HeldMove::End(key) => tx.scroll_to_bottom(key),
-            }
         }
     }
 
@@ -624,7 +598,6 @@ impl Teams {
             seen.asked = None;
             bar.seen.set(seen);
         }
-        self.ask_held(tx);
         self.smooth_poll(t, tx);
         let mut changed = false;
         for bar in self.ui.scrollbars.bars.values_mut() {

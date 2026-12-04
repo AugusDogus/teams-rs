@@ -50,13 +50,20 @@ pub struct Here {
     pub strip: Rc<Cell<(f32, f32)>>,
     /// The meeting notes' editor in this window (`call::notes`).
     pub notes: crate::call::notes::NotesEditor,
+    #[cfg(feature = "calls")]
+    pub(crate) keep: super::keep::CameraKeep,
 }
 
 impl Default for Here {
     fn default() -> Here {
         let (min, max) = SidePanel::CallSide.bounds();
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
-        Here { ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false, strip: Rc::default(), notes: Default::default() }
+        Here {
+            ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false,
+            strip: Rc::default(), notes: Default::default(),
+            #[cfg(feature = "calls")]
+            keep: super::keep::CameraKeep::default(),
+        }
     }
 }
 
@@ -294,12 +301,16 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // Kit overlays the call builds, mounted over everything (`chrome`).
     let mut floating = Vec::new();
     let call = super::view::view(s, size, &mut floating);
-    root.children(call)
+    let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() { std::mem::take(&mut floating) } else { Vec::new() };
+    let interaction = root.children(call)
         .children(crate::palette::view(s))
-        .children(crate::layers::view(s, size))
+        .children(crate::forward::view(s, &t))
+        .children(crate::layers::view(s, size, call_menus))
         .children(crate::menus::field::view(s))
+        .children(floating);
+    col().w_full().h_full()
+        .child(col().key("interaction-scope").w_full().h_full().child(interaction))
         .children(crate::notice::view(s, foot))
-        .children(floating)
         .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Meeting, files))
         .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Meeting, over))
 }

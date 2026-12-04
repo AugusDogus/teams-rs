@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "source": "Design Assistant",
+  "drafts": [
+    {
+      "id": "design-review-next-steps",
+      "conversation": "19:fx-design-review@thread.v2",
+      "title": "Share next steps for the design review",
+      "text": "I can have the updated comparison ready by Thursday. If we settle on the slimmer header today, I’ll include the mobile states in the same pass.\n\nDoes Thursday afternoon work for another look?"
+    }
+  ]
+}

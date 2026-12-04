@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use rune::{El, SurfaceFit, Tx, col, el, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Select, SelectAppearance};
+use rune::{El, SurfaceFit, col, el, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::SettingsPage;
 use super::view::{section, setting_row};
@@ -121,42 +121,12 @@ impl Teams {
         changed
     }
 
-    /// `name` chosen from the page's background list: its entry by name
-    /// ("Choose a picture…" asks the desktop's file picker).
-    pub fn choose_settings_background(&mut self, name: &str, tx: &mut Tx) {
-        self.ui.settings.background_open = false;
-        let Some((id, _)) = background_choices(&self.camera_background()).into_iter().find(|(_, n)| n == name) else { return };
-        self.choose_background_entry(id, tx);
-    }
 }
 
-/// The background list's choices, (entry id, name): none, then the
-/// pre-join screen's entries, told apart as its list's are (a picture
-/// named "Blur" listed as "Blur (2)").
-fn background_choices(current: &teams_model::call::Background) -> Vec<(Option<String>, String)> {
-    crate::call::prejoin::told_apart("None".to_owned(), &crate::call::prejoin::background_entries(current))
-}
-
-/// The Camera section: the background, chosen from a kit Select as on
-/// the pre-join screen (the GPUI app's pills, by label, G19), the
-/// preview's kit Button, and while it runs the picture under them. Its
-/// list goes into `floating`.
-pub(super) fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
+/// The Camera section's background gallery and local preview.
+pub(super) fn view(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let background = s.camera_background();
-    let choices = background_choices(&background);
-    let names: Vec<&str> = choices.iter().map(|(_, n)| n.as_str()).collect();
-    let selected = background.entry_id();
-    let current = choices.iter().find(|(id, _)| *id == selected).map_or("None", |(_, n)| n.as_str());
-    let select = Select::new("settings-bg-select", &names)
-        .current(Some(current))
-        .appearance(SelectAppearance::Field)
-        .width(260.0)
-        .open(s.ui.settings.background_open)
-        .on_toggle(|s: &mut Teams| s.ui.settings.background_open = !s.ui.settings.background_open)
-        .on_close(|s: &mut Teams| s.ui.settings.background_open = false)
-        .on_choose(|s: &mut Teams, name: &str, tx: &mut Tx| s.choose_settings_background(name, tx))
-        .build(k, floating);
     let held = s.settings_camera_held();
     let on = s.settings_camera_on();
     let switch = Button::new(if on { "Stop preview" } else { "Preview camera" })
@@ -173,15 +143,16 @@ pub(super) fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         Some(CameraHeld::Window(_)) => "This copy joins no calls beside teams-client, so it doesn't open the camera. Preview it in teams-client.",
     };
     let mut rows = vec![
-        setting_row(
-            t,
-            "row-background",
-            "Background",
-            "What is behind you on camera in a meeting or call: blurred, or a picture in its place. The pre-join screen and the call's camera menu change the same choice.",
-            select,
-        ),
+        col().key("row-background").w_full().padding(12.0).gap(8.0)
+            .child(text("Background").font(look::LABEL_STRONG).color(t.text))
+            .child(text("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again.").font(look::SMALL).color(t.secondary).wrap())
+            .child(crate::call::backgrounds::gallery(s, "settings-bg", 96.0, t)),
         setting_row(t, "row-camera-preview", "Preview", note, switch),
     ];
+    #[cfg(feature = "calls")]
+    if held.is_none() {
+        rows.extend(crate::call::keep::controls(s, crate::call::keep::Preview::Settings, t));
+    }
     rows.extend(s.ui.settings.camera.as_ref().map(|camera| picture(s, camera, &background, t)));
     section(t, "Camera", rows)
 }
@@ -197,5 +168,7 @@ fn picture(s: &Teams, camera: &SettingsCamera, background: &teams_model::call::B
         None => frame.child(text("Starting the camera…").key("settings-camera-starting").font(look::SMALL).color(t.tertiary)),
     };
     frame = frame.children(crate::call::prejoin::background_pill(s, background, false, t));
+    #[cfg(feature = "calls")]
+    let frame = frame.children(crate::call::keep::overlay(s, crate::call::keep::Preview::Settings, t));
     col().w_full().px(12.0).pt(4.0).pb(12.0).child(frame)
 }

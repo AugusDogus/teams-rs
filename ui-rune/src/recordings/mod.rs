@@ -31,7 +31,7 @@ use teams_core::util::{VttCue, parse_vtt};
 use teams_model::AppView;
 
 pub use fixture::{FIXTURE_ME, fixture_root, write_fixture};
-pub use view::{card_key, view};
+pub use view::{card_key, layout_switch, view};
 
 use crate::media::{Pic, Region};
 use crate::notice::Held;
@@ -129,6 +129,7 @@ pub fn progress_label(p: &Progress) -> String {
         Progress::Queued => "Waiting to transcribe".into(),
         Progress::Downloading(got, all) => format!("Fetching the speech model, {} of {} MB", got >> 20, all >> 20),
         Progress::Transcribing(pct) => format!("Transcribing, {pct}%"),
+        Progress::Paused(_) => "Paused for the call".into(),
         Progress::Failed(e) => format!("Failed: {e}"),
     }
 }
@@ -136,7 +137,7 @@ pub fn progress_label(p: &Progress) -> String {
 /// Whether the transcript is being made (waiting, the model coming, under
 /// way).
 pub fn running(p: Option<&Progress>) -> bool {
-    matches!(p, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_)))
+    matches!(p, Some(Progress::Queued | Progress::Downloading(..) | Progress::Transcribing(_) | Progress::Paused(_)))
 }
 
 /// One person of a recorded call as a tile, lit as the call lit them.

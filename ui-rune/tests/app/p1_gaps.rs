@@ -147,7 +147,7 @@ fn a_window_at_rest_is_woken_to_open_and_close_a_card() {
     testing::at_rest(&mut rt, 1.0);
     assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "opened once the pointer rested");
     settle(&mut rt);
-    rt.pointer_move(x + 120.0, y);
+    rt.pointer_move(5.0, y);
     rt.frame(1.0 / 60.0);
     testing::at_rest(&mut rt, 1.0);
     assert_eq!(open(&rt), None, "closed once the grace was over");

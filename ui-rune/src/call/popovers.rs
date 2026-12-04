@@ -92,23 +92,19 @@ fn devices_menu(call: &ActiveCall, devices: &Devices, t: &Look) -> El {
 /// and the preview's switch. Picking a background keeps it open, so the
 /// change can be watched and another tried.
 fn camera_menu(s: &Teams, call: &ActiveCall, panel: Option<&VideoPanel>, t: &Look) -> El {
-    let current = s.camera_background();
-    let selected = current.entry_id();
-    let mut list: Vec<(Option<String>, String)> = vec![(None, "None".to_owned())];
-    list.extend(crate::call::prejoin::background_entries(&current).into_iter().map(|d| (Some(d.id), d.name)));
-    let rows = list.into_iter().map(|(id, name)| {
-        let chosen = id == selected;
-        let key = format!("call-video-bg-{}", id.clone().unwrap_or_default());
-        choice(key, name, chosen, t).on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| s.choose_background_entry(id.clone(), tx))
-    });
     let (glyph, words) = if panel.is_some() { (&icons::VIDEO_OFF, "Hide preview") } else { (&icons::VIDEO, "Preview camera") };
     let switch = chrome::bar_menu_item(t, "call-video-preview", Some(glyph), words).on_press(|s: &mut Teams| s.toggle_camera_preview());
+    #[cfg(feature = "calls")]
+    let keep = super::keep::controls(s, super::keep::Preview::Call, t);
+    #[cfg(not(feature = "calls"))]
+    let keep: Option<El> = None;
     chrome::menu(t)
         .key("call-camera-menu")
         .w(if panel.is_some() { 360.0 } else { 260.0 })
         .children(panel.map(|p| video_panel(s, call, p, t)))
         .child(chrome::menu_heading(t, "Background"))
-        .children(rows)
+        .child(super::backgrounds::gallery(s, "call-video-bg", 68.0, t).px(4.0).pb(4.0))
+        .children(keep)
         .child(chrome::menu_separator(t))
         .child(switch)
 }
@@ -132,6 +128,8 @@ fn video_panel(s: &Teams, call: &ActiveCall, panel: &VideoPanel, t: &Look) -> El
         // Over the picture, whatever the theme: white on a dark wash.
         picture = picture.child(row().pin(Some(8.0), Some(8.0), None, None).px(8.0).py(3.0).radius(k.radius.sm).fill(Color::BLACK.alpha(0.6)).child(text("Preview: only you can see this").font(look::META).color(k.c.white)));
     }
+    #[cfg(feature = "calls")]
+    let picture = picture.children(super::keep::overlay(s, super::keep::Preview::Call, t));
     let switch = Button::new(if sending { "Turn camera off" } else { "Turn camera on" })
         .variant(if sending { ButtonVariant::Neutral } else { ButtonVariant::Submit })
         .control_size(ControlSize::Large)

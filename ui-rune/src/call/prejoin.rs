@@ -288,7 +288,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
         .w_full()
         .child(switch("prejoin-mic", if pre.mic_on { "Microphone on" } else { "Microphone off" }, pre.mic_on, (&icons::MIC, &icons::MIC_OFF), true, |s: &mut Teams| s.prejoin_toggle_mic()))
         .child(switch("prejoin-camera", if pre.camera_on { "Camera on" } else { "Camera off" }, pre.camera_on, (&icons::VIDEO, &icons::VIDEO_OFF), has_camera, |s: &mut Teams| s.prejoin_toggle_camera()));
-    let bg_entries = background_entries(&s.camera_background());
+    let bg_entries = s.background_entries();
     let selects = [DevicePicker::Mic, DevicePicker::Speaker, DevicePicker::Camera, DevicePicker::Background].map(|which| device_row(pre, which, &bg_entries, t, floating));
     let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(el().w_full().h(1.0).my(6.0).fill(k.c.border_muted)).children(selects);
     // Its buttons are kept from the keyboard, so Tab walks only the
@@ -325,7 +325,8 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
         .child(footer)
         // A press on the card is its own, not the backdrop's.
         .on_press(|_: &mut Teams| {})
-        .modal(false, |s: &mut Teams| s.prejoin_escape());
+        .modal(false, |s: &mut Teams| s.prejoin_escape())
+        .modal_scope("interaction-scope");
     // Over the main window, the Kit's scrim; in the meeting's own window,
     // the app's canvas (the GPUI app's). A press on it closes the screen.
     let ground = if s.m.win() == crate::host::Win::Meeting { t.canvas } else { t.scrim };
@@ -445,7 +446,7 @@ impl Teams {
         let id = {
             let m = self.m.read();
             let Some(pre) = m.call.prejoin.as_ref() else { return };
-            let entries = background_entries(&self.camera_background());
+            let entries = self.background_entries();
             let found = picker_choices(pre, which, &entries).into_iter().find(|(_, n)| n == name);
             match found {
                 Some((id, _)) => id,
@@ -462,16 +463,16 @@ impl Teams {
             _ => self.prejoin_pick(which, id),
         }
     }
-}
-
-/// The background picker's entries (the GPUI app's
-/// `background_entries`): blur, the picture in use, and a way to choose
-/// another.
-pub fn background_entries(current: &Background) -> Vec<Device> {
-    let mut entries = vec![Device { id: "blur".into(), name: "Blur".into() }];
-    if let Background::Image(path) = current {
-        entries.push(Device { id: format!("image:{}", path.display()), name: current.label() });
+    /// The pre-join select's choices include each picture kept in the gallery.
+    fn background_entries(&self) -> Vec<Device> {
+        let mut entries = vec![Device { id: "blur".into(), name: "Blur".into() }];
+        for path in self.background_pictures() {
+            let picture = Background::Image(path);
+            if let Some(id) = picture.entry_id() {
+                entries.push(Device { id, name: picture.label() });
+            }
+        }
+        entries.push(Device { id: "pick".into(), name: "Choose a picture…".into() });
+        entries
     }
-    entries.push(Device { id: "pick".into(), name: "Choose a picture…".into() });
-    entries
 }

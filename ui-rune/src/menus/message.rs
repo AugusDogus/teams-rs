@@ -164,9 +164,9 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         let id = m.msg_id.clone();
         // In the danger ink, as the GPUI app's and a kit danger item's.
         let delete = chrome::menu_row(&t, "msg-menu-delete").label("Delete message").child(text("Delete message").font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink());
-        panel = panel.child(delete.on_press(move |s: &mut Teams| {
+        panel = panel.child(delete.on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
-            s.delete_own_message(pane, &id);
+            s.request_message_delete(pane, &id, tx.mods().shift);
         }));
     }
     let id = m.msg_id.clone();

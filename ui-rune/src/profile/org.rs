@@ -147,7 +147,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let (uid, uname) = m.person.clone();
     let card = model.cards.cards.get(&uid);
     let name = card.map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| uname.clone());
-    let availability = card.map(|c| c.availability.as_str()).filter(|a| !a.is_empty()).or_else(|| model.people.of(&uid));
+    let availability = model.people.of(&uid);
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
     let chat = Button::new("Chat").icon(&crate::icons::REPLY).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press_tx(move |s: &mut Teams, tx| s.message_person(&chat_id, &chat_name, tx)).build(k).key("org-modal-chat");
@@ -175,7 +175,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let tabs = row().w_full().px(16.0).pt(16.0).pb(8.0).child(tabs.build(k).key("org-tabs"));
     let body = match (m.tab, card) {
         (OrgTab::Organization, _) => chart(s, m, &t),
-        (OrgTab::Overview, Some(c)) => col().px(2.0).py(10.0).child(super::card_body(s, c, &t)),
+        (OrgTab::Overview, Some(c)) => col().px(2.0).py(10.0).child(super::card_body(s, &uid, c, &t)),
         (OrgTab::Overview, None) => loading(s, model.cards.loading.contains(&uid), "Looking them up…", "Their card didn't load.", &t),
     };
     // The room the window leaves under the dialog's head, the person and

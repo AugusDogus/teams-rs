@@ -42,7 +42,7 @@
     "from_me": false,
     "reactions": [],
     "images": [],
-    "standalone_emoji": "laugh"
+    "only_emoji": ["laugh"]
   },
   {
     "id": "1761837600000",

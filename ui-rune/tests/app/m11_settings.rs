@@ -17,6 +17,28 @@ const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo:
 /// The design review's last message, from Lena.
 const LENA_LAST: &str = "1793185380031";
 
+#[test]
+fn changing_a_shortcut_replaces_its_default_in_the_composer() {
+    use teams_model::keymap::Command;
+
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Keybindings));
+    settle(&mut rt);
+    tap(&mut rt, &format!("keybind-{}-0-change", Command::SearchOpen as usize));
+    settle(&mut rt);
+    press(&mut rt, Key::Function(6), Mods::default());
+    assert_eq!(texts(&rt, "captured-shortcut"), ["F6"]);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("edit-shortcut-dialog").is_none());
+    tap(&mut rt, "settings-back");
+    settle(&mut rt);
+    press(&mut rt, Key::Command('k'), CTRL);
+    assert!(!rt.state.search_open());
+    press(&mut rt, Key::Function(6), Mods::default());
+    assert!(rt.state.search_open());
+}
+
 /// The fixtures with the design review open, in a runtime.
 fn review(s: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(s);
@@ -189,7 +211,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     assert!(element(&rt, "sidebar-pane").inert && element(&rt, "settings").rect == element(&rt, "root").rect, "the page over the window's content, which stays laid out under it, out of reach");
     assert!(!rt.state.composer(Pane::Main).edit.focused, "the hidden box lets the keyboard go");
     assert_eq!(texts(&rt, "settings-title"), ["General"]);
-    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-calls", "settings-tab-agents"]);
+    assert_eq!(keys(&rt, "settings-tab-"), ["settings-tab-general", "settings-tab-appearance", "settings-tab-keybindings", "settings-tab-calls", "settings-tab-agents"]);
     for toggle in Toggle::ALL.into_iter().filter(|t| t.page() == SettingsPage::General) {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
     }
@@ -221,7 +243,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     press(&mut rt, Key::Enter, Mods::default());
     let installed = rt.state.ui.settings.fonts.clone().unwrap_or_default();
     assert_eq!(rt.state.m.read().prefs.ui_font.as_ref(), installed.first(), "the first font installed, picked");
-    assert!(!rt.state.ui.settings.ui_font.open, "the list closed");
+    assert!(!rt.state.ui.settings.ui_font.is_open(), "the list closed");
     settle(&mut rt);
     let first = installed.first().map(|f| format!("\"{f}\", ")).unwrap_or_default();
     assert!(rt.font_families().0.starts_with(&first) && rt.font_families().0.ends_with("Inter, Noto Color Emoji"), "drawn in it now, in front of Inter: {:?}", rt.font_families());

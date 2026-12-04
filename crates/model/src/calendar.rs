@@ -14,6 +14,8 @@ use teams_core::api::models::{GraphCalendar, GraphEvent, WorkingHours};
 use crate::vm::response_group;
 use crate::EventVm;
 
+pub mod find;
+
 /// Height of one hour in the time grid: a half-hour meeting has room for
 /// its title and its time.
 pub const HOUR_H: f32 = 64.0;
@@ -37,6 +39,7 @@ pub const WEEKDAY_LETTERS: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CalView {
     Day,
+    ThreeDays,
     WorkWeek,
     Week,
     Month,
@@ -44,11 +47,12 @@ pub enum CalView {
 
 impl CalView {
     /// In the toolbar's order.
-    pub const ALL: [CalView; 4] = [CalView::Day, CalView::WorkWeek, CalView::Week, CalView::Month];
+    pub const ALL: [CalView; 5] = [CalView::Day, CalView::ThreeDays, CalView::WorkWeek, CalView::Week, CalView::Month];
 
     pub fn label(self) -> &'static str {
         match self {
             CalView::Day => "Day",
+            CalView::ThreeDays => "3 days",
             CalView::WorkWeek => "Work week",
             CalView::Week => "Week",
             CalView::Month => "Month",
@@ -61,6 +65,7 @@ impl CalView {
     pub fn range(self, anchor: NaiveDate) -> (NaiveDate, NaiveDate) {
         match self {
             CalView::Day => (anchor, anchor + Duration::days(1)),
+            CalView::ThreeDays => (anchor, anchor + Duration::days(3)),
             CalView::WorkWeek => {
                 let monday = anchor - Duration::days(anchor.weekday().num_days_from_monday() as i64);
                 (monday, monday + Duration::days(5))
@@ -80,6 +85,7 @@ impl CalView {
     pub fn columns(self) -> i64 {
         match self {
             CalView::Day => 1,
+            CalView::ThreeDays => 3,
             CalView::WorkWeek => 5,
             CalView::Week => 7,
             CalView::Month => 0,
@@ -91,6 +97,7 @@ impl CalView {
     pub fn shift(self, anchor: NaiveDate, forward: bool) -> NaiveDate {
         let step = match self {
             CalView::Day => Duration::days(1),
+            CalView::ThreeDays => Duration::days(3),
             CalView::WorkWeek | CalView::Week => Duration::days(7),
             CalView::Month => {
                 let mid = anchor.with_day(15).unwrap_or(anchor);
@@ -108,7 +115,7 @@ impl CalView {
         match self {
             CalView::Month => anchor.format("%B %Y").to_string(),
             CalView::Day => start.format("%a, %b %-d, %Y").to_string(),
-            CalView::WorkWeek | CalView::Week => span_title(start, end - Duration::days(1)),
+            CalView::ThreeDays | CalView::WorkWeek | CalView::Week => span_title(start, end - Duration::days(1)),
         }
     }
 }

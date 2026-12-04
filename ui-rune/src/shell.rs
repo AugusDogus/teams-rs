@@ -29,7 +29,6 @@ pub struct Shell {
     pub view: AppView,
     /// The view the one shown was opened from, which its button goes
     /// back to.
-    pub prev_view: AppView,
     /// The sidebar's pane: its width when open (the GPUI app's, then as
     /// dragged here) and whether it is folded away. `SplitView`'s grip and
     /// toggle change it.
@@ -40,6 +39,8 @@ pub struct Shell {
     /// A drag of the settings page's edge is on (`view::resize_handle`):
     /// the width is kept once it ends, as after a drag of the pane's grip.
     pub edge_drag: bool,
+    /// Start at the top when the sidebar switches between unread and all chats.
+    pub reset_sidebar_scroll: bool,
     /// The sidebar's filter field ("Search"): typing lists only the chats
     /// and channels whose titles have the text.
     pub filter: TextEdit,
@@ -59,9 +60,9 @@ impl Shell {
         let pane = PaneState::new(crate::prefs::SIDEBAR_W).range(lo, hi).with_width(prefs.sidebar_w);
         Shell {
             view: AppView::Chat,
-            prev_view: AppView::Chat,
             saved_w: pane.width(),
             edge_drag: false,
+            reset_sidebar_scroll: false,
             pane,
             filter: TextEdit::new(""),
             filter_ix: 0,
@@ -88,32 +89,20 @@ impl Shell {
 }
 
 impl Teams {
-    /// A view's sidebar button (the GPUI app's `view_button`): shows
-    /// `view`, or when it is shown already goes back to the view it was
-    /// opened from. Opening a view other than the chat's notes where it
-    /// was opened from.
+    /// A view's sidebar button selects that page.
     pub fn view_button(&mut self, view: AppView) {
-        // A settings page over the view closes first, as in the GPUI app.
         self.leave_settings();
-        let shell = &mut self.ui.shell;
-        let target = if shell.view == view { shell.prev_view } else { view };
-        if target != AppView::Chat && shell.view != target {
-            shell.prev_view = shell.view;
+        if self.ui.shell.view != view {
+            self.ui.shell.view = view;
+            self.view_shown();
         }
-        shell.view = target;
-        self.view_shown();
     }
 
     /// Show `view` (the GPUI app's `show_activity`, `show_chat`,
-    /// `show_calendar`: a shortcut, the palette), noting the view it was
-    /// opened from for its sidebar button.
+    /// `show_calendar`: a shortcut, the palette).
     pub fn show_view(&mut self, view: AppView) {
         self.leave_settings();
-        let shell = &mut self.ui.shell;
-        if view != AppView::Chat && shell.view != view {
-            shell.prev_view = shell.view;
-        }
-        shell.view = view;
+        self.ui.shell.view = view;
         self.view_shown();
     }
 
@@ -123,6 +112,10 @@ impl Teams {
     /// the keyboard go and its animations stop, nothing waking the window
     /// for frames nobody sees (its list's rows bring them back on return).
     fn view_shown(&mut self) {
+        let unread_only = self.ui.shell.view == AppView::Activity && self.ui.shell.filter_text().trim().is_empty();
+        if self.m.read().sidebar.unread_only != unread_only {
+            self.refresh_sidebar();
+        }
         if self.ui.shell.view == AppView::Chat {
             self.return_keyboard();
             return;
@@ -170,6 +163,10 @@ impl Teams {
     /// double-click on it, the settings page's edge). While a drag is on,
     /// the poll is asked for again soon, so its end is seen.
     pub fn sidebar_poll(&mut self, tx: &mut Tx) {
+        if std::mem::take(&mut self.ui.shell.reset_sidebar_scroll) {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::Sidebar);
+            tx.scroll_to_y("sidebar", 0.0);
+        }
         let pane = self.ui.shell.pane;
         // The settings page's edge is there only with the page: a drag of
         // it that the page's closing cut off (its release goes to nothing)
@@ -192,8 +189,7 @@ impl Teams {
     /// Open conversation `id` from the sidebar (a click, the filter's
     /// Enter, Alt+Up/Down): the chat view shows it.
     pub fn open_from_sidebar(&mut self, id: &str, tx: &mut Tx) {
-        self.ui.shell.view = AppView::Chat;
-        self.select(Pane::Main, id, tx);
+        self.show_chat_titled(id, None, tx);
     }
 
     /// The filter's text changed: the list shows its matches, the keyboard
@@ -237,9 +233,8 @@ impl Teams {
         if crate::menus::field::sent_paste(ev, tx) {
             return true;
         }
-        if let Some(next) = adjacent_key(ev) {
-            self.select_adjacent(next, tx);
-            return true;
+        if let Some(command) = self.shortcut_command(ev) {
+            return self.run_shortcut(command, None, tx);
         }
         let filtering = !self.ui.shell.filter_text().is_empty();
         match ev.key {
@@ -283,19 +278,12 @@ impl Teams {
             false => format!("c-{id}"),
         };
         self.open_from_sidebar(&id, tx);
-        self.reveal_in(crate::scrollbar::Surface::Sidebar, None, key, tx);
-    }
-}
-
-/// Alt+Up is `Some(false)`, Alt+Down `Some(true)`.
-fn adjacent_key(ev: &KeyEvent) -> Option<bool> {
-    if !ev.mods.alt || ev.mods.ctrl || ev.mods.cmd {
-        return None;
-    }
-    match ev.key {
-        Key::Up => Some(false),
-        Key::Down => Some(true),
-        _ => None,
+        if std::mem::take(&mut self.ui.shell.reset_sidebar_scroll) {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::Sidebar);
+            tx.scroll_key_to(format!("sidebar/sidebar-rows/{key}"), 0.0);
+        } else {
+            self.reveal_in(crate::scrollbar::Surface::Sidebar, Some("sidebar".into()), key, tx);
+        }
     }
 }
 
@@ -325,31 +313,10 @@ pub fn on_key(s: &mut Teams, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.set_sidebar_collapsed(!folded, tx);
         return true;
     }
-    if !ev.mods.shift && !ev.mods.alt {
-        let shortcut = ['e', 'k', 'n', '1', '2', '4', ','].into_iter().find(|&c| ev.is_command(c));
-        if let Some(c) = shortcut {
-            if c == 'e' && s.ui.shell.collapsed() {
-                // A folded sidebar comes back on its spring, the filter
-                // taking the keyboard.
-                s.set_sidebar_collapsed(false, tx);
-                s.ui.shell.filter.focused = true;
-                return true;
-            }
-            match c {
-                'e' => s.ui.shell.filter.focused = true,
-                'k' => s.open_search(),
-                'n' => s.open_new_chat(),
-                '1' => s.show_view(AppView::Activity),
-                '2' => s.show_view(AppView::Chat),
-                '4' => s.show_view(AppView::Calendar),
-                _ => s.open_settings(),
-            }
-            tx.instant();
-            return true;
-        }
+    if let Some(command) = s.shortcut_command(ev) {
+        return s.run_shortcut(command, None, tx);
     }
-    if let Some(next) = adjacent_key(ev) {
-        s.select_adjacent(next, tx);
+    if s.calendar_key(ev, tx) {
         return true;
     }
     if ev.key == Key::Escape {

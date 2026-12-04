@@ -200,7 +200,7 @@ fn with_sam(streamer: bool) -> Runtime<Teams> {
     s.focus_composer(Pane::Main);
     s.m.write().prefs.streamer_mode = streamer;
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention { name: "Sam Adeyemi".into(), mri: "8:orgid:fx-sam".into() });
+    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
     c.set_text("thanks @Sam Adeyemi for the review");
     s.restyle_composer(Pane::Main);
     let mut rt = testing::runtime(s);
@@ -213,9 +213,8 @@ fn with_sam(streamer: bool) -> Runtime<Teams> {
 #[test]
 fn a_picked_person_is_a_chip_of_their_face_and_name_over_the_clear_pill() {
     let rt = with_sam(false);
-    let look = teams_rune::look::Look::current();
     let chip = element(&rt, "chip-0-0");
-    assert_eq!(chip.fill, look.accent.alpha(0.11), "the accent at 11%, as the GPUI app's chip");
+    assert_eq!(chip.fill, rune::Color::TRANSPARENT, "the mention chip has no box");
     let inside = under(&rt, "chip-0-0");
     assert!(inside.iter().any(|e| e.role == "image" || e.rect[2] > 10.0 && e.text.is_none() && e.fill.a > 0.0), "a face first: {inside:?}");
     let label = inside.iter().find(|e| e.text.as_deref() == Some("Sam Adeyemi")).unwrap_or_else(|| panic!("the name: {inside:?}"));

@@ -79,7 +79,12 @@ pub fn message_properties(mentions: Option<String>) -> serde_json::Map<String, s
 /// first link gets its preview; each picture is uploaded into the slot its
 /// token left, or after the text when its token was taken out. The
 /// conversation it went to (a draft group's new thread).
-pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: String, images: Vec<OutgoingImage>, files: Vec<OutgoingFile>, mentions: Option<String>) -> Result<String> {
+pub struct Delivered {
+    pub conversation: String,
+    pub message: Option<String>,
+}
+
+pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: String, images: Vec<OutgoingImage>, files: Vec<OutgoingFile>, mentions: Option<String>) -> Result<Delivered> {
     let conv_id = match draft_members(&conv_id) {
         Some(others) => {
             let mut all = vec![my_id.to_string()];
@@ -115,8 +120,8 @@ pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: S
     // A message that is only files still needs a body.
     let html = if html.is_empty() && images.is_empty() { "<p></p>".to_string() } else { html };
     if images.is_empty() {
-        client.send_message_with(&conv_id, &html, properties, &[]).await?;
-        return Ok(conv_id);
+        let message = client.send_message_with(&conv_id, &html, properties, &[]).await?;
+        return Ok(Delivered { conversation: conv_id, message });
     }
     let mut html = html;
     let mut ids = Vec::new();
@@ -124,15 +129,15 @@ pub async fn deliver(client: &TeamsClient, my_id: &str, conv_id: String, html: S
         let id = upload_into_slot(client, &conv_id, &mut html, n, bytes, &name, dims).await?;
         ids.push(id);
     }
-    client.send_message_with(&conv_id, &html, properties, &ids).await?;
-    Ok(conv_id)
+    let message = client.send_message_with(&conv_id, &html, properties, &ids).await?;
+    Ok(Delivered { conversation: conv_id, message })
 }
 
 /// Edit our message `edit_id` of `conv_id` to `html`: the pictures it kept
 /// (`kept`, their tags) go back in their slots as they were, the staged
 /// ones are uploaded into theirs, after them in number, or follow the text
 /// when their token was taken out.
-pub async fn deliver_edit(client: &TeamsClient, conv_id: &str, edit_id: &str, html: String, mentions: Option<String>, kept: Vec<String>, staged: Vec<OutgoingImage>) -> Result<()> {
+pub async fn deliver_edit(client: &TeamsClient, conv_id: &str, edit_id: &str, html: String, properties: serde_json::Value, kept: Vec<String>, staged: Vec<OutgoingImage>) -> Result<()> {
     let mut html = html;
     let mut ids: Vec<String> = Vec::new();
     for (k, tag) in kept.iter().enumerate() {
@@ -146,7 +151,7 @@ pub async fn deliver_edit(client: &TeamsClient, conv_id: &str, edit_id: &str, ht
         let id = upload_into_slot(client, conv_id, &mut html, kept.len() + n, bytes, &name, dims).await?;
         ids.push(id);
     }
-    client.edit_message(conv_id, edit_id, &html, mentions.as_deref(), &ids).await
+    client.edit_message(conv_id, edit_id, &html, properties, &ids).await
 }
 
 /// Upload picture `bytes` (`name`) for `conv_id` and put its tag in slot
@@ -216,7 +221,11 @@ pub fn pending_message(pending_id: &str, me: (&str, &str), now: chrono::DateTime
         forwarded: None,
         recording: None,
         thread_root: None,
-        standalone_emoji: None,
+        only_emoji: Vec::new(),
+        mentions: Vec::new(),
+        kept_properties: Default::default(),
+        forced_colors: Vec::new(),
+        sent_after: 0,
         reply,
         call_event: None,
         member_event: None,

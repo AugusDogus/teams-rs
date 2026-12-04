@@ -26,8 +26,6 @@ pub enum SearchMode {
     All,
     /// People, to start a chat with (New chat).
     People,
-    /// Chats; picking one forwards this message id to it.
-    Forward(String),
     /// The statuses, as a submenu.
     Status,
     /// People to add to this group chat.
@@ -54,8 +52,6 @@ pub struct Palette {
     pub in_flight: u8,
     /// The people picked for a new group.
     pub group_draft: Vec<Person>,
-    /// The conversation a forward comes from.
-    pub forward_from: Option<String>,
 }
 
 impl Default for Palette {
@@ -69,7 +65,6 @@ impl Default for Palette {
             hits: Vec::new(),
             in_flight: 0,
             group_draft: Vec::new(),
-            forward_from: None,
         }
     }
 }
@@ -126,7 +121,6 @@ pub enum Action {
     /// The group of the draft and me.
     CreateGroup,
     NewMeeting,
-    ForwardTo { conv: String, msg_id: String },
     Submenu(SearchMode),
     Calendar,
     Activity,
@@ -135,8 +129,18 @@ pub enum Action {
     SetStatus(&'static str),
 }
 
-/// The shortcut prefix shown beside an action.
-const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+impl Action {
+    fn shortcut(&self) -> Option<teams_model::keymap::Command> {
+        use teams_model::keymap::Command;
+        match self {
+            Self::Submenu(SearchMode::People) => Some(Command::ChatNew),
+            Self::Calendar => Some(Command::ViewCalendar),
+            Self::Activity => Some(Command::ViewActivity),
+            Self::Settings => Some(Command::SettingsOpen),
+            _ => None,
+        }
+    }
+}
 
 impl Teams {
     /// Ctrl+K: the palette at its root.
@@ -183,14 +187,6 @@ impl Teams {
         p.hits.clear();
         p.in_flight = 0;
         p.ix = 0;
-    }
-
-    /// Forward (the message menu's): the palette on the chats to forward
-    /// message `msg_id` of `pane`'s chat to.
-    pub fn start_forward(&mut self, pane: Pane, msg_id: &str) {
-        let from = self.open_id(pane);
-        self.open_palette(SearchMode::Forward(msg_id.to_owned()));
-        self.ui.palette.forward_from = from;
     }
 
     /// The field's text changed: the highlight back on the first row, and
@@ -385,11 +381,6 @@ impl Teams {
                 self.show_view(AppView::Calendar);
                 self.open_new_event();
             }
-            Action::ForwardTo { conv, msg_id } => {
-                let from = self.ui.palette.forward_from.clone();
-                self.close_search();
-                self.forward_to(from, &conv, &msg_id);
-            }
             Action::Submenu(mode) => self.enter_search_mode(mode),
             Action::Calendar => {
                 self.close_search();
@@ -436,14 +427,6 @@ impl Teams {
         let chats_label = if q.is_empty() { "Recent chats" } else { "Chats" };
         let mut groups = Vec::new();
         match &p.mode {
-            SearchMode::Forward(msg_id) => {
-                let items = self
-                    .chats_matching(&q, limit)
-                    .iter()
-                    .map(|c| self.chat_item(c, Action::ForwardTo { conv: c.id.clone(), msg_id: msg_id.clone() }))
-                    .collect();
-                groups.push(Group { label: chats_label, items });
-            }
             SearchMode::People | SearchMode::AddMember(_) | SearchMode::AddToCall | SearchMode::NewGroup => self.people_groups(&q, &mut groups),
             SearchMode::Status => {
                 let current = model.people.mine.as_deref();
@@ -464,7 +447,7 @@ impl Teams {
                 groups.push(Group { label: "Set status", items });
             }
             SearchMode::All => {
-                let items: Vec<Item> = actions().into_iter().filter(|item| q.is_empty() || item.title.to_lowercase().contains(&q)).collect();
+                let items: Vec<Item> = actions(self).into_iter().filter(|item| q.is_empty() || item.title.to_lowercase().contains(&q)).collect();
                 if !items.is_empty() {
                     groups.push(Group { label: "Actions", items });
                 }
@@ -575,7 +558,7 @@ impl Teams {
 
     /// Chats and channels whose title has `q` (all of the recent ones when
     /// it is empty), newest first, without repeats.
-    fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
+    pub(crate) fn chats_matching(&self, q: &str, limit: usize) -> Vec<ChatVm> {
         let m = self.m.read();
         let sidebar = &m.sidebar;
         let mut seen: Vec<&str> = Vec::new();
@@ -690,27 +673,27 @@ fn shown(streamer: bool, name: &str) -> String {
 }
 
 /// The root's actions, with their shortcuts.
-fn actions() -> Vec<Item> {
+fn actions(s: &Teams) -> Vec<Item> {
     let theme = if crate::look::Look::current().dark { "Switch to the light theme" } else { "Switch to the dark theme" };
-    let list: [(&str, &str, &'static Icon, Option<&str>, Action); 8] = [
-        ("pal-act-new", "New chat", &icons::SQUARE_PEN, Some("N"), Action::Submenu(SearchMode::People)),
-        ("pal-act-new-group", "New group", &icons::USERS, None, Action::Submenu(SearchMode::NewGroup)),
-        ("pal-act-calendar", "Calendar", &icons::component::CALENDAR, Some("4"), Action::Calendar),
-        ("pal-act-activity", "Activity", &icons::component::BELL, Some("1"), Action::Activity),
-        ("pal-act-meeting", "New meeting", &icons::MEETING, None, Action::NewMeeting),
-        ("pal-act-status", "Set status…", &icons::CLOCK, None, Action::Submenu(SearchMode::Status)),
-        ("pal-act-theme", theme, &icons::APPEARANCE, None, Action::ToggleTheme),
-        ("pal-act-settings", "Open settings", &icons::component::SETTINGS, Some(","), Action::Settings),
+    let list: [(&str, &str, &'static Icon, Action); 8] = [
+        ("pal-act-new", "New chat", &icons::SQUARE_PEN, Action::Submenu(SearchMode::People)),
+        ("pal-act-new-group", "New group", &icons::USERS, Action::Submenu(SearchMode::NewGroup)),
+        ("pal-act-calendar", "Calendar", &icons::component::CALENDAR, Action::Calendar),
+        ("pal-act-activity", "Activity", &icons::component::BELL, Action::Activity),
+        ("pal-act-meeting", "New meeting", &icons::MEETING, Action::NewMeeting),
+        ("pal-act-status", "Set status…", &icons::CLOCK, Action::Submenu(SearchMode::Status)),
+        ("pal-act-theme", theme, &icons::APPEARANCE, Action::ToggleTheme),
+        ("pal-act-settings", "Open settings", &icons::component::SETTINGS, Action::Settings),
     ];
     list.into_iter()
-        .map(|(key, title, glyph, shortcut, action)| Item {
+        .map(|(key, title, glyph, action)| Item {
             key: key.to_owned(),
             leading: Leading::Glyph(glyph),
             title: title.to_owned(),
             named: false,
             title_rest: None,
             subtitle: None,
-            trailing: shortcut.map(|k| format!("{PRIMARY}{k}")),
+            trailing: action.shortcut().and_then(|command| s.shortcut_label(command)),
             action,
         })
         .collect()

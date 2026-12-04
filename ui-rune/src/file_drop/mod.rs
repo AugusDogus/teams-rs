@@ -81,6 +81,7 @@ impl Teams {
             (Win::Main, Pane::Main) => true,
             (Win::Main, Pane::Thread) => self.thread_open(),
             (Win::Main, Pane::Meeting) => self.call_chat_shown(),
+            (Win::Main, Pane::Forward) => false,
         }
     }
 

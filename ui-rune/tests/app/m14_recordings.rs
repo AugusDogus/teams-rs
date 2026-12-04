@@ -20,13 +20,13 @@ use teams_call::transcribe::Progress;
 use teams_model::AppView;
 use teams_rune::rec_scenes::{CLIP, recording_at, recordings};
 use teams_rune::recordings::card_key;
-use teams_rune::testing::{self, element, keys, settle, tap};
+use teams_rune::testing::{self, element, keys, settle, tap, tap_label};
 use teams_rune::video::{FakeClock, Source, VideoPlayer};
 use teams_rune::{Pane, Teams};
 
 const DESIGN: &str = "2026-10-28 09.30 Design sync";
 const STANDUP: &str = "2026-10-27 14.00 Standup";
-const ONE_ON_ONE: &str = "2026-10-21 11.15 Fixture 1_1";
+const ONE_ON_ONE: &str = "2026-10-21 11.15 Project check-in";
 
 fn shown(state: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(state);
@@ -64,14 +64,21 @@ fn playing(at: Duration) -> (Runtime<Teams>, FakeClock) {
 }
 
 #[test]
-fn the_cards_list_the_recordings_newest_first_with_their_transcripts() {
-    let rt = shown(recordings());
+fn the_recordings_default_to_a_list_and_can_switch_to_cards() {
+    let mut rt = shown(recordings());
+    assert!(rt.find("recordings-list").is_some());
+    assert_eq!(keys(&rt, "rec-card-"), [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE)]);
+    assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|line| line == "0:06 · With Mira, Sam"));
+    assert!(status(&rt, DESIGN).is_empty());
+    tap_label(&mut rt, "radio", "Grid");
+    settle(&mut rt);
+    assert!(rt.find("recordings-grid").is_some());
     assert_eq!(keys(&rt, "rec-card-"), [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE)]);
     let card = texts_in(&rt, &card_key(DESIGN));
     assert_eq!(card[0], "Design sync");
     assert!(card[1].ends_with("· 0:06 · 3 people"), "{card:?}");
-    assert_eq!(status(&rt, DESIGN), "Transcript ready");
-    assert_eq!(status(&rt, STANDUP), "No transcript yet");
+    assert!(status(&rt, DESIGN).is_empty());
+    assert_eq!(status(&rt, STANDUP), "No transcript");
     assert!(rt.state.m.read().media.picture(&teams_rune::Pic::Local(rt.state.ui.recordings.root.join(DESIGN).join("share.png").to_string_lossy().into_owned())).is_some(), "the share's picture drawn");
 }
 
@@ -97,7 +104,7 @@ fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     rt.update(|s, _| s.wait_talk(DESIGN));
     settle(&mut rt);
     assert_eq!(rt.state.ui.recordings.open.as_deref(), Some(DESIGN));
-    assert!(rt.find("recording").is_some() && rt.find("recordings-grid").is_none());
+    assert!(rt.find("recording").is_some() && rt.find("recordings-list").is_none());
     assert_eq!(keys(&rt, "rec-cue-"), ["rec-cue-0", "rec-cue-1", "rec-cue-2"]);
     assert_eq!(keys(&rt, "rec-tile-"), ["rec-tile-0", "rec-tile-1", "rec-tile-2"]);
     let named: Vec<String> = (0..3).flat_map(|n| texts_in(&rt, &format!("rec-tile-{n}"))).filter(|t| ["Alex Brandt", "Mira Holm", "Sam Lowe"].contains(&t.as_str())).collect();
@@ -108,7 +115,7 @@ fn a_card_opens_its_recording_and_back_goes_to_the_cards() {
     assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:00 / 0:06"));
     tap(&mut rt, "rec-back");
     settle(&mut rt);
-    assert!(rt.state.ui.recordings.open.is_none() && rt.find("recordings-grid").is_some());
+    assert!(rt.state.ui.recordings.open.is_none() && rt.find("recordings-list").is_some());
     assert!(rt.state.ui.layers.video_player.is_none(), "the player stopped");
     // One without a transcript, and one whose transcript has nothing.
     tap(&mut rt, &card_key(STANDUP));
@@ -187,7 +194,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     assert!(texts_in(&rt, "rec-transcribe").contains(&"Transcribe again".to_owned()));
     tap(&mut rt, "rec-back");
     ticks(&mut rt, 1);
-    assert_eq!(status(&rt, STANDUP), "Transcript ready");
+    assert!(status(&rt, STANDUP).is_empty());
 }
 
 #[test]

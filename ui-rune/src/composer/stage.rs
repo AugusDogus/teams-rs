@@ -31,6 +31,16 @@ pub struct Staged {
 }
 
 impl Staged {
+    pub(super) fn push_named(&mut self, bytes: Vec<u8>, name: String, anonymise: bool, picture: bool) {
+        let name = StagedName::new(name, anonymise);
+        if picture {
+            let dims = dimensions(&bytes);
+            self.images.push(StagedImage { id: String::new(), bytes: bytes.into(), dims, name });
+        } else {
+            self.files.push(StagedFile { bytes: bytes.into(), name });
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.images.is_empty() && self.files.is_empty()
     }
@@ -224,7 +234,10 @@ impl Teams {
 
     /// [`Teams::paste_into_composer`], the clipboard read in `order`.
     pub fn paste_into_composer_as(&mut self, pane: Pane, content: &ClipboardContent, order: crate::clipboard_image::Order) -> bool {
-        if self.open_id(pane).is_none() {
+        if pane == Pane::Forward && (!content.files().is_empty() || content.image().is_some() && content.text().is_empty()) {
+            return true;
+        }
+        if self.open_id(pane).is_none() && pane != Pane::Forward {
             return false;
         }
         let c = self.composer_mut(pane);
@@ -238,6 +251,14 @@ impl Teams {
             }
             if let Some(markdown) = content.html().filter(|h| html_has_markup(h)).map(teams_core::util::html_to_markdown).filter(|md| !md.trim().is_empty()) {
                 c.edit.insert(&markdown);
+                self.note_named_mentions(pane, &markdown);
+                self.composer_changed(pane);
+                return true;
+            }
+            if !content.text().is_empty() {
+                let pasted = content.text();
+                c.edit.insert(pasted);
+                self.note_named_mentions(pane, pasted);
                 self.composer_changed(pane);
                 return true;
             }

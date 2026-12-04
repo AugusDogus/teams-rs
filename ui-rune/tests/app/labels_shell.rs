@@ -1,9 +1,9 @@
 //! The shell's controls by what they say (kit-plan §8.2, Lane A): each is
 //! found by its role and accessible label, as assistive tech and the tests
 //! reach a kit control, and the kit buttons' tooltips name their
-//! shortcuts from the one map (`shortcuts.rs`).
+//! shortcuts from the shared keymap.
 
-use teams_rune::shortcuts::{self, Act};
+use teams_model::keymap::{Command, Keymap};
 use teams_rune::testing::{self, DESIGN_REVIEW, find_label, fixtures, settle, tap};
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
@@ -25,10 +25,15 @@ fn the_sidebars_controls_say_what_they_are() {
     ] {
         assert!(find_label(&rt, role, label).is_some(), "a {role} labelled {label:?}");
     }
-    for (label, act) in [("New chat", Act::NewChat), ("Activity", Act::Activity), ("Settings", Act::Settings), ("Hide sidebar", Act::Sidebar)] {
+    let keymap = Keymap::default();
+    for (label, command) in [("New chat", Command::ChatNew), ("Activity", Command::ViewActivity), ("Settings", Command::SettingsOpen)] {
         let help = find_label(&rt, "button", label).and_then(|e| e.help).unwrap_or_default();
-        assert!(help.starts_with(label) && help.ends_with(&shortcuts::label(act)), "{label}'s tooltip names its shortcut: {help:?}");
+        let shortcut = keymap.label(command).expect("default shortcut");
+        assert!(help.starts_with(label) && help.ends_with(&shortcut), "{label}'s tooltip names its shortcut: {help:?}");
     }
+    let help = find_label(&rt, "button", "Hide sidebar").and_then(|e| e.help).unwrap_or_default();
+    let shortcut = if cfg!(target_os = "macos") { "⇧⌘B" } else { "Ctrl+Shift+B" };
+    assert!(help.ends_with(shortcut), "the sidebar toggle's shortcut: {help:?}");
 }
 
 #[test]

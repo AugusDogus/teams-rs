@@ -59,12 +59,23 @@ fn mark_takes_its_colour_from_its_attribute_or_style() {
 #[test]
 fn ordered_lists_nest_with_their_items() {
     let blocks = parse(include_str!("../fixtures/html/ol.html"));
-    let nested = Block::List { ordered: true, items: vec![vec![para("Two A")], vec![para("Two B")]] };
+    let nested = Block::List { start: Some(1), items: vec![vec![para("Two A")], vec![para("Two B")]] };
     assert_eq!(
         blocks,
         vec![
-            Block::List { ordered: true, items: vec![vec![para("One")], vec![para("Two"), nested], vec![para("Three")]] },
-            Block::List { ordered: false, items: vec![vec![para("Dot"), Block::List { ordered: false, items: vec![vec![para("Circle")]] }]] },
+            Block::List { start: Some(1), items: vec![vec![para("One")], vec![para("Two"), nested], vec![para("Three")]] },
+            Block::List { start: None, items: vec![vec![para("Dot"), Block::List { start: None, items: vec![vec![para("Circle")]] }]] },
+        ]
+    );
+}
+
+#[test]
+fn ordered_lists_take_their_start_from_the_message() {
+    assert_eq!(
+        parse("<ol start='9'><li>Nine</li><li>Ten</li></ol><ol start='x'><li>One</li></ol>"),
+        vec![
+            Block::List { start: Some(9), items: vec![vec![para("Nine")], vec![para("Ten")]] },
+            Block::List { start: Some(1), items: vec![vec![para("One")]] },
         ]
     );
 }

@@ -21,7 +21,7 @@ use rune::Tx;
 use teams_core::api::{Change, Refused};
 use teams_core::util::{compose_html_mentions, message_markdown};
 use teams_model::composer::{ReplyTo, image_tokens_to_slots};
-use teams_model::html::{custom_emoji_to_teams_markup, emoji_picks_in, emoji_to_teams_markup, lift_pictures};
+use teams_model::html::{custom_emoji_to_teams_markup, mark_emoticons, emoji_to_teams_markup, lift_pictures};
 use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
 
 use super::{Context, Editing, Note, Staged, TOAST_FOR, Toast, Unsent};
@@ -44,7 +44,6 @@ pub enum Sending {
 pub const WAIT_FOR_FAILED: &str = "Your last message wasn't sent: retry it or close its toast first. Your text is still here.";
 
 /// The notice while a forward is on its way.
-const FORWARDING: &str = "Forwarding…";
 
 /// A file's upload's key: its pending message's id and its name.
 fn upload_key(pending: &str, name: &str) -> String {
@@ -94,6 +93,10 @@ impl Teams {
     /// transcript goes to its foot. With nothing in the box, an edit
     /// emptied out asks to delete its message.
     pub fn send(&mut self, pane: Pane, tx: &mut Tx) {
+        if pane == Pane::Forward {
+            self.submit_forward(tx);
+            return;
+        }
         if self.send_now(pane) {
             self.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx);
         }
@@ -111,7 +114,7 @@ impl Teams {
             // An edit emptied out and sent is a delete.
             if let Context::Edit(e) = &c.context {
                 let id = e.id.clone();
-                self.delete_own_message(pane, &id);
+                self.request_message_delete(pane, &id, false);
             }
             return false;
         }
@@ -134,7 +137,7 @@ impl Teams {
         let custom = &model.compose.emoji.custom;
         let c = &mut self.ui.composer[pane.ix()];
         let staged = if editing { Staged { images: c.staged.images.clone(), files: Vec::new() } } else { c.staged.clone() };
-        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), emoji: c.emoji.clone(), staged, context: c.context.clone() };
+        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), staged, context: c.context.clone() };
         // Sending ends this typing spell; the next keystroke tells again.
         c.typing_sent = None;
         // A picture's token becomes a slot: an edit's kept pictures first,
@@ -142,10 +145,9 @@ impl Teams {
         let text = image_tokens_to_slots(c.text(), c.kept_images() + c.staged.images.len());
         let (body, mentions) = if text.is_empty() { (String::new(), None) } else { compose_html_mentions(&text, &c.mentions) };
         // Emoji go out as the official clients' pictures.
-        let body = custom_emoji_to_teams_markup(&emoji_to_teams_markup(&body, &c.emoji), custom);
+        let body = custom_emoji_to_teams_markup(&emoji_to_teams_markup(&body), custom);
         drop(model);
         c.mentions.clear();
-        c.emoji.clear();
         c.picker = None;
         c.note = None;
         c.refocus = c.edit.focused;
@@ -156,9 +158,18 @@ impl Teams {
                 c.sending = Some(Sending::Edit { conv: conv.clone(), id: id.clone(), unsent });
                 self.restyle_composer(pane);
                 self.show_staged(pane);
+                let message = self.message_in(pane, &id);
+                let mut body = body;
+                if let Some(reply) = message.as_ref().and_then(|message| message.reply.as_ref()).filter(|reply| !reply.quote.is_empty()) {
+                    body = format!("{}\r\n{body}", reply.quote);
+                }
+                let properties = message.as_ref().map_or_else(
+                    || teams_core::util::edit_properties(&Default::default(), None, &body, mentions.clone()),
+                    |message| teams_core::util::edit_properties(&message.kept_properties, message.links_raw.as_deref(), &body, mentions.clone()),
+                );
                 let (conv_id, edit_id) = (conv.clone(), id.clone());
                 self.svc.spawn(
-                    move |client| async move { deliver_edit(&client, &conv_id, &edit_id, body, mentions, kept, images).await },
+                    move |client| async move { deliver_edit(&client, &conv_id, &edit_id, body, properties, kept, images).await },
                     move |s: &mut Teams, result, _| s.on_edited(pane, &id, result),
                 );
                 return false;
@@ -171,7 +182,11 @@ impl Teams {
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
         self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: Some(unsent) });
-        self.m.write().compose.drafts.forget(&conv);
+        {
+            let mut model = self.m.write();
+            model.compose.drafts.forget(&conv);
+            model.compose.note_reply(&conv, None);
+        }
         self.restyle_composer(pane);
         self.deliver(pane, outgoing);
         true
@@ -195,7 +210,18 @@ impl Teams {
             .collect();
         self.svc.spawn(
             move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
-            move |s: &mut Teams, result, _| s.on_sent(pane, &pending, result),
+            move |s: &mut Teams, result, _| {
+                let result = result.map(|sent| {
+                    if let Some(Sending::Message { outgoing, .. }) = &s.composer(pane).sending {
+                        if outgoing.pending_id == pending {
+                            let conversation = outgoing.conv_id.clone();
+                            s.suggested_sent(pane, &conversation, sent.message);
+                        }
+                    }
+                    sent.conversation
+                });
+                s.on_sent(pane, &pending, result)
+            },
         );
     }
 
@@ -367,7 +393,13 @@ impl Teams {
     /// stays, after what comes back.
     fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
         if !matches!(unsent.context, Context::Edit(_)) {
-            self.m.write().compose.drafts.note(conv, &unsent.text);
+            let reply = match &unsent.context {
+                Context::Reply(reply) => Some(reply.clone()),
+                _ => None,
+            };
+            let mut model = self.m.write();
+            model.compose.drafts.note(conv, &unsent.text);
+            model.compose.note_reply(conv, reply);
         }
         if self.open_id(pane).as_deref() != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
             return;
@@ -375,7 +407,6 @@ impl Teams {
         let c = self.composer_mut(pane);
         c.set_text(&unsent.text);
         c.mentions = unsent.mentions;
-        c.emoji = unsent.emoji;
         let Staged { mut images, mut files } = unsent.staged;
         images.append(&mut c.staged.images);
         files.append(&mut c.staged.files);
@@ -416,12 +447,13 @@ impl Teams {
         if !m.from_me {
             return;
         }
-        let (html, images) = lift_pictures(&m.html, &m.images);
+        let (html, images) = lift_pictures(&mark_emoticons(&m.html), &m.images);
+        let (html, mentions) = teams_model::html::lift_mentions(&html, &m.mentions);
         let text = message_markdown(&html);
-        let picks = emoji_picks_in(&m.html);
+
         let c = self.composer_mut(pane);
         c.context = Context::Edit(Editing { id: id.to_owned(), images });
-        c.emoji = picks;
+        c.mentions = mentions;
         c.staged.images.clear();
         c.picker = None;
         c.set_text(&text);
@@ -447,40 +479,15 @@ impl Teams {
         let c = self.composer_mut(pane);
         if matches!(c.context, Context::Edit(_)) {
             c.set_text("");
-            c.emoji.clear();
         }
         c.context = Context::Reply(reply);
         c.edit.focused = true;
-    }
-
-    /// Forward message `msg_id` of conversation `from` (else the main
-    /// pane's) to `conv` through the service's own forward call (the GPUI
-    /// app's `forward_to`, the palette's pick), "Forwarding…" in the notice
-    /// until it answers; a forward into the chat open shows when its page
-    /// comes again. The client's gate judges it a change of its own kind,
-    /// so an observer's is held, the notice saying so.
-    pub fn forward_to(&mut self, from: Option<String>, conv: &str, msg_id: &str) {
-        let Some(source) = from.or_else(|| self.open_id(Pane::Main)) else { return };
-        let same = self.open_id(Pane::Main).as_deref() == Some(conv);
-        let (msg, target) = (msg_id.to_owned(), conv.to_owned());
-        let went = self.write(
-            "Forwarding a message",
-            Change::Other,
-            move |client| async move { client.forward_messages(&source, &[msg], &[target]).await },
-            move |s: &mut Teams, result, _| {
-                if result.is_ok() {
-                    if s.notice_text() == Some(FORWARDING) {
-                        s.ui.menus.notice = None;
-                    }
-                    if same {
-                        s.load_messages(Pane::Main, true);
-                    }
-                }
-                true
-            },
-        );
-        if went {
-            self.notify(FORWARDING);
+        if let Some(conv) = self.open_id(pane) {
+            let reply = match &self.composer(pane).context {
+                Context::Reply(reply) => Some(reply.clone()),
+                _ => None,
+            };
+            self.m.write().compose.note_reply(&conv, reply);
         }
     }
 
@@ -495,15 +502,18 @@ impl Teams {
     /// `cancel_compose_context`): an edit's text leaves the box, the chat's
     /// draft from before it coming back.
     pub fn cancel_compose_context(&mut self, pane: Pane) {
-        let draft = self.open_id(pane).and_then(|conv| self.m.read().compose.drafts.get(&conv).map(str::to_owned)).unwrap_or_default();
+        let conversation = self.open_id(pane);
+        let draft = conversation.as_deref().and_then(|conv| self.m.read().compose.drafts.get(conv).map(str::to_owned)).unwrap_or_default();
         let c = self.composer_mut(pane);
         if matches!(std::mem::take(&mut c.context), Context::Edit(_)) {
             c.set_text(&draft);
-            c.emoji.clear();
         }
         c.staged = Staged::default();
         self.restyle_composer(pane);
         self.show_staged(pane);
+        if let Some(conversation) = conversation {
+            self.m.write().compose.note_reply(&conversation, None);
+        }
     }
 
     /// Delete our message `id` (the menu's Delete, or an edit emptied out

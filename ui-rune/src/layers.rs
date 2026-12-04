@@ -36,6 +36,7 @@ pub struct Layers {
     // M7: menus, people, dialogs.
     /// A message's menu (`msg_menu`).
     pub msg_menu: Option<crate::menus::MsgMenu>,
+    pub(crate) delete_confirm: Option<crate::delete_confirm::DeleteConfirm>,
     /// A conversation's menu in the sidebar (`sidebar_menu`).
     pub sidebar_menu: Option<crate::menus::SidebarMenu>,
     /// A link's menu (`link_menu`).
@@ -138,6 +139,7 @@ impl Layers {
     pub fn is_open(&self, layer: Layer) -> bool {
         match layer {
             Layer::MsgMenu => self.msg_menu.is_some(),
+            Layer::DeleteConfirm => self.delete_confirm.is_some(),
             Layer::SidebarMenu => self.sidebar_menu.is_some(),
             Layer::LinkMenu => self.link_menu.is_some(),
             Layer::PresenceMenu => self.presence_menu.is_some(),
@@ -184,6 +186,7 @@ impl Layers {
     fn close(&mut self, layer: Layer) {
         match layer {
             Layer::MsgMenu => self.msg_menu = None,
+            Layer::DeleteConfirm => self.delete_confirm = None,
             Layer::SidebarMenu => self.sidebar_menu = None,
             Layer::LinkMenu => self.link_menu = None,
             Layer::PresenceMenu => self.presence_menu = None,
@@ -230,6 +233,7 @@ fn is_modal(layer: Layer) -> bool {
     match layer {
         Layer::ProfileCard | Layer::ReactionPicker | Layer::GifPicker => false,
         Layer::MsgMenu
+        | Layer::DeleteConfirm
         | Layer::SidebarMenu
         | Layer::LinkMenu
         | Layer::PresenceMenu
@@ -311,8 +315,13 @@ impl Teams {
 
 /// The open layers over a window `size` points large, bottom first, to go
 /// after everything else at the window's root.
-pub fn view(s: &Teams, size: [f32; 2]) -> Vec<El> {
-    let layers = Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| draw(s, l, size));
+pub fn view(s: &Teams, size: [f32; 2], mut camera_overlays: Vec<El>) -> Vec<El> {
+    let layers = Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| {
+        if l == Layer::MattingSetup {
+            return s.ui.layers.matting_setup.as_ref().map(|setup| crate::call::backgrounds::view(setup, std::mem::take(&mut camera_overlays)));
+        }
+        draw(s, l, size)
+    });
     // Not a layer in the GPUI app either: over them all while open.
     layers.chain(crate::reactions::new_emoji::view(s)).collect()
 }
@@ -326,6 +335,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
     match layer {
         // M7.
         Layer::MsgMenu => s.ui.layers.msg_menu.as_ref().map(|m| crate::menus::message::view(s, m)),
+        Layer::DeleteConfirm => crate::delete_confirm::view(s),
         Layer::SidebarMenu => s.ui.layers.sidebar_menu.as_ref().map(|m| crate::menus::sidebar::view(s, m)),
         Layer::LinkMenu => s.ui.layers.link_menu.as_ref().map(crate::menus::message::link_view),
         Layer::PresenceMenu => s.ui.layers.presence_menu.as_ref().map(|m| crate::menus::presence::view(s, m)),
@@ -339,7 +349,8 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
 
         // M8.
         Layer::Lightbox => crate::media::lightbox::view(s, size),
-        Layer::ImageMenu => crate::media::lightbox::menu_view(s, size),
+        Layer::ImageMenu if s.ui.layers.lightbox.is_none() => crate::media::lightbox::menu_view(s, size),
+        Layer::ImageMenu => None,
         Layer::ReactionPicker => crate::reactions::picker::view(s, size),
         Layer::GifPicker => crate::gifs::view(s, size),
 
@@ -367,7 +378,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::AddThemeDialog => s.ui.layers.add_theme_dialog.as_ref().map(|d| crate::settings::add_theme_view(s, d)),
 
         // M12.
-        Layer::MattingSetup => s.ui.layers.matting_setup.as_ref().map(crate::call::backgrounds::view),
+        Layer::MattingSetup => None,
 
         // M14.
         Layer::VideoPlayer => crate::video::layer_view(s),
