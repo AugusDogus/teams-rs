@@ -6,11 +6,11 @@
 //! sections on the Kit's base. A section's row is a title and a
 //! description with its control beside them: a kit switch (the whole row
 //! flips it, as hokum's), a slider with its value and its reset arrow
-//! (ours on the Kit's tokens: rune-kit has no slider), a kit select or
+//! (a kit Slider), a kit select or
 //! combobox, a kit button.
 
-use rune::{Cursor, El, Phase, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Sidebar, SidebarRow, Switch, TextInput};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -227,19 +227,14 @@ fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, description: &str) -
 }
 
 /// `dial`'s slider with its value beside it and, once it has left its
-/// default, a reset arrow before them, as T3 Code lays them out; drawn as
-/// hokum's slider is, on the Kit's tokens (a stand-in: rune-kit has no
-/// slider, G12). A drag applies as it goes and is kept when it lets go;
+/// default, a reset arrow before them, as T3 Code lays them out.
+/// A drag applies as it goes and is kept when it lets go;
 /// an Escape mid-drag puts the value back.
 pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
-    const W: f32 = 150.0;
-    const KNOB: f32 = 14.0;
-    const TRACK: f32 = 4.0;
     let k = &t.kit;
     let c = &k.c;
     let value = dial.get(&s.m.read().prefs);
-    let (lo, hi, _, default) = dial.range();
-    let fraction = f32::from(value.saturating_sub(lo)) / f32::from(hi - lo);
+    let (lo, hi, step, default) = dial.range();
     let key = dial.key();
     let reset = (value != default).then(|| {
         IconButton::new(&icons::ROTATE_CCW)
@@ -263,30 +258,21 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
         .fill(c.layer_02)
         .center()
         .child(text(dial.label(value)).font(k.ty.small_medium.features("'tnum' 1")).color(c.text_base));
-    let filled = el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(W * fraction).radius(TRACK / 2.0).fill(c.text_base.alpha(0.5));
-    let track = el().pin(Some(0.0), Some((24.0 - TRACK) / 2.0), Some(0.0), None).h(TRACK).radius(TRACK / 2.0).fill(c.layer_03).child(filled);
-    let mut knob = el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(c.knob).pin(Some(W * fraction - KNOB / 2.0), Some((24.0 - KNOB) / 2.0), None, None);
-    knob = k.elevate(knob, &k.elevation.knob);
-    if !k.dark {
-        knob = knob.border(1.0, c.border_base);
-    }
-    let rail = el()
-        .key(key)
-        .role("slider")
-        .label(dial.label(value))
-        .size(W, 24.0)
-        .cursor(Cursor::Pointer)
-        .child(track)
-        .child(knob)
-        .on_drag(move |s: &mut Teams, d: &mut rune::Drag, _: &mut Tx| match d.phase {
-            Phase::Down => {
-                d.data = f32::from(dial.get(&s.m.read().prefs));
-                s.set_dial(dial, dial.at(d.x / d.w.max(1.0)));
+    let rail = Slider::new(key, f32::from(value))
+        .range(f32::from(lo)..=f32::from(hi))
+        .step(f32::from(step))
+        .control_size(ControlSize::Small)
+        .width(150.0)
+        .label(match dial { Dial::Contrast => "Contrast", Dial::GlassOpacity => "Glass opacity" })
+        .hide_label()
+        .value_text(dial.label(value))
+        .on_change(move |s: &mut Teams, value, done| {
+            s.set_dial(dial, value.round() as u16);
+            if done {
+                s.prefs_changed();
             }
-            Phase::Move => s.set_dial(dial, dial.at(d.x / d.w.max(1.0))),
-            Phase::Up if d.cancelled() => s.set_dial(dial, d.data as u16),
-            Phase::Up => s.prefs_changed(),
-        });
+        })
+        .build(k);
     row().gap(12.0).items_center().children(reset).child(label).child(rail)
 }
 

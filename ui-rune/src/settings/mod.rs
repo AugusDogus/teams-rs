@@ -257,14 +257,6 @@ impl Dial {
     pub fn label(self, value: u16) -> String {
         format!("{value}%")
     }
-
-    /// The value at `fraction` (0 to 1) of the slider's track, on a step.
-    pub fn at(self, fraction: f32) -> u16 {
-        let (lo, hi, step, _) = self.range();
-        let raw = f32::from(lo) + fraction.clamp(0.0, 1.0) * f32::from(hi - lo);
-        let stepped = (raw / f32::from(step)).round() * f32::from(step);
-        (stepped as u16).clamp(lo, hi)
-    }
 }
 
 /// Where a changed setting is kept.
@@ -547,14 +539,5 @@ mod tests {
         assert_eq!(shown("meetings"), [SettingsPage::General, SettingsPage::Calls]);
         assert_eq!(shown("mcp"), [SettingsPage::Agents]);
         assert!(shown("nothing like it").is_empty());
-    }
-
-    #[test]
-    fn a_slider_lands_on_its_steps_within_its_range() {
-        assert_eq!(Dial::Contrast.at(0.0), 50);
-        assert_eq!(Dial::Contrast.at(1.0), 200);
-        assert_eq!(Dial::Contrast.at(0.5), 125);
-        assert_eq!(Dial::GlassOpacity.at(2.0), 100);
-        assert_eq!(Dial::Contrast.label(125), "125%");
     }
 }

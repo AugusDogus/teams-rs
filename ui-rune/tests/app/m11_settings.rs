@@ -18,6 +18,23 @@ const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo:
 const LENA_LAST: &str = "1793185380031";
 
 #[test]
+fn the_appearance_slider_steps_clamps_and_resets() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("contrast", true));
+    settle(&mut rt);
+    for (key, value) in [(Key::Right, 101), (Key::Home, 50), (Key::End, 200)] {
+        press(&mut rt, key, Mods::default());
+        settle(&mut rt);
+        assert_eq!(rt.state.m.read().prefs.contrast, value);
+    }
+    tap_shown(&mut rt, "contrast-reset");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.contrast, 100);
+}
+
+#[test]
 fn changing_a_shortcut_replaces_its_default_in_the_composer() {
     use teams_model::keymap::Command;
 

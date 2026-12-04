@@ -1,8 +1,8 @@
 //! The sidebar as the GPUI app draws it (`src/ui/sidebar.rs`), inside
 //! rune-kit's `SplitView` pane: over the pane's title-bar row, "Teams" and
 //! the loader while the chat list loads ([`header`], beside the kit's
-//! toggle); under it ([`view`]) the filter (the kit's plain field as
-//! `PlainField` builds it, drawn as T3 Code's search row) with New chat
+//! toggle); under it ([`view`]) the kit's plain field, drawn as T3 Code's
+//! search row, with New chat
 //! beside it, the Calendar row with the Activity bell (its dot when
 //! anything is unread or a meeting's reminder rings), the calendar's month
 //! under it while the calendar shows, Recordings (kit `SidebarRow`s), the
@@ -15,14 +15,13 @@
 
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::shell::{SidebarRow, TOOLBAR_HEIGHT};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
 use teams_model::AppView;
 use teams_model::keymap::Command;
 
 use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
-use crate::plain_field::PlainField;
 use crate::sidebar_rows;
 use crate::state::Teams;
 
@@ -144,26 +143,26 @@ pub fn icon_button(glyph: &'static rune::Icon, label: &str, shortcut: Option<Str
 /// clear while it filters; New chat beside it. The field keeps its keys:
 /// Up and Down walk the matches, Enter opens one, Escape clears then
 /// leaves, Alt+Up and Alt+Down walk the chats (`Teams::filter_key`); a
-/// secondary press is the text field's menu (`PlainField`, the kit's plain
-/// field with the menu on its editor).
+/// secondary press opens the text field's menu.
 fn filter_row(s: &Teams, t: &Look) -> El {
     let shell = &s.ui.shell;
     let k = &t.kit;
-    let mut field = PlainField::new(&shell.filter)
+    let field_menu = |s: &mut Teams, p: rune::PointerPress, tx: &mut Tx| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y), tx);
+    let mut field = TextInput::new(&shell.filter).plain().width(None)
         .placeholder("Search")
         .height(32.0)
-        .leading_icon(k.glyph.search, 16.0)
+        .leading_icon(k.glyph.search)
         .on_edit(|s: &mut Teams| &mut s.ui.shell.filter)
         .on_change(|s: &mut Teams, _| s.filter_changed())
         .on_key(|s: &mut Teams, ev, tx| s.filter_key(ev, tx))
         .on_submit(|s: &mut Teams, tx| s.open_filter_match(tx))
-        .on_menu(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Filter, (p.x, p.y), tx));
+        .on_secondary_press(field_menu);
     if s.filter_highlight().is_some() || !shell.filter.text.is_empty() {
-        field = field.clear_button(|s: &mut Teams, _| s.clear_filter());
+        field = field.clear_button().on_action(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {
         field = field.trailing(Keybind::new(&s.shortcut_caps(Command::SidebarSearch)).build(k));
     }
-    let field = field.build(&field_kit(t)).key("sidebar-filter").label("Search chats");
+    let field = field.label("Search chats").build(&field_kit(t)).key("sidebar-filter").label("Search chats").on_secondary_press(field_menu);
     let search = el().key("act-search").grow(1.0).min_w(0.0).radius(k.radius.md).child(field);
     // The ground is one colour whether hovered, focused or both.
     let search = if shell.filter.focused { search.fill(k.c.hover).outline(1.0, -1.0, k.alpha(k.c.border_focus, 0.7)) } else { search.hover(k.c.hover) };

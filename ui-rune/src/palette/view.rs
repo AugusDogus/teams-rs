@@ -1,19 +1,18 @@
 //! The palette drawn (the GPUI app's `render_search_overlay`): a card
 //! near the window's top over the scrim, ours on rune-kit's tokens as
 //! deadbolt draws its own (the kit's dialog surface, glass while it is on),
-//! its field (the kit's plain field as `PlainField` builds it) after the
+//! its kit plain text field after the
 //! submenu's crumb (a kit `Badge`), the people picked for a new group, the
 //! rows by group (the highlighted one lit, the words searched for standing
 //! out in a row's second line, a shortcut as a kit `Keybind`), and the keys
 //! along its foot as `Keybind`s.
 
 use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
-use rune_kit::{Badge, BadgeVariant, Keybind};
+use rune_kit::{Badge, BadgeVariant, Keybind, TextInput};
 
 use super::{Item, Leading, SearchMode};
 use crate::chrome;
 use crate::look::Look;
-use crate::plain_field::PlainField;
 use crate::state::Teams;
 
 /// The palette over the window, while it is open.
@@ -67,15 +66,17 @@ pub fn view(s: &Teams) -> Option<El> {
     let results = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Palette), results);
 
     let k = &t.kit;
-    let field = PlainField::new(&p.field)
+    let field_menu = |s: &mut Teams, p: rune::PointerPress, tx: &mut rune::Tx| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y), tx);
+    let field = TextInput::new(&p.field).plain().width(None)
         .placeholder("Search people and chats")
         .text_style(k.ty.ui)
         .on_edit(|s: &mut Teams| &mut s.ui.palette.field)
         .on_change(|s: &mut Teams, tx| s.palette_changed(tx))
         .on_key(|s: &mut Teams, ev, tx| s.palette_key(ev, tx))
-        .on_menu(|s: &mut Teams, p, tx| s.open_field_menu(crate::menus::field::Field::Palette, (p.x, p.y), tx))
+        .on_secondary_press(field_menu)
         .build(k)
         .key("palette-field")
+        .on_secondary_press(field_menu)
         .grow(1.0)
         .min_w(0.0);
     let crumb = crumb.map(|c| Badge::new(c).variant(BadgeVariant::Subtle).build(k).key("palette-crumb"));
