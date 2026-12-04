@@ -32,6 +32,77 @@ fn the_appearance_slider_steps_clamps_and_resets() {
     tap_shown(&mut rt, "contrast-reset");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.contrast, 100);
+
+    reveal(&mut rt, "panel-animation");
+    rt.update(|_, tx| tx.focus("panel-animation", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Home, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.panel_animation_ms, 0);
+    assert_eq!(teams_rune::look::Look::current().kit.motion.disclosure, rune::Spring::NONE);
+    tap_shown(&mut rt, "panel-animation-reset");
+    settle(&mut rt);
+    assert!((teams_rune::look::Look::current().kit.motion.disclosure.duration - 0.2).abs() < f32::EPSILON);
+}
+
+#[test]
+fn a_custom_accent_recolors_actions_and_can_restore_the_palette() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    let original = teams_rune::look::Look::current().accent;
+    tap_shown(&mut rt, "accent-customize");
+    reveal(&mut rt, "hex");
+    tap(&mut rt, "hex");
+    press(&mut rt, Key::Command('a'), CTRL);
+    press(&mut rt, Key::Text("#zzzzzz".into()), Mods::default());
+    tap_shown(&mut rt, "accent-apply");
+    assert!(rt.state.m.read().prefs.accent_color.is_none());
+    tap_shown(&mut rt, "hex");
+    press(&mut rt, Key::Command('a'), CTRL);
+    press(&mut rt, Key::Text("#000000".into()), Mods::default());
+    assert_eq!(teams_rune::look::Look::current().accent, original, "the picker stages its color");
+    tap_shown(&mut rt, "accent-apply");
+    settle(&mut rt);
+    let look = teams_rune::look::Look::current();
+    assert_eq!(rt.state.m.read().prefs.accent_color.as_deref(), Some("#000000"));
+    assert_ne!(look.accent, original);
+    assert_eq!(look.accent, look.kit.c.bg_icon_button_contrast);
+    assert!(testing::contrast(look.accent, look.canvas) >= 4.5);
+    assert!(testing::contrast(look.accent, look.on_accent) >= 4.5);
+    tap_shown(&mut rt, "accent-reset");
+    settle(&mut rt);
+    assert!(rt.state.m.read().prefs.accent_color.is_none());
+    assert_eq!(teams_rune::look::Look::current().accent, original);
+}
+
+#[test]
+fn layout_controls_resize_the_window_and_change_message_spacing() {
+    let mut rt = review(fixtures());
+    let message = format!("m-{LENA_LAST}");
+    let height = element(&rt, &message).rect[3];
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    reveal(&mut rt, "message-spacing");
+    tap_label(&mut rt, "radio", "Roomy");
+    settle(&mut rt);
+    assert!(element(&rt, &message).rect[3] > height);
+
+    let width = element(&rt, "settings").rect[2];
+    tap_shown(&mut rt, "interface-zoom-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "150%");
+    settle(&mut rt);
+    assert_eq!(rt.zoom(), 1.5);
+    assert!((element(&rt, "settings").rect[2] * 1.5 - width).abs() < 1.0);
+
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    tap_shown(&mut rt, "interface-zoom-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "100%");
+    settle(&mut rt);
+    assert_eq!(rt.zoom(), 1.0, "zoom can be restored at the minimum window size");
 }
 
 #[test]
@@ -351,6 +422,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     }
     let p = rt.state.m.read().prefs.clone();
     assert!(!p.notifications && !p.composer_rich_text && !p.meeting_window && !p.anonymise_file_names && p.record_calls, "the switches flipped, in the window");
+    assert!(p.reduce_motion && !p.animate_media && rt.state.m.read().media.reduced_motion());
     assert!(p.streamer_mode, "streamer mode too, drawn here at once");
     assert!(p.mcp_server, "but not the server, which is teams-client's");
     tap(&mut rt, "settings-tab-appearance");

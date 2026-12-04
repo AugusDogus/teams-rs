@@ -48,7 +48,7 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .build(k).key("ev-expand");
     let mut save_kit = k.clone();
     save_kit.c.bg_icon_button_contrast = t.accent;
-    save_kit.c.submit_fg = Color::WHITE;
+    save_kit.c.submit_fg = t.on_accent;
     save_kit.c.submit_highlight = Color::TRANSPARENT;
     save_kit.elevation.button_contrast.clear();
     let actions = row().w_full().px(10.0).py(8.0).gap(8.0).items_center()

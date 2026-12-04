@@ -99,7 +99,7 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | Calendar step (arrows, Today), view | user | instant; a segmented control's indicator slides on `k.motion.control` |
 | Theme or appearance change | user | instant, the whole window in one frame |
 | A chat moves to the top on a new message | agent | slides from where it was drawn (rune 9802277, since the 8ea2c07 bump) |
-| Sidebar fold (toggle, Ctrl+Shift+B, Ctrl+E) | user | `SplitView`'s pane on the kit's disclosure spring (0.3 s), contents fading on the tail; a drag follows the pointer. The Panel animations setting is gone (its field kept typed for the GPUI app) |
+| Sidebar fold (toggle, Ctrl+Shift+B, Ctrl+E) | user | `SplitView`'s pane on the kit's disclosure spring at the saved Panel animation duration, 200 ms by default. A drag follows the pointer. |
 | Thread panel opens | user | the kit's disclosure spring, as the sidebar's pane |
 | Call side panel opens, closes, resizes | user | the call shell's inspector on the kit's disclosure spring; a drag follows the pointer |
 | Menus (row, channel, team, snooze, presence, members, field, message, link, picture; the calendar's and New event's, `menus::kit_menu` and `calendar::menu_layer`; the call bar's) | user | the kit's: whole on the next frame, fading out over 0.25 s when dismissed (Escape, a press off it) and, as a kit `MenuItem` leaves to its handler, after a choice; a sidebar row's menu takes it at once with its choice's change (`Tx::instant`) |
@@ -120,6 +120,10 @@ Rules (deadbolt's): what the hand does at speed is instant; motion only where so
 | Settings switch, New event switches | user | the kit switch's knob on `k.motion.control`; the setting applies at once |
 | Call bar toggles (mute, camera, share) | user | the glyph and fill change in place, at once |
 | Spinner | app | the kit `Loader` (`sidebar::loader`, the Files tab's too) turns; under reduced motion `motion::spinner` breathes instead (rune stills loops, the kit's Loader too) |
+
+## Appearance settings
+
+Choose light and dark palettes independently, import VS Code themes, or apply a custom accent to both appearances. Rune-kit provides the color picker. Teams adjusts the accent for contrast on each palette. Layout has interface zoom from 80% to 150%, three message spacing choices, message bubbles, and the team rail preference. Interface and Typography have glass, opacity, contrast, and separate UI and monospace fonts. Motion has a 0–500 ms panel duration, an app-level reduce-motion switch that also respects the system preference, and a separate switch for animated emoji and GIFs. Both windows use Rune's native zoom. Appearance preferences are local to the app.
 
 ## Rune gaps
 

@@ -26,17 +26,22 @@ const FRAME: f32 = 8.0;
 /// Between the sidebar pane's edges and what it holds.
 pub(crate) const PANE_PAD: f32 = 10.0;
 
-pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
-    s.tell_sibling();
-    let t = Look::install(&s.m.read().prefs, cx.system_dark());
-    crate::composer::note_scale(cx.env().scale);
-    crate::media::anim::note_scale(cx.env().scale);
-    // Motion reduced on request (`TEAMS_REDUCED_MOTION`), as the desktop
-    // can ask; animations stand still while it is.
-    if s.ui.shell.reduced_motion {
+pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Look> {
+    let model = s.m.read();
+    let prefs = &model.prefs;
+    cx.zoom(f32::from(prefs.interface_zoom()) / 100.0);
+    if prefs.reduce_motion || s.ui.shell.reduced_motion {
         cx.reduced_motion(true);
     }
-    s.m.read().media.note_reduced_motion(cx.is_reduced_motion());
+    crate::composer::note_scale(cx.env().scale);
+    crate::media::anim::note_scale(cx.env().scale);
+    model.media.note_reduced_motion(cx.is_reduced_motion());
+    Look::install(prefs, cx.system_dark())
+}
+
+pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
+    s.tell_sibling();
+    let t = window_appearance(s, cx);
     let shell = &s.ui.shell;
     // The window's size, for what is laid out against it.
     let [width, height] = cx.layout_size("root").or_else(|| cx.layout_size("settings")).unwrap_or([1100.0, 760.0]);
@@ -46,7 +51,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // whose element leaves the tree): the sidebar's chats too.
     // What kit overlays the views build (a Select's or a Combobox's list,
     // a PopupList) go into, mounted over everything else (`chrome`).
-    let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, &t));
+    let settings = s.ui.settings.page.map(|page| crate::settings::page(s, page, width, &t));
     let (settings, mut floating) = match settings {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),
@@ -157,7 +162,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // scrim never takes the press meant for Accept or Allow); a sidebar
     // row being dragged has its name over everything, and an autoscroll's
     // cursor layer is over that.
-    let call = crate::call::view::view(s, [width, height], &mut floating);
+    let call = crate::call::view::view(s, [width, height], cx.is_reduced_motion(), &mut floating);
     // Call controls can remain actionable above their own setup dialog.
     let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() {
         std::mem::take(&mut floating)

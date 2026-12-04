@@ -161,7 +161,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins(pane, &m.id),
             &proposal,
-            (model.prefs.own_bubbles, run, followed),
+            (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed),
         ),
     );
     memo(key, version, || {
@@ -194,6 +194,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     }
     let root = m.thread_root.as_deref() == Some(m.id.as_str());
     let bubbles = s.m.read().prefs.own_bubbles.unwrap_or(false) && (!root || pane != Pane::Main);
+    let spacing = s.m.read().prefs.message_spacing;
     let own = m.from_me && bubbles;
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
@@ -225,7 +226,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         // Narrower than the bubble's cap in a narrow transcript, as the
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
-        let mut c = col().pt(if run == Run::Continues { 3.0 } else { 12.0 }).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
+        let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
         if wide {
             c = c.w(BUBBLE_W);
         }
@@ -264,13 +265,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         }
     });
     let author = if m.from_me { "You" } else { &m.sender };
-    let top = match (run, bubbles) {
+    let top = spacing.pad(match (run, bubbles) {
         (Run::Starts, _) => 12.0,
         (Run::Continues, true) => 3.0,
         (Run::Continues, false) => 10.0,
         (Run::Later, true) => 8.0,
         (Run::Later, false) => 15.0,
-    };
+    });
     let mut c = col().pt(top).items_start().gap(3.0).grow(1.0).shrink()
         .children((run == Run::Starts).then(|| header(author, m, t)));
     if let Some(f) = forwarded {
@@ -287,7 +288,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         c = c.child(p);
     }
     let gutter = match run {
-        Run::Starts => col().pt(14.0).child(avatar),
+        Run::Starts => col().pt(spacing.pad(14.0)).child(avatar),
         _ => {
             let time = chrono::DateTime::parse_from_rfc3339(&m.iso).ok()
                 .map(|at| at.with_timezone(&chrono::Local).format("%-I:%M").to_string()).unwrap_or_default();

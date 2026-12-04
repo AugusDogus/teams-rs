@@ -45,6 +45,7 @@ pub struct Look {
     pub ghost: Color,
     /// The accent as a fill (a button, a dot, a selected edge).
     pub accent: Color,
+    pub on_accent: Color,
     /// The accent as ink, for text on the canvas (OpenCode's lighter
     /// `text_accent` in the dark); a palette's own accent otherwise.
     pub accent_text: Color,
@@ -225,6 +226,8 @@ struct Key {
     contrast: u16,
     glass_opacity: u16,
     glass: Option<bool>,
+    accent: Option<String>,
+    panel_animation_ms: u16,
     streamer: bool,
     srgb: bool,
 }
@@ -246,6 +249,8 @@ impl Look {
             contrast: prefs.contrast,
             glass_opacity: prefs.glass_opacity,
             glass: prefs.glass,
+            accent: prefs.accent_color.clone(),
+            panel_animation_ms: prefs.panel_animation_ms,
             streamer: prefs.streamer_mode,
             srgb: rune::theme::blends_srgb(),
         };
@@ -272,10 +277,38 @@ impl Look {
     /// The look `prefs` choose for the appearance `dark`.
     pub fn of_prefs(prefs: &Prefs, dark: bool, rev: u64) -> Look {
         let choice = if dark { prefs.dark_theme.as_deref() } else { prefs.light_theme.as_deref() };
-        match palette_of(choice, dark, &prefs.imported_themes) {
+        let mut look = match palette_of(choice, dark, &prefs.imported_themes) {
             None => Look::opencode(dark, prefs.look(), prefs.glass.unwrap_or(false), rev),
             Some(theme) => Look::palette(theme.with_look(prefs.look()), prefs.glass.unwrap_or(true), rev),
+        };
+        if let Some(accent) = prefs.accent_color.as_deref().and_then(rune_kit::Hsv::from_hex) {
+            look.apply_accent(accent);
         }
+        let ms = prefs.panel_animation_ms.min(crate::settings::Dial::PanelAnimation.range().1);
+        look.kit.motion.disclosure = if ms == 0 { rune::Spring::NONE } else { look.kit.motion.disclosure.with_duration(f32::from(ms) / 1000.0) };
+        look
+    }
+
+    fn apply_accent(&mut self, choice: rune_kit::Hsv) {
+        use model::chip::{oklch_of, solve};
+        let rgb = |c: Color| {
+            let c = rgba(c);
+            [c.r, c.g, c.b].map(f64::from)
+        };
+        let accent = oklch_of(rgb(choice.to_color()));
+        let ink = color(solve(accent, &[rgb(self.canvas), rgb(self.raised)]));
+        let fill = color(solve(accent, &[rgb(self.canvas), rgb(self.sidebar)]));
+        let on_fill = crate::chrome::ink_on(&self.kit, fill);
+        self.accent = fill;
+        self.on_accent = on_fill;
+        self.accent_text = ink;
+        self.accent_edge = fill;
+        let c = &mut self.kit.c;
+        (c.bg_accent, c.text_accent, c.icon_accent, c.border_focus) = (fill, ink, ink, fill);
+        (c.bg_icon_button_contrast, c.submit_fg, c.submit_icon, c.knob_on) = (fill, on_fill, on_fill, on_fill);
+        self.selection = self.kit.selection();
+        (self.theme.accent, self.theme.focus, self.theme.action, self.theme.on_action, self.theme.selection) =
+            (rgba(fill), rgba(fill), rgba(fill), rgba(on_fill), rgba(self.selection));
     }
 
     /// OpenCode's look: its Kit exactly, our colours its tokens; under a
@@ -297,6 +330,7 @@ impl Look {
             tertiary: c.text_faint,
             ghost: c.icon_faint,
             accent: c.bg_accent,
+            on_accent: Color::WHITE,
             accent_text: c.text_accent,
             accent_edge: c.border_focus,
             row_active: c.pressed,
@@ -376,6 +410,7 @@ impl Look {
             tertiary: color(t.text_tertiary),
             ghost: color(t.text_ghost),
             accent: color(t.accent),
+            on_accent: Color::WHITE,
             accent_text: color(t.accent),
             accent_edge: color(t.accent),
             row_active: color(t.sidebar_row_active),
@@ -580,7 +615,9 @@ mod tests {
         assert_eq!(look.kit.c.bg_accent, color(t3.accent));
         assert_eq!(look.canvas, color(t3.canvas));
         assert_eq!(format!("{:?}", look.kit.ty), format!("{:?}", oc.ty));
-        assert_eq!(format!("{:?}{:?}", look.kit.radius, look.kit.motion), format!("{:?}{:?}", oc.radius, oc.motion));
+        let mut motion = oc.motion;
+        motion.disclosure = motion.disclosure.with_duration(f32::from(teams_model::motion::PANEL_MS) / 1000.0);
+        assert_eq!(format!("{:?}{:?}", look.kit.radius, look.kit.motion), format!("{:?}{:?}", oc.radius, motion));
         assert!(std::ptr::eq(look.kit.glyph.close, oc.glyph.close) && std::ptr::eq(look.kit.glyph.search, oc.glyph.search));
         assert_eq!(look.kit.elevation.floating.len(), oc.elevation.floating.len());
         assert!(look.glass, "a palette's glass is on unless turned off");

@@ -205,7 +205,7 @@ fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
             crate::avatar::person(name, id, picture.as_ref(), 26.0)
         }
         Leading::Glyph(glyph) => slot().child(icon(*glyph, 15.0).color(t.kit.c.icon_muted)),
-        Leading::Badge(glyph) => slot().radius(13.0).fill(t.accent).child(icon(*glyph, 14.0).color(rune::Color::WHITE)),
+        Leading::Badge(glyph) => slot().radius(13.0).fill(t.accent).child(icon(*glyph, 14.0).color(t.on_accent)),
         Leading::Dot(availability) => slot().child(el().size(10.0, 10.0).radius(5.0).fill(crate::people::color(Some(*availability), t))),
     }
 }

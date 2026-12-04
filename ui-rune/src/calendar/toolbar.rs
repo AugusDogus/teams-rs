@@ -135,7 +135,7 @@ pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
             let shown = day >= range_start && day < range_end;
             let is_today = day == today;
             let color = if is_today {
-                rune::Color::WHITE
+                t.on_accent
             } else if day.month() == month.month() {
                 k.c.text_base
             } else {

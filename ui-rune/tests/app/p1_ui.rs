@@ -260,7 +260,7 @@ fn the_start_hooks_open_a_view_and_reduce_motion() {
 
 #[test]
 fn a_found_channel_reply_opens_its_post_and_its_thread() {
-    // On the kit's disclosure spring, 0.3 s: on its way 0.05 s in.
+    // On the disclosure spring: still on its way 0.05 s in.
     let mut rt = shown(testing::channel());
     let action = teams_rune::palette::Action::OpenMessage { conv: INCIDENTS.to_owned(), msg_id: "1761741000000".to_owned(), root: Some(INCIDENT_POST.to_owned()), title: "Incidents".to_owned() };
     rt.update(move |s, tx| {

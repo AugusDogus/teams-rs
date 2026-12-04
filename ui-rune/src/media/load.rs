@@ -86,7 +86,8 @@ impl Teams {
         // Their frames go to their pixels, which no view reads again.
         let due = {
             let mut m = self.m.write_here();
-            m.media.anims.advance(now, playing).filter(|due| m.media.anims.arm(*due, now))
+            let animate_media = m.prefs.animate_media;
+            m.media.anims.advance(now, playing, animate_media).filter(|due| m.media.anims.arm(*due, now))
         };
         if let Some(due) = due {
             self.ui.timers.arm(due, crate::timers::Timer::AnimFrame);

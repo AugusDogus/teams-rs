@@ -116,7 +116,7 @@ fn opening_a_reply_in_a_thread_lands_on_its_post_with_the_thread_open() {
 #[test]
 fn a_thread_opened_from_the_feed_or_the_followed_list_slides_open() {
     // As the GPUI app's `set_open_thread`, which slides whenever no thread
-    // was open, here on the kit's disclosure spring (0.3 s, the sidebar
+    // was open, here on the disclosure spring (the sidebar
     // pane's): a tenth of a second in, it is on its way.
     for row in [format!("activity-{TOMAS_REPLY}"), format!("thread-{INCIDENTS}-{INCIDENT_POST}")] {
         let mut rt = shown(activity());

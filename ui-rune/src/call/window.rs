@@ -21,7 +21,6 @@ use rune_kit::shell::PaneState;
 use teams_model::resize::SidePanel;
 
 use crate::host::Win;
-use crate::look::Look;
 use crate::state::{Pane, Teams};
 
 /// A window's part in a call drawn in it.
@@ -286,12 +285,7 @@ pub fn on_key(s: &mut Teams, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
 /// (the GPUI app's `CallWindow` drop).
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     s.tell_sibling();
-    let t = Look::install(&s.m.read().prefs, cx.system_dark());
-    crate::composer::note_scale(cx.env().scale);
-    crate::media::anim::note_scale(cx.env().scale);
-    if s.ui.shell.reduced_motion {
-        cx.reduced_motion(true);
-    }
+    let t = crate::view::window_appearance(s, cx);
     let size = cx.layout_size("meeting-root").unwrap_or([1000.0, 680.0]);
     let root = col().key("meeting-root").w_full().h_full().fill(t.canvas);
     if !s.call_drawn_here() {
@@ -300,7 +294,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let foot = if s.m.read().call.call.is_some() { super::view::BAR_H + 12.0 } else { 12.0 };
     // Kit overlays the call builds, mounted over everything (`chrome`).
     let mut floating = Vec::new();
-    let call = super::view::view(s, size, &mut floating);
+    let call = super::view::view(s, size, cx.is_reduced_motion(), &mut floating);
     let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() { std::mem::take(&mut floating) } else { Vec::new() };
     let interaction = root.children(call)
         .children(crate::palette::view(s))

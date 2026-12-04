@@ -26,6 +26,13 @@ pub const THREAD_PANEL_W: f32 = 400.0;
 /// The preferences' file in the cache.
 pub const FILE: &str = "prefs.json";
 
+pub const INTERFACE_ZOOMS: [u16; 7] = [80, 90, 100, 110, 125, 140, 150];
+const DEFAULT_INTERFACE_ZOOM: u16 = 100;
+
+fn default_zoom(zoom: &u16) -> bool { *zoom == DEFAULT_INTERFACE_ZOOM }
+fn enabled(on: &bool) -> bool { *on }
+fn disabled(on: &bool) -> bool { !*on }
+
 /// The fields of the GPUI app's `Prefs` this window uses, under the same
 /// names, with the same defaults and written the same way, and the rest of
 /// the file in `extra`.
@@ -40,6 +47,16 @@ pub struct Prefs {
     pub imported_themes: Vec<ImportedTheme>,
     pub contrast: u16,
     pub glass_opacity: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+    #[serde(skip_serializing_if = "default_zoom")]
+    pub interface_zoom: u16,
+    #[serde(skip_serializing_if = "disabled")]
+    pub reduce_motion: bool,
+    #[serde(skip_serializing_if = "enabled")]
+    pub animate_media: bool,
+    #[serde(skip_serializing_if = "MessageSpacing::is_default")]
+    pub message_spacing: MessageSpacing,
     /// Floating surfaces as frosted glass: this window's own choice (the
     /// GPUI app's are always glass), written only once made; `None` is the
     /// theme's default, off for OpenCode's and on for a palette.
@@ -138,6 +155,37 @@ pub enum RecordingsLayout {
     Grid,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageSpacing {
+    Compact,
+    #[default]
+    Standard,
+    Roomy,
+}
+
+impl MessageSpacing {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Roomy];
+
+    fn is_default(&self) -> bool { *self == Self::Standard }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Roomy => "Roomy",
+        }
+    }
+
+    pub fn pad(self, points: f32) -> f32 {
+        points * match self {
+            Self::Compact => 0.55,
+            Self::Standard => 1.0,
+            Self::Roomy => 1.5,
+        }
+    }
+}
+
 impl Default for Prefs {
     fn default() -> Prefs {
         let look = Look::default();
@@ -148,6 +196,11 @@ impl Default for Prefs {
             imported_themes: Vec::new(),
             contrast: look.contrast,
             glass_opacity: look.glass_opacity,
+            accent_color: None,
+            interface_zoom: DEFAULT_INTERFACE_ZOOM,
+            reduce_motion: false,
+            animate_media: true,
+            message_spacing: MessageSpacing::Standard,
             glass: None,
             sidebar_w: SIDEBAR_W,
             teams_in_sidebar: None,
@@ -187,6 +240,10 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    pub fn interface_zoom(&self) -> u16 {
+        if INTERFACE_ZOOMS.contains(&self.interface_zoom) { self.interface_zoom } else { DEFAULT_INTERFACE_ZOOM }
+    }
+
     /// Whether the mute set here on `key` is on at `now` (unix seconds):
     /// the GPUI app's `mute_on`.
     pub fn muted_at(&self, key: &str, now: i64) -> bool {

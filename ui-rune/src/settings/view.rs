@@ -30,8 +30,9 @@ fn title_font(t: &Look) -> TextStyle {
 /// The page beside its sidebar, and what floats over it (a select's open
 /// list), to be drawn over the window (`view::root`), whose status bar
 /// and layers stay over and under it as ever.
-pub fn page(s: &Teams, page: SettingsPage, t: &Look) -> (El, Vec<El>) {
-    let sidebar_w = s.ui.shell.sidebar_w();
+pub fn page(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> (El, Vec<El>) {
+    let preferred_sidebar_w = s.ui.shell.sidebar_w();
+    let sidebar_w = preferred_sidebar_w.min((width - 344.0).max(136.0));
     let mut floating = Vec::new();
     let body = match page {
         SettingsPage::General => general(s, t),
@@ -44,9 +45,9 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look) -> (El, Vec<El>) {
     let page_row = row()
         .key("settings")
         .fill(t.canvas)
-        .child(sidebar(s, page, t))
+        .child(sidebar(s, page, sidebar_w, t))
         .child(content(s, page, t, body))
-        .child(crate::view::resize_handle(sidebar_w));
+        .children((sidebar_w == preferred_sidebar_w).then(|| crate::view::resize_handle(sidebar_w)));
     (page_row, floating)
 }
 
@@ -55,13 +56,14 @@ pub fn page(s: &Teams, page: SettingsPage, t: &Look) -> (El, Vec<El>) {
 /// and Down walk, the page following), and Back where the chat sidebar's
 /// gear sits, so a stray click on Settings is undone without moving the
 /// pointer.
-fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
+fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
     let k = &t.kit;
     let ui = &s.ui.settings;
     let query = ui.search.text.trim().to_lowercase();
     let search = TextInput::new(&ui.search)
         .leading_icon(k.glyph.search)
-        .placeholder("Search settings")
+        .label("Search settings")
+        .placeholder(if width < 160.0 { "Search" } else { "Search settings" })
         .width(None)
         .on_edit(|s: &mut Teams| &mut s.ui.settings.search)
         .build(k)
@@ -92,7 +94,7 @@ fn sidebar(s: &Teams, page: SettingsPage, t: &Look) -> El {
         .self_start();
     col()
         .key("settings-sidebar")
-        .w(s.ui.shell.sidebar_w())
+        .w(width)
         .h_full()
         .fill(t.sidebar)
         .clip_rounded(0.0)
@@ -191,11 +193,11 @@ pub(super) fn setting_row(t: &Look, key: &str, title: impl Into<String>, descrip
     let words = col()
         .grow(1.0)
         .shrink()
-        .min_w(0.0)
+        .min_w(100.0)
         .gap(2.0)
         .child(text(title.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full())
         .child(text(description.into()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
-    row().key(key).label(title).w_full().min_h(56.0).px(12.0).py(8.0).gap(16.0).center_y().child(words).child(control)
+    row().key(key).label(title).w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(control)
 }
 
 /// A card's row that only says something.
@@ -221,7 +223,7 @@ pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, descri
 }
 
 /// `toggle`'s row.
-fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, description: &str) -> El {
+pub(super) fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, description: &str) -> El {
     let on = toggle.get(&s.m.read().prefs);
     toggle_row(t, &format!("row-{}", toggle.key()), toggle.key(), title, description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
@@ -263,7 +265,7 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
         .step(f32::from(step))
         .control_size(ControlSize::Small)
         .width(150.0)
-        .label(match dial { Dial::Contrast => "Contrast", Dial::GlassOpacity => "Glass opacity" })
+        .label(dial.title())
         .hide_label()
         .value_text(dial.label(value))
         .on_change(move |s: &mut Teams, value, done| {
@@ -295,8 +297,6 @@ fn general(s: &Teams, t: &Look) -> El {
                 "Read receipts",
                 "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
             ),
-            toggle(s, Toggle::TeamsInSidebar, t, "Teams in the sidebar", "List teams and channels below your chats instead of in the team rail."),
-            toggle(s, Toggle::MessageBubbles, t, "Message bubbles", "Draw messages in bubbles, with your messages on the right."),
             toggle(
                 s,
                 Toggle::Notifications,

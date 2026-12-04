@@ -429,16 +429,15 @@ impl Anims {
     }
 
     /// Play what is in view at `now` on the poll clock, if `playing` (the
-    /// window focused, motion not reduced): each animation whose frame's
-    /// time has passed shows the frame due now. When the next frame is due,
-    /// if one is playing. Those not playing pause on their frame.
-    pub fn advance(&mut self, now: f64, playing: bool) -> Option<f64> {
+    /// window focused, motion not reduced). Turning off animated images
+    /// leaves call reactions enabled. Paused images keep their frame.
+    pub fn advance(&mut self, now: f64, playing: bool, animate_media: bool) -> Option<f64> {
         let shown: HashSet<&Pic> = self.in_view.values().flatten().collect();
         let mut next: Option<f64> = None;
         let mut played = 0;
         for (pic, anim) in &mut self.entries {
             let State::Ready { play, .. } = &mut anim.state else { continue };
-            if !playing || !shown.contains(pic) {
+            if !playing || !shown.contains(pic) || (!animate_media && !matches!(pic, Pic::CallReaction(..))) {
                 play.since = None;
                 continue;
             }
@@ -653,21 +652,22 @@ mod tests {
         }
         let near = |due: Option<f64>, at: f64| due.is_some_and(|d| (d - at).abs() < 1e-9);
         assert_eq!(anims.frame(&pic), Some(0));
-        assert_eq!(anims.advance(0.0, true), None, "nothing in view plays");
+        assert_eq!(anims.advance(0.0, true, true), None, "nothing in view plays");
         anims.show(Region::Lightbox, vec![pic.clone()], &mut worker);
-        assert!(near(anims.advance(1.0, true), 1.1), "the first frame shows its 100 ms from now");
-        assert!(near(anims.advance(1.25, true), 1.3));
+        assert_eq!(anims.advance(0.5, true, false), None, "animated images are disabled");
+        assert!(near(anims.advance(1.0, true, true), 1.1), "the first frame shows its 100 ms from now");
+        assert!(near(anims.advance(1.25, true, true), 1.3));
         assert_eq!(anims.frame(&pic), Some(2));
         // Unfocused: it holds its frame, and nothing is due.
-        assert_eq!(anims.advance(5.0, false), None);
+        assert_eq!(anims.advance(5.0, false, true), None);
         assert_eq!(anims.frame(&pic), Some(2));
         // Playing again, it goes on from that frame.
-        assert!(near(anims.advance(9.0, true), 9.1));
+        assert!(near(anims.advance(9.0, true, true), 9.1));
         assert_eq!(anims.frame(&pic), Some(2));
-        assert!(near(anims.advance(9.1, true), 9.2), "a frame's time come to the millisecond is come");
+        assert!(near(anims.advance(9.1, true, true), 9.2), "a frame's time come to the millisecond is come");
         assert_eq!(anims.frame(&pic), Some(3));
         anims.show(Region::Lightbox, Vec::new(), &mut worker);
-        assert_eq!(anims.advance(9.5, true), None, "out of view, it stops");
+        assert_eq!(anims.advance(9.5, true, true), None, "out of view, it stops");
     }
 
     #[test]

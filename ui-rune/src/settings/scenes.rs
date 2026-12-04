@@ -31,7 +31,7 @@ pub fn base() -> Teams {
         let p = &mut s.m.write().prefs;
         p.imported_themes.push(teams_model::theme::ImportedTheme {
             id: "imported:fx-night".into(),
-            name: "Fixture Night".into(),
+            name: "Midnight".into(),
             dark: true,
             colors: [("background", "#1e1e2e"), ("foreground", "#cdd6f4"), ("primary", "#89b4fa"), ("sidebar", "#181825")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
         });

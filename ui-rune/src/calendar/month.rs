@@ -38,7 +38,7 @@ pub fn view(s: &Teams, grid_start: NaiveDate) -> El {
 fn cell(s: &Teams, day: NaiveDate, month: u32, today: NaiveDate, t: &Look) -> El {
     let date = col().key(format!("cal-mday-{day}")).size(22.0, 22.0).radius(11.0).center();
     let date = if day == today {
-        date.fill(t.accent).child(text(day.format("%-d").to_string()).font(ts(12.0, 600.0)).color(rune::Color::WHITE))
+        date.fill(t.accent).child(text(day.format("%-d").to_string()).font(ts(12.0, 600.0)).color(t.on_accent))
     } else {
         date.child(text(day.format("%-d").to_string()).font(ts(12.0, 400.0)).color(t.secondary))
     };

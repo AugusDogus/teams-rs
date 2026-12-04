@@ -29,14 +29,14 @@ const TNUM: &str = "'tnum' 1";
 /// What of a call covers the window `size` big: the pre-join screen, or
 /// the call's surface, where the call is drawn in this window. Kit
 /// overlays it builds go into `floating`, which its window mounts last.
-pub fn view(s: &Teams, size: [f32; 2], floating: &mut Vec<El>) -> Option<El> {
+pub fn view(s: &Teams, size: [f32; 2], reduced_motion: bool, floating: &mut Vec<El>) -> Option<El> {
     if !s.call_drawn_here() {
         return None;
     }
     let t = Look::current();
     let m = s.m.read();
     if let Some(call) = &m.call.call {
-        Some(surface(s, call, size, &t, floating))
+        Some(surface(s, call, size, &t, reduced_motion, floating))
     } else {
         m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t, floating))
     }
@@ -58,7 +58,7 @@ pub fn ringing(s: &Teams) -> Option<El> {
 /// window's own pane state, which follows the model's (`sync_call_pane`).
 /// The bar's menus go into `floating`, over the window, each closing
 /// through its own close ([`Teams::close_call_popover`]).
-fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mut Vec<El>) -> El {
+fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, reduced_motion: bool, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
     let title = t.name(&call.title).key("call-title").font(look::TITLE).color(t.text).truncate().shrink();
     // A box for the clock as it reads now, room for it to grow (the view
@@ -87,7 +87,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, floating: &mu
     let shell = SplitView::new(main)
         .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")))
         .toolbar(Toolbar::new().leading(title).leading(clock))
-        .reduced_motion(s.ui.shell.reduced_motion)
+        .reduced_motion(reduced_motion)
         .build(k);
     el().key("call-surface")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

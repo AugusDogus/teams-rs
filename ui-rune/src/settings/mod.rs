@@ -53,7 +53,7 @@ impl SettingsPage {
     /// matches (the GPUI app's).
     const ALL: [(SettingsPage, &'static str, &'static str); 5] = [
         (SettingsPage::General, "General", "general meetings window notifications receipts streamer"),
-        (SettingsPage::Appearance, "Appearance", "appearance theme dark light system"),
+        (SettingsPage::Appearance, "Appearance", "appearance theme dark light system accent color palette layout zoom message spacing bubbles sidebar font typography contrast glass opacity motion animation emoji gif"),
         (SettingsPage::Keybindings, "Keybindings", "keybindings keyboard shortcuts"),
         (SettingsPage::Calls, "Calls", "calls meetings microphone speaker devices"),
         (SettingsPage::Agents, "Agents", "agents mcp server claude codex opencode"),
@@ -91,6 +91,9 @@ pub struct SettingsUi {
     /// The typography pickers.
     pub ui_font: ComboboxState,
     pub mono_font: ComboboxState,
+    pub(super) zoom_open: bool,
+    pub(super) accent_edit: Option<rune_kit::Hsv>,
+    pub(super) accent_hex: TextEdit,
     /// The font families fontconfig lists, read when Appearance first
     /// shows.
     pub fonts: Option<Vec<String>>,
@@ -119,6 +122,8 @@ pub enum Toggle {
     ReadReceipts,
     TeamsInSidebar,
     MessageBubbles,
+    ReduceMotion,
+    AnimateMedia,
     Notifications,
     MeetingReminders,
     NotificationSound,
@@ -133,11 +138,13 @@ pub enum Toggle {
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 15] = [
+    pub const ALL: [Toggle; 17] = [
         Toggle::MeetingWindow,
         Toggle::ReadReceipts,
         Toggle::TeamsInSidebar,
         Toggle::MessageBubbles,
+        Toggle::ReduceMotion,
+        Toggle::AnimateMedia,
         Toggle::Notifications,
         Toggle::MeetingReminders,
         Toggle::NotificationSound,
@@ -158,6 +165,8 @@ impl Toggle {
             Toggle::ReadReceipts => "read-receipts-toggle",
             Toggle::TeamsInSidebar => "teams-in-sidebar-toggle",
             Toggle::MessageBubbles => "own-bubbles-toggle",
+            Toggle::ReduceMotion => "reduce-motion-toggle",
+            Toggle::AnimateMedia => "animate-media-toggle",
             Toggle::Notifications => "notifications-toggle",
             Toggle::MeetingReminders => "meeting-reminders-toggle",
             Toggle::NotificationSound => "notification-sound-toggle",
@@ -177,6 +186,7 @@ impl Toggle {
         match self {
             Toggle::RecordCalls => SettingsPage::Calls,
             Toggle::McpServer => SettingsPage::Agents,
+            Toggle::TeamsInSidebar | Toggle::MessageBubbles | Toggle::ReduceMotion | Toggle::AnimateMedia => SettingsPage::Appearance,
             _ => SettingsPage::General,
         }
     }
@@ -187,6 +197,8 @@ impl Toggle {
             Toggle::ReadReceipts => p.read_receipts,
             Toggle::TeamsInSidebar => p.teams_in_sidebar.unwrap_or(false),
             Toggle::MessageBubbles => p.own_bubbles.unwrap_or(false),
+            Toggle::ReduceMotion => p.reduce_motion,
+            Toggle::AnimateMedia => p.animate_media,
             Toggle::Notifications => p.notifications,
             Toggle::MeetingReminders => p.meeting_reminders,
             Toggle::NotificationSound => p.notification_sound,
@@ -207,6 +219,8 @@ impl Toggle {
             Toggle::ReadReceipts => &mut p.read_receipts,
             Toggle::TeamsInSidebar => p.teams_in_sidebar.get_or_insert(false),
             Toggle::MessageBubbles => p.own_bubbles.get_or_insert(false),
+            Toggle::ReduceMotion => &mut p.reduce_motion,
+            Toggle::AnimateMedia => &mut p.animate_media,
             Toggle::Notifications => &mut p.notifications,
             Toggle::MeetingReminders => &mut p.meeting_reminders,
             Toggle::NotificationSound => &mut p.notification_sound,
@@ -228,6 +242,7 @@ impl Toggle {
 pub enum Dial {
     Contrast,
     GlassOpacity,
+    PanelAnimation,
 }
 
 impl Dial {
@@ -235,6 +250,15 @@ impl Dial {
         match self {
             Dial::Contrast => "contrast",
             Dial::GlassOpacity => "glass-opacity",
+            Dial::PanelAnimation => "panel-animation",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Dial::Contrast => "Contrast",
+            Dial::GlassOpacity => "Glass opacity",
+            Dial::PanelAnimation => "Panel animation",
         }
     }
 
@@ -243,6 +267,7 @@ impl Dial {
         match self {
             Dial::Contrast => (50, 200, 1, 100),
             Dial::GlassOpacity => (40, 100, 1, 80),
+            Dial::PanelAnimation => (0, 500, 10, teams_model::motion::PANEL_MS),
         }
     }
 
@@ -250,12 +275,17 @@ impl Dial {
         match self {
             Dial::Contrast => p.contrast,
             Dial::GlassOpacity => p.glass_opacity,
+            Dial::PanelAnimation => p.panel_animation_ms.min(self.range().1),
         }
     }
 
     /// Its value as the slider's label shows it.
     pub fn label(self, value: u16) -> String {
-        format!("{value}%")
+        match self {
+            Dial::PanelAnimation if value == 0 => "Off".into(),
+            Dial::PanelAnimation => format!("{value} ms"),
+            _ => format!("{value}%"),
+        }
     }
 }
 
@@ -324,6 +354,8 @@ impl Teams {
         ui.key_edit = None;
         ui.ui_font.close();
         ui.mono_font.close();
+        ui.zoom_open = false;
+        ui.accent_edit = None;
         if page != SettingsPage::Calls {
             ui.camera = None;
         }
@@ -358,6 +390,8 @@ impl Teams {
         ui.theme_search.focused = false;
         ui.ui_font.close();
         ui.mono_font.close();
+        ui.zoom_open = false;
+        ui.accent_edit = None;
         ui.camera = None;
     }
 
@@ -471,9 +505,12 @@ impl Teams {
     /// the slider lets go.
     pub fn set_dial(&mut self, dial: Dial, value: u16) {
         let p = &mut self.m.write().prefs;
+        let (min, max, _, _) = dial.range();
+        let value = value.clamp(min, max);
         match dial {
             Dial::Contrast => p.contrast = value,
             Dial::GlassOpacity => p.glass_opacity = value,
+            Dial::PanelAnimation => p.panel_animation_ms = value,
         }
     }
 

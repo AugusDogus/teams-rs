@@ -4,16 +4,17 @@
 //! (adapted through Nimbus, MIT; see assets/licenses/t3-code): OpenCode's
 //! theme first, this window's default, then T3 Code's palettes, each with
 //! a light and a dark orb to take for that appearance, then the imported
-//! themes; then the interface (glass, its opacity, contrast) and typography.
+//! themes, followed by layout, interface, typography and motion.
 
-use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Combobox, ComboboxOption, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+use rune::{Color, Cursor, El, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, ControlSize, Hsv, IconButton, IconButtonVariant, SegmentedControl, Select};
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
-use super::Dial;
-use super::view::{card, heading, section, setting_row, slider, toggle_row};
+use super::{Dial, Toggle};
+use super::view::{card, heading, section, setting_row, slider, toggle, toggle_row};
 use crate::icons;
 use crate::look::{self, Look};
+use crate::prefs::{INTERFACE_ZOOMS, MessageSpacing};
 use crate::state::Teams;
 
 /// A theme's tile: as wide as three fit the content column, its stage as
@@ -23,12 +24,16 @@ const STAGE_H: f32 = 84.0;
 
 /// The page.
 pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
-    col().w_full().gap(20.0).child(theme(s, t)).child(interface(s, t, floating))
+    col().w_full().gap(20.0)
+        .child(theme(s, t))
+        .child(layout(s, t, floating))
+        .child(interface(s, t, floating))
+        .child(motion(s, t))
 }
 
 /// The Theme section: the themes as tiles (OpenCode's, no choice or one
-/// naming nothing here; then T3 Code's; then those imported), Add theme
-/// beside its heading, and the appearance under them.
+/// naming nothing here; then T3 Code's; then those imported), below the
+/// color scheme and accent controls.
 fn theme(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let prefs = &s.m.read().prefs;
@@ -58,7 +63,8 @@ fn theme(s: &Teams, t: &Look) -> El {
     let labels: Vec<&str> = ThemePreference::ALL.iter().map(|p| p.label()).collect();
     let current = ThemePreference::ALL.iter().position(|p| *p == prefs.theme);
     let scheme = SegmentedControl::new(&labels, current)
-        .width(Some(240.0))
+        .label("Color scheme")
+        .fit()
         .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
             // The whole window recolours in the same frame.
             tx.instant();
@@ -68,7 +74,7 @@ fn theme(s: &Teams, t: &Look) -> El {
         })
         .build(k)
         .key("scheme");
-    let mode = setting_row(t, "row-appearance", "Appearance", "Light, dark, or as the system has it.", scheme);
+    let mode = setting_row(t, "row-appearance", "Color scheme", "Follow the system or choose light or dark.", scheme);
     let add = Button::new("Add theme")
         .icon(&icons::PLUS)
         .variant(ButtonVariant::GhostMuted)
@@ -77,7 +83,120 @@ fn theme(s: &Teams, t: &Look) -> El {
         .build(k)
         .key("add-theme");
     let head = row().w_full().items_center().justify_between().child(heading(t, "Theme")).child(add);
-    col().w_full().gap(8.0).child(head).child(card(t, vec![gallery, mode]))
+    let mut rows = vec![mode, accent(s, t)];
+    rows.extend(accent_picker(s, t));
+    rows.push(gallery);
+    col().w_full().gap(8.0).child(head).child(card(t, rows))
+}
+
+fn accent(s: &Teams, t: &Look) -> El {
+    let k = &t.kit;
+    let custom = s.m.read().prefs.accent_color.as_deref().and_then(Hsv::from_hex);
+    let swatch = custom.unwrap_or_else(|| Hsv::from_color(t.accent));
+    let change = Button::new("Customize")
+        .variant(ButtonVariant::Outline)
+        .expanded(s.ui.settings.accent_edit.is_some())
+        .on_press(move |s: &mut Teams| {
+            let ui = &mut s.ui.settings;
+            ui.accent_edit = if ui.accent_edit.is_some() { None } else { Some(swatch) };
+            ui.accent_hex = TextEdit::new(swatch.hex());
+        })
+        .build(k)
+        .key("accent-customize");
+    let reset = custom.map(|_| Button::new("Reset")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press_tx(|s: &mut Teams, tx| {
+            tx.instant();
+            s.m.write().prefs.accent_color = None;
+            s.ui.settings.accent_edit = None;
+            s.prefs_changed();
+        })
+        .build(k)
+        .key("accent-reset"));
+    let actions = row().gap(8.0).items_center()
+        .child(el().size(18.0, 18.0).radius(9.0).fill(t.accent).border(1.0, k.c.border_strong).a11y_hidden())
+        .children(reset)
+        .child(change);
+    setting_row(t, "row-accent", "Accent color", "Choose a highlight color. Teams adjusts it for contrast.", actions)
+}
+
+fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
+    let hsv = s.ui.settings.accent_edit?;
+    let k = &t.kit;
+    let apply = Button::new("Apply accent")
+        .variant(ButtonVariant::Submit)
+        .disabled(Hsv::from_hex(&s.ui.settings.accent_hex.text).is_none())
+        .on_press_tx(|s: &mut Teams, tx| {
+            if let Some(hsv) = s.ui.settings.accent_edit.take() {
+                tx.instant();
+                s.m.write().prefs.accent_color = Some(hsv.hex());
+                s.prefs_changed();
+            }
+        })
+        .build(k)
+        .key("accent-apply");
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(|s: &mut Teams| s.ui.settings.accent_edit = None)
+        .build(k)
+        .key("accent-cancel");
+    let picker = ColorPicker::new(hsv)
+        .label("Custom accent")
+        .swatches(["#6759d1", "#176baf", "#078174", "#a34b82", "#bb542a"].into_iter().filter_map(Hsv::from_hex))
+        .hex_field(&s.ui.settings.accent_hex, |s: &mut Teams| &mut s.ui.settings.accent_hex)
+        .on_change(|s: &mut Teams, hsv, _| s.ui.settings.accent_edit = Some(hsv))
+        .build(k)
+        .key("accent-picker");
+    Some(col().w_full().padding(12.0).gap(10.0).child(picker).child(row().gap(8.0).child(cancel).child(apply)))
+}
+
+fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
+    let current = format!("{}%", s.m.read().prefs.interface_zoom());
+    let labels = INTERFACE_ZOOMS.map(|zoom| format!("{zoom}%"));
+    let zoom = Select::new("interface-zoom", &labels)
+        .label("Interface zoom")
+        .width(110.0)
+        .current(Some(&current))
+        .open(s.ui.settings.zoom_open)
+        .on_toggle(|s: &mut Teams| s.ui.settings.zoom_open = !s.ui.settings.zoom_open)
+        .on_close(|s: &mut Teams| s.ui.settings.zoom_open = false)
+        .on_choose(move |s: &mut Teams, label, tx| {
+            s.ui.settings.zoom_open = false;
+            if let Some(index) = labels.iter().position(|option| option == label) {
+                tx.instant();
+                s.m.write().prefs.interface_zoom = INTERFACE_ZOOMS[index];
+                s.prefs_changed();
+            }
+        })
+        .build(&t.kit, floating);
+    let spacing = s.m.read().prefs.message_spacing;
+    let spacing_index = MessageSpacing::ALL.iter().position(|style| *style == spacing);
+    let spacing = SegmentedControl::new(&MessageSpacing::ALL.map(MessageSpacing::label), spacing_index)
+        .label("Message spacing")
+        .fit()
+        .on_pick(|s: &mut Teams, index, tx| {
+            if let Some(spacing) = MessageSpacing::ALL.get(index) {
+                tx.instant();
+                s.m.write().prefs.message_spacing = *spacing;
+                s.prefs_changed();
+            }
+        })
+        .build(&t.kit)
+        .key("message-spacing");
+    section(t, "Layout", vec![
+        setting_row(t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
+        setting_row(t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),
+        toggle(s, Toggle::MessageBubbles, t, "Message bubbles", "Draw messages in bubbles, with your messages on the right."),
+        toggle(s, Toggle::TeamsInSidebar, t, "Teams in the sidebar", "List teams and channels below your chats instead of in the team rail."),
+    ])
+}
+
+fn motion(s: &Teams, t: &Look) -> El {
+    section(t, "Motion", vec![
+        toggle(s, Toggle::ReduceMotion, t, "Reduce motion", "Replace sliding and scaling with quieter transitions. Also follows your system preference."),
+        setting_row(t, "row-panel-animation", "Panel animation", "Set how quickly side panels move. Off skips the slide.", slider(s, Dial::PanelAnimation, t)),
+        toggle(s, Toggle::AnimateMedia, t, "Animated emoji and GIFs", "Play animated images while Teams is active."),
+    ])
 }
 
 /// The sections under the themes: glass, its opacity and contrast, and
