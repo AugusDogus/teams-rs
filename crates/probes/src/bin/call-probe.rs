@@ -6,7 +6,20 @@
 //!        call-probe 19:meeting_XXXX@thread.v2                            (thread)
 //!        call-probe 8:orgid:<guid>                                       (1:1)
 //!
-//! Env: PROBE_MIC=silence to send nothing (default: real mic), PROBE_HOLD (seconds).
+//! Env: PROBE_MIC=silence to send nothing, tone for a tone made here
+//! (default: real mic), PROBE_HOLD (seconds).
+//!
+//! `call-probe answer` waits for a call placed to the signed-in account,
+//! answers it and says whether it held, as one line a check: the ring, the
+//! answer, the connection kept for PROBE_HOLD seconds, and audio each way.
+//! It exits 0 only if all passed. It runs as a test account and no other:
+//!   PROBE_ACCOUNT=<object id>   the account the session must be (required)
+//!   PROBE_FROM=<object id>      the one caller it answers (required)
+//!   PROBE_RING_WAIT=<secs>      how long a ring is waited for (120)
+//!   PROBE_ANSWER_AFTER=<secs>   how long it rings before the answer (2)
+//!   PROBE_HOLD=<secs>           how long the call is kept (30)
+//! The session is the one under XDG_CONFIG_HOME, so a test account's is a
+//! directory of its own. Its microphone is the tone unless PROBE_MIC says.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,11 +35,12 @@ async fn main() -> Result<()> {
     env_logger::init();
     // Two rustls providers are in the graph; pick ring (see main.rs).
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let target = Target::parse(
-        &std::env::args()
-            .nth(1)
-            .context("usage: call-probe <meeting-link | thread-id | callee-mri>")?,
-    )?;
+    let first = std::env::args().nth(1).context("usage: call-probe <meeting-link | thread-id | callee-mri> | answer")?;
+    if first == "answer" {
+        let passed = answer().await?;
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    let target = Target::parse(&first)?;
 
     let session = Session::load()?.context("no saved session; sign in with the app first")?;
     let my_id = session.user_id.clone();
@@ -36,6 +50,7 @@ async fn main() -> Result<()> {
     let mic = MediaOptions {
         mic: match std::env::var("PROBE_MIC").as_deref() {
             Ok("silence") => MicSource::Silence,
+            Ok("tone") => MicSource::Tone,
             _ => MicSource::Default,
         },
         ..MediaOptions::default()
@@ -144,4 +159,135 @@ async fn main() -> Result<()> {
     call.leave();
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
+}
+
+/// The object id an account or a caller is named by, from an id or an MRI.
+fn object_id(named: &str) -> String {
+    named.trim().rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
+}
+
+fn env_secs(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+}
+
+/// One line of the answer check's result.
+struct Check {
+    name: &'static str,
+    passed: bool,
+    detail: String,
+}
+
+/// `call-probe answer`: wait for a ring from the one caller named, answer
+/// it, keep the call and report. `Ok(true)` when every check passed.
+async fn answer() -> Result<bool> {
+    let account = std::env::var("PROBE_ACCOUNT").context("PROBE_ACCOUNT is not set: name the test account's object id, so this never answers as anyone else")?;
+    let from = object_id(&std::env::var("PROBE_FROM").context("PROBE_FROM is not set: name the object id of the one test account whose call is answered")?);
+    let session = Session::load()?.context("no saved session under XDG_CONFIG_HOME; sign the test account in first")?;
+    if object_id(&session.user_id) != object_id(&account) {
+        anyhow::bail!("the saved session is not the account PROBE_ACCOUNT names; nothing was answered. Point XDG_CONFIG_HOME at the test account's own directory.");
+    }
+    let (my_id, my_name) = (session.user_id.clone(), session.display_name.clone().unwrap_or_default());
+    let tokens = Arc::new(TokenManager::new(session));
+    let (ring_wait, answer_after, hold) = (env_secs("PROBE_RING_WAIT", 120), env_secs("PROBE_ANSWER_AFTER", 2), env_secs("PROBE_HOLD", 30));
+    let mic = match std::env::var("PROBE_MIC").as_deref() {
+        Ok("silence") => MicSource::Silence,
+        Ok("default") => MicSource::Default,
+        _ => MicSource::Tone,
+    };
+
+    let calling = teams_call::call::CallingSession::new();
+    let mut rings = calling.watch_incoming(&tokio::runtime::Handle::current(), tokens.clone());
+    println!("signed in as {my_name}; waiting up to {ring_wait}s for a ring");
+    let mut checks: Vec<Check> = Vec::new();
+    let waited = tokio::time::Instant::now() + Duration::from_secs(ring_wait);
+    let invite = loop {
+        match tokio::time::timeout_at(waited, rings.recv()).await {
+            Ok(Some(invite)) if object_id(&invite.caller_mri) == from => break Some(invite),
+            Ok(Some(other)) => println!("[ring] from {} ({}): not the caller named, left ringing", other.caller_name, other.caller_mri),
+            Ok(None) | Err(_) => break None,
+        }
+    };
+    let Some(invite) = invite else {
+        checks.push(Check { name: "ring", passed: false, detail: format!("no ring from the caller named in {ring_wait}s") });
+        return Ok(report(&checks));
+    };
+    let kind = if invite.is_multi_party { "the conference server's (a group call)" } else { "one to one" };
+    checks.push(Check { name: "ring", passed: true, detail: format!("from {}, {kind}, call {}", invite.caller_name, invite.call_id) });
+
+    let before = teams_call::call::media::audio_counts();
+    let call = join_call(tokio::runtime::Handle::current(), tokens, my_id, my_name, Target::Incoming(Box::new(invite)), MediaOptions { mic, ..MediaOptions::default() }, Some(calling));
+    let mut state = call.state_watch();
+    tokio::time::sleep(Duration::from_secs(answer_after)).await;
+    // The caller may have given up, or the attach failed, while it rang.
+    let rung = state.borrow().clone();
+    if matches!(rung, CallState::Ended | CallState::Failed(_)) {
+        checks.push(Check { name: "answer", passed: false, detail: format!("the call was over before it was answered: {rung:?}") });
+        return Ok(report(&checks));
+    }
+    call.accept();
+    let accepted = tokio::time::Instant::now();
+    let connected = loop {
+        let now = state.borrow().clone();
+        match now {
+            CallState::Connected => break Ok(accepted.elapsed()),
+            CallState::Ended | CallState::Failed(_) => break Err(format!("{now:?}")),
+            _ => {}
+        }
+        if tokio::time::timeout_at(accepted + Duration::from_secs(30), state.changed()).await.is_err() {
+            break Err("not connected 30s after the answer".to_string());
+        }
+    };
+    match connected {
+        Ok(took) => checks.push(Check { name: "answer", passed: true, detail: format!("connected {:.1}s after the answer", took.as_secs_f32()) }),
+        Err(why) => {
+            checks.push(Check { name: "answer", passed: false, detail: why });
+            call.leave_and_wait().await;
+            return Ok(report(&checks));
+        }
+    }
+
+    // Kept for `hold` seconds: the state each second, the audio counted
+    // over the whole of it and over its last ten seconds.
+    let held_from = tokio::time::Instant::now();
+    let mut late = None;
+    let mut dropped = None;
+    for second in 1..=hold {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = state.borrow().clone();
+        if now != CallState::Connected {
+            dropped = Some(format!("{now:?} after {second}s"));
+            break;
+        }
+        if second + 10 == hold {
+            late = Some(teams_call::call::media::audio_counts());
+        }
+    }
+    let after = teams_call::call::media::audio_counts();
+    checks.push(match &dropped {
+        None => Check { name: "sustained", passed: true, detail: format!("connected for {:.0}s", held_from.elapsed().as_secs_f32()) },
+        Some(why) => Check { name: "sustained", passed: false, detail: why.clone() },
+    });
+    // A second of audio at least, and some of it in the last ten seconds
+    // (where the hold was that long).
+    let flowed = |all: u64, last: Option<u64>| all >= 50 && last.is_none_or(|last| last > 0);
+    let (heard, heard_late) = (after.received - before.received, late.map(|late| after.received - late.received));
+    let (sent, sent_late) = (after.sent - before.sent, late.map(|late| after.sent - late.sent));
+    let said = |all: u64, last: Option<u64>| match last {
+        Some(last) => format!("{all} frames of 20 ms, {last} in the last 10s"),
+        None => format!("{all} frames of 20 ms"),
+    };
+    checks.push(Check { name: "audio in", passed: flowed(heard, heard_late), detail: said(heard, heard_late) });
+    checks.push(Check { name: "audio out", passed: mic == MicSource::Silence || flowed(sent, sent_late), detail: format!("{} written to the connection; what the other end heard is its own to say", said(sent, sent_late)) });
+    call.leave_and_wait().await;
+    Ok(report(&checks))
+}
+
+/// Print the checks and the verdict; `true` when all passed.
+fn report(checks: &[Check]) -> bool {
+    for check in checks {
+        println!("{} {}: {}", if check.passed { "PASS" } else { "FAIL" }, check.name, check.detail);
+    }
+    let passed = checks.iter().all(|check| check.passed);
+    println!("RESULT: {}", if passed { "PASS" } else { "FAIL" });
+    passed
 }

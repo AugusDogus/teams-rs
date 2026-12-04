@@ -24,7 +24,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -189,6 +189,27 @@ pub enum MicSource {
     Default,
     /// Send nothing (headless probing without a mic).
     Silence,
+    /// Send a steady tone made here, past the noise removal and the voice
+    /// gate (which would shut on it): for a check on a machine with no
+    /// microphone that the other end hears us (`call-probe answer`).
+    Tone,
+}
+
+/// Audio frames written to a call's connection and audio packets decoded
+/// from one, since the process started: what a check reads twice to see
+/// that sound is going each way ([`audio_counts`]).
+static AUDIO_SENT: AtomicU64 = AtomicU64::new(0);
+static AUDIO_RECEIVED: AtomicU64 = AtomicU64::new(0);
+
+/// How much audio has gone out and come in, in 20 ms frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioCounts {
+    pub sent: u64,
+    pub received: u64,
+}
+
+pub fn audio_counts() -> AudioCounts {
+    AudioCounts { sent: AUDIO_SENT.load(Ordering::Relaxed), received: AUDIO_RECEIVED.load(Ordering::Relaxed) }
 }
 
 enum Cmd {
@@ -1453,6 +1474,7 @@ fn net_loop(n: NetLoop) {
                                     remote_hang = remote_hang.saturating_sub(1);
                                 }
                                 remote_speaking.store(remote_hang > 0, Ordering::Relaxed);
+                                AUDIO_RECEIVED.fetch_add(1, Ordering::Relaxed);
                                 let (t, pk, sm) = rx_stats.get();
                                 rx_stats.set((t, pk + 1, sm + n));
                                 if t.elapsed() >= Duration::from_secs(2) {
@@ -1680,8 +1702,11 @@ fn net_loop(n: NetLoop) {
             let Some(p) = pt else { continue };
             let rtp_time = MediaTime::new(u64::from(f.rtp_ts), Frequency::FORTY_EIGHT_KHZ);
             last_ts = Some(f.rtp_ts);
-            if let Err(e) = writer.write(p, Instant::now(), rtp_time, f.data) {
-                log::debug!("writer.write: {e}");
+            match writer.write(p, Instant::now(), rtp_time, f.data) {
+                Ok(()) => {
+                    AUDIO_SENT.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(e) => log::debug!("writer.write: {e}"),
             }
             deadline = drain(&mut rtc, &mut decoder, &mut pcm);
         }
@@ -2004,6 +2029,16 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot
 struct AudioStreams {
     _out: Option<cpal::Stream>,
     _in: Option<cpal::Stream>,
+    _tone: Option<ToneStop>,
+}
+
+/// Ends a tone's thread when the streams it belongs to are dropped.
+struct ToneStop(Arc<AtomicBool>);
+
+impl Drop for ToneStop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What the audio threads share with the session: frames out, sound to
@@ -2063,7 +2098,53 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
     } else {
         None
     };
-    Ok(AudioStreams { _out: out, _in: input })
+    let tone = if mic == MicSource::Tone {
+        let over = Arc::new(AtomicBool::new(false));
+        let (shared, stop) = (shared.clone(), over.clone());
+        std::thread::Builder::new()
+            .name("teams-media-tone".into())
+            .spawn(move || {
+                if let Err(e) = tone_loop(shared, stop) {
+                    log::warn!("tone loop ended: {e:#}");
+                }
+            })
+            .context("spawning tone thread")?;
+        Some(ToneStop(over))
+    } else {
+        None
+    };
+    Ok(AudioStreams { _out: out, _in: input, _tone: tone })
+}
+
+/// [`MicSource::Tone`]: a 440 Hz tone at a quarter of full scale, a 20 ms
+/// frame every 20 ms by the clock, encoded with no silence suppression.
+fn tone_loop(shared: AudioShared, over: Arc<AtomicBool>) -> Result<()> {
+    let AudioShared { frame_tx, muted, stop, rtp_ts: rtp_ts_shared, .. } = shared;
+    let mut encoder = audiopus::coder::Encoder::new(audiopus::SampleRate::Hz48000, audiopus::Channels::Mono, audiopus::Application::Voip).context("opus encoder")?;
+    encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(32_000)).context("opus bitrate")?;
+    let step = std::f32::consts::TAU * 440.0 / SAMPLE_RATE as f32;
+    let (started, mut sent, mut phase) = (Instant::now(), 0u32, 0f32);
+    let mut opus_out = vec![0u8; 1500];
+    while !stop.load(Ordering::Relaxed) && !over.load(Ordering::Relaxed) {
+        let due = started + Duration::from_millis(20) * sent;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        sent += 1;
+        let frame: Vec<i16> = (0..OPUS_FRAME)
+            .map(|_| {
+                phase = (phase + step) % std::f32::consts::TAU;
+                (phase.sin() * 0.25 * 32767.0) as i16
+            })
+            .collect();
+        let ts = rtp_ts_shared.fetch_add(OPUS_FRAME as u32, Ordering::Relaxed);
+        if muted.load(Ordering::Relaxed) {
+            continue;
+        }
+        let n = encoder.encode(&frame, &mut opus_out).context("opus encode")?;
+        if frame_tx.send(Frame { rtp_ts: ts, data: opus_out[..n].to_vec() }).is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn audio_loop(opts: MediaOptions, shared: AudioShared, devices_rx: mpsc::Receiver<(Option<String>, Option<String>)>) -> Result<()> {
@@ -2076,7 +2157,7 @@ fn audio_loop(opts: MediaOptions, shared: AudioShared, devices_rx: mpsc::Receive
                 // Close first: the same device can't be opened twice, and the
                 // old encode thread must be gone before the new one starts.
                 drop(streams);
-                streams = AudioStreams { _out: None, _in: None };
+                streams = AudioStreams { _out: None, _in: None, _tone: None };
                 match open_audio_streams(&host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(), &shared) {
                     Ok(s) => {
                         log::info!("audio devices switched: mic={mic_device:?} speaker={speaker_device:?}");

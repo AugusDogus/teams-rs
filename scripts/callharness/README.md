@@ -53,6 +53,21 @@ Seen so far, both in `state/ref` on the server: the conference server's ring
 of a group call and the official client's acceptance of it (thirteen
 sections, each `a=setup:active`, cameras 10 to 13 `recvonly`).
 
-Not built yet: our own client as one of the accounts (a session for it, and a
-probe that waits for a ring and answers), and scenarios that pass or fail by
-themselves.
+Our client as one of the accounts: `call-probe answer` (2026-12-04) waits
+for a ring, answers it, keeps the call and exits 0 or 1 with a line a check:
+the ring, the answer, the connection kept for `PROBE_HOLD` seconds, audio in
+and audio out (20 ms frames decoded from and written to the connection,
+`media::audio_counts`). It sends a tone made in the engine
+(`MicSource::Tone`), so the machine needs no microphone; what the other end
+heard is for the browser's `chrome://webrtc-internals` to say. It answers
+only as the account `PROBE_ACCOUNT` names (an object id, held against the
+session's) and only a ring from `PROBE_FROM`; any other ring is left
+ringing. The session is the one under `XDG_CONFIG_HOME`, so a test
+account's lives in a directory of its own, apart from anyone's real one.
+While it is the one rung, the same account's browser stays closed, or both
+ring.
+
+Not built yet: a test account's session for it (no account has been signed
+in natively), and the scenarios that place the ring from a browser and read
+both ends. The answer mode has been run only as far as its refusals: no ring
+has reached it.
