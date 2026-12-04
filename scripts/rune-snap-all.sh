@@ -82,7 +82,7 @@ IMAGE="teams-build:$(sha256sum "$ROOT/scripts/remote-build.Dockerfile" | cut -c1
 # Under ui-rune/target, which the build's sync leaves alone. A prefs file
 # goes there too, so a set can be drawn under one the build didn't sync.
 OUT="ui-rune/target/rune-snap-all/$LABEL"
-ENVS="-e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1"
+ENVS="-e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1"
 if [ -n "$PREFS" ]; then
   ssh "$HOST" "mkdir -p '$DIR/ui-rune/target/rune-snap-all'"
   rsync -az "$ROOT/$PREFS" "$HOST:$DIR/ui-rune/target/rune-snap-all/$LABEL.prefs.json"
@@ -96,8 +96,9 @@ LOOP='
 set -u
 B=ui-rune/target/release/teams-rune
 [ -x "$B" ] || { echo "no $B: build it with scripts/remote-build.sh --rune --release" >&2; exit 1; }
-main=$("$B" --list-scenes)
-meeting=$("$B" --window meeting --list-scenes)
+main=$("$B" --list-scenes) || exit 1
+meeting=$("$B" --window meeting --list-scenes) || exit 1
+[ -n "$main" ] && [ -n "$meeting" ] || { echo "no scenes listed by $B" >&2; exit 1; }
 if [ -n "$ONLY" ]; then
   pick() { for s in $1; do case " $ONLY " in *" $s "*) echo "$s" ;; esac; done; }
   main=$(pick "$main"); meeting=$(pick "$meeting")

@@ -46,7 +46,7 @@ set -- "${ARGS[@]}"
 # `update <cargo update args>` changes the lockfile there (it comes back,
 # as after any build); nothing is fetched back either.
 CMD=build
-case "${1:-}" in test|update) CMD="$1"; shift ;; esac
+case "${1:-}" in test|check|update) CMD="$1"; shift ;; esac
 ARGS=("$@")
 if [ "$CMD" = build ] && [ ${#ARGS[@]} -eq 0 ]; then ARGS=(--release); fi
 PROFILE=debug

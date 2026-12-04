@@ -33,7 +33,7 @@ if [ "$REMOTE" = 0 ]; then
   # No Wayland or X connection: rune's GPU pick would otherwise ask the
   # user's compositor for its device. TEAMS_NO_PERSIST keeps the shared
   # cache untouched whatever the app grows to do.
-  env -u WAYLAND_DISPLAY -u DISPLAY TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 \
+  env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 \
     "$BIN" --snap "$OUT" --tree "$TREE" "${DEFAULTS[@]}" "$@"
 else
   [ -f "$ROOT/.remote-build.env" ] && . "$ROOT/.remote-build.env"
@@ -52,7 +52,7 @@ else
   # HOME in the container's own /tmp: no cache to read, nothing written to
   # a volume.
   ssh "$HOST" "mkdir -p '$DIR/$SNAPS' && rm -f '$DIR/$SNAPS/$NAME' '$DIR/$SNAPS/${NAME%.png}.json' \
-    && docker run --rm -v '$DIR':/work -e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 $IMAGE \
+    && docker run --rm -v '$DIR':/work -e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1 $IMAGE \
     ui-rune/target/$PROFILE/teams-rune --snap '$SNAPS/$NAME' --tree '$SNAPS/${NAME%.png}.json' ${DEFAULTS[*]}$QUOTED"
   rsync -az "$HOST:$DIR/$SNAPS/$NAME" "$OUT"
   rsync -az "$HOST:$DIR/$SNAPS/${NAME%.png}.json" "$TREE"
