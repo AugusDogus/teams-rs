@@ -21,6 +21,8 @@ use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
+pub(crate) const DRAFT_SLOT: &str = "cal-draft-slot";
+
 /// The time grid of `days` columns from `start`.
 pub fn view(s: &Teams, start: NaiveDate, days: i64, cx: &mut Cx<Teams>) -> El {
     let t = Look::current();
@@ -223,6 +225,24 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
                     .py(1.0)
                     .inert()
                     .child(text(label).font(ts(11.0, 600.0)).color(t.text)),
+            );
+        }
+    }
+    if let Some(form) = s.ui.layers.new_event_form.as_ref().filter(|form| form.compact) {
+        let draft = &form.draft;
+        let day = draft.start.date();
+        let column = (day - start).num_days();
+        if (0..days).contains(&column) {
+            let top = cal::hour_of(draft.start.time()) * HOUR_H;
+            let hours = (draft.end - draft.start).num_minutes() as f32 / 60.0;
+            let height = (hours * HOUR_H).clamp(0.0, 24.0 * HOUR_H - top);
+            let label = format!("{} – {}", draft.start.format("%-I:%M %p"), draft.end.format("%-I:%M %p"));
+            cols = cols.child(
+                col().key(DRAFT_SLOT)
+                    .pin(Some(column as f32 * colw + 2.0), Some(top), None, None)
+                    .size((colw - 4.0).max(0.0), height)
+                    .radius(5.0).fill(t.accent.alpha(0.22)).border(1.0, t.accent).px(4.0).py(1.0).inert()
+                    .child(text(label).font(ts(11.0, 600.0)).color(t.text).truncate()),
             );
         }
     }

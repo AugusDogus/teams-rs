@@ -315,12 +315,12 @@ impl Teams {
 
 /// The open layers over a window `size` points large, bottom first, to go
 /// after everything else at the window's root.
-pub fn view(s: &Teams, size: [f32; 2], mut camera_overlays: Vec<El>) -> Vec<El> {
+pub fn view(s: &Teams, size: [f32; 2], mut camera_overlays: Vec<El>, cx: &rune::Cx<Teams>) -> Vec<El> {
     let layers = Layer::STACK.into_iter().rev().filter(|&l| s.ui.layers.is_open(l)).filter_map(|l| {
         if l == Layer::MattingSetup {
             return s.ui.layers.matting_setup.as_ref().map(|setup| crate::call::backgrounds::view(setup, std::mem::take(&mut camera_overlays)));
         }
-        draw(s, l, size)
+        draw(s, l, size, cx)
     });
     // Not a layer in the GPUI app either: over them all while open.
     layers.chain(crate::reactions::new_emoji::view(s)).collect()
@@ -331,7 +331,7 @@ pub fn view(s: &Teams, size: [f32; 2], mut camera_overlays: Vec<El>) -> Vec<El> 
 /// `chrome::Dialog::build`), mounted at the window's root after
 /// everything else: kit overlays a layer builds (a Select's list) go in as
 /// that El's last children, so they draw over it unclipped.
-fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
+fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option<El> {
     match layer {
         // M7.
         Layer::MsgMenu => s.ui.layers.msg_menu.as_ref().map(|m| crate::menus::message::view(s, m)),
@@ -363,7 +363,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2]) -> Option<El> {
         Layer::EventFlyout => s.ui.layers.event_flyout.as_ref().map(|f| crate::calendar::event::flyout_view(s, f)),
         Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size[1])),
         Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(crate::calendar::event::menu_view),
-        Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size)),
+        Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size, cx)),
         Layer::EventPicker => {
             let picker = s.ui.layers.new_event_form.as_ref().and_then(|f| f.draft.picker.as_ref().map(|(which, at)| crate::new_event::picker_view(s, &f.draft, *which, at)));
             let suggestions = s.ui.layers.event_picker.as_ref().map(|sug| crate::new_event::suggestions_view(s, sug));

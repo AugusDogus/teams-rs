@@ -441,6 +441,28 @@ async fn resolve(client: &teams_core::api::TeamsClient, people: &[Person]) -> an
 }
 
 /// The form over the window `size` points large.
-pub fn view(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
-    if form.compact { details::compact(s, form) } else { details::form(s, form, size) }
+pub fn view(s: &Teams, form: &NewEventForm, size: [f32; 2], cx: &rune::Cx<Teams>) -> El {
+    if !form.compact {
+        return details::form(s, form, size);
+    }
+    let (window_width, window_height) = cx.window_size();
+    let width = details::COMPACT_WIDTH.min(window_width - 16.0);
+    let slot = crate::calendar::DRAFT_SLOT;
+    let mut placement = ("cal-new", rune::Side::Bottom);
+    if let Some([x, y, w, h]) = cx.window_layout(slot) {
+        // The gap plus Rune's eight-point window margin.
+        let margin = 12.0;
+        if x.max(window_width - x - w) >= width + margin {
+            placement = (slot, rune::Side::Right);
+        } else {
+            // Use the form's measured height when available. A long or offscreen slot can
+            // leave no vertical room. In that case the calendar's New button is the anchor.
+            let form_height = cx.layout_size("new-event-dialog").map_or(166.0, |[_, h]| h);
+            if y >= 0.0 && y + h <= window_height && y.max(window_height - y - h) >= form_height + margin {
+                placement = (slot, rune::Side::Bottom);
+            }
+        }
+    }
+    let (anchor, side) = placement;
+    details::compact(s, form, width, anchor, side)
 }

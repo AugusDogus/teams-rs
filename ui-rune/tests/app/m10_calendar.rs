@@ -382,6 +382,34 @@ fn blocking_out_empty_time_opens_a_new_event_for_it() {
     let draft = rt.state.new_event_draft().expect("the new event's form");
     assert_eq!((draft.start, draft.end), (at(day(29), 11, 0), at(day(29), 12, 30)));
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::NewEventForm));
+    let slot = rect(&rt, "cal-draft-slot");
+    let form = rect(&rt, "new-event-dialog");
+    assert!(form[0] + form[2] <= slot[0], "the form flips to the left of the Thursday slot");
+}
+
+#[test]
+fn the_compact_event_form_fits_beside_or_above_its_slot() {
+    let open = |size, day, hour| {
+        let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), size);
+        settle(&mut rt);
+        rt.update(|s, _| {
+            let start = at(day, hour, 0);
+            s.open_compact_event(start, start + chrono::Duration::minutes(30));
+        });
+        settle(&mut rt);
+        let slot = rect(&rt, "cal-draft-slot");
+        let form = rect(&rt, "new-event-dialog");
+        assert!(form[0] >= 0.0 && form[0] + form[2] <= size.0, "{size:?} {slot:?} {form:?}");
+        assert!(form[1] >= 0.0 && form[1] + form[3] <= size.1, "{size:?} {slot:?} {form:?}");
+        (slot, form)
+    };
+
+    let (slot, form) = open((1100.0, 760.0), day(26), 14);
+    assert!(form[0] >= slot[0] + slot[2], "room on the right: {slot:?} {form:?}");
+
+    let (slot, form) = open((720.0, 480.0), day(27), 10);
+    assert!(form[1] + form[3] <= slot[1] || form[1] >= slot[1] + slot[3],
+        "narrow window: {slot:?} {form:?}");
 }
 
 #[test]

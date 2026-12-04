@@ -18,7 +18,9 @@ use crate::look::Look;
 use crate::media::Pic;
 use crate::state::Teams;
 
-pub fn compact(s: &Teams, form: &NewEventForm) -> El {
+pub(super) const COMPACT_WIDTH: f32 = 410.0;
+
+pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &'static str, side: rune::Side) -> El {
     let t = Look::current();
     let title = TextInput::new(&s.ui.new_event.title)
         .placeholder("Add title")
@@ -37,7 +39,7 @@ pub fn compact(s: &Teams, form: &NewEventForm) -> El {
         .child(text(when).font(t.kit.ty.ui).color(t.secondary))
         .child(row().w_full().justify_end().items_center().gap(8.0).child(options).child(primary_button(form, &t)));
     Dialog::new("new-event", "New event", Teams::dismiss_top_layer)
-        .width(410.0).keep().child(body).build(&t)
+        .width(width).anchored(anchor, side).keep().child(body).build(&t)
 }
 
 /// The dialog, as `chrome::Dialog` draws one: "New event - Calendar" and

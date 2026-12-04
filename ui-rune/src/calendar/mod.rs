@@ -23,6 +23,7 @@ pub mod event;
 mod fetch;
 pub mod find;
 mod grid;
+pub(crate) use grid::DRAFT_SLOT;
 mod hatch;
 mod keys;
 mod month;

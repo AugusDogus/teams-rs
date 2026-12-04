@@ -305,7 +305,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let interaction = root.children(call)
         .children(crate::palette::view(s))
         .children(crate::forward::view(s, &t))
-        .children(crate::layers::view(s, size, call_menus))
+        .children(crate::layers::view(s, size, call_menus, cx))
         .children(crate::menus::field::view(s))
         .children(floating);
     col().w_full().h_full()

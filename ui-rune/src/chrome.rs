@@ -211,6 +211,7 @@ pub struct Dialog {
     title_with: Option<Box<dyn FnOnce(rune::TextStyle, Color) -> El>>,
     description: Option<String>,
     width: f32,
+    anchor: Option<(&'static str, Side)>,
     close: fn(&mut Teams),
     keep: bool,
     keys: Option<fn(&mut Teams, &KeyEvent) -> bool>,
@@ -220,7 +221,7 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new(key: impl Into<String>, title: impl Into<String>, close: fn(&mut Teams)) -> Dialog {
-        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
+        Dialog { key: key.into(), title: title.into(), title_with: None, description: None, width: 480.0, anchor: None, close, keep: false, keys: None, body: Vec::new(), floating: Vec::new() }
     }
 
     /// Draw the title with `f`, given the type and ink it would be set in
@@ -249,6 +250,12 @@ impl Dialog {
     /// The panel's widest (480 points by default, as the kit's).
     pub fn width(mut self, w: f32) -> Dialog {
         self.width = w;
+        self
+    }
+
+    /// Place the dialog beside a keyed element, with a transparent backdrop.
+    pub fn anchored(mut self, key: &'static str, side: Side) -> Dialog {
+        self.anchor = Some((key, side));
         self
     }
 
@@ -307,17 +314,21 @@ impl Dialog {
             Some(keys) => panel.on_key(move |s: &mut Teams, ev: &KeyEvent, _: &mut rune::Tx| keys(s, ev)),
             None => panel,
         };
-        // Over glass, what is behind is blurred as well (T3 Code's backdrop).
-        let scrim = el().key(format!("{}-scrim", self.key)).absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
-        let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
+        let content = if let Some((anchor, side)) = self.anchor {
+            vec![panel.w(self.width).anchored(anchor, side, Align::Start, 4.0)]
+        } else {
+            // Over glass, what is behind is blurred as well (T3 Code's backdrop).
+            let scrim = el().key(format!("{}-scrim", self.key)).absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
+            let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
+            vec![scrim, el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel)]
+        };
         el().key(format!("{}-layer", self.key))
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .transition(Transition::opacity())
             .motion(k.motion.overlay)
-            .child(scrim)
-            .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel))
+            .children(content)
             .children(self.floating)
     }
 }
