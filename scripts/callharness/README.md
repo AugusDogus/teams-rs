@@ -89,14 +89,44 @@ How it is put together:
   whatever arrives (the official client on both ends reads the same), so
   the far end is judged by packets.
 
+More words add to the call and to what is checked, as in `scenario.sh
+group video share mute`: our client sends its test pattern as a camera and
+the caller turns its own on (each end must decode the other's), shares its
+synthetic screen 28 s in (the caller must then be decoding two of our
+streams), and mutes 44 s in (it must send nothing from then, and the
+caller's roster must come to say "muted"). `ring.sh` reads the caller's
+`framesDecoded` in `chrome://webrtc-internals`.
+
+Where those stood when the build server stopped answering on 2026-12-04
+(15:00, mid-run; why is not known):
+- `mute` passes in both: `1to1 mute` by hand, `group video share mute`
+  for its mute.
+- `1to1 video`: the caller's browser decoded our camera (53 frames in 4 s).
+  Our share does not reach it: in a call between two people each side adds
+  video by an offer of its own, and ours makes none (the share's section
+  stayed inactive). Not built.
+- `group video share`: our client had signalled nothing of its video in a
+  call it answered (the caller decoded 0 frames). With the fixes below the
+  server took both descriptions (200) in the one run there was; what the
+  caller then decoded was not read before the server went away.
+- The caller's own camera was never seen to come on (`ring.sh` presses
+  "Turn camera on" as soon as the call is answered; in a call between two
+  the caller's next offer still said it only receives), so "video in" has
+  not passed anywhere.
+
 Found by these runs and fixed in `crates/call`: the conference server's
 ring ended 410 SdpParsingFailure on the stack's own answer, and is now
 answered in the web client's form (`sdp::as_the_web_client_answers`); a
 speaker that could not be opened ended the microphone too; and a one to
 one call sat "connecting" ten seconds after the answer, its media up,
 while the call's loop waited on `updateEndpointState`, which such a call
-answers 500 (it is posted off the loop now; the 500 is still unexplained,
-so the other end may not be told our mute there).
+answered 500. That request is posted off the loop now, and the 500 was
+ours: the state went with `endpointProperties.preheatProperties`, which
+the web client does not send there and such a call refuses; in the web
+client's form it is taken, and the caller's roster shows our mute. And a
+call we answered was never told our camera or share: the links for that
+come in the answer to our acceptance, which was thrown away, and the
+sections go by the offerer's mids (2, 5 to 13 and 3), not ours.
 
 Not built yet: the caller as our client (a ring placed natively), video
 and screen sharing in a scenario, a third live client (`sentry` cannot be

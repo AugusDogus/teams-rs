@@ -835,8 +835,28 @@ The conversation is told our endpoint's state and metadata by a task of
 its own (`endpoint_notes`): a call a person's client placed to us answers
 `updateEndpointState` with a 500 after ten seconds, and the call's loop
 waited on it, so an answered call sat "connecting" for ten seconds with
-its media up and a mute did nothing for as long. Why that call refuses
-the state is not known; the other end may not be told our mute there.
+its media up and a mute did nothing for as long. The 500 was for the
+state's `endpointProperties.preheatProperties`, which the web client's
+own state does not have (its calls of 2026-12-01: `additionalEndpointProperties`
+alone); sent in its form the state is taken in 0.2 s and the caller's
+roster shows our mute (`scenario.sh 1to1 mute`, and a group's).
+
+A call we answered is told our camera and share as one we joined is, by
+`updateMediaDescriptions` and `applyChannelParameters`, whose links come
+in the answer to our acceptance (`acknowledged_media_links`; a joined
+call's come in the other side's acceptance), with each section named by
+the offerer's mid (`RustMedia::wire_mid`: the server's ring numbers them
+2, 5 to 13 and 3, where ours are 1 to 9, 17 and 18), and the acceptance
+itself says what the seven sections that can send are doing, as the web
+client's does (`mediaContent.mediaDescriptions`, all receiving, request
+1). The streams to ask for (`x-source-streamid`) are read from the
+ring's offer. Before 2026-12-04 none of that was done, so nobody saw a
+camera or a share turned on in an answered group call, and no camera in
+it was asked for. Seen once since: the server taking both descriptions
+(200) and the call going on; what the others then saw was not, the build
+server having gone off the network mid-run. Sent with our own mids the
+server ended the call, InvalidUpdatedMediaDescriptions. Not built: video
+added to a call between two people, which takes an offer of our own.
 
 ### Finding people
 

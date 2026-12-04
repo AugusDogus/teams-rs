@@ -18,6 +18,13 @@
 //!   PROBE_RING_WAIT=<secs>      how long a ring is waited for (120)
 //!   PROBE_ANSWER_AFTER=<secs>   how long it rings before the answer (2)
 //!   PROBE_HOLD=<secs>           how long the call is kept (30)
+//!   PROBE_MUTE_AFTER=<secs>     mute that far into the call, and check that
+//!                               nothing is sent from then on
+//!   PROBE_CAMERA=test           send the test pattern as the camera once
+//!                               connected, and check its frames are made
+//!   PROBE_SHARE_AFTER=<secs>    share the screen that far into the call (the
+//!                               synthetic one, with TEAMS_DEBUG_SHARE=test)
+//!   PROBE_EXPECT_VIDEO=1        check that someone's camera arrives
 //! The session is the one under XDG_CONFIG_HOME, so a test account's is a
 //! directory of its own. Its microphone is the tone unless PROBE_MIC says.
 
@@ -247,10 +254,22 @@ async fn answer() -> Result<bool> {
     }
 
     // Kept for `hold` seconds: the state each second, the audio counted
-    // over the whole of it and over its last ten seconds.
+    // over the whole of it and over its last ten seconds, and what was
+    // asked for on the way (a mute, the camera, a share).
+    use teams_call::call::media::{audio_counts, CameraSource, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE};
+    let at = |name: &str| std::env::var(name).ok().and_then(|s| s.parse::<u64>().ok());
+    let (mute_after, share_after) = (at("PROBE_MUTE_AFTER"), at("PROBE_SHARE_AFTER"));
+    let camera = std::env::var("PROBE_CAMERA").is_ok();
+    let expect_video = std::env::var("PROBE_EXPECT_VIDEO").is_ok();
+    if camera {
+        call.set_camera(Some((CameraSource::TestPattern, Default::default())));
+    }
     let held_from = tokio::time::Instant::now();
-    let mut late = None;
+    let (mut late, mut at_mute, mut muted_from) = (None, None, None);
     let mut dropped = None;
+    // Each video slot's first and newest frame numbers.
+    let mut frames: std::collections::HashMap<usize, (u64, u64)> = Default::default();
+    let mut shared = false;
     for second in 1..=hold {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let now = state.borrow().clone();
@@ -258,26 +277,65 @@ async fn answer() -> Result<bool> {
             dropped = Some(format!("{now:?} after {second}s"));
             break;
         }
+        for (slot, frame) in call.video_frames() {
+            frames.entry(slot).or_insert((frame.seq, frame.seq)).1 = frame.seq;
+        }
+        if mute_after == Some(second) {
+            at_mute = Some(audio_counts());
+            call.set_muted(true);
+        }
+        // (Two seconds for what was already on its way out.)
+        if mute_after.map(|at| at + 2) == Some(second) {
+            muted_from = Some(audio_counts());
+        }
+        if share_after == Some(second) {
+            call.set_screen_share(true);
+        }
+        shared |= call.is_sharing();
         if second + 10 == hold {
-            late = Some(teams_call::call::media::audio_counts());
+            late = Some(audio_counts());
         }
     }
-    let after = teams_call::call::media::audio_counts();
+    let after = audio_counts();
     checks.push(match &dropped {
         None => Check { name: "sustained", passed: true, detail: format!("connected for {:.0}s", held_from.elapsed().as_secs_f32()) },
         Some(why) => Check { name: "sustained", passed: false, detail: why.clone() },
     });
     // A second of audio at least, and some of it in the last ten seconds
-    // (where the hold was that long).
+    // (where the hold was that long). What we sent is counted to the mute,
+    // where there was one.
     let flowed = |all: u64, last: Option<u64>| all >= 50 && last.is_none_or(|last| last > 0);
     let (heard, heard_late) = (after.received - before.received, late.map(|late| after.received - late.received));
-    let (sent, sent_late) = (after.sent - before.sent, late.map(|late| after.sent - late.sent));
+    let (sent, sent_late) = match at_mute {
+        Some(at_mute) => (at_mute.sent - before.sent, None),
+        None => (after.sent - before.sent, late.map(|late| after.sent - late.sent)),
+    };
     let said = |all: u64, last: Option<u64>| match last {
         Some(last) => format!("{all} frames of 20 ms, {last} in the last 10s"),
         None => format!("{all} frames of 20 ms"),
     };
     checks.push(Check { name: "audio in", passed: flowed(heard, heard_late), detail: said(heard, heard_late) });
     checks.push(Check { name: "audio out", passed: mic == MicSource::Silence || flowed(sent, sent_late), detail: format!("{} written to the connection; what the other end heard is its own to say", said(sent, sent_late)) });
+    if let Some(at) = mute_after {
+        checks.push(match muted_from {
+            Some(from) => Check { name: "mute", passed: after.sent == from.sent, detail: format!("{} frames written from two seconds after the mute at {at}s", after.sent - from.sent) },
+            None => Check { name: "mute", passed: false, detail: format!("the call did not last to the mute at {at}s") },
+        });
+    }
+    let made = |slot: usize| frames.get(&slot).map_or(0, |(first, last)| last - first);
+    if camera {
+        checks.push(Check { name: "camera out", passed: made(LOCAL_PREVIEW) >= 30, detail: format!("{} frames of the test pattern made", made(LOCAL_PREVIEW)) });
+    }
+    if let Some(at) = share_after {
+        checks.push(Check { name: "share out", passed: shared && made(LOCAL_SHARE) >= 10, detail: format!("sharing {}, {} frames of the screen made from {at}s", if shared { "began" } else { "never began" }, made(LOCAL_SHARE)) });
+    }
+    if expect_video {
+        let theirs = frames.iter().filter(|(slot, _)| ![LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE].contains(slot)).map(|(slot, (first, last))| (*slot, last - first)).max_by_key(|(_, n)| *n);
+        checks.push(match theirs {
+            Some((slot, n)) => Check { name: "video in", passed: n >= 30, detail: format!("{n} frames of a camera decoded on slot {slot}") },
+            None => Check { name: "video in", passed: false, detail: "no camera's frame was decoded".to_string() },
+        });
+    }
     call.leave_and_wait().await;
     Ok(report(&checks))
 }

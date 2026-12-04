@@ -450,6 +450,9 @@ pub struct RustMedia {
     offer: String,
     /// The video sections as negotiated.
     slots: VideoSlots,
+    /// The video sections' mids, by slot, where they are an offerer's (an
+    /// offer we answered): ours are `VideoSlots::mid`'s.
+    answered_mids: Option<Vec<String>>,
     recorder: Option<crate::call::record::Recorder>,
     cmd_tx: mpsc::Sender<Cmd>,
     /// The DTLS fingerprint of the peer (see [`crate::call::sdp::fingerprint`]),
@@ -637,6 +640,7 @@ impl RustMedia {
                 (mid, video_mids, Some(data_cid), offer_text, Some(pending), opts.slots)
             }
         };
+        let answered_mids = opts.remote_offer.is_some().then(|| video_mids.iter().map(|mid| mid.to_string()).collect());
         let peer = Mutex::new(opts.remote_offer.as_deref().and_then(crate::call::sdp::fingerprint));
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
         let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
@@ -727,6 +731,7 @@ impl RustMedia {
             _in_call: InCall::begin(),
             offer: offer_text,
             slots,
+            answered_mids,
             recorder,
             cmd_tx,
             peer,
@@ -755,6 +760,21 @@ impl RustMedia {
     /// The video sections as negotiated.
     pub fn slots(&self) -> VideoSlots {
         self.slots
+    }
+
+    /// The mid `slot`'s section goes by on the wire: the offerer's, where
+    /// this session answered an offer (the conference server's ring names
+    /// its sections 2, 5 to 13 and 3), else our own offer's.
+    pub fn wire_mid(&self, slot: usize) -> String {
+        match &self.answered_mids {
+            Some(mids) => mids.get(slot.wrapping_sub(1)).cloned().unwrap_or_else(|| slot.to_string()),
+            None => self.slots.mid(slot).to_string(),
+        }
+    }
+
+    /// [`Self::wire_mid`] of every slot, the first slot's first.
+    pub fn wire_mids(&self) -> Vec<String> {
+        self.slots.all().map(|slot| self.wire_mid(slot)).collect()
     }
 
     /// Make the encoder for `slot` ([`CAMERA_SLOT`] or the share slot) emit a

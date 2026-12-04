@@ -701,6 +701,9 @@ async fn run_call(
     let Bound { auth, trouter_base, chain_id, from, mut frames_rx, .. } = bound;
     let (answer_tx, mut answer_rx) = mpsc::unbounded_channel::<String>();
     let sig = Signalling { trouter_base: &trouter_base, http: &http, skype_token: &auth.skype_token, chain_id: &chain_id, from: &from };
+    // Where an answered call's video is signalled: told in the answer to
+    // our acceptance.
+    let mut answered_links: Option<MediaLinks> = None;
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         Target::Incoming(invite) => {
@@ -715,7 +718,10 @@ async fn run_call(
             let _ = state_tx.send(CallState::Ringing);
             let media = answer_media.clone().context("an incoming call keeps its media options")?;
             match ring_until_answered(&sig, invite, &attached, &mut control, &mut frames_rx, media).await? {
-                Some((call, answer)) => early_offer = Some((call, answer.clone(), answer)),
+                Some((call, answer, links)) => {
+                    answered_links = links;
+                    early_offer = Some((call, answer.clone(), answer));
+                }
                 None => {
                     let _ = state_tx.send(CallState::Ended);
                     return Ok(());
@@ -744,6 +750,8 @@ async fn run_call(
     };
     let mut mcp_rx = call.mcp_events();
     let mut slots = call.slots();
+    // Each slot's mid on the wire (an answered offer's are the offerer's).
+    let mut mids = call.wire_mids();
     if let Ok(mut l) = local.lock() {
         *l = Some(LocalMic {
             speaking: call.speaking_flag(),
@@ -767,7 +775,7 @@ async fn run_call(
         sdp_offer: shaped,
         media: slots
             .described()
-            .map(|i| MediaDescription { mid: slots.mid(i).to_string(), direction: "recvonly".into() })
+            .map(|i| MediaDescription { mid: wire_mid(&mids, i), direction: "recvonly".into() })
             .collect(),
         modalities: vec!["Audio".into(), "ScreenViewer".into()],
         from: from.clone(),
@@ -781,6 +789,13 @@ async fn run_call(
     // placed by the conversation request itself, and rings until the other
     // person's acceptance comes back over Trouter.
     let mut subs = subs;
+    // A call we answered names its video sections' streams in its offer
+    // (a call we join, in the answer to ours): without them no camera in
+    // it was ever asked for.
+    if let Some(invite) = &incoming {
+        subs.msids = slots.all().filter_map(|slot| Some((slot, sdp::source_stream_id(&invite.offer, &wire_mid(&mids, slot))?))).collect();
+        log::info!("video slots the caller's offer names: {:?} of {} ({} cameras)", subs.msids.keys().collect::<Vec<_>>(), slots.count(), slots.cameras);
+    }
     if !direct && incoming.is_none() {
         offered.store(slots.for_meeting(), std::sync::atomic::Ordering::Relaxed);
         let resp = calling_headers(
@@ -840,7 +855,7 @@ async fn run_call(
     let mut connected = false;
     // From the acceptance: where to POST updateMediaDescriptions and
     // applyChannelParameters (the video signaling).
-    let mut media_links: Option<MediaLinks> = None;
+    let mut media_links: Option<MediaLinks> = answered_links;
     let mut md_request_id: u32 = 1;
     let mut camera_on = false;
     // The camera and mute as last set, carried onto a renegotiated session.
@@ -944,6 +959,7 @@ async fn run_call(
                                     call.set_camera(true, source, background);
                                 }
                                 slots = call.slots();
+                                mids = call.wire_mids();
                                 mcp_rx = call.mcp_events();
                                 if let Ok(mut l) = local.lock() {
                                     *l = Some(LocalMic {
@@ -1131,7 +1147,7 @@ async fn run_call(
                             // no signaling
                         } else if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&sig, media_links.as_ref(), slots, camera_on, call.is_sharing(), md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, call.is_sharing(), md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -1142,7 +1158,7 @@ async fn run_call(
                         share_signaled = on;
                         if connected && media_links.is_some() {
                             md_request_id += 1;
-                            signal_video_state(&sig, media_links.as_ref(), slots, camera_on, on, md_request_id).await;
+                            signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, on, md_request_id).await;
                         } else {
                             video_signal_pending = true;
                         }
@@ -1161,7 +1177,7 @@ async fn run_call(
                 if connected && video_signal_pending && media_links.is_some() {
                     video_signal_pending = false;
                     md_request_id += 1;
-                    signal_video_state(&sig, media_links.as_ref(), slots, camera_on, call.is_sharing(), md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, call.is_sharing(), md_request_id).await;
                 }
                 if connected && subs.mcp {
                     let wanted: Vec<(usize, i64)> = subs
@@ -1192,7 +1208,7 @@ async fn run_call(
                     // closed): tell Teams the share slot is idle again.
                     share_signaled = false;
                     md_request_id += 1;
-                    signal_video_state(&sig, media_links.as_ref(), slots, camera_on, false, md_request_id).await;
+                    signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, false, md_request_id).await;
                 }
                 None
             }
@@ -1257,7 +1273,7 @@ fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, 
                         .json(&json!({"participants": {"from": from}, "endpointMetadata": {"holographicCapabilities": 3}}))
                         .send()
                         .await;
-                    said_of_endpoint("metadata", 1, asked, answer.map(|r| r.status()));
+                    said_of_endpoint("metadata", 1, &metadata_url, asked, answer.map(|r| r.status()));
                 }
             }
         }
@@ -1269,7 +1285,7 @@ async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted:
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let mut endpoint_state = json!({
         "endpointStateSequenceNumber": seq,
-        "endpointProperties": {"preheatProperties": 0}
+        "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}}
     });
     if let Some(m) = muted {
         endpoint_state["state"] = json!({"isMuted": m});
@@ -1282,17 +1298,19 @@ async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted:
     .json(&json!({"from": from, "endpointState": endpoint_state}))
     .send()
     .await;
-    said_of_endpoint("state", seq, asked, answer.map(|r| r.status()));
+    said_of_endpoint("state", seq, url, asked, answer.map(|r| r.status()));
 }
 
 /// The log's line on a request about our endpoint: how it was answered
 /// and how long that took, as a warning where it failed or was slow.
-fn said_of_endpoint(what: &str, seq: i64, asked: Instant, answer: reqwest::Result<reqwest::StatusCode>) {
+fn said_of_endpoint(what: &str, seq: i64, url: &str, asked: Instant, answer: reqwest::Result<reqwest::StatusCode>) {
     let took = asked.elapsed().as_secs_f32();
+    // (Where it was asked, without the query.)
+    let at = url.split('?').next().unwrap_or(url);
     match answer {
         Ok(status) if status.is_success() && took < 2.0 => log::debug!("endpoint {what} {seq}: {status} in {took:.1}s"),
-        Ok(status) => log::warn!("endpoint {what} {seq}: {status} in {took:.1}s"),
-        Err(e) => log::warn!("endpoint {what} {seq}: no answer in {took:.1}s ({e})"),
+        Ok(status) => log::warn!("endpoint {what} {seq}: {status} in {took:.1}s at {at}"),
+        Err(e) => log::warn!("endpoint {what} {seq}: no answer in {took:.1}s at {at} ({e})"),
     }
 }
 
@@ -1700,7 +1718,7 @@ fn drop_frame(call: &RustMedia, key: usize) {
 /// Tell the media controller which of our video channels are sending
 /// (updateMediaDescriptions) and cap what we send (applyChannelParameters),
 /// mirroring the web client.
-async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, slots: VideoSlots, camera_on: bool, sharing: bool, request_id: u32) {
+async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, slots: VideoSlots, wire_mids: &[String], camera_on: bool, sharing: bool, request_id: u32) {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let Some(links) = links else {
         log::warn!("video toggled before the call was accepted; no media links yet");
@@ -1710,14 +1728,14 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
         .described()
         .map(|i| {
             if i == CAMERA_SLOT && camera_on {
-                json!({"mid": slots.mid(i).to_string(), "direction": "sendrecv", "label": "main-video"})
+                json!({"mid": wire_mid(wire_mids, i), "direction": "sendrecv", "label": "main-video"})
             } else if i == slots.share() && sharing {
                 // The web client marks the presenter by a *sendonly*
                 // applicationsharing-video stream (its roster check is
                 // `direction === "sendonly"`); sendrecv wasn't forwarded.
-                json!({"mid": slots.mid(i).to_string(), "direction": "sendonly", "label": "applicationsharing-video"})
+                json!({"mid": wire_mid(wire_mids, i), "direction": "sendonly", "label": "applicationsharing-video"})
             } else {
-                json!({"mid": slots.mid(i).to_string(), "direction": "recvonly"})
+                json!({"mid": wire_mid(wire_mids, i), "direction": "recvonly"})
             }
         })
         .collect();
@@ -1731,10 +1749,10 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
     log::info!("updateMediaDescriptions: {:?}", r.map(|r| r.status()));
     let mut mids: Vec<String> = Vec::new();
     if camera_on {
-        mids.push(CAMERA_SLOT.to_string());
+        mids.push(wire_mid(wire_mids, CAMERA_SLOT));
     }
     if sharing {
-        mids.push(slots.mid(slots.share()).to_string());
+        mids.push(wire_mid(wire_mids, slots.share()));
     }
     if !mids.is_empty() {
         let (w, h, fps) = if sharing { (1920, 1920, 15) } else { (1280, 1280, 30) };
@@ -1748,6 +1766,11 @@ async fn signal_video_state(sig: &Signalling<'_>, links: Option<&MediaLinks>, sl
         ).json(&caps).send().await;
         log::info!("applyChannelParameters: {:?}", r.map(|r| r.status()));
     }
+}
+
+/// `slot`'s mid among a session's (`RustMedia::wire_mids`).
+fn wire_mid(mids: &[String], slot: usize) -> String {
+    mids.get(slot.wrapping_sub(1)).cloned().unwrap_or_else(|| slot.to_string())
 }
 
 /// Media-controller links handed to us in the acceptance.
@@ -2343,8 +2366,8 @@ async fn attach_incoming(sig: &Signalling<'_>, invite: &IncomingCall, trouter_ba
 }
 
 /// Ring until the person answers (media made from the caller's offer and
-/// the acceptance posted: `Some((media, our answer))`), declines, or the
-/// caller gives up (`None`, the call over).
+/// the acceptance posted: `Some((media, our answer, where video is
+/// signalled))`), declines, or the caller gives up (`None`, the call over).
 async fn ring_until_answered(
     sig: &Signalling<'_>,
     invite: &IncomingCall,
@@ -2352,7 +2375,7 @@ async fn ring_until_answered(
     control: &mut mpsc::UnboundedReceiver<CallControl>,
     frames_rx: &mut mpsc::UnboundedReceiver<String>,
     media: MediaOptions,
-) -> Result<Option<(RustMedia, String)>> {
+) -> Result<Option<(RustMedia, String, Option<MediaLinks>)>> {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     loop {
         tokio::select! {
@@ -2419,7 +2442,15 @@ async fn ring_until_answered(
     };
     let shaped = sdp::to_teams_answer(&answer, &invite.offer);
     log::info!("our answer, shaped:\n{shaped}");
-    log::debug!("our answer, shaped:\n{shaped}");
+    // The conference server's ring is accepted with what each section that
+    // can send is doing, as the web client's acceptance of one says it
+    // (seven sections, all receiving, request 1: its group call of
+    // 2026-12-01); a person's client's ring with none.
+    let slots = call.slots();
+    let described = slots.for_meeting().then(|| {
+        let descriptions: Vec<serde_json::Value> = slots.described().map(|slot| json!({"mid": call.wire_mid(slot), "direction": "recvonly"})).collect();
+        json!({"descriptions": descriptions, "requestId": 1})
+    });
     let base = sig.trouter_base.trim_end_matches('/');
     let call_link = |name: &str| format!("{base}/call/{name}/");
     let acceptance = json!({"callAcceptance": {
@@ -2456,6 +2487,10 @@ async fn ring_until_answered(
         "pstnContent": {"emergencyCallCountry": "", "platformName": SKYPE_CLIENT, "publicApiCall": false},
         "callKeepAliveInterval": null
     }});
+    let mut acceptance = acceptance;
+    if let Some(described) = described {
+        acceptance["callAcceptance"]["mediaContent"]["mediaDescriptions"] = described;
+    }
     let resp = calling_headers(
         http.post(&attached.accept_url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
         chain_id,
@@ -2470,7 +2505,27 @@ async fn ring_until_answered(
         bail!("accept returned {status}: {}", &text[..text.len().min(500)]);
     }
     log::debug!("acceptance acknowledged: {}", &text[..text.len().min(300)]);
-    Ok(Some((call, answer)))
+    let links = acknowledged_media_links(&text);
+    if links.is_none() {
+        log::warn!("the answer to our acceptance names no media links: a camera or a share cannot be told to this call");
+    }
+    Ok(Some((call, answer, links)))
+}
+
+/// The media links in the answer to our acceptance of a call
+/// (`callAcceptanceAcknowledgement.links`, as the web client's accept is
+/// answered: its group call of 2026-12-01). A call we place or join is
+/// told them in the other side's acceptance ([`extract_media_links`]); one
+/// we answered had none, so a camera or a share turned on in it was never
+/// told to the call, and nobody saw it (the harness's group ring,
+/// 2026-12-04).
+fn acknowledged_media_links(answer: &str) -> Option<MediaLinks> {
+    let parsed: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let links = parsed.pointer("/callAcceptanceAcknowledgement/links")?;
+    Some(MediaLinks {
+        update_media_descriptions: links.get("updateMediaDescriptions")?.as_str()?.to_string(),
+        apply_channel_parameters: links.get("applyChannelParameters")?.as_str()?.to_string(),
+    })
 }
 
 /// What creating a conversation returned: its controller, the meeting
@@ -2783,6 +2838,23 @@ mod roster_mute_tests {
 mod video_control_tests {
     use super::{video_controls_from_frame, VideoControl, parse_incoming, negotiation_from_frame};
     use crate::call::video_caps::VideoCaps;
+
+    /// The answer to our acceptance of a group call's ring says where its
+    /// video is signalled (the web client's accept, 2026-12-01); a one to
+    /// one call's says nothing of it.
+    #[test]
+    fn an_acceptances_answer_gives_the_media_links() {
+        let answer = r#"{"callAcceptanceAcknowledgement":{"links":{"applyChannelParameters":"https://x/cc/v1/mcProxy/a/959/","updateMediaDescriptions":"https://x/cc/v1/active/a/959/a"}}}"#;
+        let links = super::acknowledged_media_links(answer).expect("the links");
+        assert_eq!(links.apply_channel_parameters, "https://x/cc/v1/mcProxy/a/959/");
+        assert_eq!(links.update_media_descriptions, "https://x/cc/v1/active/a/959/a");
+        for none in ["", "{}", r#"{"callAcceptanceAcknowledgement":{"links":{"updateMediaDescriptions":"https://x/a"}}}"#] {
+            assert!(super::acknowledged_media_links(none).is_none(), "{none}");
+        }
+        // A slot's mid among a session's, and the slot's own number past them.
+        let mids: Vec<String> = ["2", "5", "6", "3"].iter().map(|m| m.to_string()).collect();
+        assert_eq!((super::wire_mid(&mids, 1), super::wire_mid(&mids, 4), super::wire_mid(&mids, 7)), ("2".to_string(), "3".to_string(), "7".to_string()));
+    }
 
     #[test]
     fn the_sfus_video_control_carries_what_the_viewers_can_take() {
