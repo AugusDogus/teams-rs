@@ -49,6 +49,8 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
     let mut save_kit = k.clone();
     save_kit.c.bg_icon_button_contrast = t.accent;
     save_kit.c.submit_fg = Color::WHITE;
+    save_kit.c.submit_highlight = Color::TRANSPARENT;
+    save_kit.elevation.button_contrast.clear();
     let actions = row().w_full().px(10.0).py(8.0).gap(8.0).items_center()
         .child(options).child(el().grow(1.0)).child(primary(form, &save_kit).h(32.0).px(16.0));
     let body = col().key("new-event-compact").w_full()
