@@ -79,15 +79,15 @@ fn the_three_day_view_pages_in_three_day_steps() {
 fn calendar_find_goes_to_a_date_and_can_start_a_named_event() {
     let mut rt = shown(CalView::Day);
     tap(&mut rt, "cal-find-open");
-    rt.update(|s, _| s.set_calendar_find_text("tomorrow"));
     settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Text("tomorrow".to_owned()), rune::Mods::default());
     testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
     settle(&mut rt);
     assert!(rt.find("calendar-find-input").is_none());
     assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Thu, Oct 29, 2026"));
     tap(&mut rt, "cal-find-open");
-    rt.update(|s, _| s.set_calendar_find_text("Design sync tomorrow 1pm"));
     settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Text("Design sync tomorrow 1pm".to_owned()), rune::Mods::default());
     testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
     settle(&mut rt);
     let draft = rt.state.new_event_draft().expect("the event form");

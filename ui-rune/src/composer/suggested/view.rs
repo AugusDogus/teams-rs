@@ -1,5 +1,5 @@
-use rune::{El, Key, TextEdit, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
+use rune::{El, Key, TextEdit, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
@@ -190,14 +190,13 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, t: &Look) -
         Outcome::Done => "Draft sent",
         Outcome::Dismissed => "Draft dismissed",
     };
-    let field = text_input(edit, t.kit.ty.ui)
-        .key("draft-feedback-text")
+    let field = TextInput::new(edit)
         .label("Draft feedback")
-        .grow(1.0)
-        .min_w(0.0)
-        .color(t.text)
-        .placeholder("Feedback for the draft writer", t.tertiary)
-        .on_input_key(move |s: &mut Teams, key, _| match key.key {
+        .plain()
+        .width(None)
+        .text_style(t.kit.ty.ui)
+        .placeholder("Feedback for the draft writer")
+        .on_key(move |s: &mut Teams, key, _| match key.key {
             Key::Tab => true,
             Key::Escape => {
                 s.composer_mut(pane).draft_feedback = None;
@@ -207,7 +206,11 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, t: &Look) -
             _ => false,
         })
         .on_edit(move |s: &mut Teams| &mut s.composer_mut(pane).draft_feedback_text)
-        .on_submit(move |s: &mut Teams, _| s.send_draft_feedback(pane));
+        .on_submit(move |s: &mut Teams, _| s.send_draft_feedback(pane))
+        .build(&t.kit)
+        .key("draft-feedback-text")
+        .grow(1.0)
+        .min_w(0.0);
     let submit = Button::new("Send feedback")
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
@@ -266,18 +269,14 @@ fn config_field(
     t: &Look,
     lens: fn(&mut crate::settings::SettingsUi) -> &mut TextEdit,
 ) -> El {
-    let field = text_input(edit, t.kit.ty.ui)
-        .w_full()
+    let field = TextInput::new(edit)
+        .width(None)
+        .text_style(t.kit.ty.ui)
         .label(label)
-        .color(t.text)
-        .placeholder(label, t.tertiary)
+        .placeholder(label)
         .on_edit(move |s: &mut Teams| lens(&mut s.ui.settings));
-    row()
-        .w_full()
-        .padding(8.0)
-        .radius(t.kit.radius.md)
-        .fill(t.kit.c.layer_02)
-        .child(if secure { field.secure() } else { field })
+    let field = if secure { field.secure() } else { field };
+    field.build(&t.kit)
 }
 
 impl Teams {

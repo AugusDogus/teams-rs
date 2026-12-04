@@ -5,16 +5,11 @@
 //! `render_attendee_suggestions`, a hover card). Drawn as rune-kit's
 //! PopupList draws its list (its rows, highlight, scroll area and raised
 //! surface, at rune-kit 07c369b `popup_list.rs` `build_list` and `build`),
-//! but ours: the kit's mounts a full-window scrim under the list whenever
-//! it is given a close (`overlay::scrim`), which takes the next press for
-//! itself, where the GPUI app's press does its job (a sidebar row opens,
-//! a message is pressed); and the kit's row label is text, which streamer
-//! mode can only scramble, where the GPUI app blurs a name
-//! (`Look::name_el`). Neither list takes the keyboard: the field keeps
-//! it, and each row keeps the field focused when pressed. A row is picked
-//! as the press on it goes down (the GPUI app's `on_mouse_down`), and the
-//! pointer over one only lights it (`menu::item`'s `hover`): the row the
-//! keyboard chose stays the one Enter puts in.
+//! with GPUI's input behavior. A press outside goes to the UI beneath
+//! the list. Each row keeps the field focused and picks on pointer down.
+//! Hover only lights a row, so Enter still picks the keyboard's selection.
+//! Rune-kit's `PopupList` picks on release and routes hover through the
+//! active selection. The names blur in streamer mode (`Look::name`).
 
 use rune::{Align, Color, Drag, El, GrowthSpec, Phase, ScrollSpec, Side, Transition, Tx, col, row};
 

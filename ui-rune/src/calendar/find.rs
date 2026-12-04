@@ -1,6 +1,6 @@
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
-use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use crate::{chrome::Dialog, look::Look, state::Teams, timers::Timer};
@@ -176,14 +176,14 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     if !find.open || s.ui.shell.view != AppView::Calendar {
         return None;
     }
-    let field = text_input(&find.edit, t.kit.ty.ui)
-        .key("calendar-find-input")
+    let field = TextInput::new(&find.edit)
         .label("Calendar search")
-        .placeholder("Search meetings or enter a date", t.tertiary)
-        .padding(8.0).w_full()
+        .placeholder("Search meetings or enter a date")
+        .width(None)
+        .text_style(t.kit.ty.ui)
         .on_edit(|s: &mut Teams| &mut s.ui.cal.find.edit)
-        .on_input_change(|s: &mut Teams, tx| s.calendar_words_changed(tx))
-        .on_input_key(|s: &mut Teams, event, tx| {
+        .on_change(|s: &mut Teams, tx| s.calendar_words_changed(tx))
+        .on_key(|s: &mut Teams, event, tx| {
             match event.key {
                 Key::Up => s.ui.cal.find.selected = s.ui.cal.find.selected.saturating_sub(1),
                 Key::Down => {
@@ -198,7 +198,9 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 tx.scroll_into_view_in("calendar-find-results", format!("calendar-hit-{}", s.ui.cal.find.selected));
             }
             true
-        });
+        })
+        .build(&t.kit)
+        .key("calendar-find-input");
     let hits = s.calendar_hits();
     let scope = match &find.remote {
         Some(Ok(_)) => {

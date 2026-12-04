@@ -1,7 +1,7 @@
 //! Select destinations and write an optional note before forwarding a message.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::api::Change;
 use teams_model::MessageVm;
 
@@ -147,14 +147,14 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
             .build(k)
     }));
     let query = s.ui.forward_query.text.trim().to_lowercase();
-    let search = text_input(&s.ui.forward_query, k.ty.ui)
-        .key("forward-targets")
+    let search = TextInput::new(&s.ui.forward_query)
         .label("To")
-        .w_full()
-        .color(t.text)
-        .placeholder("Search chats and channels", t.tertiary)
-        .single_line()
-        .on_edit(|s: &mut Teams| &mut s.ui.forward_query);
+        .width(None)
+        .text_style(k.ty.ui)
+        .placeholder("Search chats and channels")
+        .on_edit(|s: &mut Teams| &mut s.ui.forward_query)
+        .build(k)
+        .key("forward-targets");
     let results = s.chats_matching(&query, 8);
     let list = col()
         .key("forward-destinations")
@@ -181,7 +181,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .gap(6.0)
         .child(text("To").font(k.ty.small).color(t.secondary))
         .child(picked)
-        .child(row().padding(8.0).radius(k.radius.md).border(1.0, k.c.border_base).child(search))
+        .child(search)
         .child(list);
     let mut floating = Vec::new();
     let composer = crate::composer::view(s, Pane::Forward, None, t, &mut floating);
