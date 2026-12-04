@@ -1,12 +1,24 @@
 # AGENTS.md
 
-Guidance for agents working on **teams-client**, a native Linux Microsoft Teams
-client built with GPUI. Read this before making changes; it captures the
-non-obvious workflow and environment quirks that will otherwise waste your time.
+Guidance for agents working on **teams-client**, a native Microsoft Teams client.
+Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
+
+## Rune workflow
+
+- Read `ui-rune/docs/app.md` for UI conventions, Rune-kit components and the
+  upstream pin log. Shared code lives in `crates/`.
+- Build and test on the build machine with `scripts/remote-build.sh --rune`
+  and `scripts/remote-build.sh --rune test`. The Rune workspace has its own
+  lockfile and `ui-rune/target/`.
+- Verify UI changes with offline fixtures, for example
+  `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. Runs with the user's
+  live account must set both `TEAMS_NO_PERSIST=1` and `TEAMS_OBSERVER=1`.
+- For calls and meetings, start with `scripts/callharness/README.md`. The
+  harness uses dedicated test accounts.
 
 ## What this is
 
-A native GPUI desktop app that talks directly to the Teams middle-tier REST/WS
+A native desktop app that talks directly to the Teams middle-tier REST/WS
 APIs (same ones the web client uses). Auth is a captured MSAL refresh token that
 mints per-resource access tokens. Design language follows
 [Waku](https://github.com/egoist/waku) (GPL-3.0), so **this project is GPL-3.0**.
@@ -14,19 +26,18 @@ mints per-resource access tokens. Design language follows
 - `README.md` — user-facing overview + API surface.
 - `API_NOTES.md` — exact endpoints, auth audiences, request/response shapes.
 
-## Build & run
+## GPUI fallback build & run
 
 ```sh
-cargo build            # nightly toolchain is pinned in rust-toolchain.toml
-cargo run              # opens the real window on your session
+scripts/remote-build.sh --release
 ```
 
 - **Building elsewhere:** `scripts/remote-build.sh [--release] [--bin …]`
   syncs the tree to a machine of yours over ssh, builds it in an Arch
   container there (`scripts/remote-build.Dockerfile`) and fetches the result
   into `target/<profile>/`. Name the machine in a git-ignored
-  `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Use it when
-  the desktop is in use: a build takes its CPU, memory and GPU.
+  `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Run Cargo
+  builds and tests on the build machine.
 - **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
   gpui uses unstable features. Don't "fix" this by downgrading.
 - `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must

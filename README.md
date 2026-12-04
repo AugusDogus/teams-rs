@@ -1,15 +1,23 @@
 # teams-client
 
 A native Linux and macOS desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
-web stack), built with [GPUI](https://github.com/zed-industries/zed) and
-[gpui-component](https://github.com/longbridge/gpui-component).
+web stack). The [Rune](https://github.com/anomalyco/rune) app in `ui-rune/` is the
+focus of development. The original [GPUI](https://github.com/zed-industries/zed)
+app remains available as a fallback.
 
 It talks to the same middle-tier REST APIs the Teams web app uses. You sign in
 once through an embedded WebKit window; the app captures login cookies and uses
 them to obtain a refresh token, mint access tokens, and call the APIs directly. No
 browser stays running, and no local proxy server is involved.
 
-## Status
+## Rune development
+
+Build with `scripts/remote-build.sh --rune` and run the tests with
+`scripts/remote-build.sh --rune test`. To render an offline fixture, run
+`scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. See the
+[Rune app guide](ui-rune/docs/app.md) for UI behavior and the upstream pin log.
+
+## GPUI status
 
 Working client, verified against the live service:
 

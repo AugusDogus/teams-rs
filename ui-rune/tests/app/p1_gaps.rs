@@ -458,4 +458,3 @@ fn shift_f10_and_the_menu_key_open_the_focused_fields_menu() {
     settle(&mut rt);
     assert_eq!(menu(&rt), Some(Field::Palette), "the Menu key in the palette");
 }
-
