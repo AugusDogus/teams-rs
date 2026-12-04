@@ -58,11 +58,13 @@ pub fn view(s: &Teams, t: &Look) -> El {
                 && team.channels.iter().any(|channel| channel.id == item.thread_id)
                 && !model.prefs.muted_at(&crate::prefs::Prefs::team_key(&id), now)
         }).count();
-        let swatches = ["#507aa8", "#7a529b", "#367f68", "#a26852", "#927335", "#547388"];
         let ix = ids.binary_search(&id.as_str()).unwrap_or_default();
-        let fill = rune::color::hex(swatches[ix % swatches.len()]).unwrap_or(t.accent).mix(t.sidebar, if lit { 0.2 } else { 0.45 });
+        let hue = (ix as f32 * 0.381_966).fract();
+        let lightness = if (0.11..0.53).contains(&hue) { 0.36 } else { 0.45 };
+        let fill = crate::look::color(teams_model::theme::Rgba::hsla(hue, 0.5, lightness, 1.0))
+            .mix(t.sidebar, if lit { 0.2 } else { 0.45 });
         let face = el().size(38.0, 38.0).center().radius(if lit { 12.0 } else { 19.0 }).fill(fill)
-            .child(text(label).font(t.kit.ty.ui_medium).color(Color::WHITE))
+            .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)))
             .children((count > 0).then(|| {
                 el().min_w(16.0).h(16.0).px(3.0).center().radius(8.0).fill(t.accent)
                     .pin(None, None, Some(-3.0), Some(-3.0))
