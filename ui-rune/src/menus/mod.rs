@@ -42,6 +42,8 @@ pub struct MenusUi {
     pub rename: TextEdit,
     /// The new section dialog's name.
     pub section: TextEdit,
+    /// The number of days in the Add people dialog.
+    pub history_days: rune_kit::NumberFieldState,
     /// The avatar menu's status message, while it is edited.
     pub status_note: TextEdit,
     /// Where the pointer is for a person's card.
@@ -60,6 +62,7 @@ impl Default for MenusUi {
             notice: None,
             rename: TextEdit::new(""),
             section: TextEdit::new(""),
+            history_days: rune_kit::NumberFieldState::new(Some(f64::from(dialogs::DEFAULT_HISTORY_DAYS))),
             status_note: TextEdit::new(""),
             profile_hover: Default::default(),
             downloads_active: 0,

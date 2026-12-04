@@ -344,7 +344,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::ProfileCard => s.ui.layers.profile_card.as_ref().map(|p| crate::profile::view(s, p)),
         Layer::OrgModal => s.ui.layers.org_modal.as_ref().map(|m| crate::profile::org::view(s, m, size[1])),
         Layer::RenameDialog => s.ui.layers.rename_dialog.as_ref().map(|_| crate::menus::dialogs::rename_view(s)),
-        Layer::AddMemberDialog => s.ui.layers.add_member_dialog.as_ref().map(crate::menus::dialogs::add_member_view),
+        Layer::AddMemberDialog => s.ui.layers.add_member_dialog.as_ref().map(|d| crate::menus::dialogs::add_member_view(d, &s.ui.menus.history_days)),
         Layer::NewSectionDialog => s.ui.layers.new_section_dialog.as_ref().map(|d| crate::menus::dialogs::new_section_view(s, d)),
 
         // M8.

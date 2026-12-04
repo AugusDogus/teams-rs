@@ -120,9 +120,16 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     settle(&mut rt);
     assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Ruth Mbeki to the chat"));
     tap(&mut rt, "hist-days");
-    tap(&mut rt, "hist-more");
+    tap(&mut rt, "hist-count/stepper/increment");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(8)));
+    tap(&mut rt, "hist-count/value/input");
+    let select_all = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), logo: cfg!(target_os = "macos"), ..Mods::default() };
+    press(&mut rt, Key::Command('a'), select_all);
+    press(&mut rt, Key::Text("400".to_owned()), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(365)));
     tap(&mut rt, "hist-all");
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::All));
     tap(&mut rt, "add-member-add");

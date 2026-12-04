@@ -5,7 +5,7 @@
 //! through the gate.
 
 use rune::{El, Key, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 
@@ -25,6 +25,9 @@ pub struct RenameDialog {
 pub struct NewSectionDialog {
     pub conv: String,
 }
+
+pub(super) const DEFAULT_HISTORY_DAYS: u32 = 7;
+const MAX_HISTORY_DAYS: u32 = 365;
 
 /// Adding someone to a group, while the dialog asks how much history they
 /// see.
@@ -91,6 +94,7 @@ impl Teams {
     /// Ask how much history `person` is to see before adding them to
     /// `conv` (the palette's pick in its Add people mode).
     pub fn open_add_member_dialog(&mut self, conv: String, person: Person) {
+        self.ui.menus.history_days = NumberFieldState::new(Some(f64::from(DEFAULT_HISTORY_DAYS)));
         self.ui.layers.add_member_dialog = Some(AddMemberDialog { conv, person, history: HistoryShare::None });
     }
 
@@ -109,6 +113,9 @@ impl Teams {
     fn set_history(&mut self, history: HistoryShare) {
         if let Some(d) = self.ui.layers.add_member_dialog.as_mut() {
             d.history = history;
+            if !matches!(history, HistoryShare::Days(_)) {
+                self.ui.menus.history_days.set_value(Some(f64::from(DEFAULT_HISTORY_DAYS)));
+            }
         }
     }
 
@@ -176,15 +183,14 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
 }
 
 /// "Add … to the chat": how much of its history they see. The three
-/// choices are ours on the kit's tokens (a kit `RadioItem`'s label is a
-/// String, and one of these holds a stepper: gaps G12, G14).
-pub fn add_member_view(d: &AddMemberDialog) -> El {
+/// choices use custom radio rows so the days option can contain a kit NumberField.
+pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> El {
     let t = Look::current();
     let k = &t.kit;
     let mode = d.history;
     let days = match mode {
         HistoryShare::Days(n) => n,
-        _ => 7,
+        _ => DEFAULT_HISTORY_DAYS,
     };
     // A choice: a radio dot and its words, the whole row a target.
     let choice = |key: &str, words: &str, label: El, on: bool| {
@@ -192,22 +198,26 @@ pub fn add_member_view(d: &AddMemberDialog) -> El {
         k.interactive(row().key(key).role("radio").label(words.to_owned()).h(32.0).gap(10.0).items_center().px(16.0)).child(ring).child(label)
     };
     let words = |w: &str| text(w.to_owned()).font(k.ty.ui_compact).color(k.c.text_base);
-    let step = |key: &str, glyph: &'static str, what: &str, to: u32| {
-        Button::new(what)
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .label_with(move |font, ink| text(glyph).font(font).color(ink))
-            .on_press(move |s: &mut Teams| s.set_history(HistoryShare::Days(to)))
-            .build(k)
-            .key(key.to_owned())
-    };
+    let count = NumberField::new(history_days)
+        .label("Days of chat history")
+        .range(1.0..=f64::from(MAX_HISTORY_DAYS))
+        .integer()
+        .allow_empty(false)
+        .stepper(true)
+        .width(Some(92.0))
+        .on_edit(|s: &mut Teams| &mut s.ui.menus.history_days)
+        .on_change(|s: &mut Teams, value| {
+            if let Some(value) = value.filter(|v| (1.0..=f64::from(MAX_HISTORY_DAYS)).contains(v)) {
+                s.set_history(HistoryShare::Days(value as u32));
+            }
+        })
+        .build(k)
+        .key("hist-count");
     let days_label = row()
         .gap(6.0)
         .items_center()
         .child(words("Include history from the past"))
-        .child(step("hist-less", "−", "Fewer days", days.saturating_sub(1).max(1)))
-        .child(el().min_w(20.0).center().child(words(&days.to_string())))
-        .child(step("hist-more", "+", "More days", (days + 1).min(365)))
+        .child(count)
         .child(words(if days == 1 { "day" } else { "days" }));
     chrome::Dialog::new("add-member", format!("Add {} to the chat", t.shown(&d.person.display_name)), Teams::dismiss_top_layer)
         .description("How much of the chat's history should they see?")
