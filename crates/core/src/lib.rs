@@ -5,6 +5,8 @@
 pub mod api;
 pub mod auth;
 pub mod draft_feed;
+#[cfg(unix)]
+pub mod link_handoff;
 pub mod logging;
 pub mod notes;
 pub mod openvsx;
