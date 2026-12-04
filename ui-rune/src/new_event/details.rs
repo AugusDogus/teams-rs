@@ -50,12 +50,12 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
     save_kit.c.bg_icon_button_contrast = t.accent;
     save_kit.c.submit_fg = Color::WHITE;
     let actions = row().w_full().px(10.0).py(8.0).gap(8.0).items_center()
-        .child(options).child(el().grow(1.0)).child(primary(form, &save_kit));
+        .child(options).child(el().grow(1.0)).child(primary(form, &save_kit).h(32.0).px(16.0));
     let body = col().key("new-event-compact").w_full()
-        .child(col().w_full().px(8.0).pt(9.0).pb(4.0).child(title))
+        .child(col().w_full().px(8.0).pt(12.0).pb(4.0).child(title))
         .child(times)
         .children(quick_overlap(s, draft, &t))
-        .child(row().w_full().px(14.0).py(8.0).gap(10.0).items_center().child(online).child(online_text))
+        .child(row().w_full().px(14.0).h(36.0).gap(10.0).items_center().child(online).child(online_text))
         .child(el().w_full().h(1.0).fill(k.c.border_base))
         .child(actions);
     let panel = col().key("new-event-dialog").role("dialog").label("New event")
@@ -68,7 +68,9 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
 }
 
 fn quick_picker(key: &'static str, label: String, picker: EventPicker, k: &Kit) -> El {
-    let button = Button::new(label).variant(ButtonVariant::Outline).build(k).key(key);
+    let button = Button::new(label.clone()).variant(ButtonVariant::Outline)
+        .label_with(move |_, ink| text(label).font(rune::TextStyle { size: 13.0, weight: 400.0, ..crate::look::LABEL }).color(ink))
+        .build(k).key(key).h(28.0).px(8.0);
     crate::menus::opens_on_press_down(
         button,
         move |s: &mut Teams, at| s.open_event_picker_at(picker, key, at),
