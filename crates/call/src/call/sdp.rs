@@ -350,6 +350,15 @@ fn as_the_web_client_writes_audio(lines: Vec<String>) -> Vec<String> {
 /// One video section of a meeting's offer, in the web client's order (see
 /// [`as_the_web_client_writes_video`]).
 fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, out: &mut Vec<String>) {
+    write_video_section_as(lines, kind, mid, camera_cname, None, out)
+}
+
+/// [`write_video_section`]; with `offered` (the lines of the section of
+/// the conference server's offer this one answers) the section is our
+/// answer to it, as the web client writes its own
+/// ([`as_the_web_client_answers`]).
+fn write_video_section_as(lines: &[&str], kind: VideoSection, mid: usize, camera_cname: &str, offered_section: Option<&[&str]>, out: &mut Vec<String>) {
+    let answers = offered_section.is_some();
     let receives_only = matches!(kind, VideoSection::ReceiveOnly | VideoSection::MultiStream);
     let first = |prefix: &str| lines.iter().copied().find(|l| l.starts_with(prefix));
     let m: Vec<&str> = lines.first().map(|l| l.split_whitespace().collect()).unwrap_or_default();
@@ -380,7 +389,7 @@ fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cn
     for av1 in codecs.iter_mut().filter(|c| c.2.starts_with("AV1/")) {
         av1.3 = Some(AV1_FORMAT.to_string());
     }
-    if receives_only {
+    if receives_only && !answers {
         for (pt, resend, codec, format, after) in RECEIVE_ONLY_CODECS {
             if offered.contains(&pt) || offered.contains(&resend) {
                 continue;
@@ -395,7 +404,8 @@ fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cn
     out.push(format!("m=video {port} {proto} {}", pts.join(" ")));
     out.extend(first("c=").map(String::from));
     if kind == VideoSection::MultiStream {
-        out.push(format!("a=x-multi-stream:{MULTI_STREAMS} 1 1 1"));
+        // (An answer's stands for the one stream: the web client's own.)
+        out.push(format!("a=x-multi-stream:{} 1 1 1", if answers { 1 } else { MULTI_STREAMS }));
     }
     out.extend(first("a=x-signaling-fb:").map(String::from));
     match kind {
@@ -409,15 +419,20 @@ fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cn
         out.extend(format.iter().map(|f| format!("a=fmtp:{pt} {f}")));
         out.extend(resend.iter().map(|r| format!("a=fmtp:{r} apt={pt}")));
     }
-    out.push(format!("a=rtcp:{port}"));
+    if !answers {
+        out.push(format!("a=rtcp:{port}"));
+    }
     out.extend(VIDEO_FEEDBACK.iter().map(|f| format!("a=rtcp-fb:* {f}")));
     // The web client's extensions, where ours are among them under its
     // numbers (they are, by the engine's own numbering); else ours alone.
     let ours = named("a=extmap:");
     let among = ours.iter().all(|(id, address)| VIDEO_EXTENSIONS.iter().any(|(i, plain, _)| i == id && *plain == address.trim()));
-    match among {
-        true => out.extend(VIDEO_EXTENSIONS.iter().map(|(id, _, spelt)| format!("a=extmap:{id} {spelt}"))),
-        false => out.extend(ours.iter().map(|(id, address)| {
+    match (offered_section, among) {
+        // An answer's are the offer's own numbers: ours, each spelt as the
+        // offer spells it, and the layers' allocation where it is offered.
+        (Some(offered), _) => out.extend(extensions_as_offered(&ours, offered, true)),
+        (None, true) => out.extend(VIDEO_EXTENSIONS.iter().map(|(id, _, spelt)| format!("a=extmap:{id} {spelt}"))),
+        (None, false) => out.extend(ours.iter().map(|(id, address)| {
             let spelt = VIDEO_EXTENSIONS.iter().find(|(_, plain, _)| *plain == address.trim()).map_or(*address, |(_, _, spelt)| *spelt);
             format!("a=extmap:{id} {spelt}")
         })),
@@ -427,7 +442,11 @@ fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cn
     if !receives_only {
         out.extend(first("a=msid:").map(String::from));
     }
-    out.extend(lines.iter().copied().find(|l| matches!(*l, "a=sendrecv" | "a=recvonly" | "a=sendonly" | "a=inactive")).map(String::from));
+    match answers && receives_only {
+        // (The stack answers every section as one that sends too.)
+        true => out.push("a=recvonly".to_string()),
+        false => out.extend(lines.iter().copied().find(|l| matches!(*l, "a=sendrecv" | "a=recvonly" | "a=sendonly" | "a=inactive")).map(String::from)),
+    }
     out.extend(first("a=ice-ufrag:").map(String::from));
     out.extend(first("a=ice-pwd:").map(String::from));
     out.extend(first("a=fingerprint:").map(String::from));
@@ -447,11 +466,198 @@ fn write_video_section(lines: &[&str], kind: VideoSection, mid: usize, camera_cn
     );
     match receives_only {
         true => out.push(format!("a=ssrc:1 cname:{camera_cname}")),
-        false => out.extend(lines.iter().filter(|l| l.starts_with("a=ssrc")).map(|l| l.to_string())),
+        false => out.extend(lines.iter().filter(|l| l.starts_with("a=ssrc") && !(answers && names_a_stream(l))).map(|l| l.to_string())),
     }
     out.push("a=rtcp-mux".to_string());
     out.push("a=rtcp-rsize".to_string());
     out.extend(first("a=label:").map(String::from));
+}
+
+/// Whether an `a=ssrc:` line names its stream (`a=ssrc:<n> msid:…`), which
+/// the web client's answer says in the section's `a=msid:` alone.
+fn names_a_stream(line: &str) -> bool {
+    line.strip_prefix("a=ssrc:").and_then(|l| l.split_once(' ')).is_some_and(|(_, said)| said.starts_with("msid:"))
+}
+
+/// The address of the web client's own extension that its answer to the
+/// conference server names beside the ones it mirrors.
+const LAYERS_ALLOCATION: &str = "http://www.webrtc.org/experiments/rtp-hdrext/video-layers-allocation00-non-advertised";
+
+/// An answer's header extensions: `ours` (number, address), each spelt as
+/// the section it answers spells that number's (the conference server
+/// writes some addresses with backslashes, and the web client's answer
+/// gives them back so); with `layers`, the layers' allocation too where
+/// it is offered, under the offer's number and spelt plain, as the web
+/// client's answer has it.
+fn extensions_as_offered(ours: &[(&str, &str)], offered: &[&str], layers: bool) -> Vec<String> {
+    let plain = |address: &str| address.trim().replace('\\', "/");
+    let theirs: Vec<(&str, &str)> = offered.iter().filter_map(|l| l.strip_prefix("a=extmap:")).filter_map(|l| l.split_once(' ')).collect();
+    let mut out: Vec<String> = ours
+        .iter()
+        .map(|(id, address)| {
+            let spelt = theirs.iter().find(|(i, a)| i == id && plain(a) == address.trim()).map_or(*address, |(_, a)| a.trim());
+            format!("a=extmap:{id} {spelt}")
+        })
+        .collect();
+    if let (true, Some((id, _))) = (layers, theirs.iter().find(|(_, a)| plain(a) == LAYERS_ALLOCATION)) {
+        if !ours.iter().any(|(i, _)| i == id) {
+            out.push(format!("a=extmap:{id} {LAYERS_ALLOCATION}"));
+        }
+    }
+    out
+}
+
+/// The codecs the web client's answer to the conference server names
+/// after Opus, of those the server offered and by the server's numbers,
+/// less Satin and the redundant audio that goes with it (which nothing
+/// here decodes, and an answer naming them is sent them).
+const ANSWERED_AUDIO: [&str; 5] = ["G722/8000", "PCMU/8000", "PCMA/8000", "telephone-event/8000", "CN/8000"];
+
+/// Our answer's audio section as the web client answers the conference
+/// server: each codec under the name the offer gives its number (`OPUS`,
+/// where the stack writes `opus`), the offer's plain codecs after ours,
+/// the transport feedback on ours, the extensions spelt as offered, and
+/// no stream named on an `a=ssrc:` line.
+fn answer_audio(lines: &[&str], offered: &[&str]) -> Vec<String> {
+    let m: Vec<&str> = lines.first().map(|l| l.split_whitespace().collect()).unwrap_or_default();
+    let ["m=audio", port, proto, ours @ ..] = m.as_slice() else { return lines.iter().map(|l| l.to_string()).collect() };
+    let offered_as = |pt: &str| offered.iter().filter_map(|l| l.strip_prefix("a=rtpmap:")).filter_map(|l| l.split_once(' ')).find(|(p, _)| *p == pt).map(|(_, codec)| codec.trim());
+    let offered_pts: Vec<&str> = offered.first().map(|l| l.split_whitespace().skip(3).collect()).unwrap_or_default();
+    let more: Vec<&str> = ANSWERED_AUDIO.iter().filter_map(|codec| offered_pts.iter().copied().find(|pt| !ours.contains(pt) && offered_as(pt) == Some(*codec))).collect();
+    let pts: Vec<&str> = ours.iter().copied().chain(more.iter().copied()).collect();
+    let mut out = vec![format!("m=audio {port} {proto} {}", pts.join(" "))];
+    let extensions: Vec<(&str, &str)> = lines.iter().filter_map(|l| l.strip_prefix("a=extmap:")).filter_map(|l| l.split_once(' ')).collect();
+    for line in lines.iter().skip(1) {
+        if line.starts_with("a=rtcp-fb:") || line.starts_with("a=extmap:") || names_a_stream(line) {
+            continue;
+        }
+        if let Some((pt, codec)) = line.strip_prefix("a=rtpmap:").and_then(|l| l.split_once(' ')) {
+            out.push(format!("a=rtpmap:{pt} {}", offered_as(pt).unwrap_or(codec)));
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    out.extend(more.iter().filter_map(|pt| Some(format!("a=rtpmap:{pt} {}", offered_as(pt)?))));
+    out.extend(ours.first().map(|pt| format!("a=rtcp-fb:{pt} transport-cc")));
+    out.extend(extensions_as_offered(&extensions, offered, false));
+    out
+}
+
+/// A Teams-dialect SDP's lines by section: the session's first, then each
+/// `m=` section's.
+fn by_section<'a>(teams_sdp: &'a str, sep: &str) -> Vec<Vec<&'a str>> {
+    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in teams_sdp.split(sep) {
+        if line.starts_with("m=") {
+            sections.push(Vec::new());
+        }
+        if let (false, Some(last)) = (line.is_empty(), sections.last_mut()) {
+            last.push(line);
+        }
+    }
+    sections
+}
+
+/// Our answer to the conference server's offer (a group call's ring, a
+/// meeting's), written as the web client writes its answer to the same
+/// offer (its acceptance of a group call's ring, captured 2026-12-01):
+/// - the session as in a meeting's offer (`o=- …`, the attributes in its
+///   order, one stream group);
+/// - the audio under the offer's codec names with its plain codecs after
+///   ours ([`answer_audio`]);
+/// - each video section in the web client's order, with what it can
+///   receive on its H264, the feedback once for every payload,
+///   `a=rtcp-rsize`, and the extensions spelt as offered;
+/// - of the ten camera sections the last four receive only, as in the
+///   web client's own layout ([`crate::call::media::VideoSlots::MEETING`]):
+///   ssrc 1 under the cameras' CNAME, the range 1 to 1, and the last of
+///   them one stream of many instead of a range;
+/// - the data section in its order, without the message size.
+///
+/// The stack's own answer, with a few Teams lines, the server ended the
+/// call on within a second, 410 SdpParsingFailure (2026-12-01, and again
+/// on 2026-12-04 with the DTLS role already the web client's): every
+/// camera section said it sends, Opus was `opus` where the offer has
+/// `OPUS`, and the lines were the stack's. Which of those the server
+/// would not parse was not told apart.
+///
+/// An offer with one camera section is a person's client's, which takes
+/// the answer as it is: that answer is left alone.
+fn as_the_web_client_answers(teams_answer: &str, offer: &str) -> String {
+    let labels = section_labels(offer);
+    let cameras: Vec<usize> = (0..labels.len()).filter(|i| labels[*i] == "main-video").collect();
+    if cameras.len() < 2 {
+        return teams_answer.to_string();
+    }
+    let sep = line_sep(teams_answer);
+    let ends_with_break = teams_answer.ends_with(sep);
+    let mut sections = by_section(teams_answer, sep);
+    let session = sections.remove(0);
+    let offer_sep = line_sep(offer);
+    let mut offered = by_section(offer, offer_sep);
+    offered.remove(0);
+    if offered.len() != sections.len() {
+        return teams_answer.to_string();
+    }
+    // The web client's layout over the offer's camera sections: the last
+    // is one stream of many, the ones before it that only receive.
+    let layout = crate::call::media::VideoSlots::of_sections(cameras.len() + 1);
+    let sending = if layout.for_meeting() { cameras.len().saturating_sub(layout.receive_only + layout.spare) } else { cameras.len() };
+    let kind_of = |section: usize| match (labels[section].as_str(), cameras.iter().position(|c| *c == section)) {
+        ("main-video", Some(at)) if layout.for_meeting() && at + 1 == cameras.len() => Some(VideoSection::MultiStream),
+        ("main-video", Some(at)) if at >= sending => Some(VideoSection::ReceiveOnly),
+        ("main-video", _) => Some(VideoSection::Camera),
+        ("applicationsharing-video", _) => Some(VideoSection::Share),
+        _ => None,
+    };
+    let camera_cname = sections
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| labels[*i] == "main-video")
+        .flat_map(|(_, lines)| lines.iter())
+        .find_map(|l| l.strip_prefix("a=ssrc:").and_then(|l| l.split_once(" cname:")).map(|(_, cname)| cname))
+        .unwrap_or("-");
+
+    let mut out: Vec<String> = Vec::new();
+    let mut rest: Vec<&str> = Vec::new();
+    let (mut mixed, mut group) = (None, None);
+    for line in session {
+        if let Some(origin) = line.strip_prefix("o=") {
+            let f: Vec<&str> = origin.split_whitespace().collect();
+            match f.as_slice() {
+                [_, id, version, ..] => out.push(format!("o=- {id} {version} IN IP4 127.0.0.1")),
+                _ => out.push(line.to_string()),
+            }
+        } else if line == "a=extmap-allow-mixed" {
+            mixed = Some(line);
+        } else if line.starts_with("a=msid-semantic:") {
+            // (One group of streams, as its offers say.)
+        } else if line.starts_with("a=group:") {
+            group = Some(line);
+        } else if line.starts_with("a=") {
+            rest.push(line);
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.extend(mixed.map(String::from));
+    out.push("a=msid-semantic: WMS *".to_string());
+    out.extend(group.into_iter().chain(rest).map(String::from));
+
+    for (i, lines) in sections.iter().enumerate() {
+        let mid = lines.iter().find_map(|l| l.strip_prefix("a=mid:")).and_then(|m| m.trim().parse::<usize>().ok());
+        match (kind_of(i), mid, labels[i].as_str()) {
+            (Some(kind), Some(mid), _) => write_video_section_as(lines, kind, mid, camera_cname, Some(offered[i].as_slice()), &mut out),
+            (_, _, "main-audio") => out.extend(in_order(answer_audio(lines, &offered[i]), &AUDIO_ORDER)),
+            (_, _, "data") => out.extend(in_order(lines.iter().filter(|l| !l.starts_with("a=max-message-size:")).map(|l| l.to_string()).collect(), &DATA_ORDER)),
+            _ => out.extend(lines.iter().map(|l| l.to_string())),
+        }
+    }
+    let mut text = out.join(sep);
+    if ends_with_break {
+        text.push_str(sep);
+    }
+    text
 }
 
 /// The camera sections under one CNAME, the first's, as the web client
@@ -880,8 +1086,11 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
 /// Our answer to a caller's offer, in Teams' NGC dialect: the offer's
 /// shaping, with the caller's mids and section labels kept and rejected
 /// sections left at port 0 (see `shape`).
+///
+/// An answer to the conference server's offer is then written as the web
+/// client writes its own ([`as_the_web_client_answers`]).
 pub fn to_teams_answer(webrtc_answer: &str, callers_offer: &str) -> String {
-    shape(webrtc_answer, Some(callers_offer))
+    as_the_web_client_answers(&shape(webrtc_answer, Some(callers_offer)), callers_offer)
 }
 
 /// Build the SDP answer our WebRTC stack will accept for `set-remote-description`.
@@ -1462,6 +1671,68 @@ a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
         assert!(teams.contains("a=group:BUNDLE 1 2 5 6 7 8 9 10 11 12 13 3 4"), "the server's mids, in its order: {teams}");
         // An offer that names its roles is given none.
         assert_eq!(from_teams_offer(CALLER_OFFER).matches("a=setup:").count(), CALLER_OFFER.matches("a=setup:").count());
+    }
+
+    /// The server's ring is answered in the web client's form (its
+    /// acceptance of this ring, captured 2026-12-01, held against ours
+    /// section by section on 2026-12-04; the capture is not kept here).
+    #[test]
+    fn the_conference_servers_ring_is_answered_as_the_web_client_answers_it() {
+        let standard = from_teams_offer(SERVER_RING_OFFER);
+        let offer = str0m::change::SdpOffer::from_sdp_string(&standard).expect("str0m parses the server's offer");
+        let mut cfg = str0m::Rtc::builder().clear_codecs().enable_opus(true);
+        cfg.codec_config().add_h264(str0m::media::Pt::from(107u8), Some(str0m::media::Pt::from(99u8)), true, 0x42e01f);
+        let mut rtc = cfg.build(std::time::Instant::now());
+        let addr: std::net::SocketAddr = "192.168.1.9:40000".parse().unwrap();
+        rtc.add_local_candidate(str0m::Candidate::host(addr, "udp").unwrap());
+        let answer = rtc.sdp_api().accept_offer(offer).expect("str0m answers").to_sdp_string();
+        let teams = to_teams_answer(&answer, SERVER_RING_OFFER);
+        let sections: Vec<&str> = teams.split("\nm=").collect();
+        assert_eq!(sections.len(), 14, "{teams}");
+        let section = |mid: usize| sections.iter().copied().find(|s| s.lines().any(|l| l.trim() == format!("a=mid:{mid}"))).unwrap_or_else(|| panic!("no section with mid {mid}: {teams}"));
+        let has = |text: &str, line: &str| text.lines().any(|l| l.trim() == line);
+
+        // The session: its origin, one group of streams, the server's mids.
+        assert!(sections[0].contains("o=- ") && sections[0].contains(" IN IP4 127.0.0.1"), "{}", sections[0]);
+        assert!(has(sections[0], "a=msid-semantic: WMS *") && has(sections[0], "a=group:BUNDLE 1 2 5 6 7 8 9 10 11 12 13 3 4"), "{}", sections[0]);
+
+        // The audio: Opus under the offer's name for it, the offer's plain
+        // codecs after it by the offer's numbers, and neither Satin nor
+        // the redundant audio.
+        let audio = section(1);
+        assert!(audio.starts_with("audio 40000 RTP/SAVP 102 9 0 8 101 13"), "{audio}");
+        for line in ["a=rtpmap:102 OPUS/48000/2", "a=rtpmap:9 G722/8000", "a=rtpmap:101 telephone-event/8000", "a=rtpmap:13 CN/8000", "a=rtcp-fb:102 transport-cc", "a=sendrecv", "a=label:main-audio"] {
+            assert!(has(audio, line), "{line}: {audio}");
+        }
+        assert!(!audio.contains("opus/") && !audio.contains("SATIN") && !audio.contains("RED/"), "{audio}");
+        assert!(has(audio, "a=extmap:1 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time"), "spelt as the offer spells it: {audio}");
+        assert!(!teams.contains(" msid:"), "no a=ssrc line names a stream: {teams}");
+
+        // Six cameras that send and receive.
+        for mid in [2, 5, 6, 7, 8, 9] {
+            let camera = section(mid);
+            assert!(camera.starts_with("video 40000 RTP/SAVP 107 99"), "{camera}");
+            for line in ["a=sendrecv", "a=rtcp-fb:* goog-remb", "a=rtcp-fb:* transport-cc", "a=rtcp-fb:* nack pli", "a=rtcp-rsize", "a=rtcp-mux", "a=label:main-video"] {
+                assert!(has(camera, line), "mid {mid}, {line}: {camera}");
+            }
+            assert!(camera.contains("a=fmtp:107 ") && camera.contains(";max-fs=8160;max-mbps=244800;max-fps=3000"), "{camera}");
+            assert!(camera.contains("a=x-ssrc-range:") && camera.contains("a=msid:") && !camera.contains("a=rtcp-fb:107"), "{camera}");
+            assert!(has(camera, &format!("a=extmap:11 {LAYERS_ALLOCATION}")), "{camera}");
+            assert!(has(camera, "a=extmap:5 http:\\\\www.ietf.org\\id\\draft-holmer-rmcat-transport-wide-cc-extensions-01"), "{camera}");
+        }
+        // Three that only receive, and the one that is a stream of many.
+        for mid in [10, 11, 12, 13] {
+            let camera = section(mid);
+            assert!(has(camera, "a=recvonly") && !has(camera, "a=sendrecv") && !camera.contains("a=msid:"), "mid {mid}: {camera}");
+            assert_eq!(camera.lines().filter(|l| l.starts_with("a=ssrc")).count(), 1, "mid {mid}: {camera}");
+            assert!(camera.lines().any(|l| l.starts_with("a=ssrc:1 cname:")), "mid {mid}: {camera}");
+            assert_eq!(has(camera, "a=x-ssrc-range:1-1"), mid != 13, "mid {mid}: {camera}");
+            assert_eq!(has(camera, "a=x-multi-stream:1 1 1 1"), mid == 13, "mid {mid}: {camera}");
+        }
+        // The share sends and receives; the data section says no size.
+        assert!(has(section(3), "a=sendrecv") && has(section(3), "a=label:applicationsharing-video") && has(section(3), "a=rtcp-rsize"), "{}", section(3));
+        assert!(section(4).starts_with("x-data 40000 RTP/SAVP 127 126") && !section(4).contains("a=max-message-size") && has(section(4), "a=sctp-port:5000"), "{}", section(4));
+        assert_eq!(teams.matches("a=setup:active").count(), 13, "{teams}");
     }
 
     #[test]
