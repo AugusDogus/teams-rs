@@ -12,7 +12,6 @@
 //! goes through the write gate: an observer's snaps back and says so.
 
 use rune::{Color, Cursor, Drag, El, Phase, PointerPress, TextStyle, Tx, col, el, icon, row, text};
-use teams_core::api::Change;
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, CalDrag, CardTint, Placement, Released, RsvpMark};
 
@@ -315,25 +314,6 @@ impl Teams {
                 }
             }
         }
-    }
-
-    /// An event carried or stretched to `start`–`end`: the live copy shows
-    /// it there at once and asks Exchange (quietly, as the official
-    /// client's drag does), what is held dropped and the grid loading
-    /// again after; anywhere else
-    /// it stays where it was, and the notice says why.
-    pub(super) fn move_event(&mut self, event_id: String, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime, what: &'static str) {
-        if self.held(Change::Other).is_none() {
-            let c = &mut self.m.write().calendar;
-            for e in c.events.iter_mut().chain(c.own.iter_mut()).chain(c.shared.iter_mut()).filter(|e| e.id == event_id) {
-                e.start = start.and_local_timezone(chrono::Local).single();
-                e.end = end.and_local_timezone(chrono::Local).single();
-            }
-        }
-        self.write(what, Change::Other, move |client| async move { client.move_event_quietly(&event_id, start, end).await }, |s: &mut Teams, _, _| {
-            s.calendar_changed();
-            true
-        });
     }
 
     /// A press on event `e`'s card or row (keyed `key`): its flyout opens

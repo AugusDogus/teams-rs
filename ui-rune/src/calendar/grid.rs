@@ -255,6 +255,12 @@ impl Teams {
                 let day = start + Duration::days(col);
                 self.ui.cal.drag = Some(cal::CalDrag::create(col as usize, day, cal::minute_at(d.y)));
             }
+            Phase::Down if d.clicks == 2 => {
+                let col = ((d.x / colw).floor().max(0.0) as i64).min(days - 1);
+                let day = start + Duration::days(col);
+                let start = cal::at_minute(day, cal::minute_at(d.y).min(24 * 60 - 30));
+                self.open_compact_event(start, start + Duration::minutes(30));
+            }
             Phase::Down => {}
             Phase::Move => {
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
@@ -267,7 +273,7 @@ impl Teams {
                     return;
                 }
                 if let cal::Released::NewEvent(a, b) = drag.release() {
-                    self.open_new_event_at(Some((a, b)));
+                    self.open_compact_event(a, b);
                 }
             }
         }

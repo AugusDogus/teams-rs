@@ -17,7 +17,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use rune::{El, Tx, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 
 use crate::chrome;
@@ -182,7 +182,12 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
         .build(k)
         .key("notice-close");
     let words = text(&notice.text).key("notice-text").font(look::NOTE).color(k.c.text_base).wrap().shrink();
-    let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).child(close));
+    let action = s.calendar_history_action().map(|redo| {
+        Button::new(if redo { "Redo" } else { "Undo" }).variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small).on_press(move |s: &mut Teams| s.repeat_calendar_move(redo))
+            .build(k).key("calendar-move-action")
+    });
+    let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).child(close));
     Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }
 

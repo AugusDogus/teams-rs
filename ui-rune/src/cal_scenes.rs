@@ -24,6 +24,31 @@ fn at(day: NaiveDate, h: u32, m: u32) -> NaiveDateTime {
     day.and_hms_opt(h, m, 0).unwrap_or_default()
 }
 
+pub fn recurring_pairing(s: &mut Teams) {
+    let mut model = s.m.write();
+    let Some(pairing) = model.calendar.events.iter_mut().find(|event| event.id == "fx-ev-pairing") else { return };
+    pairing.series = true;
+    let mut next = pairing.clone();
+    next.id.push_str("-next");
+    next.start = next.start.map(|at| at + Duration::days(7));
+    next.end = next.end.map(|at| at + Duration::days(7));
+    model.calendar.events.push(next);
+}
+
+pub fn calendar_series(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    recurring_pairing(s);
+    s.open_calendar_find();
+    s.set_calendar_find_text("pairing");
+}
+
+pub fn calendar_compact(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    s.open_compact_event(at(today(), 14, 0), at(today(), 14, 30));
+    s.ui.new_event.title = rune::TextEdit::new("Design review");
+    s.ui.new_event.title.focused = true;
+}
+
 /// An event of the user's own calendar.
 pub fn event(id: &str, subject: &str, start: NaiveDateTime, end: NaiveDateTime) -> EventVm {
     let local = |t: NaiveDateTime| t.and_local_timezone(chrono::Local).single();

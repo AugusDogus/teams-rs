@@ -18,6 +18,28 @@ use crate::look::Look;
 use crate::media::Pic;
 use crate::state::Teams;
 
+pub fn compact(s: &Teams, form: &NewEventForm) -> El {
+    let t = Look::current();
+    let title = TextInput::new(&s.ui.new_event.title)
+        .placeholder("Add title")
+        .on_edit(|s: &mut Teams| &mut s.ui.new_event.title)
+        .build(&t.kit)
+        .key("ev-title")
+        .label("Event title")
+        .on_submit(|s: &mut Teams, _| s.send_new_event());
+    let when = format!("{} · {} – {}", form.draft.start.format("%a, %b %-d"),
+        form.draft.start.format("%-I:%M %p"), form.draft.end.format("%-I:%M %p"));
+    let options = Button::new("More options").variant(ButtonVariant::GhostMuted)
+        .disabled(form.sending).on_press(|s: &mut Teams| s.expand_event_form())
+        .build(&t.kit).key("ev-expand");
+    let body = col().key("new-event-compact").w_full().px(16.0).pb(16.0).gap(12.0)
+        .child(title)
+        .child(text(when).font(t.kit.ty.ui).color(t.secondary))
+        .child(row().w_full().justify_end().items_center().gap(8.0).child(options).child(primary_button(form, &t)));
+    Dialog::new("new-event", "New event", Teams::dismiss_top_layer)
+        .width(410.0).keep().child(body).build(&t)
+}
+
 /// The dialog, as `chrome::Dialog` draws one: "New event - Calendar" and
 /// its Close over the Details or Scheduler view, kept open by a press
 /// beside it (only Close and Escape close it; Escape closes an open

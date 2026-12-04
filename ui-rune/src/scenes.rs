@@ -667,6 +667,8 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("calendar", crate::cal_scenes::calendar),
     ("calendar-week", crate::cal_scenes::calendar_week),
     ("calendar-three-days", |s| *s = crate::cal_scenes::shown(teams_model::calendar::CalView::ThreeDays)),
+    ("calendar-compact", crate::cal_scenes::calendar_compact),
+    ("calendar-series", crate::cal_scenes::calendar_series),
     ("calendar-agenda", |s| {
         *s = crate::cal_scenes::shown(teams_model::calendar::CalView::WorkWeek);
         s.m.write().prefs.calendar_agenda_open = Some(true);

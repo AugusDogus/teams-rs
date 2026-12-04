@@ -19,12 +19,17 @@ impl Teams {
             return focused.is_some_and(|meeting| self.nudge_calendar_event(meeting, event));
         }
         if event.mods.ctrl || event.mods.cmd {
+            if matches!(key, Key::Command('z' | 'Z')) {
+                self.repeat_calendar_move(event.mods.shift);
+                return true;
+            }
             if matches!(key, Key::Command('d')) && !event.mods.shift
                 && let Some(meeting) = focused
                 && let Some((start, end)) = meeting.start.zip(meeting.end).filter(|_| !meeting.all_day)
             {
-                self.open_new_event_at(Some((start.naive_local(), end.naive_local())));
-                self.ui.new_event.title.text = meeting.subject;
+                self.open_compact_event(start.naive_local(), end.naive_local());
+                self.ui.new_event.title = rune::TextEdit::new(&meeting.subject);
+                self.ui.new_event.title.focused = true;
                 return true;
             }
             return false;
@@ -48,7 +53,15 @@ impl Teams {
                 "m" => self.set_cal_view(CalView::Month),
                 "a" => self.toggle_calendar_agenda(),
                 "g" | "/" => self.open_calendar_find(),
-                "n" | "c" => self.open_new_event(),
+                "n" => self.open_new_event(),
+                "c" => {
+                    let now = self.ui.cal.now;
+                    let (first, last) = self.ui.cal.range();
+                    let day = if (first..last).contains(&now.date()) { now.date() } else { self.ui.cal.anchor };
+                    if let Some(start) = day.and_hms_opt((now.hour() + 1).min(23), 0, 0) {
+                        self.open_compact_event(start, start + Duration::minutes(30));
+                    }
+                }
                 _ => return false,
             },
             _ => return false,

@@ -1,9 +1,11 @@
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Utc};
-use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, text, text_input};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
+use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use crate::{chrome::Dialog, look::Look, state::Teams, timers::Timer};
+
+type Series = (String, Option<u32>);
 
 #[derive(Default)]
 pub struct Find {
@@ -11,13 +13,45 @@ pub struct Find {
     edit: TextEdit,
     seq: u64,
     selected: usize,
+    expanded: Option<Series>,
     remote: Option<anyhow::Result<Vec<EventVm>>>,
 }
 
 enum Hit {
     Date(NaiveDate),
     Create(String, NaiveDateTime, NaiveDateTime),
-    Event(EventVm),
+    Event { event: EventVm, series: Option<Series>, more: usize },
+}
+
+fn event_hits(events: Vec<&EventVm>, expanded: Option<&Series>) -> Vec<Hit> {
+    let mut groups: Vec<(Option<Series>, Vec<&EventVm>)> = Vec::new();
+    for event in events {
+        let key = event.series.then(|| {
+            let subject = event.subject.strip_prefix("Canceled: ")
+                .or_else(|| event.subject.strip_prefix("Canceled event: ")).unwrap_or(&event.subject);
+            (subject.to_lowercase(), event.start.map(|at| at.num_seconds_from_midnight() / 60))
+        });
+        match groups.iter_mut().find(|(existing, _)| key.is_some() && *existing == key) {
+            Some((_, group)) => group.push(event),
+            None => groups.push((key, vec![event])),
+        }
+    }
+    let mut hits = Vec::new();
+    for (series, mut group) in groups.into_iter().take(8) {
+        if let Some(active) = group.iter().position(|event| !event.cancelled) {
+            group[..=active].rotate_right(1);
+        }
+        let more = group.len() - 1;
+        let open = series.is_some() && series.as_ref() == expanded;
+        let mut group = group.into_iter();
+        if let Some(event) = group.next() {
+            hits.push(Hit::Event { event: event.clone(), series, more });
+        }
+        if open {
+            hits.extend(group.take(12).map(|event| Hit::Event { event: event.clone(), series: None, more: 0 }));
+        }
+    }
+    hits
 }
 
 impl Teams {
@@ -28,6 +62,7 @@ impl Teams {
         find.edit.focused = true;
         find.seq += 1;
         find.selected = 0;
+        find.expanded = None;
         find.remote = None;
     }
 
@@ -40,6 +75,7 @@ impl Teams {
         let find = &mut self.ui.cal.find;
         find.seq += 1;
         find.selected = 0;
+        find.expanded = None;
         find.remote = None;
         self.ui.timers.arm(self.ui.clock.now() + 0.3, Timer::CalFind(find.seq));
         self.wake_for_timers(tx);
@@ -104,7 +140,7 @@ impl Teams {
             let time = e.start.map_or(0, |start| start.timestamp());
             (!future, if future { time } else { -time })
         });
-        hits.extend(events.into_iter().take(20).cloned().map(Hit::Event));
+        hits.extend(event_hits(events, find.expanded.as_ref()));
         hits
     }
 
@@ -115,12 +151,12 @@ impl Teams {
         let day = match hit {
             Hit::Date(day) => day,
             Hit::Create(title, start, end) => {
-                self.open_new_event_at(Some((start, end)));
+                self.open_compact_event(start, end);
                 self.ui.new_event.title = TextEdit::new(&title);
                 self.ui.new_event.title.focused = true;
                 start.date()
             }
-            Hit::Event(event) => {
+            Hit::Event { event, .. } => {
                 let day = event.start.map_or(self.ui.cal.anchor, |start| start.date_naive());
                 self.open_event(event);
                 day
@@ -177,18 +213,30 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let results = col().key("calendar-find-results").w_full().max_h(320.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .children(hits.into_iter().enumerate().map(|(index, hit)| {
+            let mut expand = None;
             let label = match hit {
                 Hit::Date(day) => format!("Go to {}", day.format("%A, %B %-d, %Y")),
                 Hit::Create(name, start, _) => format!("Create {} · {}", t.shown(&name), start.format("%b %-d, %-I:%M %p")),
-                Hit::Event(event) => match event.start {
-                    Some(time) => format!("{} · {}", t.shown(&event.subject), time.format("%b %-d, %-I:%M %p")),
-                    None => t.shown(&event.subject).into_owned(),
-                },
+                Hit::Event { event, series, more } => {
+                    if let Some(series) = series.filter(|_| more > 0) {
+                        let label = if find.expanded.as_ref() == Some(&series) { "Show fewer".to_owned() } else { format!("{more} more") };
+                        expand = Some(Button::new(label).variant(ButtonVariant::GhostMuted)
+                            .on_press(move |s: &mut Teams| {
+                                let expanded = &mut s.ui.cal.find.expanded;
+                                *expanded = (expanded.as_ref() != Some(&series)).then(|| series.clone());
+                            }).build(&t.kit).key(format!("calendar-series-{index}")));
+                    }
+                    match event.start {
+                        Some(time) => format!("{} · {}", t.shown(&event.subject), time.format("%b %-d, %-I:%M %p")),
+                        None => t.shown(&event.subject).into_owned(),
+                    }
+                }
             };
-            Button::new(label).variant(ButtonVariant::GhostMuted)
+            let pick = Button::new(label).variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut Teams| s.take_calendar_hit(index))
-                .build(&t.kit).key(format!("calendar-hit-{index}")).w_full()
-                .fill(if index == selected { t.row_active } else { rune::Color::TRANSPARENT })
+                .build(&t.kit).key(format!("calendar-hit-{index}")).grow(1.0).min_w(0.0)
+                .fill(if index == selected { t.row_active } else { rune::Color::TRANSPARENT });
+            row().key(format!("calendar-hit-row-{index}")).w_full().child(pick).children(expand)
         }));
     Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false)
         .width(525.0)

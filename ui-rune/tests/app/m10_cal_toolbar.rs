@@ -93,6 +93,26 @@ fn calendar_find_goes_to_a_date_and_can_start_a_named_event() {
     let draft = rt.state.new_event_draft().expect("the event form");
     assert_eq!(draft.start.to_string(), "2026-10-29 13:00:00");
     assert_eq!(rt.state.ui.new_event.title.text, "Design sync");
+    assert!(rt.find("new-event-compact").is_some());
+    tap(&mut rt, "ev-expand");
+    settle(&mut rt);
+    assert!(rt.find("new-event-compact").is_none());
+    assert_eq!(rt.state.ui.new_event.title.text, "Design sync");
+    assert_eq!(rt.state.new_event_draft().expect("expanded form").start.to_string(), "2026-10-29 13:00:00");
+}
+
+#[test]
+fn calendar_find_expands_recurring_results_without_opening_the_meeting() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| fx::recurring_pairing(s));
+    tap(&mut rt, "cal-find-open");
+    rt.update(|s, _| s.set_calendar_find_text("pairing"));
+    settle(&mut rt);
+    assert!(rt.find("calendar-hit-1").is_none());
+    tap(&mut rt, "calendar-series-0");
+    settle(&mut rt);
+    assert!(rt.find("calendar-hit-1").is_some());
+    assert!(rt.state.ui.layers.event_modal.is_none());
 }
 
 #[test]

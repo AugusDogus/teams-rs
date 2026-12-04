@@ -26,6 +26,7 @@ mod grid;
 mod hatch;
 mod keys;
 mod month;
+mod moves;
 pub mod toolbar;
 
 use std::collections::{HashMap, HashSet};
@@ -153,6 +154,7 @@ pub struct Press {
 /// The calendar's own state in the window.
 pub struct CalUi {
     pub view: CalView,
+    pub(super) moves: moves::History,
     pub find: find::Find,
     pub focus: Option<String>,
     /// The day the views are around.
@@ -186,6 +188,7 @@ impl Default for CalUi {
         let now = wall.now(0.0);
         CalUi {
             view: CalView::WorkWeek,
+            moves: moves::History::default(),
             find: find::Find::default(),
             focus: None,
             anchor: now.date(),
