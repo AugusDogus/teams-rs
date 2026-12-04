@@ -33,6 +33,23 @@ fn opened() -> Runtime<Teams> {
 }
 
 #[test]
+fn the_event_date_picker_can_pick_in_the_next_month() {
+    let mut rt = shown();
+    tap(&mut rt, "cal-new");
+    settle(&mut rt);
+    tap(&mut rt, "ev-preview-day");
+    settle(&mut rt);
+    tap(&mut rt, "ev-next-month");
+    settle(&mut rt);
+    tap(&mut rt, "ev-day-2026-11-30");
+    settle(&mut rt);
+    let draft = rt.state.new_event_draft().expect("the form");
+    assert_eq!(draft.start.date(), NaiveDate::from_ymd_opt(2026, 11, 30).expect("valid date"));
+    assert_eq!((draft.end - draft.start).num_minutes(), 30);
+    assert!(draft.picker.is_none());
+}
+
+#[test]
 fn new_opens_the_form_on_the_next_half_hour_its_title_taking_keys() {
     let rt = opened();
     let draft = rt.state.new_event_draft().expect("the form");

@@ -334,7 +334,6 @@ fn new_events_times_switches_and_days_take_the_keyboard() {
     let day = start.date();
     assert_eq!(focused(&rt).and_then(|e| e.key), Some(format!("ev-day-{day}")));
     key(&mut rt, Key::Right);
-    key(&mut rt, Key::Right);
     key(&mut rt, Key::Enter);
     let picked = rt.state.new_event_draft().map(|d| d.start.date()).expect("the form");
     assert_eq!(picked, day + chrono::Duration::days(1));

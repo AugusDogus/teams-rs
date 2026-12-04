@@ -19,6 +19,7 @@ mod scheduler;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use rune::{El, TextEdit};
+use rune_kit::DatePickerState;
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 use teams_model::new_event::{self as ne, EventFields, EventPicker, EventView, NewEventDraft};
@@ -66,6 +67,7 @@ pub struct NewEventUi {
     /// where the picker opens (the GPUI app's `open_event_picker(which,
     /// e.position)`); none when the keyboard opened it, under its control.
     pub picker_at: Option<(f32, f32)>,
+    pub(super) date_picker: DatePickerState,
 }
 
 /// The key of the day preview's scrolling body.
@@ -309,6 +311,16 @@ impl Teams {
         self.ui.new_event.picker_at = at;
         // A date picker rings today as of now.
         self.set_calendar_clock();
+        if let Some(draft) = self.new_event_draft() {
+            let date = match which {
+                EventPicker::StartDate => Some(draft.start.date()),
+                EventPicker::EndDate => Some(draft.end.date()),
+                _ => None,
+            };
+            if let Some(date) = date {
+                self.ui.new_event.date_picker = DatePickerState::new(pickers::date_value(date));
+            }
+        }
         if let Some(d) = self.draft_mut() {
             d.open_picker(which, anchor.to_owned());
         }

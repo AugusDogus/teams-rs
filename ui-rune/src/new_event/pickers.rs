@@ -6,17 +6,15 @@
 //! repeats, the calendar, and the attendance and options switches; and
 //! the people suggested for an attendee field, under it.
 
-use chrono::Datelike;
-use rune::{Align, Color, El, ScrollSpec, Side, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, MenuEntry, MenuItem};
-use teams_model::calendar::{self as cal, WEEKDAY_LETTERS};
+use chrono::{Datelike, NaiveDate};
+use rune::{Align, El, ScrollSpec, Side, Tx, col, el, text};
+use rune_kit::{DatePicker, DateValue, MenuEntry, MenuItem};
 use teams_model::new_event::{self as ne, EventPicker, NewEventDraft, Repeat, ShowAs};
 
 use super::Suggestions;
 use super::details::{face, switch};
 use crate::calendar::menu_layer;
 use crate::chrome;
-use crate::icons;
 use crate::look::{self, Look};
 use crate::menus::Place;
 use crate::state::Teams;
@@ -53,8 +51,7 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
 /// series repeats, the calendar) are rune_kit's Menu (`menus::kit_menu`,
 /// keyed `event-picker`); the time lists (a 280 point list scrolling,
 /// which a kit Menu has no height for), the switches (rows of their own,
-/// G5) and the month of days stay ours (`calendar::menu_layer`), taking
-/// the keyboard as the kit's.
+/// G5) use `calendar::menu_layer`, which also hosts the kit's DatePicker.
 pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, anchor: &str) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -71,7 +68,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
     };
     let items = |list: Vec<MenuItem>| list.into_iter().map(MenuEntry::item).collect::<Vec<_>>();
     let panel: El = match which {
-        EventPicker::StartDate | EventPicker::EndDate => chrome::floating(&t, col().radius(k.radius.xl)).child(dates(s, draft, which, &t)),
+        EventPicker::StartDate | EventPicker::EndDate => chrome::floating(&t, col().radius(k.radius.xl)).child(dates(s, which, &t)),
         EventPicker::StartTime | EventPicker::EndTime => {
             let current = if which == EventPicker::EndTime { draft.end.time() } else { draft.start.time() };
             let mut list = col().w_full();
@@ -163,77 +160,28 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
     menu_layer("event-picker", place, panel, Teams::dismiss_top_layer)
 }
 
-/// A month of days for a date picker (ours: rune-kit has no date picker,
-/// G12), its arrows kit icon buttons walking the months.
-fn dates(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, t: &Look) -> El {
-    let k = &t.kit;
-    let month = draft.picker_month;
-    let selected = if which == EventPicker::EndDate { draft.end.date() } else { draft.start.date() };
-    let today = s.ui.cal.today();
-    let nav = |key: &str, glyph: &'static rune::Icon, label: &str, forward: bool| {
-        IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Regular)
-            .label(label)
-            .help(label)
-            .on_press(move |s: &mut Teams| s.edit_draft(|d| d.picker_month = cal::shift_month(d.picker_month, forward)))
-            .build(k)
-            .key(key.to_owned())
-    };
-    let mut letters = row();
-    for l in WEEKDAY_LETTERS {
-        letters = letters.child(col().w(34.0).h(22.0).center().child(text(l).font(k.ty.small).color(k.c.text_faint)));
-    }
-    // The days a `grid` focus group: the arrows walk them a day at a
-    // time, stopping at the month's ends, Home and End go to its first and
-    // last, Enter or Space picks one.
-    let mut grid = col().key("ev-days").role("grid").focus_group().gap(2.0).child(letters);
-    let days: Vec<_> = cal::month_cells(month).collect();
-    let day_font = k.ty.ui.features("'tnum' 1");
-    for week in days.chunks(7) {
-        let mut line = row();
-        for &day in week {
-            let is_selected = day == selected;
-            let color = if is_selected {
-                Color::WHITE
-            } else if day.month() == month.month() {
-                k.c.text_base
-            } else {
-                k.c.text_faint
-            };
-            let mut cell = col()
-                .key(format!("ev-day-{day}"))
-                .role("gridcell")
-                .label(day.format("%A, %B %-d").to_string())
-                .size(34.0, 30.0)
-                .radius(k.radius.md)
-                .center()
-                .focusable(true)
-                .focus_highlight(k.c.hover)
-                .child(text(day.day().to_string()).font(day_font).color(color))
-                .on_press(move |s: &mut Teams| s.set_event_day(which, day));
-            // The chosen day is where the keyboard starts, before the
-            // month's arrows.
-            cell = if is_selected { cell.fill(t.accent).focus_selected(true).tab_index(1) } else { cell };
-            if day == today && !is_selected {
-                cell = cell.border(1.0, t.accent);
+pub(super) fn date_value(day: NaiveDate) -> Option<DateValue> {
+    DateValue::new(day.year(), day.month() as u8, day.day() as u8)
+}
+
+fn dates(s: &Teams, which: EventPicker, t: &Look) -> El {
+    let mut picker = DatePicker::new(&s.ui.new_event.date_picker)
+        .key("ev")
+        .on_edit(|s: &mut Teams| &mut s.ui.new_event.date_picker)
+        .on_select(move |s: &mut Teams, day| {
+            if let Some(day) = NaiveDate::from_ymd_opt(day.year(), u32::from(day.month()), u32::from(day.day())) {
+                s.set_event_day(which, day);
             }
-            line = line.child(cell);
-        }
-        grid = grid.child(line);
+        })
+        .on_escape(|s: &mut Teams, _| s.close_event_picker());
+    if let Some(today) = date_value(s.ui.cal.today()) {
+        picker = picker.today(today);
     }
-    col()
-        .padding(10.0)
-        .gap(6.0)
-        .child(
-            row()
-                .items_center()
-                .justify_between()
-                .child(nav("ev-cal-prev", &icons::CHEVRON_LEFT, "Previous month", false))
-                .child(text(month.format("%B %Y").to_string()).key("ev-cal-month").font(k.ty.ui_medium).color(k.c.text_base))
-                .child(nav("ev-cal-next", &icons::CHEVRON_RIGHT, "Next month", true)),
-        )
-        .child(grid)
+    col().padding(10.0).child(picker.build(&t.kit)).on_mount(|s: &mut Teams, tx| {
+        // The modal would otherwise start on the first month navigation button.
+        let day = s.ui.new_event.date_picker.focused();
+        tx.focus(format!("ev-day-{:04}-{:02}-{:02}", day.year(), day.month(), day.day()), false);
+    })
 }
 
 /// The people matching what is typed, under the attendee field in use
