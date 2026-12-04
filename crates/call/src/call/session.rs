@@ -8,7 +8,7 @@
 //! `call-probe` binary is a thin CLI over this module.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use futures::{SinkExt, StreamExt};
@@ -824,17 +824,14 @@ async fn run_call(
         Some((base, q)) => format!("{base}/{action}?{q}"),
         None => format!("{controller}/{action}"),
     };
-    update_endpoint_state(&sig, &ep_url("updateEndpointState"), 1, Some(start_muted))
-        .await;
-    let _ = calling_headers(
-        http.put(ep_url("updateEndpointMetadata"))
-            .header("x-skypetoken", &auth.skype_token)
-            .header("Origin", consts::ORIGIN),
-        &chain_id,
-    )
-    .json(&json!({"participants": {"from": from}, "endpointMetadata": {"holographicCapabilities": 3}}))
-    .send()
-    .await;
+    // Told off the call's own loop, one after another (`endpoint_notes`):
+    // a call a person's client placed to us answers the state with a 500
+    // after ten seconds, during which the loop stood still, the call was
+    // "connecting" with its media up, and nothing asked of it was done
+    // (the harness's one to one ring, 2026-12-04).
+    let endpoint = endpoint_notes(http.clone(), auth.skype_token.clone(), chain_id.clone(), from.clone(), ep_url("updateEndpointState"), ep_url("updateEndpointMetadata"));
+    let _ = endpoint.send(EndpointNote::State { seq: 1, muted: Some(start_muted) });
+    let _ = endpoint.send(EndpointNote::Metadata);
 
     // 7. Drive the call: feed the answer, acknowledge, track roster, watch ICE,
     //    and honor mute/leave until the call ends.
@@ -1104,7 +1101,7 @@ async fn run_call(
                         log::info!("mic {}", if muted { "muted" } else { "unmuted" });
                         call.set_muted(muted);
                         state_seq += 1;
-                        update_endpoint_state(&sig, &ep_url("updateEndpointState"), state_seq, Some(muted)).await;
+                        let _ = endpoint.send(EndpointNote::State { seq: state_seq, muted: Some(muted) });
                         None
                     }
                     Some(CallControl::SetDevices { mic, speaker }) => {
@@ -1236,6 +1233,38 @@ struct Signalling<'a> {
     from: &'a ParticipantFrom,
 }
 
+/// Something the conversation is told about our endpoint.
+enum EndpointNote {
+    /// Its state, under a sequence number: whether it is muted.
+    State { seq: i64, muted: Option<bool> },
+    /// What it can do.
+    Metadata,
+}
+
+/// Where a call's notes about our endpoint are handed in: they are posted
+/// in the order given by a task of their own, which ends with the call
+/// (the sender dropped). The call's loop waits for none of them.
+fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, from: ParticipantFrom, state_url: String, metadata_url: String) -> mpsc::UnboundedSender<EndpointNote> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<EndpointNote>();
+    tokio::spawn(async move {
+        let sig = Signalling { trouter_base: "", http: &http, skype_token: &skype_token, chain_id: &chain_id, from: &from };
+        while let Some(note) = rx.recv().await {
+            match note {
+                EndpointNote::State { seq, muted } => update_endpoint_state(&sig, &state_url, seq, muted).await,
+                EndpointNote::Metadata => {
+                    let asked = Instant::now();
+                    let answer = calling_headers(http.put(&metadata_url).header("x-skypetoken", &skype_token).header("Origin", consts::ORIGIN), &chain_id)
+                        .json(&json!({"participants": {"from": from}, "endpointMetadata": {"holographicCapabilities": 3}}))
+                        .send()
+                        .await;
+                    said_of_endpoint("metadata", 1, asked, answer.map(|r| r.status()));
+                }
+            }
+        }
+    });
+    tx
+}
+
 async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>) {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let mut endpoint_state = json!({
@@ -1245,13 +1274,26 @@ async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted:
     if let Some(m) = muted {
         endpoint_state["state"] = json!({"isMuted": m});
     }
-    let _ = calling_headers(
+    let asked = Instant::now();
+    let answer = calling_headers(
         http.post(url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
         chain_id,
     )
     .json(&json!({"from": from, "endpointState": endpoint_state}))
     .send()
     .await;
+    said_of_endpoint("state", seq, asked, answer.map(|r| r.status()));
+}
+
+/// The log's line on a request about our endpoint: how it was answered
+/// and how long that took, as a warning where it failed or was slow.
+fn said_of_endpoint(what: &str, seq: i64, asked: Instant, answer: reqwest::Result<reqwest::StatusCode>) {
+    let took = asked.elapsed().as_secs_f32();
+    match answer {
+        Ok(status) if status.is_success() && took < 2.0 => log::debug!("endpoint {what} {seq}: {status} in {took:.1}s"),
+        Ok(status) => log::warn!("endpoint {what} {seq}: {status} in {took:.1}s"),
+        Err(e) => log::warn!("endpoint {what} {seq}: no answer in {took:.1}s ({e})"),
+    }
 }
 
 /// Attach the calling-plane correlation + client headers every request carries.

@@ -5,6 +5,7 @@
 #   harness.sh build                 sync these scripts there and build the image
 #   harness.sh start | stop          the container (profiles and captures persist)
 #   harness.sh sh <script>           run a local script file inside the container
+#   harness.sh run <script> [args]   run one of these scripts inside the container
 #   harness.sh fill <session> <field> <button> <secret file>
 #                                    type a secret into a field and press a button
 #   harness.sh native <account> [NAME=value ...]
@@ -33,6 +34,10 @@ case "${1:-}" in
   sh)
     exec ssh "$HOST" docker exec -i teams-harness bash -s < "${2:?a script file}"
     ;;
+  run)
+    SCRIPT="${2:?a script of this directory}"; shift 2
+    exec ssh "$HOST" docker exec -i teams-harness "/harness/$SCRIPT" "$@"
+    ;;
   fill)
     # Over ssh's standard input: never a command line, never a file there.
     python3 -I -c 'import json,sys; v=open(sys.argv[3]).read().rstrip("\r\n"); print(json.dumps([["fill",sys.argv[1],v],["click",sys.argv[2]]]))' "$3" "$4" "$5" \
@@ -54,6 +59,6 @@ case "${1:-}" in
       -e LD_LIBRARY_PATH=/probe -e RUST_LOG="${RUST_LOG:-warn}" "${ENVS[@]}" "$IMAGE" /probe/call-probe answer
     ;;
   *)
-    sed -n '2,14p' "$0" >&2; exit 2
+    sed -n '2,15p' "$0" >&2; exit 2
     ;;
 esac

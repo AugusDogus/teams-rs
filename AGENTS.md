@@ -811,9 +811,32 @@ call, a meeting's ring) comes with the server's own offer: thirteen
 sections on `RTP/AVP`, no direction and no role
 (`tests/fixtures/server-ring-offer.sdp`, 2026-12-01). Answered `passive`
 that day, the service ended the call within a second, 410
-SdpParsingFailure. The web client's acceptance of such a ring has not
-been captured (its answers to the server's offers after someone is added
-have), and no such call has been answered since the fix.
+SdpParsingFailure, and again on 2026-12-04 with the role already
+`active`. The server's ring is now answered in the web client's own form
+(`sdp::as_the_web_client_answers`, held against its captured acceptance
+of the same ring): the offer's names for the codecs (`OPUS`), its plain
+audio codecs after ours, the feedback once for every payload,
+`a=rtcp-rsize`, the extensions spelt as the offer spells them, and of the
+ten camera sections the last four receive-only (ssrc 1, the last one
+stream of many). Which of those the server would not parse was not told
+apart. A person's client's offer (one camera section) is answered as
+before.
+
+Both rings are checked end to end among the test accounts by
+`scripts/callharness/scenario.sh 1to1` and `scenario.sh group` (its
+README): the official web client rings our client (`call-probe answer`
+on a test account's own session), and the run passes or fails on the
+ring, the answer, the call kept, audio each way at both ends. Both
+passed on 2026-12-04, the first native answers seen to hold. Not yet
+done: a ring answered in the app Augie runs, on his own account and
+devices.
+
+The conversation is told our endpoint's state and metadata by a task of
+its own (`endpoint_notes`): a call a person's client placed to us answers
+`updateEndpointState` with a 500 after ten seconds, and the call's loop
+waited on it, so an answered call sat "connecting" for ten seconds with
+its media up and a mute did nothing for as long. Why that call refuses
+the state is not known; the other end may not be told our mute there.
 
 ### Finding people
 

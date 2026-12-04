@@ -53,21 +53,51 @@ Seen so far, both in `state/ref` on the server: the conference server's ring
 of a group call and the official client's acceptance of it (thirteen
 sections, each `a=setup:active`, cameras 10 to 13 `recvonly`).
 
-Our client as one of the accounts: `call-probe answer` (2026-12-04) waits
-for a ring, answers it, keeps the call and exits 0 or 1 with a line a check:
-the ring, the answer, the connection kept for `PROBE_HOLD` seconds, audio in
-and audio out (20 ms frames decoded from and written to the connection,
-`media::audio_counts`). It sends a tone made in the engine
-(`MicSource::Tone`), so the machine needs no microphone; what the other end
-heard is for the browser's `chrome://webrtc-internals` to say. It answers
-only as the account `PROBE_ACCOUNT` names (an object id, held against the
-session's) and only a ring from `PROBE_FROM`; any other ring is left
-ringing. The session is the one under `XDG_CONFIG_HOME`, so a test
-account's lives in a directory of its own, apart from anyone's real one.
-While it is the one rung, the same account's browser stays closed, or both
-ring.
+Our client as one of the accounts (2026-12-04): `scenario.sh 1to1` and
+`scenario.sh group` run an incoming call start to finish and exit 0 or 1.
+The official web client as `ask` rings `coderabbit`, which is our client:
+`call-probe answer` on a session of its own. A line a check: the ring, the
+answer, the connection kept for `HOLD` seconds (30), audio in and audio out
+(our client's five, from 20 ms frames decoded from and written to the
+connection, `media::audio_counts`), the caller's page showing the call
+answered, and the caller's browser receiving our audio (`ring.sh` reads
+`packetsReceived` twice, five seconds apart, in `chrome://webrtc-internals`).
+`1to1` is rung by ask's client; `group` by the conference server, from the
+"call harness" group. Both passed that day, several times each.
 
-Not built yet: a test account's session for it (no account has been signed
-in natively), and the scenarios that place the ring from a browser and read
-both ends. The answer mode has been run only as far as its refusals: no ring
-has reached it.
+How it is put together:
+
+- `prepare.sh` makes our client's session from the callee's browser
+  (`native-session.sh`: the web client's refresh token for the client id
+  ours signs in with, read from the profile's sign-in cache, plain or in
+  its encrypted form, and written as `session.json` under
+  `state/native/<account>`, never printed), closes that browser so that
+  only our client is rung, and leaves the caller's browser on the chat.
+  The web client's token lasts a day, so this is done before every run.
+- `harness.sh native <account> NAME=value ...` runs the probe in the build
+  image on the server, the account's directory its config, data and cache.
+  The probe is the one the last `scripts/remote-build.sh --bin call-probe`
+  left there. It answers only as the account `PROBE_ACCOUNT` names and only
+  a ring from `PROBE_FROM`; any other ring is left ringing.
+- The probe sends a tone made in the engine (`MicSource::Tone`); the
+  server has no microphone, and no speaker (the call goes on without).
+- The browsers' fake microphone is a spoken sentence (`/opt/voice.wav`,
+  made by espeak-ng in the image): a group call's server forwards nobody
+  who is silent, and Chrome's own fake microphone reached our client as a
+  few packets a second one to one and as none in a group.
+- A headless Chrome's stats give `audioLevel` and `totalAudioEnergy` as 0
+  whatever arrives (the official client on both ends reads the same), so
+  the far end is judged by packets.
+
+Found by these runs and fixed in `crates/call`: the conference server's
+ring ended 410 SdpParsingFailure on the stack's own answer, and is now
+answered in the web client's form (`sdp::as_the_web_client_answers`); a
+speaker that could not be opened ended the microphone too; and a one to
+one call sat "connecting" ten seconds after the answer, its media up,
+while the call's loop waited on `updateEndpointState`, which such a call
+answers 500 (it is posted off the loop now; the 500 is still unexplained,
+so the other end may not be told our mute there).
+
+Not built yet: the caller as our client (a ring placed natively), video
+and screen sharing in a scenario, a third live client (`sentry` cannot be
+one), and the Rune app in place of the probe.

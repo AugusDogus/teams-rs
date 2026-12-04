@@ -12,6 +12,7 @@ exec "$CHROME" --headless=new --no-sandbox --disable-dev-shm-usage \
   --user-data-dir="/state/profiles/$NAME" \
   --remote-debugging-port="$PORT" --remote-debugging-address=127.0.0.1 \
   --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+  --use-file-for-fake-audio-capture=/opt/voice.wav \
   --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${UA}.0.0.0 Safari/537.36" \
   --window-size=1400,900 --no-first-run --no-default-browser-check \
   about:blank >"/state/logs/chrome-$NAME.log" 2>&1
