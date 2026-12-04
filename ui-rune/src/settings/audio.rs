@@ -111,7 +111,8 @@ pub(super) fn mic_test(s: &Teams, t: &Look) -> Option<El> {
         .control_size(ControlSize::Small)
         .disabled(!s.svc.online() || teams_call::call::media::in_call())
         .on_press(|s: &mut Teams| s.toggle_mic_test())
-        .build(&t.kit);
+        .build(&t.kit)
+        .key("mic-test-button");
     Some(
         col()
             .key("microphone-test")
