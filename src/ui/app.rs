@@ -4023,7 +4023,7 @@ impl Render for AppRoot {
                 let ks = &ev.keystroke;
                 // The commands' shortcuts (Settings, Keybindings; the
                 // defaults are mostly the official client's).
-                if let Some(command) = this.prefs.keybindings.command_for(ks, this.call.is_some()) {
+                if let Some(command) = this.prefs.keybindings.command_for(&crate::ui::keymap::key_press(ks), this.call.is_some()) {
                     if this.run_command(command, window, cx) {
                         cx.stop_propagation();
                         return;

@@ -60,7 +60,7 @@ impl AppRoot {
             self.key_edit = None;
         } else if plain && keystroke.key == "enter" {
             self.save_key_edit(cx);
-        } else if let (Some(edit), Some(shortcut)) = (self.key_edit.as_mut(), Shortcut::recorded(keystroke)) {
+        } else if let (Some(edit), Some(shortcut)) = (self.key_edit.as_mut(), Shortcut::recorded(&crate::ui::keymap::key_press(keystroke))) {
             edit.draft = Some(shortcut);
         }
         cx.notify();
