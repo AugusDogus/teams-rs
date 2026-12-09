@@ -864,8 +864,30 @@ Sent with our own mids the server ended the call,
 InvalidUpdatedMediaDescriptions. Checked by `scenario.sh group video
 share mute` (2026-12-09, all fourteen lines): each end decoding the
 other's camera, the caller decoding our camera and our share at once,
-and its roster showing our mute. Not built: video added to a call
-between two people, which takes an offer of our own.
+and its roster showing our mute.
+
+A call between two people adds video by an offer from whichever side
+has something new, and since 2026-12-09 both ways work in a call we
+answered (`scenario.sh 1to1 video share mute`, all lines). Theirs: the
+web client's offer with its camera on rejects its share's section (port
+0, no mid: it does in every offer it makes while it shares nothing).
+`from_teams_offer` had written that section's role and direction into
+the camera's section before it, the engine refused the offer and it went
+unanswered, so their camera never came. The engine would also stop a
+rejected section for good, so it is handed over as an inactive one under
+the engine's own mid (`sdp::revive_rejected`) and rejected again in the
+answer on the wire (`sdp::reject_sections`). Ours: `offer_video` in
+`session.rs` posts a `mediaNegotiation` to the link the answer to our
+acceptance gives (`mediaRenegotiation`), as the web client does (its
+one to one call of that day, as the one who answered): the whole
+description, the share's section sending, `ScreenSharer` among the
+modalities; the answer comes as a POST to our `mediaAnswer` link and is
+acknowledged where it says. The web client uses the share's section anew
+under a new mid; ours keeps its mid, which the web client takes (under a
+new one on the wire the packets, which name the engine's, were dropped).
+Not built: the same in a call we place (its links come in the other
+side's acceptance, its mids are ours), and nothing of this has been
+pressed in the app's own window.
 
 ### Finding people
 

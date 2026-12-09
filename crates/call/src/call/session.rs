@@ -704,6 +704,8 @@ async fn run_call(
     // Where an answered call's video is signalled: told in the answer to
     // our acceptance.
     let mut answered_links: Option<MediaLinks> = None;
+    // And where an offer of our own goes, in a call between two people.
+    let mut renegotiation_url: Option<String> = None;
     let (controller, meeting, meeting_preferences) = match &target {
         Target::Live { conversation_url, meeting } => (conversation_url.clone(), Some(meeting.clone()), None),
         Target::Incoming(invite) => {
@@ -719,7 +721,8 @@ async fn run_call(
             let media = answer_media.clone().context("an incoming call keeps its media options")?;
             match ring_until_answered(&sig, invite, &attached, &mut control, &mut frames_rx, media).await? {
                 Some((call, answer, links)) => {
-                    answered_links = links;
+                    renegotiation_url = links.renegotiation;
+                    answered_links = links.media;
                     early_offer = Some((call, answer.clone(), answer));
                 }
                 None => {
@@ -946,6 +949,24 @@ async fn run_call(
                         }
                         _ => {}
                     }
+                    if let Some((blob, acknowledge)) = media_answer_from_frame(&frame) {
+                        // The answer to an offer of ours (`offer_video`): a
+                        // person's client's, read as its offers are.
+                        match call.set_answer(&sdp::from_teams_offer(&blob)) {
+                            Ok(()) => log::info!("our offer was answered:\n{blob}"),
+                            Err(e) => log::warn!("the answer to our offer was not taken: {e:#}"),
+                        }
+                        if let Some(url) = acknowledge {
+                            let (http, token, chain) = (http.clone(), auth.skype_token.clone(), chain_id.clone());
+                            tokio::spawn(async move {
+                                let sent = calling_headers(http.post(&url).header("x-skypetoken", token).header("Origin", consts::ORIGIN), &chain)
+                                    .header("Content-Type", "application/json")
+                                    .send()
+                                    .await;
+                                log::info!("the answer's acknowledgement: {:?}", sent.map(|r| r.status()));
+                            });
+                        }
+                    }
                     if let Some(negotiation) = negotiation_from_frame(&frame) {
                         // A new offer mid-call: see `renegotiate` for which
                         // session answers it.
@@ -1145,6 +1166,11 @@ async fn run_call(
                         }
                         if silent {
                             // no signaling
+                        } else if let (Some(url), Some(invite), false) = (&renegotiation_url, &incoming, slots.for_meeting()) {
+                            md_request_id += 1;
+                            if let Err(e) = offer_video(&sig, url, &call, invite, camera_on, share_signaled, md_request_id).await {
+                                log::warn!("the camera was not offered to the call: {e:#}");
+                            }
                         } else if connected && media_links.is_some() {
                             md_request_id += 1;
                             signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, call.is_sharing(), md_request_id).await;
@@ -1156,7 +1182,12 @@ async fn run_call(
                     Some(CallControl::SetScreenShare(on)) => {
                         call.set_screen_share(on);
                         share_signaled = on;
-                        if connected && media_links.is_some() {
+                        if let (Some(url), Some(invite), false) = (&renegotiation_url, &incoming, slots.for_meeting()) {
+                            md_request_id += 1;
+                            if let Err(e) = offer_video(&sig, url, &call, invite, camera_on, on, md_request_id).await {
+                                log::warn!("the share was not offered to the call: {e:#}");
+                            }
+                        } else if connected && media_links.is_some() {
                             md_request_id += 1;
                             signal_video_state(&sig, media_links.as_ref(), slots, &mids, camera_on, on, md_request_id).await;
                         } else {
@@ -2223,8 +2254,11 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &Rus
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     let standard = sdp::from_teams_offer(&negotiation.offer);
     log::info!("renegotiation offer, as received:\n{}\n--- as converted ---\n{standard}", negotiation.offer);
+    let mut rejected: Vec<usize> = Vec::new();
     let (fresh, answer) = if call.is_peer_of(&standard) {
-        (None, call.answer_in_place(standard).await?)
+        let (answer, revived) = call.answer_in_place(standard).await?;
+        rejected = revived;
+        (None, answer)
     } else {
         let options = MediaOptions { remote_offer: Some(standard), muted, ..media };
         let (fresh, answer) = tokio::task::spawn_blocking(move || {
@@ -2236,7 +2270,9 @@ async fn renegotiate(sig: &Signalling<'_>, negotiation: &Negotiation, call: &Rus
         .context("media answer task")??;
         (Some(fresh), answer)
     };
-    let shaped = sdp::to_teams_answer(&answer, &negotiation.offer);
+    // (A section the offer rejects, our answer rejects: the engine keeps
+    // it as an inactive one, see `RustMedia::answer_in_place`.)
+    let shaped = sdp::reject_sections(&sdp::to_teams_answer(&answer, &negotiation.offer), &negotiation.offer, &rejected);
     log::info!("renegotiation answer, shaped:\n{shaped}");
     let base = sig.trouter_base.trim_end_matches('/');
     let call_link = |name: &str| format!("{base}/call/{name}/");
@@ -2375,7 +2411,7 @@ async fn ring_until_answered(
     control: &mut mpsc::UnboundedReceiver<CallControl>,
     frames_rx: &mut mpsc::UnboundedReceiver<String>,
     media: MediaOptions,
-) -> Result<Option<(RustMedia, String, Option<MediaLinks>)>> {
+) -> Result<Option<(RustMedia, String, Acknowledged)>> {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
     loop {
         tokio::select! {
@@ -2505,11 +2541,91 @@ async fn ring_until_answered(
         bail!("accept returned {status}: {}", &text[..text.len().min(500)]);
     }
     log::debug!("acceptance acknowledged: {}", &text[..text.len().min(300)]);
-    let links = acknowledged_media_links(&text);
-    if links.is_none() {
-        log::warn!("the answer to our acceptance names no media links: a camera or a share cannot be told to this call");
+    let links = Acknowledged { media: acknowledged_media_links(&text), renegotiation: acknowledged_link(&text, "mediaRenegotiation") };
+    match (slots.for_meeting(), &links) {
+        (true, Acknowledged { media: None, .. }) => log::warn!("the answer to our acceptance names no media links: a camera or a share cannot be told to this call"),
+        (false, Acknowledged { renegotiation: None, .. }) => log::warn!("the answer to our acceptance names no renegotiation link: a share cannot be offered in this call"),
+        _ => {}
     }
     Ok(Some((call, answer, links)))
+}
+
+/// What the answer to our acceptance of a call says of its media.
+struct Acknowledged {
+    /// Where a server's call is told our camera and share.
+    media: Option<MediaLinks>,
+    /// Where an offer of our own is posted, in a call between two people.
+    renegotiation: Option<String>,
+}
+
+/// One link of the answer to our acceptance, by its name.
+fn acknowledged_link(answer: &str, name: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(answer).ok()?;
+    Some(parsed.pointer("/callAcceptanceAcknowledgement/links")?.get(name)?.as_str()?.to_string())
+}
+
+/// The answer to an offer of ours, from the frame that brings it (a POST
+/// to our `mediaAnswer` link): the SDP in the dialect, and where its
+/// arrival is acknowledged.
+fn media_answer_from_frame(frame: &str) -> Option<(String, Option<String>)> {
+    let data = frame.splitn(4, ':').nth(3)?;
+    let outer: serde_json::Value = serde_json::from_str(data).ok()?;
+    if !outer.get("url").and_then(|u| u.as_str())?.contains("/call/mediaAnswer/") {
+        return None;
+    }
+    let inner = decode_event(outer.get("body")?.as_str()?).map(|(_, v)| v)?;
+    let answer = inner.get("mediaAnswer")?;
+    Some((
+        answer.pointer("/mediaContent/blob")?.as_str()?.to_string(),
+        answer.pointer("/links/mediaAcknowledgement").and_then(|v| v.as_str()).map(String::from),
+    ))
+}
+
+/// Offer our video in a call between two people that we answered, as the
+/// web client does when it turns its camera on or shares there (its one to
+/// one call of 2026-12-09, as the one who answered): a `mediaNegotiation`
+/// posted to the call's renegotiation link with the whole description (the
+/// share's section sending, `ScreenSharer` among the modalities), the
+/// answer asked for on our `mediaAnswer` link. A server's call has every
+/// section from the start and is told by `updateMediaDescriptions`; here
+/// the share's section is inactive until one side offers it. Nothing is
+/// posted where the sections are already as wanted.
+#[allow(clippy::too_many_arguments)]
+async fn offer_video(sig: &Signalling<'_>, url: &str, call: &RustMedia, invite: &IncomingCall, camera_on: bool, sharing: bool, request: u32) -> Result<()> {
+    let Signalling { http, skype_token, chain_id, from, trouter_base } = *sig;
+    let Some(offer) = call.offer_video(camera_on, sharing).await? else { return Ok(()) };
+    let shaped = sdp::to_teams_answer(&offer, &invite.offer);
+    log::info!("our offer, shaped:\n{shaped}");
+    let base = trouter_base.trim_end_matches('/');
+    let mut modalities = vec!["Audio"];
+    if camera_on {
+        modalities.push("Video");
+    }
+    if sharing {
+        modalities.push("ScreenSharer");
+    }
+    let body = json!({"mediaNegotiation": {
+        "callModalities": modalities,
+        "sender": from,
+        "links": {"mediaAnswer": format!("{base}/call/mediaAnswer/"), "rejection": format!("{base}/call/rejection/")},
+        "mediaContent": {
+            "blob": shaped,
+            "contentType": "application/sdp-ngc-1.0",
+            "requiredFeatures": "nonByPass",
+            "clientLocation": "US",
+            "negotiationTag": format!("{};v_{request}", from.participant_id),
+            "applyChannelParameters": {"multiChannelParameter": {"mids": ["*"], "mediaParameter": "{\"sendSideBWSeed\":{\"seedValueBitsPerSec\":1500000}}"}},
+            "mediaLegId": invite.media_leg_id
+        }
+    }});
+    let answer = calling_headers(http.post(url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN), chain_id).json(&body).send().await.context("the renegotiation POST")?;
+    let status = answer.status();
+    if !status.is_success() {
+        let text = answer.text().await.unwrap_or_default();
+        bail!("our offer was refused, {status}: {}", &text[..text.len().min(300)]);
+    }
+    log::info!("our offer was posted ({status}); its answer comes on the mediaAnswer link");
+    Ok(())
 }
 
 /// The media links in the answer to our acceptance of a call
@@ -2851,6 +2967,14 @@ mod video_control_tests {
         for none in ["", "{}", r#"{"callAcceptanceAcknowledgement":{"links":{"updateMediaDescriptions":"https://x/a"}}}"#] {
             assert!(super::acknowledged_media_links(none).is_none(), "{none}");
         }
+        assert_eq!(super::acknowledged_link(answer, "updateMediaDescriptions").as_deref(), Some("https://x/cc/v1/active/a/959/a"));
+        assert_eq!(super::acknowledged_link(answer, "mediaRenegotiation"), None);
+        // The answer to an offer of ours, on our mediaAnswer link.
+        let body = serde_json::json!({"mediaAnswer": {"mediaContent": {"blob": "v=0\r\n"}, "links": {"mediaAcknowledgement": "https://x/ack"}}}).to_string();
+        let frame = format!("3:::{}", serde_json::json!({"url": "/v4/f/a/callAgent/b/x/call/mediaAnswer/", "body": body}));
+        assert_eq!(super::media_answer_from_frame(&frame), Some(("v=0\r\n".to_string(), Some("https://x/ack".to_string()))));
+        let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/a/callAgent/b/x/call/mediaRenegotiation/", "body": body}));
+        assert_eq!(super::media_answer_from_frame(&other), None);
         // A slot's mid among a session's, and the slot's own number past them.
         let mids: Vec<String> = ["2", "5", "6", "3"].iter().map(|m| m.to_string()).collect();
         assert_eq!((super::wire_mid(&mids, 1), super::wire_mid(&mids, 4), super::wire_mid(&mids, 7)), ("2".to_string(), "3".to_string(), "7".to_string()));

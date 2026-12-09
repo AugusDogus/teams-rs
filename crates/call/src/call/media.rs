@@ -217,6 +217,10 @@ enum Cmd {
     /// A new offer from the peer the session is talking to, answered in
     /// place: the transport and its keys stay.
     Offer(String, tokio::sync::oneshot::Sender<Result<String>>),
+    /// An offer of our own on the running session, for our camera to be
+    /// sent and our share to be sent or not: the offer, or none where
+    /// nothing of that would change.
+    Reoffer { camera: bool, share: bool, reply: tokio::sync::oneshot::Sender<Option<String>> },
     /// A framed message for the media control plane data channel.
     Mcp(Vec<u8>),
     Stop,
@@ -453,6 +457,9 @@ pub struct RustMedia {
     /// The video sections' mids, by slot, where they are an offerer's (an
     /// offer we answered): ours are `VideoSlots::mid`'s.
     answered_mids: Option<Vec<String>>,
+    /// Every section's mid as the engine has it, in the description's order.
+    section_mids: Vec<String>,
+
     recorder: Option<crate::call::record::Recorder>,
     cmd_tx: mpsc::Sender<Cmd>,
     /// The DTLS fingerprint of the peer (see [`crate::call::sdp::fingerprint`]),
@@ -650,6 +657,7 @@ impl RustMedia {
             }
         };
         let answered_mids = opts.remote_offer.is_some().then(|| video_mids.iter().map(|mid| mid.to_string()).collect());
+        let section_mids = crate::call::sdp::section_mids(opts.remote_offer.as_deref().unwrap_or(&offer_text));
         let peer = Mutex::new(opts.remote_offer.as_deref().and_then(crate::call::sdp::fingerprint));
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
         let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
@@ -741,6 +749,7 @@ impl RustMedia {
             offer: offer_text,
             slots,
             answered_mids,
+            section_mids,
             recorder,
             cmd_tx,
             peer,
@@ -987,10 +996,39 @@ impl RustMedia {
     /// Answer the peer's new offer (standard SDP) on the running session:
     /// what changed is taken up (a section added, the codecs narrowed, an
     /// ICE restart) and the DTLS association carries on.
-    pub async fn answer_in_place(&self, offer: String) -> Result<String> {
+    ///
+    /// A section the offer rejects is kept by the engine as an inactive
+    /// one (`sdp::revive_rejected`); the answer and those sections' places
+    /// are returned, for the answer on the wire to reject them
+    /// (`sdp::reject_sections`).
+    pub async fn answer_in_place(&self, offer: String) -> Result<(String, Vec<usize>)> {
+        let (offer, rejected) = crate::call::sdp::revive_rejected(&offer, &self.section_mids);
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.cmd_tx.send(Cmd::Offer(offer, tx)).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
-        rx.await.context("the media engine stopped before answering")?
+        let answer = rx.await.context("the media engine stopped before answering")??;
+        Ok((answer, rejected))
+    }
+
+    /// An offer of our own (standard SDP) on the running session: the
+    /// share's section sending or not as `share` says, and with `camera`
+    /// the camera's sending if it was not. `None` where the sections are
+    /// already so. The peer's answer goes to [`Self::set_answer`].
+    ///
+    /// For a call between two people, where each side adds video by an
+    /// offer (a group's or a meeting's server is told by
+    /// `updateMediaDescriptions`, its sections being there from the join).
+    ///
+    /// The web client rejects its share's section in every offer it makes
+    /// while it shares nothing, and one that shares uses the section anew
+    /// under a mid not used before (its one to one call of 2026-12-09: 5,
+    /// where the section had been 2). Ours goes back under the mid it
+    /// had, which the web client takes: the engine names the section by
+    /// that mid in every packet, and under another on the wire nothing of
+    /// the share was taken in (tried that day).
+    pub async fn offer_video(&self, camera: bool, share: bool) -> Result<Option<String>> {
+        let (reply, made) = tokio::sync::oneshot::channel();
+        self.cmd_tx.send(Cmd::Reoffer { camera, share, reply }).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
+        made.await.context("the media engine stopped before offering")
     }
 
     pub fn is_connected(&self) -> bool {
@@ -1634,6 +1672,27 @@ fn net_loop(n: NetLoop) {
                     // An offer of ours still out is void now.
                     pending = None;
                     let _ = reply.send(answered);
+                }
+                Cmd::Reoffer { camera, share, reply } => {
+                    let camera_mid = video_mids.first().copied();
+                    let share_mid = video_mids.get(slots.share().wrapping_sub(1)).copied();
+                    // The camera's section as it is, made to send where it
+                    // does not; the share's sending alone, or nothing.
+                    let camera_wanted = camera_mid.filter(|_| camera).and_then(|mid| match rtc.media(mid)?.direction() {
+                        Direction::RecvOnly => Some((mid, Direction::SendRecv)),
+                        Direction::Inactive => Some((mid, Direction::SendOnly)),
+                        Direction::SendRecv | Direction::SendOnly => None,
+                    });
+                    let share_wanted = share_mid.map(|mid| (mid, if share { Direction::SendOnly } else { Direction::Inactive }));
+                    let mut change = rtc.sdp_api();
+                    for (mid, direction) in camera_wanted.into_iter().chain(share_wanted) {
+                        change.set_direction(mid, direction);
+                    }
+                    let made = change.apply().map(|(offer, awaited)| {
+                        pending = Some(awaited);
+                        offer.to_sdp_string()
+                    });
+                    let _ = reply.send(made);
                 }
                 Cmd::Answer(text) => {
                     let answer = match SdpAnswer::from_sdp_string(&text) {

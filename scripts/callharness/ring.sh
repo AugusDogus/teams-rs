@@ -5,7 +5,7 @@
 # its stats' audio level reads 0 in a headless Chrome whatever is heard, so
 # packets are what is counted). With more words, more is done and said, on
 # the clock scenario.sh gives our client (seconds from the answer):
-#   video   the caller's camera goes on at once; at about 20 s, how many
+#   video   the caller's camera goes on about 17 s in; at about 20 s, how many
 #           video streams it is decoding and the most frames one gained in
 #           four seconds (`far_end_video=<streams> <frames>`)
 #   share   the same again at about 36 s, once our client shares its screen
@@ -36,7 +36,6 @@ done
 echo "caller_sees_answer=$answered"
 T0=$(date +%s)
 until_at() { local left=$(( T0 + $1 - $(date +%s) )); [ "$left" -gt 0 ] && sleep "$left"; }
-case "$WANT" in *" video "*) click button "Turn camera on" ;; esac
 until_at 8
 agent-browser --session "$CALLER" tab t2 >/dev/null 2>&1
 OPEN='(() => { for (const d of document.querySelectorAll("details")) { const s = d.querySelector("summary"); if (s && /^inbound-rtp/.test(s.textContent.trim())) d.open = true; } return 0; })()'
@@ -50,6 +49,9 @@ first="$(stats "$COUNT" | tr -dc 0-9)"
 sleep 5
 second="$(stats "$COUNT" | tr -dc 0-9)"
 echo "far_end_packets=$(( ${second:-0} - ${first:-0} ))"
+# The caller's camera, once the call has settled: pressed as it is answered,
+# a call between two people did not take it.
+case "$WANT" in *" video "*) agent-browser --session "$CALLER" tab t1 >/dev/null 2>&1; click button "Turn camera on"; agent-browser --session "$CALLER" tab t2 >/dev/null 2>&1 ;; esac
 case "$WANT" in *" video "*) until_at 20; echo "far_end_video=$(stats "$VIDEO")" ;; esac
 case "$WANT" in *" share "*) until_at 36; echo "far_end_share=$(stats "$VIDEO")" ;; esac
 agent-browser --session "$CALLER" tab t1 >/dev/null 2>&1

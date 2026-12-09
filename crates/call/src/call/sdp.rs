@@ -1005,7 +1005,13 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
     let session_names_role = teams_sdp.split(sep).take_while(|l| !l.starts_with("m=")).any(|l| l.starts_with("a=setup:"));
     let mut section_has_role = true;
     let close_section = |out: &mut Vec<String>, has_direction: bool, has_role: bool| {
-        let at = out.iter().rposition(|l| l.starts_with("a=mid:")).map(|i| i + 1).unwrap_or(out.len());
+        // After the section's own `a=mid:`, or at its end where it has
+        // none (a rejected section: `m=video 0 RTP/SAVP 34` and no more),
+        // never in the section before it: the web client's offer with its
+        // share section rejected gave the camera's two roles and two
+        // directions, and was not answered (2026-12-09).
+        let from = out.iter().rposition(|l| l.starts_with("m=")).unwrap_or(0);
+        let at = out[from..].iter().rposition(|l| l.starts_with("a=mid:")).map(|i| from + i + 1).unwrap_or(out.len());
         if !has_role {
             out.insert(at, "a=setup:passive".to_string());
         }
@@ -1081,6 +1087,101 @@ pub fn from_teams_offer(teams_sdp: &str) -> String {
     }
     close_section(&mut out, section_has_direction, section_has_role);
     out.join(sep)
+}
+
+/// The mid of each `m=` section of an SDP, in order (empty where a section
+/// names none).
+pub fn section_mids(sdp: &str) -> Vec<String> {
+    let mut mids: Vec<String> = Vec::new();
+    for line in sdp.lines() {
+        if line.starts_with("m=") {
+            mids.push(String::new());
+        } else if let (Some(mid), Some(last)) = (line.strip_prefix("a=mid:"), mids.last_mut()) {
+            *last = mid.trim().to_string();
+        }
+    }
+    mids
+}
+
+/// A peer's offer (standard SDP) with each section it rejects (port 0: the
+/// web client's share section in every offer it makes while it shares
+/// nothing, with no mid) given to the engine as an inactive one under the
+/// mid the engine has there (`mids`, by section), written after the
+/// offer's first live video section: the engine stops a rejected section
+/// for good, and the share's must stay ours to offer later. The sections
+/// so revived, by index: the answer rejects them again
+/// ([`reject_sections`]).
+pub fn revive_rejected(standard: &str, mids: &[String]) -> (String, Vec<usize>) {
+    let sep = line_sep(standard);
+    let mut sections = by_section(standard, sep);
+    let session = sections.remove(0);
+    let rejected = |lines: &[&str]| lines.first().is_some_and(|m| m.split_whitespace().nth(1) == Some("0"));
+    let Some(template) = sections.iter().find(|lines| lines.first().is_some_and(|m| m.starts_with("m=video ")) && !rejected(lines)).cloned() else {
+        return (standard.to_string(), Vec::new());
+    };
+    let revived: Vec<usize> = (0..sections.len()).filter(|i| rejected(&sections[*i]) && sections[*i][0].starts_with("m=video ") && mids.get(*i).is_some_and(|m| !m.is_empty())).collect();
+    if revived.is_empty() {
+        return (standard.to_string(), revived);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for line in session {
+        match line.strip_prefix("a=group:BUNDLE") {
+            Some(listed) => {
+                let mut group: Vec<&str> = listed.split_whitespace().collect();
+                group.extend(revived.iter().map(|i| mids[*i].as_str()).filter(|mid| !listed.split_whitespace().any(|m| m == *mid)));
+                out.push(format!("a=group:BUNDLE {}", group.join(" ")));
+            }
+            None => out.push(line.to_string()),
+        }
+    }
+    const NOT_COPIED: [&str; 7] = ["a=mid:", "a=ssrc", "a=msid:", "a=candidate:", "a=end-of-candidates", "a=sendrecv", "a=sendonly"];
+    for (i, lines) in sections.iter().enumerate() {
+        if !revived.contains(&i) {
+            out.extend(lines.iter().map(|l| l.to_string()));
+            continue;
+        }
+        out.extend(template.iter().filter(|l| !NOT_COPIED.iter().any(|p| l.starts_with(p)) && !matches!(l.trim_end(), "a=recvonly" | "a=inactive")).map(|l| l.to_string()));
+        out.push(format!("a=mid:{}", mids[i]));
+        out.push("a=inactive".to_string());
+    }
+    let mut text = out.join(sep);
+    if standard.ends_with(sep) {
+        text.push_str(sep);
+    }
+    (text, revived)
+}
+
+/// Our answer (in the dialect) with the sections `rejected` (by index)
+/// rejected as the offer rejects them: each as the offer has it, and out of
+/// the bundle. See [`revive_rejected`].
+pub fn reject_sections(teams_answer: &str, teams_offer: &str, rejected: &[usize]) -> String {
+    if rejected.is_empty() {
+        return teams_answer.to_string();
+    }
+    let sep = line_sep(teams_answer);
+    let mut sections = by_section(teams_answer, sep);
+    let session = sections.remove(0);
+    let mut offered = by_section(teams_offer, line_sep(teams_offer));
+    offered.remove(0);
+    let gone: Vec<&str> = rejected.iter().filter_map(|i| sections.get(*i)?.iter().find_map(|l| l.strip_prefix("a=mid:"))).map(str::trim).collect();
+    let mut out: Vec<String> = Vec::new();
+    for line in session {
+        match line.strip_prefix("a=group:BUNDLE") {
+            Some(listed) => out.push(format!("a=group:BUNDLE {}", listed.split_whitespace().filter(|m| !gone.contains(m)).collect::<Vec<_>>().join(" "))),
+            None => out.push(line.to_string()),
+        }
+    }
+    for (i, lines) in sections.iter().enumerate() {
+        match (rejected.contains(&i), offered.get(i)) {
+            (true, Some(theirs)) => out.extend(theirs.iter().map(|l| l.to_string())),
+            _ => out.extend(lines.iter().map(|l| l.to_string())),
+        }
+    }
+    let mut text = out.join(sep);
+    if teams_answer.ends_with(sep) {
+        text.push_str(sep);
+    }
+    text
 }
 
 /// Our answer to a caller's offer, in Teams' NGC dialect: the offer's
@@ -1733,6 +1834,57 @@ a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
         assert!(has(section(3), "a=sendrecv") && has(section(3), "a=label:applicationsharing-video") && has(section(3), "a=rtcp-rsize"), "{}", section(3));
         assert!(section(4).starts_with("x-data 40000 RTP/SAVP 127 126") && !section(4).contains("a=max-message-size") && has(section(4), "a=sctp-port:5000"), "{}", section(4));
         assert_eq!(teams.matches("a=setup:active").count(), 13, "{teams}");
+    }
+
+    /// The web client's offer once its camera is on, as it reaches the
+    /// engine: the share's section rejected, with no mid, direction or
+    /// role (its one to one call of 2026-12-09, cut down).
+    const CAMERA_REOFFER: &str = "v=0\r\no=- 1 3 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 3\r\n\
+        m=audio 50000 RTP/SAVP 111\r\nc=IN IP4 10.0.0.1\r\na=rtpmap:111 opus/48000/2\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:pppppppppppppppppppppp\r\na=fingerprint:sha-256 AA\r\na=label:main-audio\r\n\
+        m=video 50000 RTP/SAVP 108 109\r\nc=IN IP4 10.0.0.1\r\na=rtpmap:108 H264/90000\r\na=rtpmap:109 rtx/90000\r\na=fmtp:109 apt=108\r\na=setup:actpass\r\na=mid:1\r\na=msid:s t\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:pppppppppppppppppppppp\r\na=fingerprint:sha-256 AA\r\na=ssrc:7 cname:c\r\na=label:main-video\r\n\
+        m=video 0 RTP/SAVP 34\r\nc=IN IP4 0.0.0.0\r\na=label:applicationsharing-video\r\n\
+        m=x-data 50000 RTP/SAVP 127 126\r\nc=IN IP4 10.0.0.1\r\na=setup:actpass\r\na=mid:3\r\na=sendrecv\r\na=label:data\r\n";
+
+    #[test]
+    fn a_rejected_section_with_no_mid_leaves_the_section_before_it_alone() {
+        let standard = from_teams_offer(CAMERA_REOFFER);
+        let sections: Vec<&str> = standard.split("\r\nm=").collect();
+        // One role and one direction a section, the camera's among them:
+        // the rejected section's had been written after the camera's mid.
+        for section in &sections[1..] {
+            assert_eq!(section.matches("a=setup:").count(), 1, "{section}");
+            assert_eq!(section.lines().filter(|l| matches!(*l, "a=sendrecv" | "a=recvonly" | "a=sendonly" | "a=inactive")).count(), 1, "{section}");
+        }
+        assert!(sections[3].starts_with("video 0 ") && !sections[3].contains("a=mid:"), "{}", sections[3]);
+    }
+
+    #[test]
+    fn a_section_the_peer_rejects_stays_the_engines_and_is_rejected_in_the_answer() {
+        let standard = from_teams_offer(CAMERA_REOFFER);
+        let mids: Vec<String> = ["0", "1", "2", "3"].iter().map(|m| m.to_string()).collect();
+        let (revived, rejected) = revive_rejected(&standard, &mids);
+        assert_eq!(rejected, vec![2]);
+        let sections: Vec<&str> = revived.split("\r\nm=").collect();
+        assert!(sections[0].contains("a=group:BUNDLE 0 1 3 2"), "{}", sections[0]);
+        // The share's, as the camera's is written, inactive under the
+        // engine's mid for it, with no stream of the camera's.
+        let share = sections[3];
+        assert!(share.starts_with("video 50000 ") && share.contains("a=rtpmap:108 H264/90000") && share.contains("a=fingerprint:sha-256 AA"), "{share}");
+        assert!(share.contains("a=mid:2") && share.contains("a=inactive") && !share.contains("a=ssrc") && !share.contains("a=msid") && !share.contains("a=sendrecv"), "{share}");
+        assert!(sections[2].contains("a=mid:1") && sections[2].contains("a=sendrecv"), "the camera's is as it was: {}", sections[2]);
+        // The engine takes it, and the media it had there is not stopped.
+        str0m::change::SdpOffer::from_sdp_string(&revived).expect("the engine parses the offer");
+        // An offer that rejects nothing is given as it is.
+        assert_eq!(revive_rejected(&from_teams_offer(CALLER_OFFER), &mids).1, Vec::<usize>::new());
+
+        // Our answer rejects what the offer rejected, as the offer has it.
+        let answer = "v=0\r\na=group:BUNDLE 0 1 2 3\r\nm=audio 4 RTP/SAVP 111\r\na=mid:0\r\nm=video 4 RTP/SAVP 108\r\na=mid:1\r\nm=video 4 RTP/SAVP 108\r\na=mid:2\r\na=inactive\r\nm=x-data 4 RTP/SAVP 127\r\na=mid:3\r\n";
+        let on_the_wire = reject_sections(answer, CAMERA_REOFFER, &rejected);
+        assert!(on_the_wire.contains("a=group:BUNDLE 0 1 3\r\n"), "{on_the_wire}");
+        assert!(on_the_wire.contains("m=video 0 RTP/SAVP 34\r\nc=IN IP4 0.0.0.0\r\na=label:applicationsharing-video\r\nm=x-data 4 "), "{on_the_wire}");
+        assert!(!on_the_wire.contains("a=mid:2"), "{on_the_wire}");
+        assert_eq!(reject_sections(answer, CAMERA_REOFFER, &[]), answer);
+        assert_eq!(section_mids(answer), mids);
     }
 
     #[test]

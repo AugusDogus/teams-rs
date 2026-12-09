@@ -97,12 +97,9 @@ streams), and mutes 44 s in (it must send nothing from then, and the
 caller's roster must come to say "muted"). `ring.sh` reads the caller's
 `framesDecoded` in `chrome://webrtc-internals`.
 
-Where those stand (2026-12-09):
-- `group video share mute` passes, all fourteen lines.
-- `1to1 mute` passes. `1to1 video`: the caller's browser decodes our
-  camera; our share does not reach it, and the caller's camera does not
-  reach us: in a call between two people each side adds video by an offer
-  of its own, and ours makes none. Not built.
+Both `1to1 video share mute` and `group video share mute` pass, all
+lines (2026-12-09). The caller's camera is pressed about 17 s in: pressed
+as the call is answered, a call between two people did not take it.
 
 Found by these runs and fixed in `crates/call`: the conference server's
 ring ended 410 SdpParsingFailure on the stack's own answer, and is now
@@ -118,7 +115,10 @@ call we answered was never told our camera or share: the links for that
 come in the answer to our acceptance, which was thrown away, and the
 sections go by the offerer's mids (2, 5 to 13 and 3), not ours. Nor did it
 open the control plane's data channel, which the server's ring leaves to
-the client, so it asked for nobody's camera.
+the client, so it asked for nobody's camera. And in a call between two
+people the web client's offer with its camera on went unanswered (its
+rejected share section broke our reading of it), and we never offered
+our share (AGENTS.md, "Answering a call").
 
 ## The app itself
 
@@ -140,15 +140,22 @@ the caller's call over; and the same for the group's ring (the conference
 server's), with the caller's camera drawn in its tile. Not pressed: the
 camera and the share, which would be the desktop's own.
 
-One fault found there and not explained: after a call ended by Leave,
-with the pointer left where Leave was, the next ring's Accept did not
-answer when the pointer was put straight on it (one move, then the press:
-four presses over ten seconds, twice over), and did when the pointer came
-by way of another point of the card first, or when a ring had gone
-unanswered in between. A button elsewhere in the window took its first
-press in the same state. Whether a hand's own movement always clears it
-has not been shown.
+One thing that looks like a fault of the app's and is winit's, on X11
+alone: put straight back on the point of its last move in a window
+(`xdo mousemove 677 48` twice, another window having covered the first in
+between), the pointer's move is not reported, and a press lands where the
+window last heard of the pointer. winit's X11 backend reports a move only
+where it differs from the last one it reported for that window
+(`cursor_pos`, `xinput2_mouse_motion`), and neither a leave nor an enter
+clears that, while the enter itself reports where the pointer came in. So
+after a call's window has closed, Accept pressed at the very point it was
+pressed at before does nothing. A hand never does this (its last sample
+is a point away at most, which is still on the button); a script does, so
+a script comes to a button by way of another point. Shown both ways on
+2026-12-09: the same point, no answer; any other, answered. winit is
+rune's own copy (`vendor/winit` there), so the fix is rune's to take:
+clear `cursor_pos` on `XI_Leave`. Wayland's backend has no such cache.
 
 Not built yet: the caller as our client (a ring placed natively), video
-added to a call between two people, a third live client (`sentry` cannot
+in a call we place, a third live client (`sentry` cannot
 be one), and the app's screens as a check that passes or fails by itself.
