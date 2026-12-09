@@ -262,7 +262,7 @@ fn live(lock: LiveLock, canary: Option<Canary>) -> Result<Mode, ModeError> {
     } else {
         match Session::load() {
             Ok(Some(session)) => session,
-            Ok(None) => sign_in()?,
+            Ok(None) => sign_in(canary.is_none())?,
             Err(e) => return Err(ModeError::Session(e)),
         }
     };
@@ -271,14 +271,15 @@ fn live(lock: LiveLock, canary: Option<Canary>) -> Result<Mode, ModeError> {
 
 /// The GPUI app's sign-in: a session from the saved login cookies, else
 /// the sign-in window first; then saved.
-fn sign_in() -> Result<Session, ModeError> {
+fn sign_in(interactive: bool) -> Result<Session, ModeError> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| ModeError::SignIn(e.into()))?;
     let session = match rt.block_on(teams_core::auth::bootstrap_session()) {
         Ok(session) => session,
-        Err(e) => {
+        Err(e) if interactive => {
             log::info!("no session from saved cookies ({e:#}); signing in");
             teams_core::auth::interactive_login().map_err(ModeError::SignIn)?
         }
+        Err(e) => return Err(ModeError::SignIn(e)),
     };
     session.save().map_err(ModeError::SignIn)?;
     Ok(session)

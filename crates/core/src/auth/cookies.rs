@@ -20,6 +20,11 @@ struct Cookie<'a> {
     secure: bool,
     http_only: bool,
     expires: Option<i64>,
+    same_site: Option<&'static str>,
+}
+
+fn same_site(value: &str) -> Option<&'static str> {
+    ["None", "Lax", "Strict"].into_iter().find(|mode| mode.eq_ignore_ascii_case(value))
 }
 
 impl<'a> Cookie<'a> {
@@ -29,9 +34,15 @@ impl<'a> Cookie<'a> {
         if row.starts_with('#') {
             return None;
         }
-        let [domain, flag, path, secure, expires, name, value] =
-            row.splitn(7, '\t').collect::<Vec<_>>().try_into().ok()?;
-        let expires = expires.parse::<i64>().ok()?;
+        // WebKitGTK adds SameSite after the seven standard Netscape fields.
+        let mut fields = row.split('\t');
+        let domain = fields.next()?;
+        let flag = fields.next()?;
+        let path = fields.next()?;
+        let secure = fields.next()?;
+        let expires = fields.next()?.parse::<i64>().ok()?;
+        let name = fields.next()?;
+        let value = fields.next()?;
         Some(Self {
             key: Key { domain: domain.trim_start_matches('.'), path, name },
             value,
@@ -39,6 +50,7 @@ impl<'a> Cookie<'a> {
             secure: secure == "TRUE",
             http_only,
             expires: (expires != 0).then_some(expires),
+            same_site: fields.next().and_then(same_site),
         })
     }
 
@@ -60,6 +72,7 @@ impl<'a> Cookie<'a> {
             secure: false,
             http_only: false,
             expires: None,
+            same_site: None,
         };
         let mut max_age = None;
         for part in parts {
@@ -77,6 +90,7 @@ impl<'a> Cookie<'a> {
                 "path" if value.starts_with('/') && !value.contains('\t') => cookie.key.path = value,
                 "secure" => cookie.secure = true,
                 "httponly" => cookie.http_only = true,
+                "samesite" => cookie.same_site = same_site(value),
                 "max-age" => max_age = value.parse::<i64>().ok(),
                 "expires" => {
                     // Microsoft also uses the Netscape date with hyphens and a four-digit year.
@@ -97,12 +111,17 @@ impl<'a> Cookie<'a> {
         self.expires.is_none_or(|expires| expires > now)
     }
 
-    fn row(&self) -> String {
+    fn row(&self, previous_same_site: Option<&'static str>) -> String {
         let flag = |on| if on { "TRUE" } else { "FALSE" };
         let http_only = if self.http_only { "#HttpOnly_" } else { "" };
         let dot = if self.domain_cookie { "." } else { "" };
-        format!("{http_only}{dot}{}\t{}\t{}\t{}\t{}\t{}\t{}", self.key.domain.to_ascii_lowercase(),
-            flag(self.domain_cookie), self.key.path, flag(self.secure), self.expires.unwrap_or(0), self.key.name, self.value)
+        let mut row = format!("{http_only}{dot}{}\t{}\t{}\t{}\t{}\t{}\t{}", self.key.domain.to_ascii_lowercase(),
+            flag(self.domain_cookie), self.key.path, flag(self.secure), self.expires.unwrap_or(0), self.key.name, self.value);
+        if let Some(same_site) = self.same_site.or(previous_same_site) {
+            row.push('\t');
+            row.push_str(same_site);
+        }
+        row
     }
 }
 
@@ -167,12 +186,17 @@ impl Renewal {
         let mut rows: Vec<_> = jar.lines().map(str::to_owned).collect();
         for header in &self.headers {
             let Some(cookie) = header.to_str().ok().and_then(|header| Cookie::from_header(header, &self.request, self.received)) else { continue };
+            let mut previous_same_site = None;
             rows.retain(|row| Cookie::from_row(row).is_none_or(|old| {
-                old.key.name != cookie.key.name || old.key.path != cookie.key.path
-                    || !old.key.domain.eq_ignore_ascii_case(cookie.key.domain)
+                let replaced = old.key.name == cookie.key.name && old.key.path == cookie.key.path
+                    && old.key.domain.eq_ignore_ascii_case(cookie.key.domain);
+                if replaced {
+                    previous_same_site = old.same_site.or(previous_same_site);
+                }
+                !replaced
             }));
             if cookie.valid_at(self.received) {
-                rows.push(cookie.row());
+                rows.push(cookie.row(previous_same_site));
             }
         }
         let updated = format!("{}\n", rows.join("\n"));
@@ -190,8 +214,8 @@ mod tests {
     const HOST: &str = "login.microsoftonline.com";
     const JAR: &str = concat!(
         "# Netscape HTTP Cookie File\n",
-        "#HttpOnly_.login.microsoftonline.com\tTRUE\t/\tTRUE\t2000000000\tAUTH\told\n",
-        ".login.microsoftonline.com\tTRUE\t/\tTRUE\t2000000000\tGONE\told\n",
+        "#HttpOnly_.login.microsoftonline.com\tTRUE\t/\tTRUE\t2000000000\tAUTH\told\tNone\n",
+        ".login.microsoftonline.com\tTRUE\t/\tTRUE\t2000000000\tGONE\told\tLax\n",
         "login.microsoftonline.com\tFALSE\t/\tTRUE\t1\tEXPIRED\told\n",
         "login.microsoftonline.com.attacker.invalid\tTRUE\t/\tTRUE\t0\tUNRELATED\tx\n",
         "login.microsoftonline.com\tFALSE\t/other\tTRUE\t0\tOTHER_PATH\tx\n",
@@ -206,7 +230,7 @@ mod tests {
         for header in [
             "AUTH=new; Domain=.login.microsoftonline.com; Path=/; Secure; HttpOnly; Expires=Wed, 01-Jan-2042 00:00:00 GMT",
             "GONE=old; Domain=.login.microsoftonline.com; Path=/; Max-Age=0; Expires=Wed, 01-Jan-2042 00:00:00 GMT",
-            "NEW=more; Path=/common; Secure; Max-Age=300",
+            "NEW=more; Path=/common; Secure; Max-Age=300; SameSite=lax",
             "BAD=ignore; Domain=.com; Path=/",
         ] {
             headers.append(SET_COOKIE, HeaderValue::from_static(header));
@@ -230,7 +254,8 @@ mod tests {
         }
         assert_eq!(matching_cookies(JAR, &authorize(), 1_900_000_000), "AUTH=old; GONE=old");
         assert_eq!(matching_cookies(&actual, &authorize(), 1_900_000_000), "NEW=more; AUTH=new");
-        assert!(actual.contains("#HttpOnly_.login.microsoftonline.com\tTRUE\t/\tTRUE\t2272147200\tAUTH\tnew"));
+        assert!(actual.contains("#HttpOnly_.login.microsoftonline.com\tTRUE\t/\tTRUE\t2272147200\tAUTH\tnew\tNone\n"));
+        assert!(actual.contains("\tNEW\tmore\tLax\n"));
         assert!(!actual.contains("\tGONE\t"));
         assert!(actual.contains("\tUNRELATED\t") && actual.contains("\tOTHER_PATH\t"));
         assert!(!actual.contains("\tBAD\t"));
