@@ -1,7 +1,7 @@
 //! The composer as the GPUI app lays it out (`ComposerView::render`,
 //! `render_compose_context`, `render_pending_images`, `render_typing`,
 //! `render_toast`), in rune-kit's look: floating over the foot of the
-//! transcript, centred and at most 900 pt wide, a box on the Kit's first
+//! transcript, centred and at most 720 pt wide, a box on the Kit's first
 //! layer (the glass while glass is on) whose text sits over a row of the
 //! kit's buttons (GIF, emoji, attach, the hint, and Send, dimmed with
 //! nothing to send), none of which takes the box's keyboard; over it the
@@ -10,7 +10,7 @@
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
-use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
 use teams_core::util::{MarkupStyle, markup_spans};
 
@@ -25,9 +25,10 @@ use crate::suggestions::{Hang, Suggestion};
 use crate::transcript::TypingLine;
 
 /// The transcript column's cap, which the box keeps to.
-pub const MAX_W: f32 = 900.0;
+pub const MAX_W: f32 = 720.0;
+pub(super) const BOX_RADIUS: f32 = 16.0;
 /// The air at the box's sides.
-const SIDE_PAD: f32 = 20.0;
+pub(crate) const SIDE_PAD: f32 = 22.0;
 /// How far down its column the box starts.
 const BOX_TOP_GAP: f32 = 4.0;
 
@@ -63,12 +64,14 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
             row().key("typing-dock").pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(30.0).child(typing_line(&line, t))),
         );
     }
-    if let Some(tab) = (pane != Pane::Forward).then(|| super::stash::tab(s, pane, t, floating)).flatten() {
-        let dock = row().w_full().justify_end().pr(12.0).child(tab);
+    let (stash, tab) = if pane != Pane::Forward { super::stash::dock(s, pane, t) } else { (None, None) };
+    if let Some(tab) = tab {
+        let dock = row().w_full().justify_end().pr(BOX_RADIUS).child(tab);
         column = column.child(row().key("stash-dock").pin(Some(0.0), Some(-20.0), Some(0.0), None).child(composer_column(dock)));
     }
-    if let Some(card) = super::suggested::card(s, pane, t) {
-        column = column.child(composer_column(card).key("suggested-dock"));
+    let card = super::suggested::card(s, pane, t);
+    if card.is_some() || stash.is_some() {
+        column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
     }
     if !c.staged.is_empty() {
         column = column.child(composer_column(staged(s, pane, c, t)).key("staged-dock"));
@@ -103,6 +106,13 @@ fn surface(t: &Look) -> Surface {
     } else {
         Surface { fill: t.kit.c.layer_01, outline: t.kit.c.border_base, blur: None }
     }
+}
+
+pub(super) fn attached_banner(t: &Look, element: El) -> El {
+    let sf = surface(t);
+    let element = element.corners([BOX_RADIUS, BOX_RADIUS, 0.0, 0.0]).fill(sf.fill)
+        .border_sides([1.0, 1.0, 0.0, 1.0], sf.outline);
+    if let Some(blur) = sf.blur { element.backdrop_blur(blur) } else { element }
 }
 
 /// The key of the column `pane`'s box sits in, which its mention list
@@ -163,7 +173,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     }
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
     let field = super::art::grow(s, pane, field, style, t.text, (1, 8));
-    let mut text_area = col().key("composer-text-area").w_full().min_h(70.0);
+    let mut text_area = col().key("composer-text-area").w_full().min_h(24.0);
     if let Some(suggested) = suggested {
         text_area = text_area.child(suggested.w_full().inert()).child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));
     } else {
@@ -173,47 +183,45 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let can_send = c.sending.is_none() && c.has_content();
     // The kit's buttons, kept from the keyboard: a press on one leaves the
     // box typing (`chrome::keeps_focus`).
-    let send = IconButton::new(&icons::SEND)
-        .variant(IconButtonVariant::Submit)
-        .control_size(ControlSize::ExtraLarge)
-        .label("Send")
-        .help("Send")
-        .disabled(!can_send)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
-        .build(k);
+    let send = el().size(32.0, 32.0).shrink_by(0.0).radius(16.0).center()
+        .role("button").label("Send").help("Send (Enter) · Shift+Enter for a new line")
+        .child(icon(&icons::SEND, 15.0).color(if can_send { t.on_accent } else { t.tertiary }));
+    let send = if can_send {
+        k.interactive(send.fill(t.accent)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
+    } else {
+        send.fill(t.overlay_strong).border(1.0, t.border).disabled(true)
+    };
     let send = chrome::keeps_focus(send.key("composer-send"));
     let gif_open = s.ui.layers.gif_picker.as_ref().is_some_and(|g| g.pane == pane);
-    let gif = Button::new("GIF")
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Large)
-        .expanded(gif_open)
-        .help("GIFs")
-        .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()))
-        .build(k);
+    let gif = k.interactive(el().size(32.0, 32.0).center().radius(7.0))
+        .role("button").label("GIF").help("GIFs").expanded(gif_open)
+        .child(el().h(15.0).px(3.5).center().radius(4.0).border(1.0, t.secondary)
+            .child(text("GIF").font(TextStyle::new(9.0, 600.0)).color(t.secondary)))
+        .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()));
     let emoji_open = s.ui.layers.reaction_picker.as_ref().is_some_and(|p| p.pane == pane && p.target == PickerFor::Composer);
     let emoji = tool(&icons::SMILE_PLUS, "Emoji", emoji_open).on_press(move |s: &mut Teams| s.open_composer_emoji(pane)).build(k);
     let attach = tool(&icons::PAPERCLIP, "Attach files", false).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx)).build(k);
     let tools = row()
-        .gap(2.0)
+        .gap(4.0)
         .ml(-6.0)
         .grow(1.0)
         .min_w(0.0)
         .items_center()
+        .children((!forward).then(|| chrome::keeps_focus(attach.key("composer-attach").size(32.0, 32.0))))
+        .child(chrome::keeps_focus(emoji.key("composer-emoji").size(32.0, 32.0)))
         .children((!forward).then(|| chrome::keeps_focus(gif.key("composer-gif"))))
-        .child(chrome::keeps_focus(emoji.key("composer-emoji")))
-        .children((!forward).then(|| chrome::keeps_focus(attach.key("composer-attach"))))
         .children((!forward).then(|| hint(s, pane, c, t)));
-    let controls = row().w_full().pt(6.0).items_center().child(tools).children((!forward).then_some(send));
+    let controls = row().w_full().items_center().child(tools).children((!forward).then_some(send.mr(-4.0)));
     let sf = surface(t);
     let mut b = col()
         .key("composer-box")
         .w_full()
-        .radius(k.radius.xl)
+        .radius(BOX_RADIUS)
         .border(1.0, sf.outline)
         .fill(sf.fill)
-        .px(14.0)
-        .pt(10.0)
-        .pb(8.0)
+        .px(16.0)
+        .pt(6.0)
+        .pb(12.0)
         .child(text_area)
         .child(controls);
     if let Some(blur) = sf.blur {
@@ -234,7 +242,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     } else {
         b = k.elevate(b, &k.elevation.floating);
     }
-    row().w_full().px(SIDE_PAD).justify_center().child(col().key(frame_key(pane)).w_full().max_w(MAX_W).pt(BOX_TOP_GAP).pb(12.0).child(b))
+    row().w_full().px(SIDE_PAD).justify_center().child(col().key(frame_key(pane)).w_full().max_w(MAX_W).pt(BOX_TOP_GAP).pb(16.0).child(b))
 }
 
 /// One of the box's tools: the kit's muted ghost icon button, 28 pt, lit
@@ -307,18 +315,15 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
     // T3 Code's attached banner, as the GPUI app's: inset by the box's
     // corner radius, its top corners rounded, the box's surface and
     // outline, and running 1 pt into the box (drawn over it) with no
-    // bottom edge. rune's border is a whole ring, so the outline is a ring
-    // on a child reaching past the bar's foot, which the bar's clip cuts
-    // off.
+    // bottom edge.
     let k = &t.kit;
-    let top = [k.radius.lg, k.radius.lg, 0.0, 0.0];
+    let top = [BOX_RADIUS, BOX_RADIUS, 0.0, 0.0];
     let (bar_text, bar_title) = (k.ty.text_xsmall, k.ty.text_xsmall_medium);
     let bar = |title: &str, detail: Option<El>| {
         let sf = surface(t);
-        let outline = el().key("compose-context-edge").pin(Some(0.0), Some(0.0), Some(0.0), Some(-1.0)).corners(top).border(1.0, sf.outline).inert();
         let bar = row()
             .key("compose-context")
-            .mx(k.radius.xl)
+            .mx(BOX_RADIUS)
             .mb(-(BOX_TOP_GAP + 1.0))
             .px(4.0)
             .pt(5.0)
@@ -327,9 +332,8 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
             .gap(4.0)
             .items_center()
             .corners(top)
-            .clip_corners(top)
             .fill(sf.fill)
-            .child(outline)
+            .border_sides([1.0, 1.0, 0.0, 1.0], sf.outline)
             .child(text(title).font(bar_title).color(t.text).pl(6.0))
             .child(col().grow(1.0).min_w(0.0).children(detail));
         match sf.blur {

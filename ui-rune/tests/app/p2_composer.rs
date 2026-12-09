@@ -96,18 +96,13 @@ fn file(name: &str, bytes: &[u8]) -> PathBuf {
 #[test]
 fn the_reply_bar_joins_the_top_of_the_box_as_one_shape() {
     let rt = scene("composer");
-    let (bar, edge, box_) = (element(&rt, "compose-context"), element(&rt, "compose-context-edge"), element(&rt, "composer-box"));
-    let k = &teams_rune::look::Look::current().kit;
-    assert_eq!(bar.radius, k.radius.lg, "its top corners");
-    assert_eq!(box_.radius, k.radius.xl, "the box's, the Kit's");
+    let (bar, box_) = (element(&rt, "compose-context"), element(&rt, "composer-box"));
+    assert_eq!(bar.radius, 16.0, "its top corners");
+    assert_eq!(box_.radius, 16.0, "the box uses the matching corner radius");
     // It runs 1 pt under the box, which is drawn over it.
     assert!((bar.rect[1] + bar.rect[3] - (box_.rect[1] + 1.0)).abs() < 0.5, "bar {:?} box {:?}", bar.rect, box_.rect);
-    // Its outline is a ring reaching past its foot, which its clip cuts
-    // off: a top and two sides, no bottom edge.
-    assert!((edge.rect[1] + edge.rect[3]) - (bar.rect[1] + bar.rect[3]) >= 1.0, "edge {:?} bar {:?}", edge.rect, bar.rect);
-    assert!(edge.visible[1] + edge.visible[3] <= bar.rect[1] + bar.rect[3] + 0.01, "the ring's foot is clipped: {:?}", edge.visible);
     // Inset by the box's corner radius each side.
-    let r = k.radius.xl;
+    let r = box_.radius;
     assert!((bar.rect[0] - box_.rect[0] - r).abs() < 0.5 && (box_.rect[0] + box_.rect[2] - bar.rect[0] - bar.rect[2] - r).abs() < 0.5);
 }
 
@@ -210,7 +205,7 @@ fn the_calls_chat_panel_has_no_send_hint() {
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", hint.path)) && e.role != "group").filter_map(|e| e.text).filter(|t| t.contains(' ')).collect();
     assert_eq!(words, ["to send", "for a new line"]);
     // Send, icon-only, shows its name as its tooltip.
-    assert_eq!(testing::find_label(&rt, "button", "Send").and_then(|e| e.help).as_deref(), Some("Send"));
+    assert_eq!(testing::find_label(&rt, "button", "Send").and_then(|e| e.help).as_deref(), Some("Send (Enter) · Shift+Enter for a new line"));
 }
 
 /// The kit Keybinds in the hint line `hint`, by their labels.

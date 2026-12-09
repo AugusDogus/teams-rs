@@ -1,10 +1,11 @@
-use rune::{El, Key, TextEdit, col, row, text};
+use rune::{El, Key, TextEdit, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
 use super::Change;
 use crate::chrome;
+use crate::icons;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
 
@@ -52,10 +53,10 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         .role("group")
         .label("Suggested drafts")
         .w_full()
-        .gap(6.0)
-        .px(10.0)
-        .py(6.0)
-        .radius(t.kit.radius.lg);
+        .gap(2.0)
+        .px(4.0)
+        .pt(5.0)
+        .pb(6.0);
     if let Some(note) = feedback {
         panel = panel.child(note);
     }
@@ -76,7 +77,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
             panel = panel.child(preview(&draft.text, t));
         }
     }
-    Some(chrome::floating(t, panel))
+    Some(super::super::view::attached_banner(t, panel))
 }
 
 fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, channel: bool, open: bool, t: &Look) -> El {
@@ -95,28 +96,20 @@ fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, chan
         n => format!(" · {n} attachments"),
     };
     let target = draft.reply_to.clone();
-    let mut top = row().gap(6.0).items_center().child(
-        text(format!("{source} · {kind}{files}"))
-            .font(t.kit.ty.small)
-            .color(t.secondary)
-            .truncate(),
-    );
-    if more > 0 {
-        top = top.child(
-            text(if open { "Show less".into() } else { format!("+{more} more") })
-                .font(t.kit.ty.small)
-                .color(t.accent_text),
-        );
-    }
     let wording = draft.summary();
-    let title = col()
+    let title = row().min_h(24.0).pl(6.0).gap(4.0).items_center()
         .grow(1.0)
         .min_w(0.0)
-        .gap(2.0)
         .role("button")
         .label(format!("{kind}. {wording}"))
-        .child(top)
-        .child(text(wording).font(t.kit.ty.ui_medium).color(t.text).truncate())
+        .child(icon(if draft.reply_to.is_some() { &icons::REPLY } else { &icons::NOTEBOOK_PEN }, 14.0).color(t.secondary))
+        .child(text(format!("{kind} from {source}")).font(t.kit.ty.text_xsmall_medium).color(t.text).shrink())
+        .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0))
+        .children((!files.is_empty()).then(|| text(files).font(t.kit.ty.small).color(t.secondary)))
+        .children((more > 0).then(|| {
+            text(if open { "Show less".into() } else { format!("+{more} more") })
+                .font(t.kit.ty.text_xsmall).color(t.secondary)
+        }))
         .on_press(move |s: &mut Teams| {
             if more > 0 {
                 let composer = s.composer_mut(pane);
@@ -134,7 +127,7 @@ fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, chan
     let dismiss = cross("Dismiss draft", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
     row()
         .key(format!("suggestion-{}", draft.id))
-        .gap(6.0)
+        .gap(4.0)
         .items_center()
         .child(title)
         .child(insert)

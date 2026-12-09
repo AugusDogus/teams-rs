@@ -1,11 +1,12 @@
-use rune::{El, Span, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{El, Span, TextStyle, col, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::draft_feed::{Outcome, Told};
 use teams_model::MessageVm;
 use teams_model::suggested::{SuggestedEdit, added_ranges};
 
 use crate::look::Look;
+use crate::icons;
 use crate::state::{Pane, Teams};
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -195,26 +196,25 @@ impl Teams {
 pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> El {
     let id = proposal.id.clone();
     let message_id = message.id.clone();
-    let apply = Button::new("Apply edit")
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
+    let apply = row().size(26.0, 26.0).center().radius(8.0).fill(t.success)
+        .role("button").label("Apply edit").help("Apply the suggested edit to your message")
+        .child(icon(&icons::CHECK, 15.0).color(rune::Color::WHITE))
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.apply_edit_proposal(pane, &message_id, &id))
-        .build(&t.kit);
+        .key("apply-edit");
     let id = proposal.id.clone();
-    let dismiss = Button::new("Dismiss")
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
+    let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular).label("Dismiss suggested edit").help("Dismiss suggested edit")
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.dismiss_edit_proposal(pane, id.clone()))
-        .build(&t.kit);
+        .build(&t.kit).size(26.0, 26.0);
     let old = teams_core::util::html_to_text(&message.html);
     let changes = added_ranges(&old, &proposal.words)
         .into_iter()
         .map(|range| Span::new(range.start, range.end).bg(t.success.alpha(0.18), 1.0))
         .collect();
     let preview = rune::rich(proposal.words.clone(), changes)
-        .font(t.message_font(crate::look::BODY))
+        .font(t.message_font(TextStyle::new(15.0, 400.0).lh(22.0)))
         .color(t.text)
         .wrap();
     let label = if proposal.applying { "Applying edit…" } else { "Suggested edit" };
@@ -222,30 +222,26 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
         .key("suggested-edit")
         .role("group")
         .label(label)
-        .gap(6.0)
         .w_full()
-        .padding(10.0)
-        .radius(t.kit.radius.md)
-        .fill(t.kit.c.layer_01)
+        .max_w(560.0)
+        .mt(6.0)
+        .radius(10.0)
+        .fill(t.overlay)
+        .border(1.0, t.border)
         .child(
-            row()
-                .gap(6.0)
+            row().min_h(34.0).pl(12.0).pr(4.0)
+                .gap(8.0)
                 .items_center()
-                .child(text(label).font(t.kit.ty.ui_medium).color(t.text).grow(1.0))
+                .child(text(label).font(t.kit.ty.text_xsmall_medium).color(t.text))
+                .child(text(proposal.reason.as_deref().unwrap_or_default())
+                    .font(t.kit.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0))
                 .child(apply)
                 .child(dismiss),
         )
-        .children(
-            proposal
-                .reason
-                .as_ref()
-                .map(|reason| text(reason.clone()).font(t.kit.ty.small).color(t.secondary).wrap()),
-        )
-        .child(preview)
+        .child(col().px(12.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border).child(preview))
         .children((!message.mentions.is_empty()).then(|| {
-            text("People mentioned in this message may be notified again.")
-                .font(t.kit.ty.small)
-                .color(t.secondary)
-                .wrap()
+            col().px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border)
+                .child(text("People mentioned in this message may be notified again.")
+                    .font(t.kit.ty.text_xsmall).color(t.warning).wrap())
         }))
 }

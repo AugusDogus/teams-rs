@@ -125,7 +125,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     let p = &s.m.read().panes[pane.ix()];
     let column = col().key(pane.key()).w_full().grow(1.0).min_h(0.0);
     let Some(conv) = &p.conv else {
-        return column.center().child(text("Pick a chat to read it").font(look::NOTE).color(t.tertiary));
+        return column;
     };
     // The composer's height, a frame behind (settled in the same commit),
     // kept clear below the last message.
@@ -148,7 +148,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             let rows = col()
                 .key("messages")
                 .w_full()
-                .px(20.0)
+                .px(crate::composer::SIDE_PAD)
                 .pb(composer_h + 24.0)
                 .growth(GrowthSpec::default())
                 .virtual_rows(

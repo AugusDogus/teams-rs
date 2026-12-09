@@ -84,7 +84,7 @@ fn the_first_frame_lists_the_cached_sidebar_with_nothing_open() {
     }
     assert_eq!(open_id(&rt), None);
     assert!(keys(&rt, "m-").is_empty(), "no transcript");
-    assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Pick a chat to read it")));
+    assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Select a chat")));
 }
 
 #[test]

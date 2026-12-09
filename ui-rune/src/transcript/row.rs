@@ -1,7 +1,7 @@
 //! A message row as the GPUI app draws one (`render_message_item_inner`,
 //! `render_message`): a day's divider over its first message, the "New
 //! messages" line over the first unread one from someone else, then the
-//! message in a column at most 900 pt wide. Someone else's: their avatar,
+//! message in a column at most 720 pt wide. Someone else's: their avatar,
 //! name and time, then the message. Consecutive messages share that
 //! header. Right-aligned bubbles show the time at the end of a run. Calls
 //! and membership changes are a quiet line each. A secondary press on a
@@ -21,13 +21,12 @@ use teams_model::vm::day_label;
 use super::body::{self, image_only};
 use super::parts::{self, NAME, TIME};
 use super::receipts;
+use crate::composer::MAX_W;
 use crate::look::Look;
 use crate::media::{Media, Pic, message_pictures};
 use crate::reactions::{Bar, chips, toolbar};
 use crate::state::{Pane, Teams};
 
-/// The widest a message's column is drawn.
-const MAX_W: f32 = 900.0;
 /// The widest a bubble is drawn, and the width of one holding a list, a
 /// table or a code block.
 const BUBBLE_W: f32 = 560.0;
@@ -175,16 +174,16 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
+        let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed))
-            .children(proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t))))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit)))
     })
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
 /// when it has one, ours with its `receipt` beside its time, its hover
 /// `bar` over it while it shows.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, edit: Option<El>) -> El {
     let names = &s.m.read().sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
@@ -227,13 +226,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
         let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
-        if wide {
+        if wide || edit.is_some() {
             c = c.w(BUBBLE_W);
         }
         if let Some(f) = forwarded {
             c = c.child(f);
         }
-        c = c.child(content);
+        c = c.child(content).children(edit);
         if let Some(r) = reactions {
             c = c.child(col().mt(-11.0).pr(8.0).child(r));
         }
@@ -277,7 +276,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(f) = forwarded {
         c = c.child(f);
     }
-    c = c.child(content);
+    c = c.child(content).children(edit);
     if let Some(r) = reactions {
         c = c.child(col().mt(if bubbles { -11.0 } else { 0.0 }).ml(if bubbles { 8.0 } else { 0.0 }).child(r));
     }

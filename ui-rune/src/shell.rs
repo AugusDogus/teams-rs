@@ -135,6 +135,7 @@ impl Teams {
             let c = self.composer_mut(pane);
             c.edit.focused = false;
             c.picker = None;
+            c.stash_selection = None;
             // A call's chat in the meeting window plays on there.
             if pane == Pane::Meeting && !self.call_drawn_here() {
                 continue;

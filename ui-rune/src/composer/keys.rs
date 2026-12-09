@@ -34,6 +34,9 @@ impl Teams {
             self.probe_paste(pane);
             return true;
         }
+        if self.stash_key(pane, ev, tx) {
+            return true;
+        }
         if self.picker_current(pane) && self.picker_key(pane, ev) {
             tx.instant();
             return true;

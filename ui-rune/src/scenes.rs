@@ -416,7 +416,8 @@ fn stash_scene(open: bool) -> Teams {
     let stash = serde_json::from_str(include_str!("../tests/fixtures/drafts/stash.json"))
         .unwrap_or_else(|error| panic!("stash fixture: {error}"));
     s.m.write().compose.message_stash.entries = stash;
-    s.composer_mut(Pane::Main).stash_open = open;
+    s.composer_mut(Pane::Main).stash_selection = open.then_some(0);
+    s.focus_composer(Pane::Main);
     s
 }
 

@@ -4,14 +4,14 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::Mention;
 use teams_model::stash::{Stash, StashEntry, StashedFile, StashedMention};
 
 use super::{Context, Staged, StagedName};
+use crate::icons;
 use crate::look::Look;
-use crate::menus::{self, Place};
 use crate::services::Cache;
 use crate::state::{Pane, Teams};
 
@@ -49,7 +49,6 @@ impl Teams {
         };
         match (len, only) {
             (1, Some(id)) => self.restore_stashed(pane, &id),
-            (0, _) => {}
             _ => self.toggle_stash(pane),
         }
     }
@@ -60,9 +59,39 @@ impl Teams {
     }
 
     fn toggle_stash(&mut self, pane: Pane) {
-        let was_open = self.composer(pane).stash_open;
+        let was_open = self.composer(pane).stash_selection.is_some();
         close(self);
-        self.composer_mut(pane).stash_open = !was_open;
+        self.composer_mut(pane).stash_selection = (!was_open).then_some(0);
+        self.focus_composer(pane);
+    }
+
+    pub(super) fn stash_key(&mut self, pane: Pane, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(index) = self.composer(pane).stash_selection else { return false };
+        let mods = ev.mods;
+        let plain = !mods.cmd && !mods.ctrl && !mods.shift && !mods.alt && !mods.logo;
+        if plain && ev.key == Key::Escape {
+            close(self);
+            return true;
+        }
+        let id_at = |s: &Teams, i: usize| s.m.read().compose.message_stash.entries.entries().get(i).map(|entry| entry.id.clone());
+        let len = self.m.read().compose.message_stash.entries.len();
+        match ev.key {
+            Key::Up | Key::Down if plain => {
+                if len > 0 {
+                    let next = if ev.key == Key::Up { (index + len - 1) % len } else { (index + 1) % len };
+                    self.composer_mut(pane).stash_selection = Some(next);
+                    if let Some(id) = id_at(self, next) { tx.scroll_into_view(format!("restore-{id}")); }
+                }
+            }
+            Key::Enter if plain => {
+                if let Some(id) = id_at(self, index) { self.restore_stashed(pane, &id); }
+            }
+            Key::Backspace if (mods.cmd || mods.ctrl) && !mods.alt && !mods.shift => {
+                if let Some(id) = id_at(self, index) { self.delete_stashed(pane, &id); }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn stash_message(&mut self, pane: Pane) {
@@ -187,8 +216,10 @@ impl Teams {
 
     fn delete_stashed(&mut self, pane: Pane, id: &str) {
         let mut next = self.m.read().compose.message_stash.entries.clone();
-        if next.take(id).is_some() && self.commit_stash(pane, id, next) && self.m.read().compose.message_stash.entries.is_empty() {
-            close(self);
+        let count = next.take(id).map(|_| next.len());
+        if let Some(count) = count && self.commit_stash(pane, id, next) {
+            let composer = self.composer_mut(pane);
+            composer.stash_selection = composer.stash_selection.map(|i| i.min(count.saturating_sub(1)));
         }
     }
 
@@ -293,74 +324,84 @@ fn remove_files(root: &Path, id: &str) {
 
 fn close(s: &mut Teams) {
     for pane in Pane::ALL {
-        s.composer_mut(pane).stash_open = false;
+        s.composer_mut(pane).stash_selection = None;
     }
 }
 
-pub fn tab(s: &Teams, pane: Pane, t: &Look, floating: &mut Vec<El>) -> Option<El> {
+pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
     let model = s.m.read();
     let stash = &model.compose.message_stash.entries;
-    if stash.is_empty() {
-        return None;
-    }
     let anchor = format!("{}-stash-tab", pane.key());
-    if s.composer(pane).stash_open {
-        let list = crate::chrome::menu(t)
-            .w(360.0)
-            .max_h(360.0)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .child(text("Stashed messages").font(t.kit.ty.ui_medium).color(t.text).px(12.0).py(8.0))
-            .children(stash.entries().iter().map(|entry| menu_row(entry, pane, t)));
-        floating.push(menus::popover(
-            "stash-menu",
-            Place::By {
-                key: anchor.clone(),
-                placement: Placement::TopEnd,
-                gap: 4.0,
-            },
-            list,
-            None,
-            close,
-        ));
+    if let Some(selected) = s.composer(pane).stash_selection {
+        let now = chrono::Utc::now().timestamp_millis();
+        let head = t.kit.interactive(row().key("stash-head").h(24.0).px(6.0).gap(6.0).items_center())
+            .role("button").label("Close stash").on_press(close)
+            .child(icon(&icons::BOOKMARK, 14.0).color(t.secondary))
+            .child(text("Stash").font(t.kit.ty.text_xsmall).color(t.secondary).grow(1.0))
+            .child(text(stash.len().to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
+            .child(icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
+        let rows = col().key("stash-rows").max_h(208.0).gap(1.0).scroll(ScrollSpec { stick_bottom: false })
+            .children(stash.entries().iter().enumerate().map(|(ix, entry)| menu_row(entry, pane, t, now, ix, selected == ix)))
+            .children(stash.is_empty().then(|| text("Nothing stashed yet.").font(t.kit.ty.text_xsmall).color(t.secondary).px(26.0).h(24.0)));
+        let list = super::view::attached_banner(t, col().key("stash-menu").w_full().px(4.0).pt(5.0).pb(6.0).gap(2.0))
+            .role("list").label("Stashed messages").child(head).child(rows)
+            .on_any_press(|s: &mut Teams, _, p, _| {
+                if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h { close(s); }
+            });
+        return (Some(list), None);
+    }
+    if stash.is_empty() {
+        return (None, None);
     }
     let help = s.shortcut_label(teams_model::keymap::Command::ComposerStash)
         .map_or_else(|| "Stashed messages".to_owned(), |key| format!("Stashed messages ({key})"));
-    let button = Button::new(format!("Stash · {}", stash.len()))
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .help(help)
-        .on_press(move |s: &mut Teams| s.toggle_stash(pane))
-        .build(&t.kit);
-    Some(crate::chrome::keeps_focus(button.key(anchor).fill(t.kit.c.layer_01)))
+    let count = stash.len();
+    let button = super::view::attached_banner(t, row().key(anchor).h(26.0).px(10.0).gap(6.0).items_center())
+        .role("button").label(format!("Stashed messages: {count}. Open stash.")).help(help)
+        .child(icon(&icons::BOOKMARK, 14.0).color(t.secondary))
+        .child(text("Stash").font(t.kit.ty.text_xsmall).color(t.secondary))
+        .child(text(count.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
+        .on_press(move |s: &mut Teams| s.toggle_stash(pane));
+    (None, Some(crate::chrome::keeps_focus(t.kit.interactive(button))))
 }
 
-fn menu_row(entry: &StashEntry, pane: Pane, t: &Look) -> El {
+fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selected: bool) -> El {
     let id = entry.id.clone();
     let snippet = Stash::snippet(entry);
-    let restore = crate::chrome::menu_row(t, format!("restore-{id}"))
+    let held = entry.pictures.len() + entry.files.len();
+    let show_held = held > 0 && !snippet.starts_with('(');
+    let minutes = now.saturating_sub(entry.created_ms).max(0) / 60_000;
+    let age = match minutes {
+        0 => "now".to_owned(),
+        1..=59 => format!("{minutes}m"),
+        60..=1439 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    };
+    let restore = row().key(format!("restore-{id}")).role("button").h(24.0).px(6.0).gap(6.0).items_center()
         .grow(1.0)
         .min_w(0.0)
         .label(snippet.clone())
-        .child(text(snippet).font(t.kit.ty.ui).color(t.text).truncate())
+        .child(icon(&icons::FILE, 14.0).color(t.tertiary))
+        .child(text(snippet).font(t.kit.ty.text_xsmall).color(t.text).truncate().grow(1.0).min_w(0.0))
+        .children(show_held.then(|| row().gap(3.0).items_center()
+            .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary))
+            .child(text(held.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))))
+        .child(text(age).font(t.kit.ty.text_xsmall).color(t.tertiary))
         .on_press(move |s: &mut Teams| s.restore_stashed(pane, &id));
     let id = entry.id.clone();
-    let keyboard_id = id.clone();
-    let delete = IconButton::new(&crate::icons::X)
+    let delete = IconButton::new(&icons::X)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label("Delete stashed message")
         .help("Delete stashed message")
         .on_press(move |s: &mut Teams| s.delete_stashed(pane, &id))
-        .build(&t.kit);
-    row()
-        .items_center()
-        .on_key(move |s: &mut Teams, key: &KeyEvent, _| {
-            if matches!(key.key, Key::Backspace) && (key.mods.cmd || key.mods.ctrl) {
-                s.delete_stashed(pane, &keyboard_id);
-                return true;
+        .build(&t.kit).size(20.0, 20.0);
+    row().items_center().radius(6.0).fill(if selected { t.overlay } else { rune::Color::TRANSPARENT })
+        .on_pointer_move_local(move |s: &mut Teams, p, _| {
+            if 0.0 <= p.x && p.x <= p.w && 0.0 <= p.y && p.y <= p.h && s.composer(pane).stash_selection.is_some() {
+                s.composer_mut(pane).stash_selection = Some(ix);
             }
-            false
         })
-        .child(restore)
+        .child(crate::chrome::keeps_focus(restore))
         .child(crate::chrome::keeps_focus(delete))
 }

@@ -1,6 +1,6 @@
 use rune::{Key, Mods, Runtime};
 use teams_model::suggested::Feed;
-use teams_rune::testing::{DESIGN_REVIEW, element, fixtures, press, runtime, settle};
+use teams_rune::testing::{DESIGN_REVIEW, element, fixtures, press, runtime, settle, tap};
 use teams_rune::{Pane, Teams};
 
 fn feed() -> Feed {
@@ -132,4 +132,28 @@ fn stashing_restores_words_in_another_chat() {
     );
     assert_eq!(rt.state.composer(Pane::Main).text(), "Design notes for Monday.");
     assert!(rt.state.m.read().compose.message_stash.entries.is_empty());
+}
+
+#[test]
+fn the_stash_opens_on_the_composer_and_restores_the_highlighted_row() {
+    let mut rt = composer();
+    for words in ["First draft", "Second draft"] {
+        rt.update(move |s, _| {
+            s.composer_mut(Pane::Main).set_text(words);
+            s.stash_shortcut(Pane::Main);
+        });
+    }
+    settle(&mut rt);
+    tap(&mut rt, "pane-main-stash-tab");
+    settle(&mut rt);
+    let menu = element(&rt, "stash-menu").rect;
+    let box_ = element(&rt, "composer-box").rect;
+    assert!((menu[1] + menu[3] - box_[1] - 1.0).abs() < 1.0);
+    let expected = rt.state.m.read().compose.message_stash.entries.entries()[1].text.clone();
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer(Pane::Main).text(), expected);
+    assert_eq!(rt.state.m.read().compose.message_stash.entries.len(), 1);
+    settle(&mut rt);
+    assert!(rt.find("stash-menu").is_none());
 }

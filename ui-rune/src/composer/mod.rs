@@ -46,6 +46,7 @@ pub use picker::{Picker, PickerItem};
 pub use send::{Sending, read_only_note};
 pub use stage::{Staged, StagedFile, StagedImage, StagedName};
 pub use stash::MessageStash;
+pub(crate) use view::{MAX_W, SIDE_PAD};
 pub use view::{drop_zone, key_path, mentions_key, toast, view};
 
 use crate::state::{Pane, Teams};
@@ -55,7 +56,7 @@ use crate::state::{Pane, Teams};
 pub struct Composer {
     /// The box's text: the markdown it sends.
     pub edit: TextEdit,
-    pub stash_open: bool,
+    pub stash_selection: Option<usize>,
     pub completed_shortcode: Option<String>,
     pub suggestions_open: bool,
     pub previewed_suggestion: Option<String>,
@@ -357,7 +358,7 @@ impl Teams {
         c.staged = stash.staged;
         c.mentions = stash.mentions;
         c.picker = None;
-        c.stash_open = false;
+        c.stash_selection = None;
         c.completed_shortcode = None;
         c.suggestions_open = false;
         c.previewed_suggestion = None;
