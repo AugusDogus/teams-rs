@@ -209,6 +209,13 @@ impl Teams {
     /// copy may not write, nothing changes and the toast says so.
     pub fn toggle_reaction(&mut self, pane: Pane, msg_id: &str, key: &str, on: bool) {
         let Some(conv_id) = self.open_id(pane) else { return };
+        if self.svc.canary().is_some() {
+            let what = if on { "reacting to a message" } else { "removing a reaction" };
+            let change = teams_core::api::Change::OnMessage { conv: &conv_id, id: msg_id };
+            if let Some(refused) = self.svc.write_mode().refusal(what, change) {
+                return self.notify(refused.to_string());
+            }
+        }
         if self.message_write(&conv_id) == MessageWrite::ReadOnly {
             self.refused_here(if on { "Not reacted" } else { "Reaction not taken back" });
             return;

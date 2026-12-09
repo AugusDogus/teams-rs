@@ -69,9 +69,9 @@ impl Teams {
     /// Why the client would refuse `what` in `conv` (an observer's gate:
     /// a message anywhere but the notes chat, and anything else, files and
     /// new groups included, everywhere), before anything is asked of it.
-    fn refusal(&self, conv: &str, what: &'static str, other: bool) -> Option<Refused> {
+    fn refusal(&self, what: &'static str, change: Change<'_>, other: bool) -> Option<Refused> {
         let mode = self.svc.write_mode();
-        mode.refusal(what, Change::Message(conv))
+        mode.refusal(what, change)
             .or_else(|| if other { mode.refusal(what, Change::Other) } else { None })
     }
 
@@ -126,10 +126,18 @@ impl Teams {
             return false;
         }
         let what = if editing { "editing a message" } else { "sending a message" };
+        let change = match &c.context {
+            Context::Edit(edit) => Change::OnMessage { conv: &conv, id: &edit.id },
+            _ => Change::Message(&conv),
+        };
         // An edit takes the staged pictures only; the files stay staged
         // for the next message, as the GPUI app's.
         let other = (!editing && !c.staged.files.is_empty()) || draft_members(&conv).is_some();
-        if let Some(refused) = self.refusal(&conv, what, other) {
+        let refused = self.refusal(what, change, other).or_else(|| {
+            if c.staged.images.is_empty() { return None; }
+            self.svc.write_mode().refusal(what, Change::Picture(&conv))
+        });
+        if let Some(refused) = refused {
             self.say_refused(pane, &refused);
             return false;
         }
@@ -528,7 +536,7 @@ impl Teams {
         }
         let id = id.to_owned();
         let Some(conv) = self.open_id(pane) else { return };
-        if let Some(refused) = self.refusal(&conv, "deleting a message", false) {
+        if let Some(refused) = self.refusal("deleting a message", Change::OnMessage { conv: &conv, id: &id }, false) {
             return self.say_refused(pane, &refused);
         }
         if matches!(&self.composer(pane).context, Context::Edit(e) if e.id == id) {
