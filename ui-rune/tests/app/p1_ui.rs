@@ -427,7 +427,7 @@ fn membership_changes_are_confirmed_in_the_notice() {
     // A refusal was said already, and stays said.
     rt.update(|s, _| {
         s.notify("held");
-        let refused = teams_core::api::Refused { what: "removing a member", conv: None };
+        let refused = teams_core::api::Refused { what: "removing a member", conv: None, canary: false };
         s.membership_changed(Err(anyhow::Error::new(refused)), "Removed".to_owned(), || "Couldn't".to_owned());
     });
     assert_eq!(rt.state.notice_text(), Some("held"));

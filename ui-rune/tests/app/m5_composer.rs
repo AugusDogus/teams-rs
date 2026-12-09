@@ -102,7 +102,7 @@ fn a_send_the_client_refuses_keeps_the_text_and_says_why() {
     typed(&mut rt, "not for this chat");
     press(&mut rt, Key::Enter, Mods::default());
     let id = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
-    let refused = Refused { what: "sending a message", conv: Some(DESIGN_REVIEW.to_owned()) };
+    let refused = Refused { what: "sending a message", conv: Some(DESIGN_REVIEW.to_owned()), canary: false };
     rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Err(refused.into())));
     settle(&mut rt);
     assert_eq!(text(&rt), "not for this chat", "the text is back in the box");

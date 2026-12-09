@@ -251,7 +251,7 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     drop(model);
 
     // The observer's client refuses it.
-    let refused = Refused { what: "marking a chat read", conv: None };
+    let refused = Refused { what: "marking a chat read", conv: None, canary: false };
     rt.update_if(|s, _| s.on_read_mark(MIRA, NEW_ID - 10, Err(refused.into())));
     assert!(!rt.state.svc.writes.allowed(Write::ReadMark), "not asked for again");
     assert!(!chat(&rt, MIRA).unread, "still read here");

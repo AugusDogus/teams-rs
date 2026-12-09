@@ -370,7 +370,7 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
     // A refusal keeps the gate's words.
     rt.update(|s, _| {
         s.notify("held");
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None })));
+        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None, canary: false })));
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
 }
