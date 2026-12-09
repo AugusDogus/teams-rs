@@ -63,22 +63,22 @@ a { color: inherit; }
 body { transition: background-color .4s ease, color .4s ease; }
 
 /* The words */
-.intro { display: flex; flex-direction: column; justify-content: flex-end; gap: 28px; padding: 36px 32px; }
+.intro { display: flex; flex-direction: column; justify-content: flex-end; gap: 28px; padding: 36px 28px; }
 .icon { width: 56px; height: 56px; border-radius: 50%; background: var(--orb) center / cover; box-shadow: 0 6px 18px -6px rgba(0,0,0,.35); }
 .title { margin: 0; font: 500 30px/1.15 var(--f-sans); letter-spacing: -0.025em; text-wrap: balance; }
 .title span { display: block; color: var(--ink-3); }
 .cta { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px; border-radius: 999px; font: 500 15px/1 var(--f-sans); text-decoration: none; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; border-radius: 999px; font: 500 15px/1 var(--f-sans); text-decoration: none; }
 .btn-solid { background: var(--btn); color: var(--on-btn); }
 .btn-soft { background: var(--line); color: var(--ink); }
 .btn:hover { filter: brightness(1.08); }
-.platforms { display: flex; gap: 14px; font: 400 13px/1 var(--f-mono); color: var(--ink-3); }
+.platforms { display: flex; gap: 14px; font: 400 13px/1 var(--f-mono); color: var(--ink-2); }
 
 /* The app, on its theme's light */
 .stage { background: var(--wash); transition: background .5s ease; container-type: size; }
 .shot {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(1180px, 88cqw, 136cqh); aspect-ratio: 1280 / 800;
+  width: min(1180px, 92cqw, 136cqh); aspect-ratio: 1280 / 800;
   border-radius: 12px; overflow: hidden;
   box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 40px 80px -30px rgba(0,0,0,.55), 0 12px 30px -12px rgba(0,0,0,.35);
 }
@@ -151,22 +151,31 @@ body { transition: background-color .4s ease, color .4s ease; }
 .tabs button[aria-selected="true"] { background: var(--line); color: var(--ink); }
 .tabs button:focus-visible { outline: 2px solid var(--ink); }
 
-.foot { max-width: none; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; padding: 22px 6px 6px; font-size: 13px; color: var(--ink-3); }
+.foot { max-width: none; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; padding: 22px 6px 6px; font-size: 13px; color: var(--ink-2); }
 .foot nav { display: flex; gap: 18px; }
 
 @media (max-width: 900px) {
   .split, .split.flip, .calls, .pair, .agents, .get { grid-template-columns: minmax(0, 1fr); }
   .split .wash { order: 2; }
-  .term pre, .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .pair .wash { margin: 12px; padding: 12px; }
+  .wash { padding: 14px; }
+  .term pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code pre { font-size: 11.5px; }
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 1280px) and (min-width: 1101px) {
+  .hero { grid-template-columns: minmax(240px, 260px) minmax(0, 1fr) 84px; }
+  .intro { padding: 32px 22px; }
+  .cta .btn { padding: 0 13px; font-size: 14px; height: 40px; }
+  .orb { width: 42px; height: 42px; }
+}
+@media (max-width: 1100px) {
   .hero { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; }
   .intro { padding: 28px 24px; gap: 20px; }
   .stage { height: min(78vh, 66vw); }
   .shot { width: min(92cqw, 140cqh); }
   .themes { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 14px; gap: 12px; }
-  .themename { display: none; }
+  .themename { flex-basis: 100%; min-height: 0; white-space: normal; }
   .mode { margin: 0 0 0 6px; }
   .orb { width: 40px; height: 40px; }
 }
@@ -187,7 +196,7 @@ body { transition: background-color .4s ease, color .4s ease; }
   </section>
 
   <section class="pane stage" id="stage" aria-label="The app">
-    <a class="shot" id="shotlink" href="shots/chat-opencode-light.webp" target="_blank" rel="noopener" aria-label="Open the screenshot full size">
+    <a class="shot" id="shotlink" href="shots/chat-opencode-light.webp" target="_blank" rel="noopener">
       <picture id="first"><source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark.webp"><img id="shotA" src="shots/chat-opencode-light.webp" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800"></picture>
       <img id="shotB" class="out" alt="" aria-hidden="true" width="1280" height="800">
     </a>
@@ -202,7 +211,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 
 <section class="split flip" aria-labelledby="draft-h">
   <div class="pane words">
-    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed puts a suggested message over its chat's box. Tab takes it in, you change what you like, and nothing goes out until you press Enter.</p></div>
+    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed puts a suggested message over its chat's box. Tab or Insert takes it in, you change what you like, and nothing goes out until you press Enter.</p></div>
   </div>
   <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-draft" alt="A suggested draft waiting over a chat's message box, with Insert and the Tab hint" width="1280" height="800" loading="lazy"></a></div>
 </section>
@@ -213,7 +222,7 @@ body { transition: background-color .4s ease, color .4s ease; }
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-edit" alt="A suggested edit under a sent message, with Apply edit and Dismiss" width="1280" height="800" loading="lazy"></a></div>
   </div>
   <div class="pane">
-    <div class="words"><div class="lede"><h2>Ctrl S sets it aside.</h2> <p>Stash a half-written message and bring it back in any chat. Twenty are kept.</p></div></div>
+    <div class="words"><div class="lede"><h2>Ctrl S sets it aside.</h2> <p>Stash a half-written message and bring it back in any chat. Twenty are kept. Cmd S on a Mac.</p></div></div>
     <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="stash-open" alt="The stash open over the message box, listing two set-aside messages" width="1280" height="800" loading="lazy"></a></div>
   </div>
 </section>
@@ -267,20 +276,20 @@ body { transition: background-color .4s ease, color .4s ease; }
 <section class="pane get" id="get" aria-labelledby="get-h">
   <div class="words" style="padding:0">
     <div class="lede"><h2 id="get-h">Build it from source.</h2> <p>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</p></div>
-    <p class="small">The pictures on this page are of the Rune rewrite, drawn from its test data. These steps build the current app.</p>
+    <p class="small">The pictures on this page are the app itself, drawn from its test data. On Linux these steps build that app. On a Mac they build the earlier GPUI version, while the new one is tested there.</p>
     <p class="small" id="req">Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
   </div>
   <div>
     <div class="tabs" role="tablist" aria-label="Platform">
       <button type="button" role="tab" aria-selected="true" aria-controls="cmd-linux" id="tab-linux" data-os="linux">Linux</button>
-      <button type="button" role="tab" aria-selected="false" aria-controls="cmd-mac" id="tab-mac" tabindex="-1" data-os="mac">macOS</button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="cmd-mac" id="tab-mac" tabindex="-1" data-os="mac">macOS (GPUI)</button>
     </div>
     <div class="code">
 <pre id="cmd-linux" role="tabpanel" aria-labelledby="tab-linux" tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
-scripts/vendor-zed.sh
-scripts/vendor-gpui-component.sh
-cargo run --release</pre>
+cargo build --release --manifest-path ui-rune/Cargo.toml
+scripts/install-desktop.sh --rune   <span class="c"># launcher and msteams: links</span>
+TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune</pre>
 <pre id="cmd-mac" role="tabpanel" aria-labelledby="tab-mac" tabindex="0" hidden>brew install cmake pkg-config meson ninja
 cargo install cargo-bundle --version 0.11.0 --locked
 git clone https://github.com/AugusDogus/teams-rs
@@ -346,7 +355,7 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
     // here the script chooses, so the <source> goes.
     const first = $('#first source');
     if (first) { if (front.currentSrc.endsWith(next)) front.src = next; first.remove(); }
-    $('#shotlink').href = next;
+    if (front.getAttribute('src') === next) $('#shotlink').href = next;
     if (front.getAttribute('src') !== next) {
       back.onload = () => {
         // Only the latest choice is shown, however the loads arrive.
@@ -355,6 +364,7 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
         back.alt = front.alt; front.alt = '';
         back.removeAttribute('aria-hidden'); front.setAttribute('aria-hidden', 'true');
         [front, back] = [back, front];
+        $('#shotlink').href = want;
       };
       back.src = next;
     }
@@ -371,7 +381,13 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
     const w = mode === 'dark' ? theme.washDark : theme.wash;
     const wash = `radial-gradient(110% 90% at 90% 0%, ${w[0]} 0%, transparent 60%), radial-gradient(90% 90% at 0% 100%, ${w[2]} 0%, transparent 65%), linear-gradient(150deg, ${w[1]}, ${w[2]})`;
     for (const el of [$('#stage'), ...document.querySelectorAll('[data-wash]')]) el.style.setProperty('--wash', wash);
-    document.querySelectorAll('img[data-scene]').forEach((img) => { img.src = `shots/${img.dataset.scene}-${theme.id}-${mode}.webp`; img.closest('a').href = img.src; });
+    document.querySelectorAll('img[data-scene]').forEach((img) => {
+      const base = `shots/${img.dataset.scene}-${theme.id}-${mode}`;
+      img.sizes = '(max-width: 900px) 92vw, 50vw';
+      img.srcset = `${base}-sm.webp 1280w, ${base}.webp 2560w`;
+      img.src = `${base}.webp`;
+      img.closest('a').href = `${base}.webp`;
+    });
     $('#icon').style.setProperty('--orb', `url(orbs/${theme.id}-dark.png)`);
     document.querySelectorAll('.orb').forEach((o) => o.setAttribute('aria-pressed', String(o.dataset.id === theme.id)));
     $('#mode').innerHTML = mode === 'dark' ? SUN : MOON;
