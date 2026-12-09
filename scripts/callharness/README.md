@@ -156,6 +156,16 @@ a script comes to a button by way of another point. Shown both ways on
 rune's own copy (`vendor/winit` there), so the fix is rune's to take:
 clear `cursor_pos` on `XI_Leave`. Wayland's backend has no such cache.
 
+## The person's own app, by hand
+
+`ring-owner.sh --go [video] [mute]` has `ask` ring the person whose
+computer this is, who answers in the app they run: the one check of their
+own account, microphone and speaker. It rings the address in
+`HARNESS_OWNER` (`.remote-build.env`, theirs to set) and no other, and
+only with `--go`, said when they are there: it rings their every device.
+Its preparation was run against a test account (2026-12-09); no person
+has been rung by it.
+
 Not built yet: the caller as our client (a ring placed natively), video
 in a call we place, a third live client (`sentry` cannot
 be one), and the app's screens as a check that passes or fails by itself.

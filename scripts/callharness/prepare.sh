@@ -5,8 +5,11 @@
 # placed from, with chrome://webrtc-internals in a second tab. Prints
 # `callee=<object id>` and `caller=<object id>`.
 #   prepare.sh <1to1|group> [callee] [callee port] [caller] [caller port]
+#   prepare.sh owner <address>     the caller's browser alone, on its chat
+#                                  with that person (ring-owner.sh)
 set -uo pipefail
 KIND="$1"; CALLEE="${2:-coderabbit}"; CALLEE_PORT="${3:-9313}"; CALLER="${4:-ask}"; CALLER_PORT="${5:-9311}"
+if [ "$KIND" = owner ]; then TARGET="${2:?an address}"; CALLER=ask; CALLER_PORT=9311; else TARGET="$CALLEE@${HARNESS_DOMAIN:-larkspur.example}"; fi
 GROUP="${HARNESS_GROUP:-call harness}"
 cd /harness
 up() {  # <account> <port>: its browser, without the recorder
@@ -21,16 +24,18 @@ loaded() {  # <account>: wait until the web client has its sign-in in reach
   done
   echo "prepare: Teams did not load signed in as $1 in 45s (sign it in again: README)" >&2; return 1
 }
-up "$CALLEE" "$CALLEE_PORT"
-agent-browser --session "$CALLEE" --cdp "$CALLEE_PORT" open https://teams.cloud.microsoft/ >/dev/null 2>&1
-loaded "$CALLEE" || exit 1
-./native-session.sh "$CALLEE" >&2 || exit 1
-echo "callee=$(./native-session.sh "$CALLEE" --id)"
-pkill -TERM -f "user-data-dir=/state/profiles/$CALLEE( |\$)"; sleep 2
+if [ "$KIND" != owner ]; then
+  up "$CALLEE" "$CALLEE_PORT"
+  agent-browser --session "$CALLEE" --cdp "$CALLEE_PORT" open https://teams.cloud.microsoft/ >/dev/null 2>&1
+  loaded "$CALLEE" || exit 1
+  ./native-session.sh "$CALLEE" >&2 || exit 1
+  echo "callee=$(./native-session.sh "$CALLEE" --id)"
+  pkill -TERM -f "user-data-dir=/state/profiles/$CALLEE( |\$)"; sleep 2
+fi
 
 up "$CALLER" "$CALLER_PORT"
 agent-browser --session "$CALLER" --cdp "$CALLER_PORT" tab t1 >/dev/null 2>&1
-agent-browser --session "$CALLER" open "https://teams.cloud.microsoft/l/chat/0/0?users=$CALLEE@${HARNESS_DOMAIN:-larkspur.example}" >/dev/null 2>&1
+agent-browser --session "$CALLER" open "https://teams.cloud.microsoft/l/chat/0/0?users=$TARGET" >/dev/null 2>&1
 loaded "$CALLER" || exit 1
 echo "caller=$(./native-session.sh "$CALLER" --id)"
 wait_for() {  # <role> <name>: until the caller's page has it
