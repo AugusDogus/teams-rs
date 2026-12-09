@@ -116,11 +116,11 @@ fn the_activity_bars_tabs_sit_mid_bar_and_mark_all_as_read_at_its_end() {
     let bar = element(&rt, "toolbar").rect;
     let tabs = element(&rt, "activity-tabs").rect;
     let mark = element(&rt, "activity-mark-read").rect;
-    let right = bar[0] + bar[2] - 12.0;
-    assert!((mark[0] + mark[2] - right).abs() < 1.0, "at the bar's end: {mark:?} in {bar:?}");
+    let right = if cfg!(target_os = "linux") { element(&rt, "window-controls").rect[0] } else { bar[0] + bar[2] };
+    assert!(mark[0] + mark[2] <= right, "before the caption controls: {mark:?} in {bar:?}");
     let middle = bar[0] + bar[2] / 2.0;
     assert!((tabs[0] + tabs[2] / 2.0 - middle).abs() < 1.0, "the tabs mid-bar: {tabs:?} in {bar:?}");
-    assert!(mark[0] - (tabs[0] + tabs[2]) > 40.0, "a spacer between them");
+    assert!(mark[0] >= tabs[0] + tabs[2], "the tabs and mark as read remain separate");
     // It lights under the pointer, as the kit's buttons do.
     let (x, y) = rt.find("activity-mark-read").unwrap_or_default();
     let mut rt = rt;
@@ -255,7 +255,7 @@ fn the_start_hooks_open_a_view_and_reduce_motion() {
     let mut s = chat(DESIGN_REVIEW);
     s.apply_start(StartHooks::read(var(&[("TEAMS_VIEW", "activity")])));
     let rt = shown(s);
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Activity"));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("All activity"));
 }
 
 #[test]

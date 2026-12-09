@@ -84,7 +84,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .w_full()
         .px(12.0)
         .h(44.0)
-        .gap(6.0)
+        .gap(8.0)
         .items_center()
         .child(icon(k.glyph.search, 16.0).color(k.c.icon_muted))
         .children(crumb)
@@ -127,6 +127,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .child(kbd(&["Esc"], "Close"));
 
     let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).w(560.0).max_h(460.0).radius(12.0))
+        .outline(1.0, -1.0, t.border)
         .clip_rounded(12.0)
         .on_press(|_: &mut Teams| {})
         .child(header)
@@ -156,7 +157,7 @@ pub fn view(s: &Teams) -> Option<El> {
 /// shortcut or time.
 fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El {
     let k = &t.kit;
-    let font = k.ty.ui;
+    let font = rune::TextStyle { size: 13.5, ..k.ty.ui };
     let named = if item.named { t.name(&item.title) } else { text(item.title) };
     let mut title = row().gap(4.0).min_w(0.0).child(named.font(font).color(k.c.text_base).truncate().shrink());
     if let Some(rest) = item.title_rest {
@@ -189,7 +190,7 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
         .on_press_tx(move |s: &mut Teams, tx| s.run_palette_action(action.clone(), tx));
     // The lit row as deadbolt's palette lights it; the others under the
     // pointer.
-    if selected { r.fill(k.c.layer_03) } else { k.interactive(r) }
+    if selected { r.fill(t.sidebar_item) } else { k.interactive(r) }
 }
 
 /// A row's 26 pt lead.

@@ -18,7 +18,7 @@ fn has(rt: &Runtime<Teams>, role: &str, label: &str) -> bool {
 fn the_calendars_toolbar_says_what_each_control_does() {
     let mut rt = testing::runtime(fx::shown(CalView::WorkWeek));
     settle(&mut rt);
-    for label in ["Today", "Previous", "Next", "New", "Calendars", "Previous month", "Next month"] {
+    for label in ["Today", "Previous", "Next", "New event", "Calendar agenda", "Calendars", "Previous month", "Next month"] {
         assert!(has(&rt, "button", label), "a button saying {label}");
     }
     // The icon-only ones show their label as a tooltip, as the Calendars

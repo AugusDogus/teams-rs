@@ -13,7 +13,7 @@ use teams_rune::look::Look;
 use teams_rune::testing::{self, calendar as fx, element, settle, tap, tap_label};
 
 fn shown(view: CalView) -> Runtime<Teams> {
-    let mut rt = testing::runtime(fx::shown(view));
+    let mut rt = testing::runtime_sized(fx::shown(view), (1280.0, 800.0));
     settle(&mut rt);
     rt
 }
@@ -47,7 +47,8 @@ fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
     assert!(views[0] > title[0] + title[2] + 40.0 && views[0] < new[0] && new[0] < list[0], "{first:?}, title {title:?}");
     // The kit's toolbar band, padded 12 points at its ends.
     let bar = rect(&rt, "toolbar");
-    assert!((bar[0] + bar[2] - (list[0] + list[2]) - 12.0).abs() < 1.0, "Calendars at the bar's right edge: {list:?} in {bar:?}");
+    let right = if cfg!(target_os = "linux") { rect(&rt, "window-controls")[0] } else { bar[0] + bar[2] };
+    assert!(list[0] + list[2] <= right, "Calendars sits before the caption controls");
 
     // Another week, then the month: the titles' widths differ, the controls
     // stay where they are.

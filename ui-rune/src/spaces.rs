@@ -34,8 +34,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let unread = model.unread_chats(s.ui.recent_shown);
     let home = tile("space-home", "Your chats", active && current.is_none(),
         unread.iter().any(|chat| !teams_model::is_channel(&chat.id)), t,
-        el().size(38.0, 38.0).center().radius(12.0).fill(t.kit.c.layer_01)
-            .child(icon(&icons::MESSAGE_SQUARE, 16.0).color(t.text)))
+        el().size(38.0, 38.0).center().radius(if active && current.is_none() { 12.0 } else { 19.0 })
+            .fill(t.sidebar.mix(t.text, if active && current.is_none() { 0.2 } else { 0.12 }))
+            .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text)))
         .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.show_space(None, tx));
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
@@ -78,8 +79,9 @@ pub fn view(s: &Teams, t: &Look) -> El {
             })
     });
     col().key("team-rail").role("navigation").label("Teams").w(WIDTH).shrink_by(0.0).h_full().fill(ground)
-        .child(el().h(rune_kit::shell::TOOLBAR_HEIGHT).w_full().window_drag())
+        .pt(if cfg!(target_os = "macos") { rune_kit::shell::TOOLBAR_HEIGHT } else { 5.0 })
         .child(home)
+        .child(el().w(26.0).h(2.0).my(4.0).radius(1.0).fill(t.border).self_center())
         .child(col().key("team-spaces").grow(1.0).min_h(0.0).w_full()
             .scroll(ScrollSpec { stick_bottom: false }).children(teams))
 }

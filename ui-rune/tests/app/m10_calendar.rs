@@ -47,21 +47,21 @@ fn start_of(rt: &Runtime<Teams>, id: &str) -> Option<NaiveDateTime> {
 fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
     let mut rt = shown(CalView::WorkWeek);
     assert_eq!(keys(&rt, "cal-day-").len(), 5);
-    assert_eq!(title(&rt), "Oct 26 – 30, 2026");
+    assert_eq!(title(&rt), "Oct 26 – 30");
     tap_label(&mut rt, "radio", "Week");
     settle(&mut rt);
     assert_eq!(keys(&rt, "cal-day-").len(), 7, "Sunday to Saturday");
-    assert_eq!(title(&rt), "Oct 25 – 31, 2026");
+    assert_eq!(title(&rt), "Oct 25 – 31");
     tap_label(&mut rt, "radio", "Day");
     settle(&mut rt);
     assert_eq!(keys(&rt, "cal-day-").len(), 1);
-    assert_eq!(title(&rt), "Wed, Oct 28, 2026");
+    assert_eq!(title(&rt), "Wed, Oct 28");
     let asked = rt.state.m.read().calendar.load_gen;
     tap_label(&mut rt, "radio", "Month");
     settle(&mut rt);
     assert!(keys(&rt, "cal-day-").is_empty());
     assert_eq!(keys(&rt, "cal-cell-").len(), 42);
-    assert_eq!(title(&rt), "October 2026");
+    assert_eq!(title(&rt), "October");
     // A view change asks for its days again.
     assert!(rt.state.m.read().calendar.load_gen > asked);
     assert_eq!(rt.state.m.read().calendar.cache.shown(), Some(CalView::Month.range(day(28))));
@@ -87,25 +87,25 @@ fn the_arrows_and_today_walk_the_days_shown() {
     let mut rt = shown(CalView::WorkWeek);
     tap(&mut rt, "cal-next");
     settle(&mut rt);
-    assert_eq!(title(&rt), "Nov 2 – 6, 2026");
+    assert_eq!(title(&rt), "Nov 2 – 6");
     tap(&mut rt, "cal-prev");
     tap(&mut rt, "cal-prev");
     settle(&mut rt);
-    assert_eq!(title(&rt), "Oct 19 – 23, 2026");
+    assert_eq!(title(&rt), "Oct 19 – 23");
     tap(&mut rt, "cal-today");
     settle(&mut rt);
-    assert_eq!(title(&rt), "Oct 26 – 30, 2026");
+    assert_eq!(title(&rt), "Oct 26 – 30");
     tap_label(&mut rt, "radio", "Month");
     tap(&mut rt, "cal-next");
     settle(&mut rt);
-    assert_eq!(title(&rt), "November 2026");
+    assert_eq!(title(&rt), "November");
     // The sidebar's month walks without moving the grid; a day there opens it.
     tap(&mut rt, "mini-next");
     settle(&mut rt);
     assert_eq!(testing::element(&rt, "mini-title").text.as_deref(), Some("December 2026"));
     tap(&mut rt, "mini-2026-12-09");
     settle(&mut rt);
-    assert_eq!(title(&rt), "December 2026");
+    assert_eq!(title(&rt), "December");
     assert_eq!(rt.state.ui.cal.anchor, NaiveDate::from_ymd_opt(2026, 12, 9).unwrap_or_default());
 }
 

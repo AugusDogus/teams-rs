@@ -1,6 +1,5 @@
-//! The window: rune-kit's `SplitView` (kit-plan §5), the sidebar's pane
-//! (its "Teams" title and loader laid over the pane's title-bar row beside
-//! the kit's toggle, our own list under it) beside the main card, whose
+//! The window: the teams rail and rune-kit's `SplitView`, with the
+//! sidebar beside a flat main pane, whose
 //! toolbar band is the top bar (`topbar.rs`) over the open chat with its
 //! thread beside it, a channel's Files tab, the Activity view, the
 //! calendar or the Recordings view, the chat laid out under them; or the
@@ -13,18 +12,15 @@
 //! Ctrl+Shift+B, Ctrl+E), and its edge drags (`shell.rs` keeps the width).
 
 use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row};
-use rune_kit::shell::{SidebarToggle, SplitView};
+use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT};
 use teams_model::AppView;
 
 use crate::look::Look;
 use crate::state::{Pane, Teams};
 use crate::{sidebar, status, topbar};
 
-/// The window's ground showing around the main card where no pane borders
-/// it: `SplitView`'s frame inset.
-const FRAME: f32 = 8.0;
-/// Between the sidebar pane's edges and what it holds.
-pub(crate) const PANE_PAD: f32 = 10.0;
+/// The sidebar's control and row inset, matching GPUI's `GUTTER`.
+pub(crate) const PANE_PAD: f32 = 12.0;
 
 pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Look> {
     let model = s.m.read();
@@ -56,12 +52,11 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         Some((page, floating)) => (Some(page), floating),
         None => (None, Vec::new()),
     };
-    // The main card's width: the window's, less the open pane and the
-    // frame on its free sides.
+    // The main pane sits flush against the sidebar and the window edges.
     let shown = shell.pane.shown_width();
-    let show_spaces = !s.m.read().prefs.teams_in_sidebar.unwrap_or(false) && !s.m.read().sidebar.teams.is_empty();
+    let show_spaces = !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
     let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
-    let main_w = width - shown - rail - FRAME - if shell.collapsed() { FRAME } else { 0.0 };
+    let main_w = width - shown - rail;
     // Under a call's surface (or its pre-join screen) the window takes
     // neither the pointer nor the keyboard, and the notice is drawn over
     // the call (the GPUI app's call has a window of its own, the main
@@ -104,24 +99,22 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .key("main")
         .w_full()
         .h_full()
+        .child(el().w_full().h(1.0).fill(t.border))
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();
-    // The traffic lights' room on macOS; 0 elsewhere, where the system
-    // frame is above the window (`Cx::titlebar_inset` reports a headless
-    // window's traffic lights there). The sidebar's header clears it as
-    // the kit's band does.
-    let inset = cx.chrome_insets().leading;
-    // The pane sits on the Kit's deep ground, the frame around the card
-    // with it (OpenCode's; a palette's sidebar, `look::Look::palette`).
+    let inset = (cx.chrome_insets().leading - rail).max(0.0);
+    // The kit reserves a drag band above the sidebar's content. On Linux
+    // the search starts at the top instead. Keep the band on macOS where
+    // the search would overlap native traffic lights.
+    let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
+    let side = col().child(sidebar::view(s, &t).pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
     let split = SplitView::new(main)
-        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, sidebar::view(s, inset, &t))
-        .toolbar(topbar::view(s, &t, &mut bar_floating))
+        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
+        .toolbar(topbar::view(s, &t, main_w, cx, &mut bar_floating))
         .toolbar_in_panel()
-        .frame_inset(FRAME)
-        .sidebar_padding(PANE_PAD, PANE_PAD)
-        // `sidebar::header_left` follows its defaults.
-        .sidebar_toggle(SidebarToggle::new().in_header())
+        .flat_main(true)
+        .hide_sidebar_toggle()
         .titlebar_inset(inset)
         .reduced_motion(cx.is_reduced_motion())
         .build(&t.kit);
@@ -137,12 +130,14 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     } else {
         split
     };
+    let settings_controls = (settings.is_some()).then(|| crate::window_frame::buttons(cx, &t)).flatten();
     let window = col()
         .key("root")
         .w_full()
         .fill(t.sidebar)
         .child(split)
         .children(settings.map(|page| page.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+        .children(settings_controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
         // Files dropped off every pane (the sidebar, a pane's margin) stage
         // on the main chat, whose drop zone shows meanwhile (the GPUI
         // app's root `on_drop` and `on_drag_move`).
@@ -162,7 +157,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // scrim never takes the press meant for Accept or Allow); a sidebar
     // row being dragged has its name over everything, and an autoscroll's
     // cursor layer is over that.
-    let call = crate::call::view::view(s, [width, height], cx.is_reduced_motion(), &mut floating);
+    let call = crate::call::view::view(s, [width, height], cx, &mut floating);
     // Call controls can remain actionable above their own setup dialog.
     let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() {
         std::mem::take(&mut floating)
@@ -178,12 +173,13 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::menus::field::view(s))
         .children(floating);
     let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
-    col().w_full().h_full().child(interaction)
+    let content = col().w_full().h_full().child(interaction)
         .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
-        .children(crate::autoscroll::overlay(s))
+        .children(crate::autoscroll::overlay(s));
+    crate::window_frame::wrap(s, cx, &t, content)
 }
 
 /// A strip `width` points from the window's left that drags the sidebar's

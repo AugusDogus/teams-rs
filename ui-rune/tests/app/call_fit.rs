@@ -83,7 +83,7 @@ fn a_strip_that_fits_stays_centred_and_one_that_cant_scrolls_sideways() {
     // strip is scrolled to it, and the shared screen isn't zoomed.
     let (mut s, call) = calls::call_of(9);
     calls::share_from(&mut s, &call);
-    let mut rt = shown(s, (800.0, 760.0));
+    let mut rt = shown(s, (760.0, 760.0));
     let (left, right) = inside(&rt);
     assert!(smallest(9, 9) > right - left, "the case needs a strip longer than the stage");
     let strip = element(&rt, "call-strip").rect;
@@ -112,7 +112,7 @@ fn a_mouse_wheel_scrolls_a_strip_that_cant_fit_sideways() {
     // tile, up back to the first.
     let (mut s, call) = calls::call_of(9);
     calls::share_from(&mut s, &call);
-    let mut rt = shown(s, (800.0, 760.0));
+    let mut rt = shown(s, (760.0, 760.0));
     let (left, right) = inside(&rt);
     let strip = element(&rt, "call-strip").rect;
     let last_key = keys(&rt, "call-tile-").into_iter().filter(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).last().unwrap_or_default();

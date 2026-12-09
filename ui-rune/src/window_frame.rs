@@ -1,0 +1,71 @@
+//! The GPUI-style Linux caption buttons and compositor resize handles.
+
+use rune::{Color, Cx, El, ResizeEdge, Shadow, TiledEdges, Tx, el, row};
+
+use crate::{icons::component, look::Look, sidebar::icon_button, state::Teams};
+
+pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
+    if cfg!(target_os = "linux") {
+        app.window_options(rune::WindowOptions { borderless: true, transparent: true, ..Default::default() })
+    } else {
+        app
+    }
+}
+
+pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
+    if !cfg!(target_os = "linux") || cx.is_full_screen() {
+        return None;
+    }
+    let actions = cx.window_actions();
+    let (label, glyph) = if cx.is_maximized() {
+        ("Restore", &component::WINDOW_RESTORE)
+    } else {
+        ("Maximize", &component::WINDOW_MAXIMIZE)
+    };
+    let button = |key: &str, label: &str, glyph, act: fn(&mut Tx)| {
+        icon_button(glyph, label, None, false)
+            .on_press_tx(move |_: &mut Teams, tx| act(tx))
+            .build(&t.kit).key(key).size(26.0, 26.0).radius(13.0)
+    };
+    Some(row().key("window-controls").gap(8.0).items_center()
+        .children((actions.minimize != Some(false)).then(|| button("wc-min", "Minimize", &component::WINDOW_MINIMIZE, Tx::minimize)))
+        .children((actions.maximize != Some(false)).then(|| button("wc-max", label, glyph, Tx::toggle_maximized)))
+        .children((actions.close != Some(false)).then(|| button("wc-close", "Close", &component::WINDOW_CLOSE, Tx::close_window))))
+}
+
+pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
+    if !cfg!(target_os = "linux") || !crate::native_window::has_native_window(s.m.win()) || cx.is_maximized() || cx.is_full_screen() {
+        return content;
+    }
+    let tiled = cx.tiled_edges().unwrap_or_default();
+    let TiledEdges { top, right, bottom, left, .. } = tiled;
+    let inset = |tiled: bool| if tiled { 0.0 } else { 10.0 };
+    let rounding = |a: bool, b: bool| if a || b { 0.0 } else { 10.0 };
+    let corners = [rounding(top, left), rounding(top, right), rounding(bottom, right), rounding(bottom, left)];
+    let frame = el().w_full().h_full().corners(corners).clip_corners(corners).fill(t.canvas).child(content);
+    let shadow = (!tiled.any()).then(|| {
+        el().pin(Some(inset(left)), Some(inset(top)), Some(inset(right)), Some(inset(bottom)))
+            .corners(corners).fill(t.canvas)
+            .box_shadow(Shadow { x: 0.0, y: 0.0, blur: 5.0, spread: 0.0, color: Color::BLACK.alpha(if t.dark { 0.5 } else { 0.25 }), inset: false })
+    });
+    el().key("client-window-frame").w_full().h_full()
+        .pl(inset(left)).pt(inset(top)).pr(inset(right)).pb(inset(bottom))
+        .children(shadow).child(frame)
+        .child(resize_edges(tiled))
+}
+
+fn resize_edges(TiledEdges { top, right, bottom, left, .. }: TiledEdges) -> El {
+    let edge = |key: &str, direction, [l, t, r, b]: [Option<f32>; 4]| {
+        el().key(key).pin(l, t, r, b).window_resize(direction).a11y_hidden()
+    };
+    let near = Some(0.0);
+    el().key("window-resize-edges").pin(near, near, near, near)
+        .children((!top).then(|| edge("north", ResizeEdge::North, [near, near, near, None]).h(10.0)))
+        .children((!right).then(|| edge("east", ResizeEdge::East, [None, near, near, near]).w(10.0)))
+        .children((!bottom).then(|| edge("south", ResizeEdge::South, [near, None, near, near]).h(10.0)))
+        .children((!left).then(|| edge("west", ResizeEdge::West, [near, near, None, near]).w(10.0)))
+        .children((!top && !left).then(|| edge("northwest", ResizeEdge::NorthWest, [near, near, None, None]).size(10.0, 10.0)))
+        .children((!top && !right).then(|| edge("northeast", ResizeEdge::NorthEast, [None, near, near, None]).size(10.0, 10.0)))
+        .children((!bottom && !left).then(|| edge("southwest", ResizeEdge::SouthWest, [near, None, None, near]).size(10.0, 10.0)))
+        .children((!bottom && !right).then(|| edge("southeast", ResizeEdge::SouthEast, [None, None, near, near]).size(10.0, 10.0)))
+}

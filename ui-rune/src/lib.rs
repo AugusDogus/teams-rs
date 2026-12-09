@@ -89,6 +89,7 @@ mod transcript;
 pub mod video;
 mod view;
 pub mod viewers;
+mod window_frame;
 pub mod windows;
 pub mod zoom;
 
@@ -325,13 +326,13 @@ fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
 fn app() -> rune::App<Teams> {
     // Each window's native side as rune makes it (its file picker's parent,
     // its Wayland file drop), and the quit's stop of every video surface.
-    let mut app = with_field_menu(rune::App::new(app_spec()))
+    let mut app = window_frame::configure(with_field_menu(rune::App::new(app_spec())))
         .keep_running()
         .on_close(windows::main_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
-    let meeting = with_field_menu(rune::App::new(meeting_spec_with(&chosen_fonts())))
+    let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&chosen_fonts()))))
         .windowless()
         .on_close(windows::meeting_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))

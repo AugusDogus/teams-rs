@@ -294,7 +294,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let foot = if s.m.read().call.call.is_some() { super::view::BAR_H + 12.0 } else { 12.0 };
     // Kit overlays the call builds, mounted over everything (`chrome`).
     let mut floating = Vec::new();
-    let call = super::view::view(s, size, cx.is_reduced_motion(), &mut floating);
+    let call = super::view::view(s, size, cx, &mut floating);
     let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() { std::mem::take(&mut floating) } else { Vec::new() };
     let interaction = root.children(call)
         .children(crate::palette::view(s))
@@ -302,9 +302,10 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::layers::view(s, size, call_menus, cx))
         .children(crate::menus::field::view(s))
         .children(floating);
-    col().w_full().h_full()
+    let content = col().w_full().h_full()
         .child(col().key("interaction-scope").w_full().h_full().child(interaction))
         .children(crate::notice::view(s, foot))
         .on_drop_files(|s: &mut Teams, files, _| s.drop_files(Pane::Meeting, files))
-        .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Meeting, over))
+        .on_drop_hover(|s: &mut Teams, over, _| s.light_drop_zone(Pane::Meeting, over));
+    crate::window_frame::wrap(s, cx, &t, content)
 }

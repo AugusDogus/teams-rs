@@ -11,12 +11,10 @@
 //! (`files.rs`). Call calls the person (its pre-join screen, `call/`); a
 //! meeting chat whose call is running has its clock, the faces of who is
 //! in it and their count (the peek's, `call::sync_meeting_peek`) and Join
-//! beside the member count. The buttons are the kit's, each with its
-//! tooltip. The kit's sidebar toggle comes into the band while the
-//! sidebar is folded (`SplitView`). The window's own buttons are the
-//! system frame's.
+//! beside the member count. The sidebar toggle leads the band and the
+//! window controls trail it.
 
-use rune::{El, row, text};
+use rune::{Cx, El, el, row, text};
 use rune_kit::shell::Toolbar;
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::{AppView, ChatVm};
@@ -28,7 +26,7 @@ use crate::state::{Pane, Teams};
 
 /// The band over the main card. Kit overlays its controls build go into
 /// `floating`, mounted over the window (`chrome`).
-pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> Toolbar {
+pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<El>) -> Toolbar {
     let shell = &s.ui.shell;
     let model = s.m.read();
     let chat = match shell.view {
@@ -36,24 +34,46 @@ pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> Toolbar {
         _ => None,
     };
     let title = match shell.view {
-        AppView::Chat => chat.map(|c| c.title.clone()).unwrap_or_default(),
-        AppView::Activity => "Activity".to_owned(),
-        AppView::Calendar => s.ui.cal.view.title(s.ui.cal.anchor),
+        AppView::Chat => chat.map_or_else(|| "Select a chat".to_owned(), |c| c.title.clone()),
+        AppView::Activity => "All activity".to_owned(),
+        AppView::Calendar => {
+            let title = s.ui.cal.view.title(s.ui.cal.anchor);
+            let year = s.ui.cal.today().format("%Y").to_string();
+            if width < 860.0 {
+                title.strip_suffix(&format!(", {year}")).or_else(|| title.strip_suffix(&format!(" {year}")))
+                    .unwrap_or(&title).to_owned()
+            } else {
+                title
+            }
+        }
         AppView::Recordings => "Recordings".to_owned(),
     };
     // A chat's title is a name like any other in streamer mode.
     let title = match shell.view {
-        AppView::Chat => t.name(&title),
+        AppView::Chat if chat.is_some() => t.name(&title),
         _ => text(title),
     };
-    let title = title.key("chat-title").font(look::HEADING).color(t.text);
-    let bar = Toolbar::new();
-    match shell.view {
+    let title = title.key("chat-title").font(rune::TextStyle::new(16.0, 600.0)).color(t.text);
+    let collapsed = shell.collapsed();
+    let label = if collapsed { "Show sidebar" } else { "Hide sidebar" };
+    let shortcut = if cfg!(target_os = "macos") { "⇧⌘B" } else { "Ctrl+Shift+B" };
+    let toggle = icon_button(&icons::component::PANEL_LEFT, label, Some(shortcut.to_owned()), false)
+        .on_press_tx(move |s: &mut Teams, tx| s.set_sidebar_collapsed(!collapsed, tx))
+        .build(&t.kit).key("sidebar-toggle").size(26.0, 26.0);
+    let bar = Toolbar::new().leading(toggle);
+    let bar = match shell.view {
         #[cfg(feature = "calls")]
         AppView::Recordings if s.ui.recordings.open.is_none() => bar.leading(title).trailing(crate::recordings::layout_switch(s, t)),
         // The calendar's title keeps its width between its date controls
         // and the space that moves the window.
-        AppView::Calendar => bar.leading(crate::calendar::toolbar::lead(t)).leading(title).trailing(crate::calendar::toolbar::trail(s, t, floating)),
+        AppView::Calendar => {
+            let title = row().key("cal-title").gap(6.0).items_center().min_w(0.0).shrink()
+                .role("button").label("Toggle calendar agenda").child(title.truncate().shrink())
+                .children((width >= 860.0).then(|| rune::icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary)))
+                .on_press(|s: &mut Teams| s.toggle_calendar_agenda());
+            bar.leading(crate::calendar::toolbar::lead(t)).leading(title)
+                .trailing(crate::calendar::toolbar::trail(s, t, width, floating))
+        }
         AppView::Activity => {
             let bar = bar.leading(title.truncate().shrink());
             let bar = match crate::activity::tabs(s, t) {
@@ -66,14 +86,28 @@ pub fn view(s: &Teams, t: &Look, floating: &mut Vec<El>) -> Toolbar {
             }
         }
         _ => {
-            let extra = chat.and_then(|c| model.sidebar.find(&c.id)).and_then(|c| beside_title(s, c, t));
+            let chat = chat.and_then(|c| model.sidebar.find(&c.id));
+            let identity = chat.map(|chat| {
+                model.sidebar.teams.iter().find(|team| team.channels.iter().any(|channel| channel.id == chat.id))
+                    .map_or_else(|| crate::avatar::Face::of(chat, &model.media).el(24.0), |team| {
+                        row().gap(8.0).items_center().child(t.name(&team.name).font(look::LABEL).color(t.secondary))
+                            .child(text("/").font(look::LABEL).color(t.tertiary))
+                    })
+            });
+            let extra = chat.and_then(|c| beside_title(s, c, t));
             // A load the reader waits on that has run past the delay: the
             // GPUI app's 14 pt spinner after the title and what is beside
             // it.
             let loading = (shell.view == AppView::Chat && s.conv_loading(Pane::Main)).then(|| crate::sidebar::loader(s, "header-loading", 14.0, t).ml(6.0));
-            let heading = row().key("heading").min_w(0.0).shrink().items_center().child(title.truncate().shrink()).children(extra).children(loading);
+            let heading = row().key("heading").min_w(0.0).shrink().items_center().ml(4.0).gap(8.0)
+                .children(identity).child(title.truncate().shrink()).children(extra).children(loading);
             bar.leading(heading)
         }
+    };
+    if let Some(controls) = crate::window_frame::buttons(cx, t) {
+        bar.trailing(el().size(1.0, 16.0).mx(6.0).fill(t.border)).trailing(controls)
+    } else {
+        bar
     }
 }
 

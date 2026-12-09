@@ -8,7 +8,7 @@
 //! was closed). Icons with their tooltips, no labels. The pre-join screen
 //! and the ringing card are drawn here too, over the window.
 
-use rune::{El, Icon, col, el, icon, row, text};
+use rune::{Cx, El, Icon, TextStyle, col, el, icon, row, text};
 use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
@@ -19,9 +19,7 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::state::Teams;
 
-/// From the window's foot to the control bar's top: the bar in the
-/// shell's card, the card's edge and the frame under it.
-pub const BAR_H: f32 = 72.0;
+pub use teams_model::call::CALL_BAR_H as BAR_H;
 
 /// Tabular figures, for counts that change in place.
 const TNUM: &str = "'tnum' 1";
@@ -29,16 +27,20 @@ const TNUM: &str = "'tnum' 1";
 /// What of a call covers the window `size` big: the pre-join screen, or
 /// the call's surface, where the call is drawn in this window. Kit
 /// overlays it builds go into `floating`, which its window mounts last.
-pub fn view(s: &Teams, size: [f32; 2], reduced_motion: bool, floating: &mut Vec<El>) -> Option<El> {
+pub fn view(s: &Teams, size: [f32; 2], cx: &Cx<Teams>, floating: &mut Vec<El>) -> Option<El> {
     if !s.call_drawn_here() {
         return None;
     }
     let t = Look::current();
     let m = s.m.read();
     if let Some(call) = &m.call.call {
-        Some(surface(s, call, size, &t, reduced_motion, floating))
+        Some(surface(s, call, size, &t, cx, floating))
     } else {
-        m.call.prejoin.as_ref().map(|pre| prejoin::view(s, pre, &t, floating))
+        m.call.prejoin.as_ref().map(|pre| {
+            let controls = crate::window_frame::buttons(cx, &t);
+            prejoin::view(s, pre, &t, floating)
+                .children(controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
+        })
     }
 }
 
@@ -52,24 +54,22 @@ pub fn ringing(s: &Teams) -> Option<El> {
 }
 
 /// The in-call surface, in rune-kit's shell (`SplitView`), in either
-/// window: the call's title and clock in its 48 point band (which drags
-/// the window), the stage and the bar in its rounded main card, and the
+/// window: a flat stage below the window bar, the controls, and the
 /// side panel as its inspector, opened, closed and resized on this
 /// window's own pane state, which follows the model's (`sync_call_pane`).
 /// The bar's menus go into `floating`, over the window, each closing
 /// through its own close ([`Teams::close_call_popover`]).
-fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, reduced_motion: bool, floating: &mut Vec<El>) -> El {
+fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams>, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
-    let title = t.name(&call.title).key("call-title").font(look::TITLE).color(t.text).truncate().shrink();
+    let title = t.name(&call.title).key("call-title").font(TextStyle::new(14.0, 600.0)).color(t.text).truncate().shrink();
     // A box for the clock as it reads now, room for it to grow (the view
     // runs again when the state changes the words).
     let clock = text(call.clock.get().to_string()).key("call-clock").font(look::META).color(t.tertiary).min_w(72.0).live_text(&call.clock);
     let pane = s.ui.call_here.pane;
     let side = s.m.read().call.ui.side.map(|which| side::view(s, call, which, t, floating));
-    // The stage's room: the window less the shell's band, frame and card
-    // edges, and the bar, as `share_stage` reckons the GPUI app's header
-    // and bar.
-    let room = [size[0] - SHELL_W - if pane.is_open() { 0.0 } else { SHELL_FRAME }, size[1] - SHELL_H];
+    // `share_stage` already subtracts the GPUI header and bar. Account
+    // for the kit toolbar's height and its hairline.
+    let room = [size[0], size[1] - (TOOLBAR_HEIGHT + 1.0 - teams_model::call::CALL_HEADER_H)];
     let middle = row()
         .key("call-middle")
         .w_full()
@@ -84,10 +84,16 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, reduced_motio
     // children; rune lets what follows the topmost modal take input.
     floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle).child(bar(s, call, t));
+    let mut toolbar = Toolbar::new().leading(title).leading(clock);
+    if let Some(controls) = crate::window_frame::buttons(cx, t) {
+        toolbar = toolbar.trailing(controls);
+    }
     let shell = SplitView::new(main)
         .inspector(&pane, |s: &mut Teams| &mut s.ui.call_here.pane, side.unwrap_or_else(|| col().key("call-side-none")))
-        .toolbar(Toolbar::new().leading(title).leading(clock))
-        .reduced_motion(reduced_motion)
+        .toolbar(toolbar)
+        .titlebar_inset(cx.chrome_insets().leading)
+        .flat_main(true)
+        .reduced_motion(cx.is_reduced_motion())
         .build(k);
     el().key("call-surface")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -97,17 +103,6 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, reduced_motio
         .child(shell)
         .children(side::edge(s))
 }
-
-/// What the shell takes across beside the stage: its frame on the
-/// leading side and the card's two edges (and the frame on the trailing
-/// side while no side panel is open), less the GPUI app's stage padding
-/// that `share_stage` already takes.
-const SHELL_FRAME: f32 = 8.0;
-const SHELL_W: f32 = SHELL_FRAME + 2.0;
-/// What the shell and the bar take down the window, past the GPUI app's
-/// 44 point header and 72 point bar that `share_stage` takes: the 48
-/// point band, the frame under the card and its two edges, the bar.
-const SHELL_H: f32 = TOOLBAR_HEIGHT + SHELL_FRAME + 2.0 + (BAR_H - SHELL_FRAME - 1.0) - teams_model::call::CALL_HEADER_H - teams_model::call::CALL_BAR_H;
 
 /// A group of bar buttons on one rounded surface.
 fn pill(key: &str, t: &Look) -> El {
@@ -201,7 +196,7 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .role("toolbar")
         .label("Call controls")
         .w_full()
-        .h(BAR_H - SHELL_FRAME - 1.0)
+        .h(BAR_H)
         .px(20.0)
         .items_center()
         .child(el().grow(1.0))

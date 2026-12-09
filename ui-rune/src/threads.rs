@@ -26,7 +26,7 @@ use teams_model::AppView;
 use teams_model::resize::SidePanel;
 
 use crate::chrome;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::{Pane, Teams};
 use crate::transcript;
 
@@ -339,7 +339,7 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floa
     // thread's composer typing on): Follow held pressed in while followed.
     let k = &t.kit;
     let follow = Button::new(if following { "Following" } else { "Follow" })
-        .variant(ButtonVariant::GhostMuted)
+        .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Regular)
         .expanded(following)
         .on_press(|s: &mut Teams| s.toggle_thread_follow())
@@ -351,14 +351,14 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floa
         .help("Close the thread")
         .on_press(|s: &mut Teams| s.close_thread())
         .build(k);
-    let (follow, close) = (chrome::keeps_focus(follow.key("thread-follow")).mr(4.0), chrome::keeps_focus(close.key("thread-close")));
+    let (follow, close) = (chrome::keeps_focus(follow.key("thread-follow")).mr(6.0), chrome::keeps_focus(close.key("thread-close")));
     let header = row()
         .key("thread-header")
         .w_full()
         .h(39.0)
         .px(14.0)
         .items_center()
-        .child(text("Thread").font(look::TITLE).color(t.text))
+        .child(text("Thread").font(rune::TextStyle::new(14.0, 600.0)).color(t.text))
         .child(el().grow(1.0))
         .child(follow)
         .child(close);

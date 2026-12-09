@@ -9,7 +9,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, SegmentedMetrics};
 use teams_model::calendar::{self as cal, CalView, WEEKDAY_LETTERS};
 
 use crate::icons;
@@ -21,14 +21,24 @@ fn arrow(glyph: &'static rune::Icon, label: &str, size: ControlSize) -> IconButt
     IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(size).label(label).help(label)
 }
 
+fn toolbar_kit(t: &Look) -> Kit {
+    let mut kit = t.kit.clone();
+    let mut buttons = kit.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(&kit));
+    buttons.regular = ButtonMetrics { height: 26.0, padding_x: 7.0, radius: 7.0, icon: 13.0 };
+    kit.metrics.button = Some(buttons);
+    kit.metrics.segmented = Some(SegmentedMetrics { height: 26.0, padding_x: 6.0, radius: 8.0, inset: 2.0, gap: 2.0 });
+    kit.segments_fit_labels = true;
+    kit
+}
+
 /// The date controls ahead of the calendar's title, as the GPUI app's
 /// bar leads with them (f2c70b1): Today and the arrows, so a title of
 /// another width ("Oct 26 – 30, 2026", "Nov 2 – 6, 2026") never moves
 /// them from under the pointer. Kit buttons.
 pub fn lead(t: &Look) -> El {
-    let k = &t.kit;
+    let k = &toolbar_kit(t);
     let today = Button::new("Today")
-        .variant(ButtonVariant::Neutral)
+        .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Regular)
         .on_press(|s: &mut Teams| {
             let today = s.ui.cal.today();
@@ -38,12 +48,7 @@ pub fn lead(t: &Look) -> El {
         .key("cal-today");
     let prev = arrow(&icons::CHEVRON_LEFT, "Previous", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(false)).build(k).key("cal-prev");
     let next = arrow(&icons::CHEVRON_RIGHT, "Next", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(true)).build(k).key("cal-next");
-    row().key("cal-dates").gap(4.0).items_center().child(today).child(el_gap(4.0)).child(prev).child(next)
-}
-
-/// A fixed space in a row.
-fn el_gap(w: f32) -> El {
-    rune::el().w(w)
+    row().key("cal-dates").gap(4.0).items_center().child(today).child(prev).child(next)
 }
 
 /// The controls at the bar's right, after the space that moves the
@@ -52,35 +57,44 @@ fn el_gap(w: f32) -> El {
 /// keyboard), New, and the Calendars button while there are calendars
 /// to tick. Kit overlays they build go into `_floating`, mounted over
 /// the window (`chrome`).
-pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
-    let k = &t.kit;
+pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
+    let k = &toolbar_kit(t);
     let c = &s.ui.cal;
-    let labels: Vec<&str> = CalView::ALL.iter().map(|v| v.label()).collect();
-    let shown = CalView::ALL.iter().position(|v| *v == c.view);
+    let choices: Vec<_> = CalView::ALL.into_iter()
+        .filter(|view| width >= 860.0 || *view != CalView::ThreeDays || *view == c.view)
+        .collect();
+    let labels: Vec<&str> = choices.iter().map(|v| v.label()).collect();
+    let shown = choices.iter().position(|v| *v == c.view);
     let views = SegmentedControl::new(&labels, shown)
-        .width(Some(300.0))
-        .on_pick(|s: &mut Teams, i: usize, tx: &mut Tx| {
+        .width(Some(if choices.len() == 5 { 280.0 } else { 224.0 }))
+        .on_pick(move |s: &mut Teams, i: usize, tx: &mut Tx| {
             // A view is the hand's choice: drawn at once.
             tx.instant();
-            if let Some(view) = CalView::ALL.get(i) {
+            if let Some(view) = choices.get(i) {
                 s.set_cal_view(*view);
             }
         })
         .build(k)
         .key("cal-views");
-    let new = Button::new("New")
+    let new = Button::new(if width >= 720.0 { "New" } else { "" })
         .icon(&icons::PLUS)
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Regular)
         .help("New event")
         .on_press(|s: &mut Teams| s.open_new_event())
         .build(k)
+        .label("New event")
         .key("cal-new");
     let find = arrow(k.glyph.search, "Find in calendar", ControlSize::Regular)
         .on_press(|s: &mut Teams| s.open_calendar_find())
         .build(k)
         .key("cal-find-open");
-    let list = (!s.m.read().calendar.calendars.is_empty()).then(|| {
+    let agenda = Button::new(if width >= 860.0 { "Agenda" } else { "" })
+        .icon(&icons::LAYOUT_LIST).help("Calendar agenda")
+        .variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular)
+        .expanded(s.m.read().prefs.calendar_agenda_open.unwrap_or(false))
+        .on_press(|s: &mut Teams| s.toggle_calendar_agenda()).build(k).key("cal-agenda-toggle").label("Calendar agenda");
+    let list = {
         let button = IconButton::new(&icons::SLIDERS)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Regular)
@@ -91,8 +105,9 @@ pub fn trail(s: &Teams, t: &Look, _floating: &mut Vec<El>) -> El {
             .key("cal-list");
         // Open as the press goes down, at the press (the GPUI app's).
         crate::menus::opens_on_press_down(button, |s: &mut Teams, at| s.open_calendars_menu_at(at), |s: &Teams| s.ui.layers.calendars_menu.is_some())
-    });
-    row().key("cal-controls").gap(8.0).items_center().child(views).child(find).child(new).children(list)
+    };
+    row().key("cal-controls").gap(4.0).items_center().children((width >= 660.0).then_some(views))
+        .child(find).child(agenda).child(new).child(list)
 }
 
 /// The sidebar's month, while the calendar shows: its arrows kit icon
@@ -115,10 +130,6 @@ pub fn mini_month(s: &Teams, t: &Look) -> Option<El> {
         .child(text(month.format("%B %Y").to_string()).key("mini-title").font(k.ty.ui_medium).color(k.c.text_base))
         .child(
             row()
-                .child(arrow(&icons::LAYOUT_LIST, "Calendar agenda", ControlSize::Regular)
-                    .expanded(s.m.read().prefs.calendar_agenda_open.unwrap_or(false))
-                    .on_press(|s: &mut Teams| s.toggle_calendar_agenda())
-                    .build(k).key("cal-agenda-toggle"))
                 .child(arrow(&icons::CHEVRON_UP, "Previous month", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_mini_shift(false)).build(k).key("mini-prev"))
                 .child(arrow(&icons::CHEVRON_DOWN, "Next month", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_mini_shift(true)).build(k).key("mini-next")),
         );

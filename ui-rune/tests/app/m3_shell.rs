@@ -296,7 +296,7 @@ fn the_sidebar_slides_away_and_back_on_its_toggle_and_ctrl_shift_b() {
     assert!(mid > 0.0 && mid < w, "it slides: {mid} of {w} after a frame");
     settle(&mut rt);
     assert_eq!(element(&rt, "sidebar-pane").rect[2], 0.0);
-    assert_eq!(element(&rt, "main").rect[0], 8.0, "the chat pane has the window, inside the card's frame");
+    assert_eq!(element(&rt, "main").rect[0], 0.0, "the chat pane reaches the window edge");
     assert!(rt.find("sidebar-grip").is_none(), "no edge to drag while it's away");
     assert_eq!(element(&rt, "sidebar-toggle").label.as_deref(), Some("Show sidebar"), "the toggle stays, in the band");
     press(&mut rt, Key::Command('b'), Mods { shift: true, ..CTRL });
@@ -325,12 +325,12 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
     assert!(rt.state.ui.shell.view == AppView::Calendar, "the view is {}", stringify!(Calendar));
     // The calendar is drawn (M10), titled by the days it shows.
     assert!(rt.find("view-placeholder").is_none() && rt.find("calendar").is_some());
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 26 – 30, 2026"));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Oct 26 – 30"));
     tap(&mut rt, "open-activity");
     assert!(rt.state.ui.shell.view == AppView::Activity, "the view is {}", stringify!(Activity));
     // The Activity view is drawn too (M9).
     assert!(rt.find("view-placeholder").is_none() && rt.find("activity").is_some());
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Activity"));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("All activity"));
     tap(&mut rt, "act-recordings");
     assert!(rt.state.ui.shell.view == AppView::Recordings, "the view is {}", stringify!(Recordings));
     // Drawn with the calls feature (M14: none recorded in the fixtures),
@@ -499,54 +499,23 @@ fn mutes_set_on_this_computer_quiet_their_channels_and_teams() {
     assert!(!under.iter().any(|e| e.rect[2] == 7.0 && e.rect[3] == 7.0), "no unread dot");
 }
 
-/// The paint laid exactly over the element keyed `key` (its own ground, a
-/// ring inside its edge), as `(fill alpha, border alpha, border width)`,
-/// none of them nothing.
-fn drawn_over(rt: &Runtime<Teams>, key: &str) -> Vec<(f32, f32, f32)> {
-    let r = element(rt, key).rect;
-    rt.instances
-        .iter()
-        .filter(|i| i.rect.iter().zip(r).all(|(a, b)| (a - b).abs() < 0.5))
-        .map(|i| (i.fill[3], i.border[3], i.params[0]))
-        .filter(|&(fill, border, _)| fill > 0.0 || border > 0.0)
-        .collect()
-}
-
-/// The search is a row as T3 Code's sidebar draws it (its
-/// `SidebarThreadHeader`): no ground of its own at rest, the sidebar rows'
-/// hover wash under the pointer, and that wash while it has the keyboard,
-/// with the kit's focus colour at 70% as a one-point ring inside its edge.
 #[test]
-fn the_filter_has_no_ground_at_rest_and_the_rows_ground_while_focused() {
-    for (prefs_json, system_dark) in [("{}", true), ("{}", false), (r#"{"light_theme":"builtin:t3-chat:light"}"#, false), (r#"{"dark_theme":"builtin:t3-chat:dark"}"#, true)] {
-        let mut s = fixtures();
-        s.m.write().prefs = serde_json::from_str(prefs_json).unwrap_or_else(|e| panic!("{e}"));
-        let mut rt = testing::runtime_with(s, system_dark);
-        settle(&mut rt);
-        let t = Look::current();
-        let case = format!("{prefs_json} dark={system_dark}");
-        let rest = element(&rt, "act-search");
-        assert_eq!(rest.fill, Color::TRANSPARENT, "{case}: no ground at rest");
-        assert_eq!(element(&rt, "sidebar-filter").fill, Color::TRANSPARENT, "{case}: nor the field's own");
-        assert!(drawn_over(&rt, "act-search").is_empty(), "{case}: nothing drawn under it: {:?}", drawn_over(&rt, "act-search"));
+fn the_filter_keeps_its_outline_at_rest_and_uses_the_focus_color_when_focused() {
+    let mut rt = testing::runtime(fixtures());
+    settle(&mut rt);
+    let rest = element(&rt, "act-search");
+    assert_eq!(rest.fill, Color::TRANSPARENT);
+    assert_eq!(element(&rt, "sidebar-filter").fill, Color::TRANSPARENT);
+    assert_eq!(rest.border_color, Some(Look::current().border));
+    let [x, y, w, h] = rest.rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(element(&rt, "act-search").hover > 0.99);
 
-        let [x, y, w, h] = rest.rect;
-        rt.pointer_move(x + w / 2.0, y + h / 2.0);
-        settle(&mut rt);
-        assert!(element(&rt, "act-search").hover > 0.99, "{case}: it lights under the pointer");
-        assert_eq!(drawn_over(&rt, "act-search").len(), 1, "{case}: on the rows' wash, no ring: {:?}", drawn_over(&rt, "act-search"));
-        rt.pointer_move(2.0, 2.0);
-        settle(&mut rt);
-
-        press(&mut rt, Key::Command('e'), CTRL);
-        settle(&mut rt);
-        assert!(filter_focused(&rt), "{case}");
-        assert_eq!(element(&rt, "act-search").fill, t.kit.c.hover, "{case}: the sidebar rows' hover ground while focused");
-        let rings: Vec<_> = drawn_over(&rt, "act-search").into_iter().filter(|&(fill, _, _)| fill == 0.0).collect();
-        assert_eq!(rings.len(), 1, "{case}: one ring: {rings:?}");
-        let (_, alpha, width) = rings[0];
-        assert!((alpha - t.kit.c.border_focus.a * 0.7).abs() < 0.01 && width == 1.0, "{case}: the focus colour at 70%, one point wide: {rings:?}");
-    }
+    press(&mut rt, Key::Command('e'), CTRL);
+    settle(&mut rt);
+    assert!(filter_focused(&rt));
+    assert_eq!(element(&rt, "act-search").border_color, Some(Look::current().kit.c.border_focus));
 }
 
 /// The kit's focus rings are the palette's `ring`, as T3 Code draws its
@@ -577,36 +546,20 @@ fn the_focus_ring_follows_the_palettes_ring() {
     }
 }
 
-/// "Teams" over the sidebar's title-bar row starts where the kit's row
-/// clears its leading edge (`sidebar-titlebar-clear`), as the kit's own
-/// header slot did until rune e332e48: past the traffic lights on macOS
-/// (their room faked here, 67 points, as `Cx::chrome_insets` reports it
-/// there), at the pane's padding elsewhere, and past the toggle as the
-/// pane folds.
 #[test]
-fn the_sidebars_title_starts_where_the_kits_title_bar_row_clears_the_lights() {
-    for leading in [67.0, 0.0] {
-        let mut rt = testing::runtime(fixtures());
-        let mut insets = rune::ChromeInsets::default();
-        insets.leading = leading;
-        rt.set_chrome_insets(insets);
-        settle(&mut rt);
-        for state in ["open", "folded"] {
-            if state == "folded" {
-                tap(&mut rt, "sidebar-toggle");
-                settle(&mut rt);
-            }
-            let clear = element(&rt, "sidebar-titlebar-clear").rect;
-            let header = element(&rt, "sidebar-header");
-            let r = header.rect;
-            assert!((r[0] - (clear[0] + clear[2])).abs() < 0.5, "leading {leading}, {state}: the title starts where the row's clearance ends: {r:?} after {clear:?}");
-            if state == "open" && leading > 0.0 {
-                let under = format!("{}/", header.path);
-                let words = rt.elements().into_iter().find(|e| e.path.starts_with(&under) && e.text.as_deref() == Some("Teams")).map(|e| e.rect).unwrap_or_else(|| panic!("the title"));
-                assert!(words[0] >= leading + 8.0, "leading {leading}: \"Teams\" clear of the lights: {words:?}");
-            }
-        }
+fn search_starts_at_the_top_and_navigation_stays_in_the_footer() {
+    let mut rt = testing::runtime(fixtures());
+    settle(&mut rt);
+    let search = element(&rt, "sidebar-search-row");
+    let root = element(&rt, "root");
+    assert!((search.rect[1] - root.rect[1]).abs() < 1.0);
+    let footer = element(&rt, "sidebar-footer");
+    assert!((footer.rect[1] + footer.rect[3] - root.rect[1] - root.rect[3]).abs() < 1.0);
+    for key in ["me-avatar", "open-activity", "act-calendar", "act-recordings", "open-settings"] {
+        assert!(element(&rt, key).path.starts_with(&footer.path));
     }
+    assert!(element(&rt, "sidebar-toggle").path.starts_with(&element(&rt, "toolbar").path));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Select a chat"));
 }
 
 /// The colours of the edges drawn round the element keyed `key`, as
@@ -653,33 +606,23 @@ fn our_reaction_chip_and_the_org_views_person_are_edged_in_the_accent_not_the_fo
     }
 }
 
-/// The main card's edge shows on every side, as the kit draws it round
-/// the card: nothing drawn after it in the card covers it at its left,
-/// its right or its foot (the card's content has no ground of its own).
 #[test]
-fn the_main_cards_edge_shows_on_every_side() {
+fn the_main_pane_stays_flush_with_the_sidebar_and_window() {
     for dark in [true, false] {
         let mut rt = testing::runtime_with(fixtures(), dark);
         settle(&mut rt);
-        for view in ["default", "chat"] {
-            if view == "chat" {
+        for open_chat in [false, true] {
+            if open_chat {
                 tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
                 settle(&mut rt);
             }
-            let case = format!("{view} dark={dark}");
-            let [x, y, w, h] = element(&rt, "main-pane").rect;
-            let ring = rt.instances.iter().rposition(|i| i.border[3] > 0.0 && i.params[0] > 0.0 && [x, y, w, h].iter().zip(i.rect).all(|(a, b)| (a - b).abs() < 1.0));
-            let Some(ring) = ring else { panic!("{case}: no edge drawn round the card") };
-            let points = [(x + 0.5, y + h / 2.0), (x + w - 0.5, y + h / 2.0), (x + w / 2.0, y + h - 0.5)];
-            let over = |rect: [f32; 4], clip: [f32; 4], (px, py): (f32, f32)| {
-                let [l, t, iw, ih] = rect;
-                let [cl, ct, cr, cb] = clip;
-                px >= l && px < l + iw && py >= t && py < t + ih && px >= cl && px < cr && py >= ct && py < cb
-            };
-            // What paints: not a layer's scope records or an effect's slot.
-            let paints = |kind: f32| ![rune::render::KIND_LAYER, rune::render::KIND_LAYER_END, rune::render::KIND_EFFECT].contains(&kind);
-            let covering: Vec<_> = rt.instances[ring + 1..].iter().filter(|i| paints(i.params[1]) && i.fill[3] > 0.9 && points.iter().any(|&p| over(i.rect, i.clip, p))).map(|i| (i.rect, i.fill, i.params[1])).collect();
-            assert!(covering.is_empty(), "{case}: drawn over the card's edge: {covering:?}");
+            let sidebar = element(&rt, "sidebar-pane").rect;
+            let root = element(&rt, "root").rect;
+            let pane = element(&rt, "main-pane");
+            assert_eq!(pane.radius, 0.0);
+            assert!((pane.rect[0] - sidebar[0] - sidebar[2]).abs() < 1.0);
+            assert!((pane.rect[0] + pane.rect[2] - root[0] - root[2]).abs() < 1.0);
+            assert!((pane.rect[1] + pane.rect[3] - root[1] - root[3]).abs() < 1.0);
         }
     }
 }

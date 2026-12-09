@@ -543,6 +543,19 @@ pub fn calendars_view(s: &Teams) -> El {
     let k = &t.kit;
     let model = s.m.read();
     let mut panel = chrome::menu(&t).min_w(240.0);
+    for view in cal::CalView::ALL {
+        let line = chrome::menu_row(&t, format!("calendar-view-{}", view.label()))
+            .role("menuitemradio").label(view.label()).checked(s.ui.cal.view == view)
+            .child(text(view.label()).font(k.ty.ui_compact).color(t.text))
+            .on_press(move |s: &mut Teams| {
+                s.set_cal_view(view);
+                s.close_layer(Layer::CalendarsMenu);
+            });
+        panel = panel.child(chrome::menu_choice(&t, line, s.ui.cal.view == view).focus_selected(false));
+    }
+    if !model.calendar.calendars.is_empty() {
+        panel = panel.child(el().w_full().h(1.0).my(4.0).fill(t.border));
+    }
     for c in &model.calendar.calendars {
         let shown = cal::calendar_shown(c, &model.prefs.shown_calendars);
         let owner = c.owner.as_ref().map(|o| o.name.as_str()).unwrap_or_default();

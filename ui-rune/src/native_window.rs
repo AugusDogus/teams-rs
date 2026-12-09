@@ -41,6 +41,10 @@ pub fn app(win: Win) -> Option<AppHandle<Teams>> {
     windows()[win.ix()].app.clone()
 }
 
+pub fn has_native_window(win: Win) -> bool {
+    windows()[win.ix()].handle.is_some()
+}
+
 /// Rune made window `win`'s native window (again, after a Wayland close
 /// or a GPU release): its handle is kept, and on Wayland its surface takes
 /// file drags (`file_drop::watch`). On the UI thread.

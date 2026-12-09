@@ -15,9 +15,9 @@
 
 use std::borrow::Cow;
 
-use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, el, icon, memo, row, text};
+use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
 use teams_core::util::PreviewIcon;
-use teams_model::{ChatVm, SideRow};
+use teams_model::{ChatVm, DraftRowVm, SideRow};
 
 use crate::avatar::{self, Face};
 use crate::icons;
@@ -28,6 +28,8 @@ use crate::state::{Pane, RECENT_PAGE, Teams};
 
 /// The list's estimate for a row not yet built (a chat's height).
 const ROW_H: f32 = 52.0;
+/// The kit's sidebar resize grip takes the last six points of the pane.
+const RESIZE_GUTTER: f32 = 6.0;
 
 /// The list: the scroll viewport `sidebar` over the rows.
 pub fn list(s: &Teams) -> El {
@@ -44,7 +46,8 @@ pub fn list(s: &Teams) -> El {
         .on_visible_rows(|s: &mut Teams, rows| s.on_sidebar_rows(rows));
     let viewport = col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
     let surface = crate::scrollbar::Surface::Sidebar;
-    crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, viewport))
+    let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, viewport));
+    col().w_full().grow(1.0).min_h(0.0).pr(RESIZE_GUTTER).child(list)
 }
 
 /// Row `i`'s key.
@@ -78,7 +81,7 @@ pub fn is_channel_row(rows: &[SideRow], id: &str) -> bool {
 /// A row's slot: the GPUI app's list gives each kind of row its height, the
 /// row sitting at the top of it.
 fn slot(h: f32, inner: El) -> El {
-    col().w_full().h(h).child(inner)
+    col().w_full().h(h).pl(crate::view::PANE_PAD).pr(crate::view::PANE_PAD - RESIZE_GUTTER).child(inner)
 }
 
 fn build_row(s: &Teams, i: usize) -> El {
@@ -93,12 +96,15 @@ fn build_row(s: &Teams, i: usize) -> El {
             let (section, expanded) = (section.clone(), *expanded);
             let mark = s.drop_mark(&key);
             memo(key.clone(), (label, expanded, t.rev, mark), || {
-                let name = text(label).font(look::SECTION).color(t.sidebar_muted).truncate().shrink();
-                let header = row().w_full().h(28.0).px(8.0).gap(4.0).items_center().child(chevron(&t, expanded)).child(name);
+                let name = text(label.to_uppercase()).font(TextStyle::new(11.0, 600.0).tracking(0.7))
+                    .color(t.sidebar_muted).truncate().shrink();
+                let header = row().w_full().h(32.0).pt(8.0).px(8.0).gap(5.0).items_center().child(name)
+                    .child(icon(if expanded { &icons::component::CHEVRON_DOWN } else { &icons::component::CHEVRON_RIGHT }, 11.0).color(t.ghost));
                 let (user, recent) = (user_section(&section), section == "__recent");
                 let (dragged, row_key, label) = (Dragged::Section { key: section.clone() }, key.clone(), label.clone());
                 // Sections are open unless closed.
-                let mut slot = slot(30.0, marked(header, mark, &t)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                let mut slot = slot(34.0, marked(header, mark, &t)).role("button").label(label.clone()).expanded(expanded)
+                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                     s.toggle(&section, true);
                     tx.instant();
                 });
@@ -168,19 +174,8 @@ fn build_row(s: &Teams, i: usize) -> El {
         }
         SideRow::Draft(draft) => {
             let id = draft.conversation.clone();
-            let subtitle = if draft.count > 1 { format!("{} · +{}", draft.line, draft.count - 1) } else { draft.line.clone() };
-            let title = draft.chat.as_ref().map_or("Suggested draft", |chat| chat.title.as_str());
-            let item = if let Some(chat) = &draft.chat {
-                let mut line = ConvLine::of(s, chat, t.rev);
-                line.preview = subtitle;
-                line.media = None;
-                line.when = None;
-                conv_row(&t, &line)
-            } else {
-                col().px(8.0).gap(3.0).child(text(title).font(t.kit.ty.ui_medium).color(t.text))
-                    .child(text(subtitle).font(t.kit.ty.small).color(t.secondary).truncate())
-            };
-            slot(ROW_H, item).key(key).role("button").label(format!("Draft for {title}"))
+            let title = draft.chat.as_ref().map_or("A chat not in the sidebar", |chat| chat.title.as_str());
+            slot(ROW_H, draft_row(&t, draft, title)).key(key).role("button").label(format!("Draft for {}", t.shown(title)))
                 .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
         }
         SideRow::Thread(thread) => {
@@ -208,6 +203,21 @@ fn build_row(s: &Teams, i: usize) -> El {
             })
         }
     }
+}
+
+fn draft_row(t: &Look, draft: &DraftRowVm, title: &str) -> El {
+    let glyph = if draft.reply { &icons::REPLY } else { &icons::NOTEBOOK_PEN };
+    let plate = el().size(32.0, 32.0).shrink_by(0.0).center().radius(t.kit.radius.md).fill(t.sidebar_item)
+        .child(icon(&icons::NOTEBOOK_PEN, 15.0).color(t.secondary));
+    let preview = row().min_w(0.0).gap(4.0).items_center()
+        .child(icon(glyph, 12.0).color(t.tertiary))
+        .child(text(&draft.line).font(look::ROW_PREVIEW).color(t.tertiary).grow(1.0).min_w(0.0).truncate())
+        .children((draft.count > 1).then(|| text(format!("+{}", draft.count - 1)).font(look::AGE).color(t.tertiary)));
+    t.kit.interactive(row().w_full().h(50.0).px(8.0).gap(10.0).items_center().radius(t.kit.radius.md))
+        .child(plate)
+        .child(col().grow(1.0).min_w(0.0).gap(1.0)
+            .child(t.name(title).font(look::ROW_TITLE).color(t.sidebar_text).truncate())
+            .child(preview))
 }
 
 /// A secondary press on a row at `p`: its menu (`menus::sidebar`),

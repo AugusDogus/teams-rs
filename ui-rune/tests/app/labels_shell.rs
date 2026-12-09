@@ -15,16 +15,16 @@ fn the_sidebars_controls_say_what_they_are() {
     for (role, label) in [
         ("textbox", "Search chats"),
         ("button", "Hide sidebar"),
-        ("listitem", "Calendar"),
-        ("listitem", "Recordings"),
+        ("button", "Calendar"),
+        ("button", "Recordings"),
         ("button", "Activity"),
         ("button", "New chat"),
         ("button", "Settings"),
-        ("button", "Your status"),
         ("separator", "Resize sidebar"),
     ] {
         assert!(find_label(&rt, role, label).is_some(), "a {role} labelled {label:?}");
     }
+    assert!(rt.elements().iter().any(|e| e.role == "button" && e.help.as_deref() == Some("Your status")));
     let keymap = Keymap::default();
     for (label, command) in [("New chat", Command::ChatNew), ("Activity", Command::ViewActivity), ("Settings", Command::SettingsOpen)] {
         let help = find_label(&rt, "button", label).and_then(|e| e.help).unwrap_or_default();
