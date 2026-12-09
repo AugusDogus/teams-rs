@@ -120,6 +120,35 @@ sections go by the offerer's mids (2, 5 to 13 and 3), not ours. Nor did it
 open the control plane's data channel, which the server's ring leaves to
 the client, so it asked for nobody's camera.
 
+## The app itself
+
+`rune-account.sh start` runs the Rune app (`ui-rune/target/release`,
+`scripts/remote-build.sh --rune`) as a test account on this computer, the
+live copy, with nothing of the desktop's in reach: the account's session
+copied from the server into a directory of its own (config, data, cache,
+home), a display, a session bus that activates nothing and a runtime
+directory of its own, and the null device for every sound. `grab` takes a
+frame, `xdo` presses, `stop` ends it and removes the directory. With
+`prepare.sh` and `ring.sh` run by hand (`harness.sh run ...`) the app is
+rung and its own screens pressed.
+
+Seen 2026-12-09, as coderabbit, rung by ask's web client: the ring's card
+(the caller's face and name, Decline, Accept); Accept, and the call in its
+own window with both tiles, the clock and the bar; the microphone button,
+and "coderabbit, muted" on the caller's roster; Leave, the window gone and
+the caller's call over; and the same for the group's ring (the conference
+server's), with the caller's camera drawn in its tile. Not pressed: the
+camera and the share, which would be the desktop's own.
+
+One fault found there and not explained: after a call ended by Leave,
+with the pointer left where Leave was, the next ring's Accept did not
+answer when the pointer was put straight on it (one move, then the press:
+four presses over ten seconds, twice over), and did when the pointer came
+by way of another point of the card first, or when a ring had gone
+unanswered in between. A button elsewhere in the window took its first
+press in the same state. Whether a hand's own movement always clears it
+has not been shown.
+
 Not built yet: the caller as our client (a ring placed natively), video
-and screen sharing in a scenario, a third live client (`sentry` cannot be
-one), and the Rune app in place of the probe.
+added to a call between two people, a third live client (`sentry` cannot
+be one), and the app's screens as a check that passes or fails by itself.
