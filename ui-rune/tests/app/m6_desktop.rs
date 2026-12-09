@@ -112,7 +112,7 @@ fn a_guarded_live_copy_only_notifies_for_the_test_chats() {
     let allowlist = format!("{NOTES},{DESIGN_REVIEW}");
     let canary = teams_core::api::gate::Canary::parse(&allowlist, NOW).unwrap();
     let client = teams_core::api::TeamsClient::with_mode(tokens, Mode::Canary(canary));
-    let mut s = testing::online_with(testing::notes(), client, teams_rune::services::Role::Live, runtime.handle().clone());
+    let mut s = testing::online_with(testing::notes(), client, teams_rune::Role::Live, runtime.handle().clone());
     s.svc.desktop.notifier = Some(Box::new(record.clone()));
     let unapproved = "19:other-group@thread.v2";
     s.maybe_notify(unapproved, message(NOW, SOMEONE, &[]), false);
