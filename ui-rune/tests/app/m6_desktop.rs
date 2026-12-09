@@ -102,6 +102,28 @@ fn an_observer_never_notifies_withdraws_or_counts() {
 }
 
 #[test]
+fn a_guarded_live_copy_only_notifies_for_the_test_chats() {
+    let record = Record::default();
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let session = teams_core::auth::Session {
+        refresh_token: "fixture".into(), tenant_id: "fixture".into(), user_id: "fx-me".into(), display_name: None,
+    };
+    let tokens = std::sync::Arc::new(teams_core::auth::TokenManager::fixed(session, "fixture"));
+    let allowlist = format!("{NOTES},{DESIGN_REVIEW}");
+    let canary = teams_core::api::gate::Canary::parse(&allowlist, NOW).unwrap();
+    let client = teams_core::api::TeamsClient::with_mode(tokens, Mode::Canary(canary));
+    let mut s = testing::online_with(testing::notes(), client, teams_rune::services::Role::Live, runtime.handle().clone());
+    s.svc.desktop.notifier = Some(Box::new(record.clone()));
+    let unapproved = "19:other-group@thread.v2";
+    s.maybe_notify(unapproved, message(NOW, SOMEONE, &[]), false);
+    assert!(record.shown().is_empty());
+    s.maybe_notify(DESIGN_REVIEW, message(NOW, SOMEONE, &[]), false);
+    let shown = record.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, DESIGN_REVIEW);
+}
+
+#[test]
 fn the_live_copy_announces_a_message_elsewhere_and_withdraws_it_when_its_chat_is_answered() {
     let record = Record::default();
     let mut s = window(Mode::Live, &record);
