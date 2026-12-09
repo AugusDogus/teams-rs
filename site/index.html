@@ -115,6 +115,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 
 /* Calendar: the screen on the left, the words on the right. */
 .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--gap); }
+.split.flip { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.55fr); }
 .wash { background: var(--wash); transition: background .5s ease; padding: clamp(24px, 4vw, 56px); display: grid; place-items: center; }
 .words { padding: clamp(28px, 3.5vw, 48px); display: flex; flex-direction: column; justify-content: center; gap: 22px; }
 
@@ -154,7 +155,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 .foot nav { display: flex; gap: 18px; }
 
 @media (max-width: 900px) {
-  .split, .calls, .pair, .agents, .get { grid-template-columns: minmax(0, 1fr); }
+  .split, .split.flip, .calls, .pair, .agents, .get { grid-template-columns: minmax(0, 1fr); }
   .split .wash { order: 2; }
   .term pre, .code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
@@ -196,6 +197,24 @@ body { transition: background-color .4s ease, color .4s ease; }
     <div id="orbs" style="display:contents"></div>
     <button class="mode" id="mode" type="button" aria-label="Switch to dark"></button>
     <div class="themename" id="themename" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="split flip" aria-labelledby="draft-h">
+  <div class="pane words">
+    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed puts a suggested message over its chat's box. Tab takes it in, you change what you like, and nothing goes out until you press Enter.</p></div>
+  </div>
+  <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-draft" alt="A suggested draft waiting over a chat's message box, with Insert and the Tab hint" width="1280" height="800" loading="lazy"></a></div>
+</section>
+
+<section class="pair">
+  <div class="pane">
+    <div class="words"><div class="lede"><h2>Edits, suggested the same way.</h2> <p>A change to a message you sent shows under it, with what's new marked. Apply it or dismiss it.</p></div></div>
+    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-edit" alt="A suggested edit under a sent message, with Apply edit and Dismiss" width="1280" height="800" loading="lazy"></a></div>
+  </div>
+  <div class="pane">
+    <div class="words"><div class="lede"><h2>Ctrl S sets it aside.</h2> <p>Stash a half-written message and bring it back in any chat. Twenty are kept.</p></div></div>
+    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="stash-open" alt="The stash open over the message box, listing two set-aside messages" width="1280" height="800" loading="lazy"></a></div>
   </div>
 </section>
 
