@@ -2,6 +2,25 @@
 
 2026-10-30. How the rune window (`ui-rune/`, package `teams-rune`) looks, moves and takes the keyboard in rune-kit's look, and what it stands in for where rune-kit falls short. Modelled on deadbolt's `docs/app.md`. The plan was `~/work/teams-rune-notes/kit-plan.md` (its "Decisions (2026-10-30)" section won over its earlier ones); this file says what the window does now. A change to the window's look, motion or keys updates its row here, and a new stand-in gets a Rune gaps row.
 
+## Guarded live check
+
+Use a release built on the build machine with `scripts/remote-build.sh --rune
+--release --no-default-features --features canary`. Stage that binary at
+`ui-rune/target/canary/teams-rune` separately from the everyday release.
+Close GPUI, then run `python3 scripts/rune-live-check.py --sign-in` and finish
+Microsoft sign-in in the window. Omit `--sign-in` to check session resumption.
+
+The app opens Notes with a draft from a loopback feed. Verify the log says
+`Canary` before typing. Press Tab to insert the marker and send it in Notes.
+Confirm the terminal reports `done` to the local feed. Edit the marker, add
+and remove a reaction, then delete it. For an incoming notification, restart
+with `--test-group <approved-id>` and have a test account post in that group
+while Notes is open. Verify the notification and click it to open the group.
+
+This run holds the real live lock and persists the real sign-in. The launcher
+gives it a scratch cache and data directory. Calls, MCP, global presence
+updates, and writes outside the approved chats are disabled.
+
 ## Look
 
 - **Theme** (`src/look.rs`). OpenCode's (`rune_theme_opencode::kit(dark)`, as hokum and deadbolt draw with it) is the default and is taken exactly. T3 Code's palettes and the themes imported from VS Code, chosen in the `prefs.json` the window shares with the GPUI app, recolour it: their colours become the Kit's tokens (their grounds as OpenCode's sit: the sidebar the deep ground under the shell and a call's tiles, cards the first layer and the raised surface, our bubbles the second, so a field, a segmented track or a menu is a step off what it is drawn on) and the Kit keeps OpenCode's type, radii, glyphs, shadows and motion. `Look` keeps the field names the views read since the first build, each now a Kit token; `Look.kit` is the Kit; `accent_text` is the accent as ink. A palette's focus rings (the Kit's `border_focus`) are its `ring`, T3 Code's `--ring`, where it names one (T3 Chat's dark rings in pink #db2777 over its crimson accent #a3004c, 3.2 to 4.3:1 on its grounds where the accent was 2.2:1 on its canvas), else its accent (`Theme::focus`, `m3_shell`); OpenCode keeps its own. What is ours or in focus without being focused (our reaction chips, the org view's person) is edged in the accent as the GPUI app edges it, never in the ring (`Look::accent_edge`: OpenCode's `border_focus`, as it always drew them, a palette's accent; `m3_shell`). Contrast reshapes the text and borders of any theme. Glass (frosted floating surfaces) is a switch of its own (`prefs.glass`, this window's field, written only once chosen): off for OpenCode, on for a palette until chosen otherwise.

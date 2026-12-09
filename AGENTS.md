@@ -11,8 +11,14 @@ Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
   and `scripts/remote-build.sh --rune test`. The Rune workspace has its own
   lockfile and `ui-rune/target/`.
 - Verify UI changes with offline fixtures, for example
-  `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. Runs with the user's
-  live account must set both `TEAMS_NO_PERSIST=1` and `TEAMS_OBSERVER=1`.
+  `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. For ordinary test
+  runs against the user's account, set both `TEAMS_NO_PERSIST=1` and
+  `TEAMS_OBSERVER=1`.
+- For an authorized, supervised live check, use `scripts/rune-live-check.py`
+  and a release built with `--no-default-features --features canary`. Close
+  GPUI first. The check shares the account and live lock, keeps drafts and
+  prefs in scratch storage, and allows writes only to Notes and a confirmed
+  test group. See [the Rune guide](ui-rune/docs/app.md#guarded-live-check).
 - For calls and meetings, start with `scripts/callharness/README.md`. The
   harness uses dedicated test accounts.
 
@@ -108,17 +114,15 @@ consequences:
 
 ## Verifying changes
 
-1. `cargo build` — must be warning-clean (the codebase is kept warning-free).
-2. `scripts/shot.sh` — visually confirm UI changes; **don't ship UI edits blind.**
-3. For API/auth changes, the `probe` binary exercises the read paths headlessly:
-   ```sh
-   cargo run --bin probe -- <refresh_token_file> <tenant_file> <user_object_id>
-   ```
-4. For live checks you can also curl endpoints directly (see `API_NOTES.md`);
-   remember refresh tokens **rotate** on every use — persist the newest.
+1. Build and test on the build machine with `scripts/remote-build.sh`.
+2. Verify UI changes using Rune's fixture snapshots or `scripts/shot.sh` for
+   the GPUI fallback.
+3. For auth changes, use the shared core tests first. The `probe` binary can
+   exercise the read paths with a dedicated test account.
 
-The signed-in session lives at `~/.config/teams-client/session.json` (holds a
-live refresh token — treat as a secret). Delete it to force re-login.
+The signed-in session and login cookies live in `~/.config/teams-client/`.
+Both are credentials. For an interactive Rune sign-in, set
+`TEAMS_RUNE_SIGN_IN=1` when starting the live copy.
 
 ## Architecture
 
@@ -126,7 +130,8 @@ A cargo workspace; a change rebuilds only the crate it is in and those
 built on it, so the backend is kept apart from the UI:
 
 ```
-src/                 teams-client: the app (binary `teams`; builds on core, model and call)
+ui-rune/             Rune app (binary `teams-rune`; separate Cargo workspace)
+src/                 GPUI fallback (binary `teams`; builds on core, model and call)
   main.rs            entry: load session or run login, start tokio + GPUI
   theme.rs           vendored Waku palette (Theme::current(cx) for colors)
   ui/

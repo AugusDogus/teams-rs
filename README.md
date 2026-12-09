@@ -10,116 +10,34 @@ once through an embedded WebKit window; the app captures login cookies and uses
 them to obtain a refresh token, mint access tokens, and call the APIs directly. No
 browser stays running, and no local proxy server is involved.
 
-## Rune development
+## Features
 
-Build with `scripts/remote-build.sh --rune` and run the tests with
-`scripts/remote-build.sh --rune test`. To render an offline fixture, run
-`scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. See the
-[Rune app guide](ui-rune/docs/app.md) for UI behavior and the upstream pin log.
+- **Chat and channels** with a channel rail, conversation folders, pinned chats,
+  unread markers, presence, threaded replies, forwarding, and Teams links.
+- **Rich messages** with formatting, mentions, inline pictures, attachments,
+  reactions, emoji, and spelling suggestions. Send, edit, and delete from chat.
+- **Drafts** with a composer stash and an optional external draft feed. Review
+  suggestions before sending or applying an edit.
+- **Activity, search, and notifications** for finding conversations and messages
+  and keeping up with new activity.
+- **Calendar and calls** with agenda and grid views, meeting reminders,
+  audio, video, screen sharing, recordings, and transcripts.
+- **Appearance and controls** with light and dark themes, font options, and
+  configurable shortcuts.
 
-## GPUI status
-
-Working client, verified against the live service:
-
-- Embedded WebKit login (WebKitGTK on Linux, WKWebView on macOS); the session
-  is minted from the captured login cookies.
-- Token manager: one refresh token → per-resource access tokens, cached and
-  auto-refreshed; the rotating refresh token is persisted across restarts.
-- **Sidebar with folders**: Pinned, Favorites, and custom groups (e.g. "Larkspur",
-  "Groups", "Ask Larkspur") parsed from the conversation-folder hierarchy, plus a
-  Recent section. Collapsible sections, unread markers, initials avatars, and a
-  single-line message preview. Virtualized (`v_virtual_list`) for 800+ chats.
-- Real display names for 1:1 chats (batch profile lookup).
-- **Message transcript** with sender, timestamp, and auto-scroll to newest.
-- **Sending messages** (Enter to send).
-- **Teams & channels browsing** (Teams tab): joined teams and their channels;
-  selecting a channel opens its message transcript.
-- **Calendar** (Calendar tab): next 7 days as an agenda with times, location,
-  organizer, and an online-meeting badge.
-- **Teams & channels** folded into the chat sidebar (matching the official app,
-  not a separate tab). Shows *all* channels per team (joined plus the rest, via
-  the delta's `availableChannels`), expandable per team.
-- **Rich messages**: bodies render as HTML (`TextView`) with links, @mentions,
-  formatting, blockquotes, and emoji (Unicode).
-- **Calendar** with Work-week / Week / Month grid views and prev/next/today
-  navigation; events show as time-ordered chips (month shows chips per day).
-- **Search**: filter chats and channels by name or preview.
-- **Real-time push via Trouter**: a WebSocket to `go.trouter.teams.microsoft.com`
-  (socket.io framing) authenticated with the ic3 token and registered with the
-  registrar; the open conversation refreshes the instant a message arrives.
-  Polling remains as a backstop.
-- **Dark mode** by default, with a light/dark toggle.
-- **Scrollbars** on the sidebar and transcript.
-- **Inline images and files**: AMS images fetched with the token, image and
-  file upload (files go to OneDrive), video playback of shared recordings and
-  meeting transcripts.
-- **Reactions**, **threaded channel replies**, **edit**, **delete**, **forward**,
-  **quote-reply**, @mentions with a picker, emoji picker, bulleted and
-  numbered lists.
-- **Presence**: your status and note, others' status in the sidebar and chat
-  header.
-- **Calls and meetings**: join from the calendar or a chat's live banner,
-  audio, camera, screen share, roster and dominant speaker.
-- **Camera backgrounds** (blur or a picture): the caller matted out by
-  SAM2Matting on the GPU, on WebGPU anywhere or TensorRT for RTX on NVIDIA
-  cards; the weights and runtime are fetched on first use under their own
-  licences (see `scripts/matting/README.md`).
-- **Desktop notifications** with the Teams sound, muting, pinning, hiding,
-  mark unread, custom sidebar sections.
-- **Server-side message search** and people search.
-
-Not yet: incoming call ringing, typing indicators, the activity feed, link
-previews, group membership management, a GIF picker, channel Files tabs.
-
-### A note on gpui-component usage
-
-The client uses gpui-component broadly: `TextView` (HTML messages), `Button`,
-`Input`, `Scrollbar`, `VirtualListScrollHandle`/`v_virtual_list`, theming, and
-layout helpers. The sidebar is built on `v_virtual_list` rather than the
-`Sidebar` component specifically because it must virtualize 800+ chats; the
-`Sidebar` menu renders all items eagerly, which would not scale here.
-
-### Optional launch env vars (dev)
-
-Frame diagnostics: `TEAMS_DEBUG_FRAMES=1` logs frames per second (and the
-time spent building each frame) to `~/.cache/teams-client/reflow.log` once a
-second, logs every frame that arrived late (with a red flash across the top
-of the window while it happens), and outlines the sidebar and composer in
-orange for a moment whenever they re-render (they are cached views, so that
-should be rare while only the transcript moves). Built with `--features frame-profiler` it adds gpui's own numbers
-(draw time, interval between presented frames, invalidation-to-present) and
-`TEAMS_DEBUG_FRAMES=overlay` shows gpui's on-screen frame-time overlay.
-`GPUI_DRAW_TIMING=1` prints the draw phases (layout, prepaint, paint) to
-stderr, and `GPUI_PRESENT_MODE=fifo` (or `mailbox`, `immediate`) overrides
-the swapchain present mode, both via small gpui patches in `patches/`.
-`RUST_LOG=teams_client::ui::scroll=trace` logs each trackpad fling's starting
-velocity, distance and duration (momentum needs the Wayland backend: the
-`zed-wayland-axis-stop.patch` gpui patch reports the fingers lifting).
-
-- `TEAMS_NO_NOTIFY=1` — no desktop notifications or sounds (headless runs).
-- `TEAMS_VIEW=chat|teams|calendar|activity|settings-<page>` — initial tab, or a Settings page (`settings-general`, `settings-appearance`, `settings-calls`, `settings-agents`).
-- `TEAMS_DEBUG_TYPING=<name>[,<name>…]` — those names typing in the chat `TEAMS_OPEN` opens, for screenshots of the typing line.
-- `TEAMS_OPEN=<conversationId>` — open a conversation on launch.
-- `WEBKIT_DISABLE_DMABUF_RENDERER` — set automatically for the login window;
-  override if your compositor needs different behavior.
+See the [Rune app guide](ui-rune/docs/app.md) for UI behavior and known limits.
 
 ## Architecture
 
 ```
-src/
-  main.rs            entry: load session or run login, start tokio + GPUI
-  lib.rs             crate root, shared constants (client id, resources, region)
-  auth/
-    login.rs         embedded WebKitGTK sign-in; captures the login cookies
-    tokens.rs        TokenManager: refresh_token -> access tokens per resource
-    session.rs       persisted session (refresh token, tenant, user id)
-  api/
-    client.rs        TeamsClient: updates (sidebar), messages, send, profiles
-    models.rs        serde models for the middle-tier payloads
-  ui/
-    app.rs           GPUI app: nav, folder sidebar, transcript, calendar, search
-  util.rs            HTML-to-text and timestamp helpers
-  bin/probe.rs       headless auth/API check (no GUI)
+ui-rune/             Rune and Rune-kit UI, with its own workspace and lockfile
+src/                 GPUI fallback (teams)
+crates/core/         Sign-in, token renewal, Teams and Graph APIs, push, and storage
+crates/model/        Shared view models for messages, chat, and calendar
+crates/call/         Call signaling, media, recordings, and transcripts
+crates/desktop/      Notifications and desktop integration
+crates/mcp/          Local read-only MCP server
+crates/probes/       Headless API and media tools
 ```
 
 ### Auth flow
@@ -139,63 +57,49 @@ scope=<resource>/.default openid profile offline_access
 refresh_token=<rt>
 ```
 
-Each call returns a fresh access token *and a rotated refresh token* (we persist
-the new one). Resource → endpoint mapping and other details are in
-[`API_NOTES.md`](./API_NOTES.md).
-
-### GPUI ↔ network bridge
-
-GPUI runs single-threaded; `reqwest` needs a tokio reactor. Network calls run on
-a background tokio runtime and results are handed back to the GPUI thread over a
-`oneshot` channel, then applied inside `Entity::update`. See `AppRoot::spawn_api`.
+The app saves each rotated refresh token. When a refresh token expires, the app
+tries silent sign-in with the saved login cookies. After a successful exchange,
+it saves any renewed cookies. If those cookies expire or Microsoft requires
+interaction, sign in again. Resource and endpoint details are in [API_NOTES.md](API_NOTES.md).
 
 ## Build & run
 
 Requires the Rust nightly toolchain pinned in `rust-toolchain.toml`.
 
-### Linux
+### Linux with Rune
 
-Install the WebKitGTK / GTK 3, ALSA, and PipeWire development libraries, plus
-CMake, pkg-config, Meson, and Ninja for the native media dependencies.
+The build uses WebKitGTK and GTK 3 for sign-in and ALSA and PipeWire for media.
+On a configured build host, build and test with:
 
 ```sh
-scripts/vendor-zed.sh   # once: fetch the pinned zed revision + apply patches/
+scripts/remote-build.sh --rune --release
+scripts/remote-build.sh --rune test
+```
+
+Run `TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune`, or install a launcher
+and register the `msteams:` link handler with `scripts/install-desktop.sh --rune`.
+Close the GPUI app first. The clients share a sign-in, cache, and live lock.
+On first launch, use the Microsoft sign-in window to complete password and MFA
+prompts. To open it again explicitly, add `TEAMS_RUNE_SIGN_IN=1` to the command.
+Sign out from the profile menu to remove the saved session and login cookies.
+
+Render a synthetic offline fixture with:
+
+```sh
+scripts/rune-snap.sh /tmp/teams-chat.png --scene chat
+```
+
+### GPUI fallback on Linux
+
+```sh
+scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
-cargo build
-cargo run
+scripts/remote-build.sh --release
+target/release/teams
 ```
 
-The camera's background effects run their model on ONNX Runtime, whose
-prebuilt bundle `ort-sys` downloads at build time; its WebGPU support
-(`libwebgpu_dawn.so`) is copied beside the binary by `build.rs`. On an NVIDIA
-card the effect runs faster through TensorRT for RTX in a helper process,
-built separately (its ONNX Runtime bundle is a different one) and found
-beside the app's binary:
-
-```sh
-cargo build -p teams-matting-nv --release   # target/release/teams-matting-nv
-cp target/release/teams-matting-nv target/release/libonnxruntime_providers_*.so target/debug/   # for a debug app
-```
-
-Without it the app mattes on WebGPU. Either way the weights (and, for the
-helper, NVIDIA's runtime) are downloaded the first time a background is
-picked, after a dialog naming their licences.
-
-`gpui` is built from `vendor/zed` (the same revision `Cargo.lock` pins) with
-the small patches in `patches/` applied; `Cargo.toml`'s `[patch]` section
-does the redirect. Re-run the script if the pinned revision or a patch
-changes.
-
-On first launch a sign-in window opens. Log in normally (password, MFA, etc.).
-Once MSAL stores its tokens the window closes and the client starts. The session
-is saved to `~/.config/teams-client/session.json`; delete that file to sign out.
-
-To get a launcher entry and the Microsoft Teams icon in your dock, taskbar and
-alt-tab (the window's app id `teams-client` maps to the desktop entry):
-
-```sh
-scripts/install-desktop.sh            # uses target/release or target/debug
-```
+The GPUI build uses the pinned zed revision and patches in `patches/`. Re-run
+its vendor scripts when the pin or patches change.
 
 The icon files are Microsoft's own (`assets/branding`). Linux uses the Teams
 web app's PWA icons. The macOS icon is copied from `AppIcon.icns` in the native
@@ -203,7 +107,7 @@ Microsoft Teams app (version `26004.403.4267.4118`), including its rounded
 background and Dock padding. The Microsoft Teams name and logo are Microsoft
 trademarks.
 
-### macOS
+### macOS GPUI package
 
 Requires macOS 14 Sonoma or later, Xcode with its command line tools selected
 (`xcode-select -p`), and Homebrew. Native Intel and Apple Silicon builds use the
@@ -246,7 +150,8 @@ access when prompted. Screen sharing opens the macOS system source picker.
 Transcription uses Metal. Intel Mac camera backgrounds use Apple's built-in
 Vision person segmentation pinned to the discrete GPU (never the CPU; with no
 discrete GPU the effects stay off), with no model download. Apple Silicon and Linux
-retain the existing SAM2Matting backends.
+retain the Teams SlimCV segmenter. The shared Rust port runs it on the CPU.
+SAM2Matting on WebGPU or TensorRT for RTX remains a fallback where available.
 If access was denied, review System Settings > Privacy & Security. Notifications
 are handled by GPUI's macOS backend. Launch the bundle for a stable app identity.
 
@@ -255,7 +160,7 @@ The session and login cookies live in
 remove both, or delete `session.json` and `cookies.txt` there. The macOS login
 window uses a temporary WebKit data store so signing out clears its credentials.
 
-### Linux screenshots (agent-friendly)
+### GPUI screenshots on Linux
 
 Capturing the running UI here is non-trivial: the app needs a GPU (Vulkan), but
 the desktop session is Wayland, which blocks headless screen grabs, and XWayland
