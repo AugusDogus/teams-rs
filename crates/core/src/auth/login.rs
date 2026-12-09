@@ -17,7 +17,7 @@ use webkit2gtk::{
     CookieManagerExt, CookiePersistentStorage, WebContext, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
 };
 
-use crate::auth::Session;
+use super::{cookies::Renewal, tokens::bootstrap_from_cookies, Session};
 
 const LOGIN_URL: &str = "https://teams.cloud.microsoft/";
 
@@ -95,8 +95,8 @@ pub fn interactive_login() -> Result<Session> {
     // closes when they mint a session, and keeps showing the signed-in web app
     // meanwhile. Trying only after the redirect means the "Stay signed in?"
     // prompt gets answered first.
-    let session: Rc<RefCell<Option<Session>>> = Rc::new(RefCell::new(None));
-    let (tx, rx) = std::sync::mpsc::channel::<Result<Session>>();
+    let session: Rc<RefCell<Option<(Session, Renewal)>>> = Rc::new(RefCell::new(None));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(Session, Renewal)>>();
     let verifying = Rc::new(Cell::new(false));
     let last_try = Rc::new(Cell::new(None::<Instant>));
     {
@@ -123,7 +123,7 @@ pub fn interactive_login() -> Result<Session> {
                 std::thread::spawn(move || {
                     let result = tokio::runtime::Runtime::new()
                         .context("tokio runtime for the cookie bootstrap")
-                        .and_then(|rt| rt.block_on(crate::auth::bootstrap_session()));
+                        .and_then(|rt| rt.block_on(bootstrap_from_cookies()));
                     let _ = tx.send(result);
                 });
             }
@@ -145,6 +145,8 @@ pub fn interactive_login() -> Result<Session> {
         window.destroy();
     }
     drop(webview);
+    drop(context);
+    drop(manager);
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline {
         if gtk::events_pending() {
@@ -157,7 +159,10 @@ pub fn interactive_login() -> Result<Session> {
 
     let minted = session.borrow_mut().take();
     match minted {
-        Some(session) => Ok(session),
+        Some((session, renewal)) => {
+            renewal.persist();
+            Ok(session)
+        }
         None => bail!("login window was closed before sign-in completed"),
     }
 }

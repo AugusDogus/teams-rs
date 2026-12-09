@@ -16,13 +16,15 @@ pub fn interactive_login() -> Result<Session> {
     command.arg("login").arg(path);
     let runtime =
         tokio::runtime::Runtime::new().context("creating the runtime for macOS cookie sign-in")?;
-    runtime.block_on(login_with_helper(command, super::bootstrap_session))
+    let (session, renewal) = runtime.block_on(login_with_helper(command, super::tokens::bootstrap_from_cookies))?;
+    renewal.persist();
+    Ok(session)
 }
 
-async fn login_with_helper<F, Fut>(mut command: Command, mut bootstrap: F) -> Result<Session>
+async fn login_with_helper<T, F, Fut>(mut command: Command, mut bootstrap: F) -> Result<T>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Session>>,
+    Fut: Future<Output = Result<T>>,
 {
     let mut child = command
         .stdin(Stdio::piped())
@@ -137,7 +139,7 @@ mod tests {
         let mut attempts = 0;
         let result = login_with_helper(helper("exit 1"), || {
             attempts += 1;
-            std::future::ready(Err(anyhow::anyhow!("unexpected bootstrap")))
+                std::future::ready(Err::<Session, _>(anyhow::anyhow!("unexpected bootstrap")))
         })
         .await;
         assert!(result.is_err());

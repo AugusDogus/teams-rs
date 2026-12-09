@@ -9,6 +9,8 @@ use tokio::sync::Mutex;
 use crate::auth::Session;
 use crate::consts;
 
+use super::cookies::{self, Renewal};
+
 #[derive(Debug, Deserialize)]
 struct TokenResponse {
     access_token: Option<String>,
@@ -191,7 +193,10 @@ impl TokenManager {
     /// Silent SSO renewal: mint a fresh token set from the persisted login
     /// cookies (mirrors the web SPA's hidden-iframe refresh).
     async fn silent_reauth(&self, tenant: &str, scope: &str) -> Result<TokenResponse> {
-        let redeemed = cookie_authorize(&self.http, tenant, scope).await?;
+        let (redeemed, renewal) = cookie_authorize(&self.http, tenant, scope).await?;
+        if self.persists_rotation() {
+            renewal.persist();
+        }
         log::info!("silent re-auth succeeded (no interactive login needed)");
         Ok(redeemed)
     }
@@ -202,11 +207,19 @@ impl TokenManager {
 /// user's object id, tenant, and name out of the returned `id_token`. This is
 /// what login uses: capture cookies, mint a session, then close the login window.
 pub async fn bootstrap_session() -> Result<Session> {
+    let (session, renewal) = bootstrap_from_cookies().await?;
+    renewal.persist();
+    Ok(session)
+}
+
+/// The interactive browser is still writing the jar. Its caller applies
+/// the renewal only after it has closed the browser.
+pub(super) async fn bootstrap_from_cookies() -> Result<(Session, Renewal)> {
     let http = reqwest::Client::new();
     // `common` matches the web client's authorize; the id_token then carries the
     // real tenant (tid) and object id (oid).
     let scope = format!("{} openid profile offline_access", consts::RES_MT);
-    let resp = cookie_authorize(&http, "common", &scope)
+    let (resp, renewal) = cookie_authorize(&http, "common", &scope)
         .await
         .context("bootstrapping session from login cookies")?;
     let refresh_token = resp
@@ -231,12 +244,12 @@ pub async fn bootstrap_session() -> Result<Session> {
         .get("name")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    Ok(Session {
+    Ok((Session {
         refresh_token,
         tenant_id,
         user_id,
         display_name,
-    })
+    }, renewal))
 }
 
 /// `GET authorize?prompt=none` with the login cookies → auth code in the
@@ -246,8 +259,10 @@ async fn cookie_authorize(
     http: &reqwest::Client,
     tenant: &str,
     scope: &str,
-) -> Result<TokenResponse> {
-    let cookies = read_login_cookies().context("no persisted login cookies")?;
+) -> Result<(TokenResponse, Renewal)> {
+    let path = Session::cookie_path().context("no persisted login cookie path")?;
+    let authorize = reqwest::Url::parse(&format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"))?;
+    let cookies = cookies::request_header(&path, &authorize)?;
     if cookies.is_empty() {
         bail!("login cookie jar is empty");
     }
@@ -264,9 +279,7 @@ async fn cookie_authorize(
         .build()
         .context("building silent-auth http client")?;
     let resp = no_redirect
-        .get(format!(
-            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
-        ))
+        .get(authorize.clone())
         .header("Cookie", &cookies)
         .query(&[
             ("client_id", consts::CLIENT_ID),
@@ -299,6 +312,7 @@ async fn cookie_authorize(
     let code = params
         .get("code")
         .context("silent authorize returned neither code nor error")?;
+    let renewal = Renewal::new(path, authorize, resp.headers());
 
     let redeemed: TokenResponse = http
         .post(format!(
@@ -326,7 +340,7 @@ async fn cookie_authorize(
             redeemed.error_description.clone().unwrap_or_default()
         );
     }
-    Ok(redeemed)
+    Ok((redeemed, renewal))
 }
 
 /// Decode a JWT's claims payload (the middle segment) without verifying the
@@ -337,29 +351,6 @@ fn decode_id_token_claims(jwt: &str) -> Option<serde_json::Value> {
         .decode(payload)
         .ok()?;
     serde_json::from_slice(&bytes).ok()
-}
-
-/// Read `login.microsoftonline.com` cookies from the WebKit Netscape jar into a
-/// `Cookie:` header value. Returns `None` if the jar file is absent.
-fn read_login_cookies() -> Option<String> {
-    let path = Session::cookie_path()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut pairs = Vec::new();
-    for line in text.lines() {
-        // HttpOnly cookies (ESTSAUTHPERSISTENT et al.) are written with a
-        // `#HttpOnly_` prefix — those are cookies, not comments. Strip it;
-        // skip only genuine comment/blank lines.
-        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
-        }
-        // Netscape format: domain \t flag \t path \t secure \t expiry \t name \t value
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() >= 7 && f[0].contains("microsoftonline") {
-            pairs.push(format!("{}={}", f[5], f[6]));
-        }
-    }
-    Some(pairs.join("; "))
 }
 
 /// A URL-safe, high-entropy PKCE verifier / state / nonce.
