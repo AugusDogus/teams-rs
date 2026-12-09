@@ -348,7 +348,7 @@ fn app() -> rune::App<Teams> {
 /// rune's tooling arguments (`--snap`, `--tree`, ...). An error is why it
 /// couldn't start, such as no display to open the window on.
 pub fn run(mode: Mode) -> Result<(), String> {
-    rune::set_app_id("teams-rune");
+    rune::set_app_id(desktop::desktop_id());
     let app = app();
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());

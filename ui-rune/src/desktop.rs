@@ -44,7 +44,15 @@ const CHANNEL_SETTINGS_TTL: Duration = Duration::from_secs(10 * 60);
 pub const IDLE_TICKS: u64 = 10;
 
 /// The desktop entry this copy's notifications and badge name.
-pub const DESKTOP_ENTRY: &str = "teams-rune";
+const DESKTOP_ENTRY: &str = "teams-rune";
+
+pub(crate) fn desktop_id() -> &'static str {
+    if std::env::var_os("TEAMS_RUNE_DESKTOP_ID").is_some_and(|id| id == "teams-client") {
+        "teams-client"
+    } else {
+        DESKTOP_ENTRY
+    }
+}
 
 /// The name notifications go out under.
 const APP_NAME: &str = "Microsoft Teams (rune)";
@@ -115,7 +123,7 @@ impl Teams {
         if online.role != Role::Live {
             return;
         }
-        if self.svc.canary().is_none() {
+        if self.svc.canary().is_none() && desktop_id() == DESKTOP_ENTRY {
             teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
                 file_name: "teams-rune.desktop",
                 template: ENTRY,
@@ -125,7 +133,7 @@ impl Teams {
         #[cfg(target_os = "linux")]
         {
             let app = online.app.clone();
-            let notifier = teams_desktop::notify::Xdg::new(APP_NAME, DESKTOP_ENTRY, move |clicked| app.update(move |s, tx| s.notification_clicked(clicked, tx)));
+            let notifier = teams_desktop::notify::Xdg::new(APP_NAME, desktop_id(), move |clicked| app.update(move |s, tx| s.notification_clicked(clicked, tx)));
             self.svc.desktop.notifier = Some(Box::new(notifier));
         }
         self.load_notification_sound();
@@ -307,7 +315,7 @@ impl Teams {
         }
         self.svc.desktop.badge_shown = Some(count);
         online.rt.spawn(async move {
-            if let Err(e) = teams_desktop::badge::set_count(DESKTOP_ENTRY, count).await {
+            if let Err(e) = teams_desktop::badge::set_count(desktop_id(), count).await {
                 log::debug!("launcher badge: {e:#}");
             }
         });
