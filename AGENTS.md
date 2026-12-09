@@ -852,11 +852,15 @@ client's does (`mediaContent.mediaDescriptions`, all receiving, request
 1). The streams to ask for (`x-source-streamid`) are read from the
 ring's offer. Before 2026-12-04 none of that was done, so nobody saw a
 camera or a share turned on in an answered group call, and no camera in
-it was asked for. Seen once since: the server taking both descriptions
-(200) and the call going on; what the others then saw was not, the build
-server having gone off the network mid-run. Sent with our own mids the
-server ended the call, InvalidUpdatedMediaDescriptions. Not built: video
-added to a call between two people, which takes an offer of our own.
+it was asked for. Nor was the control plane's data channel there to ask
+on: the server's offer has the section and opens no channel, so ours is
+opened as in a join (`main-channel`, made as the offer is answered).
+Sent with our own mids the server ended the call,
+InvalidUpdatedMediaDescriptions. Checked by `scenario.sh group video
+share mute` (2026-12-09, all fourteen lines): each end decoding the
+other's camera, the caller decoding our camera and our share at once,
+and its roster showing our mute. Not built: video added to a call
+between two people, which takes an offer of our own.
 
 ### Finding people
 

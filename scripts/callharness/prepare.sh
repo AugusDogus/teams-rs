@@ -42,7 +42,18 @@ wait_for() {  # <role> <name>: until the caller's page has it
 }
 if [ "$KIND" = group ]; then
   wait_for treeitem "Group chat $GROUP" || exit 1
-  agent-browser --session "$CALLER" find role treeitem click --name "Group chat $GROUP" >/dev/null 2>&1
+  # Until the page is the group's chat: the chat it came from has the same
+  # call button, and a press that did not take left the call to be placed
+  # there, one to one (2026-12-09).
+  on_group=no
+  for _ in $(seq 1 6); do
+    agent-browser --session "$CALLER" find role treeitem click --name "Group chat $GROUP" >/dev/null 2>&1
+    for _ in $(seq 1 5); do
+      agent-browser --session "$CALLER" eval 'document.title' 2>/dev/null | grep -q -F "| $GROUP |" && { on_group=yes; break 2; }
+      sleep 1
+    done
+  done
+  [ "$on_group" = yes ] || { echo "prepare: the caller's page did not open the group chat \"$GROUP\"" >&2; exit 1; }
   wait_for button "More call options" || exit 1
 else
   wait_for button "Audio call" || exit 1

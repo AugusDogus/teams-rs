@@ -629,7 +629,16 @@ impl RustMedia {
                 let answer_text = answer.to_sdp_string();
                 log::info!("str0m answer: {} bytes, audio mid={audio}, {} video mids", answer_text.len(), videos.len());
                 let slots = VideoSlots::of_sections(videos.len());
-                (audio, videos, None, answer_text, None, slots)
+                // The conference server's offer has a data section and opens
+                // no channel on it: the control plane's is ours to open, as
+                // in a call we join (a person's client opens its own, and a
+                // call between two has no control plane). Without it nothing
+                // was ever asked of the server in a group call we answered:
+                // nobody's camera came (2026-12-09).
+                let data_cid = slots
+                    .for_meeting()
+                    .then(|| rtc.direct_api().create_data_channel(str0m::channel::ChannelConfig { label: "main-channel".into(), ..Default::default() }));
+                (audio, videos, data_cid, answer_text, None, slots)
             }
             None => {
                 let mut change = rtc.sdp_api();

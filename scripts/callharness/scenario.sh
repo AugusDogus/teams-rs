@@ -46,8 +46,15 @@ far="$("$HERE/harness.sh" run ring.sh "$KIND" ask "$@")"
 wait "$probe"; ours=$?
 "$HERE/harness.sh" run hangup.sh >/dev/null 2>&1
 grep -E '^(PASS|FAIL) ' "$RUN/probe.log"
-seen="$(sed -n 's/^caller_sees_answer=//p' <<<"$far")"; packets="$(sed -n 's/^far_end_packets=//p' <<<"$far")"
 ok=0
+# The ring was the kind asked for: a person's client's, or the server's.
+if grep -q '^PASS ring' "$RUN/probe.log"; then
+  case "$KIND" in
+    group) grep -q '^PASS ring: .*conference server' "$RUN/probe.log" || { echo "FAIL kind: the ring was not the conference server's (the call was placed one to one)"; ok=1; } ;;
+    1to1) grep -q '^PASS ring: .*one to one' "$RUN/probe.log" || { echo "FAIL kind: the ring was not a person's client's"; ok=1; } ;;
+  esac
+fi
+seen="$(sed -n 's/^caller_sees_answer=//p' <<<"$far")"; packets="$(sed -n 's/^far_end_packets=//p' <<<"$far")"
 [ "$seen" = yes ] && echo "PASS caller's page: shows the call answered" || { echo "FAIL caller's page: never showed the call answered"; ok=1; }
 # Fifty packets a second are sent; three fifths of five seconds' worth.
 [ "${packets:-0}" -ge 150 ] && echo "PASS far end: the caller's browser received $packets audio packets in 5s" || { echo "FAIL far end: the caller's browser received ${packets:-0} audio packets in 5s"; ok=1; }

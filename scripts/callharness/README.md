@@ -97,22 +97,12 @@ streams), and mutes 44 s in (it must send nothing from then, and the
 caller's roster must come to say "muted"). `ring.sh` reads the caller's
 `framesDecoded` in `chrome://webrtc-internals`.
 
-Where those stood when the build server stopped answering on 2026-12-04
-(15:00, mid-run; why is not known):
-- `mute` passes in both: `1to1 mute` by hand, `group video share mute`
-  for its mute.
-- `1to1 video`: the caller's browser decoded our camera (53 frames in 4 s).
-  Our share does not reach it: in a call between two people each side adds
-  video by an offer of its own, and ours makes none (the share's section
-  stayed inactive). Not built.
-- `group video share`: our client had signalled nothing of its video in a
-  call it answered (the caller decoded 0 frames). With the fixes below the
-  server took both descriptions (200) in the one run there was; what the
-  caller then decoded was not read before the server went away.
-- The caller's own camera was never seen to come on (`ring.sh` presses
-  "Turn camera on" as soon as the call is answered; in a call between two
-  the caller's next offer still said it only receives), so "video in" has
-  not passed anywhere.
+Where those stand (2026-12-09):
+- `group video share mute` passes, all fourteen lines.
+- `1to1 mute` passes. `1to1 video`: the caller's browser decodes our
+  camera; our share does not reach it, and the caller's camera does not
+  reach us: in a call between two people each side adds video by an offer
+  of its own, and ours makes none. Not built.
 
 Found by these runs and fixed in `crates/call`: the conference server's
 ring ended 410 SdpParsingFailure on the stack's own answer, and is now
@@ -126,7 +116,9 @@ the web client does not send there and such a call refuses; in the web
 client's form it is taken, and the caller's roster shows our mute. And a
 call we answered was never told our camera or share: the links for that
 come in the answer to our acceptance, which was thrown away, and the
-sections go by the offerer's mids (2, 5 to 13 and 3), not ours.
+sections go by the offerer's mids (2, 5 to 13 and 3), not ours. Nor did it
+open the control plane's data channel, which the server's ring leaves to
+the client, so it asked for nobody's camera.
 
 Not built yet: the caller as our client (a ring placed natively), video
 and screen sharing in a scenario, a third live client (`sentry` cannot be
