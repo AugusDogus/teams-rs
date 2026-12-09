@@ -103,6 +103,9 @@ impl Teams {
     /// Serve, once the network runs: unless Settings has the server off,
     /// it already serves, or this copy may not ([`place`]).
     pub fn start_mcp(&mut self) {
+        if self.svc.canary().is_some() {
+            return;
+        }
         if !self.m.read().prefs.mcp_server || self.svc.mcp.server.is_some() {
             return;
         }

@@ -226,7 +226,7 @@ impl TeamsClient {
         Self::with_mode(tokens, Mode::Observer)
     }
 
-    fn with_mode(tokens: Arc<TokenManager>, mode: Mode) -> Self {
+    pub fn with_mode(tokens: Arc<TokenManager>, mode: Mode) -> Self {
         Self {
             http: reqwest::Client::new(),
             tokens,
@@ -253,8 +253,8 @@ impl TeamsClient {
     }
 
     /// Whether this client may change what the service holds.
-    pub fn mode(&self) -> Mode {
-        self.mode
+    pub fn mode(&self) -> &Mode {
+        &self.mode
     }
 
     /// The write gate, called by every method that changes the service
@@ -267,14 +267,7 @@ impl TeamsClient {
 
     /// [`Self::write_guard`]'s judgement, its refusal as itself.
     fn gate(&self, what: &'static str, change: Change<'_>) -> std::result::Result<(), Refused> {
-        if self.mode.permits(change) {
-            return Ok(());
-        }
-        let conv = match change {
-            Change::Message(conv) => Some(conv.to_string()),
-            Change::Other => None,
-        };
-        let refused = Refused { what, conv };
+        let Some(refused) = self.mode.refusal(what, change) else { return Ok(()) };
         log::warn!("write gate: {refused}");
         Err(refused)
     }
@@ -595,7 +588,7 @@ impl TeamsClient {
     /// `"<id>;<now ms>;<id>"` as the `consumptionhorizon` property when a chat
     /// is open (this is what "read receipts" means to other clients).
     pub async fn set_consumption_horizon(&self, conv_id: &str, last_message_id: i64) -> Result<()> {
-        self.write_guard("marking a chat read", Change::Other)?;
+        self.write_guard("marking a chat read", Change::Read(conv_id))?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name=consumptionhorizon",
@@ -627,7 +620,7 @@ impl TeamsClient {
     /// `properties` become the message's (see `util::edit_properties`):
     /// what it had and isn't named there is gone.
     pub async fn edit_message(&self, conv_id: &str, message_id: &str, html: &str, properties: serde_json::Value, ams_ids: &[String]) -> Result<()> {
-        self.write_guard("editing a message", Change::Message(conv_id))?;
+        self.write_guard("editing a message", Change::OnMessage { conv: conv_id, id: message_id })?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let user_id = self.tokens.user_id().await;
         let display_name = self.tokens.display_name().await.unwrap_or_default();
@@ -702,7 +695,7 @@ impl TeamsClient {
     /// Remove our reaction `key` from a message. DELETE is what official
     /// clients do; a PUT of value 0 leaves a phantom entry they keep showing.
     pub async fn delete_reaction(&self, conv_id: &str, message_id: &str, key: &str) -> Result<()> {
-        self.write_guard("removing a reaction", Change::Message(conv_id))?;
+        self.write_guard("removing a reaction", Change::OnMessage { conv: conv_id, id: message_id })?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
@@ -737,7 +730,7 @@ impl TeamsClient {
     /// with `{ "<name>": value }`, the shape the official client uses for
     /// reactions and for the activity feed's read marks.
     pub async fn set_message_property(&self, conv_id: &str, message_id: &str, name: &str, value: serde_json::Value) -> Result<()> {
-        self.write_guard("setting a message's property", Change::Message(conv_id))?;
+        self.write_guard("setting a message's property", Change::OnMessage { conv: conv_id, id: message_id })?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name={name}",
@@ -790,7 +783,7 @@ impl TeamsClient {
     }
 
     pub async fn set_reaction(&self, conv_id: &str, message_id: &str, key: &str, on: bool) -> Result<()> {
-        self.write_guard("reacting to a message", Change::Message(conv_id))?;
+        self.write_guard("reacting to a message", Change::OnMessage { conv: conv_id, id: message_id })?;
         if !on {
             return self.delete_reaction(conv_id, message_id, key).await;
         }
@@ -1162,7 +1155,7 @@ impl TeamsClient {
 
     /// Delete one of our messages (a soft delete, like the official client).
     pub async fn delete_message(&self, conv_id: &str, message_id: &str) -> Result<()> {
-        self.write_guard("deleting a message", Change::Message(conv_id))?;
+        self.write_guard("deleting a message", Change::OnMessage { conv: conv_id, id: message_id })?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}?behavior=softDelete",
@@ -3352,7 +3345,7 @@ impl TeamsClient {
     /// Create an AMS object shared into `conv_id` and upload the image's
     /// bytes; the id slots into an AMSImage tag and `amsreferences`.
     pub async fn upload_image(&self, conv_id: &str, filename: &str, bytes: Vec<u8>) -> Result<String> {
-        self.write_guard("uploading a picture", Change::Message(conv_id))?;
+        self.write_guard("uploading a picture", Change::Picture(conv_id))?;
         // AMS (asm.skype.com) authenticates with the Skype token, classic
         // style: `Authorization: skype_token <token>`.
         let token = self.authorize_calling().await?.skype_token;

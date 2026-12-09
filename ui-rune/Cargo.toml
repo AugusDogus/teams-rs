@@ -81,6 +81,8 @@ path = "tests/app/main.rs"
 default = ["calls"]
 # Calls, their recordings and video playback (teams-call).
 calls = ["dep:teams-call"]
+# A supervised test build can only start Live with a validated allowlist.
+canary = []
 
 # The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
 # already, so the lockfile gains nothing).

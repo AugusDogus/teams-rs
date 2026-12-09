@@ -20,6 +20,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use teams_core::api::gate::Canary;
 use teams_core::auth::Session;
 use teams_core::store::{self, LiveLock, LiveLockError};
 
@@ -30,7 +31,7 @@ pub enum Mode {
     /// `live_refused` is why this copy isn't live when it was asked to be.
     Observer { session: Session, live_refused: Option<Refusal> },
     /// The one live copy. It holds `lock` for as long as it runs.
-    Live { session: Session, lock: LiveLock },
+    Live { session: Session, lock: LiveLock, canary: Option<Canary> },
 }
 
 /// What the environment asks for, read once at start.
@@ -163,6 +164,7 @@ pub fn running_teams_client() -> std::io::Result<Option<Running>> {
 /// Why the window can't start.
 #[derive(Debug)]
 pub enum ModeError {
+    Canary(String),
     /// No `session.json`: the GPUI app never signed in here.
     NoSession,
     /// `session.json` couldn't be read or parsed.
@@ -174,6 +176,7 @@ pub enum ModeError {
 impl std::fmt::Display for ModeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ModeError::Canary(why) => write!(f, "guarded live test could not start: {why}"),
             ModeError::NoSession => write!(
                 f,
                 "no saved session: sign in with teams-client first. This copy only reads the session it saves (~/.config/teams-client/session.json) and never signs in itself; nothing was changed. TEAMS_OFFLINE=1 shows the cache without one"
@@ -200,14 +203,33 @@ pub fn decide() -> Result<Mode, ModeError> {
     let args = rune::tooling::Args::parse();
     let headless = args.headless() || args.script.is_some() || args.scene.is_some();
     let asked = Asked::read(headless, |name| std::env::var_os(name));
+    let canary = canary_config(asked, cfg!(feature = "canary"), std::env::var_os("TEAMS_RUNE_LIVE_ONLY"))?;
     match choose(asked, running_teams_client, || store::live_lock(Duration::ZERO)) {
         Choice::Offline => Ok(Mode::Offline),
         Choice::Observer => observer(None),
         Choice::Refused(why) => {
+            if canary.is_some() {
+                return Err(ModeError::Canary(format!("{why}; {}", why.remedy())));
+            }
             log::warn!("live refused: {why}; this copy runs as an observer, reading the service and writing nothing it shares. To run live, {}", why.remedy());
             observer(Some(why))
         }
-        Choice::Live(lock) => live(lock),
+        Choice::Live(lock) => live(lock, canary),
+    }
+}
+
+fn canary_config(asked: Asked, required: bool, allowlist: Option<OsString>) -> Result<Option<Canary>, ModeError> {
+    if asked.offline {
+        return Ok(None);
+    }
+    match allowlist {
+        Some(list) if asked.live => list.to_str()
+            .and_then(|list| Canary::parse(list, chrono::Utc::now().timestamp_millis()))
+            .map(Some)
+            .ok_or_else(|| ModeError::Canary("set TEAMS_RUNE_LIVE_ONLY to 48:notes, optionally followed by a comma and the verified test group ID".into())),
+        Some(_) => Err(ModeError::Canary("TEAMS_RUNE_LIVE_ONLY requires TEAMS_RUNE_LIVE=1".into())),
+        None if asked.live && required => Err(ModeError::Canary("this build requires TEAMS_RUNE_LIVE_ONLY for Live".into())),
+        None => Ok(None),
     }
 }
 
@@ -221,15 +243,30 @@ fn observer(live_refused: Option<Refusal>) -> Result<Mode, ModeError> {
 
 /// The live copy, holding the lock: from here on it writes what it
 /// shares, and with no saved session it signs in.
-fn live(lock: LiveLock) -> Result<Mode, ModeError> {
+fn live(lock: LiveLock, canary: Option<Canary>) -> Result<Mode, ModeError> {
+    if canary.is_some() {
+        // Keep test drafts, preferences, and feed bookkeeping out of the
+        // shared cache. The real live lock was acquired before this override.
+        let scratch = std::env::var_os("TEAMS_RUNE_CANARY_STATE").map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_dir())
+            .ok_or_else(|| ModeError::Canary("set TEAMS_RUNE_CANARY_STATE to a private scratch directory".into()))?;
+        store::set_dirs(scratch.join("cache"), scratch.join("data"))
+            .map_err(|error| ModeError::Canary(error.to_string()))?;
+    }
     store::set_read_only(false);
     log::info!("live: holding {}; this copy writes the cache, drafts and session, and the service takes its writes", lock.path().display());
-    let session = match Session::load() {
-        Ok(Some(session)) => session,
-        Ok(None) => sign_in()?,
-        Err(e) => return Err(ModeError::Session(e)),
+    let session = if std::env::var_os("TEAMS_RUNE_SIGN_IN").is_some_and(|value| value == "1") {
+        let session = teams_core::auth::interactive_login().map_err(ModeError::SignIn)?;
+        session.save().map_err(ModeError::SignIn)?;
+        session
+    } else {
+        match Session::load() {
+            Ok(Some(session)) => session,
+            Ok(None) => sign_in()?,
+            Err(e) => return Err(ModeError::Session(e)),
+        }
     };
-    Ok(Mode::Live { session, lock })
+    Ok(Mode::Live { session, lock, canary })
 }
 
 /// The GPUI app's sign-in: a session from the saved login cookies, else
@@ -256,6 +293,17 @@ mod tests {
     /// The environment `vars` names, as `Asked::read` reads it.
     fn asked(headless: bool, vars: &[(&str, &str)]) -> Asked {
         Asked::read(headless, |name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(v)))
+    }
+
+    #[test]
+    fn guarded_live_fails_closed_with_a_missing_or_invalid_allowlist() {
+        let live = asked(false, &[("TEAMS_RUNE_LIVE", "1")]);
+        assert!(canary_config(live, true, None).is_err());
+        assert!(canary_config(live, false, Some("48:notes,*".into())).is_err());
+        assert!(canary_config(live, true, Some("48:notes".into())).unwrap().is_some());
+        assert!(canary_config(live, false, None).unwrap().is_none());
+        let observer = asked(false, &[]);
+        assert!(canary_config(observer, false, Some("48:notes".into())).is_err());
     }
 
     /// The lock held, as a test sees it.

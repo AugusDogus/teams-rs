@@ -115,11 +115,13 @@ impl Teams {
         if online.role != Role::Live {
             return;
         }
-        teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
-            file_name: "teams-rune.desktop",
-            template: ENTRY,
-            icon: store::installed_icon_path().map(|path| (path, include_bytes!("../../assets/branding/teams.svg").as_slice())),
-        });
+        if self.svc.canary().is_none() {
+            teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
+                file_name: "teams-rune.desktop",
+                template: ENTRY,
+                icon: store::installed_icon_path().map(|path| (path, include_bytes!("../../assets/branding/teams.svg").as_slice())),
+            });
+        }
         #[cfg(target_os = "linux")]
         {
             let app = online.app.clone();
@@ -136,6 +138,9 @@ impl Teams {
     /// settings fetched first when they decide. Only the live copy.
     pub fn maybe_notify(&mut self, conv: &str, msg: PushMessage, open: bool) {
         if !self.desktop_live() || self.svc.desktop.notifier.is_none() {
+            return;
+        }
+        if self.svc.canary().is_some_and(|canary| !canary.permits_chat(conv)) {
             return;
         }
         let me = self.m.read().me.mri();

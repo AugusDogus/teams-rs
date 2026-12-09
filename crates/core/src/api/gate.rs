@@ -14,13 +14,49 @@
 pub const NOTES_CONV: &str = "48:notes";
 
 /// Whether a client may change what the service holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// The app the user works in: every change goes.
     Live,
     /// A copy beside the live app: every change is refused, but those to
     /// messages in [`NOTES_CONV`].
     Observer,
+    /// A supervised live test, limited to explicitly approved conversations.
+    Canary(Canary),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Canary {
+    group: Option<String>,
+    since_ms: i64,
+}
+
+impl Canary {
+    /// Accept Notes alone or Notes and the exact ID of an approved test group.
+    pub fn parse(allowlist: &str, since_ms: i64) -> Option<Self> {
+        let mut ids = allowlist.split(',');
+        if ids.next()? != NOTES_CONV {
+            return None;
+        }
+        let group = match ids.next() {
+            None => None,
+            Some(id) => {
+                let key = id.strip_prefix("19:")?.strip_suffix("@thread.v2")?;
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+                    return None;
+                }
+                Some(id.to_owned())
+            }
+        };
+        if ids.next().is_some() {
+            return None;
+        }
+        Some(Self { group, since_ms })
+    }
+
+    pub fn permits_chat(&self, conv: &str) -> bool {
+        conv == NOTES_CONV || self.group.as_deref() == Some(conv)
+    }
 }
 
 /// What a write changes, as the gate judges it.
@@ -29,6 +65,12 @@ pub enum Change<'a> {
     /// A message in this conversation: sent, edited, deleted, reacted to
     /// or typed, or a picture put up for it.
     Message(&'a str),
+    /// A write to an existing message. The service names it by its arrival time.
+    OnMessage { conv: &'a str, id: &'a str },
+    /// The read horizon of one conversation.
+    Read(&'a str),
+    /// A picture being staged for a message.
+    Picture(&'a str),
     /// Anything else the service holds: read marks and horizons, mutes,
     /// folders, presence, members and topics, follows, the calendar and
     /// RSVPs, files, custom emoji, mail.
@@ -37,12 +79,27 @@ pub enum Change<'a> {
 
 impl Mode {
     /// Whether `change` goes in this mode.
-    pub fn permits(self, change: Change<'_>) -> bool {
+    pub fn permits(&self, change: Change<'_>) -> bool {
         match (self, change) {
             (Mode::Live, _) => true,
-            (Mode::Observer, Change::Message(conv)) => conv == NOTES_CONV,
-            (Mode::Observer, Change::Other) => false,
+            (Mode::Observer, Change::Message(conv) | Change::OnMessage { conv, .. } | Change::Picture(conv)) => conv == NOTES_CONV,
+            (Mode::Canary(canary), Change::Message(conv) | Change::Read(conv)) => canary.permits_chat(conv),
+            (Mode::Canary(canary), Change::OnMessage { conv, id }) => {
+                canary.permits_chat(conv) && id.parse::<i64>().is_ok_and(|id| id >= canary.since_ms)
+            }
+            _ => false,
         }
+    }
+
+    pub fn refusal(&self, what: &'static str, change: Change<'_>) -> Option<Refused> {
+        if self.permits(change) {
+            return None;
+        }
+        let conv = match change {
+            Change::Message(conv) | Change::OnMessage { conv, .. } | Change::Picture(conv) => Some(conv.to_owned()),
+            Change::Read(_) | Change::Other => None,
+        };
+        Some(Refused { what, conv, canary: matches!(self, Self::Canary(_)) })
     }
 }
 
@@ -53,6 +110,7 @@ pub struct Refused {
     pub what: &'static str,
     /// The conversation, for a change to a message.
     pub conv: Option<String>,
+    pub canary: bool,
 }
 
 impl std::fmt::Display for Refused {
@@ -61,6 +119,9 @@ impl std::fmt::Display for Refused {
         match &self.conv {
             Some(conv) => write!(f, "{what} in {conv} was refused")?,
             None => write!(f, "{what} was refused")?,
+        }
+        if self.canary {
+            return write!(f, ": the guarded live test allows only approved operations in the test chats. Nothing was sent");
         }
         write!(
             f,
@@ -419,15 +480,36 @@ mod tests {
         assert!(Mode::Live.permits(Change::Other));
     }
 
+    #[test]
+    fn a_canary_allows_only_message_tests_in_the_exact_allowlist() {
+        use futures::FutureExt as _;
+        let group = "19:synthetic-test@thread.v2";
+        let other = "19:synthetic-other@thread.v2";
+        let mode = Mode::Canary(Canary::parse(&format!("{NOTES_CONV},{group}"), 100).unwrap());
+        for chat in [NOTES_CONV, group] {
+            assert!(mode.permits(Change::Message(chat)));
+            assert!(mode.permits(Change::Read(chat)));
+            assert!(mode.permits(Change::OnMessage { conv: chat, id: "100" }));
+            assert!(!mode.permits(Change::OnMessage { conv: chat, id: "99" }));
+            assert!(!mode.permits(Change::OnMessage { conv: chat, id: "unknown" }));
+            assert!(!mode.permits(Change::Picture(chat)));
+        }
+        assert!(!mode.permits(Change::Other));
+        let canary = client(mode);
+        assert!(refusal(canary.send_message(other, "x").now_or_never()).canary);
+        assert!(refusal(canary.set_consumption_horizon(other, 200).now_or_never()).canary);
+        assert!(refusal(canary.delete_message(group, "99").now_or_never()).canary);
+        assert!(refusal(canary.set_reaction(other, "100", "like", true).now_or_never()).canary);
+        assert!(!Canary::parse(NOTES_CONV, 100).unwrap().permits_chat(group));
+        assert!(Canary::parse(&format!("{NOTES_CONV},{group},{other}"), 100).is_none());
+    }
+
     fn client(mode: Mode) -> crate::api::TeamsClient {
         // The client reads the cache as it starts: the tests' own.
         crate::store::test_dirs();
         let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "t".into(), user_id: "u".into(), display_name: None };
         let tokens = std::sync::Arc::new(crate::auth::TokenManager::ephemeral(session));
-        match mode {
-            Mode::Live => crate::api::TeamsClient::new(tokens),
-            Mode::Observer => crate::api::TeamsClient::new_observer(tokens),
-        }
+        crate::api::TeamsClient::with_mode(tokens, mode)
     }
 
     /// What a write came back with on its first poll: a refusal returns at
@@ -442,7 +524,7 @@ mod tests {
     fn an_observer_refuses_a_reaction_or_a_send_to_a_chat_before_any_request() {
         use futures::FutureExt as _;
         let observer = client(Mode::Observer);
-        assert_eq!(observer.mode(), Mode::Observer);
+        assert_eq!(observer.mode(), &Mode::Observer);
         let chat = "19:someone_else@unq.gbl.spaces";
         let reaction = refusal(observer.set_reaction(chat, "1", "like", true).now_or_never());
         assert_eq!((reaction.what, reaction.conv.as_deref()), ("reacting to a message", Some(chat)));
@@ -476,7 +558,7 @@ mod tests {
     #[test]
     fn a_live_client_writes_everything() {
         let live = client(Mode::Live);
-        assert_eq!(live.mode(), Mode::Live);
+        assert_eq!(live.mode(), &Mode::Live);
         assert!(live.write_guard("sending a message", Change::Message("19:someone_else@unq.gbl.spaces")).is_ok());
         assert!(live.write_guard("sending a message", Change::Message(NOTES_CONV)).is_ok());
         assert!(live.write_guard("naming a chat", Change::Other).is_ok());
@@ -484,7 +566,7 @@ mod tests {
 
     #[test]
     fn a_refusal_says_what_and_that_nothing_was_sent() {
-        let r = Refused { what: "sending a message", conv: Some("19:a@unq.gbl.spaces".into()) };
+        let r = Mode::Observer.refusal("sending a message", Change::Message("19:a@unq.gbl.spaces")).unwrap();
         let text = r.to_string();
         assert!(text.starts_with("sending a message in 19:a@unq.gbl.spaces was refused: this copy is an observer"), "{text}");
         assert!(text.contains("Nothing was sent"), "{text}");

@@ -3,9 +3,7 @@
 //! observer only messages in the notes chat. A change refused here is
 //! never asked of the service, and the toast says why.
 
-use teams_core::api::gate::{Change, Mode};
-
-use crate::services::Backend;
+use teams_core::api::gate::Change;
 use crate::state::Teams;
 
 /// Whether a change to a message in a conversation goes.
@@ -22,11 +20,7 @@ impl Teams {
     /// gate judges it. Offline (scenes, tests) it is judged as an
     /// observer, and nothing goes out either way.
     pub fn message_write(&self, conv: &str) -> MessageWrite {
-        let mode = match &self.svc.backend {
-            Backend::Online(online) => online.client.mode(),
-            Backend::Offline => Mode::Observer,
-        };
-        if mode.permits(Change::Message(conv)) { MessageWrite::Goes } else { MessageWrite::ReadOnly }
+        if self.svc.permits(Change::Message(conv)) { MessageWrite::Goes } else { MessageWrite::ReadOnly }
     }
 
     /// Say in the toast that `what` wasn't done here, and why.

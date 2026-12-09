@@ -8,10 +8,11 @@
 use std::time::Duration;
 
 use futures::StreamExt as _;
+use teams_core::api::Mode;
 use teams_core::realtime::{ActivityReporting, TrouterEvent, run_trouter};
 
 use super::TICK;
-use crate::services::{Backend, Role};
+use crate::services::Backend;
 use crate::state::{Pane, Teams};
 
 /// How long a burst of pushes is gathered after its first, so it lands as
@@ -31,14 +32,14 @@ impl Teams {
         // sent: its connection reports the user inactive whatever it is
         // told. The live copy's reports the user here until told
         // otherwise, as the GPUI app's.
-        let reporting = match online.role {
-            Role::Observer { .. } => {
-                log::info!("observer: starting the network (pushes report the user inactive, no presence endpoint, writes refused)");
-                ActivityReporting::NeverActive
-            }
-            Role::Live => {
+        let reporting = match online.client.mode() {
+            Mode::Live => {
                 log::info!("live: starting the network (pushes report whether the user is here, a presence endpoint, writes taken)");
                 ActivityReporting::Commanded { initial_active: true }
+            }
+            mode => {
+                log::info!("starting the network with {mode:?} write policy (pushes report the user inactive)");
+                ActivityReporting::NeverActive
             }
         };
         let (push_tx, mut push_rx) = futures::channel::mpsc::unbounded::<TrouterEvent>();

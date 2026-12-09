@@ -365,11 +365,12 @@ pub fn run(mode: Mode) -> Result<(), String> {
             log::info!("observer: writes are refused by the client ({:?}), tokens kept in memory", client.mode());
             run_online(app, wake, (me, tenant), client, Role::Observer { live_refused: live_refused.map(|why| why.to_string()) }, None)
         }
-        Mode::Live { session, lock } => {
+        Mode::Live { session, lock, canary } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // A rotated refresh token is saved to session.json.
-            let client = TeamsClient::new(Arc::new(TokenManager::new(session)));
-            log::info!("live: the client takes writes ({:?}), rotated tokens saved", client.mode());
+            let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
+            let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
+            log::info!("live: write policy {:?}, rotated tokens saved", client.mode());
             let signed_out = Arc::new(AtomicBool::new(false));
             let result = run_online(app, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
             // Held until the window has closed; signed out, this copy

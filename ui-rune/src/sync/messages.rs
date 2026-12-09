@@ -359,6 +359,9 @@ impl Teams {
         if !self.m.read().prefs.read_receipts || !self.svc.writes.allowed(Write::ReadMark) {
             return;
         }
+        if self.svc.canary().is_some_and(|canary| !canary.permits_chat(&conv_id)) {
+            return;
+        }
         let conv = conv_id.clone();
         self.svc.spawn(
             move |client| async move { client.set_consumption_horizon(&conv_id, id).await },

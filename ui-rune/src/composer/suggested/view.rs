@@ -283,7 +283,7 @@ impl Teams {
     }
 
     fn configure_draft_feed(&mut self) {
-        if !self.svc.live() {
+        if !self.svc.live() || self.svc.canary().is_some() {
             self.notify("Draft feed settings are read-only in this copy.");
             return;
         }

@@ -70,16 +70,16 @@ impl Teams {
     /// a message anywhere but the notes chat, and anything else, files and
     /// new groups included, everywhere), before anything is asked of it.
     fn refusal(&self, conv: &str, what: &'static str, other: bool) -> Option<Refused> {
-        if !self.svc.permits(Change::Message(conv)) {
-            return Some(Refused { what, conv: Some(conv.to_owned()) });
-        }
-        (other && !self.svc.permits(Change::Other)).then_some(Refused { what, conv: None })
+        let mode = self.svc.write_mode();
+        mode.refusal(what, Change::Message(conv))
+            .or_else(|| if other { mode.refusal(what, Change::Other) } else { None })
     }
 
     /// The refusal said under `pane`'s box, and the whole of it logged.
     fn say_refused(&mut self, pane: Pane, refused: &Refused) {
         log::warn!("composer: {refused}");
-        self.composer_mut(pane).note = Some(Note::Refused(read_only_note()));
+        let note = if refused.canary { refused.to_string() } else { read_only_note() };
+        self.composer_mut(pane).note = Some(Note::Refused(note));
     }
 
     /// Whether `pane`'s conversation takes messages from this copy (an

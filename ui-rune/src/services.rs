@@ -118,9 +118,20 @@ impl Services {
     /// anything is asked of it). Offline nothing goes out, and a change is
     /// judged as [`Services::offline_mode`] has it.
     pub fn permits(&self, change: teams_core::api::Change<'_>) -> bool {
+        self.write_mode().permits(change)
+    }
+
+    pub fn write_mode(&self) -> &Mode {
         match &self.backend {
-            Backend::Online(online) => online.client.mode().permits(change),
-            Backend::Offline => self.offline_mode.permits(change),
+            Backend::Online(online) => online.client.mode(),
+            Backend::Offline => &self.offline_mode,
+        }
+    }
+
+    pub fn canary(&self) -> Option<&teams_core::api::gate::Canary> {
+        match self.write_mode() {
+            Mode::Canary(canary) => Some(canary),
+            _ => None,
         }
     }
 
@@ -146,7 +157,7 @@ impl Services {
         };
         Services {
             backend,
-            offline_mode: self.offline_mode,
+            offline_mode: self.offline_mode.clone(),
             cache: self.cache.clone(),
             writes: Writes::default(),
             desktop: Default::default(),

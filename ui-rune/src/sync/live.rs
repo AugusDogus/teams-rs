@@ -5,9 +5,9 @@
 //! presence endpoint, without which the account reads as Away. An observer
 //! does neither: its push channel always reports the user inactive.
 
-use teams_core::realtime::Command;
+use teams_core::{api::Mode, realtime::Command};
 
-use crate::services::{Backend, Role};
+use crate::services::Backend;
 use crate::state::Teams;
 
 /// How many 3 s ticks between the live copy's heartbeats (its presence
@@ -25,7 +25,7 @@ impl Teams {
     pub fn report_activity(&mut self, force: bool) {
         let active = self.m.read().prefs.always_active || self.user_present();
         let Backend::Online(online) = &mut self.svc.backend else { return };
-        if online.role != Role::Live {
+        if online.client.mode() != &Mode::Live {
             return;
         }
         let Some(commands) = &online.push_commands else { return };
@@ -43,7 +43,7 @@ impl Teams {
     /// live copy, once its push channel runs; again every heartbeat.
     pub fn register_presence_endpoint(&mut self) {
         let Backend::Online(online) = &self.svc.backend else { return };
-        if online.role != Role::Live {
+        if online.client.mode() != &Mode::Live {
             return;
         }
         let Some(epid) = online.push_endpoint.clone() else { return };

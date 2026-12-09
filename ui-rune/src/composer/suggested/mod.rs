@@ -148,7 +148,7 @@ impl Teams {
             let mut model = self.m.write();
             let suggested = &mut model.compose.suggested;
             if !suggested.initialized {
-                suggested.source = Source::load();
+                suggested.source = if self.svc.canary().is_some() { canary_feed() } else { Source::load() };
                 suggested.initialized = true;
             }
             if let Some(source) = suggested.source.clone() {
@@ -716,6 +716,15 @@ impl Teams {
         composer.draft_feedback = None;
         true
     }
+}
+
+fn canary_feed() -> Option<Source> {
+    let url = std::env::var("TEAMS_DRAFT_FEED_URL").ok()?;
+    let parsed = Source::check(&url).ok()?;
+    if parsed.host_str() != Some("127.0.0.1") {
+        return None;
+    }
+    Some(Source { url, token: std::env::var("TEAMS_DRAFT_FEED_TOKEN").unwrap_or_default() })
 }
 
 fn clear_suggestion_reply(composer: &mut super::Composer, reply_to: Option<&str>) {

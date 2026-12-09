@@ -283,10 +283,7 @@ mod tests {
         crate::store::test_dirs();
         let session = crate::auth::Session { refresh_token: "rt".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: None };
         let tokens = std::sync::Arc::new(crate::auth::TokenManager::ephemeral(session));
-        match mode {
-            Mode::Live => crate::api::TeamsClient::new(tokens),
-            Mode::Observer => crate::api::TeamsClient::new_observer(tokens),
-        }
+        crate::api::TeamsClient::with_mode(tokens, mode)
     }
 
     fn session(port: u16, mode: Mode) -> LoopSession {

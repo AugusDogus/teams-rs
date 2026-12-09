@@ -171,6 +171,9 @@ impl Teams {
     /// notice says why. When the session couldn't be deleted, the notice
     /// says so and the window stays.
     pub fn sign_out(&mut self, tx: &mut Tx) {
+        if self.svc.canary().is_some() {
+            return self.notify("Sign-out is disabled during the guarded live test.");
+        }
         if !self.live_copy() {
             let why = self.held(Change::Other).unwrap_or(Held::Observer);
             return self.hold("Signing out", why);
