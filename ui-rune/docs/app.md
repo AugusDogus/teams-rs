@@ -4,7 +4,11 @@
 
 ## Guarded live check
 
-Use a release built on the build machine with `scripts/remote-build.sh --rune
+Use Rune's headless tests and `--script`, `--tree`, and `--snap` for UI
+verification. UI tests run on fixtures without a desktop session. Reserve
+account sign-in for the user and check authenticated behavior headlessly.
+
+For a supervised sign-in, use a release built with `scripts/remote-build.sh --rune
 --release --no-default-features --features canary`. Stage that binary at
 `ui-rune/target/canary/teams-rune` separately from the everyday release.
 Close GPUI, then run `python3 scripts/rune-live-check.py --sign-in` and finish
@@ -12,10 +16,12 @@ Microsoft sign-in in the window. Omit `--sign-in` to check session resumption.
 
 The app opens Notes with a draft from a loopback feed. Verify the log says
 `Canary` before typing. Press Tab to insert the marker and send it in Notes.
-Confirm the terminal reports `done` to the local feed. Edit the marker, add
-and remove a reaction, then delete it. For an incoming notification, restart
-with `--test-group <approved-id>` and have a test account post in that group
-while Notes is open. Verify the notification and click it to open the group.
+Confirm the terminal reports `done` to the local feed. Close the guarded
+window before running `target/release/api-probe notes-canary '<exact marker>'`.
+The probe edits, reacts to, and removes that marker in Notes through the same
+client Rune uses. Build it on the build machine with
+`scripts/remote-build.sh --release --locked -p teams-probes --bin api-probe`.
+Exercise notification routing with the fake notifier in `m6_desktop`.
 
 This run holds the real live lock and persists the real sign-in. The launcher
 gives it a scratch cache and data directory. Calls, MCP, global presence
@@ -262,10 +268,12 @@ scripts/rune-snap.sh --remote out.png --scene emoji --script ui-rune/tests/fixtu
 
 A set's own noise, which differs between two runs of the same binary: a staged picture's made-up name (`composer`, `composer-plain`), a failed send's clock time (`composer-failed`, `upload`) and a playing video's frame (`call-video`, `video-playing`). The reference sets are `fix` (OpenCode), `fix-t3` (T3 Chat) and `fix-imported` (the invented imported theme), taken on 2026-11-08 after the bump's review fixes. Against `retire*`: in every set the main card's edge now shows on its left, right and foot too (178 of OpenCode's 242 stills differ there alone, by up to 18/255 in the dark; in T3 Chat and the imported fixture glass over it changes by 1 or 2/255); OpenCode's frosted palette by 1/255 over it and nothing else; under T3 Chat and the imported fixture the views' green (New event's Available, preview and answer badges, shared calendars' events: `calendar*`, `new-event*`, `event-*`, `reminders`, `snooze-menu`, `streamer-event`) in T3 Code's emerald; under T3 Chat's dark our reaction chips and the org view's person edged in its crimson accent again, the focus rings still its pink. `retire*` were taken once the stand-ins the 07c369b bump covers were retired, with `retire-ocean` (Ocean: the calls, the agent card, the filter, rename and Appearance); against `bump*`, OpenCode's 234 of 242 are the same and the rest that noise, T3 Chat's 214 (Accept and Allow in T3 Code's emerald, and in the dark every focus ring in its pink ring #db2777 for its crimson), the imported fixture's 229 (Accept and Allow). `bump*` are the 07c369b re-baseline (`pre-bump*` the same scenes at 8ea2c07); `kit-review*` were taken after the review fixes of 2026-10-30; `kit-z*` are the same scenes once the kit look was first whole, and `post-theme*` before its components and stand-ins.
 
-A window on the desktop, offline on the real cache, only on your own display, on the script's own private bus (it starts one with `dbus-run-session --config-file`, listing no service directories, so nothing is activated) and runtime directory:
+For native window behavior the headless runtime cannot exercise, use a fixture
+on the script's dedicated Xvfb display. Its D-Bus cannot activate services
+and it has its own runtime directory.
 
 ```sh
-env -u WAYLAND_DISPLAY RUNE_XDISPLAY=:98 scripts/rune-xshot.sh /tmp/x/shot.png 8 >/tmp/x/run.log 2>&1
+RUNE_XDISPLAY=:98 scripts/rune-xshot.sh /tmp/teams-fixture.png 8 -- --scene chat
 ```
 
 Every process that could touch the shared files runs with `TEAMS_NO_PERSIST=1` (the scripts set it); networked runs take `/tmp/teams-live-run.lock` (rune-xshot does).

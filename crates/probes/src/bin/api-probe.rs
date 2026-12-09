@@ -8,12 +8,19 @@ use anyhow::{Context, Result};
 use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
+#[path = "api_probe/notes_canary.rs"]
+mod notes_canary;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info")).try_init();
     // The sockets' TLS (as the app installs it at startup).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let what = std::env::args().nth(1).unwrap_or_else(|| "presence".into());
+    if what == "notes-canary" {
+        let marker = std::env::args().nth(2).context("notes-canary <Rune live check marker>")?;
+        return notes_canary::run(&marker).await;
+    }
     let session = Session::load()?.context("no saved session")?;
     let me = format!("8:orgid:{}", session.user_id);
     let my_name = session.display_name.clone().unwrap_or_default();

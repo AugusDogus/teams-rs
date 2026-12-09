@@ -10,8 +10,9 @@ Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
 - Build and test on the build machine with `scripts/remote-build.sh --rune`
   and `scripts/remote-build.sh --rune test`. The Rune workspace has its own
   lockfile and `ui-rune/target/`.
-- Verify UI changes with offline fixtures, for example
-  `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. For ordinary test
+- Verify UI changes with Rune's headless runtime tests, scripted input, and
+  fixture snapshots, for example `scripts/rune-snap.sh /tmp/teams-chat.png
+  --scene chat`. Never drive the user's display for tests. For ordinary test
   runs against the user's account, set both `TEAMS_NO_PERSIST=1` and
   `TEAMS_OBSERVER=1`.
 - For an authorized, supervised live check, use `scripts/rune-live-check.py`
