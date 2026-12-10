@@ -19,6 +19,7 @@
 
 pub mod agenda;
 mod card;
+pub mod conflict;
 pub mod event;
 mod fetch;
 pub mod find;
@@ -69,6 +70,10 @@ pub(crate) fn menu_layer(key: &str, place: crate::menus::Place, panel: El, close
 /// How strongly today's column is tinted in the accent (its header cell
 /// twice this), as the GPUI app's.
 pub(crate) const TODAY_TINT: f32 = 0.07;
+
+/// The time grid's height in the default window, taken for its height
+/// until it is laid out.
+const BODY_GUESS: f32 = 600.0;
 
 /// The key of the time grid's scrolling body.
 pub const BODY: &str = "cal-body";
@@ -143,6 +148,27 @@ impl Wall {
     }
 }
 
+/// The hour a time grid opens on at its top (the GPUI app's
+/// `scroll_cal_to_morning`): the working day whole, from the first
+/// meeting of the days shown (`timed`, each a start and an end as hours)
+/// or else 8, wherever now is in it; past what the grid's `view` hours
+/// hold, now (`now`, when today is among the days) a third of the way
+/// down, the view ending by the last meeting or 5 PM. Then up to the
+/// start of any meeting that edge would cut through, so no card is shown
+/// from its middle.
+pub fn opening_hour(timed: &[(f32, f32)], now: Option<f32>, view: f32) -> f32 {
+    // From 8 when the days hold nothing timed.
+    let earliest = timed.iter().map(|t| t.0).reduce(f32::min).unwrap_or(8.0).floor();
+    let latest = timed.iter().map(|t| t.1).fold(17.0_f32, f32::max);
+    // In the working day, now a third of the way down; outside it (an
+    // evening, another week) the day from its first meeting.
+    let hour = match now {
+        Some(now) if now > earliest && now < latest => (now - view / 3.0).clamp(earliest, (latest - view).max(earliest)).floor(),
+        _ => earliest,
+    };
+    timed.iter().filter(|(start, end)| *start < hour && *end > hour).map(|(start, _)| *start).fold(hour, f32::min)
+}
+
 /// Where the last press on an event landed: the key of what was pressed,
 /// and the point in it, which its flyout hangs beside.
 #[derive(Clone, Debug, PartialEq)]
@@ -178,8 +204,11 @@ pub struct CalUi {
     /// Where one of the user's events was picked up, in the columns' row,
     /// and a column's width: the carry follows the pointer from there.
     pub grab: Option<(f32, f32, f32)>,
-    /// The time grid opens on the morning at the next poll.
+    /// The time grid opens on its working day at the next poll, and it
+    /// did so before its height was known (the poll that knows it scrolls
+    /// again).
     pub to_morning: bool,
+    pub morning_guessed: bool,
     pub wall: Wall,
     /// The time as of the last minute's tick: the now line, today.
     pub now: NaiveDateTime,
@@ -205,6 +234,7 @@ impl Default for CalUi {
             press: None,
             grab: None,
             to_morning: false,
+            morning_guessed: false,
             wall,
             now,
             next_tick: None,
@@ -240,13 +270,34 @@ impl Teams {
         self.set_calendar_clock();
     }
 
-    /// The poll's part: scroll a time grid just shown to the morning, once
-    /// it is laid out. Whether anything changed.
+    /// The poll's part: scroll a time grid just shown to its working day.
+    /// How much of the day shows is its laid-out height; before its first
+    /// layout that is taken for the default window's, so the first frame
+    /// is drawn there, and the scroll is made again once it is known.
+    /// Whether anything changed.
     pub fn calendar_poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
-        if std::mem::take(&mut self.ui.cal.to_morning) {
+        let seen = self.scroll_pos(crate::scrollbar::Surface::CalendarGrid).map(|pos| pos.viewport[1]).filter(|h| *h > 0.0);
+        if self.ui.cal.to_morning || (self.ui.cal.morning_guessed && seen.is_some()) {
+            self.ui.cal.morning_guessed = seen.is_none();
+            let view = seen.unwrap_or(BODY_GUESS);
+            self.ui.cal.to_morning = false;
+            let hour_h = self.hour_h();
+            let (first, last) = self.ui.cal.range();
+            let now = self.ui.cal.now;
+            let timed: Vec<(f32, f32)> = {
+                let m = self.m.read();
+                first
+                    .iter_days()
+                    .take_while(|day| *day < last)
+                    .flat_map(|day| cal::events_on(&m.calendar.events, day))
+                    .filter(|e| !e.all_day)
+                    .filter_map(|e| Some((cal::hour_of(e.start?.time()), cal::hour_of(e.end?.time()))))
+                    .collect()
+            };
+            let hour = opening_hour(&timed, (first..last).contains(&now.date()).then(|| cal::hour_of(now.time())), view / hour_h);
             self.ui.scrollbars.stop(crate::scrollbar::Surface::CalendarGrid);
-            tx.scroll_to_instant(BODY, 0.0, cal::MORNING_HOUR * cal::HOUR_H);
+            tx.scroll_to_instant(BODY, 0.0, (hour * hour_h - 10.0).max(0.0));
             changed = true;
         }
         // A new event's day preview opens on the hour before its start.
@@ -257,6 +308,30 @@ impl Teams {
         }
         changed |= self.suggestions_poll();
         changed
+    }
+
+    /// The height of an hour on the time grid: prefs.json's, as the GPUI
+    /// app keeps it, held to the heights the grid zooms between.
+    pub fn hour_h(&self) -> f32 {
+        cal::hour_h_kept(self.m.read().prefs.calendar_hour_h)
+    }
+
+    /// Ctrl+Shift+. and Ctrl+Shift+, (the GPUI app's, kloq's keys): the
+    /// hours a step taller or shorter, or with 0 back to the height they
+    /// come with, the time at the grid's top staying there; kept as a
+    /// setting is.
+    pub(super) fn zoom_hours(&mut self, to: Option<bool>, tx: &mut Tx) {
+        let now = self.hour_h();
+        let to = to.map_or(cal::HOUR_H, |taller| cal::hour_h_step(now, taller));
+        if to == now {
+            return;
+        }
+        self.m.write().prefs.calendar_hour_h = Some(to);
+        self.prefs_changed();
+        if let Some(pos) = self.scroll_pos(crate::scrollbar::Surface::CalendarGrid) {
+            self.ui.scrollbars.stop(crate::scrollbar::Surface::CalendarGrid);
+            tx.scroll_to_instant(BODY, 0.0, pos.offset[1] * to / now);
+        }
     }
 
     /// The minute's tick (its timer): the now line moves to the clock.
@@ -432,5 +507,28 @@ pub fn view(s: &Teams, cx: &mut Cx<Teams>) -> El {
     match s.ui.cal.view {
         CalView::Month => month::view(s, start),
         view => grid::view(s, start, view.columns(), cx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opening_hour;
+
+    #[test]
+    fn a_time_grid_opens_on_the_working_day() {
+        // Nothing timed: from 8.
+        assert_eq!(opening_hour(&[], Some(10.0), 8.0), 8.0);
+        // From the first meeting where the view holds the day to its last.
+        let week = [(9.0, 9.25), (10.0, 11.0), (16.0, 17.5)];
+        assert_eq!(opening_hour(&week, Some(10.3), 8.5), 9.0);
+        // A short view late in the day: now a third of the way down, the
+        // view ending by the last meeting.
+        assert_eq!(opening_hour(&week, Some(15.0), 4.0), 13.0);
+        assert_eq!(opening_hour(&week, Some(17.0), 4.0), 13.0, "ending by 5:30");
+        // Another week, or an evening: from its first meeting.
+        assert_eq!(opening_hour(&week, None, 4.0), 9.0);
+        assert_eq!(opening_hour(&week, Some(20.0), 4.0), 9.0);
+        // Never from the middle of a meeting that edge would cut through.
+        assert_eq!(opening_hour(&[(8.0, 9.0), (12.5, 14.0), (16.0, 18.0)], Some(15.2), 4.0), 12.5);
     }
 }

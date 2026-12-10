@@ -1,9 +1,10 @@
-//! The calendar's events as the GPUI app draws them since 08314ce,
-//! offline over the invented fixtures: a card reads top down (its title,
-//! then its time, then its place) with its calendar's colour down its
-//! leading edge; events side by side give the start alone and leave the
-//! organizer's picture to the flyout, as does an event a shared calendar
-//! organizes itself; a cancelled event is struck through over no fill;
+//! The calendar's events as the GPUI app draws them, offline over the
+//! invented fixtures: a card reads top down (its title, then its time,
+//! then its place) with its calendar's colour down its leading edge;
+//! events side by side give the start alone and leave the organizer's
+//! picture to the sheet, as does an event a shared calendar organizes
+//! itself and any card in a week's narrow column; what has ended stands
+//! back; a cancelled event is struck through over no fill;
 //! the all-day bars take their calendar's colour without its name; and
 //! the month leads each day with the user's own calendar, a timed event
 //! its colour's dot and start, an all-day one a bar.
@@ -59,6 +60,7 @@ fn a_card_reads_top_down_with_its_calendars_colour_down_its_edge() {
     let rt = shown_with(CalView::WorkWeek, |own| {
         if let Some(e) = own.iter_mut().find(|e| e.id == "fx-ev-planning") {
             e.location = "Room Aurora".to_owned();
+            e.response = Some("Accepted".to_owned());
         }
     });
     let t = Look::current();
@@ -67,34 +69,40 @@ fn a_card_reads_top_down_with_its_calendars_colour_down_its_edge() {
     assert!(title.rect[1] < time.rect[1] && time.rect[1] < place.rect[1], "title {:?}, time {:?}, place {:?}", title.rect, time.rect, place.rect);
     assert_eq!(time.text.as_deref(), Some("3:00 – 4:00 PM"), "its time under its title, the range in a column to itself");
     assert_eq!(place.text.as_deref(), Some("Room Aurora"));
-    assert_eq!(faces(&rt, "evb-fx-ev-planning"), 1, "the organizer's picture beside its time");
     assert!(time.rect[1] < card.rect[1] + 30.0, "near the top, not along the bottom: {:?} in {:?}", time.rect, card.rect);
+    // In a week's column the width is the meeting's name's: the
+    // organizer's picture is left to its sheet.
+    assert_eq!(faces(&rt, "evb-fx-ev-planning"), 0);
     // The calendar's colour down the leading edge, over a tinted fill.
     let edge = element(&rt, "evb-fx-ev-planning-edge");
     assert!((edge.rect[0] - card.rect[0]).abs() < 0.5 && (edge.rect[2] - 3.0).abs() < 0.5 && (edge.rect[3] - card.rect[3]).abs() < 0.5, "edge {:?}, card {:?}", edge.rect, card.rect);
     assert!(is(edge.fill, t.accent, 1.0), "the user's own calendar's colour: {:?}", edge.fill);
     assert!(is(card.fill, t.accent, 0.18), "{:?}", card.fill);
-    // A shared calendar's in its own colour.
-    assert!(is(element(&rt, "evb-fx-ev-deploy-edge").fill, t.success, 1.0));
+    // What has ended stands back: its edge in the quiet ink, its ground fainter.
+    assert!(is(element(&rt, "evb-fx-ev-deploy-edge").fill, t.tertiary, 0.5));
+    assert!(is(element(&rt, "evb-fx-ev-deploy").fill, t.success, 0.18 * 0.35), "a shared calendar's, in its own colour");
+
+    // A day's column has the room: an hour's card there has the picture.
+    let rt = shown(CalView::Day);
+    assert_eq!(faces(&rt, "evb-fx-ev-pairing"), 1, "the organizer's picture beside its time");
 }
 
 #[test]
 fn events_side_by_side_give_the_start_alone_and_leave_the_picture_to_the_flyout() {
     let rt = shown(CalView::WorkWeek);
-    // Wednesday's three overlapping events.
-    assert_eq!(element(&rt, "evb-fx-ev-customer-time").text.as_deref(), Some("1:00 PM"));
-    assert_eq!(faces(&rt, "evb-fx-ev-customer"), 0, "no organizer's picture side by side");
+    // Monday's two overlapping events, each half a column.
+    assert_eq!(element(&rt, "evb-fx-ev-review-time").text.as_deref(), Some("10:00 AM"));
+    assert_eq!(faces(&rt, "evb-fx-ev-review"), 0, "no organizer's picture side by side");
     // An event its shared calendar organizes (a department's PTO) has no
-    // picture either; one of the user's own has its organizer's.
+    // picture either.
     assert_eq!(faces(&rt, "evb-fx-ev-deploy"), 0);
-    assert_eq!(faces(&rt, "evb-fx-ev-pairing"), 1);
     // A short card in a work week has its start beside its title.
     assert!(texts(&rt, "evb-fx-ev-standup").iter().any(|t| t == "9:00"), "{:?}", texts(&rt, "evb-fx-ev-standup"));
 
-    // A full week's column has room for the range under the title, but
-    // not for the start beside it.
+    // A full week's column has room for the two times under the title
+    // (never one cut short), but not for the start beside a strip's name.
     let rt = shown(CalView::Week);
-    assert_eq!(element(&rt, "evb-fx-ev-pairing-time").text.as_deref(), Some("10:00 – 10:45 AM"));
+    assert_eq!(element(&rt, "evb-fx-ev-pairing-time").text.as_deref(), Some("10:00 – 10:45"));
     assert!(!texts(&rt, "evb-fx-ev-standup").iter().any(|t| t == "9:00"), "{:?}", texts(&rt, "evb-fx-ev-standup"));
 }
 
@@ -111,7 +119,7 @@ fn a_cancelled_event_is_struck_through_over_no_fill() {
     assert!(card.fill.a < 0.01, "no fill: {:?}", card.fill);
     assert!(is(element(&rt, "evb-fx-ev-lunch-edge").fill, t.accent, 0.4), "a fainter edge");
     assert_eq!(element(&rt, "evb-fx-ev-lunch-title").text_color, Some(t.tertiary));
-    assert_eq!(element(&rt, "evb-fx-ev-review-title").text_color, Some(t.text), "one not cancelled");
+    assert_eq!(element(&rt, "evb-fx-ev-pairing-title").text_color, Some(t.text), "one not cancelled, and still on");
     // An all-day one over a faint fill.
     let chip = element(&rt, "eva-fx-ev-conference-0");
     assert!(is(chip.fill, t.accent, 0.06), "{:?}", chip.fill);

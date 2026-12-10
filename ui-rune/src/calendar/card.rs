@@ -11,9 +11,10 @@
 //! edge, and a secondary press opens its menu. A move or stretch let go
 //! goes through the write gate: an observer's snaps back and says so.
 
+use chrono::NaiveDateTime;
 use rune::{Color, Cursor, Drag, El, Phase, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::EventVm;
-use teams_model::calendar::{self as cal, CalDrag, CardTint, Placement, Released, RsvpMark};
+use teams_model::calendar::{self as cal, CalDrag, CardTint, Released, Room};
 
 use super::{Press, ts};
 use crate::avatar;
@@ -54,89 +55,495 @@ fn title_text(e: &EventVm, font: TextStyle, t: &Look) -> El {
     if e.cancelled { title.color(t.tertiary).strike(0, t.shown(&e.subject).len(), None) } else { title.color(t.text) }
 }
 
-/// A line under a card's title (its time, its place).
-fn detail(words: El, t: &Look) -> El {
-    words.font(ts(10.5, 400.0)).color(t.secondary).truncate().shrink().min_w(0.0).pl(18.0)
+/// About how wide a line of a card's 12 point text is, from its letters
+/// (figures, capitals and punctuation differ enough to matter in a card a
+/// hundred points wide): the GPUI app's `line_px`, which its cards' rules
+/// for what fits are written in, with Inter's wider figures and dash, so
+/// that a time said to fit is never cut here either.
+pub(super) fn line_px(text: &str) -> f32 {
+    text.chars()
+        .map(|c| match c {
+            ' ' | ':' | '·' | '.' | ',' => 3.4,
+            '0'..='9' => 7.4,
+            '–' => 7.6,
+            c if c.is_uppercase() => 9.0,
+            _ => 6.7,
+        })
+        .sum()
 }
 
-/// The mark before an event's title.
-fn rsvp_mark(e: &EventVm, hue: Color, t: &Look) -> El {
-    let ring = col().size(13.0, 13.0).radius(6.5).center();
-    match RsvpMark::of(e) {
-        RsvpMark::Settled => ring.fill(hue).child(icon(&icons::CHECK, 9.0).color(t.canvas)),
-        RsvpMark::Tentative => ring.border(1.0, hue).child(icon(&icons::CHECK, 9.0).color(hue)),
-        RsvpMark::Waiting => ring.border(1.0, hue.alpha(hue.a * 0.8)),
+/// A meeting's name as a card or a month's row shows it: one that was
+/// cancelled is struck through there, so its "Canceled: " is left off.
+pub(super) fn shown_subject(e: &EventVm) -> &str {
+    if !e.cancelled {
+        return &e.subject;
+    }
+    e.subject.strip_prefix("Canceled: ").or_else(|| e.subject.strip_prefix("Canceled event: ")).unwrap_or(&e.subject)
+}
+
+/// How you answered `e`, in a word or two, as its tooltip says it.
+pub(super) fn answer_said(e: &EventVm) -> &'static str {
+    match e.response.as_deref() {
+        _ if e.cancelled => "Canceled",
+        Some("Organizer") => "Your meeting",
+        Some("Accepted") => "Accepted",
+        Some("TentativelyAccepted") => "Tentative",
+        Some("Declined") => "Declined",
+        _ => "Not answered",
     }
 }
 
-/// An event's card at `at` in day column `col` (`colw` points wide) of
+/// An event's whole time, as its tooltip and a card with the room say it:
+/// "9:00 – 9:30 AM", the first half-day mark left out when both ends
+/// share it.
+pub(super) fn whole_range(e: &EventVm) -> String {
+    match (e.start, e.end) {
+        (Some(s), Some(en)) => {
+            let same_half = s.format("%p").to_string() == en.format("%p").to_string();
+            format!("{} – {}", s.format(if same_half { "%-I:%M" } else { "%-I:%M %p" }), en.format("%-I:%M %p"))
+        }
+        (Some(s), None) => s.format("%-I:%M %p").to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Whether `e` is on at `now`, or starts within five minutes of it, and
+/// can be joined: its card then has Join on it.
+pub(super) fn joinable(e: &EventVm, now: NaiveDateTime) -> bool {
+    !e.cancelled && e.join_url.is_some() && e.start.zip(e.end).is_some_and(|(s, en)| now >= s.naive_local() - chrono::Duration::minutes(5) && now < en.naive_local())
+}
+
+/// `text` as it fits `rows` lines of `per_line` letters when wrapped at
+/// its spaces: whole when it fits, else its words up to the last that
+/// does (a lone separator at the end left off), then an ellipsis (a word
+/// longer than a line is cut there). The GPUI app's `cut_at_word`.
+fn cut_at_word(text: &str, per_line: usize, rows: usize) -> String {
+    let per_line = per_line.max(4);
+    let rows = rows.max(1);
+    let mut lines: Vec<Vec<&str>> = Vec::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let len = word.chars().count();
+        // A word longer than a line is cut there, after what came before
+        // it: never left to break across lines.
+        if len > per_line {
+            let kept = lines.concat().join(" ");
+            if lines.len() >= rows {
+                return format!("{kept}…");
+            }
+            let head: String = word.chars().take(per_line - 1).collect();
+            return format!("{kept}{}{head}…", if kept.is_empty() { "" } else { " " });
+        }
+        match lines.last_mut() {
+            Some(line) if used + 1 + len <= per_line => {
+                line.push(word);
+                used += 1 + len;
+            }
+            _ => {
+                lines.push(vec![word]);
+                used = len;
+            }
+        }
+    }
+    if lines.len() <= rows {
+        return text.to_string();
+    }
+    lines.truncate(rows);
+    let mut kept: Vec<&str> = lines.concat();
+    // The last line shares its width with the ellipsis.
+    if let Some(last) = lines.last() {
+        let width: usize = last.iter().map(|w| w.chars().count() + 1).sum();
+        if width > per_line && last.len() > 1 {
+            kept.pop();
+        }
+    }
+    // Not ending on a separator left hanging ("Schedule |…").
+    while kept.len() > 1 && kept.last().is_some_and(|w| w.chars().count() == 1) {
+        kept.pop();
+    }
+    format!("{}…", kept.join(" "))
+}
+
+/// The line height of a name in a conflict's block, and the height of
+/// the block's first line.
+pub(super) const CONFLICT_LINE_H: f32 = 14.0;
+pub(super) const CONFLICT_HEAD_H: f32 = 17.0;
+
+/// Where an event's card sits in its day column and what it has room for
+/// (the GPUI app's `Placement`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// Its top and height down the columns' row.
+    pub top: f32,
+    pub height: f32,
+    /// Its lane among the `lanes` of events overlapping it.
+    pub lane: usize,
+    pub lanes: usize,
+    pub room: Room,
+    /// The card's width in points, 0 when not yet known.
+    pub width: f32,
+    /// It is a row of a conflict's block (the block's line gives the time
+    /// they take together, the row the meeting's name and its own): the
+    /// lines its name has, and which of the block's rows it is.
+    pub conflict: Option<(usize, usize)>,
+    /// Its sheet is open beside it, or the keyboard is on it.
+    pub picked: bool,
+    /// Another meeting that is still on is at its time.
+    pub shares_time: bool,
+}
+
+/// What is yet to be answered, a tentative yes and a no, told apart by a
+/// small mark: a ring for one that waits on you, a question for tentative,
+/// a barred circle for declined.
+fn answer_mark(e: &EventVm, past: bool, t: &Look) -> El {
+    let tone = if past { t.tertiary } else { t.text };
+    match e.response.as_deref() {
+        Some("TentativelyAccepted") => icon(&icons::CIRCLE_HELP, 13.0).color(tone),
+        Some("Declined") => icon(&icons::BAN, 13.0).color(if past { t.tertiary } else { t.secondary }),
+        // A ring, as in the month: hollow reads as still open.
+        _ => el().size(10.0, 10.0).radius(5.0).border(2.0, tone),
+    }
+}
+
+/// Join, on the card of a meeting that is on: the pre-join screen, as its
+/// sheet's Join opens. On one you declined it stands back, outlined.
+fn join_pill(e: &EventVm, url: String, declined: bool, t: &Look) -> El {
+    let subject = e.subject.clone();
+    let pill = row().key(format!("evj-{}", e.id)).role("button").label("Join").h(18.0).px(7.0).items_center().radius(5.0).cursor(Cursor::Pointer);
+    let pill = if declined {
+        pill.border(1.0, t.border_strong).hover(t.overlay).child(text("Join").font(ts(11.0, 600.0)).color(t.secondary))
+    } else {
+        pill.fill(t.accent).hover(t.on_accent.alpha(0.12)).child(text("Join").font(ts(11.0, 600.0)).color(t.on_accent))
+    };
+    pill.on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
+}
+
+/// An event's card at `at` in day column `day_col` (`colw` points wide) of
 /// the columns' row; `active` while it is carried or stretched.
-pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, active: bool, t: &Look) -> El {
+pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active: bool, t: &Look) -> El {
     let key = format!("evb-{}", e.id);
-    let ours = s.event_is_ours(e);
+    let Spot { top, height, lane, lanes, room, width, conflict, picked, shares_time } = at;
+    let in_conflict = conflict.is_some();
+    let (lines, nth) = conflict.unwrap_or((0, 0));
+    // A conflict's row isn't carried or stretched: where it sits isn't its time.
+    let ours = s.event_is_ours(e) && !in_conflict;
     let hue = hue(e, t);
     let tint = CardTint::timed(e, active);
-    let place = cal::card_place(e);
-    let rows = at.rows(!place.is_empty());
-    let mut title = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(5.0)
-        .items_center()
-        .child(rsvp_mark(e, hue, t))
-        .child(title_text(e, ts(11.5, 600.0), t).key(format!("{key}-title")).truncate().grow(1.0).shrink().min_w(0.0));
-    if rows.start_beside {
-        title = title.child(text(e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default()).font(ts(10.5, 400.0)).color(t.secondary));
+    let now = s.ui.cal.now;
+    let streamer = t.streamer;
+    // How you answered is the card's own treatment: accepted (or yours) a
+    // block filled in its calendar's colour; an answer still owed is
+    // hollow, the page's ground inside a hairline, with its mark.
+    let answered = matches!(e.response.as_deref(), Some("Accepted") | Some("Organizer"));
+    // What has ended is told apart from how you answered: the same
+    // treatment for its answer, its ground and edge at half strength and
+    // its words a step back.
+    let past = !active && e.end.is_some_and(|end| end.naive_local() < now);
+    let hollow = !answered && !e.cancelled && !active && !in_conflict;
+    let unanswered = !answered && !e.cancelled && !active;
+    let declined = unanswered && e.response.as_deref() == Some("Declined");
+    // Its answer in words after its time, where the card has the room:
+    // the outline is not left to be learned.
+    let cue = match e.response.as_deref() {
+        _ if !hollow || past => None,
+        Some("TentativelyAccepted") => Some("Tentative"),
+        Some("Declined") => Some("Declined"),
+        _ => Some("Not answered"),
+    };
+    let cramped = room == Room::Cramped;
+    // Beside another meeting, a card is half a column.
+    let side = lanes > 1 && !in_conflict && !cramped;
+    // Whether a line of the card's text fits its width (by its letters; a
+    // width not yet known fits anything).
+    let fits = |text: &str| width <= 0.0 || line_px(text) <= width - 26.0;
+    let whole = whole_range(e);
+    // The time is never cut: its whole range where that fits, else the
+    // range with its end's half of the day alone, else its two times
+    // alone (the grid says which half), else its start.
+    let range = match (e.start, e.end) {
+        (Some(s), _) if cramped => s.format("%-I:%M %p").to_string(),
+        (Some(s), Some(en)) if !fits(&whole) => {
+            let compact = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p"));
+            let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
+            if fits(&compact) {
+                compact
+            } else if fits(&bare) {
+                bare
+            } else {
+                s.format("%-I:%M %p").to_string()
+            }
+        }
+        _ => whole.clone(),
+    };
+    // A place only when it's somewhere: "Microsoft Teams Meeting", a join
+    // link or a pasted URL says nothing a card needs (its sheet has it).
+    let place = if e.location.starts_with("http") || e.location.starts_with("Microsoft Teams") { String::new() } else { e.location.clone() };
+    // Two forms and no third: a strip too short for two lines is its name
+    // with its start at its end; any taller card, a half-hour's included,
+    // is its name over its time's range.
+    let one_row = height < 34.0 && !in_conflict;
+    let can_join = joinable(e, now);
+    // Join and the card's time share the line under its name where the
+    // time (its start, at the least) fits beside the button; in a narrower
+    // card the time keeps its line and Join has one under it.
+    let beside_join = |text: &str| width <= 0.0 || line_px(text) + 44.0 <= width - 20.0;
+    let join_under = can_join && !one_row && !in_conflict && !e.start.is_some_and(|s| beside_join(&s.format("%-I:%M %p").to_string()));
+    let join_line = if join_under { 20.0 } else { 0.0 };
+    let wrap_title = (!one_row && height >= 48.0 || in_conflict) && !streamer;
+    let shows_time = !one_row && !in_conflict;
+    let line_h = if in_conflict {
+        CONFLICT_LINE_H
+    } else if cramped || side || height < 48.0 || join_under {
+        15.0
+    } else {
+        16.0
+    };
+    // The lines its name has: a conflict's row its slot's, else what its
+    // height holds under its padding and over its time's row (two in a
+    // half hour, a third in an hour; two at most with Join on the card).
+    let title_rows = if in_conflict {
+        lines.max(1)
+    } else if cramped {
+        (((height - 8.0 - join_line - if shows_time { 16.0 } else { 0.0 }) / 15.0).floor() as usize).max(1)
+    } else {
+        let pad = if height < 40.0 { 4.0 } else { 8.0 };
+        (((height - 2.0 - pad - join_line - if shows_time { line_h } else { 0.0 }) / line_h).floor() as usize).clamp(1, if can_join { 2 } else { 3 })
+    };
+    let name = shown_subject(e);
+    // In a conflict's block each meeting says its own time at its row's
+    // end, as briefly as the block's heading does ("9–9:15").
+    let own_time = e.start.zip(e.end).filter(|_| in_conflict).map(|(s, en)| {
+        let brief = |at: chrono::DateTime<chrono::Local>| at.format(if at.format("%M").to_string() == "00" { "%-I" } else { "%-I:%M" }).to_string();
+        format!("{}–{}", brief(s), brief(en))
+    });
+    // Side by side, the title is cut at a word, not through one.
+    let subject = if cramped && wrap_title && width > 0.0 && !(in_conflict && title_rows <= 1) {
+        let taken = if in_conflict {
+            30.0 + own_time.as_deref().map_or(0.0, |time| line_px(time) + 2.0)
+        } else if unanswered {
+            29.0
+        } else {
+            14.0
+        };
+        cut_at_word(name, ((width - taken) / if in_conflict { 6.3 } else { 6.9 }).floor() as usize, title_rows)
+    } else {
+        name.to_string()
+    };
+    let shows_place = height >= if wrap_title { 74.0 } else { 58.0 } && !place.is_empty() && !cramped;
+    // A strip always says when: its whole range beside a name that leaves
+    // the room, else its start alone (the grid says which half of the
+    // day), the name cut to make way; its start gives way before the name
+    // is left under ten letters' room.
+    let start = e
+        .start
+        .filter(|_| one_row && (width <= 0.0 || width >= if cramped { 58.0 } else { 76.0 }))
+        .map(|s| {
+            let whole = match e.end {
+                Some(en) => format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M %p")),
+                None => s.format("%-I:%M %p").to_string(),
+            };
+            if width <= 0.0 || line_px(&e.subject) + line_px(&whole) + 10.0 <= width - 13.0 { whole } else { s.format("%-I:%M").to_string() }
+        })
+        .filter(|time| width <= 0.0 || width - 13.0 - line_px(time) - 26.0 >= line_px(name).min(65.0));
+    let join = can_join.then(|| e.join_url.clone()).flatten().map(|url| join_pill(e, url, declined, t));
+    let (strip_join, card_join) = if one_row || in_conflict { (join, None) } else { (None, join) };
+    // A strip with a day's width to itself has its time beside its name,
+    // not a column's width away.
+    let roomy_strip = one_row && width >= 200.0;
+    // (A strip with Join on it leaves its start to the grid.)
+    let start = start.filter(|_| strip_join.is_none());
+    // A card's line under its name: its time (never cut), then its answer
+    // in words where the whole line still fits. Beside Join the time is
+    // still whole: its range where that fits beside the button, else its
+    // two times alone, else its start.
+    let time_line = match (card_join.is_some(), e.start, e.end) {
+        (true, ..) if join_under => (height >= 58.0).then(|| range.clone()),
+        (true, Some(s), Some(en)) => {
+            let bare = format!("{} – {}", s.format("%-I:%M"), en.format("%-I:%M"));
+            let with_answer = cue.map(|cue| format!("{whole} · {cue}")).filter(|line| beside_join(line));
+            Some(if let Some(line) = with_answer {
+                line
+            } else if beside_join(&whole) {
+                whole.clone()
+            } else if beside_join(&bare) {
+                bare
+            } else {
+                s.format("%-I:%M %p").to_string()
+            })
+        }
+        (true, ..) => Some(range.clone()),
+        (false, ..) => Some(cue.map(|cue| format!("{range} · {cue}")).filter(|line| fits(line)).unwrap_or_else(|| range.clone())),
+    };
+    let (join_beside, join_below) = if join_under { (None, card_join) } else { (card_join, None) };
+
+    let title_ink = if e.cancelled || past || declined { t.tertiary } else { t.text };
+    let detail_ink = if past { t.tertiary } else { t.secondary };
+    let title_font = ts(12.0, 500.0).lh(if one_row { 16.0 } else { line_h });
+    let mut words = t.name(&subject).key(format!("{key}-title")).font(title_font).color(title_ink).min_w(0.0);
+    if e.cancelled {
+        words = words.strike(0, t.shown(&subject).len(), None);
     }
+    let words = if wrap_title {
+        words.wrap().max_lines(title_rows).grow(1.0).shrink()
+    } else if one_row && !roomy_strip {
+        words.truncate().grow(1.0).shrink()
+    } else {
+        words.truncate().shrink()
+    };
+    let mut title = row().w_full().min_w(0.0).items_start().gap(if one_row { 3.0 } else { 5.0 });
+    // (A strip's mark, and a conflict's row's, before its name, as a
+    // month's row has it; a card's is in its corner.)
+    if unanswered && (one_row || in_conflict) {
+        title = title.child(col().key(format!("{key}-mark")).h(if in_conflict { CONFLICT_LINE_H } else { 16.0 }).justify_center().child(answer_mark(e, past, t)));
+    }
+    title = title.child(words);
+    if unanswered && !one_row && !in_conflict {
+        title = title.pr(15.0);
+    }
+    if let Some(time) = own_time {
+        title = title.child(text(time).key(format!("{key}-own-time")).font(ts(11.0, 400.0).lh(CONFLICT_LINE_H)).color(t.secondary).pr(4.0));
+    }
+    if let Some(time) = start {
+        title = title.child(text(time).key(format!("{key}-start")).font(ts(11.0, 400.0).lh(16.0)).color(detail_ink).pl(if roomy_strip { 6.0 } else { 2.0 }));
+    }
+    title = title.children(strip_join);
+
+    let fill = if hollow {
+        // (Opaque, so the hatching and the hours' lines don't run through
+        // its words.)
+        t.canvas
+    } else if in_conflict {
+        Color::TRANSPARENT
+    } else if past {
+        hue.alpha(tint.fill * 0.35)
+    } else {
+        hue.alpha(tint.fill)
+    };
+    let hover = if in_conflict {
+        t.overlay
+    } else if hollow {
+        Color::TRANSPARENT
+    } else {
+        hover_over(hue, tint.fill, tint.hover)
+    };
     let mut card = col()
         .key(key.clone())
+        .role("button")
+        .label(t.shown(name).into_owned())
         .hover_group()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .clip_rounded(5.0)
         .radius(5.0)
-        .fill(hue.alpha(tint.fill))
-        .hover(hover_over(hue, tint.fill, tint.hover))
+        .fill(fill)
+        .hover(hover)
         .cursor(Cursor::Pointer)
-        .pl(8.0)
-        .pr(5.0)
-        .py(if rows.one_row { 2.0 } else { 4.0 })
-        .gap(1.0)
-        // The calendar's colour down the card's leading edge.
-        .child(el().key(format!("{key}-edge")).pin(Some(0.0), Some(0.0), None, Some(0.0)).w(3.0).fill(hue.alpha(tint.bar)).inert())
-        .child(title);
-    if let Some(outline) = tint.outline {
-        card = card.border(1.0, hue.alpha(outline));
+        .pl(if in_conflict {
+            8.0
+        } else if cramped {
+            5.0
+        } else {
+            7.0
+        })
+        .pr(if cramped {
+            3.0
+        } else if one_row {
+            5.0
+        } else {
+            6.0
+        })
+        .py(if in_conflict {
+            0.0
+        } else if one_row || height < 40.0 {
+            2.0
+        } else {
+            4.0
+        })
+        .gap(1.0);
+    // The whole title and time under the pointer, whatever the card had
+    // room for, and how you answered in words: not told by colour alone.
+    if !streamer {
+        let said = if whole.is_empty() { answer_said(e).to_string() } else { format!("{whole} · {}", answer_said(e)) };
+        card = card.help(e.subject.clone()).help_row(said);
     }
-    if s.ui.cal.focus.as_deref() == Some(e.id.as_str()) {
-        card = card.outline(2.0, -2.0, t.accent);
+    // The time now, where it falls in this card: the day's line carried
+    // across it, over its ground and under its words.
+    if let Some((from, to)) = e.start.zip(e.end).filter(|_| !in_conflict && !active).map(|(from, to)| (from.naive_local(), to.naive_local()))
+        && from <= now
+        && now < to
+    {
+        let y = (now - from).num_seconds() as f32 / 3600.0 * s.hour_h() - 1.5;
+        card = card.child(el().key(format!("{key}-now")).pin(Some(0.0), Some(y), Some(0.0), None).h(2.0).fill(t.accent).inert());
     }
-    if rows.one_row {
+    if hollow {
+        // A hairline (one you declined is dashed), brighter under the
+        // pointer: filled there, it would read as accepted.
+        let line = t.text.alpha(if past {
+            0.12
+        } else if declined {
+            0.2
+        } else {
+            0.24
+        });
+        let frame = |ink: Color| {
+            let frame = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(5.0).border(1.0, ink).inert();
+            if declined { frame.border_dash(3.0, 3.0) } else { frame }
+        };
+        card = card.child(frame(line).key(format!("{key}-outline"))).child(frame(t.text.alpha(0.6)).group_opacity(0.0, 1.0));
+    } else if !in_conflict {
+        if let Some(outline) = tint.outline {
+            card = card.border(1.0, hue.alpha(outline));
+        }
+        // The calendar's colour down the card's leading edge (what has
+        // ended a step back).
+        let edge = if past && !e.cancelled { t.tertiary.alpha(0.5) } else { hue.alpha(tint.bar) };
+        card = card.child(el().key(format!("{key}-edge")).pin(Some(0.0), Some(0.0), None, Some(0.0)).w(3.0).fill(edge).inert());
+    }
+    // Beside another meeting at its time: the conflict's own colour along
+    // the top of each.
+    if shares_time && !in_conflict {
+        card = card.child(el().key(format!("{key}-clash")).pin(Some(0.0), Some(0.0), Some(0.0), None).h(2.0).fill(t.warning).inert());
+    }
+    // A hairline between a conflict's rows: two meetings, not one long name.
+    if in_conflict && nth > 0 {
+        card = card.child(el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).fill(t.border_strong).inert());
+    }
+    card = card.child(title);
+    if one_row || in_conflict {
         card = card.justify_center();
+    } else if unanswered {
+        card = card.child(col().key(format!("{key}-mark")).pin(None, Some(5.0), Some(5.0), None).inert().child(answer_mark(e, past, t)));
     }
-    if rows.time {
-        // A shared calendar's own events (the department's PTO) are
-        // organized by the calendar itself: its picture says nothing.
-        let avatar = at.shows_organizer(e).then(|| {
+    if shows_time {
+        // The organizer's picture only where a card has room to spare (an
+        // hour, a column to itself in a day or two's view): in a week the
+        // width is the meeting's name's. A shared calendar's own events
+        // (the department's PTO) are organized by the calendar itself: its
+        // picture says nothing.
+        let shows_face = !cramped && height >= 56.0 && width >= 220.0 && !e.organizer.is_empty() && e.calendar.as_deref() != Some(e.organizer.as_str());
+        let avatar = shows_face.then(|| {
             let m = s.m.read();
             let id = m.calendar.organizer_ids.get(&e.organizer);
             let picture = id.and_then(|id| m.media.picture(&Pic::Avatar(id.clone())));
             avatar::person(&e.organizer, id.map_or(e.organizer.as_str(), String::as_str), picture.as_ref(), 16.0)
         });
-        card = card.child(row().w_full().gap(4.0).items_center().child(detail(text(cal::card_range(e, at.room)), t).key(format!("{key}-time")).grow(1.0)).children(avatar));
+        let detail_font = ts(12.0, 400.0).lh(if height < 44.0 || side || join_under { 15.0 } else { 16.0 });
+        let line = time_line.map(|line| text(line).key(format!("{key}-time")).font(detail_font).color(detail_ink).truncate().shrink().min_w(0.0));
+        card = card.child(row().w_full().gap(4.0).items_center().children(join_beside).children(line).child(el().grow(1.0)).children(avatar));
+        card = card.children(join_below.map(|join| row().child(join)));
     }
-    if rows.place {
-        card = card.child(detail(t.name(&place), t).key(format!("{key}-place")));
+    if shows_place {
+        card = card.child(t.name(&place).key(format!("{key}-place")).font(ts(12.0, 400.0).lh(16.0)).color(detail_ink).truncate().shrink().min_w(0.0));
     }
     // Where the card sits in the columns' row: its lane's box, the card
-    // inset in it so neighbours never touch.
-    let (lane_left, lane_w) = at.lane_frac();
-    let (left, top) = (colw * (day_col as f32 + lane_left), at.top + 1.0);
-    let height = (at.height - 2.0).max(16.0);
+    // inset in it so neighbours never touch (3 clear of its day's edges).
+    let lanes_f = lanes.max(1) as f32;
+    let (left, top) = (colw * (day_col as f32 + lane as f32 / lanes_f), top + 1.5);
+    let height = (height - 3.0).max(20.0);
     let ev = e.clone();
     card = card
-        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 2.0, top, colw)), d))
+        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 3.0, top, colw)), d))
         .on_press({
             let (ev, key) = (e.clone(), key.clone());
             move |s: &mut Teams| s.event_pressed(&ev, &key)
@@ -168,7 +575,17 @@ pub fn timed(s: &Teams, e: &EventVm, at: Placement, day_col: usize, colw: f32, a
         }
     }
     card = card.children(press_mark(s, &key));
-    row().pin(Some(left), Some(top), None, None).size(colw * lane_w, height).px(2.0).child(card)
+    let mut lane_box = row().pin(Some(left), Some(top), None, None).size(colw / lanes_f, height).px(3.0).child(card);
+    // The one the keyboard is on, or whose sheet is open: a ring in the
+    // accent, a point clear of the card, on a band of the canvas so that
+    // where it crosses the now line the two don't read as one shape.
+    if picked {
+        let out = if lanes > 1 { 0.0 } else { -1.0 };
+        lane_box = lane_box
+            .child(el().pin(Some(out - 2.0), Some(-5.0), Some(out - 2.0), Some(-5.0)).radius(10.0).border(2.0, t.canvas).inert())
+            .child(el().key(format!("{key}-ring")).pin(Some(out), Some(-3.0), Some(out), Some(-3.0)).radius(8.0).border(2.0, t.accent).inert());
+    }
+    lane_box
 }
 
 /// An all-day bar: the subject in its calendar's colour (as the timed
@@ -257,7 +674,7 @@ impl Teams {
                     && d.clicks == 1
                 {
                     self.ui.cal.grab = Some((left + d.x, top + d.y, colw));
-                    self.ui.cal.drag = CalDrag::carry(e, cal::minute_at(top + d.y));
+                    self.ui.cal.drag = CalDrag::carry(e, cal::minute_at_h(top + d.y, self.hour_h()));
                 }
             }
             Phase::Move => {
@@ -265,12 +682,13 @@ impl Teams {
                 let (start, _) = self.ui.cal.range();
                 let days = self.ui.cal.view.columns();
                 let (px, py) = (x + d.dx, y + d.dy);
+                let hour_h = self.hour_h();
                 if colw <= 0.0 || px < 0.0 || px >= colw * days as f32 {
                     return;
                 }
                 let col = ((px / colw).floor() as i64).clamp(0, days - 1) as usize;
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, col, cal::minute_at(py));
+                    drag.follow(start, col, cal::minute_at_h(py, hour_h));
                 }
             }
             Phase::Up => {
@@ -298,8 +716,9 @@ impl Teams {
             }
             Phase::Move => {
                 let (start, _) = self.ui.cal.range();
+                let hour_h = self.hour_h();
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, col, cal::minute_at(d.data + d.dy));
+                    drag.follow(start, col, cal::minute_at_h(d.data + d.dy, hour_h));
                 }
             }
             Phase::Up => {

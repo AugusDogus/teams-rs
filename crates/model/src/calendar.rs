@@ -16,9 +16,12 @@ use crate::EventVm;
 
 pub mod find;
 
-/// Height of one hour in the time grid: a half-hour meeting has room for
-/// its title and its time.
-pub const HOUR_H: f32 = 64.0;
+/// Height of one hour in the time grid as it comes: a half-hour meeting
+/// has room for its title and its time.
+pub const HOUR_H: f32 = 76.0;
+/// The heights an hour can be zoomed to (Ctrl+Shift+, and Ctrl+Shift+.),
+/// as the GPUI app's.
+pub const HOUR_H_STEPS: [f32; 5] = [52.0, 64.0, HOUR_H, 92.0, 112.0];
 /// Width of the hour labels' gutter down the grid's left.
 pub const GUTTER_W: f32 = 56.0;
 /// Height of one lane of the all-day band.
@@ -199,8 +202,27 @@ pub fn minutes_into(day: NaiveDate, at: NaiveDateTime) -> i64 {
 /// The minute of the day `y` points down a day column, to the quarter
 /// hour.
 pub fn minute_at(y: f32) -> i64 {
-    let minutes = y / HOUR_H * 60.0;
+    minute_at_h(y, HOUR_H)
+}
+
+/// [`minute_at`] on a grid whose hours are `hour_h` points tall.
+pub fn minute_at_h(y: f32, hour_h: f32) -> i64 {
+    let minutes = y / hour_h * 60.0;
     ((minutes / 15.0).round() as i64 * 15).clamp(0, 24 * 60)
+}
+
+/// An hour's height as kept in prefs.json, held to the heights the grid
+/// zooms between.
+pub fn hour_h_kept(kept: Option<f32>) -> f32 {
+    kept.unwrap_or(HOUR_H).clamp(HOUR_H_STEPS[0], HOUR_H_STEPS[HOUR_H_STEPS.len() - 1])
+}
+
+/// The hour's height a step taller or shorter than `now`, stopping at
+/// the ends (the GPUI app's Ctrl+Shift+. and Ctrl+Shift+,).
+pub fn hour_h_step(now: f32, taller: bool) -> f32 {
+    let last = HOUR_H_STEPS.len() - 1;
+    let at = HOUR_H_STEPS.iter().position(|step| *step >= now).unwrap_or(last);
+    HOUR_H_STEPS[if taller { (at + 1).min(last) } else { at.saturating_sub(1) }]
 }
 
 /// An hour of the day as a fraction (9:30 is 9.5).
@@ -511,6 +533,10 @@ pub struct Placement {
     pub room: Room,
 }
 
+/// The least height an event has in its column, however short it is: a
+/// line of its name.
+pub const CARD_MIN_H: f32 = 23.0;
+
 /// How much width an event's card has across.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
@@ -527,12 +553,17 @@ impl Placement {
     /// An event from hour `sf` to `ef` in lane `lane` of `lanes`, in a
     /// grid of `days` columns.
     pub fn of(sf: f32, ef: f32, lane: usize, lanes: usize, days: i64) -> Placement {
+        Placement::at(sf, ef, lane, lanes, days, HOUR_H)
+    }
+
+    /// [`Placement::of`] on a grid whose hours are `hour_h` points tall.
+    pub fn at(sf: f32, ef: f32, lane: usize, lanes: usize, days: i64, hour_h: f32) -> Placement {
         let room = match (days >= 7, lanes) {
             (_, 2..) => Room::Cramped,
             (true, _) => Room::Narrow,
             _ => Room::Wide,
         };
-        Placement { top: sf * HOUR_H, height: ((ef - sf) * HOUR_H).max(18.0), lane, lanes, room }
+        Placement { top: sf * hour_h, height: ((ef - sf) * hour_h).max(CARD_MIN_H), lane, lanes, room }
     }
 
     /// The lane's left edge and width as fractions of the column.
@@ -894,8 +925,8 @@ impl CalDrag {
 }
 
 /// Whether a press `y` points down `day`'s column lands on one of its
-/// timed events as drawn (a short one is drawn at least 18 points tall,
-/// and a press in that extra height is on it).
+/// timed events as drawn (a short one is drawn at least a line tall, and
+/// a press in that extra height is on it).
 pub fn covered(on_day: &[&EventVm], day: NaiveDate, y: f32) -> bool {
     on_day.iter().any(|e| {
         let (Some(s), Some(en)) = (e.start, e.end) else { return false };
@@ -904,7 +935,7 @@ pub fn covered(on_day: &[&EventVm], day: NaiveDate, y: f32) -> bool {
         }
         let (s, en) = (s.naive_local(), en.naive_local());
         let top = minutes_into(day, s) as f32 / 60.0 * HOUR_H;
-        let height = ((en - s).num_minutes().max(15) as f32 / 60.0 * HOUR_H).max(18.0);
+        let height = ((en - s).num_minutes().max(15) as f32 / 60.0 * HOUR_H).max(CARD_MIN_H);
         y >= top && y < top + height
     })
 }
@@ -962,6 +993,11 @@ mod tests {
         assert_eq!(format_minute(9 * 60 + 15), "9:15 AM");
         assert_eq!(format_minute(24 * 60), "12:00 AM");
         assert_eq!(minute_at(HOUR_H * 9.0 + 10.0), 9 * 60 + 15, "rounds to the nearest quarter");
+        assert_eq!(minute_at_h(52.0 * 9.0 + 10.0, 52.0), 9 * 60 + 15, "on a shorter hour too");
+        // The hours step between five heights and stop at the ends.
+        assert_eq!((hour_h_step(HOUR_H, true), hour_h_step(HOUR_H, false)), (92.0, 64.0));
+        assert_eq!((hour_h_step(112.0, true), hour_h_step(52.0, false)), (112.0, 52.0));
+        assert_eq!((hour_h_kept(None), hour_h_kept(Some(20.0)), hour_h_kept(Some(92.0))), (HOUR_H, 52.0, 92.0));
         assert_eq!(at_minute(d(2026, 10, 28), 24 * 60), d(2026, 10, 29).and_time(NaiveTime::MIN));
         assert_eq!(shift_month(d(2026, 1, 1), false), d(2025, 12, 1));
         assert_eq!(shift_month(shift_month(d(2026, 1, 1), true), true), d(2026, 3, 1));
@@ -1036,7 +1072,7 @@ mod tests {
         let hours: Vec<(f32, f32, &str)> = timed_hours(&on, day).into_iter().map(|(s, e, ev)| (s, e, ev.id.as_str())).collect();
         assert_eq!(hours, vec![(9.0, 9.25, "blip"), (23.0, 24.0, "late")]);
         let p = Placement::of(9.0, 9.25, 0, 1, 5);
-        assert_eq!((p.top, p.height, p.room), (9.0 * HOUR_H, 18.0, Room::Wide));
+        assert_eq!((p.top, p.height, p.room), (9.0 * HOUR_H, CARD_MIN_H, Room::Wide));
         assert_eq!(p.rows(true), CardRows { one_row: true, start_beside: true, time: false, place: false });
         let p = Placement::of(9.0, 10.0, 1, 2, 5);
         assert_eq!(p.room, Room::Cramped, "side by side");
@@ -1057,8 +1093,8 @@ mod tests {
         assert_eq!(card_range(&e, week.room), "9:00 – 9:30 AM");
         assert_eq!(card_range(&e, Room::Cramped), "9:00 AM");
         // Place under the time once the card is a little under an hour.
-        assert!(!Placement::of(9.0, 9.875, 0, 1, 5).rows(true).place);
-        assert!(Placement::of(9.0, 9.91, 0, 1, 5).rows(true).place);
+        assert!(!Placement::of(9.0, 9.75, 0, 1, 5).rows(true).place);
+        assert!(Placement::of(9.0, 9.78, 0, 1, 5).rows(true).place);
         assert!(!Placement::of(9.0, 11.0, 0, 1, 5).rows(false).place, "no place, no row for it");
         // The organizer's picture: not side by side, not a shared
         // calendar's own event.

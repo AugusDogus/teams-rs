@@ -1,6 +1,6 @@
 use chrono::{Duration, Timelike};
 use rune::{Key, KeyEvent, Tx};
-use teams_model::{AppView, EventVm, calendar::{CalView, HOUR_H, event_is_ours}};
+use teams_model::{AppView, EventVm, calendar::{CalView, event_is_ours}};
 
 use crate::{scrollbar::Surface, state::Teams};
 
@@ -21,6 +21,19 @@ impl Teams {
         if event.mods.ctrl || event.mods.cmd {
             if matches!(key, Key::Command('z' | 'Z')) {
                 self.repeat_calendar_move(event.mods.shift);
+                return true;
+            }
+            // Ctrl+Shift with comma and full stop: the hours shorter or
+            // taller; with 0, back to the height they come with. (A shifted
+            // comma may arrive as "<".)
+            if event.mods.shift
+                && let Key::Command(c @ (',' | '<' | '.' | '>' | '0' | ')')) = key
+            {
+                self.zoom_hours(match c {
+                    '.' | '>' => Some(true),
+                    ',' | '<' => Some(false),
+                    _ => None,
+                }, tx);
                 return true;
             }
             if matches!(key, Key::Command('d')) && !event.mods.shift
@@ -101,7 +114,7 @@ impl Teams {
         if !target.all_day && self.ui.cal.view != CalView::Month
             && let Some((start, pos)) = target.start.zip(self.scroll_pos(Surface::CalendarGrid))
         {
-            let y = start.num_seconds_from_midnight() as f32 * HOUR_H / 3600.0;
+            let y = start.num_seconds_from_midnight() as f32 * self.hour_h() / 3600.0;
             let top = pos.offset[1];
             let height = pos.viewport[1];
             if y < top + 24.0 || y > top + height - 72.0 {

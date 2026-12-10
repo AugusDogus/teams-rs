@@ -14,9 +14,10 @@
 
 use chrono::{Duration, NaiveDate};
 use rune::{Cursor, Cx, Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
-use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, GUTTER_W, HOUR_H};
+use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, GUTTER_W};
 
-use super::{BODY, COLS, TODAY_TINT, ts};
+use super::card::Spot;
+use super::{BODY, COLS, TODAY_TINT, conflict, ts};
 use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
@@ -137,9 +138,10 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
 /// The hour labels down the left, each on its line (midnight's goes
 /// without), and the time now as a pill where the now line crosses.
 fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
-    let mut gutter = col().key("cal-gutter").w(GUTTER_W).h(24.0 * HOUR_H);
+    let hour_h = s.hour_h();
+    let mut gutter = col().key("cal-gutter").w(GUTTER_W).h(24.0 * hour_h);
     for h in 1..24u32 {
-        gutter = gutter.child(text(cal::format_hour(h)).font(ts(10.0, 400.0)).color(t.tertiary).pin(None, Some(h as f32 * HOUR_H - 7.0), Some(8.0), None));
+        gutter = gutter.child(text(cal::format_hour(h)).font(ts(10.0, 400.0)).color(t.tertiary).pin(None, Some(h as f32 * hour_h - 7.0), Some(8.0), None));
     }
     let now = s.ui.cal.now;
     if (0..days).any(|i| start + Duration::days(i) == now.date()) {
@@ -147,7 +149,7 @@ fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
         gutter = gutter.child(
             row()
                 .key("cal-now-pill")
-                .pin(None, Some(frac * HOUR_H - 9.0), Some(4.0), None)
+                .pin(None, Some(frac * hour_h - 9.0), Some(4.0), None)
                 .px(5.0)
                 .h(18.0)
                 .radius(4.0)
@@ -163,30 +165,41 @@ fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
 /// being blocked out and the now line. A press on empty time begins
 /// blocking out a window.
 fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El {
+    let hour_h = s.hour_h();
     let m = s.m.read();
     let colw = if days > 0 { cols_w / days as f32 } else { 0.0 };
-    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * HOUR_H).on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_empty_time(d));
+    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * hour_h).on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_empty_time(d));
     // Today's column, tinted.
     if let Some(i) = (0..days).find(|i| start + Duration::days(*i) == s.ui.cal.today()) {
-        cols = cols.child(el().key("cal-today-col").pin(Some(i as f32 * colw), Some(0.0), None, None).size(colw, 24.0 * HOUR_H).fill(t.accent.alpha(TODAY_TINT)).inert());
+        cols = cols.child(el().key("cal-today-col").pin(Some(i as f32 * colw), Some(0.0), None, None).size(colw, 24.0 * hour_h).fill(t.accent.alpha(TODAY_TINT)).inert());
     }
     // Outside the working week, hatched.
     if let Some(work) = &s.m.read().calendar.work {
         for i in 0..days {
             let day = start + Duration::days(i);
             for (n, (from, to)) in cal::off_hours(work, day).into_iter().enumerate() {
-                let top = from as f32 / 60.0 * HOUR_H;
-                cols = cols.child(super::hatch::stretch(t, format!("cal-off-{i}-{n}"), i as f32 * colw, top, colw, (to - from) as f32 / 60.0 * HOUR_H));
+                let top = from as f32 / 60.0 * hour_h;
+                cols = cols.child(super::hatch::stretch(t, format!("cal-off-{i}-{n}"), i as f32 * colw, top, colw, (to - from) as f32 / 60.0 * hour_h));
             }
         }
     }
     // Hour lines, a fainter one at each half hour, and the days' dividers.
     for h in 0..24 {
-        cols = cols.child(line(0.0, h as f32 * HOUR_H, cols_w, 1.0, t.border));
-        cols = cols.child(line(0.0, h as f32 * HOUR_H + HOUR_H / 2.0, cols_w, 1.0, t.border.alpha(t.border.a * 0.4)));
+        cols = cols.child(line(0.0, h as f32 * hour_h, cols_w, 1.0, t.border));
+        cols = cols.child(line(0.0, h as f32 * hour_h + hour_h / 2.0, cols_w, 1.0, t.border.alpha(t.border.a * 0.4)));
     }
     for i in 1..=days {
-        cols = cols.child(line(i as f32 * colw - 1.0, 0.0, 1.0, 24.0 * HOUR_H, t.border));
+        cols = cols.child(line(i as f32 * colw - 1.0, 0.0, 1.0, 24.0 * hour_h, t.border));
+    }
+    // The now line, across today alone and under its cards: a card it
+    // crosses draws it again over its own ground and under its words, so
+    // a meeting that is on is crossed by it and its name is still read.
+    // (The time on the axis says where it is from any other day.)
+    let now = s.ui.cal.now;
+    let today = (0..days).find(|i| start + Duration::days(*i) == now.date());
+    let now_y = cal::hour_of(now.time()) * hour_h;
+    if let Some(i) = today {
+        cols = cols.child(el().key("cal-now").pin(Some(i as f32 * colw), Some(now_y), None, None).size(colw, 2.0).fill(t.accent).inert());
     }
     // An event being stretched or carried shows where it is going.
     let in_flight = s.ui.cal.drag.as_ref().and_then(|d| d.in_flight()).map(|(id, a, b)| (id.to_owned(), a, b));
@@ -202,12 +215,53 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             })
         });
         on_day.extend(moving.iter());
-        let timed = cal::timed_hours(&on_day, day);
-        for (lane, lanes, (sf, ef, e)) in cal::lay_out_lanes(&timed) {
-            let at = cal::Placement::of(sf, ef, lane, lanes, days);
-            let active = in_flight.as_ref().is_some_and(|(id, ..)| *id == e.id);
-            cols = cols.child(super::card::timed(s, e, at, i as usize, colw, active, t));
+        // (A cancelled meeting at the time of one still on takes no room
+        // from it: that one's sheet names it.)
+        let timed = conflict::set_aside_cancelled(cal::timed_hours(&on_day, day));
+        let laid = cal::lay_out_lanes(&timed);
+        // Meetings that overlap stand side by side where the column has
+        // the width, each a card of its own; lanes too narrow to read
+        // stack in one block, a conflict being one thing to settle. (Not
+        // while a window is being drawn in the day.)
+        let drawing = s.ui.cal.drag.as_ref().and_then(|d| d.blocked_out()).is_some_and(|(c, ..)| c == i as usize);
+        let blocks = if !drawing && conflict::stacks(&laid, colw) { conflict::blocks(&laid) } else { Vec::new() };
+        for (n, block) in blocks.iter().enumerate() {
+            cols = cols.child(block.view(i as usize, n, colw, hour_h, t));
         }
+        // (The card the keyboard is on, or whose sheet is open, is drawn
+        // last: its ring stands over its neighbours.)
+        let mut on_top: Vec<El> = Vec::new();
+        let mut stacked = vec![0usize; blocks.len()];
+        for &(lane, lanes, (sf, ef, e)) in &laid {
+            let active = in_flight.as_ref().is_some_and(|(id, ..)| *id == e.id);
+            let room = match (days >= 7, lanes) {
+                // Side by side with room to read: a card as any other.
+                (_, 2..) if colw / (lanes as f32) >= conflict::SIDE_BY_SIDE_MIN_W => cal::Room::Narrow,
+                (_, 2..) => cal::Room::Cramped,
+                (true, _) => cal::Room::Narrow,
+                _ => cal::Room::Wide,
+            };
+            let picked = s.ui.cal.focus.as_deref() == Some(e.id.as_str()) || s.event_sheet_open(&e.id);
+            let shares_time = !e.cancelled && laid.iter().any(|&(_, _, (from, to, other))| other.id != e.id && !other.cancelled && from < ef && sf < to);
+            let slot = (lanes > 1).then(|| blocks.iter().position(|block| block.holds(sf))).flatten();
+            let at = match slot {
+                // A meeting in a conflict is a row of its block.
+                Some(ix) => {
+                    let nth = stacked[ix];
+                    stacked[ix] += 1;
+                    let (top, height, lines) = blocks[ix].row(nth, &laid, colw, hour_h);
+                    Spot { top, height: height.max(14.0), lane: 0, lanes: 1, room: cal::Room::Cramped, width: colw, conflict: Some((lines, nth)), picked, shares_time: false }
+                }
+                None => Spot { top: sf * hour_h, height: ((ef - sf) * hour_h).max(cal::CARD_MIN_H), lane, lanes, room, width: colw / lanes.max(1) as f32, conflict: None, picked, shares_time },
+            };
+            let card = super::card::timed(s, e, at, i as usize, colw, active, t);
+            if picked {
+                on_top.push(card);
+            } else {
+                cols = cols.child(card);
+            }
+        }
+        cols = cols.children(on_top);
         // The window being blocked out.
         if let Some((c, a, b)) = s.ui.cal.drag.as_ref().and_then(|d| d.blocked_out())
             && c == i as usize
@@ -216,8 +270,8 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             cols = cols.child(
                 col()
                     .key("cal-blocking")
-                    .pin(Some(i as f32 * colw + 2.0), Some(a as f32 / 60.0 * HOUR_H), None, None)
-                    .size((colw - 4.0).max(0.0), (b - a) as f32 / 60.0 * HOUR_H)
+                    .pin(Some(i as f32 * colw + 2.0), Some(a as f32 / 60.0 * hour_h), None, None)
+                    .size((colw - 4.0).max(0.0), (b - a) as f32 / 60.0 * hour_h)
                     .radius(5.0)
                     .fill(t.accent.alpha(0.22))
                     .border(1.0, t.accent)
@@ -232,9 +286,9 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
         let day = from.date();
         let column = (day - start).num_days();
         if (0..days).contains(&column) {
-            let top = cal::hour_of(from.time()) * HOUR_H;
+            let top = cal::hour_of(from.time()) * hour_h;
             let hours = (to - from).num_minutes() as f32 / 60.0;
-            let height = (hours * HOUR_H).clamp(0.0, 24.0 * HOUR_H - top);
+            let height = (hours * hour_h).clamp(0.0, 24.0 * hour_h - top);
             let label = format!("{} – {}", from.format("%-I:%M %p"), to.format("%-I:%M %p"));
             cols = cols.child(
                 col().key(DRAFT_SLOT)
@@ -245,13 +299,9 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             );
         }
     }
-    // The now line across the days, its dot on today's column.
-    let now = s.ui.cal.now;
-    let today = (0..days).find(|i| start + Duration::days(*i) == now.date());
+    // The now line's dot marks today's column, over its cards.
     if let Some(i) = today {
-        let y = cal::hour_of(now.time()) * HOUR_H;
-        cols = cols.child(el().key("cal-now").pin(Some(0.0), Some(y), None, None).size(cols_w, 2.0).fill(t.accent).inert());
-        cols = cols.child(el().key("cal-now-dot").pin(Some(i as f32 * colw - 3.0), Some(y - 3.0), None, None).size(8.0, 8.0).radius(4.0).fill(t.accent).inert());
+        cols = cols.child(el().key("cal-now-dot").pin(Some(i as f32 * colw - 3.0), Some(now_y - 3.0), None, None).size(8.0, 8.0).radius(4.0).fill(t.accent).inert());
     }
     cols
 }
@@ -269,16 +319,17 @@ impl Teams {
             return;
         }
         let colw = d.w / days as f32;
+        let hour_h = self.hour_h();
         match d.phase {
             Phase::Down if d.clicks <= 2 => {
                 let col = ((d.x / colw).floor().max(0.0) as i64).min(days - 1);
                 let day = start + Duration::days(col);
-                self.ui.cal.drag = Some(cal::CalDrag::create(col as usize, day, cal::minute_at(d.y)));
+                self.ui.cal.drag = Some(cal::CalDrag::create(col as usize, day, cal::minute_at_h(d.y, hour_h)));
             }
             Phase::Down => {}
             Phase::Move => {
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, 0, cal::minute_at(d.y));
+                    drag.follow(start, 0, cal::minute_at_h(d.y, hour_h));
                 }
             }
             Phase::Up => {

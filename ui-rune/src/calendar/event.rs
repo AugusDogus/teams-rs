@@ -90,6 +90,13 @@ impl Teams {
         self.ui.layers.event_modal = Some(EventModal { event: e });
     }
 
+    /// Whether event `id`'s sheet is open beside its card, which is then
+    /// ringed as the one the keyboard is on.
+    pub fn event_sheet_open(&self, id: &str) -> bool {
+        let l = &self.ui.layers;
+        l.event_flyout.as_ref().is_some_and(|f| f.event.id == id) || l.event_modal.as_ref().is_some_and(|m| m.event.id == id)
+    }
+
     /// One of the user's own events' menu at `at`.
     pub fn open_event_menu(&mut self, e: EventVm, at: (f32, f32)) {
         self.ui.layers.event_flyout = None;

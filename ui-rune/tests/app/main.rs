@@ -58,6 +58,7 @@ mod notes_stub;
 mod motion_shell;
 mod overlays_conversation;
 mod p1_gaps;
+mod parity_calendar;
 mod parity_composer;
 mod parity_messages;
 mod p1_sync;

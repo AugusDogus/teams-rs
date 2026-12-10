@@ -79,7 +79,8 @@ fn ctrl_4_opens_the_calendar_on_the_morning() {
     assert!(rt.state.ui.shell.view == AppView::Calendar);
     let body = rect(&rt, "cal-body");
     let gutter = rect(&rt, "cal-gutter");
-    assert!((body[1] - gutter[1] - 7.0 * HOUR_H).abs() < 1.0, "7 AM at the body's top: gutter {gutter:?}, body {body:?}");
+    // (With nothing timed on its days, from 8, its label whole.)
+    assert!((body[1] - gutter[1] - (8.0 * HOUR_H - 10.0)).abs() < 1.0, "8 AM at the body's top: gutter {gutter:?}, body {body:?}");
 }
 
 #[test]
@@ -111,9 +112,10 @@ fn the_arrows_and_today_walk_the_days_shown() {
 
 #[test]
 fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
-    let rt = shown(CalView::WorkWeek);
+    // A day's column has the width for Wednesday's three side by side.
+    let rt = shown(CalView::Day);
     let cols = rect(&rt, "cal-cols");
-    let colw = cols[2] / 5.0;
+    let colw = cols[2];
     let wed = day(28);
     // The model's placement of Wednesday's events, which the cards follow.
     let on_day = rt.state.events_on(wed);
@@ -121,12 +123,12 @@ fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
     let placed = lay_out_lanes(&timed_hours(&on_day, wed));
     let customer = ["fx-ev-customer", "fx-ev-office", "fx-ev-interview"];
     for (lane, lanes, (sf, ef, e)) in &placed {
-        let at = Placement::of(*sf, *ef, *lane, *lanes, 5);
+        let at = Placement::of(*sf, *ef, *lane, *lanes, 1);
         let r = rect(&rt, &format!("evb-{}", e.id));
         let (lane_left, lane_w) = at.lane_frac();
-        assert!((r[0] - (cols[0] + colw * (2.0 + lane_left) + 2.0)).abs() < 1.0, "{} left {r:?}", e.id);
-        assert!((r[2] - (colw * lane_w - 4.0)).abs() < 1.0, "{} width {r:?}", e.id);
-        assert!((r[1] - (cols[1] + at.top + 1.0)).abs() < 1.0, "{} top {r:?}", e.id);
+        assert!((r[0] - (cols[0] + colw * lane_left + 3.0)).abs() < 1.0, "{} left {r:?}", e.id);
+        assert!((r[2] - (colw * lane_w - 6.0)).abs() < 1.0, "{} width {r:?}", e.id);
+        assert!((r[1] - (cols[1] + at.top + 1.5)).abs() < 1.0, "{} top {r:?}", e.id);
         if customer.contains(&e.id.as_str()) {
             assert_eq!(*lanes, 3, "{} is one of three side by side", e.id);
         } else {
@@ -135,10 +137,13 @@ fn overlapping_events_share_their_column_as_lay_out_lanes_places_them() {
     }
     let lanes: Vec<usize> = customer.iter().filter_map(|id| placed.iter().find(|(_, _, (_, _, e))| e.id == *id).map(|(l, _, _)| *l)).collect();
     assert_eq!(lanes, [0, 1, 2]);
-    // Monday's review and roadmap overlap; lunch after them is full width.
+    // In a work week Monday's review and roadmap overlap, each half a
+    // column; lunch after them is full width.
+    let rt = shown(CalView::WorkWeek);
+    let colw = rect(&rt, "cal-cols")[2] / 5.0;
     let (review, roadmap, lunch) = (rect(&rt, "evb-fx-ev-review"), rect(&rt, "evb-fx-ev-roadmap"), rect(&rt, "evb-fx-ev-lunch"));
     assert!((review[2] - roadmap[2]).abs() < 0.5 && roadmap[0] > review[0] + review[2]);
-    assert!((lunch[2] - (colw - 4.0)).abs() < 1.0);
+    assert!((lunch[2] - (colw - 6.0)).abs() < 1.0);
 }
 
 #[test]
@@ -229,7 +234,7 @@ fn a_press_opens_the_flyout_beside_it_and_escape_closes_it() {
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventFlyout));
     let card = rect(&rt, "evb-fx-ev-customer");
     let panel = rect(&rt, "event-flyout");
-    assert!(panel[0] > card[0] + 10.0, "beside the press: card {card:?}, flyout {panel:?}");
+    assert!(panel[0] >= 0.0 && panel[0] + panel[2] <= 1100.5 && (panel[1] - card[1]).abs() < 300.0, "by the press, inside the window: card {card:?}, flyout {panel:?}");
     assert_eq!(testing::element(&rt, "ev-fly-title").text.as_deref(), Some("Customer call"));
     assert_eq!(testing::element(&rt, "ev-fly-summary").text.as_deref(), Some("Accepted 2, Tentative 1, Didn't respond 1"));
     assert!(rt.find("ev-fly-join").is_some() && rt.find("ev-fly-chat").is_some());

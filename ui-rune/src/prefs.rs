@@ -110,6 +110,11 @@ pub struct Prefs {
     pub shown_calendars: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar_agenda_open: Option<bool>,
+    /// The height of an hour on the calendar's grid, in points (the GPUI
+    /// app's field; `None` is the height it comes with), changed by
+    /// Ctrl+Shift+, and Ctrl+Shift+. there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_hour_h: Option<f32>,
     /// Meetings and calls in a window of their own.
     pub meeting_window: bool,
     /// Names smudged and pictures as initials, for a stream or recording.
@@ -232,6 +237,7 @@ impl Default for Prefs {
             anonymise_file_names: true,
             shown_calendars: Vec::new(),
             calendar_agenda_open: None,
+            calendar_hour_h: None,
             meeting_window: true,
             streamer_mode: false,
             notifications: true,
