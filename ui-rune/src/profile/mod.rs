@@ -49,6 +49,9 @@ pub struct Cards {
     /// The address just copied from a card, which shows a tick, until when
     /// on the poll clock.
     pub copied: Option<(String, f64)>,
+    /// Whose automatic reply is shown whole on their card (their
+    /// address), past the two lines it starts as.
+    pub reply_open: Option<String>,
     /// The directory's profiles of the sidebar's people (`resolve_profiles`):
     /// a card's title and department until its own answer comes.
     pub directory: HashMap<String, Profile>,
@@ -242,13 +245,7 @@ pub fn avatar(s: &Teams, name: &str, id: &str, availability: Option<&str>, size:
     let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(id.to_owned()));
     let dot = (size * 0.28).max(10.0);
     el().size(size, size).child(crate::avatar::person(name, id, picture.as_ref(), size)).children(availability.map(|a| {
-        col()
-            .key("profile-presence")
-            .size(dot, dot)
-            .radius(dot / 2.0)
-            .fill(crate::people::color(Some(a), t))
-            .border(2.0, t.kit.c.surface_raised)
-            .pin(None, None, Some(-1.0), Some(-1.0))
+        crate::people::badge(Some(a), dot, t.kit.c.surface_raised, t).key("profile-presence").pin(None, None, Some(-1.0), Some(-1.0))
     }))
 }
 
@@ -279,10 +276,16 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         m if m < 60 * 24 => format!("Last seen {} h ago", m / 60),
         m => format!("Last seen {} d ago", m / (60 * 24)),
     });
-    let status = c.next_availability(now, *chrono::Local::now().offset());
-    if let Some(out) = &c.out_of_office {
-        lines.push(if out.note.is_empty() { "Out of office".to_owned() } else { format!("Out of office: {}", out.note) });
-    }
+    // While their automatic replies are on, that and when they end, as
+    // the official client's card says it: "Out of office until 7:00 PM".
+    // Out of office by their calendar alone (no replies on), it says
+    // "Out of office" in place of when they are next free.
+    let status = match &c.out_of_office {
+        Some(away) => Some(out_of_office_until(away.until.map(|until| until.with_timezone(&chrono::Local)), chrono::Local::now().date_naive())),
+        None if s.m.read().people.of(id) == Some("OutOfOffice") => Some("Out of office".to_owned()),
+        None => c.next_availability(now, *chrono::Local::now().offset()),
+    };
+    let note = c.out_of_office.as_ref().map(|away| away.note.as_str()).filter(|note| !note.is_empty()).map(|note| reply(s, c, note, t));
     match (seen, status) {
         (Some(a), Some(b)) => lines.push(format!("{a} · {b}")),
         (Some(a), None) | (None, Some(a)) => lines.push(a),
@@ -346,5 +349,66 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
     }
     // Nothing known of their presence or hours (someone from another
     // organisation): no empty box for it.
-    col().children(has_facts.then_some(facts)).child(contact)
+    col().children(note).children(has_facts.then_some(facts)).child(contact)
+}
+
+/// "Out of office until 7:00 PM" where the replies end today (`today`),
+/// "until Dec 12" on another day, and "Out of office" where they were
+/// switched on by hand (the GPUI app's `render_card_body`).
+pub fn out_of_office_until(until: Option<chrono::DateTime<chrono::Local>>, today: chrono::NaiveDate) -> String {
+    match until {
+        Some(until) if until.date_naive() == today => format!("Out of office until {}", until.format("%-I:%M %p")),
+        Some(until) => format!("Out of office until {}", until.format("%b %d")),
+        None => "Out of office".to_owned(),
+    }
+}
+
+/// Whether an automatic reply is more than its two lines show, so that
+/// the card offers the rest.
+pub fn reply_is_long(note: &str) -> bool {
+    note.chars().count() > 90 || note.contains('\n')
+}
+
+/// Their automatic reply, over the facts as the official client's card
+/// has it: an edge in the out-of-office hue, two lines of the reply, and
+/// the rest on a press (the GPUI app's `profile-reply`).
+fn reply(s: &Teams, c: &PeopleCard, note: &str, t: &Look) -> El {
+    let mark = crate::people::color(Some("OutOfOffice"), t);
+    let open = s.m.read().cards.reply_open.as_deref() == Some(c.email.as_str());
+    let long = reply_is_long(note);
+    // Closed, it is one run of words: a reply's own line breaks would
+    // each count as a line, uncut.
+    let words = if open {
+        text(note.to_owned()).key("profile-reply-text").font(LINE).color(t.text).wrap().w_full()
+    } else {
+        text(note.split_whitespace().collect::<Vec<_>>().join(" ")).key("profile-reply-text").font(LINE).color(t.text).max_lines(2).w_full()
+    };
+    let more = long.then(|| text(if open { "See less" } else { "See more" }).key("profile-reply-more").font(LINE).color(t.accent_text));
+    let block = row()
+        .key("profile-reply")
+        .mx(14.0)
+        .mt(10.0)
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .fill(t.inset)
+        .child(el().w(3.0).self_stretch().shrink_by(0.0).fill(mark))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .px(10.0)
+                .py(8.0)
+                .gap(2.0)
+                .child(text("Out of office").font(look::XSMALL_MEDIUM).color(mark))
+                .child(words)
+                .children(more),
+        );
+    if !long {
+        return block;
+    }
+    let who = c.email.clone();
+    block.role("button").label(if open { "See less of the reply" } else { "See more of the reply" }).on_press(move |s: &mut Teams| {
+        let cards = &mut s.m.write().cards;
+        cards.reply_open = if cards.reply_open.as_deref() == Some(who.as_str()) { None } else { Some(who.clone()) };
+    })
 }

@@ -759,6 +759,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("duration", crate::overlay_scenes::duration),
     ("profile", crate::overlay_scenes::profile),
     ("profile-loading", crate::overlay_scenes::profile_loading),
+    ("profile-away", crate::overlay_scenes::profile_away),
     ("org", crate::overlay_scenes::org),
     ("search", crate::overlay_scenes::palette),
     ("search-query", crate::overlay_scenes::palette_query),

@@ -7,7 +7,7 @@
 //! Every choice is a write, through the gate; signing out is the live
 //! copy's alone ([`SignOut`]).
 
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::api::Change;
 
@@ -228,7 +228,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
     let status = rows.row(&t, "presence-status")
         .label(crate::people::label(availability))
         .child(label(&t, crate::people::label(availability)).grow(1.0))
-        .child(dot(crate::people::color(availability, &t)))
+        .child(crate::people::dot(availability, 8.0, &t))
         .child(caret(&t));
     panel = panel.child(sub_row(&t, m, PresenceSub::Status, status));
     if m.editing {
@@ -284,11 +284,6 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
 /// A menu row's label, in the kit's compact type.
 fn label(t: &Look, words: &str) -> El {
     text(words.to_owned()).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink()
-}
-
-/// A presence's dot.
-fn dot(color: rune::Color) -> El {
-    el().size(8.0, 8.0).radius(4.0).fill(color)
 }
 
 /// The kit's mark for a row a submenu hangs off.
@@ -389,7 +384,7 @@ fn sub_row(t: &Look, m: &PresenceMenu, which: PresenceSub, row: El) -> El {
 fn status_submenu(t: &Look, rows: Rows, availability: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(220.0);
     for (key, words) in AVAILABILITIES {
-        let row = chrome::menu_choice(t, rows.item(t, format!("presence-choice-{key}"), words).child(dot(crate::people::color(Some(key), t))), availability == Some(key));
+        let row = chrome::menu_choice(t, rows.item(t, format!("presence-choice-{key}"), words).child(crate::people::dot(Some(key), 8.0, t)), availability == Some(key));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_availability(key, PresenceDuration::UntilReset)));
     }
     // "Duration" opens the dialog on the current status.
@@ -432,7 +427,7 @@ pub fn duration_view(draft: &DurationDraft) -> El {
     let k = &t.kit;
     let mut statuses = row().flex_wrap().gap(6.0);
     for (key, name) in AVAILABILITIES {
-        statuses = statuses.child(chip(&t, format!("duration-status-{key}"), name, draft.availability == key).child(dot(crate::people::color(Some(key), &t))).on_press(
+        statuses = statuses.child(chip(&t, format!("duration-status-{key}"), name, draft.availability == key).child(crate::people::dot(Some(key), 8.0, &t)).on_press(
             move |s: &mut Teams| {
                 if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
                     d.availability = key;

@@ -9,7 +9,7 @@
 //! each confirmed in the notice. A new group starts as a draft chat that
 //! its first message makes (`start_group_draft`).
 
-use rune::{El, ScrollSpec, Tx, col, el};
+use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
@@ -208,7 +208,7 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
             .label(t.shown(name))
             .child(crate::avatar::person(name, id, picture.as_ref(), 22.0))
             .child(t.name(name).font(t.kit.ty.ui_compact).color(t.kit.c.text_base).truncate().shrink().grow(1.0))
-            .child(el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, &t)));
+            .child(crate::people::dot(availability, 8.0, &t));
         if removable {
             let (hover_id, press_id) = (id.clone(), id.clone());
             member = member
