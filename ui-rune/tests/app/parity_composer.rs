@@ -613,3 +613,141 @@ fn a_kept_pictures_token_deleted_by_hand_takes_its_picture_off_the_strip() {
     settle(&mut rt);
     assert!(rt.find("kept-img-1").is_none());
 }
+
+// C14 to C17, M7: the Forward dialog.
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+
+fn forwarding() -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.m.write().me = teams_rune::testing::fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.start_forward(Pane::Main, MINE_IN_REVIEW);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+fn type_words(rt: &mut Runtime<Teams>, words: &str) {
+    for c in words.chars() {
+        teams_rune::testing::press(rt, rune::Key::Text(c.to_string()), rune::Mods::default());
+    }
+    settle(rt);
+}
+
+fn key(rt: &mut Runtime<Teams>, key: rune::Key) {
+    teams_rune::testing::press(rt, key, rune::Mods::default());
+    settle(rt);
+}
+
+#[test]
+fn the_forward_dialog_lists_chats_as_rows_with_faces_and_says_what_to_do() {
+    let mut rt = forwarding();
+    assert_eq!(text_of(&rt, "forward-hint"), "Pick who to forward to");
+    // A row a chat: its face, its name and what it is.
+    let row = element(&rt, &format!("forward-to-{MIRA}"));
+    assert_eq!((row.role, row.label.as_deref()), ("option", Some("Mira Okafor")));
+    assert!(row.rect[3] >= 40.0, "a row of two lines: {:?}", row.rect);
+    let inside: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", row.path))).collect();
+    assert!(inside.iter().any(|e| e.rect[2] == 26.0 && e.rect[3] == 26.0), "its face");
+    assert!(inside.iter().filter(|e| e.text.is_some()).count() >= 2, "its name and what it is");
+    // Six at most, and the list as tall as six whatever it holds.
+    let listed = teams_rune::testing::keys(&rt, "forward-to-").len();
+    assert!(listed <= 6 && listed > 1, "{listed}");
+    let tall = element(&rt, "forward-destinations").rect[3];
+    type_words(&mut rt, "mira");
+    assert_eq!(teams_rune::testing::keys(&rt, "forward-to-"), [format!("forward-to-{MIRA}")]);
+    assert_eq!(element(&rt, "forward-destinations").rect[3], tall, "the dialog holds still");
+    // Nothing by that name: said.
+    type_words(&mut rt, "zzz");
+    assert_eq!(text_of(&rt, "forward-none"), "No chat or channel by that name");
+}
+
+#[test]
+fn the_to_fields_keys_walk_pick_and_take_back() {
+    let mut rt = forwarding();
+    let first = teams_rune::testing::keys(&rt, "forward-to-");
+    let lit = |rt: &Runtime<Teams>| rt.elements().into_iter().find(|e| e.item_selected && e.key.as_deref().is_some_and(|k| k.starts_with("forward-to-"))).and_then(|e| e.key);
+    assert_eq!(lit(&rt), first.first().cloned(), "the first is lit");
+    key(&mut rt, rune::Key::Down);
+    assert_eq!(lit(&rt), first.get(1).cloned(), "Down moves it");
+    key(&mut rt, rune::Key::Up);
+    key(&mut rt, rune::Key::Up);
+    assert_eq!(lit(&rt), first.first().cloned(), "Up stops at the first");
+    // Enter picks it: a chip, the list put away, the keyboard on to the message.
+    type_words(&mut rt, "mira");
+    key(&mut rt, rune::Key::Enter);
+    assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some(), "a chip");
+    assert!(teams_rune::testing::keys(&rt, "forward-to-").is_empty(), "no list with someone picked and nothing typed");
+    assert!(rt.state.ui.forward_query.text.is_empty());
+    assert!(rt.state.composer(Pane::Forward).edit.focused, "on to the message");
+    assert_eq!(text_of(&rt, "forward-hint"), "Enter forwards, Shift+Enter breaks a line");
+    // Picked chats are left out of the list.
+    rt.update(|s, _| {
+        s.composer_mut(Pane::Forward).edit.focused = false;
+        s.ui.forward_query.focused = true;
+    });
+    settle(&mut rt);
+    type_words(&mut rt, "mira");
+    assert!(rt.find(&format!("forward-to-{MIRA}")).is_none(), "not offered twice");
+    // Backspace in the empty field takes the last pick back.
+    for _ in 0..4 {
+        key(&mut rt, rune::Key::Backspace);
+    }
+    assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some(), "the words went first");
+    key(&mut rt, rune::Key::Backspace);
+    assert!(rt.find(&format!("forward-pick-{MIRA}")).is_none(), "then the pick");
+}
+
+#[test]
+fn picked_chips_wrap_and_are_capped_with_their_faces() {
+    let mut rt = forwarding();
+    let chats: Vec<(String, String)> = {
+        let model = rt.state.m.read();
+        model.sidebar.folders.iter().flat_map(|f| f.chats.iter()).chain(model.sidebar.recent.iter()).map(|c| (c.id.clone(), c.title.clone())).take(8).collect()
+    };
+    assert!(chats.len() >= 6, "the fixtures' chats");
+    rt.update(move |s, _| {
+        for (id, title) in &chats {
+            s.toggle_forward_target(id, title);
+        }
+        s.toggle_forward_target("19:fx-long@thread.v2", "A group whose name goes on for far longer than any chip has the room to show whole");
+    });
+    settle(&mut rt);
+    let field = element(&rt, "forward-to");
+    let chips: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("forward-pick-"))).collect();
+    assert_eq!(chips.len(), 9);
+    for chip in &chips {
+        assert!(chip.rect[0] >= field.rect[0] && chip.rect[0] + chip.rect[2] <= field.rect[0] + field.rect[2] + 0.5, "inside the field: {:?} {:?}", chip.rect, field.rect);
+        assert!(chip.rect[2] <= 250.0, "its name capped: {:?}", chip.rect);
+        assert!(chip.label.as_deref().is_some_and(|l| l.starts_with("Remove ")));
+    }
+    let lines: std::collections::BTreeSet<i32> = chips.iter().map(|c| c.rect[1] as i32).collect();
+    assert!(lines.len() > 1, "they wrap onto more lines");
+    // A press on one takes it back.
+    let gone = chips[0].key.clone().unwrap_or_default();
+    tap(&mut rt, &gone);
+    settle(&mut rt);
+    assert!(rt.find(&gone).is_none());
+}
+
+#[test]
+fn the_forward_dialogs_note_box_is_bare() {
+    let rt = forwarding();
+    // (The chat's own box is under the dialog: the dialog's is the one
+    // in its Message field.)
+    let box_ = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-box") && e.path.contains("forward-message")).unwrap_or_else(|| panic!("no box in the dialog's Message field"));
+    assert_eq!((box_.radius, box_.fill.a), (0.0, 0.0), "no surface of its own");
+    let field = element(&rt, "forward-message");
+    assert!(box_.rect[0] >= field.rect[0] && box_.rect[2] <= field.rect[2], "the field is its frame");
+    // The emoji button alone, at the right; no attach, GIF or Send.
+    let emoji = rt.elements().into_iter().find(|e| e.path.contains("forward-message") && e.role == "button" && e.label.as_deref() == Some("Emoji")).unwrap_or_else(|| panic!("no emoji button in the dialog"));
+    assert!(emoji.rect[0] > field.rect[0] + field.rect[2] / 2.0, "at the right: {:?}", emoji.rect);
+    for gone in ["Attach files", "GIF", "Send"] {
+        assert!(rt.elements().iter().all(|e| !(e.path.contains("forward-message") && e.role == "button" && e.label.as_deref() == Some(gone))), "{gone}");
+    }
+    // What is forwarded stands under it, headed by who it is from and when.
+    let original = element(&rt, "forward-original");
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", original.path))).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w == "Alex Brandt") && words.iter().any(|w| w.contains("revisit with the theme work")), "{words:?}");
+}

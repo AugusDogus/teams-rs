@@ -268,7 +268,6 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let attach = tool(&icons::PAPERCLIP, "Attach files", false).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx)).build(k);
     let tools = row()
         .gap(4.0)
-        .ml(-6.0)
         .grow(1.0)
         .min_w(0.0)
         .items_center()
@@ -276,7 +275,18 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .child(chrome::keeps_focus(emoji.key("composer-emoji").size(32.0, 32.0)))
         .children((!forward).then(|| chrome::keeps_focus(gif.key("composer-gif"))))
         .children((!forward).then(|| hint(s, pane, c, t)));
+    // (A glyph is 6 in from its button's edge. A dialog's box has its
+    // emoji at the right, as the official client's has, beside where its
+    // picker opens.)
+    let tools = if forward { tools.justify_end().mr(-6.0) } else { tools.ml(-6.0) };
     let controls = row().w_full().items_center().child(tools).children((!forward).then_some(send.mr(-4.0)));
+    if forward {
+        // The Forward dialog's box is bare (the GPUI app's `bare`): the
+        // dialog's own field is its frame, so no surface, edge, shadow or
+        // floating column of its own, which drew a box inside a box.
+        let bare = col().key("composer-box").w_full().px(10.0).pb(4.0).child(text_area).child(controls);
+        return col().key(frame_key(pane)).w_full().child(bare);
+    }
     let sf = surface(t);
     let mut b = col()
         .key("composer-box")

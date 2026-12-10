@@ -594,7 +594,7 @@ impl Teams {
 
     /// A chat's second line: what kind of place it is, its team's and its
     /// members' names scrambled in streamer mode.
-    fn chat_description(&self, c: &ChatVm) -> Option<String> {
+    pub(crate) fn chat_description(&self, c: &ChatVm) -> Option<String> {
         let streamer = self.m.read().prefs.streamer_mode;
         let mut parts: Vec<String> = Vec::new();
         if let Some(team) = self.m.read().sidebar.teams.iter().find(|t| t.channels.iter().any(|ch| ch.id == c.id)) {
