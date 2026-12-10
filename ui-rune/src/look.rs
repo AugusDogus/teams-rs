@@ -7,8 +7,8 @@
 //! the GPUI app's prefs.json, which both apps share) recolour it: their
 //! colours become the Kit's, and the Kit keeps OpenCode's type, radii,
 //! glyphs, shadows and motion. Contrast reshapes the text and borders of
-//! any of them; glass (frosted floating surfaces, OpenCode's starting
-//! off) is a choice of its own. The type the views share is here too:
+//! any of them; glass (frosted floating surfaces, on until turned off)
+//! is a choice of its own. The type the views share is here too:
 //! OpenCode's, under the names the views use.
 
 use std::cell::RefCell;
@@ -280,9 +280,11 @@ impl Look {
     /// The look `prefs` choose for the appearance `dark`.
     pub fn of_prefs(prefs: &Prefs, dark: bool, rev: u64) -> Look {
         let choice = if dark { prefs.dark_theme.as_deref() } else { prefs.light_theme.as_deref() };
+        // Glass is on until turned off, under every theme.
+        let glass = prefs.glass.unwrap_or(true);
         let mut look = match palette_of(choice, dark, &prefs.imported_themes) {
-            None => Look::opencode(dark, prefs.look(), prefs.glass.unwrap_or(false), rev),
-            Some(theme) => Look::palette(theme.with_look(prefs.look()), prefs.glass.unwrap_or(true), rev),
+            None => Look::opencode(dark, prefs.look(), glass, rev),
+            Some(theme) => Look::palette(theme.with_look(prefs.look()), glass, rev),
         };
         if let Some(accent) = prefs.accent_color.as_deref().and_then(rune_kit::Hsv::from_hex) {
             look.apply_accent(accent);
@@ -377,6 +379,8 @@ impl Look {
             kit: oc.clone(),
             theme: if glass { theme } else { model::Theme { glass_opacity: 1.0, ..theme } },
         };
+        // A kit dialog dims the window as ours do.
+        out.kit.c.scrim = out.scrim;
         if look.contrast != 100 {
             out.contrast_from(&theme);
             let ink = (out.text, out.secondary, out.tertiary, out.ghost, out.border, out.border_strong, color(theme.sidebar_border));
@@ -607,13 +611,23 @@ mod tests {
                 let prefs = Prefs { dark_theme: choice.clone(), light_theme: choice, ..Prefs::default() };
                 let look = Look::of_prefs(&prefs, dark, 1);
                 assert_eq!(look.kit.c.bg_base, oc.c.bg_base);
-                assert_eq!(format!("{:?}", look.kit.c), format!("{:?}", oc.c), "every colour token");
+                // Every colour token but the scrim, which over glass is
+                // the dialog backdrop.
+                let mut tokens = look.kit.c.clone();
+                tokens.scrim = oc.c.scrim;
+                assert_eq!(format!("{tokens:?}"), format!("{:?}", oc.c), "every colour token");
+                assert_eq!(look.kit.c.scrim, look.scrim);
                 assert_eq!(format!("{:?}", look.kit.ty), format!("{:?}", oc.ty));
                 assert_eq!((look.canvas, look.sidebar, look.raised, look.message), (oc.c.bg_base, oc.c.bg_deep, oc.c.layer_01, oc.c.layer_02));
                 assert_eq!((look.text, look.secondary, look.tertiary, look.accent, look.accent_text), (oc.c.text_base, oc.c.text_muted, oc.c.text_faint, oc.c.bg_accent, oc.c.text_accent));
-                assert!(!look.glass, "OpenCode starts with glass off");
-                assert_eq!(look.scrim, oc.c.scrim);
-                assert_eq!(look.theme.glass_opacity, 1.0, "what reads the glass draws opaque");
+                // Glass is on until turned off, as under a palette and as
+                // the GPUI app's surfaces always are; off, the Kit's own.
+                assert!(look.glass, "glass is on unless turned off");
+                let off = Look::of_prefs(&Prefs { glass: Some(false), ..prefs }, dark, 2);
+                assert!(!off.glass);
+                assert_eq!(format!("{:?}", off.kit.c), format!("{:?}", oc.c), "glass off: the Kit exactly");
+                assert_eq!(off.scrim, oc.c.scrim);
+                assert_eq!(off.theme.glass_opacity, 1.0, "what reads the glass draws opaque");
             }
         }
     }

@@ -12,12 +12,18 @@ use teams_rune::chrome::{self, Dialog, Tone};
 use teams_rune::look::{self, Look};
 use teams_rune::testing::{self, contrast, find_label, no_cache, press, tap, tap_label};
 
+/// Preferences for the Kit's own surfaces: glass, on unless turned off,
+/// turned off.
+fn glass_off() -> teams_rune::Prefs {
+    teams_rune::Prefs { glass: Some(false), ..Default::default() }
+}
+
 fn closed(s: &mut Teams) {
     s.notify("closed");
 }
 
 fn with_dialog(_: &Teams, cx: &mut Cx<Teams>) -> El {
-    let t = Look::install(&Default::default(), cx.system_dark());
+    let t = Look::install(&glass_off(), cx.system_dark());
     let dialog = Dialog::new("fx", "Fixture dialog", closed).description("A dialog of the test's own.").child(text("Body").key("fx-body"));
     col().key("root").w_full().h_full().child(text("Behind").key("behind")).child(dialog.build(&t))
 }
@@ -103,7 +109,7 @@ fn a_button_that_keeps_focus_leaves_the_field_focused_and_space_to_the_window() 
 }
 
 fn filled_and_menu(_: &Teams, cx: &mut Cx<Teams>) -> El {
-    let t = Look::install(&Default::default(), cx.system_dark());
+    let t = Look::install(&glass_off(), cx.system_dark());
     let leave = chrome::filled(&t.kit, "Leave", None, Tone::Danger).key("fx-leave").on_press(|s: &mut Teams| s.notify("left"));
     let accept = chrome::filled(&t.kit, "Accept", None, Tone::Success).key("fx-accept");
     let menu = chrome::menu(&t).key("fx-menu").child(chrome::menu_heading(&t, "Fixture group")).child(chrome::menu_item(&t, "fx-item", None, "Fixture item").child(chrome::menu_check(&t, true))).child(chrome::menu_separator(&t));
@@ -191,5 +197,5 @@ fn the_raised_popovers_float_on_one_surface() {
     let (flyout, card) = (scene("event-flyout"), scene("profile"));
     let (flyout, card) = (testing::element(&flyout, "event-flyout"), testing::element(&card, "profile-card"));
     assert_eq!((flyout.fill, flyout.radius), (card.fill, card.radius), "one surface");
-    assert_eq!(flyout.fill, Look::current().kit.c.surface_raised);
+    assert_eq!(flyout.fill, look::color(Look::current().theme.glass_surface().surface), "the glass, on unless turned off");
 }

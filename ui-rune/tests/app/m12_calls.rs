@@ -294,6 +294,18 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
     assert_eq!(rt.state.m.read().prefs.call_panel_w, 440.0, "kept as a setting when the drag ends");
     drag(&mut rt, "inspector-grip", -900.0);
     assert_eq!(rt.state.m.read().call.ui.panel_w, 640.0);
+    // The bar runs the window's width under the stage and the panel, as
+    // the GPUI app's, so the widest panel leaves its buttons where they
+    // were: under the stage alone they ran out over the panel and the
+    // window's edge (2026-12-09).
+    let (bar, window) = (element(&rt, "call-bar").rect, element(&rt, "call-surface").rect);
+    assert_eq!((bar[0], bar[2]), (window[0], window[2]), "the bar spans the window");
+    for key in ["call-mic-pill", "call-leave", "call-switches"] {
+        let r = element(&rt, key).rect;
+        assert!(r[0] >= bar[0] && r[0] + r[2] <= bar[0] + bar[2], "{key} within the bar beside the widest panel: {r:?}");
+    }
+    let side = element(&rt, "call-side-participants").rect;
+    assert!(side[1] + side[3] <= bar[1] + 0.5, "the panel ends where the bar begins: {side:?} over {bar:?}");
     // Right narrows it, stopping at 300 above half of that.
     drag(&mut rt, "inspector-grip", 400.0);
     assert_eq!(rt.state.m.read().call.ui.panel_w, 300.0);

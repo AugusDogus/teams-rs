@@ -232,7 +232,7 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         "row-glass",
         "glass-toggle",
         "Glass",
-        "Menus, dialogs, notices and the composer float on frosted glass. OpenCode starts without it, a palette with it.",
+        "Menus, dialogs, notices and the composer float on frosted glass.",
         t.glass,
         |s: &mut Teams, _: &mut Tx| s.flip_glass(),
     );

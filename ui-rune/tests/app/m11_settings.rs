@@ -456,7 +456,7 @@ fn an_observers_changes_apply_in_the_window_and_never_reach_prefs_json() {
     drag_rail(&mut rt, "contrast", 0.5);
     assert_eq!(rt.state.m.read().prefs.contrast, 125);
     tap_shown(&mut rt, "glass-toggle");
-    assert_eq!(rt.state.m.read().prefs.glass, Some(true), "glass on over OpenCode, in the window");
+    assert_eq!(rt.state.m.read().prefs.glass, Some(false), "glass, on until turned off, off in the window");
     tap_scheme(&mut rt, "Light");
     tap_shown(&mut rt, "orb-ocean-light");
     rt.update(|s, _| {

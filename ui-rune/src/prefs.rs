@@ -63,8 +63,10 @@ pub struct Prefs {
     #[serde(skip_serializing_if = "default_message_text_size")]
     pub message_text_size: u16,
     /// Floating surfaces as frosted glass: this window's own choice (the
-    /// GPUI app's are always glass), written only once made; `None` is the
-    /// theme's default, off for OpenCode's and on for a palette.
+    /// GPUI app's are always glass), written only once made; `None` is on.
+    /// Until 2026-12-09 `None` was off under OpenCode's theme, the one the
+    /// app starts with, and Augie took its opaque toasts and menus for the
+    /// blur being broken.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glass: Option<bool>,
     pub sidebar_w: f32,

@@ -83,7 +83,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     // 10, painted and hit over its modal overlays, which are ordinary
     // children; rune lets what follows the topmost modal take input.
     floating.extend(popovers::view(s, call, t));
-    let main = col().key("call-main").w_full().h_full().child(middle).child(bar(s, call, t));
+    let main = col().key("call-main").w_full().h_full().child(middle);
     let mut toolbar = Toolbar::new().leading(title).leading(clock);
     if let Some(controls) = crate::window_frame::buttons(cx, t) {
         toolbar = toolbar.trailing(controls);
@@ -100,7 +100,11 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         // A press off the menus closes the one open; nothing under the
         // surface sees it.
         .on_press(|s: &mut Teams| s.close_call_popover())
-        .child(shell)
+        // The bar runs the window's width under the stage and the side
+        // panel, as the GPUI app's: under the stage alone, a panel dragged
+        // wide left it less room than its buttons take, and they ran out
+        // over the panel and the window's edge (Augie, 2026-12-09).
+        .child(col().key("call-rows").w_full().h_full().child(el().key("call-shell").w_full().grow(1.0).min_h(0.0).child(shell)).child(bar(s, call, t)))
         .children(side::edge(s))
 }
 
@@ -199,6 +203,10 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .h(BAR_H)
         .px(20.0)
         .items_center()
+        // On the shell's own ground, as its toolbar is, under a hairline:
+        // it is outside the shell, over whatever the surface covers.
+        .fill(t.sidebar)
+        .child(el().key("call-bar-edge").pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).fill(t.kit.c.border_muted).inert())
         .child(el().grow(1.0))
         .child(controls)
         .child(row().grow(1.0).justify_end().child(switches(s, call, t)))
