@@ -619,6 +619,9 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("parity-messages-flat", crate::transcript::scenes::messages_flat),
     ("parity-channel", crate::transcript::scenes::channel),
     ("parity-channel-flat", crate::transcript::scenes::channel_flat),
+    ("parity-members", crate::transcript::scenes::members),
+    ("parity-meeting-header", crate::transcript::scenes::meeting_header),
+    ("parity-person-header", crate::transcript::scenes::person_header),
     ("showcase", |s| *s = showcase()),
     // Jumped to where the unread messages begin (as a forward's header
     // jumps to its original), and to the first message.

@@ -55,10 +55,21 @@ fn field_focused(rt: &Runtime<Teams>, key: &str) -> bool {
     rt.elements().iter().any(|e| e.path.ends_with(&input) && e.focused)
 }
 
+/// The members menu, as the header reaches it: the count opens the list
+/// beside the messages (the window has room for it), whose own button
+/// opens the menu, as the GPUI app's does.
+fn members_menu(rt: &mut Runtime<Teams>) {
+    if rt.find("members-panel-menu").is_none() {
+        tap(rt, "members-count");
+        settle(rt);
+    }
+    tap(rt, "members-panel-menu");
+}
+
 #[test]
 fn the_member_count_lists_the_group_and_its_changes_are_held() {
     let mut rt = shown();
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     settle(&mut rt);
     let menu = rt.state.ui.layers.members_menu.clone().expect("the members");
     assert_eq!(menu.conv, DESIGN_REVIEW);
@@ -84,7 +95,7 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
     assert_eq!(notice(&rt), Held::Offline.notice("Removing someone from a chat"));
 
     // Leave asks twice.
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     tap(&mut rt, "members-leave");
     settle(&mut rt);
     assert_eq!(texts_in(&rt, "members-leave"), ["Leave the chat? Click again"]);
@@ -93,7 +104,7 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
     assert_eq!(notice(&rt), Held::Offline.notice("Leaving a chat"));
 
     // Add people: the palette on people for this group.
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     tap(&mut rt, "members-add");
     settle(&mut rt);
     assert_eq!(rt.state.ui.palette.mode, SearchMode::AddMember(DESIGN_REVIEW.to_owned()));
@@ -103,7 +114,7 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
 #[test]
 fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     let mut rt = shown();
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     tap(&mut rt, "members-rename");
     settle(&mut rt);
     assert!(rt.state.ui.layers.rename_dialog.is_some() && rt.state.ui.layers.members_menu.is_none());

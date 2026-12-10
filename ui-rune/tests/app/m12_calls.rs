@@ -640,7 +640,7 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     let at = asked.first().cloned().flatten();
     assert_eq!(asked.len(), 1);
     assert_eq!(at.as_ref().map(|a| (a.call_id.as_str(), a.thread_id.as_str(), a.conversation_url.as_str())), Some(("fx-live-call", testing::DESIGN_REVIEW, "https://fixture.calls.example/conv/fx-live-call")));
-    assert_eq!(element(&rt, "meeting-count").text.as_deref(), Some("3"));
+    assert_eq!(element(&rt, "meeting-count").text.as_deref(), Some("3 in call"));
     assert_eq!(keys(&rt, "meeting-faces").len(), 1);
     // Its context not come yet: Join asks to be pressed again, and joins
     // nothing by the link.

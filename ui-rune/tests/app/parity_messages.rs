@@ -501,3 +501,163 @@ fn a_days_label_is_a_pill_on_its_rule_and_stays_at_the_top_once_the_rule_has_scr
     let label = part_of(&rt, "1761577200000", "day-label");
     assert!((label.rect[0] + label.rect[2] / 2.0 - (divider.rect[0] + divider.rect[2] / 2.0)).abs() < 1.0, "in the rule's middle");
 }
+
+/// Scene `name` in a window `size`, settled.
+fn scene_sized(name: &str, size: (f32, f32)) -> Runtime<Teams> {
+    let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no {name} scene"));
+    let mut s = testing::fixtures();
+    make(&mut s);
+    let mut rt = testing::runtime_sized(s, size);
+    settle(&mut rt);
+    rt
+}
+
+/// The header's parts keep to the bar: its actions inside it at its right
+/// edge, what is beside the title ending before them.
+fn header_holds(rt: &Runtime<Teams>, what: &str) {
+    let bar = element(rt, "toolbar").rect;
+    let trailing = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("trailing") && e.path.contains("toolbar")).unwrap_or_else(|| panic!("{what}: no trailing slot"));
+    let heading = element(rt, "heading").rect;
+    assert!(trailing.rect[0] >= bar[0] && trailing.rect[0] + trailing.rect[2] <= bar[0] + bar[2] + 0.5, "{what}: the actions in the bar: {:?} in {bar:?}", trailing.rect);
+    assert!(heading[0] + heading[2] <= trailing.rect[0] + 0.5, "{what}: the title's side ends before the actions: {heading:?} {:?}", trailing.rect);
+    // Every word of the header is inside the bar.
+    for e in rt.elements().into_iter().filter(|e| e.path.contains("toolbar") && e.text.is_some()) {
+        assert!(e.visible[2] > 0.0 && e.rect[0] >= bar[0] - 0.5 && e.rect[0] + e.rect[2] <= bar[0] + bar[2] + 0.5, "{what}: {:?} in the bar: {:?} in {bar:?}", e.text, e.rect);
+    }
+}
+
+#[test]
+fn a_persons_header_has_presence_by_the_name_and_labelled_call_and_add_people_at_the_edge() {
+    let rt = scene("parity-person-header");
+    let (title, presence) = (element(&rt, "chat-title").rect, element(&rt, "dm-presence").rect);
+    assert_eq!(element(&rt, "dm-presence-label").text.as_deref(), Some("Available"));
+    assert!(presence[0] >= title[0] + title[2] && presence[0] - (title[0] + title[2]) < 40.0, "by the name: {presence:?} after {title:?}");
+    let (call, add) = (element(&rt, "dm-call-btn"), element(&rt, "dm-add-people-btn"));
+    assert_eq!((words(&rt, &call).as_str(), words(&rt, &add).as_str()), ("Call", "Add people"), "labelled");
+    assert!(call.rect[0] > presence[0] + presence[2] + 100.0 && add.rect[0] >= call.rect[0] + call.rect[2], "at the bar's right edge, Call first: {:?} {:?}", call.rect, add.rect);
+    header_holds(&rt, "a person's");
+    // Narrow, they are their glyphs alone, their labels their tooltips,
+    // and nothing runs over the title or off the bar.
+    let rt = scene_sized("parity-person-header", (720.0, 600.0));
+    let (call, add) = (element(&rt, "dm-call-btn"), element(&rt, "dm-add-people-btn"));
+    assert_eq!((words(&rt, &call).as_str(), call.help.as_deref(), add.help.as_deref()), ("", Some("Call"), Some("Add people")));
+    header_holds(&rt, "a person's, narrow");
+}
+
+#[test]
+fn a_groups_header_has_call_and_its_members_count_which_lists_them_beside_the_messages() {
+    let mut rt = scene("compose");
+    let (call, members) = (element(&rt, "group-call-btn"), element(&rt, "members-count"));
+    assert_eq!((words(&rt, &call).as_str(), words(&rt, &members).as_str()), ("Call", "4 members"));
+    assert!(call.rect[0] + call.rect[2] <= members.rect[0] + 0.5, "Call first among the actions");
+    assert!(rt.find("meeting-details").is_none() && rt.find("meeting-next").is_none(), "a group has no meeting to show");
+    header_holds(&rt, "a group's");
+    // The count opens the list beside the messages, and closes it.
+    assert!(rt.find("members-panel").is_none());
+    testing::tap(&mut rt, "members-count");
+    settle(&mut rt);
+    let (panel, main) = (element(&rt, "members-panel").rect, element(&rt, "pane-main").rect);
+    assert!((panel[2] - 240.0).abs() < 0.5 && (main[0] + main[2] - panel[0]).abs() < 1.0, "240 wide, beside the transcript: {panel:?} {main:?}");
+    assert!(rt.state.ui.layers.members_menu.is_none(), "not the menu");
+    assert!(rt.state.m.read().people.visible.iter().any(|id| id == "fx-lena"), "their presence asked for as it opened");
+    testing::tap(&mut rt, "members-count");
+    settle(&mut rt);
+    assert!(rt.find("members-panel").is_none(), "closed by the same button");
+    // In a window with no room for both, it opens the members menu.
+    let mut rt = scene_sized("compose", (700.0, 600.0));
+    header_holds(&rt, "a group's, narrow");
+    testing::tap(&mut rt, "members-count");
+    settle(&mut rt);
+    assert!(rt.find("members-panel").is_none() && rt.state.ui.layers.members_menu.is_some());
+}
+
+#[test]
+fn the_members_panel_lists_who_is_around_first_with_presence_and_leads_to_the_menu() {
+    for dark in [true, false] {
+        let make = testing::scenes().iter().find(|(n, _)| *n == "parity-members").map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene"));
+        let mut s = testing::fixtures();
+        make(&mut s);
+        let mut rt = testing::runtime_with(s, dark);
+        settle(&mut rt);
+        let panel = element(&rt, "members-panel");
+        let said: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", panel.path))).filter_map(|e| e.text).filter(|t| t.chars().count() > 2).collect();
+        // Us first among who is around, then by name; who is busy says
+        // so; who is not around after, with no status.
+        assert_eq!(said, ["ONLINE  ·  3", "Alex Brandt", "you", "Lena Hoffmann", "Busy", "Mira Okafor", "OFFLINE  ·  1", "Sam Adeyemi"], "dark {dark}");
+        // A row lights under the pointer, and its cut name is its tooltip.
+        let lena = element(&rt, "person-anchor-panel-fx-lena");
+        assert_eq!((lena.role, lena.help.as_deref()), ("listitem", Some("Lena Hoffmann")), "dark {dark}");
+        hover(&mut rt, &lena);
+        assert!(element(&rt, "person-anchor-panel-fx-lena").hover > 0.0, "dark {dark}: lit under the pointer");
+        // Its own button opens the members menu (add, name, leave).
+        let manage = element(&rt, "members-panel-menu");
+        assert_eq!(manage.help.as_deref(), Some("Manage members"), "dark {dark}");
+        assert!(manage.rect[0] >= panel.rect[0] && manage.rect[0] + manage.rect[2] <= panel.rect[0] + panel.rect[2], "dark {dark}: in the panel's corner");
+        testing::tap(&mut rt, "members-panel-menu");
+        settle(&mut rt);
+        assert!(rt.state.ui.layers.members_menu.is_some() && rt.find("members-leave").is_some(), "dark {dark}");
+    }
+    // A thread opened in that place takes it: the panel gives way.
+    let mut rt = scene("parity-channel");
+    rt.update(|s, _| {
+        s.m.write().prefs.extra.insert("members_panel".to_owned(), serde_json::Value::Bool(true));
+    });
+    settle(&mut rt);
+    assert!(rt.find("members-panel").is_none(), "a channel lists no members beside it");
+}
+
+#[test]
+fn a_meetings_header_says_when_it_next_is_with_join_and_meeting_details() {
+    let mut rt = scene("parity-meeting-header");
+    // Five minutes before it starts: when, and the way in.
+    assert_eq!(element(&rt, "meeting-next").text.as_deref(), Some("Next: today, 10:25 AM"));
+    let (join, details, members) = (element(&rt, "meeting-join-soon"), element(&rt, "meeting-details"), element(&rt, "members-count"));
+    assert_eq!((words(&rt, &join).as_str(), words(&rt, &details).as_str(), words(&rt, &members).as_str()), ("Join", "Meeting details", "3 members"));
+    assert!(rt.find("group-call-btn").is_none(), "a meeting's chat has Join, not a group's Call");
+    assert!(join.rect[0] + join.rect[2] <= details.rect[0] + 0.5 && details.rect[0] + details.rect[2] <= members.rect[0] + 0.5, "Join, Meeting details, members");
+    header_holds(&rt, "a meeting's");
+    // Meeting details opens its event.
+    testing::tap(&mut rt, "meeting-details");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.subject.as_str()), Some("Weekly planning"));
+    // Narrow, the actions are their glyphs and the bar still holds.
+    let rt = scene_sized("parity-meeting-header", (760.0, 600.0));
+    assert_eq!(element(&rt, "meeting-details").help.as_deref(), Some("Meeting details"));
+    header_holds(&rt, "a meeting's, narrow");
+    // More than ten minutes off there is no Join yet, and once it is over
+    // nothing is next.
+    let rt = scene_with("parity-meeting-header", |s| {
+        for e in s.m.write().calendar.events.iter_mut() {
+            e.start = e.start.map(|at| at + chrono::Duration::hours(26));
+            e.end = e.end.map(|at| at + chrono::Duration::hours(26));
+        }
+    });
+    assert_eq!(element(&rt, "meeting-next").text.as_deref(), Some("Next: tomorrow, 12:25 PM"));
+    assert!(rt.find("meeting-join-soon").is_none() && rt.find("meeting-details").is_some());
+    let rt = scene_with("parity-meeting-header", |s| {
+        for e in s.m.write().calendar.events.iter_mut() {
+            e.start = e.start.map(|at| at - chrono::Duration::hours(3));
+            e.end = e.end.map(|at| at - chrono::Duration::hours(3));
+        }
+    });
+    assert!(rt.find("meeting-next").is_none() && rt.find("meeting-join-soon").is_none() && rt.find("meeting-details").is_some(), "the last there was is still its details");
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn a_running_meetings_header_says_live_and_for_how_long_with_who_is_in_it() {
+    let mut rt = scene("meeting-running");
+    for _ in 0..70 {
+        rt.frame(1.0 / 60.0);
+    }
+    let live = element(&rt, "meeting-live");
+    assert_eq!(words(&rt, &live), "Live · 12 min");
+    assert!(rt.find("meeting-next").is_none(), "the clock and Join say that it is on");
+    let (join, members) = (element(&rt, "join-meeting"), element(&rt, "members-count"));
+    assert_eq!(words(&rt, &join), "Join");
+    // Who is in it, in the members' place: their faces and their number.
+    assert_eq!(element(&rt, "meeting-count").text.as_deref(), Some("3 in call"));
+    assert!(testing::keys(&rt, "meeting-faces").len() == 1 && element(&rt, "meeting-faces").path.starts_with(&members.path));
+    assert!(join.rect[0] + join.rect[2] <= members.rect[0] + 0.5);
+    header_holds(&rt, "a running meeting's");
+}

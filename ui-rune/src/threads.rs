@@ -291,7 +291,9 @@ pub fn chat_area(s: &Teams, area_w: f32, floating: &mut Vec<El>) -> El {
     // does in its slot.
     let slot = col().key("thread-slot").h_full();
     let (area, main_seen) = match s.thread_root() {
-        None => (area.child(main).child(slot.w(0.0)), true),
+        // (A group's members beside its messages, where they are asked
+        // for and the window has room: `transcript::members`.)
+        None => (area.child(main).child(slot.w(0.0)).children(transcript::members::panel(s, &t)), true),
         Some(root) if takes_the_area(area_w, s.ui.thread_w) => {
             (area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, &mut thread_floating))), false)
         }

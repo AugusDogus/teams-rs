@@ -90,6 +90,17 @@ fn notice(rt: &Runtime<Teams>) -> String {
     element(rt, "notice-text").text.unwrap_or_default()
 }
 
+/// The members menu, as the header reaches it: the count opens the list
+/// beside the messages (the window has room for it), whose own button
+/// opens the menu, as the GPUI app's does.
+fn members_menu(rt: &mut Runtime<Teams>) {
+    if rt.find("members-panel-menu").is_none() {
+        tap(rt, "members-count");
+        settle(rt);
+    }
+    tap(rt, "members-panel-menu");
+}
+
 #[test]
 fn a_fields_menu_opened_by_shift_f10_is_used_from_the_keyboard_end_to_end() {
     let mut rt = testing::runtime_with_field_menu(chat());
@@ -510,7 +521,7 @@ fn my_presences_rows_light_under_the_pointer_while_its_status_message_is_typed()
 #[test]
 fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
     let mut rt = shown(chat());
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     settle(&mut rt);
     assert!(rt.state.ui.layers.members_menu.is_some());
     // My own row does nothing, so it is no stop (parity M21): the
@@ -528,7 +539,7 @@ fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
     assert!(rt.state.ui.layers.members_menu.is_none());
     assert_eq!(notice(&rt), Held::Offline.notice("Removing someone from a chat"));
     // Leave asks twice, from the keyboard too.
-    tap(&mut rt, "members-count");
+    members_menu(&mut rt);
     settle(&mut rt);
     down_to(&mut rt, "Leave", 10);
     key(&mut rt, Key::Enter);

@@ -15,6 +15,7 @@ mod icons;
 mod jump;
 mod link_cards;
 mod links;
+pub(crate) mod members;
 mod parts;
 mod receipts;
 mod row;
@@ -74,6 +75,9 @@ pub struct TranscriptUi {
     pub reach: [stand_in::Reach; Pane::COUNT],
     /// The calls recorded here have been read for a meeting's ended lines.
     recordings_listed: bool,
+    /// The conversation whose members' presence and faces the members
+    /// panel last asked for.
+    members_asked: Option<String>,
     /// By [`Pane`]: the day of what is at its transcript's top, once that
     /// day's divider is above it (`Teams::note_top_day`).
     pub top_day: [Option<String>; Pane::COUNT],
@@ -336,6 +340,10 @@ impl Teams {
         self.want_file_previews(pane, rows.clone());
         if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
             self.load_older(pane);
+        }
+        // The members listed beside it: their presence and faces.
+        if pane == Pane::Main {
+            self.ask_for_panel_members();
         }
         // What the view draws of them: the day at the top, and a
         // meeting's recordings, once read.

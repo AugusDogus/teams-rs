@@ -397,7 +397,7 @@ fn the_top_bar_names_a_groups_size_a_persons_presence_and_a_channels_files() {
     let mut rt = testing::runtime(s);
     tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
     let count: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("members-count")).filter_map(|e| e.text).collect();
-    assert_eq!(count, ["4"], "three others and me");
+    assert_eq!(count, ["4 members"], "three others and me");
     assert!(rt.find("dm-presence").is_none());
     tap(&mut rt, &format!("c-{MIRA}"));
     assert!(rt.find("dm-presence").is_some() && rt.find("dm-call-btn").is_some() && rt.find("dm-add-people-btn").is_some());

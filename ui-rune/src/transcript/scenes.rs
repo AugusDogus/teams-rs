@@ -119,3 +119,42 @@ pub fn channel_flat(s: &mut Teams) {
     channel(s);
     s.m.write().prefs.own_bubbles = Some(false);
 }
+
+/// The design review with its members listed beside its messages (the
+/// header's members button opened the panel): Mira and us around, Lena
+/// busy, Sam offline.
+pub fn members(s: &mut Teams) {
+    *s = crate::scenes::compose();
+    s.m.write().prefs.extra.insert("members_panel".to_owned(), serde_json::Value::Bool(true));
+    for (id, availability) in [("fx-mira", "Available"), ("fx-lena", "Busy"), ("fx-sam", "Offline")] {
+        s.m.write().people.presence.insert(id.to_owned(), availability.to_owned());
+    }
+    s.m.write().people.mine = Some("Available".to_owned());
+    // The chat area's width as a window lays it out (a still is one
+    // frame: the panel fits once the area has been measured).
+    s.ui.chat_area_w = 820.0;
+}
+
+/// The fixtures' meeting chat, its meeting five minutes off on the
+/// calendar: when it next is beside its name, Join, Meeting details and
+/// its members' count at the bar's edge.
+pub const MEETING_CHAT: &str = "19:meeting_fx-weekly-planning@thread.v2";
+pub fn meeting_header(s: &mut Teams) {
+    *s = crate::scenes::compose();
+    s.open(Pane::Main, MEETING_CHAT, None);
+    let now = s.ui.cal.now;
+    let (start, end) = (now + chrono::Duration::minutes(5), now + chrono::Duration::minutes(40));
+    let mut event = crate::cal_scenes::event("fx-ev-weekly-planning", "Weekly planning", start, end);
+    event.online = true;
+    event.join_url = Some("https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-weekly-planning%40thread.v2/0".to_owned());
+    event.chat_id = Some(MEETING_CHAT.to_owned());
+    s.m.write().calendar.events.push(event);
+}
+
+/// A person's chat: their presence by their name, Call and Add people at
+/// the bar's edge.
+pub fn person_header(s: &mut Teams) {
+    *s = crate::scenes::compose();
+    s.open(Pane::Main, "19:fx-me_fx-mira@unq.gbl.spaces", None);
+    s.m.write().people.presence.insert("fx-mira".to_owned(), "Available".to_owned());
+}
