@@ -219,7 +219,7 @@ pub(crate) fn controls(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
         return None;
     }
     let count = background::keep_state().0;
-    let label = if s.keep_open() { "Done" } else if count == 0 { "Keep something with you" } else { "Choose what to keep" };
+    let label = if s.keep_open() { "Done" } else if count == 0 { "Keep an object" } else { "Keep more" };
     let pick = Button::new(label).variant(ButtonVariant::Neutral).control_size(ControlSize::Regular)
         .on_press(move |s: &mut Teams| s.toggle_keep(preview)).build(&t.kit).key("camera-keep");
     let clear = (count > 0).then(|| Button::new("Keep only me").variant(ButtonVariant::Ghost)
