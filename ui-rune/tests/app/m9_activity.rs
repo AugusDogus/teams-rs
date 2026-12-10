@@ -190,6 +190,9 @@ fn the_sidebar_stacks_the_unread_cards_and_fans_them_out_under_the_pointer() {
     // The card's words end before it: under it, they showed through.
     let (line, button) = (testing::element(&rt, &format!("activity-line-{hovered}")).rect, testing::element(&rt, &dismiss).rect);
     assert!(line[0] + line[2] <= button[0], "the line {line:?} ends before the dismiss {button:?}");
+    // And it is opaque, on the card's resting ground, as the GPUI app's.
+    let chip = testing::element(&rt, &dismiss);
+    assert_eq!((chip.fill.a, chip.fill), (1.0, teams_rune::look::Look::current().kit.c.layer_01));
     tap(&mut rt, &dismiss);
     settle(&mut rt);
     assert_eq!(rt.state.activity_unread(), 4);

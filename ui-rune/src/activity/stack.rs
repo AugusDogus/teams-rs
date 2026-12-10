@@ -17,7 +17,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
-use crate::reminders::{dismiss_button, pill, snooze_pill};
+use crate::reminders::{pill, snooze_pill};
 use crate::state::{Pane, Teams};
 
 const CARD_H: f32 = 54.0;
@@ -125,7 +125,7 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
 
 /// The room a card's words leave its dismiss: the button and its inset,
 /// less the card's own padding.
-const DISMISS_ROOM: f32 = 28.0;
+const DISMISS_ROOM: f32 = 30.0;
 
 /// One card: the actor's face (a meeting's calendar mark), its line and
 /// preview, how long ago; on hover in the open stack, its dismiss.
@@ -150,8 +150,10 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &card.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
     // The text ends before the card's buttons: a meeting card's three,
-    // or the dismiss alone (it takes the age's place; left to run under
-    // it, the words showed through the button's wash: Augie, 2026-12-10).
+    // or the dismiss alone, which takes the age's place (the GPUI app's
+    // words run on under its opaque dismiss and are cut by its edge).
+    // Under the kit's neutral button they showed through (Augie,
+    // 2026-12-10).
     if hovered && open {
         words = words.pr(if meeting { 150.0 } else { DISMISS_ROOM });
     }
@@ -186,7 +188,23 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     }
     if hovered && open {
         let id = card.id.clone();
-        let dismiss = dismiss_button(format!("activity-dismiss-{}", card.id), t).on_press(move |s: &mut Teams| s.dismiss_activity_card(&id)).pin(None, Some(15.0), Some(8.0), None);
+        // The GPUI app's (`sidebar.rs`'s `render_activity_stack`): 26
+        // points square, 6 round, on the card's own resting ground, opaque,
+        // lit as a sidebar row is under the pointer. The kit's neutral
+        // button here was a wash the card's words showed through.
+        let dismiss = row()
+            .key(format!("activity-dismiss-{}", card.id))
+            .role("button")
+            .label("Dismiss")
+            .help("Dismiss")
+            .size(26.0, 26.0)
+            .radius(6.0)
+            .center()
+            .fill(k.c.layer_01)
+            .hover(k.on(t.sidebar_item, k.c.layer_01))
+            .child(icon(k.glyph.close, 13.0).color(t.secondary))
+            .on_press(move |s: &mut Teams| s.dismiss_activity_card(&id))
+            .pin(None, Some(13.0), Some(8.0), None);
         c = c.child(dismiss);
     }
     c
