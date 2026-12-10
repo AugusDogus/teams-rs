@@ -633,6 +633,17 @@ impl Sidebar {
         self.rev += 1;
     }
 
+    /// The team whose channels alone the list shows (the GPUI app's
+    /// `SidebarSpace::Team`): none where the sidebar lists the teams
+    /// itself, or beside the Activity feed, whose list is what is unread
+    /// of every space.
+    pub fn shown_team(&self, prefs: &crate::prefs::Prefs) -> Option<&TeamVm> {
+        if self.unread_only || prefs.teams_in_sidebar.unwrap_or(false) {
+            return None;
+        }
+        self.team_space.as_ref().and_then(|id| self.teams.iter().find(|team| team.id == *id))
+    }
+
     /// Whether nothing is listed: no cache, or an empty one.
     pub fn is_empty(&self) -> bool {
         self.folders.iter().all(|f| f.chats.is_empty()) && self.recent.is_empty() && self.teams.is_empty()

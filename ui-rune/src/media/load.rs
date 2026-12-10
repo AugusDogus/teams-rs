@@ -109,6 +109,8 @@ impl Teams {
                 .iter()
                 .filter_map(|r| match r {
                     SideRow::Conv(c) => Some(c),
+                    // A drafted chat's row draws the chat's own face.
+                    SideRow::Draft(draft) => draft.chat.as_ref().filter(|c| !teams_model::is_channel(&c.id)),
                     _ => None,
                 })
                 .collect();
