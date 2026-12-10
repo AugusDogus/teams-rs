@@ -223,8 +223,11 @@ impl Teams {
                     if let Some(Sending::Message { outgoing, .. }) = &s.composer(pane).sending {
                         if outgoing.pending_id == pending {
                             let conversation = outgoing.conv_id.clone();
-                            s.suggested_sent(pane, &conversation, sent.message);
+                            s.suggested_sent(pane, &conversation, sent.message.clone());
                         }
+                    }
+                    if let Some(id) = &sent.message {
+                        s.settle_sent(pane, &pending, id);
                     }
                     sent.conversation
                 });
@@ -247,8 +250,11 @@ impl Teams {
             self.m.write().media.fetched(&Pic::Message(pending_image_id(&id, n)), Ok(Some(bytes.clone())), at);
         }
         let names: Vec<String> = files.iter().map(|(_, name)| name.clone()).collect();
-        let row = pending_message(&id, (&self.m.read().me.id, &self.m.read().me.name), now, html, &dims, &names);
+        let mut row = pending_message(&id, (&self.m.read().me.id, &self.m.read().me.name), now, html, &dims, &names);
         if let Some(conv) = self.m.write().conv_mut(pane) {
+            // Its copy is a message of ours later than any the service
+            // has given so far.
+            row.sent_after = teams_model::send::newest_own(conv.messages());
             match &mut conv.history {
                 History::Known(messages) => messages.push(row),
                 History::NotCached => conv.history = History::Known(vec![row]),
@@ -303,6 +309,19 @@ impl Teams {
         true
     }
 
+    /// The service answered the send shown as `pending` with the message's
+    /// id: where its copy is in the transcript already (a push brought it
+    /// and another row was taken for its own), the pending row goes.
+    pub fn settle_sent(&mut self, pane: Pane, pending: &str, id: &str) {
+        let mut g = self.m.write();
+        let Some(conv) = g.conv_mut(pane) else { return };
+        let History::Known(messages) = &mut conv.history else { return };
+        if messages.iter().any(|m| m.id == id) && messages.iter().any(|m| m.id == pending) {
+            messages.retain(|m| m.id != pending);
+            g.panes[pane.ix()].rev += 1;
+        }
+    }
+
     /// How far file `name` of the pending message `pending` in `pane` has
     /// gone up, from 0 to 1, while it goes (the GPUI app's card's bar).
     pub fn upload_progress(&self, pane: Pane, pending: &str, name: &str) -> Option<f32> {
@@ -343,6 +362,16 @@ impl Teams {
         c.toast = None;
         c.clear_wait_note();
         c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: None });
+        // Its copy is a message of ours later than any the service has
+        // given by now (one sent from elsewhere since it failed is not it).
+        if let Some(conv) = self.m.write().conv_mut(pane)
+            && let History::Known(messages) = &mut conv.history
+        {
+            let newest = teams_model::send::newest_own(messages);
+            if let Some(row) = messages.iter_mut().find(|m| m.id == outgoing.pending_id) {
+                row.sent_after = row.sent_after.max(newest);
+            }
+        }
         self.deliver(pane, outgoing);
     }
 
@@ -357,15 +386,11 @@ impl Teams {
         }
     }
 
-    /// The pending row a page landing mustn't settle: that of the send
-    /// that failed, or of its retry on its way, which the service doesn't
-    /// have (its newest message of ours may be one sent after it).
-    pub(crate) fn unsettled_row(&self, pane: Pane) -> Option<&str> {
-        let c = self.composer(pane);
-        match &c.sending {
-            Some(Sending::Message { outgoing, unsent: None }) => Some(outgoing.pending_id.as_str()),
-            _ => c.failed.as_ref().map(|f| f.pending_id.as_str()),
-        }
+    /// The pending row no copy from the service answers: that of the send
+    /// that failed, which the service doesn't have (a message of ours it
+    /// gives meanwhile is one sent after it, from elsewhere).
+    pub(crate) fn failed_row(&self, pane: Pane) -> Option<&str> {
+        self.composer(pane).failed.as_ref().map(|f| f.pending_id.as_str())
     }
 
     /// Show `text` in `pane`'s toast for a while.

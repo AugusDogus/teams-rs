@@ -13,7 +13,7 @@ use anyhow::{Context as _, Result};
 use crate::api::TeamsClient;
 use crate::composer::image_slot;
 use crate::html::{ams_image_tag, ams_object_id, attr, process_message_html, PICTURE_MARK};
-use crate::types::{pending_created_ms, MessageVm, MsgImage, PENDING_ID};
+use crate::types::{MessageVm, MsgImage, PENDING_ID};
 use crate::util::{composed_hrefs, file_property_entry, link_property_entry, short_time, split_reply, FileCard};
 
 /// A conversation id that is a group not made yet: `draft:` and the
@@ -234,12 +234,49 @@ pub fn pending_message(pending_id: &str, me: (&str, &str), now: chrono::DateTime
     }
 }
 
-/// Drop the pending rows the service has since answered for: any from
-/// before its newest message of ours (a minute of clock slack).
+/// Drop the pending rows the service has since answered for. A row is
+/// answered by a message of ours later than the newest the service had
+/// when it was sent (`sent_after`), one message a row: a second message
+/// sent before the first one's copy lands waits for a copy of its own.
+/// (By the clock, a row was taken for answered by any message of ours from
+/// the minute before it, so the second of two sent under a minute apart
+/// left the transcript on the first refresh without it.)
 pub fn settle_pending(messages: &mut Vec<MessageVm>) {
-    let newest_mine = messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).max();
-    let Some(newest) = newest_mine else { return };
-    messages.retain(|m| !m.pending || pending_created_ms(&m.id).is_none_or(|created| created > newest + 60_000));
+    let mut own: Vec<i64> = messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).collect();
+    own.sort_unstable();
+    let (mut answered, mut newest) = (Vec::new(), 0);
+    for m in messages.iter().filter(|m| m.pending) {
+        let after = m.sent_after.max(newest);
+        if let Some(copy) = own.iter().find(|own| **own > after) {
+            newest = *copy;
+            answered.push(m.id.clone());
+        }
+    }
+    messages.retain(|m| !answered.contains(&m.id));
+    // The copies taken answer no row still waiting.
+    for m in messages.iter_mut().filter(|m| m.pending) {
+        m.sent_after = m.sent_after.max(newest);
+    }
+}
+
+/// A copy of a message of ours has come from the service as `copy` (its
+/// id), ahead of the page that would settle it: the pending row it
+/// answers is taken out, the oldest sent before it, so the copy stands in
+/// its place and the message is never shown twice. `keep` is a row the
+/// service has no copy of (a send that failed).
+pub fn take_answered(messages: &mut Vec<MessageVm>, copy: i64, keep: Option<&str>) -> Option<MessageVm> {
+    let at = messages.iter().position(|m| m.pending && keep != Some(m.id.as_str()) && m.sent_after < copy)?;
+    let row = messages.remove(at);
+    for m in messages.iter_mut().filter(|m| m.pending) {
+        m.sent_after = m.sent_after.max(copy);
+    }
+    Some(row)
+}
+
+/// The newest message of ours the service has given, for a pending row's
+/// `sent_after` (0 with none).
+pub fn newest_own(messages: &[MessageVm]) -> i64 {
+    messages.iter().filter(|m| m.from_me && !m.pending).filter_map(|m| m.id.parse::<i64>().ok()).max().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -286,22 +323,52 @@ mod tests {
         assert!(!m.html.contains("blockquote"));
     }
 
+    fn row(id: &str, mine: bool, pending: bool, sent_after: i64) -> MessageVm {
+        let mut m = pending_message(id, ("me", "Me"), now(), "<p>x</p>", &[], &[]);
+        m.from_me = mine;
+        m.pending = pending;
+        m.sent_after = sent_after;
+        m
+    }
+
+    fn ids(messages: &[MessageVm]) -> Vec<&str> {
+        messages.iter().map(|m| m.id.as_str()).collect()
+    }
+
     #[test]
     fn pending_rows_go_once_the_service_has_a_newer_message_of_ours() {
-        let row = |id: &str, mine: bool, pending: bool| {
-            let mut m = pending_message(id, ("me", "Me"), now(), "<p>x</p>", &[], &[]);
-            m.from_me = mine;
-            m.pending = pending;
-            m
-        };
-        let mut messages = vec![row("1000", true, false), row("pending-900", true, true), row("pending-70000", true, true)];
+        // One copy answers one row: the second waits for its own.
+        let mut messages = vec![row("1000", true, false, 0), row("pending-900", true, true, 0), row("pending-950", true, true, 0)];
         settle_pending(&mut messages);
-        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["1000", "pending-70000"]);
+        assert_eq!(ids(&messages), vec!["1000", "pending-950"]);
+        // Settled again with nothing new, the copy is not taken twice.
+        settle_pending(&mut messages);
+        assert_eq!(ids(&messages), vec!["1000", "pending-950"]);
+        messages.insert(1, row("1100", true, false, 0));
+        settle_pending(&mut messages);
+        assert_eq!(ids(&messages), vec!["1000", "1100"]);
+        // A message of ours the service had before the send is no answer.
+        let mut older = vec![row("1000", true, false, 0), row("pending-2000", true, true, 1000)];
+        settle_pending(&mut older);
+        assert_eq!(older.len(), 2);
         // Nothing of ours from the service yet: every pending row stays.
-        let mut theirs = vec![row("1000", false, false), row("pending-900", true, true)];
+        let mut theirs = vec![row("1000", false, false, 0), row("pending-900", true, true, 0)];
         settle_pending(&mut theirs);
         assert_eq!(theirs.len(), 2);
+    }
+
+    #[test]
+    fn a_pushed_copy_takes_the_oldest_pending_row_it_can_answer() {
+        let mut messages = vec![row("1000", true, false, 0), row("pending-1", true, true, 1000), row("pending-2", true, true, 1000)];
+        assert_eq!(newest_own(&messages), 1000);
+        // An edit of an older message of ours answers nothing.
+        assert!(take_answered(&mut messages, 1000, None).is_none());
+        // A failed row is kept: the copy answers the next one.
+        assert_eq!(take_answered(&mut messages, 1500, Some("pending-1")).map(|m| m.id), Some("pending-2".to_owned()));
+        assert_eq!(ids(&messages), vec!["1000", "pending-1"]);
+        // And that copy answers no other row afterwards.
+        assert!(take_answered(&mut messages, 1500, None).is_none());
+        assert_eq!(take_answered(&mut messages, 1600, None).map(|m| m.id), Some("pending-1".to_owned()));
     }
 
     #[test]

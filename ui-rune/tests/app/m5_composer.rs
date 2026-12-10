@@ -15,6 +15,7 @@
 use rune::{ClipboardContent, ClipboardImage, Key, Mods, Runtime};
 use teams_core::api::models::MessagesPage;
 use teams_core::api::{Mode, Refused};
+use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::testing::{self, DESIGN_REVIEW, art, element, fixture_me, fixtures, press, settle, tap};
 use teams_rune::composer::Context;
 use teams_rune::{Pane, PickerItem, Teams};
@@ -95,6 +96,129 @@ fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
     // The service's copy settles it: the next page brings ours.
     rt.update_if(|s, _| s.on_sent(Pane::Main, &row.id, Ok(DESIGN_REVIEW.to_owned())));
     assert!(rt.state.composer(Pane::Main).sending.is_none());
+}
+
+/// A message of ours in the design review as the push channel brings it.
+fn pushed_mine(id: i64, html: &str) -> TrouterEvent {
+    let message = PushMessage {
+        id: id.to_string(),
+        sender_name: "Alex Brandt".to_owned(),
+        sender_mri: "8:orgid:fx-me".to_owned(),
+        content: html.to_owned(),
+        message_type: "RichText/Html".to_owned(),
+        mentions: Vec::new(),
+        reply_to: None,
+    };
+    TrouterEvent { conversation_id: DESIGN_REVIEW.to_owned(), kind: PushKind::Message(message) }
+}
+
+/// A page of the design review holding these messages of ours.
+fn page_of_mine(ids: &[(i64, &str)]) -> MessagesPage {
+    let messages: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|(id, html)| {
+            serde_json::json!({
+                "id": id.to_string(), "type": "Message", "messagetype": "RichText/Html",
+                "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Alex Brandt",
+                "content": html, "composetime": "2026-10-30T10:00:00.000Z"
+            })
+        })
+        .collect();
+    MessagesPage { messages: serde_json::from_value(serde_json::Value::Array(messages)).unwrap_or_else(|e| panic!("{e}")), sync_state: None, backward_link: None }
+}
+
+fn drawn(rt: &Runtime<Teams>, id: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(format!("m-{id}").as_str()))
+}
+
+#[test]
+fn a_sent_message_is_drawn_once_when_its_copy_is_pushed_before_the_page_lands() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "only once");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let row = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
+    let shown = messages(&rt).len();
+    // The service answers the send, and its push comes before the page
+    // asked for then: the copy stands where the pending row did.
+    let copy = chrono::Utc::now().timestamp_millis() + 200;
+    let id = row.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Ok(DESIGN_REVIEW.to_owned())));
+    rt.update_if(move |s, _| s.on_pushes(vec![pushed_mine(copy, "<p>only once</p>")]));
+    settle(&mut rt);
+    let after = messages(&rt);
+    assert_eq!(after.len(), shown, "one row for the one message");
+    assert!(pending(&rt).is_none(), "the pending row is gone as its copy comes");
+    assert_eq!(after.last().map(|m| m.id.clone()), Some(copy.to_string()));
+    assert!(drawn(&rt, &copy.to_string()) && !drawn(&rt, &row), "and it is drawn once");
+    // The page changes nothing.
+    rt.update_if(move |s, _| s.on_page(Pane::Main, DESIGN_REVIEW, false, Ok(page_of_mine(&[(copy, "<p>only once</p>")]))));
+    settle(&mut rt);
+    assert_eq!(messages(&rt).iter().filter(|m| m.html.contains("only once")).count(), 1);
+}
+
+#[test]
+fn a_copy_pushed_while_the_send_is_on_its_way_is_drawn_once_too() {
+    let mut rt = composing(DESIGN_REVIEW);
+    typed(&mut rt, "early echo");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let row = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
+    let shown = messages(&rt).len();
+    let copy = chrono::Utc::now().timestamp_millis() + 200;
+    rt.update_if(move |s, _| s.on_pushes(vec![pushed_mine(copy, "<p>early echo</p>")]));
+    settle(&mut rt);
+    assert_eq!(messages(&rt).len(), shown);
+    assert!(pending(&rt).is_none());
+    // An edit of that message pushed later takes no other row's place.
+    let id = row.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Ok(DESIGN_REVIEW.to_owned())));
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    typed(&mut rt, "second");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let second = pending(&rt).unwrap_or_else(|| panic!("the second message is pending"));
+    rt.update_if(move |s, _| s.on_pushes(vec![pushed_mine(copy, "<p>early echo, edited</p>")]));
+    // And a page that has only the first leaves the second waiting for
+    // its own copy.
+    rt.update_if(move |s, _| s.on_page(Pane::Main, DESIGN_REVIEW, false, Ok(page_of_mine(&[(copy, "<p>early echo</p>")]))));
+    settle(&mut rt);
+    assert_eq!(pending(&rt).as_deref(), Some(second.as_str()), "the second is still on its way");
+    assert_eq!(messages(&rt).iter().filter(|m| m.html.contains("early echo")).count(), 1);
+}
+
+#[test]
+fn the_sends_answer_drops_its_row_where_its_copy_took_another_rows_place() {
+    let mut rt = composing(DESIGN_REVIEW);
+    // A first message, answered, its copy not yet here.
+    typed(&mut rt, "first");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let first = pending(&rt).unwrap_or_else(|| panic!("no pending row"));
+    let id = first.clone();
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &id, Ok(DESIGN_REVIEW.to_owned())));
+    rt.update(|s, _| s.focus_composer(Pane::Main));
+    typed(&mut rt, "second");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    let shown = messages(&rt).len();
+    let second = messages(&rt).iter().rev().find(|m| m.pending).map(|m| m.id.clone()).unwrap_or_else(|| panic!("no second row"));
+    assert_ne!(first, second);
+    // The second's copy is pushed first: it takes the oldest row's place,
+    // and the send's answer, naming the copy, drops the second's own row.
+    let now = chrono::Utc::now().timestamp_millis();
+    let (copy_1, copy_2) = (now + 200, now + 400);
+    rt.update_if(move |s, _| s.on_pushes(vec![pushed_mine(copy_2, "<p>second</p>")]));
+    let id = second.clone();
+    rt.update(move |s, _| s.settle_sent(Pane::Main, &id, &copy_2.to_string()));
+    settle(&mut rt);
+    assert_eq!(messages(&rt).len(), shown - 1, "the first's copy is still to come");
+    assert!(pending(&rt).is_none());
+    rt.update_if(move |s, _| s.on_page(Pane::Main, DESIGN_REVIEW, false, Ok(page_of_mine(&[(copy_1, "<p>first</p>"), (copy_2, "<p>second</p>")]))));
+    settle(&mut rt);
+    let after = messages(&rt);
+    assert_eq!(after.len(), shown, "each message once");
+    assert_eq!(after.iter().rev().take(2).map(|m| m.id.clone()).collect::<Vec<_>>(), vec![copy_2.to_string(), copy_1.to_string()]);
 }
 
 #[test]

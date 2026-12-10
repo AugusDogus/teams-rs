@@ -75,7 +75,7 @@ impl Teams {
     /// the GPUI app's status line does, the cache still shown.
     pub fn on_page(&mut self, pane: Pane, conv_id: &str, delta: bool, result: anyhow::Result<MessagesPage>) -> bool {
         let my_id = self.m.read().me.id.clone();
-        let unsettled = self.unsettled_row(pane).map(str::to_owned);
+        let unsettled = self.failed_row(pane).map(str::to_owned);
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();

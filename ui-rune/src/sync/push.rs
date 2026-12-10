@@ -167,7 +167,8 @@ impl Teams {
 
     /// A pushed message goes into `pane`'s transcript at once (a channel
     /// reply among its root's replies); the refresh that follows the burst
-    /// puts the service's own copy over it.
+    /// puts the service's own copy over it. One of ours takes the place of
+    /// the pending row it answers.
     fn append_pushed(&mut self, pane: Pane, msg: &PushMessage) {
         if !shown_kind(msg) {
             return;
@@ -184,6 +185,7 @@ impl Teams {
         };
         let Some(vm) = build_message_list(&self.m.read().me.id, vec![message]).pop() else { return };
         let thread = self.thread_root().filter(|_| pane == Pane::Thread);
+        let failed = self.failed_row(pane).map(str::to_owned);
         let mut g = self.m.write();
         let Some(conv) = g.conv_mut(pane) else { return };
         // Only a channel reply names the post it is under: among the post's
@@ -202,6 +204,15 @@ impl Teams {
         };
         if list.iter().any(|m| m.id == vm.id) {
             return;
+        }
+        // Ours, sent from this box: the copy takes its pending row's place
+        // (the page that settles it is still on its way, and both drawn
+        // until it landed showed the message twice).
+        if vm.from_me
+            && let Ok(copy) = vm.id.parse::<i64>()
+            && let Some(row) = teams_model::send::take_answered(list, copy, failed.as_deref())
+        {
+            log::info!("the pushed copy {copy} takes the place of {}", row.id);
         }
         let at = list.partition_point(|m| m.id.parse::<i64>().unwrap_or(i64::MAX) < vm.id.parse::<i64>().unwrap_or(i64::MAX));
         list.insert(at, vm);

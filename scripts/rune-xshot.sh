@@ -14,6 +14,10 @@
 #                             is no window manager), so the points of a
 #                             --tree at scale 1 are screen coordinates.
 #   RUNE_XDO_WAIT=2           seconds between those and the second grab
+#   RUNE_RECORD=4             with RUNE_XDO: the display recorded for this
+#                             many seconds from just before the input, 30
+#                             frames a second (out-rec.mkv), to see what a
+#                             single grab is too late for
 #   RUNE_AGAIN=60             without RUNE_XDO: a second grab (out-after.png)
 #                             this many seconds after the first, no input
 #   RUNE_ONLINE=1             leave TEAMS_OFFLINE unset: the app reads the
@@ -157,7 +161,15 @@ grab "$OUT"
 
 if [ -n "${RUNE_XDO:-}" ]; then
   read -r -a XDO <<<"$RUNE_XDO"
+  REC=""
+  if [ -n "${RUNE_RECORD:-}" ]; then
+    DISPLAY="$DPY" ffmpeg -loglevel error -f x11grab -draw_mouse 0 -framerate 30 -video_size "$GEOM" \
+      -i "$DPY" -t "$RUNE_RECORD" -c:v ffv1 -y "${OUT%.png}-rec.mkv" </dev/null &
+    REC=$!
+    sleep 0.5
+  fi
   DISPLAY="$DPY" xdotool "${XDO[@]}" || { echo "rune-xshot: xdotool ${XDO[*]} failed" >&2; exit 1; }
+  [ -n "$REC" ] && wait "$REC" && echo "wrote ${OUT%.png}-rec.mkv"
   sleep "${RUNE_XDO_WAIT:-2}"
   if ! kill -0 "$APP" 2>/dev/null; then
     echo "rune-xshot: the app exited after xdotool ${XDO[*]}; its log ($LOGS/app.log):" >&2
