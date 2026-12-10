@@ -134,22 +134,20 @@ fn today_is_marked_and_the_days_gone_by_are_dimmed() {
     let rt = shown(CalView::WorkWeek);
     let t = Look::current();
     // Monday to Friday, the fixtures' today a Wednesday.
-    let cell = element(&rt, "cal-day-2");
-    assert!(is(cell.fill, t.accent, 0.14), "today's header cell tinted: {:?}", cell.fill);
-    let bar = rect(&rt, "cal-today-bar");
-    assert!((bar[1] - cell.rect[1]).abs() < 0.5 && (bar[3] - 3.0).abs() < 0.5 && (bar[2] - cell.rect[2]).abs() < 0.5, "a bar along its top: {bar:?} over {:?}", cell.rect);
-    assert!(element(&rt, "cal-day-1").fill.a < 0.01, "another day's isn't");
+    // Today is its date's filled circle and the now line, no tint or bar
+    // besides: the events keep the colour.
+    assert!(element(&rt, "cal-day-2").fill.a < 0.01 && rt.find("cal-today-bar").is_none());
     assert!(is(element(&rt, "cal-date-2").fill, t.accent, 1.0), "its date a filled circle");
     assert_eq!(text_in(&rt, "cal-date-2").text_color, Some(Color::WHITE));
     assert_eq!(text_in(&rt, "cal-date-0").text_color, Some(t.tertiary), "Monday has gone by");
     assert_eq!(text_in(&rt, "cal-date-1").text_color, Some(t.tertiary));
     assert_eq!(text_in(&rt, "cal-date-3").text_color, Some(t.text), "Thursday is to come");
-    // Its column and its strip of the all-day band, tinted.
+    // No tint down its column or its strip of the all-day band; the now
+    // line crosses it alone.
+    assert!(rt.find("cal-today-col").is_none() && rt.find("allday-today").is_none());
     let cols = rect(&rt, "cal-cols");
-    let column = element(&rt, "cal-today-col");
-    assert!((column.rect[0] - (cols[0] + 2.0 * cols[2] / 5.0)).abs() < 1.0 && (column.rect[2] - cols[2] / 5.0).abs() < 1.0, "{:?} in {cols:?}", column.rect);
-    assert!(is(column.fill, t.accent, 0.07));
-    assert!(is(element(&rt, "allday-today").fill, t.accent, 0.07));
+    let now = rect(&rt, "cal-now");
+    assert!((now[0] - (cols[0] + 2.0 * cols[2] / 5.0)).abs() < 1.0 && (now[2] - cols[2] / 5.0).abs() < 1.0, "{now:?} in {cols:?}");
 
     // The month's today is a filled circle too.
     let rt = shown(CalView::Month);

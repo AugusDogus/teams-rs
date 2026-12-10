@@ -68,10 +68,6 @@ pub(crate) fn menu_layer(key: &str, place: crate::menus::Place, panel: El, close
     crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default), None, close)
 }
 
-/// How strongly today's column is tinted in the accent (its header cell
-/// twice this), as the GPUI app's.
-pub(crate) const TODAY_TINT: f32 = 0.07;
-
 /// The time grid's height in the default window, taken for its height
 /// until it is laid out.
 const BODY_GUESS: f32 = 600.0;

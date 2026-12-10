@@ -217,14 +217,14 @@ fn the_now_line_moves_on_the_poll_clock() {
         let p = pill(rt);
         rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{p}/")) && e.text.is_some()).and_then(|e| e.text)
     };
-    assert_eq!(pill_text(&rt).as_deref(), Some("10:20 AM"));
+    assert_eq!(pill_text(&rt).as_deref(), Some("10:20"), "the time alone, on the line's own colour");
     for _ in 0..60 * 3 {
         rt.frame(1.0);
     }
     settle(&mut rt);
     let y1 = rect(&rt, "cal-now")[1];
     assert!((y1 - y0 - 3.0 * HOUR_H / 60.0).abs() < 0.2, "three minutes on: {y0} to {y1}");
-    assert_eq!(pill_text(&rt).as_deref(), Some("10:23 AM"));
+    assert_eq!(pill_text(&rt).as_deref(), Some("10:23"));
     assert_eq!(rt.state.ui.cal.now.minute(), 23);
 }
 
