@@ -447,6 +447,9 @@ fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
     // planning stands alone.
     assert_eq!(pairing.conflict.as_deref(), Some("2 overlapping · 10:00 – 11:00 AM"));
     assert!(customer.in_conflict && !item("fx-ev-planning").in_conflict);
+    // An all-day meeting over several days is on each, every row its own.
+    let offsite = testing::keys(&rt, "agenda-event-fx-ev-offsite");
+    assert!(offsite.len() >= 2 && offsite.iter().collect::<std::collections::HashSet<_>>().len() == offsite.len(), "{offsite:?}");
     // A row opens its meeting.
     let mut rt = rt;
     tap(&mut rt, "agenda-event-fx-ev-pairing");

@@ -237,7 +237,16 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     if items.is_empty() {
         list = list.child(text("Nothing in the days shown.").key("agenda-empty").font(look::XSMALL).color(t.tertiary).px(8.0).pt(8.0).wrap());
     }
+    // An all-day meeting is listed on each day it spans: its rows after
+    // the first are keyed by their place among them.
+    let mut listed: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for item in &items {
+        let again = listed.entry(item.id.as_str()).or_insert(0);
+        let key = match *again {
+            0 => format!("agenda-event-{}", item.id),
+            n => format!("agenda-event-{}-day{n}", item.id),
+        };
+        *again += 1;
         if let Some(heading) = &item.heading {
             list = list.child(text(heading).font(look::XSMALL_MEDIUM).color(t.sidebar_muted).px(8.0).pt(10.0).pb(4.0));
         }
@@ -246,7 +255,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         if let Some(conflict) = &item.conflict {
             list = list.child(text(conflict).font(look::XSMALL_MEDIUM).color(t.warning).px(8.0).pt(6.0).pb(3.0));
         }
-        list = list.child(item_row(item, t));
+        list = list.child(item_row(item, key, t));
     }
     let shade = long.then(|| el().key("agenda-shade").pin(Some(0.0), None, Some(0.0), Some(0.0)).h(28.0).gradient(t.sidebar.alpha(0.0), t.sidebar).inert());
     let framed = el().w_full().grow(1.0).min_h(0.0).child(list.h_full()).children(shade);
@@ -255,7 +264,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
 
 /// One meeting's row: its bar, its whole title (on two lines if it needs
 /// them) with Join beside it, then when and how you answered.
-fn item_row(item: &AgendaItem, t: &Look) -> El {
+fn item_row(item: &AgendaItem, key: String, t: &Look) -> El {
     let k = &t.kit;
     // The meeting's bar: its calendar's colour once accepted (or yours),
     // a quiet one while an answer is owed; called off, none, as it has no
@@ -317,6 +326,6 @@ fn item_row(item: &AgendaItem, t: &Look) -> El {
         return line.key("agenda-nothing-left");
     }
     let id = item.id.clone();
-    k.interactive(line.key(format!("agenda-event-{}", item.id)).role("button").label(format!("{}, {}", t.shown(&item.title), item.when)).focusable(true))
+    k.interactive(line.key(key).role("button").label(format!("{}, {}", t.shown(&item.title), item.when)).focusable(true))
         .on_press(move |s: &mut Teams| s.open_event_by_id(&id))
 }
