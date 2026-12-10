@@ -396,3 +396,79 @@ fn a_scrolled_list_pins_its_section_and_shades_its_foot_while_rows_go_on() {
     assert!(rt.find("sidebar-pinned").is_none());
     assert_eq!(edge(&rt), 0.0);
 }
+
+// S22: the calendar's sidebar agenda: its title and the days it covers,
+// "Now", each answer with its mark, overlapping meetings as a group, what
+// was called off struck through, and Join on a meeting about to start.
+#[test]
+fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
+    use teams_model::calendar::CalView;
+    let mut s = testing::calendar::shown(CalView::WorkWeek);
+    s.m.write().prefs.calendar_agenda_open = Some(true);
+    // The customer call, three minutes off (the fixtures' clock reads 10:20).
+    let soon = |h: u32, m: u32| testing::calendar::today().and_hms_opt(h, m, 0).and_then(|t| t.and_local_timezone(chrono::Local).single()).expect("a local time");
+    for e in s.m.write().calendar.events.iter_mut() {
+        match e.id.as_str() {
+            "fx-ev-customer" => (e.start, e.end) = (Some(soon(10, 23)), Some(soon(11, 0))),
+            // An invitation not answered yet.
+            "fx-ev-interview" => e.response = Some("NotResponded".into()),
+            _ => {}
+        }
+    }
+    let rt = shown(s);
+    assert_eq!(texts_in(&rt, "agenda-title"), ["Upcoming", "from now to Fri, Oct 30"]);
+    let items = rt.state.agenda_items();
+    let item = |id: &str| items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("no {id} in the agenda"));
+    assert_eq!(items.first().and_then(|i| i.heading.as_deref()), Some("Today"));
+    assert!(items.iter().all(|i| i.id != "fx-ev-standup"), "what has ended today is left out");
+    assert!(items.iter().any(|i| i.heading.as_deref() == Some("Tomorrow · Thu, Oct 29")));
+    // On now: said so, and yours.
+    let pairing = item("fx-ev-pairing");
+    assert!(pairing.now && pairing.response == "Yours" && pairing.when == "10:00 – 10:45 AM", "{pairing:?}");
+    assert!(part_of(&rt, "agenda-event-fx-ev-pairing", "agenda-now").is_some(), "Now is on its row");
+    // About to start, with a link: Join on its row, on the title's line.
+    let customer = item("fx-ev-customer");
+    assert!(customer.join.is_some() && !customer.now, "{customer:?}");
+    let join = part(&rt, "agenda-event-fx-ev-customer", "agenda-join-fx-ev-customer");
+    assert_eq!(join.label.as_deref(), Some("Join Customer call"));
+    // A meeting hours off has none.
+    assert!(item("fx-ev-office").join.is_none());
+    assert!(part_of(&rt, "agenda-event-fx-ev-office", "agenda-join-fx-ev-office").is_none());
+    // The answers, each in its word.
+    assert_eq!(item("fx-ev-office").response, "Tentative");
+    assert_eq!(item("fx-ev-interview").response, "Not answered");
+    assert_eq!(item("fx-ev-planning").response, "Declined");
+    assert_eq!(texts_in(&rt, "agenda-event-fx-ev-office").last().map(String::as_str), Some("Tentative"));
+    // Office hours and the interview share a time: a group, headed once.
+    let (office, interview) = (item("fx-ev-office"), item("fx-ev-interview"));
+    assert_eq!(office.conflict.as_deref(), Some("2 overlapping · 1:30 – 2:30 PM"));
+    assert!(office.in_conflict && interview.in_conflict && interview.conflict.is_none());
+    // So do Pairing and the customer call moved onto it; Thursday's
+    // planning stands alone.
+    assert_eq!(pairing.conflict.as_deref(), Some("2 overlapping · 10:00 – 11:00 AM"));
+    assert!(customer.in_conflict && !item("fx-ev-planning").in_conflict);
+    // A row opens its meeting.
+    let mut rt = rt;
+    tap(&mut rt, "agenda-event-fx-ev-pairing");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_modal.is_some() || rt.state.ui.layers.event_flyout.is_some(), "the meeting opens");
+}
+
+// S22: another week's agenda is headed "Agenda" with its days, and says
+// when the days shown hold nothing.
+#[test]
+fn another_week_s_agenda_is_headed_by_its_days_and_says_when_it_is_empty() {
+    use teams_model::calendar::CalView;
+    let mut s = testing::calendar::shown(CalView::WorkWeek);
+    s.m.write().prefs.calendar_agenda_open = Some(true);
+    s.m.write().calendar.events.clear();
+    let mut rt = shown(s);
+    // Today with nothing left still has its heading.
+    assert_eq!(texts_in(&rt, "calendar-agenda"), ["Today", "Nothing left today"]);
+    tap(&mut rt, "cal-next");
+    settle(&mut rt);
+    rt.update(|s, _| s.m.write().calendar.events.clear());
+    settle(&mut rt);
+    assert_eq!(texts_in(&rt, "agenda-title"), ["Agenda", "Mon, Nov 2 – Fri, Nov 6"]);
+    assert_eq!(texts_in(&rt, "calendar-agenda"), ["Nothing in the days shown."]);
+}
