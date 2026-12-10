@@ -361,13 +361,30 @@ fn the_sidebars_people_have_their_faces_asked_for_after_each_refresh() {
 fn an_empty_sidebar_says_why_only_offline() {
     let rt = testing::runtime(testing::no_cache());
     assert!(rt.find("sidebar-note").is_some(), "offline, with nothing cached");
+    // Online, the list's place says the chats are on their way, from the
+    // first frame; left empty it was a black column for as long as the
+    // first list took (2026-12-09).
     let (s, _net) = online(testing::no_cache(), Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.load_updates(false));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("sidebar-note").is_none());
+    assert_eq!(testing::element(&rt, "sidebar-first-load-note").text.as_deref(), Some("Loading your chats…"));
+    assert!(rt.find("sidebar-first-loader").is_some());
     rt.frame(0.3);
     rt.frame(1.0 / 60.0);
-    assert!(rt.find("sidebar-note").is_none(), "online the list waits");
-    assert!(rt.find("sidebar-loading").is_some(), "under the header's spinner");
+    assert!(rt.find("sidebar-loading").is_none(), "one loader, not the header's too");
+    // It didn't come: said, and asked for again.
+    rt.update_if(|s, _| s.on_updates(true, Err(anyhow::anyhow!("no network"))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(testing::element(&rt, "sidebar-first-load-note").text.as_deref(), Some("Your chats didn't load. Trying again shortly."));
+    assert!(rt.find("sidebar-first-loader").is_none());
+    // It came, with nobody in it: the list, and nothing said in its place.
+    let empty: teams_core::api::models::UpdatesResponse =
+        serde_json::from_value(json!({"chats": [], "teams": [], "metadata": {"syncToken": "t1", "isPartialData": false}})).unwrap_or_else(|e| panic!("{e}"));
+    rt.update_if(|s, _| s.on_updates(true, Ok(empty)));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("sidebar-first-load").is_none(), "the note goes once a first list has landed");
 }
 
 #[test]

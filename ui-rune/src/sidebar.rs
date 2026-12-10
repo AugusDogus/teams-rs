@@ -40,6 +40,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .wrap()
             .w_full(),
         )
+    } else if model.sidebar.is_empty() && model.sync.updates.cold_at.is_none() {
+        first_load(s, model.sync.updates.fetch != crate::sync::Fetch::Idle, t)
     } else {
         sidebar_rows::list(s)
     };
@@ -57,6 +59,25 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(body)
         .children(crate::activity::stack(s, t))
         .child(footer(s, t))
+}
+
+/// The list's place in a window that is online and has no list yet (a
+/// first start, or a cache that didn't parse): that the chats are on
+/// their way, or that they didn't come and are asked for again (the notice
+/// has the reason). Left empty, it was a black column over the foot's
+/// avatar for the five seconds the first list took (Augie, 2026-12-09).
+fn first_load(s: &Teams, on_its_way: bool, t: &Look) -> El {
+    let note = if on_its_way { "Loading your chats…" } else { "Your chats didn't load. Trying again shortly." };
+    col()
+        .key("sidebar-first-load")
+        .w_full()
+        .grow(1.0)
+        .px(16.0)
+        .gap(10.0)
+        .items_center()
+        .justify_center()
+        .children(on_its_way.then(|| loader(s, "sidebar-first-loader", 16.0, t)))
+        .child(text(note).key("sidebar-first-load-note").font(look::NOTE).color(t.tertiary).wrap())
 }
 
 /// A kit icon button: ghost and muted, 24 points, labelled, its tooltip
@@ -97,7 +118,8 @@ fn filter_row(s: &Teams, t: &Look) -> El {
         .build(k).key("act-new").size(32.0, 32.0).radius(k.radius.md).outline(1.0, -1.0, t.border);
     row().key("sidebar-search-row").w_full().h(43.0).shrink_by(0.0).px(PANE_PAD).gap(6.0).items_center()
         .child(search)
-        .children(s.updates_loading().then(|| loader(s, "sidebar-loading", 13.0, t)))
+        // (The first list has its own loader, in the list's place.)
+        .children((s.updates_loading() && !(s.m.read().sidebar.is_empty() && s.m.read().sync.updates.cold_at.is_none())).then(|| loader(s, "sidebar-loading", 13.0, t)))
         .child(new_chat)
 }
 
