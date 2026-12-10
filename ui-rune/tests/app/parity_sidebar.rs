@@ -472,3 +472,72 @@ fn another_week_s_agenda_is_headed_by_its_days_and_says_when_it_is_empty() {
     assert_eq!(texts_in(&rt, "agenda-title"), ["Agenda", "Mon, Nov 2 – Fri, Nov 6"]);
     assert_eq!(texts_in(&rt, "calendar-agenda"), ["Nothing in the days shown."]);
 }
+
+/// The Activity view over the feed dated from now back.
+fn dated_activity() -> Teams {
+    let mut s = activity();
+    s.on_activity(Ok((testing::fixture_feed_dated(), Vec::new())));
+    s
+}
+
+// S19, S20: the feed under its days' headings, a run of one person's
+// reactions as one row until opened, a badge for what each row is, where
+// it was heading its words, a picture said as one, and a notice from
+// nobody the window knows on the meeting's disc.
+#[test]
+fn the_feed_has_day_headings_reaction_runs_badges_and_where_each_was() {
+    use teams_rune::activity::FeedItem;
+    let mut rt = shown(dated_activity());
+    let ids: Vec<String> = rt.state.m.read().activity.rows.iter().map(|a| a.id.clone()).collect();
+    assert_eq!(ids.len(), 7);
+    assert_eq!(
+        rt.state.feed_list(),
+        vec![FeedItem::Heading("Today"), FeedItem::Row(0), FeedItem::Heading("Yesterday"), FeedItem::Run(vec![1, 2, 3]), FeedItem::Row(4), FeedItem::Heading("Earlier"), FeedItem::Row(5), FeedItem::Row(6)]
+    );
+    assert_eq!(testing::keys(&rt, "feed-day-"), ["feed-day-today", "feed-day-yesterday", "feed-day-earlier"]);
+    let row = |ix: usize| format!("activity-{}", ids[ix]);
+    let words = |rt: &Runtime<Teams>, key: &str| part(rt, key, "activity-words");
+    // A mention: the accent's @ on its picture, your name left off its
+    // words, which have a second line of their own.
+    assert!(part_of(&rt, &row(0), "activity-badge").is_some(), "a mention is badged");
+    assert_eq!(part(&rt, &row(0), "activity-badge").fill, Look::current().accent);
+    let said = words(&rt, &row(0));
+    assert!(said.text.as_deref().is_some_and(|w| w.starts_with("Design review · can you check the spacing tokens")), "{:?}", said.text);
+    let one_line = words(&rt, &row(6)).rect[3];
+    assert!(said.rect[3] > one_line * 1.5, "what was said to you has two lines where it needs them: {} against {one_line}", said.rect[3]);
+    assert!(testing::element(&rt, &row(0)).rect[3] > testing::element(&rt, &row(6)).rect[3], "and its row is taller for it");
+    assert_eq!(texts_in(&rt, &row(0))[..2], ["Lena Hoffmann".to_owned(), "mentioned you".to_owned()]);
+    // Today's row says how long ago; yesterday's the time; last week's the date.
+    assert_eq!(part(&rt, &row(0), "activity-time").text.as_deref(), Some("3m"));
+    assert_eq!(part(&rt, &row(4), "activity-time").text.as_deref(), Some("11:30 AM"));
+    let last_week = (chrono::Local::now() - chrono::Duration::days(7)).format("%b %-d").to_string();
+    assert_eq!(part(&rt, &row(6), "activity-time").text.as_deref(), Some(last_week.as_str()));
+    // The times share the row's trailing edge.
+    let edge = |key: &str| { let r = part(&rt, key, "activity-time").rect; r[0] + r[2] };
+    assert!((edge(&row(0)) - edge(&row(6))).abs() < 0.5, "one column of times");
+    // Mira's three reactions are one row: how many, the faces given, and
+    // the latest's words after where it was.
+    let run = format!("activity-run-{}", ids[1]);
+    assert_eq!(texts_in(&rt, &run)[..2], ["Mira Okafor".to_owned(), "reacted ×3".to_owned()]);
+    assert_eq!(words(&rt, &run).text.as_deref(), Some("Chat with you · Thanks. Ping me if anything moves."));
+    assert!(part_of(&rt, &run, "activity-badge").is_none(), "a reaction asks nothing: no badge");
+    assert!(rt.find(&row(2)).is_none(), "its rows are folded into it");
+    // A reply that was a picture alone says so; a reply is badged quietly.
+    assert_eq!(texts_in(&rt, &row(4)).last().map(String::as_str), Some("A picture"));
+    let reply = part(&rt, &row(4), "activity-badge").fill;
+    assert!(!same(reply, Look::current().accent) && reply.a == 1.0, "a reply's badge is a quiet, opaque disc");
+    // An invitation: its verb short, the meeting named under it.
+    assert_eq!(texts_in(&rt, &row(5))[..2], ["Someone Unknown".to_owned(), "invited you".to_owned()]);
+    assert_eq!(words(&rt, &row(5)).text.as_deref(), Some("Meeting · Planning"));
+    // A read row stands back: no dot, its name plain.
+    assert!(part_of(&rt, &row(6), "activity-unread-dot").is_none() && part_of(&rt, &row(0), "activity-unread-dot").is_some());
+    // The list is a column down the middle, no wider than a page reads.
+    let list = testing::element(&rt, "activity").rect;
+    assert!(list[2] <= 760.5, "the feed is {} wide", list[2]);
+    // Pressed, the run opens into its rows.
+    tap(&mut rt, &run);
+    settle(&mut rt);
+    assert!(rt.find(&run).is_none() && rt.find(&row(1)).is_some() && rt.find(&row(3)).is_some(), "the run's rows are listed");
+    assert_eq!(texts_in(&rt, &row(2))[..2], ["Mira Okafor".to_owned(), "reacted".to_owned()]);
+    assert!(rt.state.ui.shell.view == AppView::Activity, "opening a run goes nowhere");
+}

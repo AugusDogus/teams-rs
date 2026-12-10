@@ -19,6 +19,7 @@
 //! happened, the feed's horizon as the view opens) isn't asked for at
 //! all, and the row stays unread as the service still has it.
 
+mod feed;
 mod stack;
 mod view;
 
@@ -34,6 +35,7 @@ use teams_model::activity::{
 use teams_model::sidebar::SidebarTree;
 use teams_model::{AppView, ChatVm, SideRow};
 
+pub use feed::{FEED_MAX_W, FeedItem};
 pub use stack::stack;
 pub use view::{mark_all, tabs, view};
 
@@ -74,6 +76,9 @@ pub struct ActivityUi {
     pub stack_open: bool,
     /// The card under the pointer, whose dismiss shows.
     pub hovered_card: Option<String>,
+    /// The runs of one person's reactions opened into their rows, by the
+    /// id of each run's first row.
+    pub runs_open: HashSet<String>,
 }
 
 /// Whether a read mark was asked for by the user, or goes with something

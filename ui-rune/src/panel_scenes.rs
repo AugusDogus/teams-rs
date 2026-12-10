@@ -158,6 +158,51 @@ pub fn fixture_feed() -> Vec<Message> {
     ]
 }
 
+/// An invented feed dated from now back: a mention today, Mira's three
+/// reactions and a picture reply yesterday, an invitation from nobody the
+/// window knows and a read reply last week (the feed's day headings go
+/// by the system's clock).
+pub fn fixture_feed_dated() -> Vec<Message> {
+    let now = chrono::Local::now();
+    let noon = |ago: i64, minutes: i64| {
+        let day = (now - chrono::Duration::days(ago)).date_naive();
+        day.and_hms_opt(12, 0, 0).and_then(|n| n.and_local_timezone(chrono::Local).single()).unwrap_or(now) - chrono::Duration::minutes(minutes)
+    };
+    let row = |when: chrono::DateTime<chrono::Local>, read: bool, mut activity: serde_json::Value| {
+        activity["activityTimestamp"] = serde_json::Value::from(when.to_rfc3339());
+        feed_message(&when.timestamp_millis().to_string(), read, activity)
+    };
+    let reaction = |minutes: i64, key: &str, said: &str| {
+        row(noon(1, minutes), false, serde_json::json!({
+            "activityType": "reactionInChat", "activitySubtype": key, "sourceThreadId": "19:fx-me_fx-mira@unq.gbl.spaces", "sourceMessageId": format!("17932401000{minutes}"),
+            "sourceUserId": "8:orgid:fx-mira", "sourceUserImDisplayName": "Mira Okafor", "messagePreview": said
+        }))
+    };
+    vec![
+        row(now - chrono::Duration::minutes(3), false, serde_json::json!({
+            "activityType": "mentionInChat", "activitySubtype": "person", "sourceThreadId": crate::scenes::DESIGN_REVIEW, "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
+            "sourceUserImDisplayName": "Lena Hoffmann", "sourceThreadTopic": "Design review",
+            "messagePreview": "Alex Brandt can you check the spacing tokens before the review on Thursday, and say which of the three header heights we are keeping so the comparison build can be cut today?"
+        })),
+        reaction(1, "heart", "Thanks. Ping me if anything moves."),
+        reaction(2, "like", "The checklist is done."),
+        reaction(3, "heart", "Sent the notes."),
+        row(noon(1, 30), false, serde_json::json!({
+            "activityType": "replyToReply", "sourceThreadId": INCIDENTS, "sourceMessageId": "1761740600000", "sourceReplyChainId": INCIDENT_POST, "sourceUserId": "8:orgid:fx-tomas",
+            "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "image", "sourceThreadTopic": "Incidents"
+        })),
+        row(noon(6, 0), false, serde_json::json!({
+            "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar",
+            "sourceUserImDisplayName": "Someone Unknown", "messagePreview": "Planning", "sourceAppDisplayName": "Calendar",
+            "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFXplanning%3D&orderBy=1"
+        })),
+        row(noon(7, 0), true, serde_json::json!({
+            "activityType": "reply", "sourceThreadId": INCIDENTS, "sourceMessageId": "1761747500000", "sourceReplyChainId": "1761747200000", "sourceUserId": "8:orgid:fx-sam",
+            "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
+        })),
+    ]
+}
+
 /// An invented followed-threads stream: the Incidents thread, unread.
 pub fn fixture_followed() -> Vec<Message> {
     vec![feed_message(
@@ -221,6 +266,14 @@ pub fn scene_sidebar_drag(s: &mut Teams) {
         dragging: true,
         over: Some("c-19:fx-ops-standup@thread.v2".to_owned()),
     });
+}
+
+/// The feed over rows dated from now back: its day headings, a run of
+/// reactions folded, a mention's second line.
+pub fn scene_activity_days(s: &mut Teams) {
+    *s = activity();
+    s.on_activity(Ok((fixture_feed_dated(), Vec::new())));
+    *s = crate::scenes::with_pictures(std::mem::replace(s, crate::scenes::fixtures()), crate::scenes::reaction_art());
 }
 
 pub fn scene_activity_unread(s: &mut Teams) {

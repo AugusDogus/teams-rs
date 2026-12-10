@@ -46,11 +46,16 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     assert_eq!(ids, [MIRA_REACTION, LENA_MENTION, TOMAS_REPLY, INVITE, SAM_REPLY_READ]);
     let drawn: Vec<String> = keys(&rt, "activity-1").into_iter().collect();
     assert_eq!(drawn, ids.iter().map(|id| format!("activity-{id}")).collect::<Vec<_>>(), "drawn in that order");
-    // A 1:1's reaction names no place; a group's mention its title; a
-    // channel's reply the channel.
-    assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Mira Okafor".to_owned(), "reacted to your message".to_owned()]);
-    assert_eq!(texts_in(&rt, &format!("activity-{LENA_MENTION}"))[1], "mentioned you in Design review");
-    assert_eq!(texts_in(&rt, &format!("activity-{TOMAS_REPLY}"))[1], "replied in Incidents");
+    // The first line says who did what; where it was heads the words
+    // under it: a 1:1 is a chat with you, a group its title, a channel's
+    // reply the channel (the GPUI app's rows).
+    let words = |id: &str| texts_in(&rt, &format!("activity-{id}")).last().cloned().unwrap_or_default();
+    assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Mira Okafor".to_owned(), "reacted".to_owned()]);
+    assert_eq!(words(MIRA_REACTION), "Chat with you · Thanks. Ping me if anything moves.");
+    assert_eq!(texts_in(&rt, &format!("activity-{LENA_MENTION}"))[1], "mentioned you");
+    assert_eq!(words(LENA_MENTION), "Design review · can you check the spacing tokens?", "the mention's words start after your name");
+    assert_eq!(texts_in(&rt, &format!("activity-{TOMAS_REPLY}"))[1], "replied");
+    assert_eq!(words(TOMAS_REPLY), "Incidents · Yes, it times out at 30 s. Raising the limit for this one.");
     // The followed thread with an unread reply appears in the sidebar.
     assert!(rt.find(&format!("thread-{INCIDENTS}-{INCIDENT_POST}")).is_some());
     assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_none());

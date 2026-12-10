@@ -6,15 +6,13 @@
 //! (`reminders::alerts_tab`). The top bar carries the tabs, each with
 //! its count, and Mark all as read while the feed has unread rows.
 
-use std::borrow::Cow;
-
-use rune::{El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
+use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
-use teams_model::activity::{ActivityKind, ActivityTab, ActivityVm, FollowedThread};
+use teams_model::activity::{ActivityTab, FollowedThread};
 use teams_model::ChatVm;
 use teams_model::vm::rel_time;
 
-use crate::avatar::{self, Face};
+use crate::avatar::Face;
 use crate::look::{self, Look};
 use crate::media::{Pic, Region};
 use crate::state::{Pane, Teams};
@@ -31,13 +29,11 @@ const VERB: TextStyle = look::LABEL;
 const PREVIEW: TextStyle = look::ROW_PREVIEW;
 const AGE: TextStyle = look::AGE;
 const SECTION: TextStyle = look::SECTION;
-/// A reaction's picture after the verb (the GPUI app's 16 px).
-const FACE: f32 = 16.0;
 
 /// The view, under the top bar.
 pub fn view(s: &Teams, t: &Look) -> El {
     match s.ui.activity.tab {
-        ActivityTab::Feed => feed(s, t),
+        ActivityTab::Feed => super::feed::feed(s, t),
         ActivityTab::Unread => unread_tab(s, t),
         ActivityTab::Alerts => crate::reminders::alerts_tab(s, t),
     }
@@ -46,89 +42,6 @@ pub fn view(s: &Teams, t: &Look) -> El {
 /// A line across the view's middle, for a list with nothing in it.
 fn empty(key: &str, line: &str, t: &Look) -> El {
     col().key(key).w_full().grow(1.0).min_h(0.0).center().px(24.0).child(text(line).font(look::NOTE).color(t.tertiary).wrap())
-}
-
-/// The feed: a row per activity, newest first. Unread threads are listed
-/// beside it in the sidebar.
-fn feed(s: &Teams, t: &Look) -> El {
-    let rows = &s.m.read().activity.rows;
-    if rows.is_empty() {
-        let line = if !s.svc.online() {
-            "The activity feed isn't cached: this window is offline, showing teams-client's cache."
-        } else if s.m.read().activity.fetch != crate::sync::Fetch::Idle {
-            "Loading activity…"
-        } else {
-            "Nothing here yet: mentions, reactions and replies to you will show up here."
-        };
-        return empty("activity", line, t);
-    }
-    let list = col()
-        .key("activity-rows")
-        .w_full()
-        .py(6.0)
-        .growth(GrowthSpec::default())
-        .virtual_rows(rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), activity_row)
-        .virtual_rows_version(s.m.read().activity.rev)
-        .on_visible_rows(|s: &mut Teams, rows| s.on_activity_rows(rows));
-    let scroller = col().key("activity").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
-    let surface = crate::scrollbar::Surface::Activity;
-    let scroller = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroller));
-    col().key("activity-view").w_full().grow(1.0).min_h(0.0).child(scroller)
-}
-
-fn row_key(s: &Teams, i: usize) -> String {
-    match s.m.read().activity.rows.get(i) {
-        Some(a) => format!("activity-{}", a.id),
-        // Past the end: the count and the rows come from the same state.
-        None => format!("gone-{i}"),
-    }
-}
-
-/// One feed row, 56 pt tall: the unread dot, the actor's face, what they
-/// did and where (a reaction's emoji after it), the message's preview, and
-/// how long ago.
-fn activity_row(s: &Teams, i: usize) -> El {
-    let key = row_key(s, i);
-    let m = s.m.read();
-    let Some(a) = m.activity.rows.get(i) else { return col().key(key).h(ROW_H) };
-    let t = Look::current();
-    let actor_id = a.actor_id.clone().unwrap_or_default();
-    let picture = s.m.read().media.picture(&Pic::Avatar(actor_id.clone()));
-    let (verb, reaction) = s.activity_verb(a);
-    // A reaction is drawn in Teams' own art, the picture its message's
-    // chip shows (the GPUI app's `reaction_face`, never the system's emoji
-    // font), so whether that art has come is part of the row.
-    let reaction = reaction.map(|k| teams_model::reactions::reaction_key(&k));
-    let art = reaction.as_deref().is_some_and(|k| s.m.read().media.picture(&crate::reactions::reaction_pic(k)).is_some());
-    let age = rel_time(&a.when);
-    let known = s.known_names(Pane::Main);
-    let version = ((&a.id, a.read, &a.actor, &a.preview), &verb, (&reaction, art, s.m.read().emoji.rev), &age, picture.is_some(), (t.rev, known.len()));
-    memo(key.clone(), version, || {
-        let face = reaction.as_deref().map(|k| crate::reactions::chips::face(k, FACE, &s.m.read().emoji, &s.m.read().media));
-        let line = row()
-            .gap(6.0)
-            .items_center()
-            .min_w(0.0)
-            // An unread row's actor is firm and bright, a read one's
-            // plain (the GPUI app's: the dot was the only difference).
-            .child(t.name(&a.actor).font(if a.read { VERB } else { ACTOR }).color(if a.read { t.secondary } else { t.text }))
-            .child(text(&verb).font(VERB).color(if a.read { t.tertiary } else { t.secondary }).truncate().shrink().min_w(0.0))
-            .children(face);
-        let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(line);
-        if !a.preview.is_empty() {
-            words = words.child(text(t.scrubbed(&known, &a.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
-        }
-        let id = a.id.clone();
-        let inner = t
-            .kit
-            .interactive(row().key("activity-press").role("button").label(format!("{} {verb}", t.shown(&a.actor))).w_full().h_full().px(10.0).gap(10.0).items_center().radius(t.kit.radius.lg))
-            .child(dot(!a.read, &t))
-            .child(avatar::person(&a.actor, &actor_id, picture.as_ref(), 36.0))
-            .child(words)
-            .children(age.as_ref().map(|age| text(age).font(AGE).color(t.tertiary)))
-            .on_press_tx(move |s: &mut Teams, tx| s.open_activity(&id, tx));
-        col().key(key).w_full().h(ROW_H).px(8.0).py(2.0).child(inner)
-    })
 }
 
 /// The 7 pt unread dot (the accent, the kit's `RowStatus::Unread`), or
@@ -245,25 +158,6 @@ pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {
 }
 
 impl Teams {
-    /// The feed shows rows `rows`: their actors' faces are wanted, and
-    /// the reactions' art.
-    fn on_activity_rows(&mut self, rows: std::ops::Range<usize>) -> bool {
-        let pics: Vec<Pic> = {
-            let m = self.m.read();
-            let end = (rows.end + 4).min(m.activity.rows.len());
-            let start = rows.start.saturating_sub(4).min(end);
-            let near = &m.activity.rows[start..end];
-            let faces = near.iter().filter_map(|a: &ActivityVm| a.actor_id.clone()).map(Pic::Avatar);
-            let reactions = near.iter().filter_map(|a| match &a.kind {
-                ActivityKind::Reaction { key } => Some(crate::reactions::reaction_pic(&teams_model::reactions::reaction_key(key))),
-                _ => None,
-            });
-            faces.chain(reactions).collect()
-        };
-        self.show_activity_faces(pics);
-        false
-    }
-
     /// The Activity view's faces in view (`pics`) and the stack's, wanted
     /// and kept in view.
     pub(crate) fn show_activity_faces(&mut self, mut pics: Vec<Pic>) {
