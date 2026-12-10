@@ -130,7 +130,7 @@ pub fn panel(s: &Teams, t: &Look) -> Option<El> {
         // Their presence, ringed in the panel's ground at the face's foot,
         // where the service has said.
         if availability.is_some() {
-            face = face.child(col().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability.as_deref(), t)).border(2.0, t.sidebar).pin(None, None, Some(-1.0), Some(-1.0)));
+            face = face.child(crate::people::badge(availability.as_deref(), 11.0, t.sidebar, t).pin(None, None, Some(-1.0), Some(-1.0)));
         }
         let mut name_line = row().min_w(0.0).gap(6.0).items_center().child(t.name(name).font(NAME).color(if present { t.sidebar_text } else { t.tertiary }).truncate().min_w(0.0).shrink());
         if ours {

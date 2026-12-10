@@ -51,6 +51,10 @@ pub struct Bar {
     pub own: bool,
     /// The bar hangs from the bubble's right edge.
     pub from_right: bool,
+    /// A layer is open over the window (the message's own menu or
+    /// picker): the bar stays put under it, as the GPUI app's does, and
+    /// is not lifted over what is drawn after it.
+    pub under_layer: bool,
 }
 
 impl Teams {
@@ -75,7 +79,7 @@ impl Teams {
                 (k, mine)
             })
             .collect();
-        Some(Bar { faces, own: m.from_me, from_right })
+        Some(Bar { faces, own: m.from_me, from_right, under_layer: self.ui.layers.top().is_some() })
     }
 
     /// Whether a layer the bar opened for `msg` is open over it.
@@ -183,9 +187,13 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         .radius(k.radius.lg)
         .fill(k.c.surface_raised)
         .border(1.0, k.c.border_base)
-        .raise()
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_bar_hover(pane, &id, inside))
         .hover_delays(Duration::ZERO, GRACE);
+    // Over the rows around its message; under a layer open over the
+    // window (lifted, it was drawn over its own message's menu).
+    if !bar.under_layer {
+        r = r.raise();
+    }
     r = k.elevate(r, &k.elevation.floating);
     r = if bar.from_right { r.pin(None, Some(-22.0), Some(0.0), None) } else { r.pin(Some(0.0), Some(-22.0), None, None) };
     for (i, (key, mine)) in bar.faces.iter().enumerate() {

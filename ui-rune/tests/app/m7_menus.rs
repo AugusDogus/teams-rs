@@ -179,6 +179,23 @@ fn a_held_write_from_a_menu_says_so_once_and_changes_nothing() {
 }
 
 #[test]
+fn a_messages_hover_bar_stays_under_its_open_menu() {
+    let mut rt = shown(showcase());
+    reveal(&mut rt, MINE_LINK);
+    let body = message_text(&rt, MINE_LINK, "b0.0").rect;
+    let (x, y) = (body[0] + 4.0, body[1] + body[3] / 2.0);
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    let message = rt.state.message_in(Pane::Main, MINE_LINK).unwrap_or_else(|| panic!("no message"));
+    assert!(rt.state.bar_for(Pane::Main, &message).is_some_and(|bar| !bar.under_layer), "lifted over the rows around its message");
+    // Its menu open, the bar stays put and is no longer lifted: lifted,
+    // it was drawn over the menu's rows.
+    secondary(&mut rt, x, y);
+    assert!(rt.state.ui.layers.msg_menu.is_some());
+    assert!(rt.state.bar_for(Pane::Main, &message).is_some_and(|bar| bar.under_layer), "under the menu");
+}
+
+#[test]
 fn a_message_menu_offers_what_the_gpui_apps_does() {
     let mut rt = shown(showcase());
     let clipboard = rune::clipboard::memory();

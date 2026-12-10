@@ -169,7 +169,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
         let mut presence = row().key("dm-presence").ml(2.0).gap(6.0).items_center().shrink_by(0.0);
         if known {
             presence = presence
-                .child(rune::el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
+                .child(crate::people::dot(availability, 8.0, t))
                 .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
         }
         let (person, name) = (id.clone(), chat.title.clone());
