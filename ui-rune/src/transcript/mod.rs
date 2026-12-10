@@ -8,6 +8,7 @@
 //! height clear below the last message, as the GPUI app's does. The
 //! transcript is one selection, copied in the GPUI app's format (`copy`).
 
+mod address;
 pub(crate) mod body;
 mod copy;
 mod icons;
@@ -17,6 +18,7 @@ mod links;
 mod parts;
 mod receipts;
 mod row;
+pub(crate) mod scenes;
 mod stand_in;
 mod typing;
 
@@ -199,6 +201,8 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, composer_h, &t));
             }
+            // Where a link goes, in full, while the pointer is on it.
+            area = area.children(crate::html_view::link_tip(s, pane, composer_h, &t));
             // Out of the list's clip: who reacted, over their chip.
             area.children(crate::reactions::chips::people_list(s, pane, &t))
         }

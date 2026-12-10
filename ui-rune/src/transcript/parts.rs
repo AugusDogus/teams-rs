@@ -36,8 +36,9 @@ const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 /// preview is the message's quote text (`q`), its emoji Teams' pictures
 /// from `art` as in the GPUI app; in streamer mode the `known` names in it
 /// are drawn as names (and its emoji as characters, as the GPUI app's
-/// `text_with_names`).
-pub fn reply_card(reply: &ReplyContext, known: &[String], art: crate::html_view::Art, look: &Look) -> El {
+/// `text_with_names`). Our own words quoted (`me` is our name) are headed
+/// "You", as our messages are.
+pub fn reply_card(reply: &ReplyContext, me: &str, known: &[String], art: crate::html_view::Art, look: &Look) -> El {
     let quote_style = look.message_font(QUOTE_TEXT);
     let mut preview: String = reply.preview.chars().take(200).collect();
     if preview.len() < reply.preview.len() {
@@ -60,7 +61,7 @@ pub fn reply_card(reply: &ReplyContext, known: &[String], art: crate::html_view:
                 .pr(8.0)
                 .py(5.0)
                 .gap(1.0)
-                .child(look.name(&reply.author).font(QUOTE_NAME).color(look.secondary))
+                .child(if !me.is_empty() && reply.author == me { text("You") } else { look.name(&reply.author) }.key("q.who").font(QUOTE_NAME).color(look.secondary))
                 .child(if look.streamer {
                     look.with_names(known, &preview, quote_style, look.secondary, Some("q"))
                 } else {

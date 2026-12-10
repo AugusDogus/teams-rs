@@ -34,8 +34,9 @@ pub fn version(previews: &Previews, files: &[FileCard]) -> u64 {
 }
 
 /// `file`'s card, the `n`th of message `msg`'s files, in `pane`'s
-/// transcript.
-pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, t: &Look) -> El {
+/// transcript, no wider than `room` (a narrow pane's: the GPUI app's
+/// `card_room`).
+pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f32, t: &Look) -> El {
     let preview = s.file_preview(file);
     let ext = file.ext.to_uppercase();
     let kind = match &preview {
@@ -62,12 +63,14 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, t: &Loo
         .child(col().grow(1.0).min_w(0.0).shrink().child(text(&file.name).font(k.ty.ui_medium).color(k.c.text_base).truncate()).child(text(kind).font(k.ty.small).color(k.c.text_faint).truncate()))
         .child(download);
     let picture = super::is_picture(file);
+    // What the card's padding and edge leave a picture's box.
+    let inner = (400.0f32.min(room) - 22.0).max(60.0);
     let shown = preview.map(|preview| match preview {
         FilePreview::Text { lines, .. } => text_lines(pane, file, &lines, n, t),
         FilePreview::Sheet(book) => super::sheet::card_grid(&book, t),
-        FilePreview::Picture(p) => picture_box(t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
-        FilePreview::Unavailable(why) => skeleton(&why, picture, t),
-        FilePreview::Loading => skeleton("Loading preview…", picture, t),
+        FilePreview::Picture(p) => picture_box(inner, t).key(format!("file-picture-{msg}-{n}")).role("image").child(el().w_full().h_full().pixels_fit(p.pixels(), SurfaceFit::Fit)),
+        FilePreview::Unavailable(why) => skeleton(&why, picture, inner, t),
+        FilePreview::Loading => skeleton("Loading preview…", picture, inner, t),
     });
     let opened = file.clone();
     // A card on the Kit's first layer, lit under the pointer and while
@@ -76,7 +79,7 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, t: &Loo
         col()
             .key(format!("file-{msg}-{n}"))
             .mt(6.0)
-            .w(if shown.is_some() { 400.0 } else { 300.0 })
+            .w(if shown.is_some() { 400.0f32 } else { 300.0 }.min(room))
             .shrink()
             .min_w(0.0)
             .gap(8.0)
@@ -91,9 +94,10 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, t: &Loo
     .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
 }
 
-/// A picture's box.
-fn picture_box(t: &Look) -> El {
-    col().size(PICTURE_W, PICTURE_H).radius(6.0).clip_rounded(6.0).fill(t.inset)
+/// A picture's box, no wider than `room`, in proportion.
+fn picture_box(room: f32, t: &Look) -> El {
+    let w = PICTURE_W.min(room);
+    col().size(w, PICTURE_H * w / PICTURE_W).radius(6.0).clip_rounded(6.0).fill(t.inset)
 }
 
 /// A text file's first lines as code, "…" under them when there are more.
@@ -108,7 +112,7 @@ fn text_lines(pane: Pane, file: &FileCard, lines: &[String], n: usize, t: &Look)
 
 /// The preview's box (a `picture`'s, or a text file's and a workbook's)
 /// with `label` in it: while it loads, or why it can't show.
-fn skeleton(label: &str, picture: bool, t: &Look) -> El {
-    let boxed = if picture { picture_box(t) } else { col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset) };
+fn skeleton(label: &str, picture: bool, room: f32, t: &Look) -> El {
+    let boxed = if picture { picture_box(room, t) } else { col().w_full().h(PREVIEW_H).radius(6.0).fill(t.inset) };
     boxed.center().child(text(label).font(NOTE).color(t.tertiary).wrap().px(12.0))
 }

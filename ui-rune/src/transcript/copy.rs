@@ -183,6 +183,7 @@ fn piece(book: &CopyBook, run: &Run) -> CopyPiece {
     let Some((m, part)) = run.at.and_then(|(id, part)| Some((book.message(id)?, part))) else {
         return CopyPiece { text, spanning: None, whole: run.whole, heading: None, heading_row: false };
     };
+    let text = if matches!(part, Part::Body(_)) { whole_addresses(text, m) } else { text };
     let lead = message_copy_context(m, &book.names);
     let spanning = match part {
         Part::Header => None,
@@ -204,6 +205,22 @@ fn piece(book: &CopyBook, run: &Run) -> CopyPiece {
         heading: Some(book.heading(m)),
         heading_row: part == Part::Header,
     }
+}
+
+/// `text`, copied out of `m`'s body as drawn, with every address drawn
+/// short in it written out whole (`address::shortened_links`): what is
+/// copied is the address itself (the GPUI app's `expand_short_links`).
+fn whole_addresses(text: String, m: &MessageVm) -> String {
+    if !text.contains('…') || !m.html.contains("<a ") {
+        return text;
+    }
+    let mut out = text;
+    for (short, full) in super::address::shortened_links(&m.html).1 {
+        if out.contains(&short) {
+            out = out.replace(&short, &full);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

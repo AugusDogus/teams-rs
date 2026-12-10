@@ -119,7 +119,8 @@ fn the_receipt_rule_is_the_gpui_apps() {
         .unwrap_or_else(|e| panic!("{e}"))
     };
     let list = vec![message("10", true, false), message("20", false, false), message("30", true, false), message("pending-1", true, true)];
-    assert_eq!(receipt(&list, 3, None), Some(Receipt::Sending), "ours on its way, whatever is known");
+    assert_eq!(receipt(&list, 3, Some(30)), Some(Receipt::Sending), "ours on its way, where Sent will take its place");
+    assert_eq!(receipt(&list, 3, None), None, "no line in a chat with no receipts: it came and went with the send");
     assert_eq!(receipt(&list, 2, None), None);
     assert_eq!(receipt(&list, 1, Some(40)), None, "never someone else's");
     // Our newest is the pending one: the newest they saw keeps its Seen.

@@ -7,7 +7,7 @@
 //! with that link's `previewenabled` false. That changes the service, so
 //! an observer does it only in the notes chat.
 
-use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col};
+use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, icon, row};
 use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
@@ -20,19 +20,24 @@ const TITLE: TextStyle = crate::look::LABEL_STRONG;
 const DESCRIPTION: TextStyle = crate::look::XSMALL;
 const SITE: TextStyle = crate::look::CAPTION;
 
-/// Message `m`'s link previews, each a card.
-pub fn cards(pane: Pane, m: &MessageVm, media: &Media, t: &Look) -> Vec<El> {
-    m.links.iter().enumerate().map(|(n, link)| card(pane, m, n, link, media, t)).collect()
+/// Message `m`'s link previews, each a card no wider than `room`. One
+/// that is a title and a site alone (no picture come, no description) says
+/// little its address doesn't: it is one quiet row, as wide as what it
+/// says, and nothing at all where the message's own words already give
+/// that address.
+pub fn cards(pane: Pane, m: &MessageVm, media: &Media, room: f32, t: &Look) -> Vec<El> {
+    m.links.iter().enumerate().filter_map(|(n, link)| card(pane, m, n, link, media, room, t)).collect()
 }
 
-fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, t: &Look) -> El {
+fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, room: f32, t: &Look) -> Option<El> {
+    let picture = link.picture_url().and_then(|p| media.picture(&Pic::LinkThumb(p)));
+    let slim = picture.is_none() && link.description.is_empty();
+    if slim && (m.html.contains(&link.url) || m.html.contains(&link.url.replace('&', "&amp;"))) {
+        return None;
+    }
     let url = link.url.clone();
     let mut c = col()
         .key(format!("link-{n}"))
-        .mt(6.0)
-        .w(360.0)
-        .max_w(360.0)
-        .shrink()
         .radius(8.0)
         .clip_rounded(8.0)
         .border(1.0, t.border)
@@ -45,14 +50,29 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
                 log::info!("a link preview wasn't opened: {e}");
             }
         });
-    if let Some(picture) = link.picture_url().and_then(|p| media.picture(&Pic::LinkThumb(p))) {
+    c = if slim { c.max_w(SLIM_W.min(room)).shrink() } else { c.mt(6.0).w(CARD_W.min(room)) };
+    if let Some(picture) = picture {
         c = c.child(col().w_full().h(160.0).fill(t.sidebar_item).role("image").pixels_fit(picture.pixels(), SurfaceFit::Fill));
     }
-    let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(&link.title).font(TITLE).color(t.text).max_lines(2));
-    if !link.description.is_empty() {
-        words = words.child(rune::text(&link.description).font(DESCRIPTION).color(t.secondary).max_lines(2));
-    }
-    c = c.child(words.child(rune::text(link.site()).font(SITE).color(t.ghost)));
+    c = c.child(if slim {
+        row()
+            .h(28.0)
+            .pl(9.0)
+            // Room for the cross on one of ours.
+            .pr(if m.from_me { 30.0 } else { 10.0 })
+            .gap(7.0)
+            .items_center()
+            .min_w(0.0)
+            .child(icon(&crate::icons::GLOBE, 13.0).color(t.tertiary))
+            .child(rune::text(&link.title).key("link-title").font(SLIM_TITLE).color(t.text).truncate().min_w(0.0).shrink())
+            .child(rune::text(link.site()).key("link-site").font(SITE).color(t.tertiary).shrink_by(0.0))
+    } else {
+        let mut words = col().px(10.0).py(8.0).gap(2.0).min_w(0.0).child(rune::text(&link.title).font(TITLE).color(t.text).max_lines(2));
+        if !link.description.is_empty() {
+            words = words.child(rune::text(&link.description).font(DESCRIPTION).color(t.secondary).max_lines(2));
+        }
+        words.child(rune::text(link.site()).font(SITE).color(t.ghost))
+    });
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());
         // Under the pointer only, as the GPUI app's ("so a sent message
@@ -64,10 +84,17 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
             tx.instant();
             s.remove_link_preview(pane, &msg, &url);
         });
-        c = c.child(cross.key(format!("link-x-{n}")).group_opacity(0.0, 1.0).pin(None, Some(6.0), Some(6.0), None));
+        let (top, right) = if slim { (3.0, 4.0) } else { (6.0, 6.0) };
+        c = c.child(cross.key(format!("link-x-{n}")).group_opacity(0.0, 1.0).pin(None, Some(top), Some(right), None));
     }
-    c
+    // The row as wide as what it says.
+    Some(if slim { row().key(format!("link-row-{n}")).mt(6.0).max_w(SLIM_W.min(room)).child(c) } else { c })
 }
+
+/// A card's width, and the widest a title-and-site row runs.
+const CARD_W: f32 = 360.0;
+const SLIM_W: f32 = 420.0;
+const SLIM_TITLE: TextStyle = crate::look::XSMALL_MEDIUM;
 
 impl Teams {
     /// Take link `url`'s preview off our message `msg_id` of `pane`'s

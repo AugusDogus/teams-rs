@@ -28,6 +28,9 @@ const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const BOLD: f32 = 700.0;
 /// `<mark>` without a colour of its own: the renderer's yellow-200.
 const MARK_DEFAULT: u32 = 0xFEF08A;
+/// How much of the mention's tone the box behind a mention of the reader
+/// is filled with (the GPUI app's `own_ground`).
+const OWN_MENTION: f32 = 0.3;
 /// The renderer's bullets by depth, and its letters for nested numbers.
 const BULLETS: [&str; 5] = ["•", "◦", "▪", "‣", "⁃"];
 const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -51,6 +54,8 @@ pub struct Ctx<'a> {
     /// block's sideways scroll keeps (`code_block`).
     within: Option<Surface>,
     message: bool,
+    /// Our own name: a mention of it is boxed.
+    me: String,
 }
 
 /// What a secondary press on a link opens.
@@ -68,11 +73,18 @@ pub const TABLE_ROW: &str = "tr:";
 impl<'a> Ctx<'a> {
     /// Texts keyed `<prefix>.0`, `<prefix>.1`, ...
     pub fn new(look: &'a Look, color: Color, prefix: impl Into<String>) -> Ctx<'a> {
-        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None, within: None, message: false }
+        Ctx { look, color, prefix: prefix.into(), next: 0, tables: 0, menu: None, art: None, within: None, message: false, me: String::new() }
     }
 
     pub fn message(mut self) -> Self {
         self.message = true;
+        self
+    }
+
+    /// A mention of `name` (ours) is drawn in a box, as the GPUI app tells
+    /// one of the reader from the rest; none while the name isn't known.
+    pub fn me(mut self, name: &str) -> Self {
+        self.me = name.trim().to_owned();
         self
     }
 
@@ -378,7 +390,14 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
                 targets.push((start..end, href.clone()));
                 span.color(accent).underline(accent)
             }
-            Mark::Mention(_) => span.weight(500.0).color(look.chip_ink(teams_model::theme::chip::Kind::Mention, color)),
+            // One of the reader keeps the text's own colour, on a box in
+            // the mention's tone (the GPUI app's "#me" chip); the rest are
+            // the name in that tone, with no box.
+            Mark::Mention(_) => {
+                let tone = look.chip_ink(teams_model::theme::chip::Kind::Mention, color);
+                let ours = inline.text.get(range.clone()).is_some_and(|name| is_own_mention(name, &cx.me));
+                if ours { span.weight(500.0).color(color).bg(tone.alpha(OWN_MENTION), 2.0) } else { span.weight(500.0).color(tone) }
+            }
             Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
             Mark::Red => span.color(look.danger),
             // Drawn by `emoji::draw`, whose spans go last.
@@ -409,6 +428,40 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     }
     // After the links, so the text shows the I-beam.
     e.selectable(true).selection_color(look.selection)
+}
+
+/// Whether a mention reading `name` is of `me` (our name; none while it
+/// isn't known), as the GPUI app's `mention_chips` tells it: by the name.
+fn is_own_mention(name: &str, me: &str) -> bool {
+    !me.is_empty() && name.trim().trim_start_matches('@') == me
+}
+
+/// The mentions in `html` that are of `me`, which a message's text draws
+/// boxed, in order.
+pub fn own_mentions(html: &str, me: &str) -> Vec<String> {
+    fn inline(i: &Inline, me: &str, out: &mut Vec<String>) {
+        for (range, mark) in &i.marks {
+            if let (Mark::Mention(_), Some(name)) = (mark, i.text.get(range.clone()))
+                && is_own_mention(name, me)
+            {
+                out.push(name.to_owned());
+            }
+        }
+    }
+    fn walk(blocks: &[Block], me: &str, out: &mut Vec<String>) {
+        for b in blocks {
+            match b {
+                Block::Para(i) | Block::Heading(_, i) => inline(i, me, out),
+                Block::List { items, .. } => items.iter().for_each(|item| walk(item, me, out)),
+                Block::Quote(inner) => walk(inner, me, out),
+                Block::Table(rows) => rows.iter().flatten().for_each(|cell| inline(cell, me, out)),
+                Block::Rule | Block::Code { .. } => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&super::parse(html), me.trim(), &mut out);
+    out
 }
 
 /// Plain `text` (a quoted reply's preview) as the GPUI app's

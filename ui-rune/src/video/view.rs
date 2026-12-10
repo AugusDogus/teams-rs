@@ -15,13 +15,21 @@ use crate::state::{Pane, Teams};
 
 /// The tile's size in a card, the GPUI app's.
 const TILE: (f32, f32) = (376.0, 212.0);
+/// A video's card: its width where the pane has room, and its padding.
+const CARD_W: f32 = 400.0;
+const CARD_PAD: f32 = 10.0;
 /// The picture's height over the window.
 const OVER_H: f32 = 540.0;
 
 /// A video file's card in message `msg` of `pane` (the GPUI app's file
 /// card with a video preview): its name and kind with Download, over its
 /// tile or the video playing in it. A press plays it here.
-pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Look) -> El {
+pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, room: f32, t: &Look) -> El {
+    // In a narrow pane the card keeps to the room it has, its tile in
+    // proportion (the GPUI app's `VIDEO_H * w / VIDEO_W`).
+    let card_w = CARD_W.min(room);
+    let tile_w = card_w - 2.0 * CARD_PAD - 2.0;
+    let size = (tile_w, TILE.1 * tile_w / TILE.0);
     let state = s.video_card_state(file);
     let kind = match &state {
         CardState::Fetching => "Fetching the video…".to_owned(),
@@ -50,15 +58,15 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
     let poster = s.m.read().media.picture(&Pic::VideoPoster(file.url.clone()));
     let preview = match &state {
         CardState::Fetching | CardState::Failed(_) | CardState::Playing(_) => {
-            s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, s.m.read().prefs.video_volume, t))
+            s.ui.layers.video_player.as_ref().map(|v| inline(v, &s.m.read().media, s.m.read().prefs.video_volume, size, t))
         }
         CardState::Tile | CardState::Over => None,
     };
-    let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels())));
+    let preview = preview.unwrap_or_else(|| tile(poster.as_ref().map(|p| p.pixels()), size));
     let played = file.clone();
     let msg_id = msg.to_owned();
     // Lit under the pointer and pressed as the kit's rows are.
-    k.interactive(col().key(format!("file-{msg}-{n}")).mt(6.0).w(400.0).gap(8.0).px(10.0).py(8.0).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted))
+    k.interactive(col().key(format!("file-{msg}-{n}")).mt(6.0).w(card_w).gap(8.0).px(CARD_PAD).py(8.0).radius(k.radius.lg).fill(t.raised).border(1.0, k.c.border_muted))
         .child(header)
         .child(preview)
         .on_press(move |s: &mut Teams| {
@@ -70,8 +78,8 @@ pub fn card(s: &Teams, pane: Pane, msg: &str, n: usize, file: &FileCard, t: &Loo
 
 /// The tile of a video not playing: its poster when there is one, under a
 /// round play mark.
-fn tile(poster: Option<&rune::Pixels>) -> El {
-    let mut t = col().key("video-tile").size(TILE.0, TILE.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).center();
+fn tile(poster: Option<&rune::Pixels>, size: (f32, f32)) -> El {
+    let mut t = col().key("video-tile").size(size.0, size.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).center();
     // A play mark over the picture, whatever the theme: white on a dark wash.
     if let Some(p) = poster {
         t = t.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p, SurfaceFit::Fit));
@@ -89,16 +97,18 @@ fn tile(poster: Option<&rune::Pixels>) -> El {
 /// The video playing in its card: the picture at the tile's size (the
 /// poster, faded, until a picture comes), a press on it playing or
 /// pausing, the compact controls along its foot, their slider at the
-/// `volume` the player plays at.
-fn inline(v: &VideoPlayer, media: &Media, volume: f32, t: &Look) -> El {
+/// `volume` the player plays at. The controls are there from the start,
+/// at nothing of nothing while the file is on its way, as the GPUI app's
+/// are: the strip coming with the first picture moved what lay over it.
+fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Look) -> El {
     let picture = picture(v, media, t).key("inline-video-picture").on_press(|s: &mut Teams| s.toggle_video());
     let bar = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
-        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, true, volume, t)));
-    col().key("inline-video").size(TILE.0, TILE.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
+        .child(controls(v.shown, true, volume, t));
+    col().key("inline-video").size(size.0, size.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
 }
 
 /// The picture filling what holds it: the surface once a picture came,
@@ -247,7 +257,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         .key("video-panel")
         .w_full()
         .child(picture)
-        .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, false, s.m.read().prefs.video_volume, &t)));
+        .child(controls(v.shown, false, s.m.read().prefs.video_volume, &t));
     // The dialog's Close takes the keyboard as it opens (rune focuses a
     // modal's first control), and Space would press it: Space anywhere in
     // the dialog plays or pauses, as the GPUI app's player has it.

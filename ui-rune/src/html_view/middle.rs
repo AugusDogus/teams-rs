@@ -38,6 +38,56 @@ pub struct LinkUnder {
     /// under a still pointer, is not on it.
     at: (f32, f32),
     offset: Option<f32>,
+    /// Where the pointer came onto it, and its line then (top and bottom,
+    /// window points): its address is shown by that line, and stays put
+    /// while the pointer moves along the link.
+    entered: (f32, f32),
+    line: (f32, f32),
+}
+
+/// A hovered link's address (the GPUI app's link tip): its height, its
+/// widest, and its gap from the link's line.
+const TIP_H: f32 = 22.0;
+const TIP_MAX_W: f32 = 560.0;
+const TIP_GAP: f32 = 4.0;
+
+/// Where a hovered link's address goes within a transcript laid out at
+/// `zone` (window points), as the GPUI app's `link_tip_at` puts it: under
+/// the link's `line` at the pointer, over it where the composer (the
+/// lowest `floor` of the transcript) is in the way, and within the
+/// transcript's sides. From the transcript's corner.
+fn tip_at(pointer_x: f32, line: (f32, f32), zone: [f32; 4], floor: f32, width: f32) -> (f32, f32) {
+    let [left, top, w, h] = zone;
+    let reach = TIP_GAP + TIP_H;
+    let y = if line.1 + reach > top + h - floor { line.0 - reach } else { line.1 + TIP_GAP };
+    let x = (pointer_x - left).min(w - width - 8.0).max(8.0);
+    (x, y - top)
+}
+
+/// About how wide an address is drawn there.
+fn tip_w(url: &str) -> f32 {
+    (url.chars().count() as f32 * 6.4 + 18.0).min(TIP_MAX_W)
+}
+
+/// Where a link goes, in full, while the pointer is on it in `pane`'s
+/// transcript: an address drawn short is whole here, by the link. A web
+/// address only (a mention or a place in the app has none to show). Gone
+/// once the list has moved under the pointer. `floor` is the composer's
+/// height over the transcript's foot.
+pub fn tip(s: &Teams, pane: Pane, floor: f32, t: &crate::look::Look) -> Option<El> {
+    let l = s.ui.link_under.as_ref().filter(|l| l.pane == pane && l.href.starts_with("http"))?;
+    let offset = s.scroll_pos(Surface::Transcript(pane)).map(|p| p.offset[1]);
+    let still = match (l.offset, offset) {
+        (Some(a), Some(b)) => (a - b).abs() <= 0.5,
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    let zone = s.ui.transcript.zones[pane.ix()].filter(|_| still)?;
+    let (x, y) = tip_at(l.entered.0, l.line, zone, floor, tip_w(&l.href));
+    let k = &t.kit;
+    let words = rune::text(&l.href).font(k.ty.small).color(t.secondary).truncate().min_w(0.0).shrink();
+    let pill = rune::row().key("link-tip").h(TIP_H).px(8.0).max_w(TIP_MAX_W.min(zone[2] - 16.0)).items_center().radius(6.0).border(1.0, k.c.border_muted).child(words);
+    // Opaque on its own ground, over the messages; it takes no press.
+    Some(crate::chrome::floating(t, pill).pin(Some(x), Some(y), None, None).inert())
 }
 
 impl Teams {
@@ -110,12 +160,34 @@ pub fn opens_on_middle_click(e: El, pane: Pane, tag: &str, len: usize, text: &st
             boxes.push((LinkBox { all: local(all), first: local(first), last: local(last) }, href.clone()));
         }
     }
+    // The text's height says whether it is one line: a link's address is
+    // shown under that line, or by the pointer in a longer text.
+    let height = origin.map_or(0.0, |o| o[3]);
     // Over this text the pointer is over no other's links, so a move here
     // off its links says the pointer is over none.
     e.on_pointer_move_local(move |s: &mut Teams, p: PointerEvent, tx: &mut Tx| {
         let offset = s.scroll_pos(Surface::Transcript(pane)).map(|p| p.offset[1]);
-        s.ui.link_under = link_at(&boxes, p.x, p.y).map(|href| LinkUnder { pane, href: href.to_owned(), at: (p.window_x, p.window_y), offset });
-        tx.live_only();
+        let was = s.ui.link_under.take();
+        let now = link_at(&boxes, p.x, p.y);
+        // The same link, with the list where it was: its address stays
+        // where it shows.
+        let kept = was.as_ref().filter(|w| w.pane == pane && Some(w.href.as_str()) == now && w.offset == offset).map(|w| (w.entered, w.line));
+        let line = if height > 0.0 && height < 30.0 { (p.window_y - p.y, p.window_y - p.y + height) } else { (p.window_y - 12.0, p.window_y + 12.0) };
+        let (entered, line) = kept.unwrap_or(((p.window_x, p.window_y), line));
+        s.ui.link_under = now.map(|href| LinkUnder { pane, href: href.to_owned(), at: (p.window_x, p.window_y), offset, entered, line });
+        // Only another link under the pointer (or none) changes what is
+        // drawn: its address by it.
+        let shown = |l: &Option<LinkUnder>| l.as_ref().map(|l| (l.pane, l.href.clone(), l.entered));
+        if shown(&was) == shown(&s.ui.link_under) {
+            tx.live_only();
+        }
+    })
+    // The pointer off the text is on none of its links.
+    .on_hover_change(move |s: &mut Teams, inside, tx: &mut Tx| {
+        if inside || s.ui.link_under.as_ref().is_none_or(|l| l.pane != pane) {
+            return tx.live_only();
+        }
+        s.ui.link_under = None;
     })
 }
 
@@ -127,6 +199,18 @@ fn clear(range: Range<usize>) -> TextHighlight {
 #[cfg(test)]
 mod tests {
     use super::LinkBox;
+
+    #[test]
+    fn a_links_address_goes_under_its_line_or_over_it_by_the_composer() {
+        let zone = [300.0, 50.0, 700.0, 600.0];
+        // Under the line, at the pointer, from the transcript's corner.
+        assert_eq!(super::tip_at(420.0, (200.0, 222.0), zone, 80.0, 200.0), (120.0, 176.0));
+        // Too near the composer: over the line.
+        assert_eq!(super::tip_at(420.0, (540.0, 562.0), zone, 80.0, 200.0), (120.0, 464.0));
+        // Kept within the transcript's sides.
+        assert_eq!(super::tip_at(980.0, (200.0, 222.0), zone, 80.0, 200.0).0, 492.0);
+        assert_eq!(super::tip_at(302.0, (200.0, 222.0), zone, 80.0, 200.0).0, 8.0);
+    }
 
     #[test]
     fn a_wrapped_link_runs_from_its_first_character_to_its_last() {

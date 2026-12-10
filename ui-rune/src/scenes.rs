@@ -613,6 +613,10 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.open(Pane::Main, DESIGN_REVIEW, None);
         s.ui.shell.pane.set_open(false);
     }),
+    // The message area's states held against the GPUI app's
+    // (`transcript::scenes`).
+    ("parity-messages", crate::transcript::scenes::messages),
+    ("parity-messages-flat", crate::transcript::scenes::messages_flat),
     ("showcase", |s| *s = showcase()),
     // Jumped to where the unread messages begin (as a forward's header
     // jumps to its original), and to the first message.

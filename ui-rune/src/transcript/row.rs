@@ -14,7 +14,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use rune::{Color, El, TextStyle, col, el, memo, row, text};
+use rune::{Color, El, TextStyle, col, el, icon, memo, row, text};
 use teams_model::MessageVm;
 use teams_model::vm::day_label;
 
@@ -33,8 +33,53 @@ const BUBBLE_W: f32 = 560.0;
 /// The time beside a name: its line as much taller than its text as
 /// lines up its baseline with the name's.
 const TIME_BY_NAME: TextStyle = TIME.lh(15.5);
+/// How faint a message's words are while it is on its way with no receipt
+/// to say so (the GPUI app's 0.55).
+const FAINT: f32 = 0.55;
+/// The room between a message's words and what is under them (the GPUI
+/// app's `UNDER_WORDS`).
+const UNDER_WORDS: f32 = 3.0;
+/// The room between a bubble (or a message's words) and the reactions
+/// under it, past its column's gap: under it, at its edge, never over its
+/// foot (the GPUI app's `UNDER_BUBBLE`).
+const UNDER_BUBBLE: f32 = 1.0;
 /// A message that is one emoji, drawn large without a bubble.
 const BIG_EMOJI: TextStyle = TextStyle::new(32.0, 400.0).lh(40.0);
+
+/// The room a pane has for a message's pictures and cards (the GPUI app's
+/// `picture_w` and `card_room`): the reading width, or in a narrow pane (a
+/// thread beside its channel, a call's chat) what the pane has past its
+/// gutters and the face beside the message, as last laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub picture: f32,
+    pub card: f32,
+}
+
+impl Room {
+    /// In a pane `pane_w` wide (0 before it is first laid out), bubbles on
+    /// or off, for a message of pictures alone or in a post's card.
+    fn of(pane_w: f32, bubbles: bool, image_only: bool, in_card: bool) -> Room {
+        let pad = if bubbles { 2.0 * BUBBLE_PAD } else { 0.0 };
+        let picture = if bubbles && !image_only { body::PICTURE_W - pad } else { body::PICTURE_W };
+        if pane_w <= 0.0 {
+            return Room { picture, card: f32::MAX };
+        }
+        let room = pane_w.min(MAX_W + 2.0 * crate::composer::SIDE_PAD) - 2.0 * crate::composer::SIDE_PAD - FACE - FACE_GAP - if in_card { 2.0 * POST_PAD } else { 0.0 };
+        // (A picture among a bubble's words has the bubble's padding
+        // either side of it too.)
+        let in_bubble = if image_only { 0.0 } else { pad };
+        Room { picture: picture.min((room - in_bubble).max(120.0)), card: (room - pad).max(120.0) }
+    }
+}
+
+/// A sender's face beside their messages, and its distance from the words.
+const FACE: f32 = 32.0;
+const FACE_GAP: f32 = 10.0;
+/// A bubble's padding either side of its words.
+const BUBBLE_PAD: f32 = 12.0;
+/// A channel post's card: its padding either side.
+const POST_PAD: f32 = 16.0;
 
 pub fn messages(s: &Teams, pane: Pane) -> std::cell::Ref<'_, [MessageVm]> {
     std::cell::Ref::map(s.m.read(), |m| m.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or(&[]))
@@ -127,6 +172,8 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let receipt = if m.from_me { s.receipt_shown(pane, i) } else { Default::default() };
     let bar = s.bar_for(pane, m);
     let proposal = s.edit_proposal(pane, m);
+    // The pane's width as last laid out: its pictures and cards keep to it.
+    let pane_w = rune::memo::layout_size(pane.key()).map_or(0.0, |[w, _]| w);
     // Everything the row draws comes from these, so they are its version
     // (the look's too: a theme changed redraws it).
     let version = (
@@ -160,7 +207,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins(pane, &m.id),
             &proposal,
-            (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed),
+            (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
         ),
     );
     memo(key, version, || {
@@ -176,14 +223,14 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         }
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit)))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit, pane_w)))
     })
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
 /// when it has one, ours with its `receipt` beside its time, its hover
 /// `bar` over it while it shows.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, edit: Option<El>) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, edit: Option<El>, pane_w: f32) -> El {
     let names = &s.m.read().sidebar.names;
     if let Some(call) = &m.call_event {
         return parts::call_line(m, call, t);
@@ -203,16 +250,22 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // pt, or the column's width when that is narrower.
     let mut wide = false;
     let lit = s.lit_stand_ins(pane, &m.id);
+    let room = Room::of(pane_w, s.m.read().prefs.own_bubbles.unwrap_or(false), image_only(m), root && pane != Pane::Thread);
     if image_only(m) {
-        content = content.child(body::bare_pictures(m, media, t, &lit));
+        content = content.child(body::bare_pictures(m, media, t, &lit, room.picture));
     } else if !m.only_emoji.is_empty() {
         content = content.child(emoji_run(m, media, t, lit.iter().any(|k| k == "e")));
     } else {
         wide = crate::html_view::wide(&m.html);
-        content = content.child(bubble(s, pane, m, wide, flash, known, t, bubbles));
+        // On its way with no line to say so (`receipts::receipt`): its
+        // words are faint until the service has it.
+        let faint = m.pending && receipt.receipt.is_none();
+        content = content.child(bubble(s, pane, m, wide, flash, known, t, bubbles, faint, room));
     }
+    // No wider than the bubble it holds, so the hover bar sits at the
+    // bubble's corner, not at the column's far edge.
     if wide {
-        content = content.w_full();
+        content = content.w_full().max_w(BUBBLE_W);
     }
     // The menu opens from the bubble alone, as the GPUI app's right-click
     // on the bubble's wrapper: not the avatar, the name, the time, the
@@ -232,9 +285,9 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         if let Some(f) = forwarded {
             c = c.child(f);
         }
-        c = c.child(content).children(edit);
+        c = c.child(content).children(forced_color_note(pane, m, t)).children(edit);
         if let Some(r) = reactions {
-            c = c.child(col().mt(-11.0).pr(8.0).child(r));
+            c = c.child(col().mt(UNDER_BUBBLE).child(r));
         }
         if let Some(p) = pill {
             c = c.child(p);
@@ -276,9 +329,9 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(f) = forwarded {
         c = c.child(f);
     }
-    c = c.child(content).children(edit);
+    c = c.child(content).children(forced_color_note(pane, m, t)).children(edit);
     if let Some(r) = reactions {
-        c = c.child(col().mt(if bubbles { -11.0 } else { 0.0 }).ml(if bubbles { 8.0 } else { 0.0 }).child(r));
+        c = c.child(col().mt(UNDER_BUBBLE).child(r));
     }
     if m.from_me && receipt.receipt.is_some() {
         c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
@@ -291,8 +344,9 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         _ => {
             let time = chrono::DateTime::parse_from_rfc3339(&m.iso).ok()
                 .map(|at| at.with_timezone(&chrono::Local).format("%-I:%M").to_string()).unwrap_or_default();
-            let time = text(time).key("run-time").font(crate::look::CAPTION).color(t.tertiary);
-            let time = if run == Run::Later { time } else { time.group_opacity(0.0, 1.0) };
+            // Shown while the pointer is on the message, whichever kind
+            // of run it continues (the GPUI app's `group_hover`).
+            let time = text(time).key("run-time").font(crate::look::CAPTION).color(t.tertiary).group_opacity(0.0, 1.0);
             col().w(32.0).shrink_by(0.0).pt(top).items_end().child(time)
         }
     };
@@ -374,7 +428,7 @@ fn lone_emoji(m: &MessageVm, key: &str, media: &Media, t: &Look, lit: bool) -> E
 /// previews. A `wide` one fills what holds it (at most 560 pt, as the GPUI
 /// app's `w(560).max_w_full()`); the rest are as wide as their content, to
 /// 560.
-fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look, bubbles: bool) -> El {
+fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>, known: &[String], t: &Look, bubbles: bool, faint: bool, room: Room) -> El {
     let media = &s.m.read().media;
     let lit = s.lit_stand_ins(pane, &m.id);
     let (fill, color): (Color, Color) = if m.from_me && bubbles { (t.message, t.message_text) } else { (t.raised, t.text) };
@@ -384,10 +438,10 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         b = b.w_full();
     }
     if m.recording.is_none() && bubbles {
-        b = b.fill(fill).px(12.0).py(8.0);
+        b = b.fill(fill).px(BUBBLE_PAD).py(8.0);
     }
     if let Some(reply) = &m.reply {
-        b = b.child(parts::reply_card(reply, known, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t));
+        b = b.child(parts::reply_card(reply, &s.m.read().me.name, known, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t));
     }
     if let Some(subject) = &m.subject {
         b = b.child(parts::subject(subject, known, t));
@@ -397,7 +451,11 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
             let on = lit.iter().any(|k| k == "r");
             b.child(super::stand_in::lit(crate::recap::card(m, card, media, known, t, super::stand_in::band(on, t)), on, t))
         }
-        None => b.child(body::body(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, &lit)),
+        None => {
+            let shape = body::Shape { me: &s.m.read().me.name, picture_w: room.picture, post: false };
+            let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, &lit, shape);
+            b.child(if faint { body.opacity(FAINT) } else { body })
+        }
     };
     // A video plays in its card; any other file has a card (a text
     // file's, a workbook's or a picture's showing it); one still going up
@@ -408,13 +466,12 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         } else if file.url.is_empty() {
             parts::file_chip(file, t)
         } else if crate::video::is_video(&file.ext) {
-            crate::video::card(s, pane, &m.id, n, file, t)
+            crate::video::card(s, pane, &m.id, n, file, room.card, t)
         } else {
-            crate::viewers::card::card(s, pane, file, n, &m.id, t)
+            crate::viewers::card::card(s, pane, file, n, &m.id, room.card, t)
         });
     }
-    b = b.children(super::link_cards::cards(pane, m, media, t));
-    b = b.children(forced_color_note(pane, m, t));
+    b = b.children(super::link_cards::cards(pane, m, media, room.card, t));
     // Last, so it washes over what the bubble holds.
     if let Some(lit) = flash {
         b = b.child(super::jump::flash_overlay(lit, t));
@@ -422,16 +479,33 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     b
 }
 
+/// The note under a message whose markup forces a colour (the GPUI app's
+/// `render_forced_color_note`): the transcript draws no such colour, so
+/// the message reads here as any other while a colleague may see
+/// near-white words on a white page. Under the pointer it says what that
+/// means; on one of ours that has gone, Remove sends it back without.
 fn forced_color_note(pane: Pane, message: &MessageVm, t: &Look) -> Option<El> {
-    if message.forced_colors.is_empty() {
-        return None;
-    }
+    let first = message.forced_colors.first()?;
+    let colors = match message.forced_colors.len() {
+        1 => first.clone(),
+        n => format!("{first} and {} more", n - 1),
+    };
+    // (An edit of a message that names people tells them again.)
+    let about = match (message.from_me, message.mentions.is_empty()) {
+        (true, true) => "Others see this message in that colour, whatever their theme: near-white words are unreadable on a light one. Not drawn here. Remove edits the message to its words alone.",
+        (true, false) => "Others see this message in that colour, whatever their theme: near-white words are unreadable on a light one. Not drawn here. Remove edits the message to its words alone, which notifies the people it mentions again.",
+        (false, _) => "The sender gave this message that colour. It is not drawn here.",
+    };
     let id = message.id.clone();
-    let remove = message.from_me.then(|| rune_kit::Button::new("Remove colors")
-        .variant(rune_kit::ButtonVariant::GhostMuted).control_size(rune_kit::ControlSize::Small)
-        .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id)).build(&t.kit));
-    Some(row().key("forced-colors").gap(6.0).items_center()
-        .child(text("This message contains custom colors.").font(t.kit.ty.small).color(t.secondary).wrap())
+    let remove = (message.from_me && !message.pending).then(|| {
+        let link = row().key("forced-colors-remove").role("button").label("Remove forced colours").px(5.0).radius(5.0)
+            .child(text("Remove").font(crate::look::CAPTION).color(t.accent_text))
+            .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id));
+        crate::chrome::keeps_focus(t.kit.interactive(link))
+    });
+    Some(row().key("forced-colors").mt(UNDER_WORDS).gap(5.0).items_center().help(about)
+        .child(icon(&crate::icons::TRIANGLE_ALERT, 12.0).color(t.tertiary))
+        .child(text(format!("Has a forced colour ({colors})")).font(crate::look::CAPTION).color(t.tertiary))
         .children(remove))
 }
 
@@ -442,7 +516,7 @@ impl Teams {
             return;
         }
         let (destination, id) = (conversation.clone(), id.to_owned());
-        self.write("Removing custom colors", teams_core::api::Change::Message(&conversation),
+        self.write("Removing the forced colour", teams_core::api::Change::Message(&conversation),
             move |client| async move { client.remove_forced_colors(&destination, &id).await },
             move |s, result, _| {
                 if result.is_ok() {

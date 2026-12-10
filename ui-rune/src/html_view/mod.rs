@@ -8,9 +8,9 @@ pub mod parse;
 mod render;
 
 pub use emoji::Art;
-pub use middle::LinkUnder;
+pub use middle::{LinkUnder, tip as link_tip};
 pub use parse::{Block, EmojiArt, Inline, Mark, parse};
-pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block, plain, plain_emoji};
+pub use render::{Ctx, TABLE_ROW, TEXT, blocks, code_block, own_mentions, plain, plain_emoji};
 
 /// A piece of message HTML drawn: its blocks, each text keyed
 /// `<prefix>.<n>`.

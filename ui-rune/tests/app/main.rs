@@ -59,6 +59,7 @@ mod motion_shell;
 mod overlays_conversation;
 mod p1_gaps;
 mod parity_composer;
+mod parity_messages;
 mod p1_sync;
 mod p1_ui;
 mod p2_composer;

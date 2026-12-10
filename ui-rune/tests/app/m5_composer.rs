@@ -43,6 +43,17 @@ fn composing(chat: &str) -> Runtime<Teams> {
     rt
 }
 
+/// Where the others have read to is known, as in a chat with receipts:
+/// a message on its way says Sending there (the GPUI app's
+/// `pending_receipt`).
+fn with_receipts(rt: &mut Runtime<Teams>) {
+    rt.update(|s, _| {
+        if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
+            conv.reads.until = Some(0);
+        }
+    });
+}
+
 fn typed(rt: &mut Runtime<Teams>, text: &str) {
     for c in text.chars() {
         press(rt, Key::Text(c.to_string()), Mods::default());
@@ -75,6 +86,7 @@ fn receipt_under(rt: &Runtime<Teams>, id: &str) -> Option<String> {
 #[test]
 fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
     let mut rt = composing(DESIGN_REVIEW);
+    with_receipts(&mut rt);
     typed(&mut rt, "first");
     press(&mut rt, Key::Enter, SHIFT);
     typed(&mut rt, "second");
@@ -239,6 +251,7 @@ fn a_send_the_client_refuses_keeps_the_text_and_says_why() {
 #[test]
 fn a_send_that_fails_offers_retry_and_its_row_says_not_sent() {
     let mut rt = composing(DESIGN_REVIEW);
+    with_receipts(&mut rt);
     typed(&mut rt, "flaky");
     press(&mut rt, Key::Enter, Mods::default());
     let id = pending(&rt).unwrap_or_else(|| panic!("no pending row"));

@@ -64,11 +64,15 @@ impl Receipt {
 /// `until` (the GPUI app's `is_last_own`, `is_last_seen_own` and
 /// `is_seen`): ours on its way is Sending; our newest is Seen or Sent; the
 /// newest of ours they have seen, when newer ones of ours aren't, keeps
-/// its Seen. None until where they read to is known.
+/// its Seen. None until where they read to is known: one on its way too
+/// (the GPUI app's `pending_receipt`), since in a chat with no receipts (a
+/// channel, the notes chat) the line came for the half second of the send
+/// and went, moving the transcript twice. Such a message's words are drawn
+/// faint instead (`row`).
 pub fn receipt(messages: &[MessageVm], i: usize, until: Option<i64>) -> Option<Receipt> {
     let m = messages.get(i)?;
     if m.pending {
-        return Some(Receipt::Sending);
+        return until.map(|_| Receipt::Sending);
     }
     if !m.from_me {
         return None;
@@ -195,9 +199,10 @@ impl Teams {
         let messages = conv.messages();
         let Some(m) = messages.get(i) else { return Shown::default() };
         let mut receipt = receipt(messages, i, conv.reads.until);
-        // A pending row whose send failed and isn't being retried.
+        // A pending row whose send failed and isn't being retried, whether
+        // or not the chat has receipts.
         let c = self.composer(pane);
-        if receipt == Some(Receipt::Sending) && c.sending.is_none() && c.failed.as_ref().is_some_and(|f| f.pending_id == m.id) {
+        if m.pending && c.sending.is_none() && c.failed.as_ref().is_some_and(|f| f.pending_id == m.id) {
             receipt = Some(Receipt::Failed);
         }
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };
