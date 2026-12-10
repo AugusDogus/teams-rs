@@ -228,3 +228,88 @@ fn ctrl_shift_comma_and_full_stop_change_the_hours_height_and_zero_resets_it() {
     settle(&mut rt);
     assert!((hours(&rt) - HOUR_H).abs() < 0.01);
 }
+
+#[test]
+fn a_month_marks_a_day_whose_meetings_share_a_time() {
+    let mut rt = shown(CalView::Month);
+    let t = Look::current();
+    // Wednesday's three at one time, and Monday's two: a dot in the
+    // conflict's colour beside the date, which says what it is.
+    let (date, dot) = (rect(&rt, "cal-mday-2026-10-28"), element(&rt, "cal-mclash-2026-10-28"));
+    assert_eq!(dot.fill, t.warning);
+    assert!((dot.rect[2] - 7.0).abs() < 0.1 && dot.rect[0] > date[0] + date[2] && dot.rect[1] > date[1] && dot.rect[1] < date[1] + date[3], "beside the date: {date:?}, {:?}", dot.rect);
+    assert_eq!(tooltip(&mut rt, "cal-mclash-2026-10-28").as_deref(), Some("Meetings here share a time"));
+    assert!(rt.find("cal-mclash-2026-10-26").is_some());
+    assert_eq!(keys(&rt, "cal-mclash-").len(), 2, "no other day");
+    // Two groups on one day are counted.
+    let mut rt = shown_with(CalView::Month, |own| {
+        let (mut a, mut b) = (own[0].clone(), own[0].clone());
+        for (e, id, from) in [(&mut a, "fx-a", 15), (&mut b, "fx-b", 15)] {
+            e.id = id.to_owned();
+            e.start = fx::today().and_hms_opt(from, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).single());
+            e.end = fx::today().and_hms_opt(from + 1, 0, 0).and_then(|t| t.and_local_timezone(chrono::Local).single());
+        }
+        own.extend([a, b]);
+    });
+    assert_eq!(tooltip(&mut rt, "cal-mclash-2026-10-28").as_deref(), Some("2 groups of meetings here share a time"));
+}
+
+#[test]
+fn a_month_shows_the_weeks_it_has_days_in() {
+    // October 2026 has days in five weeks.
+    let mut rt = shown(CalView::Month);
+    assert_eq!(keys(&rt, "cal-cell-").len(), 35);
+    let five = rect(&rt, "cal-cell-2026-10-28")[3];
+    // August 2026 starts on a Saturday: six, each shorter.
+    for _ in 0..2 {
+        tap(&mut rt, "cal-prev");
+    }
+    settle(&mut rt);
+    assert_eq!(keys(&rt, "cal-cell-").len(), 42);
+    assert!(rt.find("cal-cell-2026-07-26").is_some() && rt.find("cal-cell-2026-09-05").is_some());
+    assert!(rect(&rt, "cal-cell-2026-08-12")[3] < five - 10.0);
+}
+
+#[test]
+fn a_months_row_is_its_mark_its_name_and_its_start_and_says_the_rest_under_the_pointer() {
+    let mut rt = shown(CalView::Month);
+    let t = Look::current();
+    let inside = |rt: &Runtime<Teams>, key: &str| {
+        let path = element(rt, key).path;
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).collect::<Vec<_>>()
+    };
+    // Its mark, then its name, then its start at the row's end.
+    let (mark, start) = (rect(&rt, "evm-fx-ev-pairing-2026-10-28-mark"), rect(&rt, "evm-fx-ev-pairing-2026-10-28-start"));
+    let name = inside(&rt, "evm-fx-ev-pairing-2026-10-28").into_iter().find(|e| e.text.as_deref() == Some("Pairing")).expect("its name");
+    assert!(mark[0] < name.rect[0] && name.rect[0] < start[0], "mark {mark:?}, name {:?}, start {start:?}", name.rect);
+    assert_eq!(text_of(&rt, "evm-fx-ev-pairing-2026-10-28-start"), "10:00");
+    // A name that is whole without its start but would be cut beside it
+    // has the row: it is what tells one meeting from another.
+    assert!(rt.find("evm-fx-ev-customer-2026-10-28-start").is_none());
+    // The mark is how you answered: accepted its calendar's dot, an
+    // answer owed a ring, tentative and declined their glyphs; an all-day
+    // event is a bar with none.
+    let marks = |rt: &Runtime<Teams>, key: &str| inside(rt, &format!("{key}-mark"));
+    assert!(marks(&rt, "evm-fx-ev-customer-2026-10-28").iter().any(|e| (e.rect[2] - 6.0).abs() < 0.1 && e.fill == t.accent), "accepted: a dot");
+    assert!(marks(&rt, "evm-fx-ev-office-2026-10-28").iter().all(|e| e.fill.a < 0.01), "tentative: a glyph, no dot");
+    assert!(rt.find("evm-fx-ev-offsite-2026-10-30-mark").is_none());
+    // One you declined stands back; what has ended is faint.
+    let planning = inside(&rt, "evm-fx-ev-planning-2026-10-29").into_iter().find(|e| e.text.as_deref() == Some("Planning")).expect("planning");
+    assert_eq!(planning.text_color, Some(t.tertiary));
+    let (ended, on) = (rt.presented("evm-fx-ev-standup-2026-10-28").map(|(_, o)| o), rt.presented("evm-fx-ev-customer-2026-10-28").map(|(_, o)| o));
+    assert!(ended.is_some_and(|o| (o - 0.55).abs() < 0.01) && on.is_some_and(|o| o > 0.99), "{ended:?} {on:?}");
+    // The whole name, time and answer under the pointer.
+    assert_eq!(tooltip(&mut rt, "evm-fx-ev-customer-2026-10-28").as_deref(), Some("Customer call\n1:00 – 2:00 PM · Accepted"));
+    assert_eq!(tooltip(&mut rt, "evm-fx-ev-office-2026-10-28").as_deref(), Some("Office hours\n1:30 – 2:30 PM · Tentative"));
+    assert_eq!(tooltip(&mut rt, "evm-fx-ev-offsite-2026-10-30").as_deref(), Some("Offsite"));
+}
+
+#[test]
+fn a_month_with_nothing_on_its_weekends_gives_their_width_to_the_working_days() {
+    let all = rect(&shown(CalView::Month), "cal-cell-2026-10-03");
+    let weekday = rect(&shown(CalView::Month), "cal-cell-2026-10-07");
+    assert!((all[2] - weekday[2]).abs() < 1.0, "the offsite runs over a weekend: seven equal days");
+    let rt = shown_with(CalView::Month, |own| own.retain(|e| !e.all_day));
+    let (sat, wed) = (rect(&rt, "cal-cell-2026-10-03"), rect(&rt, "cal-cell-2026-10-07"));
+    assert!((sat[2] - 48.0).abs() < 0.5 && wed[2] > weekday[2] + 10.0, "sat {sat:?}, wed {wed:?}");
+}

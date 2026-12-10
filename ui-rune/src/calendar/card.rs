@@ -620,19 +620,81 @@ pub fn all_day_chip(s: &Teams, e: &EventVm, before: bool, after: bool, key: &str
 }
 
 /// A row in a month's day, as Google's month reads (and the GPUI app's):
-/// an all-day event a bar in its calendar's colour, a timed one its
-/// colour's dot and start before the subject.
-pub fn month_row(s: &Teams, e: &EventVm, key: &str, t: &Look) -> El {
+/// an all-day event a bar in its calendar's colour, joined across the days
+/// it runs over (its name on its first day, or the week's); a timed one a
+/// mark, its name, then its start in quieter text at the row's end where
+/// the name leaves the room. The mark is how you answered, as the grid's
+/// cards say it: its calendar's dot once accepted (or yours), a ring while
+/// an answer is owed, a question for tentative, a barred circle for
+/// declined. What has ended stands back; the whole name, time and answer
+/// are under the pointer. `dow` is the day's place in its week and
+/// `width` its cell's.
+pub fn month_row(s: &Teams, e: &EventVm, day: chrono::NaiveDate, dow: i64, width: f32, t: &Look) -> El {
+    let key = format!("evm-{}-{day}", e.id);
     let hue = hue(e, t);
+    let name = shown_subject(e);
+    let answer = e.response.as_deref();
+    let declined = !e.cancelled && answer == Some("Declined");
+    let past = e.end.is_some_and(|end| end.naive_local() < s.ui.cal.now);
+    // One line a meeting, its start at the row's end: left out only where
+    // the name would be left under eight letters' room and doesn't fit
+    // beside it (its time is then under the pointer), and where the name
+    // is whole without its start but cut beside it. Widths by the letters,
+    // at the row's sizes; a width not yet known fits anything.
+    let start = e.start.filter(|_| !e.all_day).map(|s| s.format("%-I:%M").to_string()).filter(|time| {
+        let (room, name_px, time_px) = (width - 23.0, line_px(name) * 0.89, line_px(time) * 0.82 + 4.0);
+        width <= 0.0 || name_px + time_px <= room || (room - time_px >= 46.0 && name_px > room - 3.0)
+    });
     let fill = if e.all_day { 0.18 } else { 0.0 };
-    let mut chip = row().key(key).w_full().gap(4.0).items_center().px(4.0).radius(2.0).fill(hue.alpha(fill)).hover(hover_over(hue, fill, 0.26)).cursor(Cursor::Pointer);
+    let mut chip = row().key(key.clone()).self_stretch().gap(3.0).items_center().px(1.0).fill(hue.alpha(fill)).hover(hover_over(hue, fill, 0.26)).cursor(Cursor::Pointer);
     if !e.all_day {
-        let start = e.start.map(|s| s.format("%-I:%M").to_string()).unwrap_or_default();
-        let start = if e.cancelled { text(start.clone()).strike(0, start.len(), None) } else { text(start) };
-        chip = chip.child(el().size(6.0, 6.0).radius(3.0).fill(hue)).child(start.font(ts(11.0, 400.0)).color(t.secondary));
+        let mark = match answer {
+            // (Called off: nothing to answer.)
+            _ if e.cancelled => el(),
+            Some("Accepted") | Some("Organizer") => el().size(6.0, 6.0).radius(3.0).fill(hue),
+            Some("TentativelyAccepted") => icon(&icons::CIRCLE_HELP, 10.0).color(t.text),
+            Some("Declined") => icon(&icons::BAN, 10.0).color(t.tertiary),
+            _ => el().size(7.0, 7.0).radius(3.5).border(1.0, t.text),
+        };
+        chip = chip.child(col().key(format!("{key}-mark")).w(9.0).items_center().child(mark));
     }
-    chip = chip.child(title_text(e, ts(11.0, 400.0), t).truncate().shrink().min_w(0.0));
-    pressable(s, chip, e, key)
+    // An all-day event that runs over days is one bar across their cells:
+    // its ends square, out to the cell's own edge, where it goes on.
+    let (first_day, last_day) = if e.all_day { cal::all_day_span(e) } else { (day, day) };
+    let (from_before, runs_on) = (first_day < day && dow > 0, last_day > day && dow < 6);
+    let ink = if e.cancelled || declined { t.tertiary } else { t.text };
+    let words = if from_before {
+        text("\u{a0}").font(ts(11.5, 400.0))
+    } else {
+        let words = t.name(name).font(ts(11.5, 400.0)).color(ink);
+        if e.cancelled { words.strike(0, t.shown(name).len(), None) } else { words }
+    };
+    chip = chip.child(words.truncate().grow(1.0).shrink().min_w(0.0));
+    if let Some(time) = start {
+        chip = chip.child(text(time).key(format!("{key}-start")).font(ts(10.0, 400.0)).color(t.tertiary));
+    }
+    let (near, far) = (if from_before { 0.0 } else { 2.0 }, if runs_on { 0.0 } else { 2.0 });
+    chip = chip.corners([near, far, far, near]);
+    if from_before {
+        chip = chip.ml(-3.0);
+    }
+    if runs_on {
+        chip = chip.mr(-3.0);
+    }
+    if past {
+        chip = chip.opacity(0.55);
+    }
+    if !t.streamer {
+        let detail = match (e.start, e.end) {
+            (Some(from), Some(to)) if !e.all_day => format!("{} – {} · {}", from.format("%-I:%M"), to.format("%-I:%M %p"), answer_said(e)),
+            _ => String::new(),
+        };
+        chip = chip.help(name.to_string());
+        if !detail.is_empty() {
+            chip = chip.help_row(detail);
+        }
+    }
+    pressable(s, chip, e, &key)
 }
 
 /// `chip` (keyed `key`) opening `e`'s flyout on a press beside where it

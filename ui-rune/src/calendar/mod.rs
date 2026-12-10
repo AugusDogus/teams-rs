@@ -505,7 +505,7 @@ impl Teams {
 pub fn view(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let (start, _) = s.ui.cal.range();
     match s.ui.cal.view {
-        CalView::Month => month::view(s, start),
+        CalView::Month => month::view(s, start, cx),
         view => grid::view(s, start, view.columns(), cx),
     }
 }

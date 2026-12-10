@@ -60,7 +60,7 @@ fn the_calendar_shows_the_work_week_and_switches_views_from_its_control() {
     tap_label(&mut rt, "radio", "Month");
     settle(&mut rt);
     assert!(keys(&rt, "cal-day-").is_empty());
-    assert_eq!(keys(&rt, "cal-cell-").len(), 42);
+    assert_eq!(keys(&rt, "cal-cell-").len(), 35, "the five weeks October has days in");
     assert_eq!(title(&rt), "October");
     // A view change asks for its days again.
     assert!(rt.state.m.read().calendar.load_gen > asked);
@@ -185,18 +185,25 @@ fn the_hours_outside_the_working_week_are_hatched() {
 }
 
 #[test]
-fn the_month_lists_three_events_a_day_then_how_many_more() {
+fn the_month_lists_what_a_day_has_lines_for_then_how_many_more() {
     let rt = shown(CalView::Month);
     assert!(rt.find("cal-cell-2026-09-27").is_some(), "from the Sunday before the first");
-    assert!(rt.find("cal-cell-2026-11-07").is_some(), "six weeks");
-    assert_eq!(keys(&rt, "evm-").iter().filter(|k| k.ends_with("2026-10-28")).count(), 3);
-    let wed = testing::element(&rt, "cal-cell-2026-10-28").path;
-    let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{wed}/"))).filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "+2 more"), "{texts:?}");
+    assert!(rt.find("cal-cell-2026-10-31").is_some() && rt.find("cal-cell-2026-11-01").is_none(), "the weeks October has days in");
+    // The default window's cells have five lines: Wednesday's five fit.
+    assert_eq!(keys(&rt, "evm-").iter().filter(|k| k.ends_with("2026-10-28") && !k.ends_with("-mark") && !k.ends_with("-start")).count(), 5);
+    assert!(rt.find("cal-mmore-2026-10-28").is_none());
     // The offsite is on each of its days.
     assert!(rt.find("evm-fx-ev-offsite-2026-10-31").is_some());
     let faint = rt.presented("cal-cell-2026-09-27").map(|(_, o)| o).unwrap_or(1.0);
     assert!(faint < 0.5, "a day outside the month is faint: {faint}");
+    // A short window's have two, and the rest are counted beside the date.
+    let mut rt = testing::runtime_sized(fx::shown(CalView::Month), (1100.0, 420.0));
+    settle(&mut rt);
+    let rows: Vec<String> = keys(&rt, "evm-").into_iter().filter(|k| k.ends_with("2026-10-28")).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(testing::element(&rt, "cal-mmore-2026-10-28").text.as_deref(), Some("+3 more"));
+    let (date, more) = (rect(&rt, "cal-mday-2026-10-28"), rect(&rt, "cal-mmore-2026-10-28"));
+    assert!(more[0] > date[0] + date[2] && (more[1] + more[3] / 2.0 - date[1] - date[3] / 2.0).abs() < 3.0, "beside the date, taking no line from a name: {date:?} {more:?}");
 }
 
 #[test]
