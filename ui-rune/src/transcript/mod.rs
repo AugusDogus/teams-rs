@@ -74,6 +74,7 @@ pub struct TranscriptUi {
     pub stand_ins: [stand_in::Lit; Pane::COUNT],
     pub reach: [stand_in::Reach; Pane::COUNT],
     /// The calls recorded here have been read for a meeting's ended lines.
+    #[cfg(feature = "calls")]
     recordings_listed: bool,
     /// The conversation whose members' presence and faces the members
     /// panel last asked for.
