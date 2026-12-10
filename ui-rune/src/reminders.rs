@@ -364,7 +364,8 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
             let join_id = id.clone();
             let buttons = [
                 snooze_pill(format!("alert-snooze-{id}"), id, t),
-                pill(format!("alert-join-{id}"), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&join_id)),
+                // (On the press, as the stack's: the GPUI app's rows act on it.)
+                acts_on_press_down(pill(format!("alert-join-{id}"), "Join", &icons::VIDEO, true, t), move |s: &mut Teams| s.join_meeting_alert(&join_id)),
                 dismiss(id, t),
             ];
             list = list.child(alert_row(a, true, rm::ringing_line(a, now), buttons, t));
@@ -379,7 +380,7 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         for a in &snoozed {
             let back = a.event_id.clone();
             let buttons = [
-                pill(format!("alert-unsnooze-{}", a.event_id), "Bring back", &icons::BELL, false, t).on_press(move |s: &mut Teams| s.unsnooze_meeting_alert(&back)),
+                acts_on_press_down(pill(format!("alert-unsnooze-{}", a.event_id), "Bring back", &icons::BELL, false, t), move |s: &mut Teams| s.unsnooze_meeting_alert(&back)),
                 dismiss(&a.event_id, t),
             ];
             list = list.child(alert_row(a, false, rm::snoozed_line(a, now), buttons, t));
@@ -395,7 +396,7 @@ fn heading(label: String, t: &Look) -> El {
 /// A row's dismiss: the reminder put away for good.
 fn dismiss(event_id: &str, t: &Look) -> El {
     let id = event_id.to_owned();
-    dismiss_button(format!("alert-dismiss-{event_id}"), t).on_press(move |s: &mut Teams| s.dismiss_meeting_alert(&id))
+    acts_on_press_down(dismiss_button(format!("alert-dismiss-{event_id}"), t), move |s: &mut Teams| s.dismiss_meeting_alert(&id))
 }
 
 /// A row: the mark, the subject over its line, the buttons after.

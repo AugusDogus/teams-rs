@@ -679,3 +679,32 @@ fn the_stack_holds_meeting_reminders_only_with_its_buttons_after_the_words() {
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == AppView::Activity);
 }
+
+// S25: the reminders over the feed act on the press too, as the stack's.
+#[test]
+fn a_reminder_row_over_the_feed_acts_as_the_press_goes_down() {
+    let mut s = testing::fixtures();
+    testing::calendar::activity_alerts(&mut s);
+    let mut rt = shown(s);
+    assert!(rt.find("activity-tabs").is_none(), "no tab to go to: the reminders are over the feed");
+    let (ringing, snoozed) = (rt.state.ringing_alert_count(), rt.find("alert-unsnooze-fx-ev-customer").is_some());
+    assert!(ringing == 1 && snoozed, "the pairing rings, the customer call is snoozed");
+    // Bring back, on the press: the call rings again before any release.
+    let (x, y) = rt.find("alert-unsnooze-fx-ev-customer").expect("Bring back");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.ringing_alert_count(), 2, "back on the press");
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.ringing_alert_count(), 2, "the release does nothing more");
+    // Dismiss, on the press.
+    let (x, y) = rt.find("alert-dismiss-fx-ev-pairing").expect("its dismiss");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.ringing_alert_count(), 1);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("alert-fx-ev-pairing").is_none() && rt.state.ui.layers.event_modal.is_none(), "gone, and the release opened nothing");
+}
