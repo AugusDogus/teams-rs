@@ -398,3 +398,73 @@ fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
     assert_eq!(none.first().map(String::as_str), Some("No agents connected yet"));
     assert_eq!(none.len(), 3, "{none:?}");
 }
+
+#[test]
+fn m18_the_palette_finds_people_of_other_organisations_and_names_their_organisation() {
+    use teams_core::api::models::{Person, Profile};
+    let profile = |name: &str, email: &str, organisation: Option<&str>| Profile { name: name.into(), email: Some(email.into()), organisation: organisation.map(str::to_owned), ..Default::default() };
+    let mut rt = scene("chat");
+    rt.update(|s, _| {
+        // What the directory answered of two people already in chats
+        // here: one of a partner company, one a colleague.
+        s.m.write().cards.note_profile("fx-out-robin", profile("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd")));
+        s.m.write().cards.note_profile("fx-in-robin", profile("Robin Vance", "robin.vance@home.example", None));
+        s.open_search();
+        s.ui.palette.field = rune::TextEdit::new("robin van");
+        s.ui.palette.field.focused = true;
+    });
+    settle(&mut rt);
+    let people = |rt: &Runtime<Teams>| rt.state.palette_groups().into_iter().find(|g| g.label == "People").map(|g| g.items).unwrap_or_default();
+    // By name, with no answer from the search at all: the outside
+    // account, its organisation after its address. A colleague is the
+    // search's to answer for.
+    let found = people(&rt);
+    assert_eq!(found.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["sr-p-fx-out-robin"]);
+    assert_eq!(found[0].subtitle.as_deref(), Some("robin.vance@partner.example · Partner Ltd"));
+    assert!(rt.find("sr-p-fx-out-robin").is_some(), "drawn in the list");
+
+    // An address: whoever its own organisation says has it heads the
+    // list in place of the tenant's guest for it, and is remembered.
+    rt.update(|s, _| {
+        s.ui.palette.field = rune::TextEdit::new("dana@partner.example");
+        let guest = Person { object_id: "fx-guest-dana".into(), display_name: "Dana Reyes (Guest)".into(), email: Some("dana@partner.example".into()) };
+        let own = ("fx-out-dana".to_owned(), profile("Dana Reyes", "dana@partner.example", Some("Partner Ltd")));
+        assert!(s.on_people_answer("dana@partner.example", Ok((vec![guest], vec![own]))));
+    });
+    settle(&mut rt);
+    let found = people(&rt);
+    assert_eq!(found.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["sr-p-fx-out-dana", "sr-p-fx-guest-dana"]);
+    assert_eq!(found[0].subtitle.as_deref(), Some("dana@partner.example · Partner Ltd"));
+    assert_eq!(found[1].subtitle.as_deref(), Some("dana@partner.example"), "a guest here has no organisation to name");
+    assert_eq!(rt.state.m.read().sidebar.names.get("fx-out-dana").map(String::as_str), Some("Dana Reyes"));
+
+    // New chat's list finds them the same way.
+    rt.update(|s, _| {
+        s.open_new_chat();
+        s.ui.palette.field = rune::TextEdit::new("vance");
+    });
+    settle(&mut rt);
+    assert_eq!(people(&rt).iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["sr-p-fx-out-robin"]);
+}
+
+#[test]
+fn m18_someone_of_another_organisation_is_found_by_the_chats_they_are_in() {
+    // The GPUI app's own test of its matcher, held against ours.
+    use teams_core::api::models::Profile;
+    let person = |name: &str, email: &str, organisation: Option<&str>| Profile { name: name.into(), email: Some(email.into()), organisation: organisation.map(str::to_owned), ..Default::default() };
+    let directory: std::collections::HashMap<String, Profile> = [
+        ("outside", person("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd"))),
+        ("colleague", person("Robin Vance", "robin.vance@home.example", None)),
+        ("other", person("Alex Moor", "alex@partner.example", Some("Partner Ltd"))),
+        ("me", person("Robin Me", "me@elsewhere.example", Some("Elsewhere"))),
+    ]
+    .into_iter()
+    .map(|(id, p)| (id.to_owned(), p))
+    .collect();
+    let found = |q: &str| teams_rune::palette::outside_people_matching(&directory, q, |id| id == "me").into_iter().map(|p| p.object_id).collect::<Vec<_>>();
+    assert_eq!(found("robin vance"), ["outside"]);
+    assert_eq!(found("vance rob"), ["outside"]);
+    assert_eq!(found("partner.example"), ["other", "outside"]);
+    assert_eq!(found("robin moor"), Vec::<String>::new());
+    assert_eq!(found("r"), Vec::<String>::new());
+}

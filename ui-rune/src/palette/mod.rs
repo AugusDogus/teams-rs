@@ -11,7 +11,9 @@
 mod view;
 
 use rune::{Icon, Key, KeyEvent, TextEdit, Tx};
-use teams_core::api::models::{MessageHit, Person};
+use std::collections::HashMap;
+
+use teams_core::api::models::{MessageHit, Person, Profile};
 use teams_model::{AppView, ChatVm};
 
 use crate::icons;
@@ -211,15 +213,25 @@ impl Teams {
         let (asked, query) = (q.clone(), q.clone());
         // The picker's own search, whose results are accounts a chat can
         // take; an address it doesn't know is looked up as one.
+        // An address is also asked of the organisation it belongs to:
+        // where the tenant has a guest for it, the search knows the guest
+        // alone, and the person is at their own account.
         let people = self.svc.spawn(
             move |client| async move {
-                let people = client.search_users(&query).await?;
-                if people.is_empty() && query.contains('@') {
-                    return client.accounts_by_email(std::slice::from_ref(&query)).await;
+                let mut people = client.search_users(&query).await?;
+                if !query.contains('@') {
+                    return Ok((people, Vec::new()));
                 }
-                Ok(people)
+                if people.is_empty() {
+                    people = client.accounts_by_email(std::slice::from_ref(&query)).await?;
+                }
+                let outside = client.federated_by_email(std::slice::from_ref(&query)).await.unwrap_or_else(|e| {
+                    log::warn!("palette: looking an address up at its own organisation failed: {e:#}");
+                    Vec::new()
+                });
+                Ok((people, outside))
             },
-            move |s: &mut Teams, result, _| s.on_people_found(&asked, result),
+            move |s: &mut Teams, result, _| s.on_people_answer(&asked, result),
         );
         let (asked, query) = (q.clone(), q);
         let messages = self.svc.spawn(move |client| async move { client.search_messages(&query).await }, move |s: &mut Teams, result, _| {
@@ -230,16 +242,72 @@ impl Teams {
 
     /// People found for `asked`. Whether the view changed.
     pub fn on_people_found(&mut self, asked: &str, result: anyhow::Result<Vec<Person>>) -> bool {
+        self.on_people_answer(asked, result.map(|people| (people, Vec::new())))
+    }
+
+    /// The search's answer for `asked`: the people found, and for an
+    /// address whoever its own organisation says has it (`outside`, by
+    /// object id). Their own account heads the list, said to be whose it
+    /// is by the directory's record of it, in place of a guest of the
+    /// same id. Whether the view changed.
+    pub fn on_people_answer(&mut self, asked: &str, result: anyhow::Result<(Vec<Person>, Vec<(String, Profile)>)>) -> bool {
         let p = &mut self.ui.palette;
         if !p.open || p.field.text.trim() != asked {
             return false;
         }
         p.in_flight = p.in_flight.saturating_sub(1);
         match result {
-            Ok(people) => p.people = people,
+            Ok((mut people, outside)) => {
+                for (id, profile) in outside.into_iter().rev() {
+                    people.retain(|person| person.object_id != id);
+                    people.insert(0, Person { object_id: id.clone(), display_name: profile.name.clone(), email: profile.email.clone() });
+                    let mut m = self.m.write();
+                    m.sidebar.names.entry(id.clone()).or_insert_with(|| profile.name.clone());
+                    m.cards.note_profile(&id, profile);
+                }
+                self.ui.palette.people = people;
+            }
             Err(e) => log::warn!("palette: people search: {e:#}"),
         }
         true
+    }
+
+    /// What the palette lists as people for `q` (lowercased): the search's
+    /// answers, then the people of other organisations already in a chat
+    /// here whose name or address has every word of it. The search knows
+    /// the tenant's own accounts alone, so someone outside it could not be
+    /// found by name, only by the chats they were in. Only accounts the
+    /// directory has answered for this session are listed: a chat's
+    /// partner whose account is gone is not offered again.
+    fn people_found(&self, q: &str) -> Vec<Person> {
+        let mut people = self.ui.palette.people.clone();
+        let m = self.m.read();
+        let known = outside_people_matching(&m.cards.directory, q, |id| id == m.me.id || people.iter().any(|person| person.object_id == id));
+        people.extend(known);
+        people
+    }
+
+    /// A found person's row: under their name their address (scrambled in
+    /// streamer mode), and for someone of another organisation its name,
+    /// which is what tells their own account from a guest of the same
+    /// name here.
+    fn person_item(&self, person: &Person, action: Action) -> Item {
+        let m = self.m.read();
+        let streamer = m.prefs.streamer_mode;
+        let known = m.cards.directory.get(&person.object_id);
+        let email = person.email.clone().or_else(|| known.and_then(|k| k.email.clone())).map(|e| shown(streamer, &e));
+        let organisation = known.and_then(|k| k.organisation.clone());
+        let parts: Vec<String> = email.into_iter().chain(organisation).collect();
+        Item {
+            key: format!("sr-p-{}", person.object_id),
+            leading: Leading::Person { id: person.object_id.clone(), name: person.display_name.clone() },
+            title: person.display_name.clone(),
+            named: true,
+            title_rest: None,
+            subtitle: (!parts.is_empty()).then(|| parts.join(" · ")),
+            trailing: None,
+            action,
+        }
     }
 
     /// Messages found for `asked`. Whether the view changed.
@@ -462,9 +530,9 @@ impl Teams {
                 if !chats.is_empty() {
                     groups.push(Group { label: chats_label, items: chats });
                 }
-                if !q.is_empty() && !p.people.is_empty() {
-                    let streamer = model.prefs.streamer_mode;
-                    groups.push(Group { label: "People", items: p.people.iter().map(|person| person_item(person, Action::OpenPerson(person.clone()), streamer)).collect() });
+                let people = if q.is_empty() { Vec::new() } else { self.people_found(&q) };
+                if !people.is_empty() {
+                    groups.push(Group { label: "People", items: people.iter().map(|person| self.person_item(person, Action::OpenPerson(person.clone()))).collect() });
                 }
                 if !q.is_empty() && !p.hits.is_empty() {
                     groups.push(Group { label: "Messages", items: p.hits.iter().map(|hit| self.hit_item(hit)).collect() });
@@ -550,8 +618,7 @@ impl Teams {
                 .collect();
             groups.push(Group { label: "Recent people", items });
         } else {
-            let streamer = model.prefs.streamer_mode;
-            let items = p.people.iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| person_item(person, action_for(person.clone()), streamer)).collect();
+            let items = self.people_found(q).iter().filter(|person| !picked.contains(&person.object_id.as_str())).map(|person| self.person_item(person, action_for(person.clone()))).collect();
             groups.push(Group { label: "People", items });
         }
     }
@@ -652,18 +719,26 @@ impl Teams {
     }
 }
 
-/// A found person's row, their address scrambled in streamer mode.
-fn person_item(person: &Person, action: Action, streamer: bool) -> Item {
-    Item {
-        key: format!("sr-p-{}", person.object_id),
-        leading: Leading::Person { id: person.object_id.clone(), name: person.display_name.clone() },
-        title: person.display_name.clone(),
-        named: true,
-        title_rest: None,
-        subtitle: person.email.as_deref().map(|e| shown(streamer, e)),
-        trailing: None,
-        action,
+/// The people of other organisations in `directory` whose name or address
+/// has every word of `q` (lowercased), by name, eight at most; `skip`
+/// leaves out by object id (the GPUI app's `outside_people_matching`).
+pub fn outside_people_matching(directory: &HashMap<String, Profile>, q: &str, skip: impl Fn(&str) -> bool) -> Vec<Person> {
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if q.len() < 2 || words.is_empty() {
+        return Vec::new();
     }
+    let mut known: Vec<Person> = directory
+        .iter()
+        .filter(|(id, profile)| profile.organisation.is_some() && !skip(id))
+        .filter(|(_, profile)| {
+            let text = format!("{} {}", profile.name, profile.email.as_deref().unwrap_or("")).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .map(|(id, profile)| Person { object_id: id.clone(), display_name: profile.name.clone(), email: profile.email.clone() })
+        .collect();
+    known.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.object_id.cmp(&b.object_id)));
+    known.truncate(8);
+    known
 }
 
 /// `name` as a line of plain text may hold it: scrambled in streamer
