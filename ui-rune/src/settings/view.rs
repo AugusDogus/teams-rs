@@ -10,7 +10,7 @@
 //! combobox, a kit button.
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -60,14 +60,18 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
     let k = &t.kit;
     let ui = &s.ui.settings;
     let query = ui.search.text.trim().to_lowercase();
-    let search = TextInput::new(&ui.search)
+    let mut search = TextInput::new(&ui.search)
         .leading_icon(k.glyph.search)
         .label("Search settings")
         .placeholder(if width < 160.0 { "Search" } else { "Search settings" })
         .width(None)
-        .on_edit(|s: &mut Teams| &mut s.ui.settings.search)
-        .build(k)
-        .key("settings-search");
+        .on_edit(|s: &mut Teams| &mut s.ui.settings.search);
+    // `/` goes to the field (`Teams::settings_key`), and says so while it
+    // hasn't the keyboard, as the GPUI app's and T3 Code's settings do.
+    if !ui.search.focused && ui.search.text.is_empty() {
+        search = search.trailing(Keybind::new(&["/"]).build(k).key("settings-search-key"));
+    }
+    let search = search.build(k).key("settings-search");
     let mut pages = Sidebar::new().label("Settings").header(search).header_padding(8.0, 12.0);
     for (p, label) in visible_pages(&query) {
         let row = SidebarRow::new(label)
@@ -188,14 +192,24 @@ pub(super) fn heading(t: &Look, label: &str) -> El {
 /// A card's row: its title and description, and `control` beside them
 /// (hokum's `setting`).
 pub(super) fn setting_row(t: &Look, key: &str, title: impl Into<String>, description: impl Into<String>, control: El) -> El {
+    setting_row_marked(t, key, title, None, description, control)
+}
+
+/// [`setting_row`] with `mark` after its title (a keybinding's "Custom").
+pub(super) fn setting_row_marked(t: &Look, key: &str, title: impl Into<String>, mark: Option<El>, description: impl Into<String>, control: El) -> El {
     let k = &t.kit;
     let title = title.into();
+    let name = text(title.clone()).font(k.ty.ui).color(k.c.text_base).wrap();
+    let name = match mark {
+        Some(mark) => row().w_full().gap(8.0).center_y().child(name.shrink().min_w(0.0)).child(mark),
+        None => name.w_full(),
+    };
     let words = col()
         .grow(1.0)
         .shrink()
         .min_w(100.0)
         .gap(2.0)
-        .child(text(title.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full())
+        .child(name)
         .child(text(description.into()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full());
     row().key(key).label(title).w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(control)
 }

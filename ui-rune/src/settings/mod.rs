@@ -409,6 +409,14 @@ impl Teams {
     /// none of its shortcuts, as on the GPUI app's page; Escape closes the
     /// topmost layer over the page, if any.
     pub fn settings_key(&mut self, ev: &KeyEvent) -> bool {
+        // `/` goes to the search field, as the GPUI app's page and T3
+        // Code's settings take it. It reaches here only when no field
+        // took it as a letter, and not while a dialog is over the page.
+        let bare = !(ev.mods.shift || ev.mods.alt || ev.mods.ctrl || ev.mods.logo || ev.mods.cmd);
+        if bare && matches!(&ev.key, rune::Key::Text(t) if t == "/") && self.ui.layers.top().is_none() && self.ui.settings.key_edit.is_none() {
+            self.ui.settings.search.focused = true;
+            return true;
+        }
         if ev.key != rune::Key::Escape {
             return false;
         }

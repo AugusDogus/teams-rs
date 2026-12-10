@@ -1,8 +1,8 @@
-use rune::{El, Key, KeyEvent, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{El, Key, KeyEvent, col, icon, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
 use teams_model::keymap::{Command, Group, Shortcut};
 
-use super::view::{section, setting_row};
+use super::view::{section, setting_row_marked};
 use crate::chrome::Dialog;
 use crate::look::{self, Look};
 use crate::state::Teams;
@@ -63,8 +63,18 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                     s.m.write().prefs.keybindings.reset(command);
                     s.prefs_changed();
                 }).build(&t.kit).key(format!("{id}-reset")));
-                let controls = row().gap(4.0).items_center().child(kind).children(add).children(remove).children(reset);
-                rows.push(setting_row(t, &id, command.title(), command.description(), controls));
+                // Another command on the same keys is said beside them, as
+                // the GPUI app's row warns of it (its tip the same words).
+                let conflicts = keymap.conflicts(command, key);
+                let conflict = (!conflicts.is_empty()).then(|| {
+                    let names: Vec<&str> = conflicts.iter().take(3).map(|other| other.title()).collect();
+                    let tip = format!("Also the shortcut for {}{}. One you set wins over a default.", names.join(", "), if conflicts.len() > 3 { ", and more" } else { "" });
+                    row().key(format!("{id}-conflict")).role("image").label(tip.clone()).help(tip).size(24.0, 24.0).center().child(icon(&crate::icons::TRIANGLE_ALERT, 14.0).color(t.warning))
+                });
+                let controls = row().gap(4.0).items_center().children(conflict).child(kind).children(add).children(remove).children(reset);
+                // A command off its defaults is marked, on each of its rows.
+                let custom = keymap.is_custom(command).then(|| Badge::new("Custom").variant(BadgeVariant::Subtle).build(&t.kit).key(format!("{id}-custom")));
+                rows.push(setting_row_marked(t, &id, command.title(), custom, command.description(), controls));
             }
         }
         section(t, group.title(), rows)
