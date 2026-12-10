@@ -200,7 +200,10 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
         let removable = group.is_some() && *id != me.id;
         let hovered = m.hovered.as_deref() == Some(id.as_str());
         let picture = model.media.picture(&crate::media::Pic::Avatar(id.clone()));
-        let mut member = chrome::menu_row(&t, format!("member-{id}"))
+        // Only a member who can be removed is a row of the menu's: the
+        // others do nothing, so they don't light (parity M21).
+        let member = if removable { chrome::menu_row(&t, format!("member-{id}")) } else { chrome::menu_row_still(format!("member-{id}")) };
+        let mut member = member
             .h(32.0)
             .label(t.shown(name))
             .child(crate::avatar::person(name, id, picture.as_ref(), 22.0))
@@ -220,7 +223,8 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
                 })
                 // From the keyboard (Enter or Space on the row), its
                 // remove button shows as under the pointer, the next stop
-                // down.
+                // down. The press is the row's own, so the arrow stays.
+                .cursor(rune::Cursor::Default)
                 .on_press(move |s: &mut Teams| {
                     if let Some(m) = s.ui.layers.members_menu.as_mut() {
                         m.hovered = Some(press_id.clone());

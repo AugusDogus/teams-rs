@@ -508,7 +508,9 @@ fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
     tap(&mut rt, "members-count");
     settle(&mut rt);
     assert!(rt.state.ui.layers.members_menu.is_some());
-    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("member-fx-me"));
+    // My own row does nothing, so it is no stop (parity M21): the
+    // keyboard starts on the first member who can be removed.
+    assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("member-fx-lena"));
     down_to(&mut rt, "Sam Adeyemi", 6);
     assert!(rt.find("member-remove-fx-sam").is_none());
     // Enter on a member shows their remove button, the next stop down.

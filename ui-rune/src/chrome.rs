@@ -121,6 +121,13 @@ pub fn menu_row(t: &Look, key: impl Into<String>) -> El {
     menu_row_shape(key).focusable(true).focus_highlight(t.kit.c.hover)
 }
 
+/// A menu row that does nothing (a member who can't be removed): the
+/// row's shape and role, never lit and no stop of the keyboard's, as the
+/// GPUI app's rows without a press have no hover.
+pub fn menu_row_still(key: impl Into<String>) -> El {
+    menu_row_shape(key)
+}
+
 /// `row` held lit, as a kit `MenuItem` whose submenu is out is: the
 /// hover wash as its fill, and no highlight over it to double it.
 pub fn menu_row_held(t: &Look, row: El) -> El {
