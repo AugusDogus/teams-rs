@@ -140,10 +140,11 @@ pub fn disc(name: &str, key: &str, size: f32) -> El {
     person(name, key, None, size)
 }
 
-/// A team's rounded square of initials, 20 points across.
-pub fn team_square(name: &str, key: &str) -> El {
+/// A team's rounded square of `letters` (its tile's, which no other
+/// team's shows: `spaces::team_tile_labels`), 20 points across.
+pub fn team_square(letters: &str, key: &str) -> El {
     let (bg, fg) = look::avatar(key);
-    initials(&Look::current().shown(name), 20.0, bg, fg, 5.0, 10.0)
+    col().size(20.0, 20.0).shrink_by(0.0).radius(5.0).fill(bg).center().child(text(letters).font(TextStyle::new(10.0, 700.0)).color(fg))
 }
 
 fn initials(name: &str, size: f32, bg: Color, fg: Color, radius: f32, font: f32) -> El {

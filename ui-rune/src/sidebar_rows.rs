@@ -195,7 +195,11 @@ fn build_row(s: &Teams, i: usize) -> El {
                 model.sidebar.rows.get(i + 1..).unwrap_or_default().iter().take_while(|r| matches!(r, SideRow::Channel(_) | SideRow::Thread(_)))
                     .any(|r| matches!(r, SideRow::Channel(channel) if channel.id == open))
             });
-            memo(key, (name, expanded, unread, muted, current, t.rev), || {
+            // Its tile's letters, which no other team's tile shows (the
+            // rail's: `spaces::team_tile_labels`).
+            let labels = crate::spaces::team_tile_labels(&model.sidebar.teams.iter().map(|team| t.shown(&team.name).into_owned()).collect::<Vec<_>>());
+            let letters = model.sidebar.teams.iter().position(|team| team.id == id).and_then(|at| labels.get(at).cloned()).unwrap_or_default();
+            memo(key, (name, expanded, unread, muted, current, &letters, t.rev), || {
                 // The team you are in, and one with something new, are firm.
                 let label = whole_when_cut(&t, t.name(name).font(if current || unread { look::LABEL_STRONG } else { look::LABEL }).color(t.text).truncate().shrink().grow(1.0), name)
                     .key(if current { "row-title-current" } else { "row-title" });
@@ -204,7 +208,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .kit
                     .interactive(row().w_full().h(36.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
                     .child(chevron(&t, expanded))
-                    .child(avatar::team_square(name, &id))
+                    .child(avatar::team_square(&letters, &id))
                     .child(label)
                     .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
                     .children(unread.then(|| dot(&t)))

@@ -250,6 +250,15 @@ fn rail_tiles_show_different_letters_and_a_count_over_the_corner() {
     let rt = shown(s);
     assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).first().map(String::as_str), Some("PS"));
     assert_eq!(texts_in(&rt, &format!("space-{OPERATIONS}")).first().map(String::as_str), Some("PN"));
+    // The same letters on the teams' rows where the sidebar lists them.
+    let mut listed = teams_in_view(channel());
+    for team in listed.m.write().sidebar.teams.iter_mut() {
+        team.name = if team.id == ENGINEERING { "Platform Web Site".into() } else { "Platform Web Notices".into() };
+    }
+    listed.refresh_sidebar();
+    let listed = shown(listed);
+    assert_eq!(texts_in(&listed, &format!("t-{ENGINEERING}")).first().map(String::as_str), Some("PS"));
+    assert_eq!(texts_in(&listed, &format!("t-{OPERATIONS}")).first().map(String::as_str), Some("PN"));
     // Tomas's unread reply in Incidents is the Engineering tile's number.
     let (tile, count) = (testing::element(&rt, &format!("space-{ENGINEERING}")), part(&rt, &format!("space-{ENGINEERING}"), "space-count"));
     assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).last().map(String::as_str), Some("1"));
