@@ -661,3 +661,31 @@ fn a_running_meetings_header_says_live_and_for_how_long_with_who_is_in_it() {
     assert!(join.rect[0] + join.rect[2] <= members.rect[0] + 0.5);
     header_holds(&rt, "a running meeting's");
 }
+
+#[test]
+fn a_posts_footer_keeps_to_its_card_beside_an_open_thread() {
+    let mut rt = scene("thread");
+    reveal(&mut rt, INCIDENT_POST);
+    let t = teams_rune::look::Look::current();
+    let card = row_elements(&rt, INCIDENT_POST).into_iter().find(|e| e.fill == t.kit.c.layer_01 && e.radius == 10.0).unwrap_or_else(|| panic!("no card"));
+    let pill = part_of(&rt, INCIDENT_POST, &format!("th-{INCIDENT_POST}"));
+    // Washed in the accent while its thread is open, and inside the card
+    // however narrow the channel is beside the thread.
+    assert!(pill.fill.a > 0.0, "lit while its thread is open");
+    assert!(pill.rect[0] + pill.rect[2] <= card.rect[0] + card.rect[2] + 0.5, "{:?} in {:?}", pill.rect, card.rect);
+    assert_eq!(part_of(&rt, INCIDENT_POST, "replies").text.as_deref(), Some("View 3 replies"), "the count whole");
+}
+
+#[test]
+fn a_message_with_a_list_keeps_its_hover_bar_at_its_bubble() {
+    const LIST: &str = "1761577200000";
+    let mut rt = scene("showcase-top");
+    reveal(&mut rt, LIST);
+    let body = part_of(&rt, LIST, "b0.0");
+    hover(&mut rt, &body);
+    let bar = element(&rt, &format!("bar-{LIST}"));
+    let column = element(&rt, &format!("m-{LIST}")).rect;
+    // At the bubble's corner (560 wide at most), not the column's far edge.
+    assert!(bar.rect[0] + bar.rect[2] <= body.rect[0] - 12.0 + 560.0 + 24.0, "{:?} by the bubble from {:?}", bar.rect, body.rect);
+    assert!(bar.rect[0] + bar.rect[2] < column[0] + column[2] - 60.0, "{:?} short of the column's edge {column:?}", bar.rect);
+}

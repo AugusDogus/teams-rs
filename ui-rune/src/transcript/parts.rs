@@ -87,11 +87,14 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &
     let line = row()
         .key("forwarded")
         .gap(6.0)
+        .min_w(0.0)
+        .shrink()
         .items_center()
         .child(icon(&crate::icons::FORWARD, 13.0).color(look.tertiary).shrink_by(0.0))
         .child(crate::avatar::person(name, &fwd.sender_id, picture.as_ref(), 18.0))
-        .child(lit(look.name(name).key("forwarded-name").font(FORWARD).color(look.secondary)))
-        .children((!when.is_empty()).then(|| lit(text(when).key("forwarded-time").font(FORWARD).color(look.tertiary))));
+        // A long name is cut before the time is.
+        .child(lit(look.name(name).key("forwarded-name").font(FORWARD).color(look.secondary).truncate().min_w(0.0).shrink()))
+        .children((!when.is_empty()).then(|| lit(text(when).key("forwarded-time").font(FORWARD).color(look.tertiary).shrink_by(0.0))));
     let title = name.to_owned();
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
         (Some(conv), target) => line
@@ -149,12 +152,13 @@ pub fn reaction_face(key: &str) -> String {
 }
 
 /// A file shared with the message: its name and kind (its extension, in
-/// capitals), pressed to open its link.
-pub fn file_chip(file: &FileCard, look: &Look) -> El {
+/// capitals), pressed to open its link. No wider than `room` (a narrow
+/// pane's, or a forward's box).
+pub fn file_chip(file: &FileCard, room: f32, look: &Look) -> El {
     let kind = if file.ext.is_empty() { "File".to_owned() } else { file.ext.to_uppercase() };
     let mut chip = row()
         .mt(6.0)
-        .w(300.0)
+        .w(300.0f32.min(room))
         .gap(10.0)
         .items_center()
         .px(10.0)
@@ -186,7 +190,7 @@ pub fn file_chip(file: &FileCard, look: &Look) -> El {
 /// over rune-kit's Progress bar while it goes up (`progress`, 0 to 1),
 /// "Uploaded, sharing…" once it is up and its link is being made, plain
 /// "Uploading…" before its upload counts. Nothing to press or save yet.
-pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, look: &Look) -> El {
+pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, room: f32, look: &Look) -> El {
     let k = &look.kit;
     let label = match progress {
         Some(f) if f >= 1.0 => "Uploaded, sharing…".to_owned(),
@@ -210,7 +214,7 @@ pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, lo
     col()
         .key(format!("file-{msg}-{n}"))
         .mt(6.0)
-        .w(300.0)
+        .w(300.0f32.min(room))
         .shrink()
         .min_w(0.0)
         .gap(8.0)
@@ -262,7 +266,9 @@ pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Loo
         Some(time) => format!("{label}, last reply {time}"),
         None => label.clone(),
     };
-    let mut pill = row().role("button").label(said).gap(7.0).px(8.0).h(30.0).items_center().radius(7.0);
+    // In a narrow channel (its thread open beside it) the pill keeps to
+    // the post's card: when it was last answered gives way, cut short.
+    let mut pill = row().role("button").label(said).gap(7.0).px(8.0).h(30.0).items_center().radius(7.0).min_w(0.0).shrink();
     if open {
         pill = pill.fill(look.accent_text.alpha(0.12));
     }
@@ -270,12 +276,13 @@ pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Loo
     // A discussion to open in the accent's ink; a post with none yet just
     // offers to start one, quietly.
     let words = if count > 0 { text(label).font(PILL_STRONG).color(look.accent_text) } else { text(label).font(PILL).color(look.secondary) };
-    pill = pill.child(words.key("replies"));
+    pill = pill.child(words.key("replies").shrink_by(0.0));
     if let Some(time) = last {
-        pill = pill.child(row().gap(6.0).child(text("·").font(TIME).color(look.tertiary)).child(text(format!("Last reply {time}")).key("last-reply").font(TIME).color(look.tertiary)));
+        let when = text(format!("Last reply {time}")).key("last-reply").font(TIME).color(look.tertiary).truncate().min_w(0.0).shrink();
+        pill = pill.child(row().gap(6.0).min_w(0.0).shrink().child(text("·").font(TIME).color(look.tertiary).shrink_by(0.0)).child(when));
     }
     if count > 0 {
-        pill = pill.child(icon(&crate::icons::CHEVRON_RIGHT, 14.0).color(look.tertiary));
+        pill = pill.child(icon(&crate::icons::CHEVRON_RIGHT, 14.0).color(look.tertiary).shrink_by(0.0));
     }
     pill
 }
@@ -283,7 +290,7 @@ pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Loo
 /// The footer a post's `pill` sits in: closed off from the post by a rule
 /// the width of its words, the pill's glyph at their edge.
 pub fn thread_footer(pill: El, look: &Look) -> El {
-    col().w_full().mt(8.0).child(el().w_full().h(1.0).fill(look.border)).child(row().pt(4.0).ml(-8.0).child(pill))
+    col().w_full().mt(8.0).child(el().w_full().h(1.0).fill(look.border)).child(row().w_full().pt(4.0).ml(-8.0).child(pill))
 }
 
 /// What a meeting's line shows past the call's own event.

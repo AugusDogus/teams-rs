@@ -502,9 +502,9 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         .enumerate()
         .map(|(n, file)| {
             if m.pending && file.url.is_empty() {
-                parts::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
+                parts::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, file_room, t)
             } else if file.url.is_empty() {
-                parts::file_chip(file, t)
+                parts::file_chip(file, file_room, t)
             } else if crate::video::is_video(&file.ext) {
                 crate::video::card(s, pane, &m.id, n, file, file_room, t)
             } else {
@@ -561,7 +561,8 @@ fn forced_color_note(pane: Pane, message: &MessageVm, t: &Look) -> Option<El> {
             .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id));
         crate::chrome::keeps_focus(t.kit.interactive(link))
     });
-    Some(row().key("forced-colors").mt(UNDER_WORDS).gap(5.0).items_center().help(about)
+    // (In a narrow pane it breaks between its pieces.)
+    Some(row().key("forced-colors").mt(UNDER_WORDS).gap(5.0).flex_wrap().items_center().help(about)
         .child(icon(&crate::icons::TRIANGLE_ALERT, 12.0).color(t.tertiary))
         .child(text(format!("Has a forced colour ({colors})")).font(crate::look::CAPTION).color(t.tertiary))
         .children(remove))
