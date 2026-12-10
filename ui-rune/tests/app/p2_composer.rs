@@ -195,15 +195,14 @@ fn the_calls_chat_panel_has_no_send_hint() {
     settle(&mut rt);
     let hint = in_pane(&rt, "pane-meeting", "composer-hint").unwrap_or_else(|| panic!("no hint line in the call's chat"));
     assert!(hint_keys(&rt, &hint).is_empty() && hint.text.unwrap_or_default().is_empty(), "none beside its buttons");
-    // The main pane's box says it once there is text, its keys the kit's
-    // Keybinds (as the palette's foot), the words beside them.
+    // Nor has the main pane's, with words in the box or without: the
+    // GPUI app took its line out, and the send button's tip says it.
     let mut rt = composing();
-    assert!(hint_keys(&rt, &element(&rt, "composer-hint")).is_empty(), "nothing while the box is empty");
     typed(&mut rt, "hi");
     let hint = element(&rt, "composer-hint");
-    assert_eq!(hint_keys(&rt, &hint), ["Enter", "Shift Enter"]);
+    assert!(hint_keys(&rt, &hint).is_empty() && hint.text.unwrap_or_default().is_empty());
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", hint.path)) && e.role != "group").filter_map(|e| e.text).filter(|t| t.contains(' ')).collect();
-    assert_eq!(words, ["to send", "for a new line"]);
+    assert!(words.is_empty());
     // Send, icon-only, shows its name as its tooltip.
     assert_eq!(testing::find_label(&rt, "button", "Send").and_then(|e| e.help).as_deref(), Some("Send (Enter) · Shift+Enter for a new line"));
 }

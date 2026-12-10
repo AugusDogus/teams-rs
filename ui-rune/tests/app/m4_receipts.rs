@@ -85,7 +85,7 @@ fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
     });
     let behind = (id(MINE_IN_REVIEW) - 1).to_string();
     rt.update_if(|s, _| s.on_receipts(Pane::Main, DESIGN_REVIEW, horizons(&[("fx-sam", MINE_IN_REVIEW), ("fx-lena", MINE_IN_REVIEW), ("fx-mira", &behind)])));
-    assert_eq!(label(&mut rt, MINE_IN_REVIEW).as_deref(), Some("Seen"));
+    assert_eq!(label(&mut rt, MINE_IN_REVIEW).as_deref(), Some("Seen by 2"), "how many, as the GPUI app's label");
     assert!(rt.find("seen-by").is_none(), "shut until the pointer comes");
     let (x, y) = rt.find("receipt").unwrap_or_default();
     rt.pointer_move(x, y);

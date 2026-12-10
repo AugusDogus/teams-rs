@@ -123,10 +123,6 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
     Some(col().w_full().px(10.0).pt(6.0).pb(8.0).child(stack))
 }
 
-/// The room a card's words leave its dismiss: the button and its inset,
-/// less the card's own padding.
-const DISMISS_ROOM: f32 = 30.0;
-
 /// One card: the actor's face (a meeting's calendar mark), its line and
 /// preview, how long ago; on hover in the open stack, its dismiss.
 fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
@@ -149,21 +145,30 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     if !card.preview.is_empty() {
         words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &card.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
-    // The text ends before the card's buttons: a meeting card's three,
-    // or the dismiss alone, which takes the age's place (the GPUI app's
-    // words run on under its opaque dismiss and are cut by its edge).
-    // Under the kit's neutral button they showed through (Augie,
-    // 2026-12-10).
-    if hovered && open {
-        words = words.pr(if meeting { 150.0 } else { DISMISS_ROOM });
-    }
     let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(look::AGE).color(t.tertiary));
-    let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age);
+    // Under the pointer in the open stack, its buttons, in the row after
+    // its words (which end before them at any width): a meeting's Snooze
+    // and Join, then the dismiss, an opaque chip (`chrome::chip`) as the
+    // GPUI app's is. Pinned over the row they covered the words, and the
+    // kit's neutral fill is a wash the words showed through (Augie,
+    // 2026-12-10); the GPUI app's own are opaque and smaller.
+    let k = &t.kit;
+    let mut actions = Vec::new();
+    if hovered && open && meeting {
+        let event_id = card.id.trim_start_matches("meeting:").to_owned();
+        actions.push(snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t));
+        actions.push(pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&event_id)));
+    }
+    if hovered && open {
+        let id = card.id.clone();
+        actions.push(crate::chrome::chip(t, k.glyph.close, 26.0, "Dismiss").key(format!("activity-dismiss-{}", card.id)).on_press(move |s: &mut Teams| s.dismiss_activity_card(&id)));
+    }
+    let actions = (!actions.is_empty()).then(|| row().gap(4.0).items_center().shrink_by(0.0).mr(-2.0).children(actions));
+    let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age).children(actions);
     let (opened, hover_id) = (card.id.clone(), card.id.clone());
     // A card on the kit's first layer, lit under the pointer as its rows
     // are (opaque, over the cards behind it).
-    let k = &t.kit;
-    let mut c = col()
+    let c = col()
         .key(format!("activity-card-{}", card.id))
         .h(CARD_H)
         .radius(k.radius.xl)
@@ -179,33 +184,5 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
         })
         .on_press_tx(move |s: &mut Teams, tx| s.open_activity_card(&opened, tx))
         .child(body);
-    // A meeting's Snooze and Join, beside its Dismiss.
-    if hovered && open && meeting {
-        let event_id = card.id.trim_start_matches("meeting:").to_owned();
-        let snooze = snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t);
-        let join = pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&event_id));
-        c = c.child(row().gap(4.0).child(snooze).child(join).pin(None, Some(15.0), Some(40.0), None));
-    }
-    if hovered && open {
-        let id = card.id.clone();
-        // The GPUI app's (`sidebar.rs`'s `render_activity_stack`): 26
-        // points square, 6 round, on the card's own resting ground, opaque,
-        // lit as a sidebar row is under the pointer. The kit's neutral
-        // button here was a wash the card's words showed through.
-        let dismiss = row()
-            .key(format!("activity-dismiss-{}", card.id))
-            .role("button")
-            .label("Dismiss")
-            .help("Dismiss")
-            .size(26.0, 26.0)
-            .radius(6.0)
-            .center()
-            .fill(k.c.layer_01)
-            .hover(k.on(t.sidebar_item, k.c.layer_01))
-            .child(icon(k.glyph.close, 13.0).color(t.secondary))
-            .on_press(move |s: &mut Teams| s.dismiss_activity_card(&id))
-            .pin(None, Some(13.0), Some(8.0), None);
-        c = c.child(dismiss);
-    }
     c
 }

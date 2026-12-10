@@ -89,10 +89,14 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
             });
-        if *count > 1 {
-            // Its digits roll as the count changes; keyed by pane, message
-            // and reaction, the window's one label of the name.
-            let count = RollingText::new(format!("rxn-{}-{}-{key}", pane.key(), m.id), count.to_string()).font(crate::look::META).color(t.tertiary).value(*count as f64);
+        {
+            // Always its count, as the GPUI app's: a face beside the chip
+            // is then never taken for who reacted. Ours in the text's own
+            // ink, the rest fainter. Its digits roll as the count changes;
+            // keyed by pane, message and reaction, the window's one label
+            // of the name.
+            let ink = if *mine { t.text } else { t.tertiary };
+            let count = RollingText::new(format!("rxn-{}-{}-{key}", pane.key(), m.id), count.to_string()).font(crate::look::META).color(ink).value(*count as f64);
             chip = chip.child(count.build(kit));
         }
         // Nothing to learn from a list of just us.

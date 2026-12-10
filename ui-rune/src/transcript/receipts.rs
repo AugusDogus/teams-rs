@@ -250,7 +250,9 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
         Receipt::Failed => t.danger,
         _ => t.ghost,
     };
-    let mut label = col().key("receipt").child(text(receipt.label()).font(LABEL).color(color));
+    // In a group, how many have seen it (the GPUI app's "Seen by 3").
+    let words = if shown.seen_by.is_empty() { receipt.label().to_owned() } else { format!("Seen by {}", shown.seen_by.len()) };
+    let mut label = col().key("receipt").child(text(words).font(LABEL).color(color));
     if shown.seen_by.is_empty() {
         return foot.child(label);
     }

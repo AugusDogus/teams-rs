@@ -128,12 +128,15 @@ fn beside_title(s: &Teams, chat: &ChatVm, t: &Look) -> Option<El> {
     }
     if let Some(id) = &chat.user_id {
         let availability = model.people.of(id);
-        let presence = row()
-            .key("dm-presence")
-            .gap(6.0)
-            .items_center()
-            .child(rune::el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
-            .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
+        // Nothing where it isn't known: no "Unknown" as if it were a
+        // state (the GPUI app's header).
+        let known = crate::people::label(availability) != "Unknown";
+        let mut presence = row().key("dm-presence").gap(6.0).items_center();
+        if known {
+            presence = presence
+                .child(rune::el().size(8.0, 8.0).radius(4.0).fill(crate::people::color(availability, t)))
+                .child(text(crate::people::label(availability)).key("dm-presence-label").font(look::SMALL).color(t.tertiary));
+        }
         let (person, name) = (id.clone(), chat.title.clone());
         // The call's openers keep the keyboard where it was: the pre-join
         // screen gives it back to what had it, and Space on a focused Call

@@ -11,7 +11,7 @@
 //! hook or strike-through (`docs/app.md`, gap G8).
 
 use rune::{Align, Color, El, LineFill, PillStyle, Side, Span, SurfaceFit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::{MarkupStyle, markup_spans};
 
 use super::{Composer, Context, Note, PickerItem};
@@ -60,9 +60,15 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
     if let Some(line) = typing {
-        column = column.child(
-            row().key("typing-dock").pin(Some(0.0), Some(-18.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(30.0).child(typing_line(&line, t))),
-        );
+        // A tab on the box's own surface, as the GPUI app's: bare words
+        // here sat on whatever message had scrolled under them.
+        let sf = surface(t);
+        let tab = row().h(20.0).px(8.0).items_center().corners([8.0, 8.0, 0.0, 0.0]).fill(sf.fill).border_sides([1.0, 1.0, 0.0, 1.0], sf.outline).child(typing_line(&line, t));
+        let tab = match sf.blur {
+            Some(blur) => tab.backdrop_blur(blur),
+            None => tab,
+        };
+        column = column.child(row().key("typing-dock").pin(Some(0.0), Some(-20.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(SIDE_PAD + BOX_RADIUS).child(tab)));
     }
     let (stash, tab) = if pane != Pane::Forward { super::stash::dock(s, pane, t) } else { (None, None) };
     if let Some(tab) = tab {
@@ -74,7 +80,11 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
         column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
     }
     if !c.staged.is_empty() {
-        column = column.child(composer_column(staged(s, pane, c, t)).key("staged-dock"));
+        // On the box's own surface, a banner over it as the reply's bar
+        // is: on nothing, its files' names sat on the messages scrolled
+        // under them (the GPUI app keeps them inside the box).
+        let strip = attached_banner(t, col().w_full().px(6.0).pb(8.0).child(staged(s, pane, c, t)));
+        column = column.child(composer_column(col().px(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0)).child(strip)).key("staged-dock"));
     }
     if let Some(bar) = context_bar(pane, c, t) {
         column = column.child(composer_column(bar).key("context-dock"));
@@ -138,7 +148,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .label(if forward { "Optional message" } else { "Message" })
         .w_full()
         .color(if sending { t.secondary } else { t.text })
-        .placeholder(if suggested.is_some() { "" } else if forward { "Add a message (optional)" } else { "Type a message, press Enter" }, t.tertiary)
+        .placeholder(if suggested.is_some() { String::new() } else { s.composer_placeholder(pane) }, t.tertiary)
         .caret(t.text, t.selection)
         .on_edit(move |s: &mut Teams| &mut s.ui.composer[pane.ix()].edit)
         .on_input_change(move |s: &mut Teams, _| s.composer_changed(pane))
@@ -268,8 +278,7 @@ fn tool(glyph: &'static rune::Icon, label: &str, open: bool) -> IconButton {
 }
 
 /// The line beside the tools: what went wrong, else that this copy may not
-/// send here, else the GPUI app's hint once there is text, its keys kit
-/// `Keybind`s as the palette's foot has them.
+/// send here.
 fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let k = &t.kit;
     let (line, tint) = match &c.note {
@@ -279,13 +288,10 @@ fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // (the GPUI app's `narrow`): neither the hint nor the observer's.
         None if pane == Pane::Meeting => (String::new(), t.ghost),
         None if s.svc.online() && !s.can_send_here(pane) => ("Read-only copy: only your notes chat takes messages from it".to_owned(), t.tertiary),
-        None => {
-            let kbd = |keys: &[&str], what: &str| row().gap(4.0).items_center().child(Keybind::new(keys).build(k)).child(text(what.to_owned()).font(k.ty.small).color(t.ghost));
-            let shown = !c.edit.text.trim().is_empty();
-            let keys = shown.then(|| [kbd(&["Enter"], "to send"), kbd(&["Shift", "Enter"], "for a new line")]);
-            let line = row().key("composer-hint").h(14.0).gap(10.0).items_center().children(keys.into_iter().flatten());
-            return col().ml(10.0).grow(1.0).min_w(0.0).child(line);
-        }
+        // Nothing otherwise: which key sends is on the send button, under
+        // the pointer (the GPUI app took its "Enter to send" line out, and
+        // this one ran under Send in a narrow pane).
+        None => (String::new(), t.ghost),
     };
     let label = text(line).key("composer-hint").font(k.ty.small).color(tint).truncate();
     col().ml(10.0).grow(1.0).min_w(0.0).child(label)
@@ -382,7 +388,9 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
         Context::New => return None,
         Context::Edit(_) => (bar("Editing message", None), "Cancel the edit"),
         Context::Reply(r) => {
-            let preview: String = r.preview.chars().take(80).collect();
+            // One line, cut by the bar's width (not at 80 characters,
+            // mid-word with no mark).
+            let preview = r.preview.split_whitespace().collect::<Vec<_>>().join(" ");
             let who = row()
                 .min_w(0.0)
                 .gap(4.0)

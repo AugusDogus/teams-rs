@@ -47,7 +47,7 @@ pub fn view(s: &Teams, width: f32) -> El {
             .center()
             .gap(8.0)
             .child(text("No recordings yet.").font(EMPTY).color(t.secondary))
-            .child(text(note).font(EMPTY_NOTE).color(t.tertiary));
+            .child(text(note).font(EMPTY_NOTE).color(t.tertiary).wrap().max_w(420.0).px(16.0));
     }
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
         RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t)),

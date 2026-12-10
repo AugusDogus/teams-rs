@@ -25,7 +25,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
@@ -222,18 +221,19 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         })
 }
 
-/// The button back to the newest message (the kit's neutral icon button),
-/// centred over the list's foot, above the composer (`composer_h` tall),
-/// fading in and out where it shows. A press leaves the composer typing.
+/// The button back to the newest message, centred over the list's foot,
+/// above the composer (`composer_h` tall), fading in and out where it
+/// shows: an opaque disc under the floating shadow (`chrome::chip`), as
+/// the GPUI app's is a chip the messages don't show through (the kit's
+/// neutral button, which it was, is a wash). A press leaves the composer
+/// typing.
 fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
     let k = &t.kit;
-    let button = IconButton::new(k.glyph.chevron_down)
-        .variant(IconButtonVariant::Neutral)
-        .control_size(ControlSize::ExtraLarge)
-        .help("Jump to the newest message")
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx))
-        .build(k);
-    let button = crate::chrome::keeps_focus(button.key("jump-to-latest"));
+    let button = crate::chrome::chip(t, k.glyph.chevron_down, 36.0, "Jump to the newest message")
+        .radius(18.0)
+        .border(1.0, k.c.border_muted)
+        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
+    let button = k.elevate(button, &k.elevation.floating).key("jump-to-latest");
     hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
 }
 

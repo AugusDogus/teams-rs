@@ -8,7 +8,6 @@
 //! an observer does it only in the notes chat.
 
 use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
@@ -39,6 +38,7 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
         .border(1.0, t.border)
         .fill(t.inset)
         .cursor(Cursor::Pointer)
+        .hover_group()
         .hover(t.overlay)
         .on_press_tx(move |_: &mut Teams, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&url) {
@@ -55,20 +55,16 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
     c = c.child(words.child(rune::text(link.site()).font(SITE).color(t.ghost)));
     if m.from_me && !m.pending {
         let (msg, url) = (m.id.clone(), link.url.clone());
-        // The kit's neutral icon button (filled, so it reads over the
-        // page's picture), kept from the keyboard as the transcript's
-        // other buttons are: a press leaves the box typing.
-        let cross = IconButton::new(t.kit.glyph.close)
-            .variant(IconButtonVariant::Neutral)
-            .control_size(ControlSize::Small)
-            .label("Remove preview")
-            .help("Remove preview")
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
-                tx.instant();
-                s.remove_link_preview(pane, &msg, &url);
-            })
-            .build(&t.kit);
-        c = c.child(crate::chrome::keeps_focus(cross.key(format!("link-x-{n}")).pin(None, Some(6.0), Some(6.0), None)));
+        // Under the pointer only, as the GPUI app's ("so a sent message
+        // doesn't read as a draft"), an opaque chip over the page's
+        // picture or the title's end (`chrome::chip`): always there and a
+        // wash, it sat on the title's first line with the words showing
+        // through.
+        let cross = crate::chrome::chip(t, t.kit.glyph.close, 22.0, "Remove preview").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            tx.instant();
+            s.remove_link_preview(pane, &msg, &url);
+        });
+        c = c.child(cross.key(format!("link-x-{n}")).group_opacity(0.0, 1.0).pin(None, Some(6.0), Some(6.0), None));
     }
     c
 }

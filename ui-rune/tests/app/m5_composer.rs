@@ -78,8 +78,9 @@ fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
     press(&mut rt, Key::Enter, SHIFT);
     typed(&mut rt, "second");
     assert_eq!(text(&rt), "first\nsecond", "Shift+Enter breaks the line");
-    let hint = element(&rt, "composer-hint").path;
-    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{hint}/")) && e.role == "group" && e.label.as_deref() == Some("Enter")), "the hint shows once there is text");
+    // No "Enter to send" line beside the tools: the send button's tip
+    // says it (the GPUI app took the line out).
+    assert!(element(&rt, "composer-hint").text.unwrap_or_default().is_empty());
     let before = messages(&rt).len();
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);

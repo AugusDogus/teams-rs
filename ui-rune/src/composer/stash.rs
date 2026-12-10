@@ -342,7 +342,14 @@ pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
             .child(icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
         let rows = col().key("stash-rows").max_h(208.0).gap(1.0).scroll(ScrollSpec { stick_bottom: false })
             .children(stash.entries().iter().enumerate().map(|(ix, entry)| menu_row(entry, pane, t, now, ix, selected == ix)))
-            .children(stash.is_empty().then(|| text("Nothing stashed yet.").font(t.kit.ty.text_xsmall).color(t.secondary).px(26.0).h(24.0)));
+            .children(stash.is_empty().then(|| {
+                // How to stash one, as the GPUI app's empty list says.
+                let how = match s.shortcut_label(teams_model::keymap::Command::ComposerStash) {
+                    Some(key) => format!("Nothing stashed yet. Press {key} with a message in the box to stash it."),
+                    None => "Nothing stashed yet.".to_owned(),
+                };
+                text(how).font(t.kit.ty.text_xsmall).color(t.secondary).px(26.0).py(4.0).wrap()
+            }));
         let list = super::view::attached_banner(t, col().key("stash-menu").w_full().px(4.0).pt(5.0).pb(6.0).gap(2.0))
             .role("list").label("Stashed messages").child(head).child(rows)
             .on_any_press(|s: &mut Teams, _, p, _| {

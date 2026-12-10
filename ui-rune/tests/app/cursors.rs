@@ -141,3 +141,65 @@ fn survey_where_the_hand_shows() {
         }
     }
 }
+
+/// A small translucent fill drawn over words that are not its own, at
+/// rest or with the pointer anywhere on a grid: the words show through it
+/// (the activity card's dismiss, 2026-12-10). Each such pair once a scene:
+/// the wash, and the words under it. For a look after adding a control
+/// that floats over a row.
+#[test]
+#[ignore = "a survey, read by eye: cargo test --test app cursors::survey_washes -- --ignored --nocapture"]
+fn survey_washes_over_words() {
+    const GRID: f32 = 44.0;
+    let over = |a: [f32; 4], b: [f32; 4]| {
+        let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+        let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+        if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+    };
+    for (name, _) in testing::scenes() {
+        let mut rt = scene(name);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut points = vec![None];
+        let (mut x, mut y) = (GRID / 2.0, GRID / 2.0);
+        while y < 760.0 {
+            points.push(Some((x, y)));
+            x += GRID;
+            if x >= 1100.0 {
+                x = GRID / 2.0;
+                y += GRID;
+            }
+        }
+        for point in points {
+            if let Some((x, y)) = point {
+                rt.pointer_move(x, y);
+                rt.frame(1.0 / 60.0);
+                rt.frame(0.2);
+            }
+            let all = rt.elements();
+            for (i, wash) in all.iter().enumerate() {
+                let area = wash.visible[2] * wash.visible[3];
+                if !(0.04..0.96).contains(&wash.fill.a) || wash.opacity < 0.5 || area < 60.0 || area > 9000.0 || wash.exiting {
+                    continue;
+                }
+                for words in &all[..i] {
+                    let Some(said) = words.text.as_deref().filter(|said| !said.trim().is_empty()) else { continue };
+                    if wash.path.starts_with(&words.path) || words.path.starts_with(&wash.path) || words.opacity < 0.5 {
+                        continue;
+                    }
+                    // The words as drawn: their box, as wide as their glyphs.
+                    let mut glyphs = words.visible;
+                    if let (Some(size), false) = (words.text_size, words.truncate && words.text_cut) {
+                        glyphs[2] = glyphs[2].min(size[0]);
+                    }
+                    if over(wash.visible, glyphs) >= 0.2 * area {
+                        let tail = |path: &str| path.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+                        let said: String = said.chars().take(28).collect();
+                        if seen.insert((tail(&wash.path), said.clone())) {
+                            println!("{name}: {} ({:.0}x{:.0}, alpha {:.2}) over {said:?} ({})", tail(&wash.path), wash.visible[2], wash.visible[3], wash.fill.a, tail(&words.path));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

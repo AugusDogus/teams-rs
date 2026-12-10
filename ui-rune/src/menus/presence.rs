@@ -221,7 +221,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
                 .min_w(0.0)
                 .shrink()
                 .child(t.name(&me.name).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_muted).truncate()),
+                .child(text(if note.is_empty() { "No status message".to_owned() } else { note.clone() }).font(k.ty.text_xsmall).color(k.c.text_muted).max_lines(4)),
         );
     let mut panel = chrome::menu(&t).w(260.0).child(header).child(chrome::menu_separator(&t));
     let rows = Rows::of(m);

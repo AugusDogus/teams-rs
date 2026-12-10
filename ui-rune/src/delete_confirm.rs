@@ -53,7 +53,7 @@ pub(crate) fn view(s: &Teams) -> Option<El> {
             true
         })
         .child(col().w_full().px(16.0).pb(16.0).gap(8.0)
-            .children((!preview.trim().is_empty()).then(|| text(preview).font(look::BODY).color(t.text).wrap().max_h(62.0).clip_rounded(0.0).padding(8.0).fill(t.inset)))
+            .children((!preview.trim().is_empty()).then(|| text(preview).font(look::BODY).color(t.text).max_lines(3).padding(8.0).fill(t.inset)))
             .child(text("Hold Shift while choosing Delete message to skip this step.").font(look::SMALL).color(t.secondary).wrap())
             .child(row().gap(6.0).justify_end().child(cancel).child(delete)))
         .build(&t))

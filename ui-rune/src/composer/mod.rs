@@ -273,6 +273,27 @@ impl Teams {
         &mut self.ui.composer[pane.ix()]
     }
 
+    /// What `pane`'s empty box says, which is where its message goes (the
+    /// GPUI app's `sync_composer_placeholders`): a reply in a thread, a new
+    /// post in a channel, a message to whoever the chat is with.
+    pub fn composer_placeholder(&self, pane: Pane) -> String {
+        if pane == Pane::Forward {
+            return "Add a message (optional)".to_owned();
+        }
+        if pane == Pane::Thread {
+            return "Reply to this thread".to_owned();
+        }
+        let model = self.m.read();
+        match model.open_id(pane) {
+            Some(id) if teams_model::is_channel(id) => "Start a new post".to_owned(),
+            Some(id) => match model.sidebar.title_of(id).filter(|title| !title.is_empty()) {
+                Some(title) => format!("Message {}", crate::look::Look::current().shown(title)),
+                None => "Type a message".to_owned(),
+            },
+            None => "Type a message".to_owned(),
+        }
+    }
+
     /// Whether the composer styles its markdown and draws chips (the GPUI
     /// app's `composer_rich_text`).
     pub fn composer_rich(&self) -> bool {

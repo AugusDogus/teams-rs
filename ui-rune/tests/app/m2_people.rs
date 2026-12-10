@@ -42,7 +42,7 @@ fn presence(entries: serde_json::Value) -> Vec<teams_core::api::models::Presence
 fn presence_dots_show_what_the_service_says_as_the_gpui_app_draws_them() {
     let mut rt = window(Some(MIRA));
     assert_eq!(dot(&rt, MIRA), None, "no dot until the service has said");
-    assert_eq!(element(&rt, "dm-presence-label").text.as_deref(), Some("Unknown"));
+    assert!(rt.find("dm-presence-label").is_none(), "nothing said where it isn't known, as the GPUI app's header");
     let visible = rt.state.m.read().people.visible.clone();
     assert!(visible.iter().any(|id| id == "fx-mira") && visible.iter().any(|id| id == "fx-tomas"), "the people in view: {visible:?}");
     assert!(!visible.iter().any(|id| id == "fx-me"), "not me");

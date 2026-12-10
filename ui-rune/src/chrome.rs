@@ -288,9 +288,10 @@ impl Dialog {
         let title_font = if self.description.is_some() { rune::TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0) } else { k.ty.ui_medium.lh(16.0) };
         let words = match self.title_with {
             Some(f) => f(title_font, k.c.text_base),
-            None => text(self.title.clone()).font(title_font).color(k.c.text_base),
+            // (A long one is cut, not left to push Close off the panel.)
+            None => text(self.title.clone()).font(title_font).color(k.c.text_base).truncate(),
         };
-        let mut title = col().grow(1.0).gap(4.0).child(words.key("dialog-title"));
+        let mut title = col().grow(1.0).min_w(0.0).gap(4.0).child(words.key("dialog-title"));
         if let Some(d) = self.description {
             title = title.child(text(d).font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full());
         }
@@ -343,6 +344,19 @@ pub fn notice_pill(t: &Look, key: impl Into<String>, pill: El) -> El {
 /// Space after a click on Mute reaches the window's keys, not the button.
 pub fn keeps_focus(e: El) -> El {
     e.focusable(false).preserve_focus_on_press(true)
+}
+
+/// A small icon button that floats over content it does not own (a card's
+/// dismiss, a link preview's cross, the jump to the latest): `side` points
+/// square, opaque on the Kit's first layer, lit as a sidebar row is under
+/// the pointer, out of the Tab order. The GPUI app's such buttons are
+/// opaque chips; the kit's neutral and ghost buttons are washes, right
+/// beside words and wrong over them: the words show through (the activity
+/// card's dismiss, Augie, 2026-12-10). Its key and press are the caller's.
+pub fn chip(t: &Look, glyph: &'static Icon, side: f32, label: &str) -> El {
+    let k = &t.kit;
+    let face = row().role("button").label(label).help(label).size(side, side).radius(6.0).center().fill(k.c.layer_01).hover(k.on(t.sidebar_item, k.c.layer_01));
+    keeps_focus(face.child(icon(glyph, (side / 2.0).round()).color(t.secondary)))
 }
 
 /// A solid button's tone.

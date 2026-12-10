@@ -109,8 +109,10 @@ fn activity_row(s: &Teams, i: usize) -> El {
             .gap(6.0)
             .items_center()
             .min_w(0.0)
-            .child(t.name(&a.actor).font(ACTOR).color(t.text))
-            .child(text(&verb).font(VERB).color(t.secondary).truncate().shrink().min_w(0.0))
+            // An unread row's actor is firm and bright, a read one's
+            // plain (the GPUI app's: the dot was the only difference).
+            .child(t.name(&a.actor).font(if a.read { VERB } else { ACTOR }).color(if a.read { t.secondary } else { t.text }))
+            .child(text(&verb).font(VERB).color(if a.read { t.tertiary } else { t.secondary }).truncate().shrink().min_w(0.0))
             .children(face);
         let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(line);
         if !a.preview.is_empty() {
@@ -226,13 +228,16 @@ pub fn tabs(s: &Teams, t: &Look) -> Option<El> {
 /// The tabs, in the order the bar shows them.
 const TABS: [ActivityTab; 3] = [ActivityTab::Feed, ActivityTab::Unread, ActivityTab::Alerts];
 
-/// Mark all as read, at the band's right while the feed shows unread rows.
+/// Mark all read, at the band's right over the feed: dimmed with nothing
+/// unread, as the GPUI app's (it came and went with the unread rows).
 pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {
-    let shown = s.ui.shell.view == teams_model::AppView::Activity && s.ui.activity.tab == ActivityTab::Feed && s.activity_unread() > 0;
+    let shown = s.ui.shell.view == teams_model::AppView::Activity && s.ui.activity.tab == ActivityTab::Feed;
+    let unread = s.activity_unread() > 0;
     shown.then(|| {
-        Button::new("Mark all as read")
+        Button::new("Mark all read")
             .variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Regular)
+            .disabled(!unread)
             .on_press(|s: &mut Teams| s.mark_all_activity_read())
             .build(&t.kit)
             .key("activity-mark-read")
