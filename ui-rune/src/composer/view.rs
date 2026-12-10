@@ -298,6 +298,24 @@ fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
     for (range, marks) in markup_spans(text) {
+        // Red words' own markers step back: the words read as the red
+        // they will be, not as words between equals signs.
+        let mut range = range;
+        if marks.has(MarkupStyle::RED) {
+            let run = &text[range.clone()];
+            let (head, tail) = (if run.starts_with("==") { 2 } else { 0 }, if run.len() >= 4 && run.ends_with("==") { 2 } else { 0 });
+            for marker in [range.start..range.start + head, range.end - tail..range.end] {
+                if !marker.is_empty() {
+                    let mut faint = Span::new(marker.start, marker.end);
+                    faint.color = Some(t.ghost);
+                    spans.push(faint);
+                }
+            }
+            range = range.start + head..range.end - tail;
+            if range.is_empty() {
+                continue;
+            }
+        }
         let mut span = Span::new(range.start, range.end);
         if marks.has(MarkupStyle::BOLD) {
             span = span.weight(700.0);

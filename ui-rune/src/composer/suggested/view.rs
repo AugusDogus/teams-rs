@@ -1,4 +1,4 @@
-use rune::{El, Key, TextEdit, col, icon, row, text};
+use rune::{El, Key, TextEdit, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
@@ -76,15 +76,26 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         // pressed shown whole under its row (the first until one is).
         let shown = (!composer.suggestions_folded).then(|| composer.previewed_suggestion.as_deref().filter(|id| drafts.iter().any(|draft| draft.id == *id)).unwrap_or(drafts[0].id.as_str()));
         let held = inbox.in_box.get(id).map(String::as_str);
-        let head = format!("{} drafts from {source}, in the order of the messages they answer", drafts.len());
-        panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.tertiary).pl(6.0).pb(2.0));
+        let head = format!("{} drafts from {source}. Send in this order, oldest message first.", drafts.len());
+        panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.secondary).pl(6.0).pb(2.0));
         for (n, draft) in drafts.iter().enumerate() {
             let open = shown == Some(draft.id.as_str());
-            panel = panel.child(picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, t));
-            if open {
-                panel = panel.child(preview(&draft.text, t).pl(26.0).pb(4.0));
-            }
+            let line = picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, t);
+            // The one shown whole: a card of its own, the accent down its
+            // left, its words under its row inside it.
+            let card = col().key(format!("suggestion-card-{}", draft.id)).w_full().radius(t.kit.radius.md);
+            panel = panel.child(if open {
+                card.fill(t.overlay)
+                    .child(el().w(2.0).pin(Some(0.0), Some(5.0), None, Some(5.0)).radius(1.0).fill(t.accent_text))
+                    .child(line)
+                    .child(el().h(1.0).ml(26.0).mr(8.0).fill(t.kit.c.border_muted))
+                    .child(preview(&draft.text, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
+            } else {
+                card.child(line)
+            });
         }
+        // (Clear of the reply's bar, which runs a point over what is above it.)
+        panel = panel.child(el().h(5.0));
     } else if let Some(first) = drafts.first() {
         panel = panel.child(draft_row(first, 0, pane, source, channel, false, t));
         if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
@@ -141,16 +152,24 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
                 s.show_suggestion_target(pane, target);
             }
         });
-    let title = if open { title.fill(t.overlay) } else { t.kit.interactive(title) };
+    let title = if open { title } else { t.kit.interactive(title) };
     let id = draft.id.clone();
     let act = if in_box {
-        text("In the box").key(format!("suggestion-in-box-{}", draft.id)).font(t.kit.ty.text_xsmall).color(t.tertiary).px(8.0)
+        row()
+            .key(format!("suggestion-in-box-{}", draft.id))
+            .h(20.0)
+            .px(8.0)
+            .items_center()
+            .radius(10.0)
+            .fill(t.accent_text.alpha(0.16))
+            .help("This draft is in the message box now")
+            .child(text("In the box").font(t.kit.ty.text_xsmall_medium).color(t.accent_text))
     } else {
         action("Insert", ButtonVariant::Outline, t).key(format!("suggestion-insert-{}", draft.id)).on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
     };
     let id = draft.id.clone();
-    let dismiss = cross("Dismiss draft", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
-    row().key(format!("suggestion-{}", draft.id)).gap(4.0).items_center().child(title).child(act).child(dismiss)
+    let dismiss = cross("Dismiss this draft for good (its feed is told)", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
+    row().key(format!("suggestion-{}", draft.id)).gap(4.0).pr(2.0).items_center().child(title).child(act).child(dismiss)
 }
 
 fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, channel: bool, open: bool, t: &Look) -> El {
