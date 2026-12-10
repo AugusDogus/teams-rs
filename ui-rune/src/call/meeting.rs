@@ -112,7 +112,7 @@ impl Teams {
             return false;
         };
         let elapsed = (chrono::Utc::now().timestamp_millis() - started_ms).max(0) / 1000;
-        self.m.read().call.meeting_clock.set(teams_model::call::meeting_clock(elapsed));
+        self.m.read().call.meeting_clock.set(live_elapsed(elapsed));
         let at = self.ui.clock.now() + 1.0;
         self.ui.timers.arm(at, Timer::MeetingClock);
         self.read_meeting_peek()
@@ -143,5 +143,30 @@ impl Teams {
             self.want_picture(&crate::media::Pic::Avatar(face));
         }
         true
+    }
+}
+
+/// How long a running call has been on, in words, as the GPUI app's
+/// header and its transcript's line say it ("17 min", "1 h 5 min"): the
+/// header's "Live" line and the meeting's started line show it.
+pub fn live_elapsed(secs: i64) -> String {
+    let secs = secs.max(0);
+    match (secs / 3600, (secs % 3600) / 60) {
+        (0, 0) => "just started".to_owned(),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::live_elapsed;
+
+    #[test]
+    fn a_running_calls_time_is_said_in_words() {
+        assert_eq!(live_elapsed(0), "just started");
+        assert_eq!(live_elapsed(59), "just started");
+        assert_eq!(live_elapsed(17 * 60 + 5), "17 min");
+        assert_eq!(live_elapsed(3900), "1 h 5 min");
     }
 }

@@ -237,9 +237,10 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
     let mut rt = shown(s);
     reveal(&mut rt, FORWARDED);
     let header = in_row(&rt, FORWARDED, "forwarded");
-    let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", header.path)) && e.text.is_some()).unwrap_or_else(|| panic!("its words"));
+    // Its words: who it is from (after the Forward glyph and their face).
+    let words = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", header.path)) && e.key.as_deref() == Some("forwarded-name")).unwrap_or_else(|| panic!("its words"));
     let look = teams_rune::look::Look::current();
-    assert_eq!(words.text_color, Some(look.tertiary));
+    assert_eq!(words.text_color, Some(look.secondary));
     assert_eq!(header.hover, 0.0);
     let (x, y) = centre(header.rect);
     rt.pointer_move(x, y);

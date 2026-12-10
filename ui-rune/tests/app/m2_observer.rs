@@ -392,7 +392,7 @@ fn a_channel_shows_its_roots_with_their_reply_counts() {
     settle(&mut rt);
     assert_eq!(keys(&rt, "m-"), vec!["m-1793100000000".to_owned(), "m-1793200000000".to_owned()], "roots only");
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("m-1793100000000")).filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "2 replies"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "View 2 replies"), "{texts:?}");
 }
 
 #[test]
@@ -445,8 +445,10 @@ fn the_people_messages_were_forwarded_from_are_asked_for_by_name() {
     let forward = "1761664200000";
     rt.update(|_, tx| tx.scroll_into_view(format!("m-{forward}")));
     settle(&mut rt);
-    let line = |rt: &Runtime<Teams>| rt.elements().into_iter().filter_map(|e| e.text).find(|t| t.starts_with("↪ Forwarded from"));
-    assert!(line(&rt).is_some_and(|l| l.starts_with("↪ Forwarded from someone")), "{:?}", line(&rt));
+    // Who it is from, in the line over the forward (the GPUI app's
+    // heading: the Forward glyph, their face, their name, the time).
+    let line = |rt: &Runtime<Teams>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("forwarded-name")).and_then(|e| e.text);
+    assert!(line(&rt).is_some_and(|l| l == "someone"), "{:?}", line(&rt));
     // A page lands (a delta with nothing new will do): the forwarder is
     // asked for, once.
     rt.update_if(|s, _| s.on_page(Pane::Main, testing::SHOWCASE, true, Ok(page(Vec::new()))));
@@ -454,7 +456,7 @@ fn the_people_messages_were_forwarded_from_are_asked_for_by_name() {
     let profile = teams_core::api::models::Profile { name: "Clara Novak".into(), title: String::new(), department: String::new(), email: None, organisation: None, ..Default::default() };
     rt.update_if(|s, _| s.on_profiles(Ok([("8:orgid:fx-priya".to_owned(), profile)].into())));
     settle(&mut rt);
-    assert!(line(&rt).is_some_and(|l| l.starts_with("↪ Forwarded from Clara Novak")), "{:?}", line(&rt));
+    assert!(line(&rt).is_some_and(|l| l == "Clara Novak"), "{:?}", line(&rt));
 }
 
 #[test]

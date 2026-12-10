@@ -28,7 +28,9 @@ const QUOTE_TEXT: TextStyle = crate::look::XSMALL;
 const EVENT: TextStyle = crate::look::XSMALL;
 const EVENT_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
 const PILL: TextStyle = crate::look::XSMALL;
+const PILL_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
 const DIVIDER: TextStyle = crate::look::CAPTION;
+const DAY: TextStyle = TextStyle { weight: 500.0, ..crate::look::CAPTION };
 const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
 
 /// The quoted message a reply answers: its author and a preview of up to
@@ -70,40 +72,57 @@ pub fn reply_card(reply: &ReplyContext, me: &str, known: &[String], art: crate::
         )
 }
 
-/// "↪ Forwarded from <name> · <time>": a press opens the original, when
-/// the service said where it is.
-pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, look: &Look) -> El {
+/// Who a forward is from and when they said it, as the official client
+/// heads what was forwarded (the GPUI app's `forward_heading`): the
+/// Forward glyph, their face, their name and the time; a press opens the
+/// original, when the service said where it is.
+pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &crate::media::Media, look: &Look) -> El {
     let when = fwd.time.as_deref().map(short_time).unwrap_or_default();
     // Turning accent under the pointer when it opens the original (the
-    // GPUI app's `hover(text_color(accent))`), its pieces lit together.
+    // GPUI app's `hover(text_color(link))`), its pieces lit together.
     let opens = fwd.thread_id.is_some();
-    let words = |w: String| {
-        let piece = text(w).font(FORWARD).color(look.tertiary);
-        if opens { piece.group_color(look.accent_text) } else { piece }
-    };
-    let name = names.get(&fwd.sender_id);
-    let line = match name {
-        // The name apart, drawn as a name.
-        Some(name) if look.streamer => {
-            let shown = look.name(name).font(FORWARD).color(look.tertiary);
-            let shown = if opens { shown.group_color(look.accent_text) } else { shown };
-            row().child(words("↪ Forwarded from ".to_owned())).child(shown).children((!when.is_empty()).then(|| words(format!(" · {when}"))))
-        }
-        name => {
-            let name = name.map_or("someone", String::as_str);
-            row().child(words(if when.is_empty() { format!("↪ Forwarded from {name}") } else { format!("↪ Forwarded from {name} · {when}") }))
-        }
-    };
-    let title = name.cloned().unwrap_or_else(|| "someone".to_owned());
+    let lit = |piece: El| if opens { piece.group_color(look.accent_text) } else { piece };
+    let name = names.get(&fwd.sender_id).map_or("someone", String::as_str);
+    let picture = media.picture(&crate::media::Pic::Avatar(fwd.sender_id.clone()));
+    let line = row()
+        .key("forwarded")
+        .gap(6.0)
+        .items_center()
+        .child(icon(&crate::icons::FORWARD, 13.0).color(look.tertiary).shrink_by(0.0))
+        .child(crate::avatar::person(name, &fwd.sender_id, picture.as_ref(), 18.0))
+        .child(lit(look.name(name).key("forwarded-name").font(FORWARD).color(look.secondary)))
+        .children((!when.is_empty()).then(|| lit(text(when).key("forwarded-time").font(FORWARD).color(look.tertiary))));
+    let title = name.to_owned();
     match (fwd.thread_id.clone(), fwd.message_id.clone()) {
         (Some(conv), target) => line
-            .key("forwarded")
             .hover_group()
             .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut Teams, tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx)),
         (None, _) => line,
     }
 }
+
+/// The box what is forwarded stands in, like a quoted reply's (the GPUI
+/// app's `forward_box`): on the inset ground, a rule down its left.
+pub fn forward_box(look: &Look) -> El {
+    // Unkeyed, so its texts' key paths stay the row's (`m-<id>/b1.0`).
+    col()
+        .w_full()
+        .pl(10.0 + FORWARD_RULE)
+        .pr(10.0)
+        .py(7.0)
+        .gap(6.0)
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .fill(look.inset)
+        .child(el().w(FORWARD_RULE).pin(Some(0.0), Some(0.0), None, Some(0.0)).fill(look.border_strong))
+}
+
+/// The rule down a forward's box.
+const FORWARD_RULE: f32 = 2.0;
+/// How much narrower than its message a forward's box leaves what is in
+/// it: its padding either side and its rule.
+pub const FORWARD_BOX_INSET: f32 = 10.0 + 10.0 + FORWARD_RULE;
 
 /// A channel post's title, over its body, the `known` names in it drawn
 /// as names in streamer mode.
@@ -204,42 +223,153 @@ pub fn uploading(file: &FileCard, progress: Option<f32>, n: usize, msg: &str, lo
         .children(bar)
 }
 
-/// The pill under a channel root: "Reply", "1 reply" or "N replies", and
-/// when the last came; its edge is the accent while its thread is `open`.
-pub fn thread_pill(replies: &[MessageVm], open: bool, look: &Look) -> El {
-    let label = match replies.len() {
+/// Who has answered a post, the latest first, each once: up to three, by
+/// name and id (ours by `me`).
+pub fn repliers(replies: &[MessageVm], me: &crate::state::Me) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for m in replies.iter().rev() {
+        let who = if m.from_me { (me.name.clone(), me.id.clone()) } else { (m.sender.clone(), m.sender_id.clone().unwrap_or_else(|| m.sender.clone())) };
+        if !out.contains(&who) {
+            out.push(who);
+        }
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// What the footer under a post says: "Reply" where no one has answered,
+/// else "View 1 reply" or "View N replies".
+pub fn replies_label(count: usize) -> String {
+    match count {
         0 => "Reply".to_owned(),
-        1 => "1 reply".to_owned(),
-        n => format!("{n} replies"),
+        1 => "View 1 reply".to_owned(),
+        n => format!("View {n} replies"),
+    }
+}
+
+/// The way into a post's replies (the GPUI app's `render_thread_pill`): a
+/// footer under the post rather than an outlined button. The `faces` of
+/// who answered where anyone has, the reply glyph where no one has yet;
+/// the count; when it was last answered; a chevron where there is a
+/// discussion to open. Washed in the accent while its thread is `open`.
+pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Look) -> El {
+    let count = replies.len();
+    let label = replies_label(count);
+    let last = replies.last().map(|m| m.time.clone());
+    let said = match &last {
+        Some(time) => format!("{label}, last reply {time}"),
+        None => label.clone(),
     };
-    let mut pill = row()
-        .gap(6.0)
-        .mt(4.0)
-        .px(10.0)
-        .py(3.0)
-        .items_center()
-        .radius(8.0)
-        .border(1.0, if open { look.accent_text } else { look.border })
-        .child(icon(&icons::REPLY, 13.0).color(look.accent_text))
-        .child(text(label).font(PILL).color(look.accent_text));
-    if let Some(last) = replies.last() {
-        pill = pill.child(text(&last.time).font(TIME).color(look.tertiary));
+    let mut pill = row().role("button").label(said).gap(7.0).px(8.0).h(30.0).items_center().radius(7.0);
+    if open {
+        pill = pill.fill(look.accent_text.alpha(0.12));
+    }
+    pill = if faces.is_empty() { pill.child(icon(&icons::REPLY, 14.0).color(look.secondary)) } else { pill.child(row().key("repliers").shrink_by(0.0).gap(2.0).children(faces)) };
+    // A discussion to open in the accent's ink; a post with none yet just
+    // offers to start one, quietly.
+    let words = if count > 0 { text(label).font(PILL_STRONG).color(look.accent_text) } else { text(label).font(PILL).color(look.secondary) };
+    pill = pill.child(words.key("replies"));
+    if let Some(time) = last {
+        pill = pill.child(row().gap(6.0).child(text("·").font(TIME).color(look.tertiary)).child(text(format!("Last reply {time}")).key("last-reply").font(TIME).color(look.tertiary)));
+    }
+    if count > 0 {
+        pill = pill.child(icon(&crate::icons::CHEVRON_RIGHT, 14.0).color(look.tertiary));
     }
     pill
 }
 
-/// "Meeting started" or "Meeting ended: 23m 56s", a quiet line with the
-/// call's time.
-pub fn call_line(m: &MessageVm, call: &CallEvent, look: &Look) -> El {
-    let mut line = event_line(&icons::VIDEO, &m.time, look);
-    if call.ended {
-        line = line.child(text("Meeting ended:").font(EVENT).color(look.tertiary));
-        line = line.child(text(call.duration_secs.map(short_duration).unwrap_or_default()).font(EVENT_STRONG).color(look.tertiary));
-    } else {
-        line = line.child(text("Meeting started").font(EVENT).color(look.tertiary));
-    }
-    line
+/// The footer a post's `pill` sits in: closed off from the post by a rule
+/// the width of its words, the pill's glyph at their edge.
+pub fn thread_footer(pill: El, look: &Look) -> El {
+    col().w_full().mt(8.0).child(el().w_full().h(1.0).fill(look.border)).child(row().pt(4.0).ml(-8.0).child(pill))
 }
+
+/// What a meeting's line shows past the call's own event.
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub struct CallLine {
+    /// A started line whose call has since ended: its ended line stands
+    /// for both.
+    pub folded: bool,
+    /// The call is the one running now.
+    pub live: bool,
+    /// The way into it while it runs: the meeting's link.
+    pub join: Option<String>,
+    /// The call as recorded on this computer: its id, and whether it has
+    /// a transcript.
+    pub recording: Option<(String, bool)>,
+}
+
+/// A meeting's call in its chat (the GPUI app's `render_call_event`): a
+/// quiet line across the reading column, not a card. One that has ended
+/// is one row, where its end was posted: "Meeting ended", its time from
+/// start to end and how long it ran, and its recording here when there is
+/// one (its started line folds into it). One still going says when it
+/// started, for how long it has run (`clock`, the header's), and Join. In
+/// a pane too narrow for the line it breaks between its pieces, each
+/// whole.
+pub fn call_line(m: &MessageVm, call: &CallEvent, shown: CallLine, clock: &rune::LiveText, look: &Look) -> El {
+    if shown.folded {
+        return col().key("call-folded");
+    }
+    let k = &look.kit;
+    let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+    let piece = || row().shrink_by(0.0).gap(7.0).items_center();
+    let named = |name: &str| piece().child(icon(&icons::VIDEO, 13.0).color(look.tertiary)).child(text(name).key("call-name").font(EVENT_STRONG).color(look.secondary));
+    let words = |w: String| text(w).font(EVENT).color(look.tertiary);
+    let mut band = row().key("call-line").w_full().mt(8.0).min_h(24.0).flex_wrap().gap(7.0).items_center().justify_center();
+    if call.ended {
+        let end = local(&m.iso);
+        let start = end.zip(call.duration_secs).map(|(end, secs)| end - chrono::Duration::seconds(secs as i64));
+        // The time alone: the day is its divider's, as it is a message's.
+        let span = match (start, end) {
+            (Some(s), Some(e)) => format!("{} – {}", s.format("%-I:%M"), e.format("%-I:%M %p")),
+            _ => m.time.clone(),
+        };
+        let mut when = piece().child(words(span).key("call-span"));
+        if let Some(secs) = call.duration_secs {
+            when = when.child(words("·".to_owned())).child(words(short_duration(secs)).key("call-length"));
+        }
+        band = band.child(named("Meeting ended")).child(when);
+        if let Some((id, transcript)) = shown.recording {
+            let label = if transcript { "Recording and transcript" } else { "Recording" };
+            let open = rune_kit::Button::new(label)
+                .icon(&crate::icons::PLAY)
+                .variant(rune_kit::ButtonVariant::Outline)
+                .control_size(rune_kit::ControlSize::Small)
+                .on_press(move |s: &mut Teams| s.open_call_recording(&id))
+                .build(k)
+                .key("call-recording");
+            band = band.child(crate::chrome::keeps_focus(open).ml(4.0).shrink_by(0.0));
+        }
+    } else {
+        let at = local(&m.iso).map(|d| d.format("%-I:%M %p").to_string()).unwrap_or_else(|| m.time.clone());
+        let mut when = piece().child(words(at).key("call-span"));
+        if shown.live {
+            // The header's clock, in its words ("17 min"): it follows the
+            // minute with no view run.
+            when = when.child(words("·".to_owned())).child(text(clock.get().to_string()).key("call-live").font(EVENT).color(look.tertiary).min_w(LIVE_W).live_text(clock));
+        }
+        band = band.child(named("Meeting started")).child(when);
+        if let Some(url) = shown.join {
+            // Outlined, as the recording's button is: the header's Join is
+            // the filled one.
+            let join = rune_kit::Button::new("Join")
+                .variant(rune_kit::ButtonVariant::Outline)
+                .control_size(rune_kit::ControlSize::Small)
+                .on_press(move |s: &mut Teams| s.start_live_call(&url))
+                .build(k)
+                .key("transcript-join");
+            band = band.child(crate::chrome::keeps_focus(join).ml(4.0).shrink_by(0.0));
+        }
+    }
+    col().w_full().pt(8.0).pb(2.0).child(band)
+}
+
+/// The room a running call's time in words is given ("1 h 59 min"): the
+/// text is live, and keeps the box it was laid out with.
+const LIVE_W: f32 = 62.0;
 
 /// How long a call ran: "1h 2m", "23m 56s", "40s".
 fn short_duration(secs: u64) -> String {
@@ -313,8 +443,8 @@ fn event_line(glyph: &'static rune::Icon, time: &str, look: &Look) -> El {
         .child(text(time).font(EVENT).color(look.ghost))
 }
 
-/// A line across the column with `label` in its middle: a day's start, or
-/// where the unread messages begin.
+/// A line across the column with `label` in its middle, in `color`: where
+/// the unread messages begin.
 pub fn divider(label: &str, color: Color, key: &str) -> El {
     row()
         .key(key)
@@ -325,6 +455,21 @@ pub fn divider(label: &str, color: Color, key: &str) -> El {
         .child(el().grow(1.0).h(1.0).fill(color))
         .child(text(label).font(DIVIDER).color(color))
         .child(el().grow(1.0).h(1.0).fill(color))
+}
+
+/// A day's start (the GPUI app's divider): its label a pill on its rule,
+/// the same pill that stays at the transcript's top once the rule has
+/// scrolled away ([`day_pill`]). In a channel it is a label in the room
+/// between two posts, clear of the card under it.
+pub fn day_divider(label: &str, in_channel: bool, look: &Look) -> El {
+    let rule = || el().grow(1.0).h(1.0).fill(look.border);
+    let pill = day_pill(label, look).fill(look.raised).border(1.0, look.border_strong);
+    row().key("day").w_full().items_center().pt(if in_channel { 8.0 } else { 14.0 }).pb(if in_channel { 12.0 } else { 0.0 }).child(rule()).child(pill).child(rule())
+}
+
+/// A day's label as a pill, with no ground of its own.
+pub fn day_pill(label: &str, look: &Look) -> El {
+    row().h(22.0).px(10.0).items_center().radius(11.0).child(text(label).key("day-label").font(DAY).color(look.secondary))
 }
 
 #[cfg(test)]

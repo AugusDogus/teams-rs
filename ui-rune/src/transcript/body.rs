@@ -7,7 +7,7 @@
 use rune::{Color, Cursor, El, SurfaceFit, TextStyle, col, icon, text};
 use teams_core::util::{BodySegment, html_to_markdown, split_code_blocks};
 use teams_model::copy::image_placeholder;
-use teams_model::html::split_pictures;
+use teams_model::html::{split_forward, split_pictures};
 use teams_model::{MessageVm, MsgImage};
 
 use crate::html_view::{self, Art, Ctx};
@@ -28,19 +28,54 @@ pub enum Segment {
     Picture(usize),
 }
 
-/// `html` cut where its pictures are, then at its code blocks.
-pub fn segments(html: &str) -> Vec<Segment> {
+/// A body in the pieces it is drawn in (cut where its pictures are, then
+/// at its code blocks), in order, each with whether it is
+/// of what a forward carries (drawn in the forward's box, under who it is
+/// from) and not of the message sent with it (the GPUI app's
+/// `body_pieces`). `forwarded` is whether the message is a forward: only
+/// then is its Forward quote set apart.
+pub fn pieces(html: &str, forwarded: bool) -> Vec<(Segment, bool)> {
+    let parts = match split_forward(html).filter(|_| forwarded) {
+        Some((before, quoted, after)) => vec![(before, false), (quoted, true), (after, false)],
+        None => vec![(html, false)],
+    };
+    let single = parts.len() == 1;
     let mut out = Vec::new();
-    for (i, piece) in split_pictures(html).iter().enumerate() {
-        if i > 0 {
-            out.push(Segment::Picture(i - 1));
+    let mut picture = 0;
+    // (A forward's empty parts, no message with it or nothing after it,
+    // draw nothing.)
+    for (part, quoted) in parts.into_iter().filter(|(part, _)| single || !part.is_empty()) {
+        for (i, piece) in split_pictures(part).iter().enumerate() {
+            if i > 0 {
+                out.push((Segment::Picture(picture), quoted));
+                picture += 1;
+            }
+            out.extend(split_code_blocks(piece).into_iter().map(|s| match s {
+                BodySegment::Html(h) => (Segment::Html(h), quoted),
+                BodySegment::Code { language, code } => (Segment::Code { language, code }, quoted),
+            }));
         }
-        out.extend(split_code_blocks(piece).into_iter().map(|s| match s {
-            BodySegment::Html(h) => Segment::Html(h),
-            BodySegment::Code { language, code } => Segment::Code { language, code },
-        }));
     }
     out
+}
+
+/// The pieces of `m`'s body, as it is drawn.
+fn pieces_of(m: &MessageVm) -> Vec<(Segment, bool)> {
+    pieces(&m.html, m.forwarded.is_some())
+}
+
+/// Whether what `m` forwards is drawn in a box of its own, headed by who
+/// it is from; else that line heads the message (the GPUI app's
+/// `forward_boxed`).
+pub fn forward_boxed(m: &MessageVm) -> bool {
+    m.forwarded.is_some() && m.recording.is_none() && split_forward(&m.html).is_some()
+}
+
+/// What a boxed forward brings with it: the line over it, and its files'
+/// cards, which go in its box under its words.
+pub struct Forward {
+    pub head: El,
+    pub files: Vec<El>,
 }
 
 /// How a body is set where it is drawn: whose mentions are boxed, how
@@ -68,16 +103,28 @@ impl Default for Shape<'_> {
 /// An image-only message has no text: its pictures are drawn bare, by the
 /// row. Emoji in the text are their pictures from `art`, once come.
 pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String]) -> El {
-    body_shaped(pane, m, art, look, color, lit, Shape::default())
+    body_shaped(pane, m, art, look, color, lit, Shape::default(), None)
 }
 
 /// [`body`] as `shape` sets it. A long bare address in the text is drawn
-/// short (`address::shortened_links`), the whole of it in its link.
-pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String], shape: Shape) -> El {
+/// short (`address::shortened_links`), the whole of it in its link. What
+/// a `forward` carries is boxed under who it is from, as the official
+/// client has it, below the message sent with it.
+pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String], shape: Shape, forward: Option<Forward>) -> El {
     let media = art.media;
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];
-    for (n, segment) in segments(&m.html).into_iter().enumerate() {
+    let (mut head, files) = match forward {
+        Some(f) => (Some(f.head), f.files),
+        None => (None, Vec::new()),
+    };
+    let boxed = head.is_some();
+    // The forward's box while its pieces are being gathered.
+    let mut forward_box: Option<El> = None;
+    // (In its box a picture has the box's padding and rule less.)
+    let picture_in = |quoted: bool| if quoted { (shape.picture_w - super::parts::FORWARD_BOX_INSET).max(120.0) } else { shape.picture_w };
+    for (n, (segment, quoted)) in pieces_of(m).into_iter().enumerate() {
+        let quoted = quoted && boxed;
         let piece = match segment {
             Segment::Html(h) => {
                 let h = super::address::shortened_links(&h).0;
@@ -88,13 +135,27 @@ pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Colo
             Segment::Picture(k) => match m.images.get(k) {
                 Some(im) => {
                     placed[k] = true;
-                    picture(im, k, m.images.len(), media, look, lit, shape.picture_w)
+                    picture(im, k, m.images.len(), media, look, lit, picture_in(quoted))
                 }
                 None => continue,
             },
         };
-        c = c.child(piece);
+        if quoted {
+            let boxed = forward_box.take().unwrap_or_else(|| super::parts::forward_box(look).children(head.take()));
+            forward_box = Some(boxed.child(piece));
+        } else {
+            c = c.children(forward_box.take()).child(piece);
+        }
     }
+    // What was forwarded brings its files: their cards go in its box,
+    // under its words (a file forwarded with no words: the box is its
+    // alone).
+    let forward_box = match forward_box {
+        Some(boxed) => Some(boxed.children(files)),
+        None if !files.is_empty() => Some(super::parts::forward_box(look).children(head.take()).children(files)),
+        None => None,
+    };
+    c = c.children(forward_box);
     for (k, im) in m.images.iter().enumerate().filter(|(k, _)| !placed[*k]) {
         c = c.child(col().pt(6.0).child(picture(im, k, m.images.len(), media, look, lit, shape.picture_w)));
     }
@@ -112,8 +173,10 @@ pub fn bare_pictures(m: &MessageVm, media: &Media, look: &Look, lit: &[String], 
 }
 
 /// Whether a message is pictures alone: no text, no quote, no recording.
+/// (A forwarded picture is drawn in the forward's box.)
 pub fn image_only(m: &MessageVm) -> bool {
-    m.only_emoji.is_empty()
+    !forward_boxed(m)
+        && m.only_emoji.is_empty()
         && m.reply.is_none()
         && m.recording.is_none()
         && !m.images.is_empty()
@@ -202,7 +265,7 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look, li
 /// forwarded-from line) ahead of the first.
 pub fn spanning(m: &MessageVm, n: usize, lead: &str) -> Option<String> {
     let lead = if n == 0 { lead } else { "" };
-    match segments(&m.html).into_iter().nth(n)? {
+    match pieces_of(m).into_iter().nth(n).map(|(segment, _)| segment)? {
         Segment::Html(h) => Some(format!("{lead}{}", html_to_markdown(&h))),
         Segment::Code { language, code } => {
             let fence_lang = language.map(|l| l.to_ascii_lowercase()).filter(|l| !matches!(l.as_str(), "plaintext" | "plain" | "text" | "txt")).unwrap_or_default();

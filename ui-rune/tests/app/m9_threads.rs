@@ -45,7 +45,11 @@ fn text_in(rt: &Runtime<Teams>, key: &str) -> Option<String> {
 fn the_replies_pill_opens_the_posts_thread_beside_the_channel() {
     let mut rt = shown(channel());
     assert!(rt.find("thread-header").is_none(), "no thread until one is opened");
-    assert_eq!(text_in(&rt, &format!("th-{INCIDENT_POST}")).as_deref(), Some("3 replies"));
+    // The footer under the post: who answered, then the count (the GPUI
+    // app's "View 3 replies").
+    let pill = element(&rt, &format!("th-{INCIDENT_POST}")).path;
+    let count = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{pill}/")) && e.key.as_deref() == Some("replies")).and_then(|e| e.text);
+    assert_eq!(count.as_deref(), Some("View 3 replies"));
     tap(&mut rt, &format!("th-{INCIDENT_POST}"));
     settle(&mut rt);
     assert_eq!(rt.state.open_id(Pane::Thread).as_deref(), Some(THREAD), "the chain's own conversation");

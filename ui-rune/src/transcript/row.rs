@@ -158,6 +158,11 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let run = if above.day.is_some() || above.unread { Run::Starts }
         else { i.checked_sub(1).and_then(|p| messages.get(p)).map_or(Run::Starts, |before| run_between(before, m)) };
     let followed = messages.get(i + 1).is_some_and(|after| run_between(m, after) == Run::Continues);
+    let in_channel = conv.is_some_and(|c| teams_model::is_channel(&c.id));
+    // A meeting's line: what it shows past its own event.
+    let call = m.call_event.as_ref().map(|call| call_shown(s, pane, m, call, messages));
+    // The faces in a post's footer, as far as their pictures have come.
+    let repliers: Vec<bool> = parts::repliers(replies, &model.me).iter().map(|(_, id)| model.media.picture(&Pic::Avatar(id.clone())).is_some()).collect();
     let names = &model.sidebar.names;
     let t = Look::current();
     // Its pictures as far as they have come: each one loaded, or not to be
@@ -208,6 +213,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             s.lit_stand_ins(pane, &m.id),
             &proposal,
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
+            (in_channel, &call, repliers),
         ),
     );
     memo(key, version, || {
@@ -216,24 +222,26 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         let spoken = if t.streamer { crate::streamer::scramble_names(&body, &known) } else { body };
         let mut c = col().w_full().items_center().arrives_whole().role("article").label(format!("{author}, {}. {spoken}", m.time));
         if let Some(day) = &above.day {
-            c = c.child(col().w_full().max_w(MAX_W).child(parts::divider(day, t.ghost, "day")));
+            c = c.child(col().w_full().max_w(MAX_W).child(parts::day_divider(day, in_channel, &t)));
         }
         if above.unread {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit, pane_w)))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit, pane_w, call.clone())))
     })
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)
 /// when it has one, ours with its `receipt` beside its time, its hover
-/// `bar` over it while it shows.
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, edit: Option<El>, pane_w: f32) -> El {
+/// `bar` over it while it shows. A channel's post is a card in the feed
+/// with everyone's (ours too, never a bubble on the right): a faint
+/// ground under its author, its words and its replies' line.
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, edit: Option<El>, pane_w: f32, call: Option<parts::CallLine>) -> El {
     let names = &s.m.read().sidebar.names;
-    if let Some(call) = &m.call_event {
-        return parts::call_line(m, call, t);
+    if let Some(event) = &m.call_event {
+        return parts::call_line(m, event, call.unwrap_or_default(), &s.m.read().call.meeting_clock, t);
     }
     if let Some(event) = &m.member_event {
         return parts::member_line(m, event, names, &s.m.read().me.id, known, t);
@@ -251,12 +259,15 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let mut wide = false;
     let lit = s.lit_stand_ins(pane, &m.id);
     let room = Room::of(pane_w, s.m.read().prefs.own_bubbles.unwrap_or(false), image_only(m), root && pane != Pane::Thread);
+    // What it forwards is drawn in a box of its own, headed by who it is
+    // from; else that line heads the message.
+    let boxed = body::forward_boxed(m);
     if image_only(m) {
         content = content.child(body::bare_pictures(m, media, t, &lit, room.picture));
     } else if !m.only_emoji.is_empty() {
         content = content.child(emoji_run(m, media, t, lit.iter().any(|k| k == "e")));
     } else {
-        wide = crate::html_view::wide(&m.html);
+        wide = crate::html_view::wide(&m.html) || boxed;
         // On its way with no line to say so (`receipts::receipt`): its
         // words are faint until the service has it.
         let faint = m.pending && receipt.receipt.is_none();
@@ -264,16 +275,20 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     }
     // No wider than the bubble it holds, so the hover bar sits at the
     // bubble's corner, not at the column's far edge.
-    if wide {
+    if wide && !root {
         content = content.w_full().max_w(BUBBLE_W);
+    }
+    // A post's replies: a line under its words, on their left edge, the
+    // card's width.
+    if root {
+        content = content.w_full().child(col().w_full().mt(-4.0).child(thread_pill(s, m, replies, t)));
     }
     // The menu opens from the bubble alone, as the GPUI app's right-click
     // on the bubble's wrapper: not the avatar, the name, the time, the
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
     let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t));
-    let pill = root.then(|| thread_pill(s, m, replies, t));
-    let forwarded = m.forwarded.as_ref().map(|f| parts::forwarded(f, names, t));
+    let forwarded = m.forwarded.as_ref().filter(|_| !boxed).map(|f| parts::forwarded(f, names, media, t));
     if own {
         // Narrower than the bubble's cap in a narrow transcript, as the
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
@@ -289,9 +304,6 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         if let Some(r) = reactions {
             c = c.child(col().mt(UNDER_BUBBLE).child(r));
         }
-        if let Some(p) = pill {
-            c = c.child(p);
-        }
         if !followed || receipt.receipt.is_some() {
             let time = if followed { el() } else { timestamp(m, t).key("hdr").font(TIME) };
             c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
@@ -299,7 +311,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         return row().w_full().justify_end().child(c);
     }
     let picture = m.sender_id.as_ref().and_then(|id| media.picture(&Pic::Avatar(id.clone())));
-    let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), 32.0);
+    let avatar = crate::avatar::person(&m.sender, m.sender_id.as_deref().unwrap_or(&m.sender), picture.as_ref(), FACE);
     // The pointer resting on their avatar opens their card, under it; it
     // is asked for as the pointer arrives, so it is usually in by then.
     let anchor = format!("pa-{}", m.id);
@@ -336,9 +348,6 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if m.from_me && receipt.receipt.is_some() {
         c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
     }
-    if let Some(p) = pill {
-        c = c.child(p);
-    }
     let gutter = match run {
         Run::Starts => col().pt(spacing.pad(14.0)).child(avatar),
         _ => {
@@ -347,19 +356,54 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
             // Shown while the pointer is on the message, whichever kind
             // of run it continues (the GPUI app's `group_hover`).
             let time = text(time).key("run-time").font(crate::look::CAPTION).color(t.tertiary).group_opacity(0.0, 1.0);
-            col().w(32.0).shrink_by(0.0).pt(top).items_end().child(time)
+            col().w(FACE).shrink_by(0.0).pt(top).items_end().child(time)
         }
     };
-    row().hover_group().w_full().gap(10.0).items_start().child(gutter).child(c)
+    let line = row().hover_group().w_full().gap(FACE_GAP).items_start().child(gutter).child(c);
+    // A post is a unit of its own: a faint ground under its author, its
+    // words and its replies' line, as wide as the column it is in (the
+    // message box's and the day's rule's), 16 inside it either side.
+    if root { line.px(POST_PAD).pb(10.0).mb(14.0).radius(10.0).fill(t.kit.c.layer_01) } else { line }
 }
 
-/// A channel post's "N replies" pill, which opens its thread beside the
-/// channel (the GPUI app's `render_thread_pill`).
+/// The footer under a channel's post, the way into its replies, which
+/// opens its thread beside the channel (the GPUI app's
+/// `render_thread_pill`).
 fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El {
     let id = m.id.clone();
     let open = s.thread_root().as_deref() == Some(m.id.as_str());
+    let model = s.m.read();
+    let faces = parts::repliers(replies, &model.me)
+        .into_iter()
+        .map(|(name, id)| crate::avatar::person(&name, &id, model.media.picture(&Pic::Avatar(id.clone())).as_ref(), 18.0))
+        .collect();
     // Lit under the pointer and pressed in as the kit's rows.
-    t.kit.interactive(parts::thread_pill(replies, open, t).key(format!("th-{}", m.id))).on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx))
+    let pill = t.kit.interactive(parts::thread_pill(replies, faces, open, t).key(format!("th-{}", m.id))).on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx));
+    parts::thread_footer(pill, t)
+}
+
+/// What a meeting's line shows past its own event (the GPUI app's
+/// `render_call_event`): a started line folded into its call's ended one;
+/// for the call running now, that it is and the way in (the meeting's
+/// link); for one ended, its recording on this computer.
+fn call_shown(s: &Teams, pane: Pane, m: &MessageVm, call: &teams_model::CallEvent, messages: &[MessageVm]) -> parts::CallLine {
+    let model = s.m.read();
+    let conv = model.panes[pane.ix()].conv.as_ref().map(|c| c.id.as_str());
+    if call.ended {
+        let local = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+        let span = local(&m.iso).zip(call.duration_secs).map(|(end, secs)| (end - chrono::Duration::seconds(secs as i64), end));
+        let recording = span.zip(conv).and_then(|((start, end), conv)| s.call_recording(conv, start, end));
+        return parts::CallLine { recording, ..Default::default() };
+    }
+    if messages.iter().any(|x| x.call_event.as_ref().is_some_and(|e| e.ended && e.call_id == call.call_id)) {
+        return parts::CallLine { folded: true, ..Default::default() };
+    }
+    // The header's running meeting (the main pane's): its clock and Join
+    // are this line's too, so the last thing in the transcript agrees
+    // with the header.
+    let live = model.call.live_meeting.as_ref().is_some_and(|live| live.call_id == call.call_id) && model.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.id.as_str()) == conv;
+    let join = conv.filter(|_| live).and_then(|id| model.sidebar.find(id)).and_then(|chat| chat.meeting_join_url.clone());
+    parts::CallLine { folded: false, live, join, recording: None }
 }
 
 /// A message's bubble, whose secondary press opens its menu with the copy
@@ -446,31 +490,45 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     if let Some(subject) = &m.subject {
         b = b.child(parts::subject(subject, known, t));
     }
+    // A video plays in its card; any other file has a card (a text
+    // file's, a workbook's or a picture's showing it); one still going up
+    // has its upload's progress, and one with no link otherwise is a chip.
+    // What was forwarded brings its files: in its box, under its words.
+    let boxed = body::forward_boxed(m);
+    let file_room = if boxed { (room.card - parts::FORWARD_BOX_INSET).max(120.0) } else { room.card };
+    let files: Vec<El> = m
+        .files
+        .iter()
+        .enumerate()
+        .map(|(n, file)| {
+            if m.pending && file.url.is_empty() {
+                parts::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
+            } else if file.url.is_empty() {
+                parts::file_chip(file, t)
+            } else if crate::video::is_video(&file.ext) {
+                crate::video::card(s, pane, &m.id, n, file, file_room, t)
+            } else {
+                crate::viewers::card::card(s, pane, file, n, &m.id, file_room, t)
+            }
+        })
+        .collect();
+    let (forward, files) = match m.forwarded.as_ref().filter(|_| boxed) {
+        Some(fwd) => (Some(body::Forward { head: parts::forwarded(fwd, &s.m.read().sidebar.names, media, t), files }), Vec::new()),
+        None => (None, files),
+    };
     b = match &m.recording {
         Some(card) => {
             let on = lit.iter().any(|k| k == "r");
             b.child(super::stand_in::lit(crate::recap::card(m, card, media, known, t, super::stand_in::band(on, t)), on, t))
         }
         None => {
-            let shape = body::Shape { me: &s.m.read().me.name, picture_w: room.picture, post: false };
-            let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, &lit, shape);
+            let root = m.thread_root.as_deref() == Some(m.id.as_str());
+            let shape = body::Shape { me: &s.m.read().me.name, picture_w: room.picture, post: root };
+            let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, &lit, shape, forward);
             b.child(if faint { body.opacity(FAINT) } else { body })
         }
     };
-    // A video plays in its card; any other file has a card (a text
-    // file's, a workbook's or a picture's showing it); one still going up
-    // has its upload's progress, and one with no link otherwise is a chip.
-    for (n, file) in m.files.iter().enumerate() {
-        b = b.child(if m.pending && file.url.is_empty() {
-            parts::uploading(file, s.upload_progress(pane, &m.id, &file.name), n, &m.id, t)
-        } else if file.url.is_empty() {
-            parts::file_chip(file, t)
-        } else if crate::video::is_video(&file.ext) {
-            crate::video::card(s, pane, &m.id, n, file, room.card, t)
-        } else {
-            crate::viewers::card::card(s, pane, file, n, &m.id, room.card, t)
-        });
-    }
+    b = b.children(files);
     b = b.children(super::link_cards::cards(pane, m, media, room.card, t));
     // Last, so it washes over what the bubble holds.
     if let Some(lit) = flash {

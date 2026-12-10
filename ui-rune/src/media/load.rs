@@ -148,6 +148,8 @@ impl Teams {
             let around = rows.start.saturating_sub(AROUND)..(rows.end + AROUND).min(messages.len());
             let near = messages.get(around).unwrap_or_default();
             let mut pics: Vec<Pic> = near.iter().flat_map(|msg| message_pictures(msg, &m.emoji.custom)).collect();
+            // The faces in a post's footer: who answered it.
+            pics.extend(near.iter().filter_map(|msg| conv.threads.get(&msg.id)).flat_map(|replies| crate::transcript::repliers(replies, &m.me)).map(|(_, id)| Pic::Avatar(id)));
             pics.extend(m.emoji.top().iter().map(|key| crate::reactions::reaction_pic(key)));
             let strips = pics.iter().filter(|pic| matches!(pic, Pic::Emoji(_) | Pic::EmojiFrame(_))).cloned().collect::<Vec<_>>();
             (pics, strips)
@@ -293,6 +295,8 @@ pub fn message_pictures(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     if let Some(reply) = &m.reply {
         pics.extend(crate::html_view::plain_emoji(&reply.preview).iter().filter_map(|art| crate::html_view::emoji::pic_of(art, custom)));
     }
+    // The face beside who a forward is from.
+    pics.extend(m.forwarded.as_ref().filter(|f| !f.sender_id.is_empty()).map(|f| Pic::Avatar(f.sender_id.clone())));
     pics.extend(m.reactions.iter().map(|(key, ..)| crate::reactions::reaction_pic(key)));
     pics.extend(m.links.iter().filter_map(|l| l.picture_url()).map(Pic::LinkThumb));
     pics.extend(m.files.iter().filter(|f| crate::video::is_video(&f.ext) && !f.url.is_empty()).map(|f| Pic::VideoPoster(f.url.clone())));

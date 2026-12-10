@@ -264,7 +264,7 @@ fn reactions_replies_and_files_are_drawn_read_only() {
     assert!(texts.iter().any(|t| t == "👍") && texts.iter().any(|t| t == "3") && texts.iter().any(|t| t == "❤️"), "{texts:?}");
     reveal(&mut rt, LENA_SUBJECT);
     let texts: Vec<String> = row_elements(&rt, LENA_SUBJECT).into_iter().filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "2 replies") && texts.iter().any(|t| t == "Design sync moved"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "View 2 replies") && texts.iter().any(|t| t == "Design sync moved"), "{texts:?}");
     reveal(&mut rt, "1761664500000");
     let texts: Vec<String> = row_elements(&rt, "1761664500000").into_iter().filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "avatar-sizes.fig") && texts.iter().any(|t| t == "FIG") && texts.iter().any(|t| t == "[Image]"), "{texts:?}");

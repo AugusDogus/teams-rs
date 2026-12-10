@@ -30,7 +30,7 @@ use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row as hrow, text};
 
 pub use copy::CopyBook;
 pub use jump::{CONTEXT as JUMP_CONTEXT, FLASH, Flash, Jump};
-pub use parts::reaction_face;
+pub use parts::{reaction_face, repliers};
 pub use receipts::{Reads, Receipt, SeenHover, receipt};
 pub use typing::{Typing, TypingLine};
 
@@ -40,6 +40,8 @@ use crate::sync::OLDER_WITHIN;
 
 /// The list's estimate for a message not yet built.
 const ROW_H: f32 = 64.0;
+/// How far under the header what scrolls up fades out.
+const TOP_FADE: f32 = 20.0;
 
 /// The transcripts' state that only the window holds.
 #[derive(Default)]
@@ -70,6 +72,11 @@ pub struct TranscriptUi {
     /// selection reaches (`stand_in`), and how.
     pub stand_ins: [stand_in::Lit; Pane::COUNT],
     pub reach: [stand_in::Reach; Pane::COUNT],
+    /// The calls recorded here have been read for a meeting's ended lines.
+    recordings_listed: bool,
+    /// By [`Pane`]: the day of what is at its transcript's top, once that
+    /// day's divider is above it (`Teams::note_top_day`).
+    pub top_day: [Option<String>; Pane::COUNT],
     /// The words last copied out of a message here (a selection's copy,
     /// the menu's Copy and Copy message): pasted into a box, they are
     /// being quoted (`Teams::paste_into_composer`).
@@ -203,6 +210,17 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             }
             // Where a link goes, in full, while the pointer is on it.
             area = area.children(crate::html_view::link_tip(s, pane, composer_h, &t));
+            // What scrolls up under the header fades out there rather
+            // than being sliced by its edge.
+            area = area.child(rune::el().key("top-fade").pin(Some(0.0), Some(0.0), Some(0.0), None).h(TOP_FADE).gradient(t.canvas, t.canvas.alpha(0.0)).inert());
+            // The day of what is at the top, once its divider has
+            // scrolled away: a heading gives the time alone, and this
+            // says of which day. A pill by itself, on what floats, with
+            // no band of its own: the messages scroll behind it.
+            if let Some(day) = &s.ui.transcript.top_day[pane.ix()] {
+                let pill = crate::chrome::floating(&t, parts::day_pill(day, &t).key("top-day"));
+                area = area.child(hrow().pin(Some(0.0), Some(6.0), Some(0.0), None).justify_center().child(pill).inert());
+            }
             // Out of the list's clip: who reacted, over their chip.
             area.children(crate::reactions::chips::people_list(s, pane, &t))
         }
@@ -242,6 +260,72 @@ fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
 }
 
 impl Teams {
+    /// The call of conversation `conv` that ran from `start` to `end`, as
+    /// recorded on this computer: the recording of that chat's that began
+    /// within the meeting (the GPUI app's rule), by its id, and whether
+    /// it has a transcript. (A call joined from the calendar is recorded
+    /// without its chat's id: that one is known by the meeting's name.)
+    #[cfg(feature = "calls")]
+    pub(crate) fn call_recording(&self, conv: &str, start: chrono::DateTime<chrono::Local>, end: chrono::DateTime<chrono::Local>) -> Option<(String, bool)> {
+        let model = self.m.read();
+        let title = model.sidebar.find(conv).map(|chat| chat.title.as_str());
+        let began = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Local));
+        self.ui
+            .recordings
+            .entries
+            .iter()
+            .find(|entry| {
+                let of_chat = match entry.thread.as_deref() {
+                    Some(recorded_in) => recorded_in == conv,
+                    None => title == Some(entry.title.as_str()),
+                };
+                of_chat && began(&entry.started).is_some_and(|began| began >= start - chrono::Duration::minutes(10) && began <= end)
+            })
+            .map(|entry| (entry.id.clone(), entry.has_transcript))
+    }
+
+    /// A build without calls reads no recordings.
+    #[cfg(not(feature = "calls"))]
+    pub(crate) fn call_recording(&self, _: &str, _: chrono::DateTime<chrono::Local>, _: chrono::DateTime<chrono::Local>) -> Option<(String, bool)> {
+        None
+    }
+
+    /// A meeting line's Recording button: the Recordings view, with that
+    /// recording open in it (the GPUI app's `show_recordings` and
+    /// `open_recording`).
+    pub(crate) fn open_call_recording(&mut self, id: &str) {
+        self.view_button(teams_model::AppView::Recordings);
+        #[cfg(feature = "calls")]
+        self.open_recording(id);
+        #[cfg(not(feature = "calls"))]
+        let _ = id;
+    }
+
+    /// The calls recorded here are read once a transcript shows a
+    /// meeting's ended line, for it to lead to its recording (the GPUI
+    /// app reads them as its first transcript is drawn). Whether any were
+    /// found.
+    #[cfg(feature = "calls")]
+    fn list_recordings_for_calls(&mut self, pane: Pane, rows: std::ops::Range<usize>) -> bool {
+        if self.ui.transcript.recordings_listed {
+            return false;
+        }
+        let ended = self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.messages().get(rows).unwrap_or_default().iter().any(|m| m.call_event.as_ref().is_some_and(|e| e.ended)));
+        if !ended {
+            return false;
+        }
+        self.ui.transcript.recordings_listed = true;
+        if self.ui.recordings.entries.is_empty() {
+            self.list_recordings();
+        }
+        !self.ui.recordings.entries.is_empty()
+    }
+
+    #[cfg(not(feature = "calls"))]
+    fn list_recordings_for_calls(&mut self, _: Pane, _: std::ops::Range<usize>) -> bool {
+        false
+    }
+
     /// The rows `rows` of `pane`'s transcript are in view: their pictures
     /// are wanted, and once the reader has left its newest and nears the
     /// oldest loaded, the page before is asked for (only then: a short
@@ -253,6 +337,38 @@ impl Teams {
         if rows.start < OLDER_WITHIN && !self.ui.at_bottom[pane.ix()] {
             self.load_older(pane);
         }
-        false
+        // What the view draws of them: the day at the top, and a
+        // meeting's recordings, once read.
+        let day = self.note_top_day(pane, rows.start);
+        self.list_recordings_for_calls(pane, rows) || day
+    }
+
+    /// The day of the first message in view (row `top`) of `pane`'s
+    /// transcript, kept for its top's pill when that day's divider is
+    /// above the view: the message isn't the first of its day. (The GPUI
+    /// app also shows it once the first message's own divider has left
+    /// the top with the message still in view; rune tells the rows in
+    /// view, not where they are, so here it comes a message later.)
+    /// Whether it changed.
+    fn note_top_day(&mut self, pane: Pane, top: usize) -> bool {
+        let day = {
+            let model = self.m.read();
+            let messages = model.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or_default();
+            top_day(messages, top)
+        };
+        let kept = &mut self.ui.transcript.top_day[pane.ix()];
+        let changed = *kept != day;
+        *kept = day;
+        changed
     }
 }
+
+/// The day to pin over a transcript whose first message in view is
+/// `messages[top]`: its day, unless it is the first of that day (its
+/// divider is over it).
+pub fn top_day(messages: &[teams_model::MessageVm], top: usize) -> Option<String> {
+    let day = teams_model::vm::day_label(&messages.get(top)?.iso)?;
+    let heads_day = top.checked_sub(1).and_then(|above| messages.get(above)).is_none_or(|above| teams_model::vm::day_label(&above.iso).as_ref() != Some(&day));
+    (!heads_day).then_some(day)
+}
+

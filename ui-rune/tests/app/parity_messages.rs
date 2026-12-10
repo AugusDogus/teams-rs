@@ -263,3 +263,241 @@ fn a_mention_of_us_is_told_from_the_rest() {
     assert_eq!(teams_rune::html_view::own_mentions(&html, &me), vec!["Alex Brandt".to_owned()]);
     assert!(teams_rune::html_view::own_mentions(&html, "").is_empty(), "none while our name isn't known");
 }
+
+#[test]
+fn a_links_address_is_shown_whole_by_it_while_the_pointer_is_on_it() {
+    let mut rt = scene("parity-messages-flat");
+    reveal(&mut rt, QUOTES_ME);
+    let body = part_of(&rt, QUOTES_ME, "b0.0");
+    // Its second line begins inside the address.
+    assert!(body.rect[3] > 40.0, "the address wraps: {:?}", body.rect);
+    let (x, y) = (body.rect[0] + 40.0, body.rect[1] + body.rect[3] * 0.75);
+    rt.pointer_move(x - 2.0, y);
+    settle(&mut rt);
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    let tip = element(&rt, "link-tip");
+    assert_eq!(words(&rt, &tip), LONG_ADDRESS);
+    // By the link, inside the transcript, clear of the pointer's line.
+    let pane = element(&rt, "pane-main").rect;
+    assert!(tip.rect[0] >= pane[0] && tip.rect[0] + tip.rect[2] <= pane[0] + pane[2], "{:?} in {pane:?}", tip.rect);
+    assert!(tip.rect[1] >= y + 12.0 || tip.rect[1] + tip.rect[3] <= y - 12.0, "{:?} off the line at {y}", tip.rect);
+    // Along the link it stays put.
+    rt.pointer_move(x + 30.0, y);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "link-tip").rect, tip.rect);
+    // Off the text it goes.
+    rt.pointer_move(5.0, 5.0);
+    settle(&mut rt);
+    assert!(rt.find("link-tip").is_none());
+}
+
+#[test]
+fn a_videos_controls_are_there_before_it_plays() {
+    use teams_rune::rec_scenes::notes_with_media;
+    let mut rt = testing::runtime(notes_with_media());
+    settle(&mut rt);
+    testing::tap(&mut rt, "file-1761751000000-0");
+    settle(&mut rt);
+    // Offline nothing is fetched and the tile says so: the strip is there
+    // all the same, at nothing of nothing, as the GPUI app's.
+    assert!(rt.find("video-status").is_some() && rt.find("video-controls").is_some());
+    assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:00 / 0:00"));
+}
+
+/// The fixtures' channel: Tomas's post with three replies, Clara's with
+/// none, ours with one, and the scene's post with a bold first line.
+const INCIDENT_POST: &str = "1761740000000";
+const QUIET_POST: &str = "1761743600000";
+const OUR_POST: &str = "1761747200000";
+const TITLED_POST: &str = "1761750800000";
+const CHANNELS: [&str; 2] = ["parity-channel", "parity-channel-flat"];
+
+#[test]
+fn a_posts_footer_says_view_n_replies_with_who_answered_and_when() {
+    for layout in CHANNELS {
+        let mut rt = scene(layout);
+        reveal(&mut rt, INCIDENT_POST);
+        let pill = part_of(&rt, INCIDENT_POST, &format!("th-{INCIDENT_POST}"));
+        assert_eq!(pill.role, "button", "{layout}");
+        assert!(pill.label.as_deref().is_some_and(|l| l.starts_with("View 3 replies, last reply ")), "{layout}: {:?}", pill.label);
+        assert_eq!(part_of(&rt, INCIDENT_POST, "replies").text.as_deref(), Some("View 3 replies"), "{layout}");
+        assert!(part_of(&rt, INCIDENT_POST, "last-reply").text.as_deref().is_some_and(|t| t.starts_with("Last reply ")), "{layout}");
+        // The faces of who answered, the latest first, each once.
+        let faces = part_of(&rt, INCIDENT_POST, "repliers");
+        // (Their initials, no pictures having come: Alex Brandt, Tomas
+        // Varga, Lena Hoffmann.)
+        let who: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", faces.path))).filter_map(|e| e.text).collect();
+        assert_eq!(who, vec!["AB", "TV", "LH"], "{layout}");
+        // Under the post's words, inside its card, its glyph at their edge.
+        let body = part_of(&rt, INCIDENT_POST, "b0.0");
+        assert!(pill.rect[1] >= body.rect[1] + body.rect[3], "{layout}: under the words");
+        assert!((pill.rect[0] + 8.0 - body.rect[0]).abs() < 1.0, "{layout}: its glyph at the words' edge: {:?} {:?}", pill.rect, body.rect);
+        // A post no one has answered offers to start it, quietly: no
+        // faces, no time.
+        reveal(&mut rt, QUIET_POST);
+        assert_eq!(part_of(&rt, QUIET_POST, "replies").text.as_deref(), Some("Reply"), "{layout}");
+        assert!(part(&rt, QUIET_POST, "repliers").is_none() && part(&rt, QUIET_POST, "last-reply").is_none(), "{layout}");
+        // One reply is counted as one.
+        reveal(&mut rt, OUR_POST);
+        assert_eq!(part_of(&rt, OUR_POST, "replies").text.as_deref(), Some("View 1 reply"), "{layout}");
+    }
+}
+
+#[test]
+fn a_channels_post_is_a_card_under_its_author_with_its_bold_first_line_as_its_title() {
+    for layout in CHANNELS {
+        let mut rt = scene(layout);
+        let t = teams_rune::look::Look::current();
+        for post in [INCIDENT_POST, OUR_POST, TITLED_POST] {
+            reveal(&mut rt, post);
+            // The card: the post's ground, holding its author, its words
+            // and its footer, as wide as the column.
+            let card = row_elements(&rt, post).into_iter().find(|e| e.fill == t.kit.c.layer_01 && e.radius == 10.0).unwrap_or_else(|| panic!("{layout}: no card for {post}"));
+            let inside = |e: &ElementInfo| e.rect[0] >= card.rect[0] && e.rect[0] + e.rect[2] <= card.rect[0] + card.rect[2] + 0.5 && e.rect[1] >= card.rect[1] && e.rect[1] + e.rect[3] <= card.rect[1] + card.rect[3] + 0.5;
+            assert!(inside(&part_of(&rt, post, "hdr")) && inside(&part_of(&rt, post, "b0.0")) && inside(&part_of(&rt, post, &format!("th-{post}"))), "{layout}: {post}'s parts in its card");
+            assert!(card.rect[2] > 600.0, "{layout}: the column's width, {}", card.rect[2]);
+        }
+        // Ours is in the feed with everyone's, headed "You": never a
+        // bubble on the right.
+        assert_eq!(part_of(&rt, OUR_POST, "hdr").text.as_deref(), Some("You"), "{layout}");
+        let (ours, theirs) = (part_of(&rt, OUR_POST, "b0.0"), part_of(&rt, TITLED_POST, "b0.0"));
+        assert!((ours.rect[0] - theirs.rect[0]).abs() < 0.5, "{layout}: down the same column");
+        // A bold first line alone on its line is the post's title, a line
+        // of its own, heavier, the body after it.
+        assert_eq!(theirs.text.as_deref(), Some("Release notes for today"), "{layout}");
+        assert_eq!(part_of(&rt, TITLED_POST, "b0.1").text.as_deref(), Some("The build is out and the docs are current."), "{layout}");
+    }
+}
+
+#[test]
+fn what_a_forward_carries_is_boxed_under_who_it_is_from() {
+    const FORWARD: &str = "1793187300044";
+    for layout in LAYOUTS {
+        let mut rt = scene(layout);
+        let t = teams_rune::look::Look::current();
+        reveal(&mut rt, FORWARD);
+        // The message sent with it, then the box: who it is from (the
+        // Forward glyph, their face, their name, when), what was
+        // forwarded, and its file.
+        let (ours, theirs) = (part_of(&rt, FORWARD, "b0.0"), part_of(&rt, FORWARD, "b1.0"));
+        assert_eq!(ours.text.as_deref(), Some("For Thursday."), "{layout}");
+        assert_eq!(theirs.text.as_deref(), Some("The palette notes are final: two greys go, the accent stays."), "{layout}");
+        let head = part_of(&rt, FORWARD, "forwarded");
+        assert_eq!(part_of(&rt, FORWARD, "forwarded-name").text.as_deref(), Some("Clara Novak"), "{layout}");
+        assert!(part(&rt, FORWARD, "forwarded-time").is_some(), "{layout}");
+        assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", head.path)) && e.text.as_deref() == Some("CN")), "{layout}: their face (their initials, no picture having come)");
+        let boxed = row_elements(&rt, FORWARD).into_iter().filter(|e| e.fill == t.inset && e.radius == 8.0).max_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).unwrap_or_else(|| panic!("{layout}: no box"));
+        let inside = |e: &ElementInfo| e.rect[1] >= boxed.rect[1] && e.rect[1] + e.rect[3] <= boxed.rect[1] + boxed.rect[3] + 0.5 && e.rect[0] >= boxed.rect[0];
+        assert!(inside(&head) && inside(&theirs), "{layout}: the heading and the words in the box");
+        assert!(ours.rect[1] + ours.rect[3] <= boxed.rect[1], "{layout}: the sender's own words over it");
+        assert!(head.rect[1] < theirs.rect[1], "{layout}: headed by who it is from");
+        let file = row_elements(&rt, FORWARD).into_iter().find(|e| e.text.as_deref() == Some("palette-notes.pdf")).unwrap_or_else(|| panic!("{layout}: no file"));
+        assert!(inside(&file), "{layout}: its file in the box, under its words");
+        assert!(file.rect[1] > theirs.rect[1], "{layout}");
+        // No arrow drawn as a letter anywhere.
+        assert!(!row_elements(&rt, FORWARD).iter().filter_map(|e| e.text.as_deref()).any(|t| t.contains('↪')), "{layout}");
+    }
+    // A forward whose body has no quote of its own (the showcase's): the
+    // same line heads the message.
+    let mut rt = scene("pictures");
+    reveal(&mut rt, "1761664200000");
+    let head = part_of(&rt, "1761664200000", "forwarded");
+    let body = part_of(&rt, "1761664200000", "b0.0");
+    assert!(head.rect[1] + head.rect[3] <= body.rect[1] + 12.0 && head.rect[1] < body.rect[1], "over the message: {:?} {:?}", head.rect, body.rect);
+    assert_eq!(part_of(&rt, "1761664200000", "forwarded-name").text.as_deref(), Some("Clara Novak"));
+}
+
+#[test]
+fn a_meetings_call_is_one_line_once_ended_and_says_started_with_join_while_it_runs() {
+    const STARTED: &str = "1761579000000";
+    const ENDED: &str = "1761580500000";
+    let mut rt = scene("showcase");
+    reveal(&mut rt, ENDED);
+    // Its started line folds into the ended one.
+    assert!(part(&rt, STARTED, "call-line").is_none(), "the started line of a call that ended draws nothing");
+    let started = element(&rt, &format!("m-{STARTED}"));
+    assert!(started.rect[3] < 1.0, "and takes no room: {:?}", started.rect);
+    let line = part_of(&rt, ENDED, "call-line");
+    assert_eq!(part_of(&rt, ENDED, "call-name").text.as_deref(), Some("Meeting ended"));
+    // From its start to its end, and how long it ran.
+    let span = part_of(&rt, ENDED, "call-span").text.unwrap_or_default();
+    let end = chrono::DateTime::parse_from_rfc3339("2025-10-27T15:55:00.000Z").map(|d| d.with_timezone(&chrono::Local)).unwrap_or_else(|e| panic!("{e}"));
+    let start = end - chrono::Duration::seconds(1436);
+    assert_eq!(span, format!("{} – {}", start.format("%-I:%M"), end.format("%-I:%M %p")));
+    assert_eq!(part_of(&rt, ENDED, "call-length").text.as_deref(), Some("23m 56s"));
+    assert!(part(&rt, ENDED, "call-recording").is_none() && part(&rt, ENDED, "transcript-join").is_none(), "no recording of it here, nothing to join");
+    // Across the column, its pieces centred.
+    let column = element(&rt, &format!("m-{ENDED}")).rect;
+    let name = part_of(&rt, ENDED, "call-name").rect;
+    assert!(line.rect[2] > 400.0 && name[0] > column[0] + 100.0, "centred across the column: {name:?} in {column:?}");
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn a_running_meetings_line_has_its_time_in_words_and_join_and_an_ended_one_its_recording() {
+    // Running a little over twelve minutes (the `meeting-running` scene).
+    let mut rt = scene("meeting-running");
+    for _ in 0..70 {
+        rt.frame(1.0 / 60.0);
+    }
+    let live = rt.state.m.read().call.live_meeting.as_ref().map(|l| l.started_ms.to_string()).unwrap_or_else(|| panic!("no running meeting"));
+    reveal(&mut rt, &live);
+    assert_eq!(part_of(&rt, &live, "call-name").text.as_deref(), Some("Meeting started"));
+    assert_eq!(part_of(&rt, &live, "call-live").text.as_deref(), Some("12 min"), "for how long, in words, as the header says it");
+    let join = part_of(&rt, &live, "transcript-join");
+    assert_eq!(words(&rt, &join), "Join");
+
+    // An ended call recorded on this computer leads to its recording.
+    let mut rt = scene_with("showcase", |s| {
+        let recorded = |id: &str, thread: Option<&str>, started: &str, transcript: bool| teams_core::recordings::Entry {
+            id: id.to_owned(),
+            dir: std::path::PathBuf::from("/nowhere").join(id),
+            title: "Showcase".to_owned(),
+            thread: thread.map(str::to_owned),
+            me: "Alex Brandt".to_owned(),
+            started: started.to_owned(),
+            ended: None,
+            participants: Vec::new(),
+            seconds: 1436,
+            has_share: false,
+            has_transcript: transcript,
+        };
+        // One of another chat at the same time, and this chat's.
+        s.ui.recordings.entries = vec![recorded("other", Some("19:fx-other@thread.v2"), "2025-10-27T15:32:00.000Z", false), recorded("fx-rec", Some(testing::SHOWCASE), "2025-10-27T15:31:10.000Z", true)];
+    });
+    reveal(&mut rt, "1761580500000");
+    let recording = part_of(&rt, "1761580500000", "call-recording");
+    assert_eq!(words(&rt, &recording), "Recording and transcript");
+}
+
+#[test]
+fn a_days_label_is_a_pill_on_its_rule_and_stays_at_the_top_once_the_rule_has_scrolled_away() {
+    let mut rt = scene("showcase");
+    // The fade under the header is there whatever is scrolled.
+    assert!(rt.find("top-fade").is_some());
+    // At its newest, the first message in view is well into Oct 28: that
+    // day is pinned at the top, on what floats (opaque or glass), clear
+    // of the header.
+    let pill = element(&rt, "top-day");
+    assert_eq!(words(&rt, &pill), "Oct 28, 2025");
+    let pane = element(&rt, "pane-main").rect;
+    assert!((pill.rect[0] + pill.rect[2] / 2.0 - (pane[0] + pane[2] / 2.0)).abs() < 1.0, "centred: {:?} in {pane:?}", pill.rect);
+    assert!((pill.rect[1] - pane[1] - 6.0).abs() < 1.0 && (pill.rect[3] - 22.0).abs() < 0.5, "6 pt under the header, 22 tall: {:?}", pill.rect);
+    assert!(pill.fill.a > 0.0, "on a ground of its own: the messages scroll behind it");
+    // At the very top the first message heads its day under its own
+    // divider: nothing is pinned, and the divider's label is the same
+    // pill on its rule.
+    rt.update(|s, tx| {
+        s.jump_to_message(Pane::Main, "1761577200000");
+        s.advance_jumps(tx);
+    });
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_into_view("m-1761577200000".to_owned()));
+    settle(&mut rt);
+    assert!(rt.find("top-day").is_none(), "the day's own divider is in view");
+    let divider = part_of(&rt, "1761577200000", "day");
+    assert_eq!(words(&rt, &divider), "Oct 27, 2025");
+    let label = part_of(&rt, "1761577200000", "day-label");
+    assert!((label.rect[0] + label.rect[2] / 2.0 - (divider.rect[0] + divider.rect[2] / 2.0)).abs() < 1.0, "in the rule's middle");
+}
