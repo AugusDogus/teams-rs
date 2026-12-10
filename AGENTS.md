@@ -833,9 +833,13 @@ Both rings are checked end to end among the test accounts by
 README): the official web client rings our client (`call-probe answer`
 on a test account's own session), and the run passes or fails on the
 ring, the answer, the call kept, audio each way at both ends. Both
-passed on 2026-12-04, the first native answers seen to hold. Not yet
-done: a ring answered in the app Augie runs, on his own account and
-devices.
+passed on 2026-12-04, the first native answers seen to hold. On
+2026-12-09 a ring from `ask` (`ring-owner.sh`) was answered in the Rune
+app Augie runs, on his own account and devices: connected in 4.3 s and
+held the 68 s until the caller hung up, audio decoded throughout, his
+microphone's packets counted at the caller, and the caller's later offer
+answered in place (`teams-rune.log`). Not yet done there: the conference
+server's ring (a group call), and a ring from a desktop client.
 
 The conversation is told our endpoint's state and metadata by a task of
 its own (`endpoint_notes`): a call a person's client placed to us answers
