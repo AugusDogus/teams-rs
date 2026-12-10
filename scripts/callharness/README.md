@@ -175,6 +175,5 @@ only with `--go`, said when they are there: it rings their every device.
 Its preparation was run against a test account (2026-12-09); no person
 has been rung by it.
 
-Not built yet: video
-in a scenario by itself (it is only pressed with the rest), a third live client (`sentry` cannot
-be one), and the app's screens as a check that passes or fails by itself.
+Not built yet: a third live client (`sentry` cannot be one), and the
+app's screens as a check that passes or fails by itself.
