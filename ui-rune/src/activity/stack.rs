@@ -17,7 +17,7 @@ use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
-use crate::reminders::{pill, snooze_pill};
+use crate::reminders::{acts_on_press_down, pill, snooze_pill};
 use crate::state::{Pane, Teams};
 
 const CARD_H: f32 = 54.0;
@@ -108,10 +108,14 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
         stack = stack.child(card_el(s, card, open, t).pin(Some(inset), None, Some(inset), Some(bottom)));
     }
     if open && more > 0 {
-        let line = text(format!("{more} more in Activity")).font(t.kit.ty.small).color(t.tertiary);
+        // (Its words brighten under the pointer, as the GPUI app's.)
+        let line = text(format!("{more} more in Activity")).font(t.kit.ty.small).color(t.tertiary).group_color(t.text);
         stack = stack.child(
             row()
                 .key("activity-stack-more")
+                .role("button")
+                .label(format!("{more} more in Activity"))
+                .hover_group()
                 .h(18.0)
                 .justify_center()
                 .items_center()
@@ -157,11 +161,12 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     if hovered && open && meeting {
         let event_id = card.id.trim_start_matches("meeting:").to_owned();
         actions.push(snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t));
-        actions.push(pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t).on_press(move |s: &mut Teams| s.join_meeting_alert(&event_id)));
+        // Join and the dismiss act on the press, as Snooze opens on it.
+        actions.push(acts_on_press_down(pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t), move |s: &mut Teams| s.join_meeting_alert(&event_id)));
     }
     if hovered && open {
         let id = card.id.clone();
-        actions.push(crate::chrome::chip(t, k.glyph.close, 26.0, "Dismiss").key(format!("activity-dismiss-{}", card.id)).on_press(move |s: &mut Teams| s.dismiss_activity_card(&id)));
+        actions.push(acts_on_press_down(crate::chrome::chip(t, k.glyph.close, 26.0, "Dismiss").key(format!("activity-dismiss-{}", card.id)), move |s: &mut Teams| s.dismiss_activity_card(&id)));
     }
     let actions = (!actions.is_empty()).then(|| row().gap(4.0).items_center().shrink_by(0.0).mr(-2.0).children(actions));
     let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age).children(actions);

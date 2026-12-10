@@ -278,6 +278,20 @@ pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent:
     Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Regular).build(&t.kit).key(key)
 }
 
+/// `button` doing `act` as a press on it goes down (a drag's first phase:
+/// rune's `on_press` waits for the release), as the GPUI app's stack and
+/// reminder buttons act on `on_mouse_down`: the stack slides as it opens
+/// under the pointer, and a click (a press and a release on one spot)
+/// begun during the slide fell through to the card, opening the meeting.
+/// What it does takes its card or row away, so the release finds nothing;
+/// `on_press` is the keyboard's.
+pub(crate) fn acts_on_press_down(button: El, act: impl Fn(&mut Teams) + Clone + 'static) -> El {
+    let down = act.clone();
+    button
+        .on_drag(move |s: &mut Teams, d: &mut rune::Drag, tx: &mut rune::Tx| crate::menus::on_press_down(d, tx, |_| down(s)))
+        .on_press(move |s: &mut Teams| act(s))
+}
+
 /// A card's or row's Dismiss: the kit's icon button, keyed `key`.
 pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
     IconButton::new(t.kit.glyph.close).variant(IconButtonVariant::Neutral).control_size(ControlSize::Regular).label("Dismiss").help("Dismiss").build(&t.kit).key(key)
