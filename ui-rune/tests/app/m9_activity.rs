@@ -1,7 +1,7 @@
 //! The Activity view and what counts towards the bell, offline over the
 //! synthetic fixtures and an invented feed: its rows newest first, worded
 //! by where each happened; opening one lands on its message (a reply
-//! inside a thread with the thread open); its tabs' counts and the bell's
+//! inside a thread with the thread open); what the bell's
 //! dot; what waits on you, listed over the chats; and the read marks, which an
 //! observer (as an offline window judges) never makes, a user's own being
 //! held with a notice.
@@ -9,7 +9,6 @@
 use rune::Runtime;
 use teams_core::api::Mode;
 use teams_model::AppView;
-use teams_model::activity::ActivityTab;
 use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, activity, element, keys, settle, tap, with_activity};
 use teams_rune::{Pane, Pic, Teams};
 
@@ -32,7 +31,7 @@ fn unread(rt: &Runtime<Teams>, id: &str) -> bool {
 
 /// The text drawn inside the element keyed `key`, in order.
 fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
-    // A kit part by its path under ours (`activity-tabs/segment2`).
+    // A kit part by its path under ours (a segmented control's `segment2`).
     let suffix = format!("/{key}");
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) || (key.contains('/') && e.path.ends_with(&suffix)));
     let path = found.unwrap_or_else(|| panic!("no element keyed {key}")).path;
@@ -41,7 +40,7 @@ fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
 
 #[test]
 fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
-    let mut rt = shown(activity());
+    let rt = shown(activity());
     let ids: Vec<String> = rt.state.m.read().activity.rows.iter().map(|a| a.id.clone()).collect();
     assert_eq!(ids, [MIRA_REACTION, LENA_MENTION, TOMAS_REPLY, INVITE, SAM_REPLY_READ]);
     let drawn: Vec<String> = keys(&rt, "activity-1").into_iter().collect();
@@ -56,12 +55,10 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     assert_eq!(words(LENA_MENTION), "Design review · can you check the spacing tokens?", "the mention's words start after your name");
     assert_eq!(texts_in(&rt, &format!("activity-{TOMAS_REPLY}"))[1], "replied");
     assert_eq!(words(TOMAS_REPLY), "Incidents · Yes, it times out at 30 s. Raising the limit for this one.");
-    // The followed thread with an unread reply appears in the sidebar.
+    // The followed thread with an unread reply appears in the sidebar,
+    // beside the feed: the view has no list of its own for it.
     assert!(rt.find(&format!("thread-{INCIDENTS}-{INCIDENT_POST}")).is_some());
     assert!(rt.find(&format!("followed-{INCIDENT_POST}")).is_none());
-    rt.update(|s, _| s.ui.activity.tab = ActivityTab::Unread);
-    settle(&mut rt);
-    assert!(rt.find("activity-unread").is_some() && rt.find(&format!("followed-{INCIDENT_POST}")).is_some());
 }
 
 #[test]
@@ -78,15 +75,15 @@ fn a_reaction_row_draws_teams_own_art_as_its_message_s_chip_does() {
 }
 
 #[test]
-fn the_tabs_and_the_bell_count_what_is_unread() {
+fn the_view_has_no_tabs_and_the_bell_counts_what_is_unread() {
     let rt = shown(activity());
     let unread_chats = rt.state.unread_chats().len();
     assert!(unread_chats > 0, "the fixtures have unread chats");
     assert_eq!(rt.state.activity_unread(), 4);
-    // The kit's segments, in the bar's order (keyed by place: gap G1).
-    assert_eq!(texts_in(&rt, "activity-tabs/segment0"), ["Activity · 4"]);
-    assert_eq!(texts_in(&rt, "activity-tabs/segment1"), [format!("Unread · {unread_chats}")]);
-    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts"]);
+    // One list, as the GPUI app's: no Feed, Unread and Alerts tabs, and
+    // with no reminder ringing nothing over the feed.
+    assert!(rt.find("activity-tabs").is_none() && rt.find("activity-alerts").is_none());
+    assert!(rt.find("activity").is_some());
     assert_eq!(rt.state.unread_badge_count(), (unread_chats + 4 + 1) as u64, "chats, activities and the followed thread");
     assert!(rt.find("activity-dot").is_some(), "the bell carries the dot");
     assert!(rt.find("activity-mark-read").is_some());

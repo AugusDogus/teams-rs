@@ -14,7 +14,7 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
@@ -255,8 +255,8 @@ impl Teams {
         true
     }
 
-    /// The reminders ringing now (not snoozed): the Alerts tab's count,
-    /// and the bell's dot (the GPUI app's `ringing_alert_count`).
+    /// The reminders ringing now (not snoozed): the stack's cards, and
+    /// the bell's dot.
     pub fn ringing_alert_count(&self) -> usize {
         self.m.read().reminders.alerts.ringing_count()
     }
@@ -270,7 +270,7 @@ impl Teams {
 }
 
 /// A small button (Snooze, Join, Bring back), on the stack's meeting
-/// cards and the Alerts tab's rows: the kit's, Join its submit button
+/// cards and the rows of the reminders over the feed: the kit's, Join its submit button
 /// (rune-kit has no accent-filled one), the others neutral. Its press is
 /// the caller's.
 pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, t: &Look) -> El {
@@ -343,20 +343,20 @@ pub fn snooze_view(s: &Teams, m: &SnoozeMenu) -> El {
     })
 }
 
-/// The Activity view's Alerts tab, as the GPUI app's `render_alerts_tab`:
-/// the reminders ringing now, with the card's Snooze, Join and Dismiss,
-/// and under a rule the snoozed ones with when they come back, to bring
-/// back or dismiss. A row opens the event.
-pub fn alerts_tab(s: &Teams, t: &Look) -> El {
+/// The reminders over the feed of all activity, while there are any, as
+/// the GPUI app's `render_reminders_section`: the ones ringing now, with
+/// the card's Snooze, Join and Dismiss, and under a rule the snoozed ones
+/// with when they come back, to bring back or dismiss. A row opens the
+/// event.
+pub fn section(s: &Teams, t: &Look) -> Option<El> {
     let model = s.m.read();
     let now = s.reminder_now();
     let ringing = model.reminders.alerts.ringing();
     let snoozed = model.reminders.alerts.snoozed();
     if ringing.is_empty() && snoozed.is_empty() {
-        let line = text("No meeting reminders: one shows here when it comes due, and stays while snoozed.").font(look::NOTE).color(t.tertiary).wrap();
-        return col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).center().px(24.0).child(line);
+        return None;
     }
-    let mut list = col().w_full().px(8.0).py(8.0);
+    let mut list = col().key("activity-alerts").role("list").label("Meeting reminders").w_full().shrink_by(0.0).px(8.0).py(8.0);
     if !ringing.is_empty() {
         list = list.child(heading(format!("Now · {}", ringing.len()), t));
         for a in &ringing {
@@ -385,7 +385,7 @@ pub fn alerts_tab(s: &Teams, t: &Look) -> El {
             list = list.child(alert_row(a, false, rm::snoozed_line(a, now), buttons, t));
         }
     }
-    crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Alerts), col().key("activity-alerts").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+    Some(list)
 }
 
 fn heading(label: String, t: &Look) -> El {

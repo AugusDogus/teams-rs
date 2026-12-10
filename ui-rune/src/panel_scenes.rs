@@ -276,11 +276,6 @@ pub fn scene_activity_days(s: &mut Teams) {
     *s = crate::scenes::with_pictures(std::mem::replace(s, crate::scenes::fixtures()), crate::scenes::reaction_art());
 }
 
-pub fn scene_activity_unread(s: &mut Teams) {
-    *s = activity();
-    s.ui.activity.tab = teams_model::activity::ActivityTab::Unread;
-}
-
 /// The chats with what is waiting on you listed over them (the stack
 /// over the foot holds meeting reminders only: the `reminders` scene).
 pub fn scene_activity_stack(s: &mut Teams) {

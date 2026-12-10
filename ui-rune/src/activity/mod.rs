@@ -31,7 +31,7 @@ use rune::Tx;
 use teams_core::api::Change;
 use teams_core::api::models::Message;
 use teams_model::activity::{
-    ActivityTab, ActivityVm, FEED_CONV, FollowedThread, MENTIONS_CONV, MentionRow, Opens, THREADS_CONV, build_activity_list, build_mention_rows,
+    ActivityVm, FEED_CONV, FollowedThread, MENTIONS_CONV, MentionRow, Opens, THREADS_CONV, build_activity_list, build_mention_rows,
     followed_threads,
 };
 use teams_model::sidebar::SidebarTree;
@@ -74,7 +74,6 @@ pub struct ActivityModel {
 /// The Activity view's own state, and the sidebar stack's.
 #[derive(Default)]
 pub struct ActivityUi {
-    pub tab: ActivityTab,
     /// The stack is fanned out: the pointer is over it.
     pub stack_open: bool,
     /// The card under the pointer, whose dismiss shows.
@@ -445,9 +444,9 @@ impl Teams {
         self.thread_slides_open(was_open, tx);
     }
 
-    /// The unread chats the bell's dot counts, newest first: what the
-    /// Unread tab lists (teams-model's `SidebarTree::unread_chats`, a mute
-    /// set here leaving one out as the sidebar draws it muted).
+    /// The unread chats the bell's dot counts, newest first
+    /// (teams-model's `SidebarTree::unread_chats`, a mute set here leaving
+    /// one out as the sidebar draws it muted).
     pub fn unread_chats(&self) -> Vec<ChatVm> {
         self.m.read().unread_chats(self.ui.recent_shown).into_iter().cloned().collect()
     }

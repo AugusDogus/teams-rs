@@ -787,7 +787,6 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("files-folder", crate::panel_scenes::scene_files_folder),
     ("activity", crate::panel_scenes::scene_activity),
     ("activity-days", crate::panel_scenes::scene_activity_days),
-    ("activity-unread", crate::panel_scenes::scene_activity_unread),
     ("activity-stack", crate::panel_scenes::scene_activity_stack),
     ("sidebar-drag", crate::panel_scenes::scene_sidebar_drag),
     ("calendar", crate::cal_scenes::calendar),

@@ -21,7 +21,8 @@ use crate::look::{self, Look};
 use crate::media::Pic;
 use crate::state::{Pane, Teams};
 
-/// The widest the feed is drawn, down the middle of its view.
+/// The widest the feed is drawn, down the middle of its view (the view
+/// sets the column: `view.rs`).
 pub const FEED_MAX_W: f32 = 760.0;
 /// A feed row's height, unless its words get a second line (what was said
 /// to you, too long for one).
@@ -257,9 +258,8 @@ pub fn feed(s: &Teams, t: &Look) -> El {
         });
     let scroller = col().key("activity").role("list").label("Activity").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let surface = crate::scrollbar::Surface::Activity;
-    // One list down the middle of the view, no wider than a page reads.
-    let scroller = crate::scrollbar::framed(s, surface, col().w_full().max_w(FEED_MAX_W).grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroller));
-    col().key("activity-view").w_full().grow(1.0).min_h(0.0).items_center().child(scroller)
+    let scroller = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, scroller));
+    col().key("activity-view").w_full().grow(1.0).min_h(0.0).child(scroller)
 }
 
 fn item_key(s: &Teams, item: Option<&FeedItem>) -> String {

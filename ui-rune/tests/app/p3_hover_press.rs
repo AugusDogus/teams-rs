@@ -5,7 +5,6 @@
 //! menu opens where the press on its button landed.
 
 use rune::Runtime;
-use teams_model::activity::ActivityTab;
 use teams_model::calendar::CalView;
 use teams_rune::testing::{self, calendar as fx, element, find_label, settle};
 use teams_rune::{Layer, SettingsPage, Teams};
@@ -108,7 +107,6 @@ fn an_alerts_row_dims_while_pressed() {
     fx::activity_alerts(&mut s);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
-    assert!(rt.state.ui.activity.tab == ActivityTab::Alerts);
     let (hovered, pressed) = hovered_then_pressed(&mut rt, "alert-fx-ev-pairing");
     assert_ne!(hovered, pressed);
 }

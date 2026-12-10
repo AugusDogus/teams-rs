@@ -18,7 +18,6 @@
 use rune::{Key, Mods, Runtime};
 use teams_core::api::Mode;
 use teams_model::AppView;
-use teams_model::activity::ActivityTab;
 use teams_model::calendar::CalView;
 use teams_rune::composer::Context;
 use teams_rune::testing::{self, DESIGN_REVIEW, calendar as fx, element, fixture_me, fixtures, keys, notes, settle, tap};
@@ -346,7 +345,7 @@ fn composer_has_keys(rt: &Runtime<Teams>) -> bool {
 
 /// The text drawn inside the element keyed `key`, in order.
 fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
-    // A kit part by its path under ours (`activity-tabs/segment2`).
+    // A kit part by its path under ours (a segmented control's `segment2`).
     let suffix = format!("/{key}");
     let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) || (key.contains('/') && e.path.ends_with(&suffix)));
     let path = found.unwrap_or_else(|| panic!("no element keyed {key}")).path;
@@ -373,7 +372,7 @@ fn on_calendar(mut s: Teams) -> Teams {
 }
 
 #[test]
-fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes_brings_back_and_dismisses_them() {
+fn the_stack_holds_the_meetings_due_and_the_reminders_over_the_feed_snooze_bring_back_and_dismiss_them() {
     let mut rt = activity_and_reminders();
     // The stack holds the two meetings due and nothing else: the unread
     // activity is in the feed (the GPUI app's `meeting_cards`).
@@ -386,27 +385,29 @@ fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes
     settle(&mut rt);
     assert_eq!(keys(&rt, "activity-card-").len(), 2);
     assert!(rt.find("activity-stack-more").is_none());
-    // The Alerts tab counts the two ringing and lists them, soonest first.
-    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 2"]);
-    tap(&mut rt, "activity-tabs/segment2");
-    settle(&mut rt);
-    assert_eq!(rt.state.ui.activity.tab, ActivityTab::Alerts);
+    // Over the feed, with no tab to go to, the two ringing are listed,
+    // soonest first, under their count; the feed is under them.
+    assert!(rt.find("activity-tabs").is_none());
+    assert_eq!(texts_in(&rt, "activity-alerts").first().map(String::as_str), Some("Now · 2"));
     assert_eq!(keys(&rt, "alert-fx-"), ["alert-fx-ev-pairing", "alert-fx-ev-customer"]);
-    // Snooze from the tab: the card leaves the stack, the row moves under
+    let (alerts, feed) = (element(&rt, "activity-alerts").rect, element(&rt, "activity").rect);
+    assert!(alerts[1] + alerts[3] <= feed[1] + 0.5, "the reminders {alerts:?} over the feed {feed:?}");
+    // Snooze from its row: the card leaves the stack, the row moves under
     // Snoozed with Bring back.
     tap(&mut rt, "alert-snooze-fx-ev-customer");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::SnoozeMenu));
     testing::tap_label(&mut rt, "menuitem", "5 minutes before start");
     settle(&mut rt);
-    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 1"]);
+    assert_eq!(texts_in(&rt, "activity-alerts").first().map(String::as_str), Some("Now · 1"));
+    assert!(texts_in(&rt, "activity-alerts").contains(&"Snoozed · 1".to_owned()));
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_none(), "out of the stack while snoozed");
     assert!(rt.find("alert-unsnooze-fx-ev-customer").is_some() && rt.find("alert-join-fx-ev-customer").is_none());
     tap(&mut rt, "alert-unsnooze-fx-ev-customer");
     settle(&mut rt);
     assert!(rt.find("activity-card-meeting:fx-ev-customer").is_some(), "back in the stack");
-    assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 2"]);
-    // Dismiss from the tab: gone from both.
+    assert_eq!(texts_in(&rt, "activity-alerts").first().map(String::as_str), Some("Now · 2"));
+    // Dismiss from its row: gone from both.
     tap(&mut rt, "alert-dismiss-fx-ev-pairing");
     settle(&mut rt);
     assert!(rt.find("alert-fx-ev-pairing").is_none() && rt.find("activity-card-meeting:fx-ev-pairing").is_none());

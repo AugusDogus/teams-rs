@@ -108,19 +108,17 @@ fn activity_rows_and_the_cards_actions_darken_while_pressed() {
 }
 
 #[test]
-fn the_activity_bars_tabs_sit_mid_bar_and_mark_all_as_read_at_its_end() {
+fn the_activity_bar_has_no_tabs_and_mark_all_as_read_at_its_end() {
     let rt = shown(testing::activity());
     assert!(rt.state.activity_unread() > 0, "the fixtures' feed has unread rows");
-    // The kit's toolbar band, padded 12 points at its ends; the tabs in
-    // its centre slot.
+    // The kit's toolbar band, padded 12 points at its ends: the title,
+    // then Mark all read at its end. No tabs, as the GPUI app's.
     let bar = element(&rt, "toolbar").rect;
-    let tabs = element(&rt, "activity-tabs").rect;
+    assert!(rt.find("activity-tabs").is_none());
     let mark = element(&rt, "activity-mark-read").rect;
     let right = if cfg!(target_os = "linux") { element(&rt, "window-controls").rect[0] } else { bar[0] + bar[2] };
     assert!(mark[0] + mark[2] <= right, "before the caption controls: {mark:?} in {bar:?}");
-    let middle = bar[0] + bar[2] / 2.0;
-    assert!((tabs[0] + tabs[2] / 2.0 - middle).abs() < 1.0, "the tabs mid-bar: {tabs:?} in {bar:?}");
-    assert!(mark[0] >= tabs[0] + tabs[2], "the tabs and mark as read remain separate");
+    assert!(mark[0] > bar[0] + bar[2] / 2.0, "at the bar's trailing end: {mark:?} in {bar:?}");
     // It lights under the pointer, as the kit's buttons do.
     let (x, y) = rt.find("activity-mark-read").unwrap_or_default();
     let mut rt = rt;
