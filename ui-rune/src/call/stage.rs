@@ -127,12 +127,23 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     let k = &t.kit;
     // Over a picture the name is white on its dark wash, whatever the theme.
     let (ink, quiet) = if video.is_some() { (k.c.white, k.c.white.alpha(0.75)) } else { (t.text, t.secondary) };
-    // Kept inside the tile: a long name is cut short, "(You)" stays.
-    let mut label = row().gap(4.0).items_center().min_w(0.0).child(t.name(&name).font(if layout.small { look::META } else { look::LABEL }).color(ink).truncate().shrink());
-    if is_me {
-        label = label.child(text("(You)").font(if layout.small { look::META } else { look::LABEL }).color(quiet));
+    // Kept inside the tile: a long name is cut short with an ellipsis,
+    // "(You)" and the microphone's mark stay (each row gives its width to
+    // what can't shrink first, the name taking what is left).
+    let font = if layout.small { look::META } else { look::LABEL };
+    // (Our own tile at its smallest, where "(You)" and the mark would
+    // leave the name a letter's width, is "(You)" alone: a sliver of an
+    // ellipsis before it says nothing.)
+    let you_w = if layout.small { 32.0 } else { 38.0 };
+    let name_room = layout.w - 20.0 - 12.0 - you_w - 4.0 - if muted { 19.0 } else { 0.0 };
+    let mut label = row().gap(4.0).items_center().min_w(0.0).shrink();
+    if !is_me || name_room >= 18.0 {
+        label = label.child(t.name(&name).key(format!("tile-name-{id}")).font(font).color(ink).truncate().shrink().min_w(0.0));
     }
-    let label = row().max_w(layout.w - 20.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(k.c.danger.icon)));
+    if is_me {
+        label = label.child(text("(You)").key(format!("tile-you-{id}")).font(font).color(quiet));
+    }
+    let label = row().max_w(layout.w - 20.0).min_w(0.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(k.c.danger.icon)));
     let base = el().key(format!("call-tile-{id}")).size(layout.w, layout.h()).radius(k.radius.xl).fill(k.c.bg_deep).border(2.0, t.border).clip_rounded(k.radius.xl);
     let body = match video {
         Some(v) => base

@@ -657,3 +657,130 @@ fn a_recordings_card_says_a_failed_transcript_as_its_progress_and_a_row_names_it
     assert_eq!(status(&shown("Grid", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.tertiary))));
     assert_eq!(status(&shown("List", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.secondary))));
 }
+
+/// The call screens where a state had been missed (the parity pass's
+/// K20 to K24): at the smallest window, with long names, muted.
+#[cfg(feature = "calls")]
+mod call_screens {
+    use rune::Runtime;
+    use teams_rune::Teams;
+    use teams_rune::call::controls::CallSide;
+    use teams_rune::look::Look;
+    use teams_rune::testing::{self, calls, element, keys, settle};
+
+    fn shown(s: Teams, size: (f32, f32)) -> Runtime<Teams> {
+        let mut rt = testing::runtime_sized(s, size);
+        settle(&mut rt);
+        rt
+    }
+
+    fn rect(rt: &Runtime<Teams>, key: &str) -> [f32; 4] {
+        rt.presented(key).unwrap_or_else(|| panic!("no element keyed {key}")).0
+    }
+
+    /// Whether `inner` is inside `outer`, to half a point.
+    fn within(inner: [f32; 4], outer: [f32; 4]) -> bool {
+        inner[0] >= outer[0] - 0.5 && inner[1] >= outer[1] - 0.5 && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5 && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+    }
+
+    #[test]
+    fn a_small_tile_cuts_the_name_short_and_keeps_you_and_the_mute_mark() {
+        // Five people beside the people panel in the smallest window:
+        // tiles some 88 points wide. We are muted, as a call starts.
+        let (mut s, _) = calls::call_of(5);
+        s.toggle_call_side(CallSide::People);
+        let rt = shown(s, (720.0, 480.0));
+        let me = "8:orgid:fx-me";
+        let tile = rect(&rt, &format!("call-tile-{me}"));
+        assert!(tile[2] < 100.0, "a small tile: {tile:?}");
+        // Ours says "(You)" and its mark; with no room left for the name
+        // beside them it has none (a sliver of an ellipsis says nothing).
+        let (you, mark) = (rect(&rt, &format!("tile-you-{me}")), rect(&rt, &format!("call-tile-muted-{me}")));
+        assert!(within(you, tile) && within(mark, tile) && you[0] + you[2] <= mark[0] + 0.5, "(You) {you:?}, mark {mark:?}, tile {tile:?}");
+        assert!(rt.find(&format!("tile-name-{me}")).is_none());
+        // Someone else's, muted: the name cut short, then the mark, inside.
+        let lena = "8:orgid:fx-lena";
+        let (tile, name, mark) = (rect(&rt, &format!("call-tile-{lena}")), rect(&rt, &format!("tile-name-{lena}")), rect(&rt, &format!("call-tile-muted-{lena}")));
+        assert!(within(name, tile) && within(mark, tile) && name[0] + name[2] <= mark[0] + 0.5 && name[2] >= 18.0, "name {name:?}, mark {mark:?}, tile {tile:?}");
+        // Every other tile's name stays inside its tile too.
+        for key in keys(&rt, "tile-name-") {
+            let id = key.trim_start_matches("tile-name-");
+            assert!(within(rect(&rt, &key), rect(&rt, &format!("call-tile-{id}"))), "{id}");
+        }
+        // Under a shared screen the strip's small tiles do the same.
+        let (mut s, call) = calls::call_of(9);
+        calls::share_from(&mut s, &call);
+        let rt = shown(s, (720.0, 480.0));
+        let tile = rect(&rt, &format!("call-tile-{me}"));
+        for key in [format!("tile-you-{me}"), format!("call-tile-muted-{me}")] {
+            assert!(within(rect(&rt, &key), tile), "{key} inside {tile:?}: {:?}", rect(&rt, &key));
+        }
+        // In a window with the room our tile has its name whole before "(You)".
+        let (s, _) = calls::call_of(2);
+        let rt = shown(s, (1100.0, 760.0));
+        let (name, you) = (element(&rt, &format!("tile-name-{me}")), rect(&rt, &format!("tile-you-{me}")));
+        assert_eq!(name.text.as_deref(), Some("Alex Brandt"));
+        assert!(name.rect[0] + name.rect[2] <= you[0] + 0.5);
+    }
+
+    #[test]
+    fn the_pre_join_card_fits_the_smallest_window_with_its_buttons_in_reach() {
+        let (s, _) = calls::prejoin();
+        let rt = shown(s, (720.0, 480.0));
+        let window = [0.0, 0.0, 720.0, 480.0];
+        let card = rect(&rt, "prejoin-card");
+        assert!(within(card, window) && card[1] >= 15.5 && card[1] + card[3] <= 480.0 - 15.5, "{card:?}");
+        for key in ["prejoin-title", "prejoin-cancel", "prejoin-join"] {
+            assert!(within(rect(&rt, key), card), "{key} inside the card: {:?} in {card:?}", rect(&rt, key));
+        }
+        // In a window with the room it is as tall as what it holds, nothing scrolling.
+        let (s, _) = calls::prejoin();
+        let rt = shown(s, (1100.0, 760.0));
+        let (card, body) = (rect(&rt, "prejoin-card"), rect(&rt, "prejoin-body"));
+        assert!(card[3] < 760.0 - 32.0 && body[3] > 400.0, "{card:?} {body:?}");
+        // The meter's cells are there, dim, from the first frame.
+        let t = Look::current();
+        let meter = element(&rt, "prejoin-meter").path;
+        let cells: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{meter}/"))).collect();
+        assert_eq!(cells.len(), 24);
+        assert!(cells.iter().all(|c| c.fill == t.overlay_strong), "dim cells while the microphone is off");
+    }
+
+    #[test]
+    fn the_microphones_chevron_is_red_while_muted() {
+        let t = Look::current();
+        let icon_ink = |rt: &Runtime<Teams>, key: &str| {
+            let path = element(rt, key).path;
+            rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{path}/")) && e.key.as_deref() == Some("icon")).map(|e| e.text_color)
+        };
+        // Joined muted: the button and its chevron both in the danger ink.
+        let (s, _) = calls::call_of(2);
+        let mut rt = shown(s, (1100.0, 760.0));
+        let muted = element(&rt, "call-mic-more");
+        assert_eq!((muted.role, muted.label.as_deref()), ("button", Some("Audio devices")));
+        assert_eq!(icon_ink(&rt, "call-mic-more"), Some(Some(t.kit.c.danger.icon)));
+        // It still opens its menu.
+        testing::tap(&mut rt, "call-mic-more");
+        settle(&mut rt);
+        assert_eq!(rt.state.call_popover(), Some("devices"));
+        // Unmuted: the kit's own again.
+        rt.update(|s, _| s.toggle_mute());
+        settle(&mut rt);
+        assert_ne!(icon_ink(&rt, "call-mic-more"), Some(Some(t.kit.c.danger.icon)));
+    }
+
+    #[test]
+    fn a_long_callers_name_is_cut_short_and_accept_stays_in_the_window() {
+        let (mut s, _) = calls::ringing();
+        if let Some(ring) = s.m.write().call.incoming.as_mut() {
+            ring.caller_name = "Maximiliana Alexandrovna Featherstonehaugh-Cholmondeley of the Northern Office".to_owned();
+        }
+        let rt = shown(s, (720.0, 480.0));
+        let window = [0.0, 0.0, 720.0, 480.0];
+        for key in ["incoming-call", "incoming-decline", "incoming-accept", "incoming-caller"] {
+            assert!(within(rect(&rt, key), window), "{key}: {:?}", rect(&rt, key));
+        }
+        let (name, decline) = (rect(&rt, "incoming-caller"), rect(&rt, "incoming-decline"));
+        assert!(name[0] + name[2] <= decline[0], "the name ends before Decline: {name:?} {decline:?}");
+    }
+}

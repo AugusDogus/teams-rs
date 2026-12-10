@@ -22,9 +22,10 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let ring = m.call.incoming.as_ref()?;
     let caller = ring.caller_mri.trim_start_matches("8:orgid:").to_owned();
     let picture = s.m.read().media.picture(&Pic::Avatar(caller.clone()));
-    let card = chrome::floating(t, row().key("incoming-call").radius(k.radius.xl).px(16.0).py(12.0).gap(14.0).items_center())
+    let card = chrome::floating(t, row().key("incoming-call").radius(k.radius.xl).px(16.0).py(12.0).gap(14.0).items_center().shrink().min_w(0.0))
         .child(crate::avatar::person(&ring.caller_name, &caller, picture.as_ref(), 44.0))
-        .child(col().gap(2.0).child(text("Incoming call").font(look::META).color(t.tertiary)).child(t.name(&ring.caller_name).key("incoming-caller").font(k.ty.body_medium).color(t.text)))
+        // (A long name is cut short: Decline and Accept stay in the window.)
+        .child(col().gap(2.0).shrink().min_w(0.0).child(text("Incoming call").font(look::META).color(t.tertiary)).child(t.name(&ring.caller_name).key("incoming-caller").font(k.ty.body_medium).color(t.text).truncate().min_w(0.0)))
         .child(
             row()
                 .ml(8.0)
@@ -34,5 +35,5 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         )
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default);
     let arrive = Transition::offset(0.0, -12.0).combined(Transition::opacity());
-    Some(row().key("incoming-strip").pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().transition(arrive).motion(k.motion.overlay).child(card))
+    Some(row().key("incoming-strip").pin(Some(0.0), Some(14.0), Some(0.0), None).px(14.0).justify_center().transition(arrive).motion(k.motion.overlay).child(card))
 }

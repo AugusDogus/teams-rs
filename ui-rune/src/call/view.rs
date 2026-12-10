@@ -38,7 +38,7 @@ pub fn view(s: &Teams, size: [f32; 2], cx: &Cx<Teams>, floating: &mut Vec<El>) -
     } else {
         m.call.prejoin.as_ref().map(|pre| {
             let controls = crate::window_frame::buttons(cx, &t);
-            prejoin::view(s, pre, &t, floating)
+            prejoin::view(s, pre, size[1], &t, floating)
                 .children(controls.map(|controls| controls.pin(None, Some(11.0), Some(12.0), None)))
         })
     }
@@ -154,9 +154,17 @@ fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, shortcut: O
 }
 
 /// The chevron beside a bar button, opening its menu: a kit ghost button
-/// as tall as the bar's, narrower.
-fn chevron(k: &Kit, key: &str, tip: &str, open: bool, press: fn(&mut Teams)) -> El {
+/// as tall as the bar's, narrower. Beside the muted microphone (`danger`)
+/// its glyph is red too, as the GPUI app's is: ours then on the Kit's
+/// tokens, as the muted button is (the kit's IconButton has no tone for
+/// its glyph, G13), with the kit's hover and press, the pressed fill
+/// while its menu is open, and the same label, tooltip and keyboard.
+fn chevron(k: &Kit, key: &str, tip: &str, open: bool, danger: bool, press: fn(&mut Teams)) -> El {
     let glyph = if open { k.glyph.chevron_up } else { k.glyph.chevron_down };
+    if danger {
+        let face = row().key(key).role("button").label(tip).help(tip).expanded(open).size(22.0, 36.0).center().radius(k.radius.lg).fill(if open { k.c.layer_03 } else { rune::Color::TRANSPARENT });
+        return chrome::keeps_focus(k.interactive(face).child(icon(glyph, 16.0).key("icon").color(k.c.danger.icon)).on_press(press));
+    }
     let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::ExtraLarge).label(tip).help(tip).expanded(open).on_press(press);
     chrome::keeps_focus(b.build(k).key(key).w(22.0))
 }
@@ -177,10 +185,10 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     };
     let av = pill("call-mic-pill", t)
         .child(mic)
-        .child(chevron(k, "call-mic-more", "Audio devices", open("devices"), |s: &mut Teams| s.toggle_call_popover("devices")))
+        .child(chevron(k, "call-mic-more", "Audio devices", open("devices"), muted, |s: &mut Teams| s.toggle_call_popover("devices")))
         .child(el().w(6.0))
         .child(button(k, "call-video", if cam { &icons::VIDEO } else { &icons::VIDEO_OFF }, if cam { "Turn camera off" } else { "Turn camera on" }, s.shortcut_label(Command::CallCamera), false, |s: &mut Teams| s.toggle_camera()))
-        .child(chevron(k, "call-video-more", "Camera options", open("camera"), |s: &mut Teams| s.toggle_call_popover("camera")))
+        .child(chevron(k, "call-video-more", "Camera options", open("camera"), false, |s: &mut Teams| s.toggle_call_popover("camera")))
         .child(menu_point(popovers::CAMERA_AT.0, popovers::CAMERA_AT.1))
         .child(menu_point(popovers::VIDEO_AT.0, popovers::VIDEO_AT.1));
     let sharing = call.sharing;

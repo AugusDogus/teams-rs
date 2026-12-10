@@ -95,7 +95,8 @@ impl PreJoin {
             mic_preview: None,
             preview: None,
             video: None,
-            meter: (0..METER_CELLS).map(|_| Live::new(Color::TRANSPARENT)).collect(),
+            // (Dim cells from the first frame, before the first tick.)
+            meter: (0..METER_CELLS).map(|_| Live::new(Look::current().overlay_strong)).collect(),
             ring: Live::new(0.0),
             warmed: None,
         }
@@ -249,7 +250,7 @@ impl Teams {
 /// give it. Escape closes an open list (the Select's own), else the
 /// screen; a press beside the card does too. The Selects' lists go into
 /// `floating`.
-pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
+pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
     let m = s.m.read();
     let me = &m.me;
@@ -318,10 +319,14 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
                 .child(text("Choose your audio and video settings before joining").font(k.ty.ui.lh(20.0)).color(k.c.text_muted).wrap().w_full()),
         )
         .child(crate::chrome::keeps_focus(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0)));
-    let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w(520.0).max_w(520.0).radius(6.0))
+    // In a window too short for it all (the smallest is 480 points
+    // tall) the card stops 16 points short of its edges and what is
+    // between its head and its buttons scrolls: the title, Close, Cancel
+    // and Join now are always there to press.
+    let body = col().key("prejoin-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(preview).child(rows);
+    let card = crate::chrome::overlay(t, col().key("prejoin-card").role("dialog").label(t.shown(&pre.title).into_owned()).w(520.0).max_w(520.0).max_h((height - 32.0).max(240.0)).radius(6.0))
         .child(header)
-        .child(preview)
-        .child(rows)
+        .child(body)
         .child(footer)
         // A press on the card is its own, not the backdrop's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
