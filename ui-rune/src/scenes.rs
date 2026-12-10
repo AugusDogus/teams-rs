@@ -643,6 +643,19 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
             s.on_sent(Pane::Main, &id, Err(anyhow::anyhow!("message send returned 503")));
         }
     }),
+    // A send the service refused: the toast says what failed, why and
+    // the service's codes, with Copy for its answer whole.
+    ("composer-refused", |s| {
+        *s = compose();
+        s.svc.offline_mode = teams_core::api::Mode::Live;
+        s.composer_mut(Pane::Main).set_text("Is the build green?");
+        s.send_now(Pane::Main);
+        let pending = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone()));
+        if let Some(id) = pending {
+            let answer = r#"send message returned 403 Forbidden: {"errorCode":209,"message":"{\"subCode\":\"AclCheckFailed\",\"details\":\"The initiator is not a member of the roster\"}"}"#;
+            s.on_sent(Pane::Main, &id, Err(anyhow::anyhow!(answer)));
+        }
+    }),
     // Files dragged over the main pane: its drop zone over it.
     ("drop-zone", |s| {
         *s = compose();

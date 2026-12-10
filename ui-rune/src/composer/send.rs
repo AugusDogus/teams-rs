@@ -300,7 +300,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("send to {} failed: {e:#}", outgoing.conv_id);
-                let text = format!("Send failed: {}", crate::status::short(&e));
+                let text = format!("Send failed: {}", crate::status::whole(&e));
                 let c = self.composer_mut(pane);
                 c.failed = Some(outgoing);
                 self.show_toast(pane, text);
@@ -393,22 +393,43 @@ impl Teams {
         self.composer(pane).failed.as_ref().map(|f| f.pending_id.as_str())
     }
 
-    /// Show `text` in `pane`'s toast for a while.
+    /// Show `text` in `pane`'s toast for a while: [`TOAST_FOR`], or
+    /// longer where it takes reading (`notice::shown_for`).
     pub(super) fn show_toast(&mut self, pane: Pane, text: String) {
         let now = self.ui.clock.now();
-        self.composer_mut(pane).toast = Some(Toast { text, at: now });
-        self.ui.timers.arm(now + TOAST_FOR + 0.05, Timer::ToastOver(pane));
+        let shown_for = crate::notice::shown_for(&text).max(TOAST_FOR);
+        self.composer_mut(pane).toast = Some(Toast { text, at: now, copied: None });
+        self.ui.timers.arm(now + shown_for + 0.05, Timer::ToastOver(pane));
+    }
+
+    /// The toast's Copy: its words whole on the clipboard, the button a
+    /// tick for a moment.
+    pub fn copy_toast(&mut self, pane: Pane, tx: &mut Tx) {
+        let until = self.ui.clock.now() + crate::notice::COPIED_FOR;
+        let Some(toast) = self.composer_mut(pane).toast.as_mut() else { return };
+        tx.copy(toast.text.clone());
+        toast.copied = Some(until);
+        self.ui.timers.arm(until, Timer::ToastOver(pane));
+        self.wake_for_timers(tx);
     }
 
     /// The toast's timer: it goes once its time is up, unless it offers
-    /// Retry. Whether it went.
+    /// Retry; or its Copy's tick has shown long enough. Whether anything
+    /// changed.
     pub fn toast_over(&mut self, pane: Pane, now: f64) -> bool {
         let c = self.composer_mut(pane);
-        let over = c.failed.is_none() && c.toast.as_ref().is_some_and(|t| now - t.at >= TOAST_FOR);
+        let over = c.failed.is_none() && c.toast.as_ref().is_some_and(|t| now - t.at >= crate::notice::shown_for(&t.text).max(TOAST_FOR));
         if over {
             c.toast = None;
+            return true;
         }
-        over
+        match c.toast.as_mut().filter(|t| t.copied.is_some_and(|until| until <= now + 0.001)) {
+            Some(toast) => {
+                toast.copied = None;
+                true
+            }
+            None => false,
+        }
     }
 
     fn drop_pending(&mut self, pane: Pane, pending: &str) {
@@ -463,7 +484,7 @@ impl Teams {
                     Some(refused) => self.say_refused(pane, &refused),
                     None => {
                         log::warn!("edit of {id} failed: {e:#}");
-                        self.show_toast(pane, format!("Edit failed: {}. Your edit is back in the box.", crate::status::short(&e)));
+                        self.show_toast(pane, format!("Edit failed: {}\nYour edit is back in the box.", crate::status::whole(&e)));
                     }
                 }
             }
@@ -617,7 +638,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("delete of {id} in {conv} failed: {e:#}");
-                self.show_toast(pane, format!("Delete failed: {}", crate::status::short(&e)));
+                self.show_toast(pane, format!("Delete failed: {}", crate::status::whole(&e)));
             }
         }
         self.load_messages(pane, true);

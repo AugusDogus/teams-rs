@@ -337,7 +337,9 @@ fn a_file_that_cant_be_staged_is_a_passing_toast() {
     let toast = rt.state.composer(Pane::Main).toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
     assert!(toast.starts_with("Couldn't stage minutes.txt"), "{toast}");
     assert!(rt.state.composer(Pane::Main).note.is_none(), "nothing standing under the box");
-    rt.frame(8.5);
+    // (Thirty seconds where its words are more than a glance's, eight
+    // otherwise, as the GPUI app's.)
+    rt.frame(if toast.chars().count() > 80 { 30.5 } else { 8.5 });
     settle(&mut rt);
     assert!(rt.state.composer(Pane::Main).toast.is_none(), "gone after its time");
 }

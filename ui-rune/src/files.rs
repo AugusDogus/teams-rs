@@ -193,7 +193,14 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(k.ty.ui).color(color).wrap().w_full());
     let mut list = col().key("files-list").w_full().px(8.0).py(6.0);
     match &panel.listing {
-        Listing::Failed(why) => list = list.child(note(why, k.c.danger.fg)),
+        // What failed, whole (the service's answer with it), wrapped and
+        // selectable, with a button that copies it.
+        Listing::Failed(why) => {
+            let said = why.clone();
+            let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(said.clone())).build(k).key("files-note-copy");
+            let words = text(why).key("files-note-text").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full().selectable(true).selection_color(t.selection);
+            list = list.child(col().key("files-note").px(10.0).py(12.0).gap(8.0).items_start().child(words).child(copy));
+        }
         Listing::Loading if panel.entries.is_empty() => {
             let spinner = crate::sidebar::loader(s, "files-loading", 13.0, t);
             list = list.child(row().px(10.0).py(12.0).gap(8.0).items_center().child(spinner).child(text("Listing files…").font(k.ty.ui).color(k.c.text_faint)));

@@ -317,3 +317,115 @@ fn a_press_on_a_hints_lower_lines_focuses_the_box() {
     assert!(rt.state.composer(Pane::Main).edit.focused, "the box has the keyboard");
     assert!(rt.state.composer(Pane::Main).text().is_empty(), "and nothing was put in it");
 }
+
+// C7, M1: a failure is said in full, stays to be read, and can be copied.
+
+/// The service's own answer to a send it refuses.
+const REFUSED: &str = r#"send message returned 403 Forbidden: {"errorCode":209,"message":"{\"subCode\":\"AclCheckFailed\",\"details\":\"The initiator 8:orgid:00000000-0000-0000-0000-000000000001 is not a member of the roster\",\"errorCode\":null,\"errorSubCode\":null}","standardizedError":{"errorCode":209,"errorSubCode":1}}"#;
+
+/// The fixtures judged as the live copy, the design review open.
+fn live_chat() -> Runtime<Teams> {
+    let mut s = fixtures();
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    s.m.write().me = teams_rune::testing::fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+fn text_of(rt: &Runtime<Teams>, key: &str) -> String {
+    element(rt, key).text.unwrap_or_default()
+}
+
+#[test]
+fn a_failed_send_is_said_as_what_failed_why_and_its_codes_with_copy() {
+    let mut rt = live_chat();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for c in "hello".chars() {
+        teams_rune::testing::press(&mut rt, rune::Key::Text(c.to_string()), rune::Mods::default());
+    }
+    teams_rune::testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    let pending = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).map(|m| m.id.clone()));
+    let pending = pending.unwrap_or_else(|| panic!("no pending row"));
+    rt.update_if(move |s, _| s.on_sent(Pane::Main, &pending, Err(anyhow::anyhow!(REFUSED))));
+    settle(&mut rt);
+    assert_eq!(text_of(&rt, "toast-text"), "Send failed");
+    assert_eq!(text_of(&rt, "toast-text-reason"), "The service refused it: you are not a member of this chat.");
+    assert_eq!(text_of(&rt, "toast-text-codes"), "403 Forbidden · AclCheckFailed · 209");
+    assert!(!drawn(&rt).contains("errorSubCode"), "the answer as it came is not drawn");
+    // Copy has the whole of it, and ticks.
+    assert_eq!(element(&rt, "toast-copy").label.as_deref(), Some("Copy"));
+    tap(&mut rt, "toast-copy");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert_eq!(copied, format!("Send failed: {REFUSED}"));
+    assert_eq!(element(&rt, "toast-copy").label.as_deref(), Some("Copied"));
+    rt.frame(1.6);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "toast-copy").label.as_deref(), Some("Copy"));
+    assert!(rt.find("toast-retry").is_some(), "and Retry is still offered");
+}
+
+#[test]
+fn a_failed_write_notice_is_whole_stays_thirty_seconds_and_copies() {
+    let mut rt = chat();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let said = format!("Muting a chat failed: {REFUSED}\nNothing else changed; try again.");
+    let shown = said.clone();
+    rt.update(move |s, _| s.notify(shown));
+    settle(&mut rt);
+    assert_eq!(text_of(&rt, "notice-text"), "Muting a chat failed");
+    assert_eq!(text_of(&rt, "notice-text-reason"), "The service refused it: you are not a member of this chat.");
+    assert_eq!(text_of(&rt, "notice-text-rest"), "Nothing else changed; try again.");
+    assert_eq!(text_of(&rt, "notice-text-codes"), "403 Forbidden · AclCheckFailed · 209");
+    tap(&mut rt, "notice-copy");
+    assert_eq!(clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said);
+    // Still there after the eight seconds a passing notice gets.
+    for _ in 0..(10 * 60) {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("notice").is_some(), "a failure stays to be read");
+    for _ in 0..(21 * 60) {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("notice").is_none(), "gone after thirty");
+}
+
+#[test]
+fn an_error_with_no_answer_is_drawn_whole_and_wrapped() {
+    let mut rt = chat();
+    let long = "Couldn't add Lena Hoffmann: the request did not finish because the connection to the service was reset while its answer was still being read, twice in a row";
+    rt.update(move |s, _| s.notify(long));
+    settle(&mut rt);
+    let words = element(&rt, "notice-text");
+    assert_eq!(words.text.as_deref(), Some(long), "not cut");
+    assert!(words.rect[3] > 30.0 && words.rect[2] <= 520.5, "wrapped inside the pill: {:?}", words.rect);
+    assert!(rt.find("notice-copy").is_some(), "long words have Copy");
+    // A short one has none, and goes after eight seconds.
+    rt.update(|s, _| s.notify("Saved to Downloads"));
+    settle(&mut rt);
+    assert!(rt.find("notice-copy").is_none());
+    for _ in 0..(9 * 60) {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("notice").is_none());
+}
+
+#[test]
+fn the_files_tabs_failure_is_whole_and_copies() {
+    let mut rt = runtime(teams_rune::testing::files());
+    settle(&mut rt);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(&mut rt, "file-fx-folder-runbooks");
+    let answer = r#"folder children returned 503 Service Unavailable: {"error":{"code":"serviceNotAvailable","message":"The service is temporarily unavailable. Retry after the interval in the Retry-After header has passed."}}"#;
+    rt.update_if(move |s, _| s.on_folder_listed(teams_rune::testing::INCIDENTS, "fx-folder-runbooks", Err(anyhow::anyhow!(answer))));
+    settle(&mut rt);
+    let said = text_of(&rt, "files-note-text");
+    assert!(said.contains(answer) && said.contains("Nothing changed"), "the whole of it: {said}");
+    tap(&mut rt, "files-note-copy");
+    assert_eq!(clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said);
+}

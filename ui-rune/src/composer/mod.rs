@@ -148,9 +148,13 @@ pub struct Toast {
     pub text: String,
     /// When it showed, on the poll clock.
     pub at: f64,
+    /// Its Copy was pressed: the button shows a tick until then.
+    pub copied: Option<f64>,
 }
 
-/// How long a toast shows (seconds), unless it offers Retry.
+/// How long a toast shows (seconds), unless it offers Retry or takes
+/// reading (`notice::shown_for`: a failure, or words too long for a
+/// glance, stay thirty).
 pub const TOAST_FOR: f64 = 8.0;
 
 /// What outlives a chat switch.

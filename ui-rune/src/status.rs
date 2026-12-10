@@ -35,9 +35,17 @@ pub struct Link {
     pub partial: Option<String>,
     /// The last refresh failed, with what it said; cleared by the next one
     /// that lands.
-    pub failed: Option<String>,
+    pub failed: Option<Failed>,
     /// The push channel has registered.
     pub pushes: bool,
+}
+
+/// A refresh that failed, and when.
+pub struct Failed {
+    /// What it said, cut to fit the line.
+    pub brief: String,
+    /// The whole of what it said, for the line's tooltip.
+    pub whole: String,
 }
 
 impl Status {
@@ -66,7 +74,8 @@ impl Status {
     /// A refresh failed now.
     pub fn failed(&mut self, error: &anyhow::Error) {
         if let Some(link) = self.link_mut() {
-            link.failed = Some(format!("{} at {}", short(error), now()));
+            let at = now();
+            link.failed = Some(Failed { brief: format!("{} at {at}", brief(error)), whole: format!("{} at {at}", self::whole(error)) });
         }
     }
 
@@ -79,11 +88,22 @@ impl Status {
     /// The line's text, when one shows: an observer's (offline and the
     /// live copy show none).
     pub fn line(&self) -> Option<String> {
+        self.said(false)
+    }
+
+    /// The line with a failure's words whole: its tooltip, since the bar
+    /// is one line and cuts what doesn't fit.
+    pub fn tip(&self) -> Option<String> {
+        self.said(true)
+    }
+
+    fn said(&self, whole: bool) -> Option<String> {
         let (mut parts, link) = match self {
             Status::Offline | Status::Live(_) => return None,
             Status::Observer(link) => (vec!["Observer, read-only".to_owned()], link),
         };
-        match (&link.failed, link.refreshed.is_some() || link.partial.is_some()) {
+        let failed = link.failed.as_ref().map(|failed| if whole { &failed.whole } else { &failed.brief });
+        match (failed, link.refreshed.is_some() || link.partial.is_some()) {
             (Some(failed), _) => parts.push(format!("offline: {failed}")),
             (None, true) => parts.push("online".to_owned()),
             (None, false) => parts.push("connecting".to_owned()),
@@ -108,7 +128,8 @@ impl Status {
 pub fn view(status: &Status) -> Option<El> {
     let line = status.line()?;
     let t = Look::current();
-    let label = text(line).key("status-text").font(look::META).color(t.secondary).truncate().shrink();
+    // One line, cut where the bar ends: the whole of it under the pointer.
+    let label = text(line).key("status-text").font(look::META).color(t.secondary).truncate().shrink().help(status.tip().unwrap_or_default());
     // On the window's ground under the main card's frame, which parts it
     // from the window.
     let bar = row().w_full().h(24.0).px(18.0).gap(8.0).items_center().fill(t.sidebar).child(col().w(6.0).h(6.0).radius(3.0).fill(t.accent)).child(label);
@@ -119,9 +140,23 @@ fn now() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
-/// An error's first line, short enough for a line of the window (the whole
-/// of it is in the log).
+/// An error's words whole, on one line: what a notice or a toast shows
+/// of it and what its Copy copies (`notice::words`). The name is from when
+/// it was the first line cut at 60 characters, which left a failure with
+/// no way to read the rest of it; it stays for its callers.
 pub fn short(error: &anyhow::Error) -> String {
+    whole(error)
+}
+
+/// An error and what it came of, on one line.
+pub fn whole(error: &anyhow::Error) -> String {
+    format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// An error's first line cut to fit a line that holds other things too
+/// (the status bar, a transcript's note): only beside somewhere that
+/// says the whole of it.
+pub fn brief(error: &anyhow::Error) -> String {
     let text = error.to_string();
     let line = text.lines().next().unwrap_or_default();
     match line.char_indices().nth(60) {

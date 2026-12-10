@@ -158,8 +158,14 @@ fn a_held_write_from_a_menu_says_so_once_and_changes_nothing() {
     assert!(!rt.state.m.read().sidebar.find(DESIGN_REVIEW).is_some_and(|c| c.unread), "still read");
     assert_eq!(testing::keys(&rt, "notice").into_iter().filter(|k| k == "notice").count(), 1);
 
-    // It goes by itself after eight seconds, or at its close button.
+    // It goes by itself, or at its close button: after thirty seconds,
+    // its words being more than a glance's (the GPUI app holds a toast
+    // of over 80 characters that long, and gives it Copy).
     for _ in 0..(9 * 60) {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("notice").is_some() && rt.find("notice-copy").is_some(), "still to be read after eight seconds");
+    for _ in 0..(22 * 60) {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.find("notice").is_none(), "gone after its time");

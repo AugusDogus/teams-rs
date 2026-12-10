@@ -609,18 +609,27 @@ pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     )
 }
 
-/// The toast over the foot of the transcript, above the box: its line,
-/// Retry while it is about a send that failed, and its close, on the
+/// The toast over the foot of the transcript, above the box: its words,
+/// Retry while it is about a send that failed, Copy where they take
+/// reading, and its close, on the
 /// notice's pill (`chrome::notice_pill`: it rises into place). Its
 /// buttons leave the box typing.
 pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     let c = s.composer(pane);
     let toast = c.toast.as_ref()?;
     let k = &t.kit;
-    let mut body = row().gap(10.0).items_center().child(text(&toast.text).key("toast-text").font(k.ty.ui).color(t.text).wrap().max_w(520.0));
+    // Its words as the notice's (`notice::words`): a failed request said
+    // as what failed, why and the service's codes.
+    let mut body = row().gap(10.0).items_center().child(crate::notice::words(&toast.text, "toast-text", t));
     if c.failed.is_some() {
         let retry = Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.retry_failed_send(pane)).build(k);
         body = body.child(chrome::keeps_focus(retry.key("toast-retry")));
+    }
+    // A failure, or words too long for a glance: a button copies them
+    // whole.
+    if crate::notice::long(&toast.text) {
+        let copy = crate::notice::copy_button("toast-copy", toast.copied.is_some(), t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_toast(pane, tx));
+        body = body.child(chrome::keeps_focus(copy));
     }
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label("Dismiss").help("Dismiss").on_press(move |s: &mut Teams| s.close_toast(pane)).build(k);
     body = body.child(chrome::keeps_focus(close.key("toast-close")));
