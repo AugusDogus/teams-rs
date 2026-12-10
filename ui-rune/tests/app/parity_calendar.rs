@@ -458,6 +458,166 @@ fn the_calendars_menu_heads_its_parts_says_each_views_key_and_leads_to_the_sheet
     assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
 }
 
+/// The fixtures' week with event `id`'s sheet open and `detail` read for it.
+fn sheet_of(view: CalView, id: &'static str, detail: Option<teams_core::api::models::GraphEvent>, change: impl FnOnce(&mut teams_model::EventVm)) -> Runtime<Teams> {
+    let mut s = fx::shown(view);
+    if let Some(e) = s.m.write().calendar.own.iter_mut().find(|e| e.id == id) {
+        change(e);
+    }
+    s.merge_events();
+    if let Some(detail) = detail {
+        s.on_event_detail(Ok(detail));
+    }
+    let mut rt = runtime(s);
+    rt.update(move |s, _| {
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == id).cloned().unwrap_or_else(|| panic!("no event {id}"));
+        s.open_event(e);
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn an_events_sheet_opens_beside_its_card_or_centred_where_there_is_none() {
+    // A card with room on the side of the days after it: the sheet there,
+    // against the card's lane, level with its top, the window a little dimmed.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-standup-mon", None, |_| {});
+    let (card, sheet) = (rect(&rt, "evb-fx-ev-standup-mon"), rect(&rt, "event-sheet"));
+    assert!((sheet[0] - (card[0] + card[2] + 3.0 + 6.0)).abs() < 1.5, "card {card:?}, sheet {sheet:?}");
+    assert!((sheet[1] - card[1]).abs() < 1.5, "level with its top: card {card:?}, sheet {sheet:?}");
+    assert!((sheet[2] - 460.0).abs() < 0.5);
+    let t = Look::current();
+    assert!(element(&rt, "event-scrim").fill.a < t.scrim.a - 0.05, "dimmed less than a dialog's window");
+    assert!(rt.find("evb-fx-ev-standup-mon-ring").is_some(), "its card ringed");
+    // Friday's has no room there: on the card's other side.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-demo", None, |_| {});
+    let (card, sheet) = (rect(&rt, "evb-fx-ev-demo"), rect(&rt, "event-sheet"));
+    assert!((sheet[0] + sheet[2] - (card[0] - 3.0 - 6.0)).abs() < 1.5, "card {card:?}, sheet {sheet:?}");
+    assert!(sheet[1] + sheet[3] <= 760.0 - 7.5, "{sheet:?}");
+    // A card low in the window, a sheet too tall to start level with it:
+    // slid up to end at the window's foot, no further.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", Some(fx::customer_detail()), |_| {});
+    let (card, sheet) = (rect(&rt, "evb-fx-ev-customer"), rect(&rt, "event-sheet"));
+    assert!(card[1] + sheet[3] > 760.0 - 8.0, "the fixture's sheet doesn't fit under its card's top: {card:?} {sheet:?}");
+    assert!((sheet[1] + sheet[3] - (760.0 - 8.0)).abs() < 1.0, "{sheet:?}");
+    // The month has no card to open beside, nor an all-day event: centred
+    // over the window dimmed as a dialog dims it.
+    for (view, id) in [(CalView::Month, "fx-ev-planning"), (CalView::WorkWeek, "fx-ev-offsite")] {
+        let rt = sheet_of(view, id, None, |_| {});
+        let sheet = rect(&rt, "event-sheet");
+        assert!((sheet[0] + sheet[2] / 2.0 - 550.0).abs() < 1.0 && (sheet[1] + sheet[3] / 2.0 - 380.0).abs() < 1.0, "{id} centred: {sheet:?}");
+        assert_eq!(element(&rt, "event-scrim").fill.a, t.scrim.a);
+    }
+    // A window too narrow for it on either side of the card: centred too.
+    let mut s = fx::shown(CalView::Day);
+    s.m.write().prefs.calendar_agenda_open = Some(false);
+    let mut rt = testing::runtime_sized(s, (760.0, 600.0));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-pairing").cloned().expect("pairing");
+        s.open_event(e);
+    });
+    settle(&mut rt);
+    let sheet = rect(&rt, "event-sheet");
+    assert!((sheet[0] + sheet[2] / 2.0 - 380.0).abs() < 1.0, "{sheet:?}");
+}
+
+#[test]
+fn the_sheet_heads_with_the_meeting_and_join_then_your_answer_then_its_facts() {
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", Some(fx::customer_detail()), |_| {});
+    // Which meeting and when, Join and Close in its head; your answer's
+    // row under it; then the facts, the invitation, its chat and link.
+    assert_eq!(text_of(&rt, "ev-dlg-title"), "Customer call");
+    assert_eq!(text_of(&rt, "ev-dlg-when"), "Wed, Oct 28 · 1:00 – 2:00 PM");
+    let y = |key: &str| rect(&rt, key)[1];
+    let head = rect(&rt, "ev-dlg-head");
+    for key in ["ev-dlg-title", "ev-dlg-join", "ev-dlg-close"] {
+        assert!(y(key) >= head[1] && y(key) < head[1] + head[3], "{key} in the head");
+    }
+    assert!(y("ev-dlg-head") < y("ev-dlg-toolbar") && y("ev-dlg-toolbar") < y("ev-dlg-facts") && y("ev-dlg-facts") < y("ev-dlg-body") && y("ev-dlg-body") < y("ev-dlg-secondary"));
+    assert_eq!(label_of(&rt, "ev-dlg-chat"), "Open chat");
+    assert_eq!(label_of(&rt, "ev-dlg-copy"), "Copy link");
+    let facts = texts_in(&rt, "ev-dlg-facts");
+    let at = |words: &str| facts.iter().position(|t| t == words).unwrap_or_else(|| panic!("the facts say {words:?}: {facts:?}"));
+    assert!(at("Organizer") < at("Mira Okafor") && at("Mira Okafor") < at("Attendees"), "{facts:?}");
+    // (A place that only says it is a Teams meeting is left out: Join says so.)
+    assert!(!facts.iter().any(|t| t == "Where") || !facts.iter().any(|t| t == "Microsoft Teams Meeting"));
+    // The invitation doesn't repeat Join.
+    assert!(!texts_in(&rt, "ev-dlg-body").iter().any(|t| t == "Join the meeting now" || t == "Microsoft Teams"));
+    // Close has the keyboard as it opens, so Enter never joins.
+    let close = element(&rt, "ev-dlg-close").path;
+    let focused: Vec<String> = rt.elements().into_iter().filter(|e| e.focused).map(|e| e.path).collect();
+    assert!(!focused.is_empty() && focused.iter().all(|path| path.starts_with(&close)), "{focused:?}");
+    // An event with nothing in its invitation says so.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-pairing", None, |_| {});
+    assert_eq!(text_of(&rt, "ev-dlg-no-details"), "No details in the invitation.");
+    assert!(rt.find("ev-dlg-secondary").is_none() && rt.find("ev-dlg-join").is_none(), "no chat, no link, no Join");
+}
+
+#[test]
+fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
+    let mut rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", Some(fx::customer_detail()), |_| {});
+    // Four others: counted, their faces before the line, a chevron after.
+    assert_eq!(text_of(&rt, "ev-dlg-summary"), "2 of 4 accepted · 1 tentative");
+    assert_eq!(label_of(&rt, "ev-dlg-attendees"), "2 of 4 accepted · 1 tentative");
+    let faces = rect(&rt, "ev-dlg-faces");
+    assert!(faces[0] < rect(&rt, "ev-dlg-summary")[0] && (faces[2] - (4.0 * 22.0 + 3.0 * 2.0)).abs() < 1.0, "four faces: {faces:?}");
+    assert!(rt.find("ev-dlg-tracking").is_none(), "folded until asked for");
+    let before = rect(&rt, "event-sheet")[3];
+    tap(&mut rt, "ev-dlg-attendees");
+    settle(&mut rt);
+    let list = texts_in(&rt, "ev-dlg-tracking");
+    // (Each with their face, its initials here.)
+    assert_eq!(list, ["Accepted: 2", "LH", "Lena Hoffmann", "Required", "SA", "Sam Adeyemi", "Required", "Tentative: 1", "CN", "Clara Novak", "Optional", "Didn't respond: 1", "TV", "Tomas Varga", "Required"]);
+    assert!(rect(&rt, "event-sheet")[3] > before + 100.0, "the sheet grows with it");
+    assert!(rect(&rt, "ev-dlg-tracking")[3] <= 220.5, "in its own height");
+    // A press on the line folds it again.
+    tap(&mut rt, "ev-dlg-attendees");
+    settle(&mut rt);
+    assert!(rt.find("ev-dlg-tracking").is_none());
+    // Not yet read: said so, with no faces.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-planning", None, |_| {});
+    assert_eq!(text_of(&rt, "ev-dlg-summary"), "Loading…");
+    assert!(rt.find("ev-dlg-faces").is_none());
+}
+
+#[test]
+fn accept_leads_an_invitation_until_it_is_time_to_join_and_an_answer_given_is_one_control() {
+    let filled = |rt: &Runtime<Teams>, key: &str| element(rt, key).fill.a > 0.5;
+    // Not answered, hours off: Accept is the filled one, Join outlined.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", None, |e| e.response = None);
+    assert_eq!(text_of(&rt, "ev-dlg-answer"), "Not answered");
+    assert!(filled(&rt, "ev-dlg-rsvp-Accept") && !filled(&rt, "ev-dlg-rsvp-Tentative") && !filled(&rt, "ev-dlg-join"));
+    assert!(rt.find("ev-dlg-rsvp").is_none(), "three buttons apart: things to do, not a choice made");
+    // Within a quarter of an hour of its start: Join leads.
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.ui.cal.now = fx::today().and_hms_opt(12, 50, 0).unwrap_or_default();
+    if let Some(e) = s.m.write().calendar.own.iter_mut().find(|e| e.id == "fx-ev-customer") {
+        e.response = None;
+    }
+    s.merge_events();
+    let mut rt = runtime(s);
+    rt.update(|s, _| {
+        let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
+        s.open_event(e);
+    });
+    settle(&mut rt);
+    assert!(filled(&rt, "ev-dlg-join") && !filled(&rt, "ev-dlg-rsvp-Accept"));
+    // Answered: the three in one control, the answer given ticked.
+    let rt = sheet_of(CalView::WorkWeek, "fx-ev-planning", None, |_| {});
+    assert_eq!(text_of(&rt, "ev-dlg-answer"), "You declined");
+    let group = rect(&rt, "ev-dlg-rsvp");
+    for answer in ["Accept", "Tentative", "Decline"] {
+        let b = rect(&rt, &format!("ev-dlg-rsvp-{answer}"));
+        assert!(b[0] >= group[0] && b[0] + b[2] <= group[0] + group[2] + 0.5, "{answer} in the one control");
+    }
+}
+
 /// The Recordings view's cards say a transcript's progress in its own
 /// words, a failure's too, where the list's rows name it a transcript's.
 #[cfg(feature = "calls")]

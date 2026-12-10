@@ -23,18 +23,6 @@ use crate::look::Look;
 use crate::media::Pic;
 use crate::state::Teams;
 
-/// The point beside a press that the flyout's corner goes to, as the GPUI
-/// app places it: right of the pointer and a little up, so the panel
-/// doesn't take a double click's second press.
-pub(super) const FLYOUT_OFFSET: (f32, f32) = (18.0, -12.0);
-
-/// The zero-sized mark of where the last press on `key` landed, which the
-/// flyout hangs from.
-fn press_mark(s: &Teams, key: &str) -> Option<El> {
-    let p = s.ui.cal.press.as_ref().filter(|p| p.key == key)?;
-    Some(el().key(format!("{key}-press")).pin(Some(p.x + FLYOUT_OFFSET.0), Some(p.y + FLYOUT_OFFSET.1), None, None).size(0.0, 0.0).inert())
-}
-
 /// The hue an event is drawn in: shared calendars' in the second hue, so
 /// they read apart from the user's own.
 fn hue(e: &EventVm, t: &Look) -> Color {
@@ -574,7 +562,6 @@ pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active
             card = card.child(grip);
         }
     }
-    card = card.children(press_mark(s, &key));
     let mut lane_box = row().pin(Some(left), Some(top), None, None).size(colw / lanes_f, height).px(3.0).child(card);
     // The one the keyboard is on, or whose sheet is open: a ring in the
     // accent, a point clear of the card, on a band of the canvas so that
@@ -697,8 +684,7 @@ pub fn month_row(s: &Teams, e: &EventVm, day: chrono::NaiveDate, dow: i64, width
     pressable(s, chip, e, &key)
 }
 
-/// `chip` (keyed `key`) opening `e`'s flyout on a press beside where it
-/// landed, and its dialog on a double press.
+/// `chip` (keyed `key`) opening `e`'s sheet on a press.
 fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
     let (ev, ev2, k, k2) = (e.clone(), e.clone(), key.to_owned(), key.to_owned());
     let chip = if s.ui.cal.focus.as_deref() == Some(e.id.as_str()) {
@@ -711,12 +697,12 @@ fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
             // A press of its own: whatever a gesture before it let go of
             // is no part of it.
             s.ui.cal.just_dragged = false;
-            s.ui.cal.press = Some(Press { key: k.clone(), x: d.x, y: d.y });
+            let [x, y] = d.window_point();
+            s.ui.cal.press = Some(Press { key: k.clone(), x, y });
         }
     })
     .on_press(move |s: &mut Teams| s.event_pressed(&ev, &k2))
     .on_double_press(move |s: &mut Teams| s.open_event(ev2.clone()))
-    .children(press_mark(s, key))
 }
 
 impl Teams {
@@ -732,7 +718,8 @@ impl Teams {
                 // A press of its own: a carry let go off the card before it
                 // had no press after it to take its mark.
                 self.ui.cal.just_dragged = false;
-                self.ui.cal.press = Some(Press { key: format!("evb-{}", e.id), x: d.x, y: d.y });
+                let [x, y] = d.window_point();
+                self.ui.cal.press = Some(Press { key: format!("evb-{}", e.id), x, y });
                 self.ui.cal.grab = None;
                 if let Some((left, top, colw)) = grab
                     && d.clicks == 1
@@ -801,15 +788,16 @@ impl Teams {
         }
     }
 
-    /// A press on event `e`'s card or row (keyed `key`): its flyout opens
-    /// beside where the press landed, its details asked for. The release
-    /// that ended a carry on the card is no press (each gesture's Down
-    /// clears the mark first, so it never outlives its own press).
+    /// A press on event `e`'s card or row (keyed `key`): its sheet opens,
+    /// as Enter on it and a press in the agenda do (one surface for a
+    /// meeting's details), its details asked for. The release that ended a
+    /// carry on the card is no press (each gesture's Down clears the mark
+    /// first, so it never outlives its own press).
     pub fn event_pressed(&mut self, e: &EventVm, key: &str) {
         if std::mem::take(&mut self.ui.cal.just_dragged) {
             return;
         }
-        self.ui.cal.focus = Some(e.id.clone());
-        self.open_event_flyout(e.clone(), key);
+        let at = self.ui.cal.press.as_ref().filter(|p| p.key == key).map(|p| (p.x, p.y));
+        self.open_event_at(e.clone(), at);
     }
 }

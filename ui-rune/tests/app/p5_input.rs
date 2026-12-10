@@ -180,10 +180,10 @@ fn streamer_mode_blurs_the_names_kit_labels_held() {
     blurred(&rt, "ev-sug-content", "Lena Hoffmann");
     // (New event's calendar is drawn in the clear, as the GPUI app's:
     // `p6_input`.)
-    // The event dialog's title: its subject.
+    // The event sheet's title: its subject.
     let rt = streamed("event-modal", |_| {});
     let subject = rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.subject.clone()).unwrap_or_default();
-    blurred(&rt, "dialog-title", &subject);
+    blurred(&rt, "ev-dlg-head", &subject);
     // The Files path's channel, a button once a folder is open in it.
     let rt = streamed("files-folder", |_| {});
     blurred(&rt, "files-crumb-0", "Incidents");

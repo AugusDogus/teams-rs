@@ -229,25 +229,31 @@ fn the_now_line_moves_on_the_poll_clock() {
 }
 
 #[test]
-fn a_press_opens_the_flyout_beside_it_and_escape_closes_it() {
+fn a_press_opens_the_sheet_beside_its_card_and_escape_closes_it() {
     let mut rt = shown(CalView::WorkWeek);
     rt.update(|s, _| {
         s.on_event_detail(Ok(fx::customer_detail()));
     });
     tap(&mut rt, "evb-fx-ev-customer");
     settle(&mut rt);
-    let flyout = rt.state.ui.layers.event_flyout.clone().expect("the flyout");
-    assert_eq!(flyout.event.id, "fx-ev-customer");
-    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventFlyout));
+    let sheet = rt.state.ui.layers.event_modal.clone().expect("the sheet");
+    assert_eq!(sheet.event.id, "fx-ev-customer");
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventModal));
     let card = rect(&rt, "evb-fx-ev-customer");
-    let panel = rect(&rt, "event-flyout");
-    assert!(panel[0] >= 0.0 && panel[0] + panel[2] <= 1100.5 && (panel[1] - card[1]).abs() < 300.0, "by the press, inside the window: card {card:?}, flyout {panel:?}");
-    assert_eq!(testing::element(&rt, "ev-fly-title").text.as_deref(), Some("Customer call"));
-    assert_eq!(testing::element(&rt, "ev-fly-summary").text.as_deref(), Some("Accepted 2, Tentative 1, Didn't respond 1"));
-    assert!(rt.find("ev-fly-join").is_some() && rt.find("ev-fly-chat").is_some());
+    let panel = rect(&rt, "event-sheet");
+    // Wednesday's column hasn't the room on the side of the days after
+    // it: against the card's other edge, level with its top, inside the window.
+    assert!((panel[0] + panel[2] - (card[0] - 3.0 - 6.0)).abs() < 1.5, "against the card's edge: card {card:?}, sheet {panel:?}");
+    assert!(panel[1] >= 8.0 && panel[1] + panel[3] <= 760.0 - 7.5, "inside the window: {panel:?}");
+    assert_eq!(testing::element(&rt, "ev-dlg-title").text.as_deref(), Some("Customer call"));
+    assert!(rt.find("ev-dlg-join").is_some() && rt.find("ev-dlg-chat").is_some());
+    // The card it is about is the one the keyboard is on, ringed.
+    assert_eq!(rt.state.ui.cal.focus.as_deref(), Some("fx-ev-customer"));
+    assert!(rt.find("evb-fx-ev-customer-ring").is_some());
     escape(&mut rt);
-    assert!(rt.state.ui.layers.event_flyout.is_none());
+    assert!(rt.state.ui.layers.event_modal.is_none());
     assert_eq!(rt.state.ui.layers.top(), None);
+    assert_eq!(rt.state.ui.cal.focus.as_deref(), Some("fx-ev-customer"), "closing its sheet leaves the arrows where they were");
 }
 
 #[test]
@@ -261,21 +267,25 @@ fn a_double_press_opens_the_event_and_escape_closes_it() {
         rt.frame(1.0 / 60.0);
     }
     settle(&mut rt);
-    assert!(rt.state.ui.layers.event_flyout.is_none());
-    let modal = rt.state.ui.layers.event_modal.clone().expect("the dialog");
+    // The first press opened its sheet; the second, beside it within the
+    // double click's time, leaves it open.
+    let modal = rt.state.ui.layers.event_modal.clone().expect("the sheet");
     assert_eq!(modal.event.id, "fx-ev-planning");
     assert_eq!(testing::element(&rt, "ev-dlg-title").text.as_deref(), Some("Planning"));
-    assert_eq!(testing::element(&rt, "ev-dlg-mine").text.as_deref(), Some("You responded \"Declined\""));
-    assert!(rt.find("ev-dlg-loading").is_some(), "its attendees are asked for");
+    assert_eq!(testing::element(&rt, "ev-dlg-answer").text.as_deref(), Some("You declined"));
+    assert_eq!(testing::element(&rt, "ev-dlg-summary").text.as_deref(), Some("Loading…"), "its attendees are asked for");
     escape(&mut rt);
     assert!(rt.state.ui.layers.event_modal.is_none());
-    // A press, then a second on the flyout's backdrop at once, is a double click too.
+    // A press beside the sheet once that time has passed closes it.
     tap(&mut rt, "evb-fx-ev-planning");
-    assert!(rt.state.ui.layers.event_flyout.is_some());
+    assert!(rt.state.ui.layers.event_modal.is_some());
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);
-    assert!(rt.state.ui.layers.event_modal.is_some(), "the backdrop's press within the double click's time");
+    assert!(rt.state.ui.layers.event_modal.is_none(), "a press beside it closes it");
 }
 
 #[test]
@@ -316,7 +326,7 @@ fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
     assert!(notice.starts_with("Moving an event wasn't sent"), "{notice}");
     assert_eq!(start_of(&rt, "fx-ev-pairing"), Some(at(day(28), 10, 0)), "it stayed");
     assert!((rect(&rt, "evb-fx-ev-pairing")[1] - before[1]).abs() < 1.0, "and is drawn there again");
-    assert!(rt.state.ui.layers.event_flyout.is_none(), "the release opened nothing");
+    assert!(rt.state.ui.layers.event_modal.is_none(), "the release opened nothing");
     // Its bottom edge stretches it, and is held the same way.
     let (gx, gy) = rt.find("evg-b-fx-ev-pairing").expect("the bottom grip");
     rt.pointer_move(gx, gy);
@@ -334,7 +344,7 @@ fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
     // release to take the stretch's mark.
     tap(&mut rt, "evb-fx-ev-customer");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.layers.event_flyout.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a stretch opens its flyout");
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a stretch opens its sheet");
     escape(&mut rt);
     // A carry let go with the pointer off its card (out past the columns,
     // over the hours, where the card stays put) has no press after it
@@ -356,7 +366,7 @@ fn carrying_one_of_ours_shows_where_it_goes_then_is_held_and_snaps_back() {
     assert!(rt.state.notice_text().unwrap_or_default().starts_with("Moving an event wasn't sent"));
     tap(&mut rt, "evb-fx-ev-customer");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.layers.event_flyout.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a carry let go elsewhere opens its flyout");
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"), "the first press after a carry let go elsewhere opens its sheet");
 }
 
 #[test]
@@ -525,25 +535,12 @@ fn join_says_this_copy_doesnt_join_yet_and_never_hands_the_link_to_the_browser()
     rt.update_if(|s, _| s.on_event_detail(Ok(fx::customer_detail())));
     tap(&mut rt, "evb-fx-ev-customer");
     settle(&mut rt);
-    tap(&mut rt, "ev-fly-join");
+    tap(&mut rt, "ev-dlg-join");
     settle(&mut rt);
     let held = teams_rune::Held::Offline.notice("Joining a meeting");
     assert!(rt.take_url_requests().is_empty(), "no browser");
     assert_eq!(rt.state.notice_text(), Some(held.as_str()));
-    assert!(rt.state.ui.layers.event_flyout.is_none(), "the flyout closes, as the GPUI app's Join closes it");
-    for key in ["ev-dlg-join", "ev-dlg-join-link"] {
-        rt.update(|s, _| {
-            s.ui.menus.notice = None;
-            let e = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned().expect("customer");
-            s.open_event(e);
-        });
-        settle(&mut rt);
-        tap(&mut rt, key);
-        settle(&mut rt);
-        assert!(rt.take_url_requests().is_empty(), "{key}: no browser");
-        assert_eq!(rt.state.notice_text(), Some(held.as_str()), "{key}");
-        assert!(rt.state.ui.layers.event_modal.is_none(), "{key}");
-    }
+    assert!(rt.state.ui.layers.event_modal.is_none(), "the sheet closes, as the GPUI app's Join closes it");
 }
 
 fn open_event(rt: &mut Runtime<Teams>, id: &'static str) {
@@ -555,32 +552,40 @@ fn open_event(rt: &mut Runtime<Teams>, id: &'static str) {
 }
 
 #[test]
-fn the_dialog_is_as_tall_as_what_it_holds_up_to_its_cap() {
+fn the_sheet_is_as_tall_as_what_it_says_and_a_long_invitation_scrolls_in_it() {
     let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (1200.0, 900.0));
     settle(&mut rt);
-    // Nothing in its invitation and its attendees not read: a short
-    // dialog, its invitation's card running down beside who is coming.
+    // Nothing in its invitation and its attendees not read: a short sheet.
     open_event(&mut rt, "fx-ev-pairing");
-    let short = rect(&rt, "event-dialog");
-    assert!(short[3] < 480.0, "sized to what it holds, well under its cap: {short:?}");
-    let (body, tracking) = (rect(&rt, "ev-dlg-body"), rect(&rt, "ev-dlg-tracking"));
-    assert!((body[1] + body[3] - (tracking[1] + tracking[3])).abs() < 1.0, "the cards end together: {body:?} {tracking:?}");
+    let short = rect(&rt, "event-sheet");
+    assert!((short[2] - 460.0).abs() < 0.5 && short[3] < 360.0, "sized to what it says: {short:?}");
     escape(&mut rt);
-    // A long invitation: the dialog stops at 720, the invitation
-    // scrolling in its card inside it.
+    // A long invitation scrolls within its own height, the sheet inside
+    // the window.
     let paragraphs: String = (1..=60).map(|i| format!("<p>Agenda item {i}.</p>")).collect();
     let detail: teams_core::api::models::GraphEvent =
         serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
     rt.update_if(|s, _| s.on_event_detail(Ok(detail)));
     open_event(&mut rt, "fx-ev-customer");
-    let tall = rect(&rt, "event-dialog");
-    assert!((tall[3] - 720.0).abs() < 1.0, "at its cap: {tall:?}");
+    let tall = rect(&rt, "event-sheet");
     let body = rect(&rt, "ev-dlg-body");
-    assert!(body[3] > 100.0 && body[1] + body[3] <= tall[1] + tall[3], "the invitation scrolls inside the dialog: {body:?} in {tall:?}");
+    assert!((body[3] - 340.0).abs() < 1.0, "the invitation at its own cap: {body:?}");
+    assert!(tall[1] >= 8.0 && tall[1] + tall[3] <= 900.0 - 7.5 && body[1] + body[3] <= tall[1] + tall[3], "inside the sheet, inside the window: {body:?} in {tall:?}");
+    // In a short window the sheet stops at the window's height less its
+    // margins, and what is under its head scrolls.
+    let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (1200.0, 420.0));
+    settle(&mut rt);
+    let paragraphs: String = (1..=60).map(|i| format!("<p>Agenda item {i}.</p>")).collect();
+    let detail: teams_core::api::models::GraphEvent =
+        serde_json::from_value(serde_json::json!({ "id": "fx-ev-customer", "subject": "Customer call", "body": { "contentType": "html", "content": paragraphs } })).unwrap_or_default();
+    rt.update_if(|s, _| s.on_event_detail(Ok(detail)));
+    open_event(&mut rt, "fx-ev-customer");
+    let sheet = rect(&rt, "event-sheet");
+    assert!(sheet[3] <= 420.0 - 32.0 + 0.5 && sheet[1] >= 8.0 && sheet[1] + sheet[3] <= 420.0 - 7.5, "{sheet:?}");
 }
 
 #[test]
-fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
+fn a_meeting_s_join_and_chat_are_offered_in_its_sheet() {
     let mut rt = shown(CalView::WorkWeek);
     rt.update(|s, _| {
         s.on_event_detail(Ok(fx::customer_detail()));
@@ -588,9 +593,14 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_dialog() {
         s.open_event(e);
     });
     settle(&mut rt);
-    for key in ["ev-dlg-join", "ev-dlg-chat", "ev-dlg-copy", "ev-dlg-join-link"] {
+    for key in ["ev-dlg-join", "ev-dlg-chat", "ev-dlg-copy"] {
         assert!(rt.find(key).is_some(), "{key}");
     }
+    // (Joining is the button's: the invitation doesn't repeat it.)
+    assert!(rt.find("ev-dlg-join-link").is_none());
+    // Who else is coming is a line that unfolds to the list.
+    tap(&mut rt, "ev-dlg-attendees");
+    settle(&mut rt);
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     for want in ["Accepted: 2", "Tentative: 1", "Didn't respond: 1", "Optional"] {
         assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");

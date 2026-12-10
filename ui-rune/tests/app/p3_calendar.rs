@@ -1,7 +1,7 @@
 //! The calendar's and the new event's parity with the GPUI app, offline
 //! on the calendar's fixtures: the form and its date picker read the wall
 //! clock as they open; the dialog's "Join the meeting now" is underlined;
-//! a press in the form puts the attendee suggestions away; the flyout's
+//! a press in the form puts the attendee suggestions away; the sheet's
 //! double click (on its panel, or a second press near the first) opens
 //! the dialog and nothing else does; the invitation's links have the link
 //! menu and a location link stays selectable; the link menu's Open link
@@ -72,21 +72,6 @@ fn the_date_picker_rings_today_as_it_opens() {
 }
 
 #[test]
-fn the_dialogs_join_link_is_underlined() {
-    let mut s = fx::shown(CalView::WorkWeek);
-    fx::event_modal(&mut s);
-    let mut rt = testing::runtime(s);
-    settle(&mut rt);
-    // The link's box spans its column; the line starts with its words and
-    // runs under most of them (the words are some 138 points wide), inside
-    // the box, in its lower half: not a hairline of the grid under the
-    // dialog, which runs past it.
-    let [x, y, w, h] = element(&rt, "ev-dlg-join-link").rect;
-    let line = rt.instances.iter().find(|i| (i.rect[0] - x).abs() <= 0.5 && i.rect[0] + i.rect[2] <= x + w + 0.5 && i.rect[1] >= y + h / 2.0 && i.rect[1] + i.rect[3] <= y + h + 0.5 && i.rect[3] <= 2.5 && i.rect[2] > 100.0);
-    assert!(line.is_some(), "a line under the words");
-}
-
-#[test]
 fn a_press_elsewhere_in_the_form_puts_the_suggestions_away() {
     let mut s = fx::shown(CalView::WorkWeek);
     fx::new_event_suggest(&mut s);
@@ -113,32 +98,30 @@ fn click(rt: &mut Runtime<Teams>, x: f32, y: f32) {
 }
 
 #[test]
-fn pressing_one_event_then_another_closes_the_flyout_and_opens_neither() {
+fn pressing_one_event_then_another_closes_the_sheet_and_opens_neither() {
     let mut rt = shown(CalView::WorkWeek);
     tap(&mut rt, "evb-fx-ev-customer");
-    assert_eq!(rt.state.ui.layers.event_flyout.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"));
-    // Within a double click's time, but on the planning card.
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|f| f.event.id.as_str()), Some("fx-ev-customer"));
+    // Within a double click's time, but on the planning card, which the
+    // sheet's backdrop is over.
     let (x, y) = rt.find("evb-fx-ev-planning").expect("the planning card");
     click(&mut rt, x, y);
     settle(&mut rt);
-    assert!(rt.state.ui.layers.event_flyout.is_none(), "closed");
-    assert!(rt.state.ui.layers.event_modal.is_none(), "neither event's dialog");
+    assert!(rt.state.ui.layers.event_modal.is_none(), "closed, and the planning's not opened by the press that closed it");
 }
 
 #[test]
-fn a_double_press_on_the_flyouts_panel_opens_the_dialog() {
+fn a_press_on_the_sheet_keeps_it() {
     let mut rt = shown(CalView::WorkWeek);
     tap(&mut rt, "evb-fx-ev-customer");
     settle(&mut rt);
-    // The panel's own padding, under its heading.
-    let [x, y, w, _] = element(&rt, "event-flyout").rect;
-    let (px, py) = (x + w / 2.0, y + 6.0);
+    // The sheet's own head, beside its title.
+    let [x, y, w, _] = element(&rt, "ev-dlg-head").rect;
+    let (px, py) = (x + w / 2.0, y + 4.0);
     click(&mut rt, px, py);
-    assert!(rt.state.ui.layers.event_flyout.is_some(), "one press on the panel keeps it");
     click(&mut rt, px, py);
     settle(&mut rt);
-    assert!(rt.state.ui.layers.event_flyout.is_none());
-    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.id.as_str()), Some("fx-ev-customer"));
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.id.as_str()), Some("fx-ev-customer"), "a press, or two, on the sheet is its own");
 }
 
 #[test]

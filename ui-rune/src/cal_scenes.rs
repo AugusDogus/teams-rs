@@ -290,16 +290,6 @@ pub fn calendar_blocking(s: &mut Teams) {
     s.ui.cal.drag = Some(drag);
 }
 
-pub fn event_flyout(s: &mut Teams) {
-    *s = shown(CalView::WorkWeek);
-    s.on_event_detail(Ok(customer_detail()));
-    let found = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
-    if let Some(e) = found {
-        s.ui.cal.press = Some(crate::calendar::Press { key: "evb-fx-ev-customer".to_owned(), x: 20.0, y: 14.0 });
-        s.open_event_flyout(e, "evb-fx-ev-customer");
-    }
-}
-
 pub fn event_modal(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
     s.on_event_detail(Ok(customer_detail()));

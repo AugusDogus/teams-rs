@@ -2,8 +2,8 @@
 //! Work week, Week and Month views of the user's calendar and the shared
 //! ones ticked in the Calendars menu, the arrows and Today, the time grid
 //! with its now line on the poll clock and the hours outside the working
-//! week hatched, the all-day band, the events' cards, their flyout, dialog
-//! and menu, and the gestures on the grid. What it changes on the service
+//! week hatched, the all-day band, the events' cards, their sheet and
+//! menu, and the gestures on the grid. What it changes on the service
 //! (an answer to an invitation, an event moved, stretched or deleted, a new
 //! one) goes through the write gate, so an observer changes nothing; which
 //! calendars show is prefs.json's `shown_calendars`, kept as the settings
@@ -42,7 +42,7 @@ use teams_model::activity::MeetingRef;
 use teams_model::calendar::{self as cal, CalCache, CalDrag, CalView};
 use teams_model::vm::build_event_from_graph;
 
-pub use event::{CalendarsMenu, EventFlyout, EventMenu, EventModal};
+pub use event::{CalendarsMenu, EventMenu, EventModal};
 pub use fetch::Fetched;
 
 use crate::state::Teams;
@@ -171,7 +171,8 @@ pub fn opening_hour(timed: &[(f32, f32)], now: Option<f32>, view: f32) -> f32 {
 }
 
 /// Where the last press on an event landed: the key of what was pressed,
-/// and the point in it, which its flyout hangs beside.
+/// and the point in the window, by which a double click's second press
+/// is told from a press that closes the event's sheet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
     pub key: String,

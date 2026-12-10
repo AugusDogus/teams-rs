@@ -100,7 +100,7 @@ use teams_core::api::TeamsClient;
 use teams_core::auth::{Session, TokenManager};
 
 pub use activity::{ActivityModel, ActivityUi, Asked};
-pub use calendar::{CalModel, CalUi, CalendarsMenu, EventFlyout, EventMenu, EventModal, Press, Wall};
+pub use calendar::{CalModel, CalUi, CalendarsMenu, EventMenu, EventModal, Press, Wall};
 pub use composer::{ComposeModel, Composer, EmojiTable, Note, Picker, PickerItem, Sending, Staged, Toast};
 pub use escape::Escape;
 pub use files::{FilesPanel, Folder, Listing};

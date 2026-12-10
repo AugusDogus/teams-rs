@@ -443,12 +443,16 @@ fn escape_peels_the_calendars_and_the_settings_layers_then_the_channels_files_th
         s.open_new_event();
         // M11's.
         s.open_add_theme();
-        // And an event's flyout, last (a press on its card would land on
+        // And an event's sheet, last (a press on its card would land on
         // the dialogs' backdrops).
         let customer = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
         if let Some(e) = customer {
-            s.open_event_flyout(e, "evb-fx-ev-customer");
+            s.open_event(e);
         }
+        // (The event opened is the one the keyboard is on, and Escape in
+        // the calendar lets that go before anything under the layers:
+        // the calendar's own, not this order's.)
+        s.ui.cal.focus = None;
     });
     settle(&mut rt);
     let expected: Vec<Escape> = Layer::STACK

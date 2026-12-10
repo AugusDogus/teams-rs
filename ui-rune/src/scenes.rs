@@ -813,8 +813,20 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("calendar-folded", crate::cal_scenes::calendar_folded),
     ("calendar-drag", crate::cal_scenes::calendar_drag),
     ("calendar-blocking", crate::cal_scenes::calendar_blocking),
-    ("event-flyout", crate::cal_scenes::event_flyout),
     ("event-modal", crate::cal_scenes::event_modal),
+    ("event-attendees", |s| {
+        crate::cal_scenes::event_modal(s);
+        if let Some(m) = s.ui.layers.event_modal.as_mut() {
+            m.attendees_open = true;
+        }
+    }),
+    ("event-month", |s| {
+        *s = crate::cal_scenes::shown(teams_model::calendar::CalView::Month);
+        let found = s.m.read().calendar.events.iter().find(|e| e.id == "fx-ev-planning").cloned();
+        if let Some(e) = found {
+            s.open_event(e);
+        }
+    }),
     ("event-menu", crate::cal_scenes::event_menu),
     ("calendars-menu", crate::cal_scenes::calendars_menu),
     ("new-event", crate::cal_scenes::new_event),

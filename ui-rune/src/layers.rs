@@ -79,8 +79,9 @@ pub struct Layers {
     // M10: the calendar and reminders.
     /// Which calendars show (`calendars_menu`).
     pub calendars_menu: Option<crate::calendar::CalendarsMenu>,
-    /// An event's flyout on the grid (`event_flyout`).
-    pub event_flyout: Option<crate::calendar::EventFlyout>,
+    /// An event's flyout on the grid (`event_flyout`): never open, since
+    /// the GPUI app's one sheet took its place (`event_modal`).
+    pub event_flyout: Option<NotYet>,
     /// An event in full (`event_modal`).
     pub event_modal: Option<crate::calendar::EventModal>,
     /// An event's menu (`event_menu`).
@@ -360,8 +361,8 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
 
         // M10.
         Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),
-        Layer::EventFlyout => s.ui.layers.event_flyout.as_ref().map(|f| crate::calendar::event::flyout_view(s, f)),
-        Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size[1])),
+        Layer::EventFlyout => None,
+        Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size)),
         Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(|m| crate::calendar::event::menu_view(s, m)),
         Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size, cx)),
         Layer::EventPicker => {

@@ -579,7 +579,8 @@ fn k3_k4_the_event_dialog_says_how_you_answered_and_asks_nothing_of_one_that_is_
     for key in ["ev-dlg-rsvp-Accept", "ev-dlg-rsvp-Tentative", "ev-dlg-rsvp-Decline", "ev-dlg-join"] {
         assert!(rt.find(key).is_some(), "{key}");
     }
-    assert!(!element(&rt, "ev-dlg-when").text.unwrap_or_default().contains('·'));
+    let when = element(&rt, "ev-dlg-when").text.unwrap_or_default();
+    assert!(!when.starts_with("Ended") && !when.starts_with("Canceled"), "{when}");
     assert_eq!(element(&rt, "ev-dlg-chat").label.as_deref(), Some("Open chat"), "K7: named for what it does");
 
     // Over: what you answered is said, and there is nothing to answer or join.

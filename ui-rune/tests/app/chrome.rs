@@ -191,11 +191,11 @@ fn every_dialogs_other_action_is_a_ghost_beside_its_submit() {
 }
 
 #[test]
-fn the_raised_popovers_float_on_one_surface() {
-    // The event flyout on the person's card's surface (the kit's raised
-    // popover recipe), not a menu's.
-    let (flyout, card) = (scene("event-flyout"), scene("profile"));
-    let (flyout, card) = (testing::element(&flyout, "event-flyout"), testing::element(&card, "profile-card"));
-    assert_eq!((flyout.fill, flyout.radius), (card.fill, card.radius), "one surface");
-    assert_eq!(flyout.fill, look::color(Look::current().theme.glass_surface().surface), "the glass, on unless turned off");
+fn the_raised_popovers_float_on_the_glass() {
+    // The person's card on the kit's raised popover recipe, not a menu's.
+    // (An event's flyout was on the same surface until the GPUI app's one
+    // sheet took its place, which is a dialog's.)
+    let card = scene("profile");
+    let card = testing::element(&card, "profile-card");
+    assert_eq!(card.fill, look::color(Look::current().theme.glass_surface().surface), "the glass, on unless turned off");
 }
