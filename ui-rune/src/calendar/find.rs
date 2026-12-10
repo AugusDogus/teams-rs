@@ -1,9 +1,16 @@
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
-use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, TextInput};
+//! Find in calendar, as the GPUI app's (`render_cal_find`): a field that
+//! takes a date to go to, a line that reads as a new event, or part of a
+//! meeting's name; under it what it finds, a row each on two lines (what
+//! it is, then when), a series one row with its occurrences folded under
+//! it until asked for; and what was looked through, always said.
+
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
+use rune::{Cursor, El, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{Keybind, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
-use crate::{chrome::Dialog, look::Look, state::Teams, timers::Timer};
+use super::card::shown_subject;
+use crate::{chrome::Dialog, icons, look::Look, state::Teams, timers::Timer};
 
 type Series = (String, Option<u32>);
 
@@ -20,7 +27,32 @@ pub struct Find {
 enum Hit {
     Date(NaiveDate),
     Create(String, NaiveDateTime, NaiveDateTime),
-    Event { event: EventVm, series: Option<Series>, more: usize },
+    /// A meeting. One that heads a series has `more` occurrences folded
+    /// under it and the `series` to unfold them by; `nested` is one of
+    /// those, listed out.
+    Event { event: EventVm, series: Option<Series>, more: usize, nested: bool },
+}
+
+/// A day as the list says one: this year's without its year.
+fn day_words(day: NaiveDate, today: NaiveDate) -> String {
+    day.format(if day.year() == today.year() { "%a, %b %-d" } else { "%a, %b %-d, %Y" }).to_string()
+}
+
+/// When a found meeting is, as its row's second line says it: its day and
+/// time; for a series' row which occurrence that is and that it repeats
+/// ("Next: Wed, Oct 28 · 10:00 – 10:45 AM · repeats"); for an occurrence
+/// called off, listed under its series, that in words too.
+fn when_words(e: &EventVm, more: usize, nested: bool, now: NaiveDateTime) -> String {
+    let today = now.date();
+    let when = match (e.start, e.end) {
+        (Some(s), _) if e.all_day => format!("{} · all day", day_words(s.date_naive(), today)),
+        (Some(s), Some(en)) => format!("{} · {} – {}", day_words(s.date_naive(), today), s.format("%-I:%M"), en.format("%-I:%M %p")),
+        (Some(s), None) => format!("{} · {}", day_words(s.date_naive(), today), s.format("%-I:%M %p")),
+        _ => String::new(),
+    };
+    let upcoming = e.end.is_some_and(|end| end.naive_local() >= now);
+    let when = if more > 0 { format!("{} {when} · repeats", if upcoming { "Next:" } else { "Last:" }) } else { when };
+    if nested && e.cancelled { format!("{when} · canceled") } else { when }
 }
 
 fn event_hits(events: Vec<&EventVm>, expanded: Option<&Series>) -> Vec<Hit> {
@@ -45,10 +77,10 @@ fn event_hits(events: Vec<&EventVm>, expanded: Option<&Series>) -> Vec<Hit> {
         let open = series.is_some() && series.as_ref() == expanded;
         let mut group = group.into_iter();
         if let Some(event) = group.next() {
-            hits.push(Hit::Event { event: event.clone(), series, more });
+            hits.push(Hit::Event { event: event.clone(), series, more, nested: false });
         }
         if open {
-            hits.extend(group.take(12).map(|event| Hit::Event { event: event.clone(), series: None, more: 0 }));
+            hits.extend(group.take(12).map(|event| Hit::Event { event: event.clone(), series: None, more: 0, nested: true }));
         }
     }
     hits
@@ -202,59 +234,121 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .build(&t.kit)
         .key("calendar-find-input");
     let hits = s.calendar_hits();
-    // What the field looked through, for the line under its finds, in
-    // the GPUI app's words (`cal_find_scope`); before anything is asked,
-    // what can be typed; with nothing found, that.
+    let k = &t.kit;
+    let now = s.ui.cal.now;
     let words = find.edit.text.trim();
-    let scope = if words.is_empty() {
-        "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on.".to_owned()
-    } else if hits.is_empty() {
-        "That isn't a date, and no meeting has that in its name.".to_owned()
-    } else {
-        match &find.remote {
-            Some(Ok(_)) => {
-                let (from, to) = bounds(s.ui.cal.today());
-                format!("Searched your calendar from {} to {}.", from.format("%b %-d, %Y"), to.format("%b %-d, %Y"))
-            }
-            Some(Err(_)) => "Only the weeks loaded so far were searched: the search of the whole calendar failed.".to_owned(),
-            None if words.chars().count() < 2 => "Only the weeks loaded so far are searched for a single letter.".to_owned(),
-            None if s.svc.online() => "From the weeks loaded so far; searching the whole calendar…".to_owned(),
-            // (This window's own: offline, nothing more is asked for.)
-            None => "Only the weeks loaded so far are searched: this window is offline.".to_owned(),
+    let asked = !words.is_empty();
+    // What the field looked through, in the GPUI app's words
+    // (`cal_find_scope`).
+    let scope = match &find.remote {
+        Some(Ok(_)) => {
+            let (from, to) = bounds(s.ui.cal.today());
+            format!("Searched your calendar from {} to {}.", from.format("%b %-d, %Y"), to.format("%b %-d, %Y"))
         }
+        Some(Err(_)) => "Only the weeks loaded so far were searched: the search of the whole calendar failed.".to_owned(),
+        None if words.chars().count() < 2 => "Only the weeks loaded so far are searched for a single letter.".to_owned(),
+        None if s.svc.online() => "From the weeks loaded so far; searching the whole calendar…".to_owned(),
+        // (This window's own: offline, nothing more is asked for.)
+        None => "Only the weeks loaded so far are searched: this window is offline.".to_owned(),
     };
+    // (A line that only makes an event, or goes to a day, with no meeting
+    // found beside it, wasn't a search.)
+    let searched = asked && (hits.is_empty() || hits.iter().any(|hit| matches!(hit, Hit::Event { .. })));
+    let nothing = asked && hits.is_empty();
     let selected = find.selected.min(hits.len().saturating_sub(1));
-    let results = col().key("calendar-find-results").w_full().max_h(320.0)
+    let two_lines = |first: Option<El>, second: String, second_ink: rune::Color, struck: bool| {
+        let len = second.len();
+        let second = text(second).font(k.ty.text_xsmall).color(second_ink).truncate().min_w(0.0);
+        let second = if struck { second.strike(0, len, None) } else { second };
+        col().grow(1.0).shrink().min_w(0.0).children(first).child(second)
+    };
+    let results = col().key("calendar-find-results").w_full().max_h(380.0).gap(1.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .children(hits.into_iter().enumerate().map(|(index, hit)| {
-            let mut expand = None;
-            let label = match hit {
-                Hit::Date(day) => format!("Go to {}", day.format("%A, %B %-d, %Y")),
-                Hit::Create(name, start, _) => format!("Create {} · {}", t.shown(&name), start.format("%b %-d, %-I:%M %p")),
-                Hit::Event { event, series, more } => {
-                    if let Some(series) = series.filter(|_| more > 0) {
-                        let label = if find.expanded.as_ref() == Some(&series) { "Show fewer".to_owned() } else { format!("{more} more") };
-                        expand = Some(Button::new(label).variant(ButtonVariant::GhostMuted)
+            let lit = index == selected;
+            let first_line = |words: El| words.font(k.ty.ui).color(t.text).truncate().min_w(0.0);
+            let (label, lead, body, unfold, nested) = match hit {
+                Hit::Date(day) => {
+                    let words = format!("Go to {}", day.format("%A, %B %-d, %Y"));
+                    (words.clone(), Some(icon(&icons::CALENDAR, 15.0).color(t.secondary)), col().grow(1.0).shrink().min_w(0.0).child(first_line(text(words))), None, false)
+                }
+                Hit::Create(name, start, end) => {
+                    let words = format!("Create \u{201c}{}\u{201d}", t.shown(&name));
+                    let when = format!("{} · {} – {}", day_words(start.date(), now.date()), start.format("%-I:%M"), end.format("%-I:%M %p"));
+                    (format!("{words} · {when}"), Some(icon(&icons::PLUS, 15.0).color(t.secondary)), two_lines(Some(first_line(text(words))), when, t.tertiary, false), None, false)
+                }
+                Hit::Event { event, series, more, nested } => {
+                    let hue = if event.calendar.is_some() { t.success } else { t.accent };
+                    let name = shown_subject(&event);
+                    let when = when_words(&event, more, nested, now);
+                    let open = series.is_some() && find.expanded == series;
+                    let unfold = series.filter(|_| more > 0).map(|series| {
+                        row()
+                            .key(format!("calendar-series-{index}"))
+                            .role("button")
+                            .label(format!("{more} more"))
+                            .h(22.0)
+                            .px(7.0)
+                            .gap(4.0)
+                            .items_center()
+                            .radius(6.0)
+                            .border(1.0, t.border_strong)
+                            .hover(t.overlay_strong)
+                            .cursor(Cursor::Pointer)
+                            .child(text(format!("{more} more")).font(rune::TextStyle::new(11.5, 400.0)).color(t.secondary))
+                            .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(t.tertiary))
                             .on_press(move |s: &mut Teams| {
                                 let expanded = &mut s.ui.cal.find.expanded;
                                 *expanded = (expanded.as_ref() != Some(&series)).then(|| series.clone());
-                            }).build(&t.kit).key(format!("calendar-series-{index}")));
-                    }
-                    match event.start {
-                        Some(time) => format!("{} · {}", t.shown(&event.subject), time.format("%b %-d, %-I:%M %p")),
-                        None => t.shown(&event.subject).into_owned(),
-                    }
+                            })
+                    });
+                    // (An occurrence under its series is its day and time alone.)
+                    let title = (!nested).then(|| {
+                        let title = first_line(t.name(name));
+                        if event.cancelled { title.color(t.tertiary).strike(0, t.shown(name).len(), None) } else { title }
+                    });
+                    let dot = (!nested).then(|| el().size(8.0, 8.0).radius(4.0).fill(hue.alpha(if event.cancelled { 0.4 } else { 1.0 })));
+                    let ink = if nested && !event.cancelled { t.secondary } else { t.tertiary };
+                    (format!("{} · {when}", t.shown(name)), dot, two_lines(title, when, ink, nested && event.cancelled), unfold, nested)
                 }
             };
-            let pick = Button::new(label).variant(ButtonVariant::GhostMuted)
+            let mut line = row()
+                .key(format!("calendar-hit-{index}"))
+                .role("button")
+                .label(label)
+                .w_full()
+                .min_h(if nested { 26.0 } else { 40.0 })
+                .pl(if nested { 28.0 } else { 10.0 })
+                .pr(10.0)
+                .py(4.0)
+                .gap(10.0)
+                .items_center()
+                .radius(7.0)
+                .hover(t.overlay_strong)
+                .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut Teams| s.take_calendar_hit(index))
-                .build(&t.kit).key(format!("calendar-hit-{index}")).grow(1.0).min_w(0.0)
-                .fill(if index == selected { t.row_active } else { rune::Color::TRANSPARENT });
-            row().key(format!("calendar-hit-row-{index}")).w_full().child(pick).children(expand)
+                .children(lead)
+                .child(body)
+                .children(unfold);
+            // (The lit one is the one Enter takes.)
+            if lit {
+                line = line.fill(t.overlay).child(Keybind::new(&["Enter"]).build(k));
+            }
+            line
         }));
-    Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false)
-        .width(525.0)
-        .child(col().gap(8.0).w_full().px(16.0).pb(16.0).child(field).child(results)
-            .child(text(scope).key("calendar-find-scope").font(t.kit.ty.small).color(t.secondary).wrap()))
-        .build(t))
+    let note = |key: &str, words: &str| text(words.to_owned()).key(key).font(k.ty.small).color(t.tertiary).wrap().w_full();
+    let mut body = col().gap(8.0).w_full().px(16.0).pb(16.0).child(field);
+    if !asked {
+        body = body.child(note("calendar-find-scope", "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on."));
+    } else if nothing {
+        body = body.child(note("calendar-find-none", "That isn't a date, and no meeting has that in its name."));
+    } else {
+        body = body.child(results);
+    }
+    // What was looked through, always said: a meeting not listed is then
+    // known to be absent from that, not from everywhere.
+    if searched {
+        body = body.child(el().w_full().h(1.0).fill(t.border)).child(text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full());
+    }
+    Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false).width(525.0).child(body).build(t))
 }

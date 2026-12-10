@@ -313,3 +313,69 @@ fn a_month_with_nothing_on_its_weekends_gives_their_width_to_the_working_days() 
     let (sat, wed) = (rect(&rt, "cal-cell-2026-10-03"), rect(&rt, "cal-cell-2026-10-07"));
     assert!((sat[2] - 48.0).abs() < 0.5 && wed[2] > weekday[2] + 10.0, "sat {sat:?}, wed {wed:?}");
 }
+
+/// The calendar's find over the fixtures' week with `words` typed.
+fn finding(words: &'static str, change: impl FnOnce(&mut Teams)) -> Runtime<Teams> {
+    let mut s = fx::shown(CalView::WorkWeek);
+    change(&mut s);
+    s.open_calendar_find();
+    s.set_calendar_find_text(words);
+    runtime(s)
+}
+
+fn label_of(rt: &Runtime<Teams>, key: &str) -> String {
+    element(rt, key).label.unwrap_or_default()
+}
+
+#[test]
+fn a_found_meeting_is_a_row_on_two_lines_and_a_series_says_it_repeats() {
+    // A meeting: its name over its day and time.
+    let rt = finding("planning", |_| {});
+    assert_eq!(label_of(&rt, "calendar-hit-0"), "Planning · Thu, Oct 29 · 3:00 – 4:00 PM");
+    let path = element(&rt, "calendar-hit-0").path;
+    let lines: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/")) && e.text.is_some()).collect();
+    let (name, when) = (lines.iter().find(|e| e.text.as_deref() == Some("Planning")).expect("its name"), lines.iter().find(|e| e.text.as_deref() == Some("Thu, Oct 29 · 3:00 – 4:00 PM")).expect("when"));
+    assert!(name.rect[1] + name.rect[3] <= when.rect[1] + 1.0, "its name over when it is: {:?} {:?}", name.rect, when.rect);
+    assert!(lines.iter().any(|e| e.text.as_deref() == Some("Enter")), "the lit row is the one Enter takes");
+
+    // A series is one row: which occurrence it is, and that it repeats.
+    let mut rt = finding("pairing", fx::recurring_pairing);
+    assert_eq!(label_of(&rt, "calendar-hit-0"), "Pairing · Next: Wed, Oct 28 · 10:00 – 10:45 AM · repeats");
+    assert_eq!(label_of(&rt, "calendar-series-0"), "1 more");
+    assert!(rt.find("calendar-hit-1").is_none());
+    // Unfolded, an occurrence is its day and time alone, under its series.
+    tap(&mut rt, "calendar-series-0");
+    settle(&mut rt);
+    assert!(rt.find("calendar-find-input").is_some() && rt.state.ui.layers.event_modal.is_none(), "the press is the fold's alone");
+    assert_eq!(label_of(&rt, "calendar-hit-1"), "Pairing · Wed, Nov 4 · 10:00 – 10:45 AM");
+    let (head, nested) = (rect(&rt, "calendar-hit-0"), rect(&rt, "calendar-hit-1"));
+    assert!(nested[3] < head[3] - 8.0, "one line, shorter than its series' row: {head:?} {nested:?}");
+    assert_eq!(label_of(&rt, "calendar-series-0"), "1 more", "the fold keeps its words; its chevron turns");
+
+    // An occurrence called off, under its series, says so in words.
+    let mut rt = finding("pairing", |s| {
+        fx::recurring_pairing(s);
+        if let Some(e) = s.m.write().calendar.events.iter_mut().find(|e| e.id == "fx-ev-pairing-next") {
+            e.cancelled = true;
+        }
+    });
+    tap(&mut rt, "calendar-series-0");
+    settle(&mut rt);
+    assert_eq!(label_of(&rt, "calendar-hit-1"), "Pairing · Wed, Nov 4 · 10:00 – 10:45 AM · canceled");
+}
+
+#[test]
+fn find_says_what_it_looked_through_only_when_it_searched() {
+    // Nothing found: that, and still what was looked through.
+    let rt = finding("zzzz", |_| {});
+    assert_eq!(text_of(&rt, "calendar-find-none"), "That isn't a date, and no meeting has that in its name.");
+    assert!(text_of(&rt, "calendar-find-scope").starts_with("Only the weeks loaded so far are searched"));
+    assert!(rt.find("calendar-hit-0").is_none());
+    // A date alone wasn't a search: its row, and no such line.
+    let rt = finding("tomorrow", |_| {});
+    assert_eq!(label_of(&rt, "calendar-hit-0"), "Go to Thursday, October 29, 2026");
+    assert!(rt.find("calendar-find-scope").is_none() && rt.find("calendar-find-none").is_none());
+    // A line that reads as a new event: what it would make, over when.
+    let rt = finding("Design sync tomorrow 1pm", |_| {});
+    assert_eq!(label_of(&rt, "calendar-hit-0"), "Create \u{201c}Design sync\u{201d} · Thu, Oct 29 · 1:00 – 1:30 PM");
+}
