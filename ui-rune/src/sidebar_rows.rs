@@ -31,8 +31,16 @@ const ROW_H: f32 = 52.0;
 /// The kit's sidebar resize grip takes the last six points of the pane.
 const RESIZE_GUTTER: f32 = 6.0;
 
-/// The list: the scroll viewport `sidebar` over the rows.
+/// The height of the section heading pinned over a scrolled list.
+const PINNED_HEADING_H: f32 = 28.0;
+
+/// The list: the scroll viewport `sidebar` over the rows. Once it has
+/// scrolled, a hairline ends a row cut by what is above it, the heading of
+/// the section scrolled past stays pinned over it so a scrolled list
+/// keeps its context, and a short shade stands at its foot while rows go
+/// on (the GPUI app's).
 pub fn list(s: &Teams) -> El {
+    let t = Look::current();
     // Rows inset from the sidebar's edges by the pane's padding, as the
     // GPUI app's are.
     let rows = col()
@@ -43,11 +51,69 @@ pub fn list(s: &Teams) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(s.m.read().sidebar.rows.len(), ROW_H, |s: &Teams, i| Cow::Owned(row_key(s, i)), build_row)
         .virtual_rows_version(s.m.read().sidebar.rev)
-        .on_visible_rows(|s: &mut Teams, rows| s.on_sidebar_rows(rows));
+        .on_visible_rows(|s: &mut Teams, rows| {
+            let pinned = s.note_pinned_section(rows.start);
+            s.on_sidebar_rows(rows) || pinned
+        });
     let viewport = col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
     let surface = crate::scrollbar::Surface::Sidebar;
-    let list = crate::scrollbar::framed(s, surface, col().w_full().grow(1.0).min_h(0.0), crate::autoscroll::on_middle(s, surface, viewport));
+    // Whether rows go on below the foot, as the list scrolls and as it
+    // was last drawn.
+    let below = |at: rune::ScrollPos| if at.offset[1] < at.max[1] - 1.0 { 1.0 } else { 0.0 };
+    let more = s.ui.shell.more_below.clone();
+    more.set(s.scroll_pos(surface).map_or(0.0, below));
+    let viewport = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, viewport)).chain_scroll_offset(move |at| {
+        more.set(below(at));
+    });
+    let edge = el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).inert().children(crate::scrollbar::scrolled_edge(s, surface, t.kit.c.border_muted));
+    let pinned = s.ui.shell.pinned_section.as_ref().map(|label| {
+        row()
+            .key("sidebar-pinned")
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(PINNED_HEADING_H)
+            .px(crate::view::PANE_PAD + 8.0)
+            .gap(5.0)
+            .items_center()
+            .fill(t.sidebar)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.kit.c.border_muted)
+            // It takes the press meant for the row under it, and does nothing.
+            .on_press(|_: &mut Teams| {})
+            .cursor(rune::Cursor::Default)
+            .child(text(label.to_uppercase()).font(TextStyle::new(11.0, 600.0).tracking(0.7)).color(t.sidebar_muted).truncate().shrink())
+            .child(icon(&icons::component::CHEVRON_DOWN, 11.0).color(t.ghost))
+    });
+    let shade = el()
+        .key("sidebar-shade")
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .h(22.0)
+        .linear_gradient(180.0, [(0.0, t.sidebar.alpha(0.0)), (0.65, t.sidebar)])
+        .live_opacity(&s.ui.shell.more_below)
+        .inert();
+    let list = col().w_full().grow(1.0).min_h(0.0).child(viewport).children(crate::scrollbar::track(s, surface)).child(edge).children(pinned).child(shade);
     col().w_full().grow(1.0).min_h(0.0).pr(RESIZE_GUTTER).child(list)
+}
+
+impl Teams {
+    /// The list shows its rows from `top` down: the section `top` is in,
+    /// once that section's own heading is above the view, is the one
+    /// pinned. Whether it changed.
+    fn note_pinned_section(&mut self, top: usize) -> bool {
+        let pinned = {
+            let m = self.m.read();
+            let rows = &m.sidebar.rows;
+            match rows.get(top) {
+                // Its own heading heads the view.
+                Some(SideRow::Section { .. }) | None => None,
+                Some(_) => rows[..top].iter().rev().find_map(|r| match r {
+                    SideRow::Section { label, .. } => Some(label.clone()),
+                    _ => None,
+                }),
+            }
+        };
+        let changed = pinned != self.ui.shell.pinned_section;
+        self.ui.shell.pinned_section = pinned;
+        changed
+    }
 }
 
 /// Row `i`'s key.

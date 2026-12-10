@@ -351,3 +351,48 @@ fn a_team_s_name_heads_only_its_own_list() {
     settle(&mut rt);
     assert!(rt.find("sidebar-team").is_none() && rt.find("mini-month").is_some(), "the month is under your own space");
 }
+
+// S14: a scrolled list keeps its context: the section scrolled past is
+// pinned over it, a hairline ends the rows cut by what is above, and a
+// shade stands at its foot while rows go on.
+#[test]
+fn a_scrolled_list_pins_its_section_and_shades_its_foot_while_rows_go_on() {
+    let mut rt = shown(testing::sidebar_of(60));
+    assert!(rt.find("sidebar-pinned").is_none(), "at the top its own heading shows");
+    let shade = |rt: &Runtime<Teams>| testing::element(rt, "sidebar-shade").opacity;
+    let edge = |rt: &Runtime<Teams>| testing::element(rt, "sidebar-bar-edge").opacity;
+    assert_eq!((shade(&rt), edge(&rt)), (1.0, 0.0), "rows go on below, none cut above");
+    // Scrolled past the heading: it is pinned, in its capitals, over the rows.
+    let (x, y) = rt.find("sidebar").expect("the list");
+    for _ in 0..3 {
+        rt.wheel(x, y, -200.0);
+        settle(&mut rt);
+    }
+    let pinned = testing::element(&rt, "sidebar-pinned");
+    assert_eq!(texts_in(&rt, "sidebar-pinned"), ["MANY"]);
+    let list = testing::element(&rt, "sidebar").rect;
+    assert_eq!((pinned.rect[1], pinned.rect[3]), (list[1], 28.0), "over the list's top");
+    assert_eq!(pinned.fill.a, 1.0, "opaque over the rows under it");
+    assert_eq!((shade(&rt), edge(&rt)), (1.0, 1.0), "rows cut above and going on below");
+    // A press on it is its own: no row under it opens.
+    let before = rt.state.open_id(Pane::Main);
+    rt.pointer_move(x, pinned.rect[1] + 14.0);
+    assert_eq!(rt.cursor(), rune::Cursor::Default, "no hand over the pinned heading");
+    rt.pointer_down(x, pinned.rect[1] + 14.0);
+    rt.pointer_up(x, pinned.rect[1] + 14.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main), before);
+    // At the end the shade goes.
+    for _ in 0..40 {
+        rt.wheel(x, y, -400.0);
+        settle(&mut rt);
+    }
+    assert_eq!(shade(&rt), 0.0, "nothing below the last row");
+    // Back at the top the heading is the list's own again.
+    for _ in 0..40 {
+        rt.wheel(x, y, 400.0);
+        settle(&mut rt);
+    }
+    assert!(rt.find("sidebar-pinned").is_none());
+    assert_eq!(edge(&rt), 0.0);
+}

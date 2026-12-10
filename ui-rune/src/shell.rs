@@ -41,6 +41,12 @@ pub struct Shell {
     pub edge_drag: bool,
     /// Start at the top when the sidebar switches between unread and all chats.
     pub reset_sidebar_scroll: bool,
+    /// The section the sidebar list's top row is in, once its own heading
+    /// has scrolled out of sight: its name stays pinned over the list.
+    pub pinned_section: Option<String>,
+    /// 1 while the sidebar's list has rows below its foot, else 0: the
+    /// opacity of the shade there (set as it scrolls, so no view runs).
+    pub more_below: rune::Live<f32>,
     /// The sidebar's filter field ("Search"): typing lists only the chats
     /// and channels whose titles have the text.
     pub filter: TextEdit,
@@ -63,6 +69,8 @@ impl Shell {
             saved_w: pane.width(),
             edge_drag: false,
             reset_sidebar_scroll: false,
+            pinned_section: None,
+            more_below: rune::Live::new(0.0),
             pane,
             filter: TextEdit::new(""),
             filter_ix: 0,
