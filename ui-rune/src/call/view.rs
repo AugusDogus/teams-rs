@@ -100,6 +100,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         // A press off the menus closes the one open; nothing under the
         // surface sees it.
         .on_press(|s: &mut Teams| s.close_call_popover())
+        .cursor(rune::Cursor::Default)
         // The bar runs the window's width under the stage and the side
         // panel, as the GPUI app's: under the stage alone, a panel dragged
         // wide left it less room than its buttons take, and they ran out

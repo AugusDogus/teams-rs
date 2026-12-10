@@ -103,7 +103,7 @@ pub fn raised_in(k: &Kit, content: El, anchor: &str, side: Side, align: Align, g
 /// one in reach and typing a row's first letters reaches it. A press on
 /// it is its own, not what is under it.
 pub fn menu(t: &Look) -> El {
-    floating(t, col().role("menu").focus_group().padding(2.0).radius(6.0).items_stretch()).on_press(|_: &mut Teams| {})
+    floating(t, col().role("menu").focus_group().padding(2.0).radius(6.0).items_stretch()).on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
 }
 
 /// A menu row's shape, unlit.
@@ -177,7 +177,7 @@ pub fn menu_choice(t: &Look, row: El, on: bool) -> El {
 /// as [`floating`] gives our surfaces (the Kit has no glass token), its
 /// shadow the kit's floating elevation.
 pub fn kit_menu_surface(t: &Look, surface: El) -> El {
-    let surface = surface.on_press(|_: &mut Teams| {});
+    let surface = surface.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default);
     if !t.glass {
         return surface;
     }

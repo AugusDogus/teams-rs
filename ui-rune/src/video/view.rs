@@ -96,7 +96,7 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, t: &Look) -> El {
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .fill(Color::BLACK.alpha(0.55))
         // A press on the strip is its own, not the picture's.
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .children(matches!(v.phase, Phase::Ready(_)).then(|| controls(v.shown, true, volume, t)));
     col().key("inline-video").size(TILE.0, TILE.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
 }
@@ -242,7 +242,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         let download = button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file));
         actions = actions.child(chrome::keeps_focus(open.build(k).key("video-open"))).child(chrome::keeps_focus(download.build(k).key("video-dl")));
     }
-    let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video());
+    let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
     let panel = col()
         .key("video-panel")
         .w_full()

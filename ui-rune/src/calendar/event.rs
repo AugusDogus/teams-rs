@@ -312,7 +312,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
         .map(|[x, y, ..]| (x - super::card::FLYOUT_OFFSET.0, y - super::card::FLYOUT_OFFSET.1));
     // The backdrop is there at once, so the panel brings itself in (a
     // child mounted under an entering parent rides its entrance).
-    let panel = panel.on_press(|_: &mut Teams| {}).on_double_press(|s: &mut Teams| s.flyout_double_pressed());
+    let panel = panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default).on_double_press(|s: &mut Teams| s.flyout_double_pressed());
     col()
         .key("event-flyout-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -323,7 +323,7 @@ pub fn flyout_view(s: &Teams, f: &EventFlyout) -> El {
                 s.flyout_backdrop_down((d.x, d.y), first);
             }
         })
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .on_secondary_press(|s: &mut Teams, _, _| s.dismiss_top_layer())
         .child(chrome::raised_in(k, panel, &f.anchor, Side::Bottom, Align::Start, 0.0))
 }

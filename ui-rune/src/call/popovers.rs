@@ -56,7 +56,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
         CallPopover::Reactions => chrome::raised_in(k, reactions(s, t), REACTIONS_AT.0, Side::Top, Align::Start, 8.0),
     };
     // A press on it is its own, not the surface's under it.
-    Some(anchored.on_press(|_: &mut Teams| {}))
+    Some(anchored.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default))
 }
 
 /// A row of a list: its name, ticked at its end when chosen, as a kit

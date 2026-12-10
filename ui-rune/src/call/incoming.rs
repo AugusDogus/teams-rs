@@ -32,7 +32,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 .child(chrome::filled(k, "Decline", Some(&icons::PHONE_OFF), Tone::Danger).key("incoming-decline").on_press(|s: &mut Teams| s.decline_incoming()))
                 .child(chrome::filled(k, "Accept", Some(&icons::PHONE), Tone::Success).key("incoming-accept").on_press(|s: &mut Teams| s.accept_incoming())),
         )
-        .on_press(|_: &mut Teams| {});
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default);
     let arrive = Transition::offset(0.0, -12.0).combined(Transition::opacity());
     Some(row().key("incoming-strip").pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().transition(arrive).motion(k.motion.overlay).child(card))
 }

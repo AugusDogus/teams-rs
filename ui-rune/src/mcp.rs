@@ -230,7 +230,7 @@ pub fn approval_card(s: &Teams) -> Option<El> {
         .child(badge)
         .child(words)
         .child(buttons);
-    Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {})))
+    Some(row().pin(Some(0.0), Some(14.0), Some(0.0), None).justify_center().child(card.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)))
 }
 
 #[cfg(test)]

@@ -129,7 +129,7 @@ pub fn view(s: &Teams) -> Option<El> {
     let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).w(560.0).max_h(460.0).radius(12.0))
         .outline(1.0, -1.0, t.border)
         .clip_rounded(12.0)
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .child(header)
         .child(hairline(&t))
         .children(draft)
@@ -147,6 +147,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .modal(false, Teams::close_search)
         .modal_scope("interaction-scope")
         .on_press(Teams::close_search)
+        .cursor(rune::Cursor::Default)
         .child(panel);
     let backdrop = if t.glass { backdrop.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { backdrop };
     Some(backdrop)

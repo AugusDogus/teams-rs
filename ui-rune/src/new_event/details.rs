@@ -110,7 +110,7 @@ pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
     };
     // A press anywhere in the dialog that nothing in it takes puts the
     // attendee suggestions away, as the GPUI app's panel does.
-    let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).child(el().w_full().h(1.0).fill(t.kit.c.border_muted)).child(body);
+    let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).cursor(rune::Cursor::Default).child(el().w_full().h(1.0).fill(t.kit.c.border_muted)).child(body);
     Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().child(content).build(&t)
 }
 

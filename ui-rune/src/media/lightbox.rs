@@ -280,6 +280,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             tx.instant();
             s.close_layer(Layer::Lightbox);
         })
+        .cursor(rune::Cursor::Default)
         .on_wheel(move |s: &mut Teams, e, tx| {
             s.lightbox_wheel(crate::zoom::wheel_dy(&e), (e.x, e.y), size);
             tx.instant();

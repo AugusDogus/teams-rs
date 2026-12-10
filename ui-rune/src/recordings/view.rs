@@ -257,7 +257,7 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
         stage = stage.child(col().w_full().grow(1.0).min_h(0.0).child(el().key("rec-share").role("image").w_full().h_full().native_surface(&v.surface, SurfaceFit::Fit)));
     }
     let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
-    stage = stage.child(grid(tiles, layout.cols)).on_press(|s: &mut Teams| s.toggle_video());
+    stage = stage.child(grid(tiles, layout.cols)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.shown, false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => col().px(18.0).py(12.0).child(text(format!("Cannot play this recording: {why}")).key("rec-error").font(NOTE).color(t.danger).wrap().w_full()),

@@ -63,7 +63,7 @@ pub(crate) const fn ts(size: f32, weight: f32) -> rune::TextStyle {
 /// second's fade on the way out).
 pub(crate) fn menu_layer(key: &str, place: crate::menus::Place, panel: El, close: fn(&mut Teams)) -> El {
     // A press on the panel itself (its padding) is its own.
-    crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}), None, close)
+    crate::menus::popover(key, place, panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default), None, close)
 }
 
 /// How strongly today's column is tinted in the accent (its header cell

@@ -7,6 +7,7 @@
 mod call_camera;
 mod call_fit;
 mod chrome;
+mod cursors;
 mod draft_feed;
 mod focus_composer;
 mod labels_call;

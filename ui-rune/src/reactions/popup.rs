@@ -57,5 +57,5 @@ pub fn picker_backdrop(key: &str, layer: Layer, panel: El) -> El {
         .transition(chrome::instant())
         .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| crate::menus::on_press_down(d, tx, |tx| close(s, tx)))
         .on_secondary_press(move |s: &mut Teams, _: PointerPress, tx: &mut Tx| close(s, tx))
-        .child(panel.on_press(|_: &mut Teams| {}))
+        .child(panel.on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default))
 }

@@ -228,7 +228,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
         .child(header)
         .child(actions)
         .child(body)
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .on_hover_change(|s: &mut Teams, inside, tx| {
             s.note_card_hover(inside);
             s.wake_for_timers(tx);

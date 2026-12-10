@@ -324,7 +324,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
         .child(rows)
         .child(footer)
         // A press on the card is its own, not the backdrop's.
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .modal(false, |s: &mut Teams| s.prejoin_escape())
         .modal_scope("interaction-scope");
     // Over the main window, the Kit's scrim; in the meeting's own window,
@@ -339,6 +339,7 @@ pub fn view(s: &Teams, pre: &PreJoin, t: &Look, floating: &mut Vec<El>) -> El {
         .transition(rune::Transition::opacity())
         .motion(k.motion.overlay)
         .on_press(|s: &mut Teams| s.prejoin_escape())
+        .cursor(rune::Cursor::Default)
         .child(card)
 }
 

@@ -131,7 +131,7 @@ pub fn list(key: &str, hang: Hang, label: &str, items: Vec<Suggestion>, active: 
         .w(hang.width)
         .padding(4.0)
         // A press on the surface (its padding) is its own.
-        .on_press(|_: &mut Teams| {})
+        .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .instant_changes()
         .child(col().key("list").preserve_focus_on_press(true).w_full().shrink().min_h(0.0).child(scroll));
     let surface = rune_kit::popover::raised(k, content, k.radius.md);

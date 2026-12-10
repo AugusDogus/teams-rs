@@ -198,7 +198,8 @@ pub fn on_middle(s: &Teams, surface: Surface, viewport: El) -> El {
 /// handler that does nothing and runs no view), short of the viewport's
 /// drag, so dragging over the text still selects it.
 pub fn text_column(column: El) -> El {
-    column.on_press_tx(|_: &mut Teams, tx: &mut Tx| tx.live_only())
+    // (Not a control: the arrow over it, the I-beam over its text.)
+    column.on_press_tx(|_: &mut Teams, tx: &mut Tx| tx.live_only()).cursor(rune::Cursor::Default)
 }
 
 /// The layer over the window while a session runs: its cursor, the

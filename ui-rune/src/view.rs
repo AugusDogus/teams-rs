@@ -23,6 +23,12 @@ use crate::{sidebar, status, topbar};
 pub(crate) const PANE_PAD: f32 = 12.0;
 
 pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Look> {
+    // The hand over what a press works (a button, a row, a tab), as the
+    // GPUI app showed it: deadbolt's rule of no pointer cursors was this
+    // window's until Augie missed the hand (2026-12-09). What takes a
+    // press only to keep it from what is under it says so with
+    // `chrome::own_press`, and keeps the arrow.
+    cx.press_cursor(Cursor::Pointer);
     let model = s.m.read();
     let prefs = &model.prefs;
     cx.zoom(f32::from(prefs.interface_zoom()) / 100.0);
