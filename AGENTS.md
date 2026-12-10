@@ -886,9 +886,41 @@ modalities; the answer comes as a POST to our `mediaAnswer` link and is
 acknowledged where it says. The web client uses the share's section anew
 under a new mid; ours keeps its mid, which the web client takes (under a
 new one on the wire the packets, which name the engine's, were dropped).
-Not built: the same in a call we place (its links come in the other
-side's acceptance, its mids are ours), and nothing of this has been
-pressed in the app's own window.
+Nothing of this has been pressed in the app's own window.
+
+A call we place to a person had worse wrong with it than no video, and
+all of it is the names of its sections (2026-12-09, `scenario.sh place`).
+The engine makes its sections' mids up (`fTs`, `K3v`; nothing lets us
+choose them) and our offer goes out numbered by place, as every Teams
+client's does (`sdp::shape`). So every packet we sent named a section
+the other person's browser did not know, and a browser drops such a
+packet: they heard nothing of us (their transport counted our packets,
+no stream of them ever appeared), where a meeting's server never looks.
+And every offer of theirs after the first was refused by the engine
+("Changed order for m-line with mid: 0"), which a browser sends as soon
+as its camera goes on. Now a description is put in the engine's names
+before the engine reads it and in the wire's before it is sent, by the
+sections' places (`RustMedia::for_engine`, `RustMedia::on_the_wire`,
+`sdp::with_section_mids`; the wire's names are kept as the peer last
+gave them, the web client naming its share's section anew each time it
+shares), and where the two differ the engine is shown no way to name a
+packet's section (`sdp::without_mid_extension`), so it sends none and
+the browser goes by the ssrc. Their packets name the wire's sections, so
+their streams are declared to the engine by the ssrcs their descriptions
+give (`expect_peer_streams`). The answer the engine is given for our
+first offer carries their directions for the video
+(`sdp::with_answered_directions`) and keeps the share's section they
+reject as an inactive one, and our share is offered as in a call we
+answered, at the link their acceptance gives (`accepted_renegotiation`);
+one path tells a call of our camera and share whichever kind it is
+(`VideoTold`). Our camera needs no offer there: their client answers our
+first offer's camera section `recvonly`, and shows it when frames come.
+
+A screen someone else shares reaches us in all three (`scenario.sh ...
+watch`). In a group call we answered it had been taken for the first
+camera's: the server's streams are told apart by the ssrc range its
+offer gives each section, which an answered call never looked at
+(`MediaOptions::remote_ranges`, `sdp::ssrc_ranges`).
 
 ### Finding people
 

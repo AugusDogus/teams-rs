@@ -10,9 +10,12 @@
 #           four seconds (`far_end_video=<streams> <frames>`)
 #   share   the same again at about 36 s, once our client shares its screen
 #           (`far_end_share=<streams> <frames>`)
+#   watch   the browser shares its screen about 24 s in (`browser_shares=`)
 #   mute    whether its roster comes to say our client is muted
 #           (`caller_sees_mute=yes|no`), looked for until about 60 s
-#   ring.sh <1to1|group> <caller> [video] [share] [mute]
+# `place` is the other way round: the browser waits for our client's ring
+# and accepts it, then looks and counts as above.
+#   ring.sh <1to1|group|place> <caller> [video] [share] [watch] [mute]
 set -uo pipefail
 KIND="$1"; CALLER="${2:-ask}"; shift; shift || true
 WANT=" $* "
@@ -24,6 +27,14 @@ if [ "$KIND" = group ]; then
   click button "More call options"; sleep 1
   click menuitem "Audio call"; sleep 2
   click button "Confirm"
+elif [ "$KIND" = place ]; then
+  rung=no
+  for _ in $(seq 1 60); do
+    if has 'button "Accept with audio"'; then rung=yes; break; fi
+    sleep 1
+  done
+  echo "browser_was_rung=$rung"
+  [ "$rung" = yes ] && click button "Accept with audio"
 else
   click button "Audio call"
 fi
@@ -53,6 +64,12 @@ echo "far_end_packets=$(( ${second:-0} - ${first:-0} ))"
 # a call between two people did not take it.
 case "$WANT" in *" video "*) agent-browser --session "$CALLER" tab t1 >/dev/null 2>&1; click button "Turn camera on"; agent-browser --session "$CALLER" tab t2 >/dev/null 2>&1 ;; esac
 case "$WANT" in *" video "*) until_at 20; echo "far_end_video=$(stats "$VIDEO")" ;; esac
+case "$WANT" in *" watch "*)
+  until_at 24; agent-browser --session "$CALLER" tab t1 >/dev/null 2>&1
+  click button "Share"; sleep 2; click button "Share a screen, window, or tab"; sleep 6
+  has 'button "Stop sharing"' && echo "browser_shares=yes" || echo "browser_shares=no"
+  agent-browser --session "$CALLER" tab t2 >/dev/null 2>&1 ;;
+esac
 case "$WANT" in *" share "*) until_at 36; echo "far_end_share=$(stats "$VIDEO")" ;; esac
 agent-browser --session "$CALLER" tab t1 >/dev/null 2>&1
 case "$WANT" in *" mute "*)

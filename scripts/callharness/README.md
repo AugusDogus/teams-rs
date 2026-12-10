@@ -97,8 +97,14 @@ streams), and mutes 44 s in (it must send nothing from then, and the
 caller's roster must come to say "muted"). `ring.sh` reads the caller's
 `framesDecoded` in `chrome://webrtc-internals`.
 
-Both `1to1 video share mute` and `group video share mute` pass, all
-lines (2026-12-09). The caller's camera is pressed about 17 s in: pressed
+`scenario.sh place` is a call the other way: our client calls `ask`
+(`call-probe place`, which calls the one account `PROBE_TO` names), whose
+browser accepts it, and the same is checked. `watch` has the browser share
+its screen 24 s in, which our client must be decoding (not with `share`:
+one screen is shared at a time).
+
+All of these pass, every line (2026-12-09): `1to1`, `group` and `place`,
+each with `video share mute` and each with `watch`. The caller's camera is pressed about 17 s in: pressed
 as the call is answered, a call between two people did not take it.
 
 Found by these runs and fixed in `crates/call`: the conference server's
@@ -118,7 +124,10 @@ open the control plane's data channel, which the server's ring leaves to
 the client, so it asked for nobody's camera. And in a call between two
 people the web client's offer with its camera on went unanswered (its
 rejected share section broke our reading of it), and we never offered
-our share (AGENTS.md, "Answering a call").
+our share (AGENTS.md, "Answering a call"). A call we placed to a
+person was not heard at the other end at all, and refused every offer of
+theirs after the first: the engine's names for its sections are not the
+ones our offer is sent with (the same section of AGENTS.md).
 
 ## The app itself
 
@@ -166,6 +175,6 @@ only with `--go`, said when they are there: it rings their every device.
 Its preparation was run against a test account (2026-12-09); no person
 has been rung by it.
 
-Not built yet: the caller as our client (a ring placed natively), video
-in a call we place, a third live client (`sentry` cannot
+Not built yet: video
+in a scenario by itself (it is only pressed with the rest), a third live client (`sentry` cannot
 be one), and the app's screens as a check that passes or fails by itself.

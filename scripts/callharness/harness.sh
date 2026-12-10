@@ -8,8 +8,8 @@
 #   harness.sh run <script> [args]   run one of these scripts inside the container
 #   harness.sh fill <session> <field> <button> <secret file>
 #                                    type a secret into a field and press a button
-#   harness.sh native <account> [NAME=value ...]
-#                                    our client as that account: call-probe answer,
+#   harness.sh native <account> [place] [NAME=value ...]
+#                                    our client as that account: call-probe answer (or place),
 #                                    in the build image, on the account's own session
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -50,13 +50,16 @@ case "${1:-}" in
     # (native-session.sh wrote its session there) as its config, data and
     # cache: nothing of anyone's real account is in reach.
     ACCOUNT="${2:?an account}"; shift 2
+    # (`place` before the settings calls someone; else it waits for a ring.)
+    MODE=answer
+    if [ "${1:-}" = place ] || [ "${1:-}" = answer ]; then MODE="$1"; shift; fi
     IMAGE="teams-build:$(sha256sum "$HERE/../remote-build.Dockerfile" | cut -c1-12)"
     ENVS=()
     for pair in "$@"; do ENVS+=(-e "$pair"); done
     exec ssh "$HOST" docker run --rm --name "teams-native-$ACCOUNT" --network host \
       -v "'$TEAMS_BUILD_DIR/target/debug':/probe:ro" -v "'$DIR/state/native/$ACCOUNT':/account" \
       -e HOME=/account/home -e XDG_CONFIG_HOME=/account/config -e XDG_DATA_HOME=/account/data -e XDG_CACHE_HOME=/account/cache \
-      -e LD_LIBRARY_PATH=/probe -e RUST_LOG="${RUST_LOG:-warn}" "${ENVS[@]}" "$IMAGE" /probe/call-probe answer
+      -e LD_LIBRARY_PATH=/probe -e RUST_LOG="${RUST_LOG:-warn}" "${ENVS[@]}" "$IMAGE" /probe/call-probe "$MODE"
     ;;
   *)
     sed -n '2,15p' "$0" >&2; exit 2

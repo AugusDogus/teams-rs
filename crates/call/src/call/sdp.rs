@@ -1184,6 +1184,97 @@ pub fn reject_sections(teams_answer: &str, teams_offer: &str, rejected: &[usize]
     text
 }
 
+/// The ssrcs each section of a description in the dialect says it sends
+/// on (`a=x-ssrc-range:lo-hi`), by section; `(u32::MAX, 0)`, which holds
+/// none, where a section gives no range.
+pub fn ssrc_ranges(teams_sdp: &str) -> Vec<(u32, u32)> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for line in teams_sdp.lines() {
+        if line.starts_with("m=") {
+            ranges.push((u32::MAX, 0));
+        } else if let (Some(range), Some(last)) = (line.strip_prefix("a=x-ssrc-range:"), ranges.last_mut()) {
+            if let Some((Ok(lo), Ok(hi))) = range.trim().split_once('-').map(|(lo, hi)| (lo.parse::<u32>(), hi.parse::<u32>())) {
+                *last = (lo, hi);
+            }
+        }
+    }
+    ranges
+}
+
+/// `sdp` with each section's mid set to `mids`' for its place (a section
+/// with no mid, or an empty name for it, is left), and the bundle's names
+/// with them. A call we place has two names for a section: the engine's
+/// own (it makes them up, and nothing lets us choose them) and the number
+/// our offer gives it on the wire, as every Teams client's offer does. A
+/// description is put in the engine's names before the engine reads it and
+/// in the wire's before it is sent (`RustMedia::for_engine`,
+/// `RustMedia::on_the_wire`).
+pub fn with_section_mids(sdp: &str, mids: &[String]) -> String {
+    let sep = line_sep(sdp);
+    let mut renames: Vec<(String, String)> = Vec::new();
+    let mut section: Option<usize> = None;
+    let mut out: Vec<String> = Vec::new();
+    for line in sdp.split(sep) {
+        if line.starts_with("m=") {
+            section = Some(section.map_or(0, |i| i + 1));
+        }
+        match (line.strip_prefix("a=mid:"), section.and_then(|i| mids.get(i)).filter(|m| !m.is_empty())) {
+            (Some(old), Some(new)) => {
+                renames.push((old.trim().to_string(), new.clone()));
+                out.push(format!("a=mid:{new}"));
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    for line in out.iter_mut() {
+        if let Some(listed) = line.strip_prefix("a=group:BUNDLE") {
+            let named: Vec<&str> = listed.split_whitespace().map(|mid| renames.iter().find(|(old, _)| old == mid).map_or(mid, |(_, new)| new.as_str())).collect();
+            *line = format!("a=group:BUNDLE {}", named.join(" "));
+        }
+    }
+    out.join(sep)
+}
+
+/// `sdp` without the header extension that names a packet's section (its
+/// mid): what the engine is shown where its names are not the wire's, so
+/// that it sends none. A browser drops a packet that names a section it
+/// does not know, and takes one that names none by its ssrc: before
+/// 2026-12-09 every packet of a call we placed named the engine's own
+/// section, and the other person heard nothing.
+pub fn without_mid_extension(sdp: &str) -> String {
+    let sep = line_sep(sdp);
+    sdp.split(sep).filter(|l| !(l.starts_with("a=extmap:") && l.trim_end().ends_with(" urn:ietf:params:rtp-hdrext:sdes:mid"))).collect::<Vec<_>>().join(sep)
+}
+
+/// The answer made for the engine from our own offer
+/// ([`from_teams_answer`], which keeps our directions: a meeting's server
+/// is told what we send by other means) with each video section's
+/// direction as the other person's client answered it (`teams_answer`, in
+/// the dialect). A person's client answers our camera's section
+/// `inactive` while neither camera is on, and the engine has to know: an
+/// offer of ours for the camera is made only where it changes something.
+pub fn with_answered_directions(templated: &str, teams_answer: &str) -> String {
+    let sep = line_sep(templated);
+    let direction = |l: &str| matches!(l.trim_end(), "a=sendrecv" | "a=sendonly" | "a=recvonly" | "a=inactive");
+    let mut theirs = by_section(teams_answer, line_sep(teams_answer));
+    theirs.remove(0);
+    let mut section: Option<usize> = None;
+    let mut video = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in templated.split(sep) {
+        if line.starts_with("m=") {
+            section = Some(section.map_or(0, |i| i + 1));
+            video = line.starts_with("m=video ");
+        }
+        let answered = section.and_then(|i| theirs.get(i)).and_then(|lines| lines.iter().copied().find(|l| direction(l)));
+        match (video && direction(line), answered) {
+            (true, Some(theirs)) => out.push(theirs.trim_end().to_string()),
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join(sep)
+}
+
 /// Our answer to a caller's offer, in Teams' NGC dialect: the offer's
 /// shaping, with the caller's mids and section labels kept and rejected
 /// sections left at port 0 (see `shape`).
@@ -1885,6 +1976,32 @@ a=candidate:2 1 UDP 2130705919 172.29.2.95 50030 typ host\r\n";
         assert!(!on_the_wire.contains("a=mid:2"), "{on_the_wire}");
         assert_eq!(reject_sections(answer, CAMERA_REOFFER, &[]), answer);
         assert_eq!(section_mids(answer), mids);
+    }
+
+    #[test]
+    fn a_description_changes_names_between_the_engine_and_the_wire() {
+        let ours = "v=0\r\na=group:BUNDLE Mav q7x Zz1 d0c\r\nm=audio 4 RTP/SAVP 111\r\na=mid:Mav\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\r\nm=video 4 RTP/SAVP 108\r\na=mid:q7x\r\na=sendrecv\r\nm=video 4 RTP/SAVP 108\r\na=mid:Zz1\r\na=sendrecv\r\nm=x-data 4 RTP/SAVP 127\r\na=mid:d0c\r\n";
+        let wire: Vec<String> = ["0", "1", "2", "3"].iter().map(|m| m.to_string()).collect();
+        let sent = with_section_mids(ours, &wire);
+        assert!(sent.contains("a=group:BUNDLE 0 1 2 3\r\n") && sent.contains("a=mid:0\r\n") && sent.contains("a=mid:3\r\n") && !sent.contains("Mav"), "{sent}");
+        assert_eq!(with_section_mids(&sent, &section_mids(ours)), ours, "and back");
+        // A section with no mid (one the peer rejects) is left, and the
+        // sections after it keep their places.
+        let theirs = "v=0\r\na=group:BUNDLE 0 1 3\r\nm=audio 4 RTP/SAVP 111\r\na=mid:0\r\nm=video 4 RTP/SAVP 108\r\na=mid:1\r\nm=video 0 RTP/SAVP 34\r\nm=x-data 4 RTP/SAVP 127\r\na=mid:3\r\n";
+        let read = with_section_mids(theirs, &section_mids(ours));
+        assert!(read.contains("a=group:BUNDLE Mav q7x d0c\r\n") && read.contains("m=video 0 RTP/SAVP 34\r\nm=x-data 4 RTP/SAVP 127\r\na=mid:d0c"), "{read}");
+        assert_eq!(ssrc_ranges("v=0\r\nm=audio 4 RTP/AVP 102\r\na=x-ssrc-range:23001-23001\r\nm=video 4 RTP/AVP 107\r\nm=video 4 RTP/AVP 107\r\na=x-ssrc-range:43902-44001\r\n"), vec![(23001, 23001), (u32::MAX, 0), (43902, 44001)]);
+        // The extension that names a packet's section goes, and no other.
+        let quiet = without_mid_extension(ours);
+        assert!(!quiet.contains("sdes:mid") && quiet.contains("a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"), "{quiet}");
+        // The other person's answer to each video section, in the answer
+        // the engine is given; the audio's is left.
+        let answered = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=recvonly\r\nm=video 9 RTP/SAVP 108\r\na=inactive\r\nm=video 0 RTP/SAVP 34\r\nm=x-data 9 RTP/SAVP 127\r\n";
+        let known = with_answered_directions(ours, answered);
+        let sections: Vec<&str> = known.split("\r\nm=").collect();
+        assert!(sections[2].contains("a=inactive") && !sections[2].contains("a=sendrecv"), "{}", sections[2]);
+        assert!(sections[3].contains("a=sendrecv"), "a section they rejected keeps ours: {}", sections[3]);
+        assert!(!sections[1].contains("a=recvonly"), "{}", sections[1]);
     }
 
     #[test]

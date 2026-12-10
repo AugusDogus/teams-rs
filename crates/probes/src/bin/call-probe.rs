@@ -25,6 +25,10 @@
 //!   PROBE_SHARE_AFTER=<secs>    share the screen that far into the call (the
 //!                               synthetic one, with TEAMS_DEBUG_SHARE=test)
 //!   PROBE_EXPECT_VIDEO=1        check that someone's camera arrives
+//!   PROBE_EXPECT_SHARE=1        check that someone's shared screen arrives
+//! `call-probe place` is the same check of a call we place: it calls the one
+//! account PROBE_TO names (an object id; required), waits for it to ring
+//! there and be answered, then keeps and checks the call as `answer` does.
 //! The session is the one under XDG_CONFIG_HOME, so a test account's is a
 //! directory of its own. Its microphone is the tone unless PROBE_MIC says.
 
@@ -43,8 +47,8 @@ async fn main() -> Result<()> {
     // Two rustls providers are in the graph; pick ring (see main.rs).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let first = std::env::args().nth(1).context("usage: call-probe <meeting-link | thread-id | callee-mri> | answer")?;
-    if first == "answer" {
-        let passed = answer().await?;
+    if first == "answer" || first == "place" {
+        let passed = if first == "answer" { answer().await? } else { place().await? };
         std::process::exit(if passed { 0 } else { 1 });
     }
     let target = Target::parse(&first)?;
@@ -253,14 +257,75 @@ async fn answer() -> Result<bool> {
         }
     }
 
-    // Kept for `hold` seconds: the state each second, the audio counted
-    // over the whole of it and over its last ten seconds, and what was
-    // asked for on the way (a mute, the camera, a share).
+    Ok(hold_and_report(call, state, checks, before, mic, hold).await)
+}
+
+/// `call-probe place`: call the one test account named, wait for its
+/// answer, keep the call and report. `Ok(true)` when every check passed.
+async fn place() -> Result<bool> {
+    let account = std::env::var("PROBE_ACCOUNT").context("PROBE_ACCOUNT is not set: name the test account's object id, so this never calls as anyone else")?;
+    let to = object_id(&std::env::var("PROBE_TO").context("PROBE_TO is not set: name the object id of the one test account that is called")?);
+    let session = Session::load()?.context("no saved session under XDG_CONFIG_HOME; sign the test account in first")?;
+    if object_id(&session.user_id) != object_id(&account) {
+        anyhow::bail!("the saved session is not the account PROBE_ACCOUNT names; nobody was called. Point XDG_CONFIG_HOME at the test account's own directory.");
+    }
+    if to.is_empty() || to == object_id(&account) {
+        anyhow::bail!("PROBE_TO names nobody to call (it is empty, or the caller's own account); nobody was called.");
+    }
+    let (my_id, my_name) = (session.user_id.clone(), session.display_name.clone().unwrap_or_default());
+    let tokens = Arc::new(TokenManager::new(session));
+    let (answer_wait, hold) = (env_secs("PROBE_RING_WAIT", 60), env_secs("PROBE_HOLD", 30));
+    let mic = match std::env::var("PROBE_MIC").as_deref() {
+        Ok("silence") => MicSource::Silence,
+        Ok("default") => MicSource::Default,
+        _ => MicSource::Tone,
+    };
+    println!("signed in as {my_name}; placing the call");
+    let mut checks: Vec<Check> = Vec::new();
+    let before = teams_call::call::media::audio_counts();
+    let placed = tokio::time::Instant::now();
+    let call = join_call(tokio::runtime::Handle::current(), tokens, my_id, my_name, Target::Mri(format!("8:orgid:{to}")), MediaOptions { mic, ..MediaOptions::default() }, Some(teams_call::call::CallingSession::new()));
+    let mut state = call.state_watch();
+    // It rings at the other end, then is answered there.
+    let mut rang = None;
+    let connected = loop {
+        let now = state.borrow().clone();
+        match now {
+            CallState::Ringing if rang.is_none() => rang = Some(placed.elapsed()),
+            CallState::Connected => break Ok(placed.elapsed()),
+            CallState::Ended | CallState::Failed(_) => break Err(format!("{now:?}")),
+            _ => {}
+        }
+        if tokio::time::timeout_at(placed + Duration::from_secs(answer_wait), state.changed()).await.is_err() {
+            break Err(format!("not answered {answer_wait}s after it was placed"));
+        }
+    };
+    checks.push(match rang {
+        Some(took) => Check { name: "ring", passed: true, detail: format!("rang at the other end {:.1}s after it was placed", took.as_secs_f32()) },
+        None => Check { name: "ring", passed: false, detail: "the other end was never said to be ringing".to_string() },
+    });
+    match connected {
+        Ok(took) => checks.push(Check { name: "answer", passed: true, detail: format!("answered and connected {:.1}s after it was placed", took.as_secs_f32()) }),
+        Err(why) => {
+            checks.push(Check { name: "answer", passed: false, detail: why });
+            call.leave_and_wait().await;
+            return Ok(report(&checks));
+        }
+    }
+    Ok(hold_and_report(call, state, checks, before, mic, hold).await)
+}
+
+/// The call kept for `hold` seconds: the state each second, the audio
+/// counted over the whole of it and over its last ten seconds, and what
+/// was asked for on the way (a mute, the camera, a share). Then left, and
+/// the checks printed: `true` when all passed.
+async fn hold_and_report(call: teams_call::call::CallHandle, state: tokio::sync::watch::Receiver<CallState>, mut checks: Vec<Check>, before: teams_call::call::media::AudioCounts, mic: MicSource, hold: u64) -> bool {
     use teams_call::call::media::{audio_counts, CameraSource, LOCAL_PREVIEW, LOCAL_SHARE, REMOTE_SHARE};
     let at = |name: &str| std::env::var(name).ok().and_then(|s| s.parse::<u64>().ok());
     let (mute_after, share_after) = (at("PROBE_MUTE_AFTER"), at("PROBE_SHARE_AFTER"));
     let camera = std::env::var("PROBE_CAMERA").is_ok();
     let expect_video = std::env::var("PROBE_EXPECT_VIDEO").is_ok();
+    let expect_share = std::env::var("PROBE_EXPECT_SHARE").is_ok();
     if camera {
         call.set_camera(Some((CameraSource::TestPattern, Default::default())));
     }
@@ -336,8 +401,11 @@ async fn answer() -> Result<bool> {
             None => Check { name: "video in", passed: false, detail: "no camera's frame was decoded".to_string() },
         });
     }
+    if expect_share {
+        checks.push(Check { name: "share in", passed: made(REMOTE_SHARE) >= 10, detail: format!("{} frames of a shared screen decoded", made(REMOTE_SHARE)) });
+    }
     call.leave_and_wait().await;
-    Ok(report(&checks))
+    report(&checks)
 }
 
 /// Print the checks and the verdict; `true` when all passed.

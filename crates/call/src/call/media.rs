@@ -324,6 +324,11 @@ pub struct MediaOptions {
     pub remote_offer: Option<String>,
     /// The video sections to offer (an answered offer brings its own).
     pub slots: VideoSlots,
+    /// The ssrcs the offerer says each of its sections sends on, by
+    /// section (`sdp::ssrc_ranges` of the offer in the dialect, which the
+    /// standard SDP in `remote_offer` no longer has): how a server's
+    /// stream is told to be one section's and not another's.
+    pub remote_ranges: Vec<(u32, u32)>,
     /// Record the call through this (see `call::record`), when set.
     pub recorder: Option<crate::call::record::Recorder>,
 }
@@ -459,6 +464,12 @@ pub struct RustMedia {
     answered_mids: Option<Vec<String>>,
     /// Every section's mid as the engine has it, in the description's order.
     section_mids: Vec<String>,
+    /// And as the wire has it: the offerer's where we answered, which the
+    /// engine took for its own; the numbers our offer is sent with where
+    /// we placed the call (`sdp::with_section_mids`); and whatever the
+    /// peer has since named a section (the web client gives its share's
+    /// a new one each time it shares).
+    wire_mids: Mutex<Vec<String>>,
 
     recorder: Option<crate::call::record::Recorder>,
     cmd_tx: mpsc::Sender<Cmd>,
@@ -658,6 +669,12 @@ impl RustMedia {
         };
         let answered_mids = opts.remote_offer.is_some().then(|| video_mids.iter().map(|mid| mid.to_string()).collect());
         let section_mids = crate::call::sdp::section_mids(opts.remote_offer.as_deref().unwrap_or(&offer_text));
+        let offered_ranges = opts.remote_ranges.clone();
+        // (An offer of ours goes out numbered by place: `sdp::shape`.)
+        let wire_mids = match opts.remote_offer.is_some() || slots.for_meeting() {
+            true => section_mids.clone(),
+            false => (0..section_mids.len()).map(|i| i.to_string()).collect(),
+        };
         let peer = Mutex::new(opts.remote_offer.as_deref().and_then(crate::call::sdp::fingerprint));
         let (mcp_tx, mcp_rx) = tokio::sync::mpsc::unbounded_channel::<McpEvent>();
         let (devices_tx, devices_rx) = mpsc::channel::<(Option<String>, Option<String>)>();
@@ -702,6 +719,7 @@ impl RustMedia {
                         audio_mid: mid,
                         video_mids,
                         slots,
+                        offered_ranges,
                         data_cid,
                         mcp_tx,
                         pending,
@@ -750,6 +768,7 @@ impl RustMedia {
             slots,
             answered_mids,
             section_mids,
+            wire_mids: Mutex::new(wire_mids),
             recorder,
             cmd_tx,
             peer,
@@ -976,8 +995,63 @@ impl RustMedia {
         Ok(self.offer.clone())
     }
 
-    /// Apply the (templated) answer.
+    /// Whether the wire names a section otherwise than the engine does.
+    fn renamed(&self) -> bool {
+        self.wire_mids.lock().is_ok_and(|wire| *wire != self.section_mids)
+    }
+
+    /// The peer's description (standard SDP) as the engine is to read it:
+    /// its sections under the engine's names for them, by place (what it
+    /// calls them is kept for [`Self::on_the_wire`]), and, where the names
+    /// differ, without the extension by which a packet names its section.
+    /// A meeting's is left as it is: its server is offered our names.
+    fn for_engine(&self, standard: &str) -> String {
+        use crate::call::sdp;
+        if self.slots.for_meeting() {
+            return standard.to_string();
+        }
+        if let Ok(mut wire) = self.wire_mids.lock() {
+            for (place, named) in sdp::section_mids(standard).into_iter().enumerate().filter(|(_, named)| !named.is_empty()) {
+                if let Some(known) = wire.get_mut(place) {
+                    *known = named;
+                }
+            }
+        }
+        let read = sdp::with_section_mids(standard, &self.section_mids);
+        if self.renamed() { sdp::without_mid_extension(&read) } else { read }
+    }
+
+    /// A description of ours (the engine's, standard or in the dialect)
+    /// with its sections named as the wire names them.
+    pub fn on_the_wire(&self, ours: &str) -> String {
+        match (self.slots.for_meeting(), self.wire_mids.lock()) {
+            (false, Ok(wire)) => crate::call::sdp::with_section_mids(ours, &wire),
+            _ => ours.to_string(),
+        }
+    }
+
+    /// Apply the peer's answer to an offer of ours made mid-call
+    /// ([`Self::offer_video`]): standard SDP, read as its offers are.
+    pub fn set_peer_answer(&self, standard: &str) -> Result<()> {
+        let (answer, _) = crate::call::sdp::revive_rejected(&self.for_engine(standard), &self.section_mids);
+        self.cmd_tx.send(Cmd::Answer(answer)).map_err(|_| anyhow::anyhow!("media engine is gone"))
+    }
+
+    /// Apply the (templated) answer. In a call between two people, a video
+    /// section the other client rejected stays the engine's as an inactive
+    /// one (the web client rejects our share's until one is offered), and
+    /// where the wire's names are not the engine's the engine is shown no
+    /// way to name a packet's section.
     pub fn set_answer(&self, answer_sdp: &str) -> Result<()> {
+        let kept;
+        let answer_sdp = match self.slots.for_meeting() {
+            true => answer_sdp,
+            false => {
+                let (revived, _) = crate::call::sdp::revive_rejected(answer_sdp, &self.section_mids);
+                kept = if self.renamed() { crate::call::sdp::without_mid_extension(&revived) } else { revived };
+                kept.as_str()
+            }
+        };
         if let Ok(mut peer) = self.peer.lock() {
             *peer = crate::call::sdp::fingerprint(answer_sdp);
         }
@@ -1002,7 +1076,7 @@ impl RustMedia {
     /// are returned, for the answer on the wire to reject them
     /// (`sdp::reject_sections`).
     pub async fn answer_in_place(&self, offer: String) -> Result<(String, Vec<usize>)> {
-        let (offer, rejected) = crate::call::sdp::revive_rejected(&offer, &self.section_mids);
+        let (offer, rejected) = crate::call::sdp::revive_rejected(&self.for_engine(&offer), &self.section_mids);
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.cmd_tx.send(Cmd::Offer(offer, tx)).map_err(|_| anyhow::anyhow!("media engine is gone"))?;
         let answer = rx.await.context("the media engine stopped before answering")??;
@@ -1143,6 +1217,8 @@ struct NetLoop {
     audio_mid: Mid,
     video_mids: Vec<Mid>,
     slots: VideoSlots,
+    /// Each section's ssrc range as the offer we answered gave it.
+    offered_ranges: Vec<(u32, u32)>,
     /// Our media control plane channel; none when answering an offer.
     data_cid: Option<ChannelId>,
     mcp_tx: tokio::sync::mpsc::UnboundedSender<McpEvent>,
@@ -1344,6 +1420,7 @@ fn net_loop(n: NetLoop) {
         audio_mid: mid,
         video_mids,
         slots,
+        offered_ranges,
         data_cid,
         mcp_tx,
         mut pending,
@@ -1382,7 +1459,10 @@ fn net_loop(n: NetLoop) {
     // Each answered section's `x-ssrc-range` (audio first, then the video
     // slots): the SFU's actual ssrcs fall inside their section's range (1002
     // in 1001..1100), which tells a camera slot's packets from another's.
-    let mut rx_ranges: Vec<(u32, u32)> = Vec::new();
+    // A call we answered has them from its offer: without, a screen shared
+    // in a group call we answered was taken for the first camera's
+    // (2026-12-09).
+    let mut rx_ranges: Vec<(u32, u32)> = offered_ranges;
     let mut last_csrcs: Vec<u32> = Vec::new();
     let mut last_talkers: Option<Vec<u32>> = None;
     let talkers_to = recorder.clone();
@@ -1669,6 +1749,12 @@ fn net_loop(n: NetLoop) {
                         .context("the peer's new offer")
                         .and_then(|offer| rtc.sdp_api().accept_offer(offer).context("answering the peer's new offer"))
                         .map(|answer| answer.to_sdp_string());
+                    if answered.is_ok() {
+                        let declared = expect_peer_streams(&mut rtc, &text, mid, &video_mids);
+                        if declared > 0 {
+                            log::info!("rx streams: {declared} of the peer's new offer declared");
+                        }
+                    }
                     // An offer of ours still out is void now.
                     pending = None;
                     let _ = reply.send(answered);
@@ -1678,9 +1764,10 @@ fn net_loop(n: NetLoop) {
                     let share_mid = video_mids.get(slots.share().wrapping_sub(1)).copied();
                     // The camera's section as it is, made to send where it
                     // does not; the share's sending alone, or nothing.
+                    // (The web client offers its camera's section to send and
+                    // receive, whether or not the other's is on.)
                     let camera_wanted = camera_mid.filter(|_| camera).and_then(|mid| match rtc.media(mid)?.direction() {
-                        Direction::RecvOnly => Some((mid, Direction::SendRecv)),
-                        Direction::Inactive => Some((mid, Direction::SendOnly)),
+                        Direction::RecvOnly | Direction::Inactive => Some((mid, Direction::SendRecv)),
                         Direction::SendRecv | Direction::SendOnly => None,
                     });
                     let share_wanted = share_mid.map(|mid| (mid, if share { Direction::SendOnly } else { Direction::Inactive }));
@@ -2212,6 +2299,46 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         None
     };
     Ok(AudioStreams { _out: out, _in: input, _tone: tone })
+}
+
+/// Tell the engine which section each stream the peer's description names
+/// belongs to (`a=ssrc:` lines, a retransmission's by its
+/// `a=ssrc-group:FID`), by the section's place: the audio's first, then
+/// the video sections in order. The engine places a packet by its ssrc
+/// where it knows it, else by the section the packet names; a peer's
+/// packets name the wire's sections, which in a call we placed are not
+/// the engine's. Returns how many streams were new.
+fn expect_peer_streams(rtc: &mut Rtc, description: &str, audio: Mid, videos: &[Mid]) -> usize {
+    let mut sections: Vec<(Vec<u32>, Vec<(u32, u32)>)> = Vec::new();
+    for line in description.lines() {
+        if line.starts_with("m=") {
+            sections.push((Vec::new(), Vec::new()));
+            continue;
+        }
+        let Some((ssrcs, pairs)) = sections.last_mut() else { continue };
+        if let Some(pair) = line.strip_prefix("a=ssrc-group:FID ") {
+            let named: Vec<u32> = pair.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            if let [main, resend] = named[..] {
+                pairs.push((main, resend));
+            }
+        } else if let Some(ssrc) = line.strip_prefix("a=ssrc:").and_then(|l| l.split_whitespace().next()?.parse::<u32>().ok()) {
+            if !ssrcs.contains(&ssrc) {
+                ssrcs.push(ssrc);
+            }
+        }
+    }
+    let mut declared = 0;
+    for (place, (ssrcs, pairs)) in sections.iter().enumerate() {
+        let Some(mid) = (if place == 0 { Some(audio) } else { videos.get(place - 1).copied() }) else { continue };
+        for ssrc in ssrcs.iter().filter(|ssrc| !pairs.iter().any(|(_, resend)| resend == *ssrc)) {
+            if rtc.direct_api().stream_rx(&(*ssrc).into()).is_none() {
+                let resend = pairs.iter().find(|(main, _)| main == ssrc).map(|(_, resend)| (*resend).into());
+                rtc.direct_api().expect_stream_rx((*ssrc).into(), resend, mid, None);
+                declared += 1;
+            }
+        }
+    }
+    declared
 }
 
 /// The tone's next 20 ms, going on from `phase`.
