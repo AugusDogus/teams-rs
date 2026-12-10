@@ -89,11 +89,43 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .on_press(|s: &mut Teams| s.open_calendar_find())
         .build(k)
         .key("cal-find-open");
-    let agenda = Button::new(if width >= 860.0 { "Agenda" } else { "" })
-        .icon(&icons::LAYOUT_LIST).help("Calendar agenda")
+    // What needs settling in the days shown: the meetings that share a
+    // time, counted beside the way to the agenda, which groups them (the
+    // GPUI app's `cal-conflicts`). Where the bar is short of room the
+    // agenda's own button says the count.
+    let open = s.m.read().prefs.calendar_agenda_open.unwrap_or(false);
+    let conflicts = s.calendar_conflicts();
+    let said = if conflicts == 1 { "1 conflict".to_owned() } else { format!("{conflicts} conflicts") };
+    let roomy = width >= 860.0;
+    let conflict = (conflicts > 0 && roomy).then(|| {
+        k.interactive(row().h(26.0).px(9.0).gap(5.0).items_center().radius(7.0))
+            .key("cal-conflicts")
+            .role("button")
+            .label(said.clone())
+            .help("Meetings that share a time: see them in the agenda")
+            .child(rune::icon(&icons::INFO, 13.0).color(t.warning))
+            // (In words where the bar has the room; the number alone
+            // before that, so the space that moves the window stays.)
+            .child(rune::text(if width >= 1040.0 { said.clone() } else { conflicts.to_string() }).font(k.ty.small).color(t.warning))
+            .on_press(|s: &mut Teams| {
+                if !s.m.read().prefs.calendar_agenda_open.unwrap_or(false) {
+                    s.toggle_calendar_agenda();
+                }
+            })
+    });
+    let agenda_tip = match (open, conflicts) {
+        (true, _) => "Hide agenda (A)".to_owned(),
+        (false, 0) => "Show agenda (A)".to_owned(),
+        (false, 1) => "Open agenda (A) \u{b7} 1 scheduling conflict".to_owned(),
+        (false, n) => format!("Open agenda (A) \u{b7} {n} scheduling conflicts"),
+    };
+    let agenda = Button::new(if roomy { "Agenda" } else { "" })
+        .icon(&icons::LAYOUT_LIST).help(agenda_tip)
         .variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular)
-        .expanded(s.m.read().prefs.calendar_agenda_open.unwrap_or(false))
+        .expanded(open)
         .on_press(|s: &mut Teams| s.toggle_calendar_agenda()).build(k).key("cal-agenda-toggle").label("Calendar agenda");
+    let agenda = row().items_center().gap(4.0).child(agenda)
+        .children((!roomy && conflicts > 0).then(|| rune::text(said).key("cal-agenda-conflicts").font(k.ty.small).color(t.warning)));
     let list = {
         let button = IconButton::new(&icons::SLIDERS)
             .variant(IconButtonVariant::GhostMuted)
@@ -106,7 +138,10 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         // Open as the press goes down, at the press (the GPUI app's).
         crate::menus::opens_on_press_down(button, |s: &mut Teams, at| s.open_calendars_menu_at(at), |s: &Teams| s.ui.layers.calendars_menu.is_some())
     };
-    row().key("cal-controls").gap(4.0).items_center().children((width >= 660.0).then_some(views))
+    // (The count leads the group, which hangs from the bar's right end:
+    // a week with conflicts then moves none of the controls after it. The
+    // GPUI app's stands after its views, which shift with it.)
+    row().key("cal-controls").gap(4.0).items_center().children(conflict).children((width >= 660.0).then_some(views))
         .child(find).child(agenda).child(new).child(list)
 }
 

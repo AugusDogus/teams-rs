@@ -784,3 +784,36 @@ mod call_screens {
         assert!(name[0] + name[2] <= decline[0], "the name ends before Decline: {name:?} {decline:?}");
     }
 }
+
+#[test]
+fn k17_the_top_bar_counts_the_conflicts_in_the_days_shown_and_opens_the_agenda() {
+    // Short of room (the usual window beside its sidebar), the agenda's
+    // own button says the count.
+    let narrow = shown(CalView::WorkWeek);
+    let conflicts = narrow.state.calendar_conflicts();
+    assert!(conflicts > 0, "the fixture week has meetings that share a time");
+    let said = if conflicts == 1 { "1 conflict".to_owned() } else { format!("{conflicts} conflicts") };
+    assert!(narrow.find("cal-conflicts").is_none());
+    assert_eq!(text_of(&narrow, "cal-agenda-conflicts"), said);
+    // With room, a count of its own beside the way to the agenda.
+    let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (1280.0, 800.0));
+    settle(&mut rt);
+    assert!(rt.find("cal-agenda-conflicts").is_none());
+    let pill = element(&rt, "cal-conflicts");
+    assert_eq!(pill.label.as_deref(), Some(said.as_str()));
+    assert_eq!(pill.help.as_deref(), Some("Meetings that share a time: see them in the agenda"));
+    let agenda = element(&rt, "cal-agenda-toggle");
+    assert!(agenda.help.as_deref().is_some_and(|tip| tip.starts_with("Open agenda (A) \u{b7} ") && tip.contains("scheduling conflict")), "{:?}", agenda.help);
+    // A press opens the agenda, and never closes it.
+    tap(&mut rt, "cal-conflicts");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.calendar_agenda_open, Some(true));
+    assert_eq!(element(&rt, "cal-agenda-toggle").help.as_deref(), Some("Hide agenda (A)"));
+    tap(&mut rt, "cal-conflicts");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.calendar_agenda_open, Some(true));
+    // A week with nothing sharing a time has no count.
+    let quiet = shown_with(CalView::WorkWeek, |events| events.clear());
+    assert!(quiet.find("cal-conflicts").is_none() && quiet.find("cal-agenda-conflicts").is_none());
+    assert_eq!(element(&quiet, "cal-agenda-toggle").help.as_deref(), Some("Show agenda (A)"));
+}
