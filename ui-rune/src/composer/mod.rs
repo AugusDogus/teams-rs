@@ -58,7 +58,9 @@ pub struct Composer {
     pub edit: TextEdit,
     pub stash_selection: Option<usize>,
     pub completed_shortcode: Option<String>,
-    pub suggestions_open: bool,
+    /// The list of several drafts shows none of them whole (Escape, a
+    /// press on the one shown, an Insert).
+    pub suggestions_folded: bool,
     pub previewed_suggestion: Option<String>,
     pub pending_suggestion: Option<suggested::Insert>,
     pub unreached_suggestion: Option<String>,
@@ -360,7 +362,7 @@ impl Teams {
         c.picker = None;
         c.stash_selection = None;
         c.completed_shortcode = None;
-        c.suggestions_open = false;
+        c.suggestions_folded = false;
         c.previewed_suggestion = None;
         c.pending_suggestion = None;
         c.unreached_suggestion = None;

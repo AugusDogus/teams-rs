@@ -45,7 +45,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let id = model.open_id(pane)?;
     let inbox = &model.compose.suggested;
     let composer = s.composer(pane);
-    let drafts: Vec<_> = inbox.waiting(id).collect();
+    let drafts = s.suggestion_list(pane);
     let warning = inbox.changes.get(id);
     let feedback = composer
         .draft_feedback
@@ -69,21 +69,88 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     if let Some(change) = warning {
         panel = panel.child(change_row(pane, change, t));
     }
-    if let Some((first, rest)) = drafts.split_first() {
-        let source = inbox.feed.as_ref().map_or("Draft feed", |feed| feed.source.as_str());
-        let channel = id.contains("@thread.tacv2") && pane != Pane::Thread;
-        panel = panel.child(draft_row(first, rest.len(), pane, source, channel, composer.suggestions_open, t));
-        if composer.suggestions_open && !rest.is_empty() {
-            panel = panel.children(rest.iter().map(|draft| draft_row(draft, 0, pane, source, channel, false, t)));
+    let source = inbox.feed.as_ref().map_or("Draft feed", |feed| feed.source.as_str());
+    let channel = id.contains("@thread.tacv2") && pane != Pane::Thread;
+    if drafts.len() > 1 {
+        // Several: every one a row, in the order to send them, the one
+        // pressed shown whole under its row (the first until one is).
+        let shown = (!composer.suggestions_folded).then(|| composer.previewed_suggestion.as_deref().filter(|id| drafts.iter().any(|draft| draft.id == *id)).unwrap_or(drafts[0].id.as_str()));
+        let held = inbox.in_box.get(id).map(String::as_str);
+        let head = format!("{} drafts from {source}, in the order of the messages they answer", drafts.len());
+        panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.tertiary).pl(6.0).pb(2.0));
+        for (n, draft) in drafts.iter().enumerate() {
+            let open = shown == Some(draft.id.as_str());
+            panel = panel.child(picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, t));
+            if open {
+                panel = panel.child(preview(&draft.text, t).pl(26.0).pb(4.0));
+            }
         }
-        if let Some(draft) = drafts
-            .iter()
-            .find(|draft| composer.previewed_suggestion.as_deref() == Some(draft.id.as_str()))
-        {
-            panel = panel.child(preview(&draft.text, t));
+    } else if let Some(first) = drafts.first() {
+        panel = panel.child(draft_row(first, 0, pane, source, channel, false, t));
+        if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
+            panel = panel.child(preview(&first.text, t));
         }
     }
     Some(super::super::view::attached_banner(t, panel))
+}
+
+/// One of several drafts: its place in the order, what it says (its
+/// title, else its first words) over the message it answers (who, when
+/// and its words), Insert (or that it is the one in the box) and the
+/// cross. A press shows it whole under the row and takes the transcript
+/// to the message it answers; a press on the one shown folds it.
+#[allow(clippy::too_many_arguments)]
+fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane, open: bool, in_box: bool, channel: bool, t: &Look) -> El {
+    let answers = match &draft.reply_to {
+        Some(target) => match s.message_in(pane, target) {
+            Some(message) => {
+                let said = teams_core::util::html_to_text(&message.html).split_whitespace().collect::<Vec<_>>().join(" ");
+                let who = if message.from_me { "you".to_owned() } else { t.shown(&message.sender).into_owned() };
+                // (A message of pictures alone has no words to show.)
+                if said.is_empty() { format!("Answers {who}, {} (a picture or a file)", message.time) } else { format!("Answers {who}, {}: {said}", message.time) }
+            }
+            None => "Answers an earlier message (press to go to it)".to_owned(),
+        },
+        None if channel => "A new post".to_owned(),
+        None => "A new message".to_owned(),
+    };
+    let summary = draft.summary();
+    let (uid, target) = (draft.id.clone(), draft.reply_to.clone());
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(summary.clone()).font(t.kit.ty.text_xsmall_medium).color(t.text).truncate())
+        .child(text(answers.clone()).key(format!("suggestion-answers-{}", draft.id)).font(t.kit.ty.text_xsmall).color(t.secondary).truncate());
+    let title = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(36.0)
+        .px(6.0)
+        .gap(8.0)
+        .items_center()
+        .radius(t.kit.radius.md)
+        .role("button")
+        .label(format!("Draft {} of {of}. {summary}. {answers}", n + 1))
+        .child(text(format!("{}", n + 1)).font(t.kit.ty.text_xsmall_medium).color(t.secondary).w(12.0))
+        .child(words)
+        .on_press(move |s: &mut Teams| {
+            let composer = s.composer_mut(pane);
+            composer.suggestions_folded = open;
+            composer.previewed_suggestion = Some(uid.clone());
+            if let (false, Some(target)) = (open, &target) {
+                s.show_suggestion_target(pane, target);
+            }
+        });
+    let title = if open { title.fill(t.overlay) } else { t.kit.interactive(title) };
+    let id = draft.id.clone();
+    let act = if in_box {
+        text("In the box").key(format!("suggestion-in-box-{}", draft.id)).font(t.kit.ty.text_xsmall).color(t.tertiary).px(8.0)
+    } else {
+        action("Insert", ButtonVariant::Outline, t).key(format!("suggestion-insert-{}", draft.id)).on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
+    };
+    let id = draft.id.clone();
+    let dismiss = cross("Dismiss draft", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
+    row().key(format!("suggestion-{}", draft.id)).gap(4.0).items_center().child(title).child(act).child(dismiss)
 }
 
 fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, channel: bool, open: bool, t: &Look) -> El {
@@ -117,11 +184,7 @@ fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, chan
                 .font(t.kit.ty.text_xsmall).color(t.secondary)
         }))
         .on_press(move |s: &mut Teams| {
-            if more > 0 {
-                let composer = s.composer_mut(pane);
-                composer.suggestions_open = !composer.suggestions_open;
-                composer.previewed_suggestion = composer.suggestions_open.then(|| uid.clone());
-            } else if let Some(target) = &target {
+            if let Some(target) = &target {
                 s.show_suggestion_target(pane, target);
             } else {
                 let composer = s.composer_mut(pane);

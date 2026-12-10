@@ -706,6 +706,19 @@ the box's text and in a feed's draft:
 - A draft's preview is drawn as it would be sent (`suggested::view`'s
   `preview`), not as the text typed.
 
+Several drafts for one chat (the same day: "it's difficult to tell
+which draft is which ... I can't swap the text by clicking on a
+different draft ... the oldest message should get a reply first"), in
+the Rune app: every draft is a row of the banner, in the order of the
+messages they answer, oldest first, numbered, each with the message it
+answers under its title (who, when, its words); a press shows it whole
+under its row, as it would be sent, and takes the transcript to that
+message; Insert puts it in the box, in place of another draft still
+there as it was put (the one in the box stays listed, as "In the box"),
+after anything typed otherwise (`suggestion_list`, `picker_row`,
+`place_suggestion`). Seen in an observer copy on the Julian and Henry chat
+with its three drafts from a stand-in feed.
+
 Seen in the official web client, light and dark, on the test accounts'
 own chat (`api-probe note-text`, `scripts/callharness`): Julian's list as
 nested lists (1., a., i.), each answer red under its item; and Augie's

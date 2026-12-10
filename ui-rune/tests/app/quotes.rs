@@ -194,7 +194,7 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     // Two drafts: the list, opened, shows the first one's words.
     rt.update(|s, _| {
         let c = s.composer_mut(Pane::Main);
-        c.suggestions_open = true;
+        c.suggestions_folded = false;
         c.previewed_suggestion = Some(c_first());
     });
     settle(&mut rt);

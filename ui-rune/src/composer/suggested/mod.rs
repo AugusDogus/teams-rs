@@ -292,6 +292,24 @@ impl Teams {
         }
     }
 
+    /// The drafts for `pane`'s chat as its banner lists them: those
+    /// waiting and, where another waits beside it, the one in the box (so
+    /// it can be told from the rest and swapped for one of them), in the
+    /// order of the messages they answer, oldest first, then those that
+    /// answer none. The order to send them in: Augie, 2026-12-10, "the
+    /// oldest message should get a reply first".
+    pub(super) fn suggestion_list(&self, pane: Pane) -> Vec<SuggestedDraft> {
+        let model = self.m.read();
+        let Some(conversation) = model.open_id(pane) else { return Vec::new() };
+        let inbox = &model.compose.suggested;
+        let mut drafts: Vec<SuggestedDraft> = inbox.waiting(conversation).cloned().collect();
+        if !drafts.is_empty() {
+            drafts.extend(inbox.in_box.get(conversation).and_then(|id| inbox.find(id)).filter(|draft| draft.is_for(conversation)).cloned());
+        }
+        drafts.sort_by_key(|draft| (draft.reply_to.is_none(), draft.reply_to.as_deref().and_then(|id| id.parse::<u64>().ok()).unwrap_or(u64::MAX)));
+        drafts
+    }
+
     fn suggested_hint(&self, pane: Pane) -> Option<SuggestedDraft> {
         let composer = self.composer(pane);
         if composer.has_content()
@@ -317,8 +335,8 @@ impl Teams {
     }
 
     pub(super) fn hush_suggestion(&mut self, pane: Pane) -> bool {
-        if self.composer(pane).suggestions_open {
-            self.composer_mut(pane).suggestions_open = false;
+        if !self.composer(pane).suggestions_folded && self.suggestion_list(pane).len() > 1 {
+            self.composer_mut(pane).suggestions_folded = true;
             return true;
         }
         let Some(draft) = self.suggested_hint(pane) else { return false };
@@ -461,7 +479,20 @@ impl Teams {
             self.show_toast(pane, "Finish the current edit or send before inserting the draft.".into());
             return;
         }
-        let previous = composer.edit.text.trim_end();
+        // Another draft in the box, as it was put there: this one takes
+        // its place (pressing through the drafts of a chat swaps them);
+        // anything typed stays, and the draft goes after it.
+        let swapped = {
+            let model = self.m.read();
+            let inbox = &model.compose.suggested;
+            inbox
+                .in_box
+                .get(&conversation)
+                .filter(|held| *held != &draft.id)
+                .and_then(|held| Some((inbox.placed.get(held)?.clone(), inbox.find(held).and_then(|held| held.reply_to.clone()))))
+                .filter(|(words, _)| composer.edit.text.trim() == words.trim())
+        };
+        let previous = if swapped.is_some() { "" } else { composer.edit.text.trim_end() };
         let mut words = if previous.is_empty() {
             draft.text.trim().to_owned()
         } else {
@@ -485,10 +516,13 @@ impl Teams {
         }
         composer.staged.files.extend(attachments.files);
         composer.replace_text(&words);
+        if let Some((_, reply_to)) = &swapped {
+            clear_suggestion_reply(composer, reply_to.as_deref());
+        }
         if let Some(reply) = target.reply {
             composer.context = Context::Reply(reply);
         }
-        composer.suggestions_open = false;
+        composer.suggestions_folded = true;
         composer.unreached_suggestion = None;
         {
             let mut model = self.m.write();
