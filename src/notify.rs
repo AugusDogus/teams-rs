@@ -4,6 +4,8 @@
 //! (XDG notifications over D-Bus on Linux).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
@@ -20,6 +22,18 @@ pub const CALL_SOUNDS: [(&str, &str); 4] = [
     // The ring an incoming call plays (the web app's).
     ("ring", "https://teams.public.onecdn.static.microsoft/evergreen-assets/audio/ring.mp3"),
 ];
+
+/// A sound that plays while this is kept ([`Sound::play_held`]): dropped,
+/// the sound fades out at once. A ring's tone, which is seconds long and
+/// must not play on over the call it rang for.
+#[must_use = "the sound stops when this is dropped"]
+pub struct Held(Arc<AtomicBool>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 /// A decoded sound: interleaved f32 samples.
 pub struct Sound {
@@ -88,13 +102,25 @@ impl Sound {
     /// Play once through the default output device, on its own thread (the
     /// stream lives until the sound has been heard).
     pub fn play(&self) {
+        self.start(Arc::new(AtomicBool::new(false)));
+    }
+
+    /// Play once as [`Self::play`] does, for as long as what is returned
+    /// is kept.
+    pub fn play_held(&self) -> Held {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.start(stop.clone());
+        Held(stop)
+    }
+
+    fn start(&self, stop: Arc<AtomicBool>) {
         let samples = self.samples.clone();
         let (rate, channels) = (self.rate, self.channels);
         let duration = self.duration();
         std::thread::Builder::new()
             .name("notification-sound".into())
             .spawn(move || {
-                if let Err(e) = play_blocking(samples, rate, channels, duration) {
+                if let Err(e) = play_blocking(samples, rate, channels, duration, &stop) {
                     log::warn!("notification sound: {e:#}");
                 }
             })
@@ -102,7 +128,11 @@ impl Sound {
     }
 }
 
-fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: std::time::Duration) -> Result<()> {
+/// How long a sound told to stop takes to fade to nothing (cut dead, it
+/// clicks).
+const FADE: Duration = Duration::from_millis(20);
+
+fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: Duration, stop: &Arc<AtomicBool>) -> Result<()> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let host = cpal::default_host();
     let device = host.default_output_device().context("no output device")?;
@@ -114,17 +144,24 @@ fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: std
     // Position in input frames, advanced per output frame (linear resample).
     let mut pos = 0.0f64;
     let frames_in = samples.len() / in_channels;
+    let fade_step = (1.0 / (out_rate * FADE.as_secs_f64())) as f32;
+    let mut gain = 1.0f32;
+    let stopped = stop.clone();
     let stream = device.build_output_stream(
         config.config(),
         move |out: &mut [f32], _| {
+            let fading = stopped.load(Ordering::Relaxed);
             for frame in out.chunks_mut(out_channels) {
+                if fading {
+                    gain = (gain - fade_step).max(0.0);
+                }
                 let i = pos.floor() as usize;
                 let frac = (pos - i as f64) as f32;
                 for (c, slot) in frame.iter_mut().enumerate() {
                     let ic = c.min(in_channels - 1);
                     let a = samples.get(i * in_channels + ic).copied().unwrap_or(0.0);
                     let b = samples.get((i + 1) * in_channels + ic).copied().unwrap_or(a);
-                    *slot = if i < frames_in { a + (b - a) * frac } else { 0.0 };
+                    *slot = if i < frames_in { (a + (b - a) * frac) * gain } else { 0.0 };
                 }
                 pos += step;
             }
@@ -133,7 +170,15 @@ fn play_blocking(samples: Arc<Vec<f32>>, rate: u32, channels: u16, duration: std
         None,
     )?;
     stream.play()?;
-    std::thread::sleep(duration + std::time::Duration::from_millis(150));
+    let end = Instant::now() + duration + Duration::from_millis(150);
+    while Instant::now() < end {
+        if stop.load(Ordering::Relaxed) {
+            // The fade, and the device's own buffer of it.
+            std::thread::sleep(FADE + Duration::from_millis(80));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     Ok(())
 }
 

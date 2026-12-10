@@ -24,11 +24,14 @@ fn c_ids(pair: &str) -> Vec<String> {
 }
 
 /// A call placed to us, ringing: its push, the handle attached to it (rung,
-/// awaiting accept or reject), and when the tone last played.
+/// awaiting accept or reject), when the tone last played, and the tone
+/// itself, which stops as the ring goes (answered, declined, given up): it
+/// is seconds long.
 pub(super) struct IncomingRing {
     pub(super) invite: crate::call::IncomingCall,
     pub(super) handle: CallHandle,
     rang_at: std::time::Instant,
+    tone: Option<crate::notify::Held>,
 }
 
 impl AppRoot {
@@ -332,8 +335,8 @@ impl AppRoot {
         );
         let mut state = handle.state_watch();
         let call_id = invite.call_id.clone();
-        self.play_call_sound("ring");
-        self.incoming = Some(IncomingRing { invite, handle, rang_at: std::time::Instant::now() });
+        let tone = self.ring_tone();
+        self.incoming = Some(IncomingRing { invite, handle, rang_at: std::time::Instant::now(), tone });
         self.start_call_tick(cx);
         cx.notify();
         // The caller gave up, or the attach failed: the ring stops.
@@ -382,12 +385,24 @@ impl AppRoot {
 
     /// Ring again once the tone has played out, while the call rings.
     pub(super) fn tick_ring(&mut self) {
-        let Some(ring) = self.incoming.as_mut() else { return };
-        let tone = self.call_sounds.get("ring").map(|s| s.duration()).unwrap_or(Duration::from_secs(3));
-        if ring.rang_at.elapsed() >= tone + Duration::from_millis(600) {
-            ring.rang_at = std::time::Instant::now();
-            self.play_call_sound("ring");
+        let length = self.call_sounds.get("ring").map(|s| s.duration()).unwrap_or(Duration::from_secs(3));
+        if !self.incoming.as_ref().is_some_and(|r| r.rang_at.elapsed() >= length + Duration::from_millis(600)) {
+            return;
         }
+        let tone = self.ring_tone();
+        if let Some(ring) = self.incoming.as_mut() {
+            ring.rang_at = std::time::Instant::now();
+            ring.tone = tone;
+        }
+    }
+
+    /// The ring's tone begun, when it has loaded and sounds are on: it
+    /// sounds while the ring keeps what this gives.
+    fn ring_tone(&self) -> Option<crate::notify::Held> {
+        if !self.prefs.notification_sound {
+            return None;
+        }
+        self.call_sounds.get("ring").map(|s| s.play_held())
     }
 
     /// The ringing card at the top of the main window: who is calling, and

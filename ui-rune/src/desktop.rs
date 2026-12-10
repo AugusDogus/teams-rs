@@ -426,6 +426,9 @@ impl Teams {
                 s.play();
             }
         }));
+        if let Some(ring) = self.svc.desktop.call_sounds.get(&CallSound::Ring).cloned() {
+            self.m.write().call.sounds.ringer = Some(Box::new(move || Box::new(ring.play_held())));
+        }
     }
 
     /// A meeting reminder's sound: the notification sound (Teams' set has

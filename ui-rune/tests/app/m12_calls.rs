@@ -387,6 +387,57 @@ fn a_ringing_call_rings_again_after_its_tone_until_answered_or_given_up() {
 }
 
 #[test]
+fn a_rings_tone_stops_as_the_ring_does() {
+    // The tone is seven seconds long, and played on over a call answered
+    // three seconds into it (2026-12-09).
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use teams_rune::call::link::FakeCall;
+    struct Sounding(Rc<Cell<i32>>);
+    impl Drop for Sounding {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+    let rung = |end: &dyn Fn(&mut Runtime<Teams>, &FakeCall, &Cell<i32>)| {
+        let (mut s, _) = calls::calling(2);
+        let sounding = Rc::new(Cell::new(0));
+        let count = sounding.clone();
+        s.m.write().call.sounds.ringer = Some(Box::new(move || {
+            count.set(count.get() + 1);
+            Box::new(Sounding(count.clone()))
+        }));
+        let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
+        let link: std::sync::Arc<dyn teams_rune::call::CallLink> = call.clone();
+        s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), link);
+        let mut rt = shown(s);
+        assert_eq!(sounding.get(), 1, "the tone sounds while the call rings");
+        end(&mut rt, &call, &sounding);
+        assert_eq!(sounding.get(), 0, "and not after");
+    };
+    // Answered.
+    rung(&|rt, _, _| {
+        tap(rt, "incoming-accept");
+        settle(rt);
+        assert!(rt.find("call-surface").is_some());
+    });
+    // Declined.
+    rung(&|rt, _, _| tap(rt, "incoming-decline"));
+    // Given up by the caller.
+    rung(&|rt, call, _| {
+        call.with(|c| c.status = Some(CallStatus::Ended));
+        run_for(rt, 0.2);
+    });
+    // Rung again, one tone at a time.
+    rung(&|rt, _, sounding| {
+        run_to(rt, 3.65);
+        assert_eq!(rt.state.m.read().call.sounds.played, vec![CallSound::Ring, CallSound::Ring]);
+        assert_eq!(sounding.get(), 1);
+        tap(rt, "incoming-decline");
+    });
+}
+
+#[test]
 fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
     let (s, first) = calls::ringing();
     let mut rt = shown(s);

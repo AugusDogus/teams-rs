@@ -209,7 +209,14 @@ pub struct IncomingRing {
     pub rang_at: f64,
     /// Which ring this is in the window, for its timer.
     pub number: u64,
+    /// The tone sounding, which stops as the ring goes (answered,
+    /// declined, given up): it is seconds long.
+    pub tone: Option<Tone>,
 }
+
+/// What keeps a ring's tone sounding: dropped, the tone stops
+/// (teams-desktop's `sound::Held`).
+pub type Tone = Box<dyn std::any::Any>;
 
 /// One of Teams' call sounds (the GPUI app's `notify::CALL_SOUNDS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -233,11 +240,13 @@ impl CallSound {
 }
 
 /// Teams' call sounds: what plays them (teams-desktop's player, which the
-/// integrator connects; none until then), each one's length once loaded,
-/// and what was played, for the ring's repeat and for tests.
+/// integrator connects; none until then) and what sounds a ring's tone
+/// for as long as the ring keeps it, each one's length once loaded, and
+/// what was played, for the ring's repeat and for tests.
 #[derive(Default)]
 pub struct Sounds {
     pub player: Option<Box<dyn Fn(CallSound)>>,
+    pub ringer: Option<Box<dyn Fn() -> Tone>>,
     pub lengths: HashMap<CallSound, f64>,
     pub played: Vec<CallSound>,
 }
@@ -507,8 +516,8 @@ impl Teams {
         self.want_picture(&crate::media::Pic::Avatar(caller_mri.trim_start_matches("8:orgid:").to_owned()));
         self.m.write().call.rings += 1;
         let number = self.m.read().call.rings;
-        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number });
-        self.play_call_sound(CallSound::Ring);
+        let tone = self.ring_tone();
+        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number, tone });
         self.arm_ring();
         self.start_call_tick();
     }
@@ -527,12 +536,14 @@ impl Teams {
     /// rings: it rings nothing.
     pub fn ring_again(&mut self, number: u64) -> bool {
         let now = self.ui.clock.now();
-        {
-            let mut m = self.m.write();
-            let Some(ring) = m.call.incoming.as_mut().filter(|r| r.number == number) else { return false };
-            ring.rang_at = now;
+        if !self.m.read().call.incoming.as_ref().is_some_and(|r| r.number == number) {
+            return false;
         }
-        self.play_call_sound(CallSound::Ring);
+        let tone = self.ring_tone();
+        if let Some(ring) = self.m.write().call.incoming.as_mut() {
+            ring.rang_at = now;
+            ring.tone = tone;
+        }
         self.arm_ring();
         false
     }
@@ -566,14 +577,38 @@ impl Teams {
         }
     }
 
-    /// Play `sound` when sounds are on (the GPUI app's `play_call_sound`).
-    pub fn play_call_sound(&mut self, sound: CallSound) {
-        if !self.m.read().prefs.notification_sound {
-            return;
+    /// The ring's tone begun, when sounds are on: it sounds while the ring
+    /// keeps what this gives.
+    fn ring_tone(&mut self) -> Option<Tone> {
+        if !self.call_sound_due(CallSound::Ring) {
+            return None;
         }
-        self.m.write().call.sounds.played.push(sound);
-        if self.m.read().call.sounds.played.len() > 64 {
-            self.m.write().call.sounds.played.remove(0);
+        let m = self.m.read();
+        let Some(ring) = &m.call.sounds.ringer else {
+            log::debug!("call sound ring: no player in this copy yet");
+            return None;
+        };
+        Some(ring())
+    }
+
+    /// Sounds are on, so `sound` is to play: noted as played.
+    fn call_sound_due(&mut self, sound: CallSound) -> bool {
+        if !self.m.read().prefs.notification_sound {
+            return false;
+        }
+        let mut m = self.m.write();
+        m.call.sounds.played.push(sound);
+        if m.call.sounds.played.len() > 64 {
+            m.call.sounds.played.remove(0);
+        }
+        true
+    }
+
+    /// Play `sound` when sounds are on (the GPUI app's `play_call_sound`).
+    /// The ring is [`Self::ring_tone`]'s, which can be cut off.
+    pub fn play_call_sound(&mut self, sound: CallSound) {
+        if !self.call_sound_due(sound) {
+            return;
         }
         match &self.m.read().call.sounds.player {
             Some(play) => play(sound),
