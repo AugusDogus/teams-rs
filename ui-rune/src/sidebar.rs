@@ -25,9 +25,15 @@ pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
 /// The sidebar's full-height content, pinned into the split pane.
 pub fn view(s: &Teams, t: &Look) -> El {
     let model = s.m.read();
-    let team = (!model.prefs.teams_in_sidebar.unwrap_or(false)).then_some(model.sidebar.team_space.as_deref()).flatten()
-        .and_then(|id| model.sidebar.teams.iter().find(|team| team.id == id));
-    let body = if let Some(agenda) = crate::calendar::agenda::view(s, t) {
+    // A team's space is headed by its name; your own by Search. Beside
+    // the Activity feed the list is what is unread of every space, so no
+    // team heads it (the GPUI app's `sidebar_data`).
+    let team = model.sidebar.shown_team(&model.prefs);
+    let home = team.is_none();
+    // The calendar's month and agenda are your own space's.
+    let agenda = home.then(|| crate::calendar::agenda::view(s, t)).flatten();
+    let unread_only = model.sidebar.unread_only;
+    let body = if let Some(agenda) = agenda {
         agenda
     } else if s.m.read().sidebar.is_empty() && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
@@ -49,16 +55,28 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .key("sidebar-slot")
         .fill(t.sidebar)
         .children(team.map(|team| {
-            col().h(34.0).px(PANE_PAD + 8.0).justify_end()
+            col().key("sidebar-team").h(34.0).px(PANE_PAD + 8.0).justify_end()
                 .child(t.name(&team.name).font(TextStyle::new(14.0, 600.0)).color(t.text).truncate())
         }))
         .child(filter_row(s, t))
-        .children(team.map(|_| text("CHANNELS").font(TextStyle::new(11.0, 600.0).tracking(0.7))
-            .color(t.sidebar_muted).px(PANE_PAD + 8.0).pt(6.0).pb(4.0)))
-        .children(crate::calendar::toolbar::mini_month(s, t))
+        .children(team.map(|_| caption("sidebar-channels", "CHANNELS", t)))
+        .children(home.then(|| crate::calendar::toolbar::mini_month(s, t)).flatten())
+        // Beside the Activity feed the list is what is unread, said so.
+        .children(unread_only.then(|| caption("sidebar-unread", "UNREAD", t)))
+        .children((unread_only && model.sidebar.rows.is_empty()).then(|| {
+            col().key("sidebar-caught-up").px(PANE_PAD + 8.0).pt(6.0).gap(3.0)
+                .child(text("You're all caught up.").font(look::LABEL).color(t.sidebar_text).wrap())
+                .child(text("Chats and channels with something new are listed here.").font(look::SMALL).color(t.tertiary).wrap())
+        }))
         .child(body)
         .children(crate::activity::stack(s, t))
         .child(footer(s, t))
+}
+
+/// A caption over the list (a team's "CHANNELS", "UNREAD" beside the
+/// feed): a section heading's capitals at the rows' text edge.
+fn caption(key: &'static str, label: &'static str, t: &Look) -> El {
+    text(label).key(key).font(TextStyle::new(11.0, 600.0).tracking(0.7)).color(t.sidebar_muted).px(PANE_PAD + 8.0).pt(6.0).pb(4.0)
 }
 
 /// The list's place in a window that is online and has no list yet (a

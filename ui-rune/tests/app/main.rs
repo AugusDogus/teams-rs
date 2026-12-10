@@ -86,6 +86,7 @@ mod p5_input;
 mod p5_input_rune_gaps;
 mod p6_input;
 mod p6_scroll_hands;
+mod parity_sidebar;
 mod wiring_calls;
 mod wiring_motion;
 mod wiring;

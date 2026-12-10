@@ -1,0 +1,353 @@
+//! The sidebar and the Activity view state by state against the GPUI
+//! app's (`src/ui/sidebar.rs`, `src/ui/app/shell.rs`, `activity.rs`), over
+//! the synthetic fixtures: what a row shows when it is unread, open, cut
+//! short, live or drafted for, what heads the list in each space, and
+//! what a press does.
+
+use rune::{Color, ElementInfo, Runtime};
+use teams_model::AppView;
+use teams_rune::look::Look;
+use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, activity, channel, settle, tap, with_activity};
+use teams_rune::{Pane, Teams};
+
+const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
+const TOMAS: &str = "19:fx-me_fx-tomas@unq.gbl.spaces";
+const RELEASE_TRAIN: &str = "19:fx-release-train@thread.v2";
+const ENGINEERING: &str = "19:fx-eng-general@thread.tacv2";
+const OPERATIONS: &str = "19:fx-ops-general@thread.tacv2";
+const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
+const ROTA: &str = "19:fx-ops-rota@thread.tacv2";
+
+fn shown(state: Teams) -> Runtime<Teams> {
+    let mut rt = testing::runtime(state);
+    settle(&mut rt);
+    rt
+}
+
+/// The element keyed `key` inside the element keyed `row`, if built.
+fn part_of(rt: &Runtime<Teams>, row: &str, key: &str) -> Option<ElementInfo> {
+    let path = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(row)).unwrap_or_else(|| panic!("no element keyed {row}")).path;
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && e.path.starts_with(&format!("{path}/")))
+}
+
+fn part(rt: &Runtime<Teams>, row: &str, key: &str) -> ElementInfo {
+    part_of(rt, row, key).unwrap_or_else(|| panic!("no {key} in {row}"))
+}
+
+/// The colour of the first text inside `e` (itself, when it is text).
+fn ink(rt: &Runtime<Teams>, e: &ElementInfo) -> Color {
+    let inside = format!("{}/", e.path);
+    e.text_color.or_else(|| rt.elements().into_iter().find(|c| c.path.starts_with(&inside) && c.text.is_some()).and_then(|c| c.text_color)).unwrap_or_else(|| panic!("no text in {}", e.path))
+}
+
+fn same(a: Color, b: Color) -> bool {
+    (a.r - b.r).abs() < 1e-4 && (a.g - b.g).abs() < 1e-4 && (a.b - b.b).abs() < 1e-4 && (a.a - b.a).abs() < 1e-4
+}
+
+/// The texts drawn inside the element keyed `key`, in order.
+fn texts_in(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    let path = testing::element(rt, key).path;
+    rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/")) || e.path == path).filter_map(|e| e.text).collect()
+}
+
+/// The fixtures with Recent folded and both teams open, so the teams'
+/// rows are in view under the pinned chats.
+fn teams_in_view(mut s: Teams) -> Teams {
+    {
+        let mut m = s.m.write();
+        m.sidebar.expanded.insert("__recent".into(), false);
+        m.sidebar.expanded.insert(ENGINEERING.into(), true);
+        m.sidebar.expanded.insert(OPERATIONS.into(), true);
+    }
+    s.refresh_sidebar();
+    s
+}
+
+/// The fixtures with the rail's teams, a team's space a tile away.
+fn with_rail(mut s: Teams) -> Teams {
+    s.m.write().prefs.teams_in_sidebar = Some(false);
+    s.refresh_sidebar();
+    s
+}
+
+// S11: a chat you have read rests a step greyer; an unread one, and the
+// open one, are bright, and an unread one's preview with it.
+#[test]
+fn an_unread_chat_is_told_by_its_brightness_and_the_open_one_is_as_bright() {
+    let mut rt = shown(testing::fixtures());
+    let t = Look::current();
+    let title = |rt: &Runtime<Teams>, id: &str| ink(rt, &part(rt, &format!("c-{id}"), "row-title"));
+    let preview = |rt: &Runtime<Teams>, id: &str| ink(rt, &part(rt, &format!("c-{id}"), "row-preview"));
+    assert!(same(title(&rt, MIRA), t.sidebar_text), "an unread chat's name in the list's text colour");
+    assert!(same(preview(&rt, MIRA), t.sidebar_text), "and its preview a step brighter");
+    let rested = t.sidebar_text.mix(t.secondary, 0.6);
+    assert!(!same(rested, t.sidebar_text), "the look tells the two apart");
+    assert!(same(title(&rt, TOMAS), rested), "a read chat's name rests greyer");
+    assert!(same(preview(&rt, TOMAS), t.tertiary), "its preview well under the name");
+    // Opened, it is as bright as an unread one.
+    rt.update(|s, tx| s.open_from_sidebar(TOMAS, tx));
+    settle(&mut rt);
+    assert!(same(title(&rt, TOMAS), t.sidebar_text), "the open chat's name is bright");
+}
+
+// S12, S13, S23: the open channel is bright, its team marked as the one
+// you are in, and every name starts in one column.
+#[test]
+fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
+    let rt = shown(teams_in_view(channel()));
+    let t = Look::current();
+    let name = |id: &str| part(&rt, &format!("ch-{id}"), "row-title");
+    // Incidents is open (and muted, with nothing unread): bright all the same.
+    assert!(same(ink(&rt, &name(INCIDENTS)), t.sidebar_text), "the open channel's name");
+    assert!(same(ink(&rt, &name(ENGINEERING)), t.secondary), "another channel's stands back");
+    // The team holding it is the current one; the other isn't.
+    assert!(part_of(&rt, &format!("t-{ENGINEERING}"), "row-title-current").is_some(), "the open channel's team is marked");
+    assert!(part_of(&rt, &format!("t-{OPERATIONS}"), "row-title-current").is_none(), "another team isn't");
+    // A hash's channel, a lock's, a chat and a team: one column of names.
+    let column = part(&rt, &format!("c-{DESIGN_REVIEW}"), "row-title").rect[0];
+    for (what, x) in [
+        ("a channel", name(ENGINEERING).rect[0]),
+        ("a private channel", name(ROTA).rect[0]),
+        ("the open channel's team", part(&rt, &format!("t-{ENGINEERING}"), "row-title-current").rect[0]),
+        ("another team", part(&rt, &format!("t-{OPERATIONS}"), "row-title").rect[0]),
+    ] {
+        assert!((x - column).abs() < 0.5, "{what}'s name starts at {x}, a chat's at {column}");
+    }
+    // The glyphs share a slot, whichever they are.
+    let (hash, lock) = (part(&rt, &format!("ch-{ENGINEERING}"), "channel-glyph").rect, part(&rt, &format!("ch-{ROTA}"), "channel-glyph").rect);
+    assert_eq!((hash[0], hash[2]), (lock[0], lock[2]), "a hash's slot and a lock's");
+}
+
+// S23: in a team's own list a channel starts at the list's edge.
+#[test]
+fn a_team_s_own_list_starts_at_the_list_s_edge() {
+    let mut rt = shown(with_rail(channel()));
+    tap(&mut rt, &format!("space-{OPERATIONS}"));
+    settle(&mut rt);
+    let (general, rota) = (part(&rt, &format!("ch-{OPERATIONS}"), "row-title").rect[0], part(&rt, &format!("ch-{ROTA}"), "row-title").rect[0]);
+    assert!((general - rota).abs() < 0.5, "a hash's name at {general}, a lock's at {rota}");
+    let row = testing::element(&rt, &format!("ch-{OPERATIONS}")).rect[0];
+    // The plate's edge is the pane's padding in; the name 34 from it.
+    assert!((general - row - 12.0 - 34.0).abs() < 0.5, "the name {general} stands 34 in from the plate at {}", row + 12.0);
+}
+
+// S9, S10: a name the list cuts is whole under the pointer; a long
+// unnamed group is its members' first names.
+#[test]
+fn a_cut_name_is_whole_under_the_pointer_and_a_long_group_is_its_first_names() {
+    const LONG: &str = "Quarterly planning and budget review for the whole platform organisation";
+    const GROUP: &str = "Lena Hoffmann, Sam Adeyemi, Mira Okafor +2";
+    let renamed = |streamer: bool| {
+        let mut s = testing::fixtures();
+        {
+            let mut m = s.m.write();
+            m.prefs.streamer_mode = streamer;
+            for chat in m.sidebar.recent.iter_mut() {
+                match chat.id.as_str() {
+                    MIRA => chat.title = LONG.into(),
+                    RELEASE_TRAIN => (chat.title, chat.titled) = (GROUP.into(), false),
+                    _ => {}
+                }
+            }
+        }
+        s.refresh_sidebar();
+        shown(s)
+    };
+    let rt = renamed(false);
+    let title = |rt: &Runtime<Teams>, id: &str| part(rt, &format!("c-{id}"), "row-title");
+    assert_eq!(title(&rt, MIRA).help.as_deref(), Some(LONG), "a cut name's whole text is its tooltip");
+    assert_eq!(title(&rt, TOMAS).help, None, "a name that fits has none");
+    assert_eq!(title(&rt, RELEASE_TRAIN).text.as_deref(), Some("Lena, Sam, Mira +2"), "an unnamed group too long for the list");
+    assert_eq!(title(&rt, RELEASE_TRAIN).help.as_deref(), Some(GROUP), "whose whole title is under the pointer");
+    // A group with a name of its own keeps it.
+    assert_eq!(title(&rt, DESIGN_REVIEW).text.as_deref(), Some("Design review"));
+    // In streamer mode a name is scrambled: no tooltip says it.
+    let rt = renamed(true);
+    assert_eq!(title(&rt, MIRA).help, None);
+    assert_eq!(title(&rt, RELEASE_TRAIN).help, None);
+}
+
+// S4: a thread under its channel: the line down from the channel's glyph,
+// a plate lit under the pointer, firm with a dot while unread, filled
+// while it is the thread open.
+#[test]
+fn a_thread_row_has_its_line_and_its_hover_unread_and_open_states() {
+    let mut rt = shown(with_rail(with_activity()));
+    let t = Look::current();
+    tap(&mut rt, &format!("space-{ENGINEERING}"));
+    settle(&mut rt);
+    let row = format!("thread-{INCIDENTS}-{INCIDENT_POST}");
+    assert!(part_of(&rt, &row, "thread-line").is_some(), "the line down from the channel's glyph");
+    let plate = part(&rt, &row, "thread-plate");
+    // Its words under the channel's name, bright while unread.
+    let (words, channel_name) = (ink(&rt, &plate), part(&rt, &format!("ch-{INCIDENTS}"), "row-title").rect[0]);
+    assert!(same(words, t.sidebar_text), "an unread thread's words are bright");
+    let text = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", plate.path)) && e.text.is_some()).expect("the thread's words");
+    assert!((text.rect[0] - channel_name).abs() < 0.5, "its words at {} under the channel's name at {channel_name}", text.rect[0]);
+    assert_eq!(plate.label.as_deref().map(|l| l.ends_with(", unread")), Some(true), "said as unread: {:?}", plate.label);
+    assert!(same(plate.fill, Color::TRANSPARENT) || plate.fill.a == 0.0, "no ground at rest: {:?}", plate.fill);
+    // Under the pointer its plate lights.
+    let (x, y) = (plate.rect[0] + plate.rect[2] / 2.0, plate.rect[1] + plate.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(part(&rt, &row, "thread-plate").hover > 0.5, "lit under the pointer");
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer, "a press works it");
+    // Opened beside its channel, the plate is the open row's ground.
+    rt.pointer_move(600.0, 400.0);
+    tap(&mut rt, &row);
+    settle(&mut rt);
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+    assert!(same(part(&rt, &row, "thread-plate").fill, t.row_active), "the open thread's plate is filled");
+}
+
+// S8: a call running in a chat is seen on its row, in the place of its age.
+#[test]
+fn a_chat_with_a_call_running_shows_it_in_the_place_of_its_age() {
+    let mut s = testing::fixtures();
+    testing::calls::meeting_running(&mut s);
+    let rt = shown(s);
+    let open = rt.state.open_id(Pane::Main).expect("the meeting's chat is open");
+    assert!(part_of(&rt, &format!("c-{open}"), "row-live").is_some(), "the chat whose call is running is marked");
+    assert!(part_of(&rt, &format!("c-{MIRA}"), "row-live").is_none(), "another isn't");
+}
+
+// S15: a drafted chat's row is the chat's own (its face), a channel's a
+// `#` on a tile, and the notebook's tile only for a chat not listed.
+#[test]
+fn a_drafted_chat_shows_its_own_face_a_channel_its_hash_and_a_stranger_the_notebook() {
+    const STRANGER: &str = "19:fx-nowhere@thread.v2";
+    let feed = serde_json::json!({ "version": 1, "source": "Fixture feed", "drafts": [
+        { "id": "d-chat", "conversation": DESIGN_REVIEW, "text": "Thursday works for me." },
+        { "id": "d-reply", "conversation": MIRA, "reply_to": "1793240100023", "text": "Will do." },
+        { "id": "d-channel", "conversation": INCIDENTS, "text": "Rolling the fix out now." },
+        { "id": "d-stranger", "conversation": STRANGER, "text": "Hello there." },
+    ]});
+    let mut s = channel();
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(&feed.to_string()).expect("the feed parses"));
+    s.refresh_sidebar();
+    let rt = shown(s);
+    let row = |id: &str| format!("draft-{id}");
+    assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-face").is_some(), "a chat's own face");
+    assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-tile").is_none());
+    assert_eq!(testing::element(&rt, &row(DESIGN_REVIEW)).label.as_deref(), Some("Draft for Design review"));
+    assert_eq!(testing::element(&rt, &row(MIRA)).label.as_deref(), Some("Reply drafted for Mira Okafor"));
+    assert!(part_of(&rt, &row(INCIDENTS), "draft-face").is_none(), "a channel has no face");
+    assert_eq!(texts_in(&rt, &row(INCIDENTS)).first().map(String::as_str), Some("#"), "a channel's hash on its tile");
+    assert!(part_of(&rt, &row(STRANGER), "draft-tile").is_some(), "the notebook's tile for a chat not listed");
+    assert!(!texts_in(&rt, &row(STRANGER)).contains(&"#".to_owned()));
+    assert!(texts_in(&rt, &row(STRANGER)).contains(&"A chat not in the sidebar".to_owned()));
+}
+
+// S16: no two tiles of the rail show the same letters, and a tile's count
+// is ringed in the rail's ground, over the tile's corner.
+#[test]
+fn rail_tiles_show_different_letters_and_a_count_over_the_corner() {
+    let mut s = with_rail(with_activity());
+    for team in s.m.write().sidebar.teams.iter_mut() {
+        team.name = if team.id == ENGINEERING { "Platform Web Site".into() } else { "Platform Web Notices".into() };
+    }
+    s.refresh_sidebar();
+    let rt = shown(s);
+    assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).first().map(String::as_str), Some("PS"));
+    assert_eq!(texts_in(&rt, &format!("space-{OPERATIONS}")).first().map(String::as_str), Some("PN"));
+    // Tomas's unread reply in Incidents is the Engineering tile's number.
+    let (tile, count) = (testing::element(&rt, &format!("space-{ENGINEERING}")), part(&rt, &format!("space-{ENGINEERING}"), "space-count"));
+    assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).last().map(String::as_str), Some("1"));
+    assert_eq!(count.rect[3], 18.0, "the pill with its ring");
+    assert!(part_of(&rt, &format!("space-{OPERATIONS}"), "space-count").is_none(), "nothing waits in the other team");
+    assert!(count.rect[0] + count.rect[2] <= tile.rect[0] + tile.rect[2], "the pill stays on its tile");
+}
+
+// S25: the stack's dismiss acts as the press goes down, as Snooze opens.
+#[test]
+fn a_stack_card_s_dismiss_acts_as_the_press_goes_down() {
+    let mut s = testing::fixtures();
+    testing::calendar::reminders(&mut s);
+    let mut rt = testing::runtime(s);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    let ringing = rt.state.ringing_alert_count();
+    assert!(ringing > 0, "a reminder rings");
+    let (x, y) = rt.find("activity-dismiss-meeting:fx-ev-pairing").expect("the hovered card's dismiss");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("activity-dismiss-meeting:fx-ev-pairing").expect("still under the pointer");
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.ringing_alert_count(), ringing - 1, "dismissed on the press, before any release");
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view != AppView::Calendar || rt.state.ui.layers.event_modal.is_none(), "the release opens nothing");
+}
+
+// S5: beside the Activity feed the list is what is unread, said so, and
+// says when there is nothing.
+#[test]
+fn beside_the_feed_the_list_is_captioned_unread_and_says_when_caught_up() {
+    let rt = shown(activity());
+    assert_eq!(testing::element(&rt, "sidebar-unread").text.as_deref(), Some("UNREAD"));
+    assert!(rt.find("sidebar-caught-up").is_none(), "something is unread");
+    // On the chats, no caption.
+    assert!(shown(with_activity()).find("sidebar-unread").is_none());
+    // Everything read: the caption stays over the empty state.
+    let mut s = activity();
+    {
+        let mut m = s.m.write();
+        let sidebar = &mut m.sidebar;
+        for c in sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()).chain(sidebar.recent.iter_mut()).chain(sidebar.teams.iter_mut().flat_map(|t| t.channels.iter_mut())) {
+            c.unread = false;
+        }
+        for a in m.activity.rows.iter_mut() {
+            a.read = true;
+        }
+        for f in m.activity.followed.iter_mut() {
+            f.unread = false;
+        }
+    }
+    s.refresh_sidebar();
+    let rt = shown(s);
+    assert!(rt.find("sidebar-unread").is_some());
+    assert_eq!(texts_in(&rt, "sidebar-caught-up"), ["You're all caught up.", "Chats and channels with something new are listed here."]);
+}
+
+// S6: a team's name and "CHANNELS" head that team's list alone: not what
+// is unread beside the feed; and the drafts head your own list, never a
+// team's channels.
+#[test]
+fn a_team_s_name_heads_only_its_own_list() {
+    let feed = serde_json::json!({ "version": 1, "source": "Fixture feed", "drafts": [{ "id": "d-chat", "conversation": DESIGN_REVIEW, "text": "Thursday works for me." }] });
+    let mut s = with_rail(with_activity());
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(&feed.to_string()).expect("the feed parses"));
+    s.refresh_sidebar();
+    let mut rt = shown(s);
+    let draft = format!("draft-{DESIGN_REVIEW}");
+    // Your own list: no team's name, the drafts at its head.
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    assert!(rt.find("sidebar-team").is_none() && rt.find("sidebar-channels").is_none());
+    assert!(rt.find(&draft).is_some(), "the drafts head your own list");
+    // A team's: its name, CHANNELS, its channels, and no drafts.
+    tap(&mut rt, &format!("space-{ENGINEERING}"));
+    settle(&mut rt);
+    assert_eq!(texts_in(&rt, "sidebar-team"), ["Engineering"]);
+    assert_eq!(testing::element(&rt, "sidebar-channels").text.as_deref(), Some("CHANNELS"));
+    assert!(rt.find(&format!("ch-{BUILDS}")).is_some());
+    assert!(rt.find(&draft).is_none(), "no drafts over a team's channels");
+    // Beside the feed the list is what is unread of every space.
+    rt.update(|s, _| s.show_view(AppView::Activity));
+    settle(&mut rt);
+    assert!(rt.find("sidebar-team").is_none() && rt.find("sidebar-channels").is_none(), "no team heads the unread list");
+    assert!(rt.find("sidebar-unread").is_some());
+    assert!(rt.find(&format!("c-{MIRA}")).is_some(), "your own unread chats are in it");
+    // In the calendar a team's space keeps its channels: the month and
+    // the agenda are your own space's.
+    rt.update(|s, _| s.show_view(AppView::Calendar));
+    settle(&mut rt);
+    assert!(rt.find("sidebar-team").is_some() && rt.find("mini-month").is_none());
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    rt.update(|s, _| s.show_view(AppView::Calendar));
+    settle(&mut rt);
+    assert!(rt.find("sidebar-team").is_none() && rt.find("mini-month").is_some(), "the month is under your own space");
+}
