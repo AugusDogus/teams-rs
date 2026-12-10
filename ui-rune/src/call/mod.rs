@@ -112,6 +112,8 @@ pub struct CallModel {
     /// The Calls settings page's open list (the microphone's when true),
     /// and the devices it listed as it opened.
     pub device_select: Option<bool>,
+    /// The Calls settings page's camera list, open.
+    pub camera_select: bool,
     pub listed: Devices,
     /// The microphone, speaker and camera the last call used (its
     /// pre-join choice, then any pick during it; `None`: the system's
@@ -148,6 +150,7 @@ impl Default for CallModel {
             peeking: None,
             meeting_roster: Vec::new(),
             device_select: None,
+            camera_select: false,
             listed: Devices::default(),
             mic_device: None,
             speaker_device: None,
@@ -342,6 +345,7 @@ impl Teams {
         // offers the others for this one call.
         pre.mic_device = m.prefs.mic_device.as_ref().filter(|d| pre.devices.inputs.iter().any(|i| i.id == d.id)).map(|d| d.id.clone());
         pre.speaker_device = m.prefs.speaker_device.as_ref().filter(|d| pre.devices.outputs.iter().any(|o| o.id == d.id)).map(|d| d.id.clone());
+        pre.camera_device = crate::call::devices::preferred_camera(m.prefs.camera_device.as_deref(), &pre.devices.cameras);
         m.call.prejoin = Some(pre);
         drop(g);
         self.restart_preview();

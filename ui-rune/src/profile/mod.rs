@@ -376,6 +376,11 @@ fn reply(s: &Teams, c: &PeopleCard, note: &str, t: &Look) -> El {
     let mark = crate::people::color(Some("OutOfOffice"), t);
     let open = s.m.read().cards.reply_open.as_deref() == Some(c.email.as_str());
     let long = reply_is_long(note);
+    // The names it gives (who to write to meanwhile) are scrambled in
+    // streamer mode, as a message's are.
+    let known = s.known_names(crate::state::Pane::Main);
+    let note = t.scrubbed(&known, note);
+    let note = note.as_ref();
     // Closed, it is one run of words: a reply's own line breaks would
     // each count as a line, uncut.
     let words = if open {

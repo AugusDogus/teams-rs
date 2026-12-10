@@ -248,3 +248,153 @@ fn m11_a_command_off_its_defaults_is_marked_and_a_shared_shortcut_warned_of() {
     settle(&mut rt);
     assert!(rt.find(&format!("keybind-{search}-0-custom")).is_none() && rt.find(&format!("keybind-{search}-0-conflict")).is_none());
 }
+
+/// The texts of the element keyed `key`'s own subtree, first to last.
+fn says(rt: &Runtime<Teams>, key: &str) -> Vec<String> {
+    texts_in(rt, key)
+}
+
+#[test]
+fn m23_general_is_grouped_and_worded_as_the_gpui_apps_page() {
+    let mut rt = scene("chat");
+    open_settings(&mut rt, SettingsPage::General);
+    let page = says(&rt, "settings-page");
+    let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
+    // Four headed groups, in the GPUI app's order, each over its rows.
+    let order = [
+        "Notifications",
+        "Desktop notifications",
+        "Notification sound",
+        "Keep Teams active on this computer",
+        "Messages",
+        "Read receipts",
+        "Rich text composer",
+        "Check spelling",
+        "Confirm before deleting a message",
+        "Meetings",
+        "Meeting reminders",
+        "Open meetings in a separate window",
+        "Privacy",
+        "Anonymize file names",
+        "Streamer mode",
+    ];
+    let places: Vec<usize> = order.iter().map(|words| at(words)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "in order: {places:?}");
+    // Each row's copy is the GPUI app's one line.
+    for words in [
+        "For new messages outside the open chat. Muted chats stay quiet.",
+        "Play a sound with each notification.",
+        "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).",
+        "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
+        "Meetings and calls get their own window.",
+        "Blur names and pictures while you stream or record.",
+    ] {
+        at(words);
+    }
+    // A row still flips from a press anywhere on it.
+    let on = |rt: &Runtime<Teams>| teams_rune::Toggle::Spellcheck.get(&rt.state.m.read().prefs);
+    let was = on(&rt);
+    tap(&mut rt, &format!("row-{}", teams_rune::Toggle::Spellcheck.key()));
+    assert_eq!(on(&rt), !was);
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn m9_the_calls_page_has_its_groups_the_test_row_and_the_speech_models_row() {
+    let mut rt = scene("chat");
+    rt.update(|s, _| s.m.write().prefs.record_calls = true);
+    open_settings(&mut rt, SettingsPage::Calls);
+    let page = says(&rt, "settings-page");
+    let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
+    let order = ["Devices", "Microphone", "Speaker", "Test microphone and speaker", "Camera", "You can choose different devices before joining each call.", "Video", "Background", "Preview", "Recording", "Record calls on this computer"];
+    let places: Vec<usize> = order.iter().map(|words| at(words)).collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "in order: {places:?}");
+    at("Default microphone for calls.");
+    at("Default speaker for calls.");
+    at("Default camera for calls.");
+    // The test: a row of the card as the others are, its button Test.
+    let test = element(&rt, "row-mic-test");
+    let mic = element(&rt, "row-microphone");
+    assert!((test.rect[0] - mic.rect[0]).abs() < 0.5 && (test.rect[2] - mic.rect[2]).abs() < 0.5, "padded and as wide as the rows about it");
+    assert!(test.rect[3] >= 56.0);
+    assert_eq!(element(&rt, "mic-test-button").label.as_deref(), Some("Test"));
+    assert!(rt.find("mic-test-meter").is_none(), "no meter until it runs");
+    // The speech model, not here: titled, with Download (which only the
+    // live copy can press).
+    reveal(&mut rt, "speech-model");
+    let model = says(&rt, "speech-model");
+    assert_eq!(model.first().map(String::as_str), Some("The speech model is not downloaded"));
+    assert_eq!(model.get(1).map(String::as_str), Some("Transcripts need it (731 MB). It is fetched when a recording is ready for it, or now."));
+    assert_eq!(element(&rt, "speech-model-fetch").label.as_deref(), Some("Download"));
+    let model = element(&rt, "speech-model");
+    let record = element(&rt, &format!("row-{}", teams_rune::Toggle::RecordCalls.key()));
+    assert!((model.rect[0] - record.rect[0]).abs() < 0.5, "a row of the Recording card");
+    assert!(element(&rt, "recording-note").text.unwrap_or_default().starts_with("Recordings stay in ~/.local/share/teams-client/recordings."));
+    assert!(element(&rt, "recording-note").text.unwrap_or_default().contains("(731 MB)"));
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn m10_the_calls_page_chooses_the_camera_a_call_starts_on() {
+    let mut rt = scene("settings-calls-preview");
+    assert!(rt.state.settings_camera_on(), "the scene's preview runs");
+    reveal(&mut rt, "row-camera");
+    assert!(rt.find("camera-select-trigger").is_some());
+    tap(&mut rt, "camera-select-trigger");
+    settle(&mut rt);
+    assert!(rt.state.m.read().call.camera_select);
+    assert_eq!(rt.state.camera_choices(), ["Fixture Camera"]);
+    rt.update(|s, _| s.choose_preferred_camera("Fixture Camera"));
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Camera"));
+    assert!(!rt.state.m.read().call.camera_select, "the list closed");
+    assert!(!rt.state.settings_camera_on(), "a preview on the camera it began on stops");
+    assert_eq!(rt.state.preferred_camera_here().as_deref(), Some("0"), "its id where it is plugged in");
+    // One that is away stays listed, marked, and kept by its name.
+    rt.update(|s, _| s.m.write().prefs.camera_device = Some("Fixture Old Camera".into()));
+    assert_eq!(rt.state.camera_choices(), ["Fixture Camera", "Fixture Old Camera (not connected)"]);
+    assert_eq!(rt.state.preferred_camera_here(), None, "away: the first camera");
+    rt.update(|s, _| s.choose_preferred_camera("Fixture Old Camera (not connected)"));
+    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Old Camera"));
+    rt.update(|s, _| s.choose_preferred_camera(teams_rune::call::devices::DEVICE_DEFAULT));
+    assert_eq!(rt.state.m.read().prefs.camera_device, None, "the first camera");
+    // Unset, the field isn't written, so a file the GPUI app wrote reads
+    // back as it was.
+    let written = serde_json::to_value(&rt.state.m.read().prefs).unwrap_or_default();
+    assert!(written.get("camera_device").is_none());
+}
+
+#[test]
+fn m12_the_agents_page_gives_the_address_and_says_whether_it_listens() {
+    // Beside teams-client (offline here): no address of this copy's, the
+    // agents teams-client let in listed.
+    let rt = scene("settings-agents");
+    assert!(rt.find("row-mcp-address").is_none() && rt.find("mcp-owner-note").is_some());
+    let page = says(&rt, "settings-page");
+    let at = |words: &str| page.iter().position(|t| t == words).unwrap_or_else(|| panic!("{words:?} on the page: {page:?}"));
+    assert!(at("Server") < at("MCP server") && at("MCP server") < at("Connected agents") && at("Connected agents") < at("Draft feed"));
+
+    // The copy that serves, its server not up: the address with Copy, and
+    // that nothing listens there.
+    let mut s = testing::fixtures();
+    let make = testing::scenes().iter().find(|(n, _)| *n == "settings-agents").map(|(_, f)| *f).unwrap_or_else(|| panic!("the agents scene"));
+    make(&mut s);
+    let (s, _net) = testing::online_as(s, teams_rune::Role::Live);
+    let mut rt = testing::runtime(s);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    settle(&mut rt);
+    assert!(rt.find("mcp-owner-note").is_none());
+    assert_eq!(element(&rt, "mcp-address").text.as_deref(), Some("http://127.0.0.1:7325/mcp"));
+    assert_eq!(says(&rt, "mcp-listening"), ["Not listening"]);
+    assert_eq!(says(&rt, "mcp-not-running"), ["Not running"]);
+    tap(&mut rt, "mcp-address-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("http://127.0.0.1:7325/mcp"));
+    assert!(rt.state.m.read().prefs.mcp_server, "Copy isn't the row's switch");
+    // Nobody let in yet: one empty state with its two steps.
+    rt.update(|s, _| s.ui.settings.agents = teams_rune::Agents::Listed(Vec::new()));
+    settle(&mut rt);
+    let none = says(&rt, "agents-none");
+    assert_eq!(none.first().map(String::as_str), Some("No agents connected yet"));
+    assert_eq!(none.len(), 3, "{none:?}");
+}

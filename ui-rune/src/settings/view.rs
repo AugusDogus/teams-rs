@@ -301,98 +301,76 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
     row().gap(12.0).items_center().children(reset).child(label).child(rail)
 }
 
-/// General: meetings, receipts, notifications, the composer, privacy.
+/// General, grouped and worded as the GPUI app's page (which groups as
+/// T3 Code groups its General page, each row's copy on one line where it
+/// fits): notifications, messages, meetings, privacy.
 fn general(s: &Teams, t: &Look) -> El {
-    card(
-        t,
-        vec![
-            toggle(
-                s,
-                Toggle::MeetingWindow,
-                t,
-                "Open meetings in a separate window",
-                "Meetings and calls get their own window, so the chat stays where it is. Off, they show over the main window.",
-            ),
-            toggle(
-                s,
-                Toggle::ReadReceipts,
-                t,
-                "Read receipts",
-                "Let people know when you've seen their messages, and mark chats you read here as read in your other Teams clients.",
-            ),
-            toggle(
-                s,
-                Toggle::Notifications,
-                t,
-                "Notifications",
-                "A desktop notification for each new message that isn't in the chat you're looking at; click it to jump there. Muted chats and Do not disturb stay quiet.",
-            ),
-            toggle(
-                s,
-                Toggle::MeetingReminders,
-                t,
-                "Meeting reminders",
-                "A card in the sidebar's stack when a meeting's reminder comes due, with Snooze, Join (to the pre-join screen) and Dismiss. No desktop notification is shown.",
-            ),
-            toggle(s, Toggle::NotificationSound, t, "Notification sound", "Play Teams' notification sound along with the notification."),
-            toggle(
-                s,
-                Toggle::AlwaysActive,
-                t,
-                "Keep this computer active",
-                "Tell Teams you're at this computer even when it has sat idle, so notifications keep coming here instead of to your phone. Off, the phone takes over after five minutes without input, as with the official client.",
-            ),
-            toggle(
-                s,
-                Toggle::RichText,
-                t,
-                "Rich text composer",
-                "Show formatting as you type, as Discord's box does: **bold**, *italic*, __underline__, ~~strikethrough~~, `code` and links take their look in the box, the markers staying as typed. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+Shift+S wrap the selection. Off, the box is plain text.",
-            ),
-            toggle(
-                s,
-                Toggle::Spellcheck,
-                t,
-                "Check spelling",
-                "Underline misspelled words as you type. Right-click a word for suggestions.",
-            ),
-            toggle(
-                s,
-                Toggle::ConfirmDelete,
-                t,
-                "Confirm message deletion",
-                "Ask before deleting a message. Hold Shift while choosing Delete message to skip confirmation.",
-            ),
-            toggle(
-                s,
-                Toggle::AnonymiseFiles,
-                t,
-                "Anonymise file names",
-                "Attachments go out under a made-up name (their extension kept), so what a file is called on this machine stays here. The mask on a staged attachment makes an exception.",
-            ),
-            toggle(
-                s,
-                Toggle::StreamerMode,
-                t,
-                "Streamer mode",
-                "Blur people's names and show initials instead of profile pictures, so a stream or recording doesn't reveal who you talk to.",
-            ),
-        ],
-    )
+    let notifications = vec![
+        toggle(s, Toggle::Notifications, t, "Desktop notifications", "For new messages outside the open chat. Muted chats stay quiet."),
+        toggle(s, Toggle::NotificationSound, t, "Notification sound", "Play a sound with each notification."),
+        toggle(s, Toggle::AlwaysActive, t, "Keep Teams active on this computer", "You stay active while the computer is idle, so notifications keep coming here."),
+    ];
+    let messages = vec![
+        toggle(s, Toggle::ReadReceipts, t, "Read receipts", "Tell people when you've read their messages, and keep your other Teams apps in step."),
+        toggle(s, Toggle::RichText, t, "Rich text composer", "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U)."),
+        toggle(s, Toggle::Spellcheck, t, "Check spelling", "Underline misspelled words as you type. Right-click one for suggestions."),
+        toggle(
+            s,
+            Toggle::ConfirmDelete,
+            t,
+            "Confirm before deleting a message",
+            "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
+        ),
+    ];
+    let meetings = vec![
+        // (Its words are this window's own, not the GPUI app's "A
+        // notification with Join and Dismiss": the reminder is a card in
+        // the sidebar's stack and no desktop notification, which
+        // `p3_calendar` holds the line to.)
+        toggle(
+            s,
+            Toggle::MeetingReminders,
+            t,
+            "Meeting reminders",
+            "A card in the sidebar's stack when a meeting's reminder comes due, with Snooze, Join (to the pre-join screen) and Dismiss. No desktop notification is shown.",
+        ),
+        toggle(s, Toggle::MeetingWindow, t, "Open meetings in a separate window", "Meetings and calls get their own window."),
+    ];
+    let privacy = vec![
+        toggle(s, Toggle::AnonymiseFiles, t, "Anonymize file names", "Send attachments under a made-up name. Your own file keeps its name."),
+        toggle(s, Toggle::StreamerMode, t, "Streamer mode", "Blur names and pictures while you stream or record."),
+    ];
+    col()
+        .w_full()
+        .gap(20.0)
+        .child(section(t, "Notifications", notifications))
+        .child(section(t, "Messages", messages))
+        .child(section(t, "Meetings", meetings))
+        .child(section(t, "Privacy", privacy))
 }
 
-/// Calls: the devices a meeting or call starts on, the camera's
-/// background with a preview of it (`camera.rs`), and recording.
+/// A section with `note` under its card: said once, of the card, and not
+/// a setting (the GPUI app's notes under Devices and Recording).
+fn section_noted(t: &Look, label: &str, key: &str, rows: Vec<El>, note: impl Into<String>) -> El {
+    section(t, label, rows).child(text(note.into()).key(key.to_owned()).font(t.kit.ty.caption()).color(t.kit.c.text_faint).wrap().w_full().px(12.0))
+}
+
+/// Calls, as the GPUI app's page: the devices a meeting or call starts
+/// on with their test, the camera's background with a preview of it
+/// (`camera.rs`), and recording.
 fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     // Where this window joins calls, what is plugged in, chosen here
     // (`call/devices.rs`); elsewhere the choice teams-client saved shows,
     // unchangeable, and the note says why.
     let mic = crate::call::devices::select(s, "mic-select", true, t, floating);
     let speaker = crate::call::devices::select(s, "speaker-select", false, t, floating);
+    let camera_choice = crate::call::devices::camera_select(s, "camera-select", t, floating);
     let mut rows = vec![
-        setting_row(t, "row-microphone", "Microphone", "What a meeting or call starts on. The pre-join screen can still change it for that one call.", mic),
-        setting_row(t, "row-speaker", "Speaker", "Where a meeting or call plays. Likewise changeable on the pre-join screen.", speaker),
+        setting_row(t, "row-microphone", "Microphone", "Default microphone for calls.", mic),
+        setting_row(t, "row-speaker", "Speaker", "Default speaker for calls.", speaker),
     ];
+    rows.extend(super::audio::mic_test(s, t));
+    rows.push(setting_row(t, "row-camera", "Camera", "Default camera for calls.", camera_choice));
     let note = match s.call_held() {
         None => None,
         Some(crate::notice::Held::NotYet) => {
@@ -401,50 +379,115 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         Some(_) => Some("This copy joins no calls beside teams-client, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client."),
     };
     rows.extend(note.map(|n| note_row(t, "devices-note", n)));
-    rows.extend(super::audio::mic_test(s, t));
     let recording = toggle(
         s,
         Toggle::RecordCalls,
         t,
         "Record calls on this computer",
-        "Every meeting and call is saved under ~/.local/share/teams-client/recordings: what everyone else said and what you said as two audio files, the shared screen as a video, and who was speaking when. Nobody in the call is told, as with recording the screen yourself. Each call is transcribed on this computer when it ends; the speech model is fetched once when this is on.",
+        "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
     );
     let camera = super::camera::view(s, t);
-    col().w_full().gap(20.0).child(card(t, rows)).child(camera).child(section(t, "Recording", std::iter::once(recording).chain(super::audio::model_status(s, t)).collect()))
+    let recording_rows = std::iter::once(recording).chain(super::audio::model_status(s, t)).collect();
+    col()
+        .w_full()
+        .gap(20.0)
+        .child(section_noted(t, "Devices", "devices-choice-note", rows, "You can choose different devices before joining each call."))
+        .child(camera)
+        .child(section_noted(t, "Recording", "recording-note", recording_rows, super::audio::recording_note()))
 }
 
-/// Agents: teams-client's MCP server, and who it has let in.
+/// The address an agent is given: where this copy's server listens (the
+/// GPUI app's `mcp::port`: `TEAMS_MCP_PORT`, else the default).
+fn mcp_address() -> String {
+    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(teams_mcp::DEFAULT_PORT);
+    format!("http://127.0.0.1:{port}/mcp")
+}
+
+/// A state beside a control, not a control: a dot and a word.
+fn state_mark(t: &Look, key: &str, dot: rune::Color, word: &str) -> El {
+    row().key(key.to_owned()).gap(6.0).items_center().child(el().size(7.0, 7.0).radius(3.5).fill(dot)).child(text(word.to_owned()).font(t.kit.ty.caption()).color(t.kit.c.text_muted))
+}
+
+/// Agents, as the GPUI app's page: the MCP server this app runs for them
+/// (what it serves, its address with Copy and whether it is listening
+/// there), who has been let in, and the draft feed.
 fn agents_page(s: &Teams, t: &Look) -> El {
-    let server = card(
-        t,
-        vec![
-            toggle(
-                s,
-                Toggle::McpServer,
-                t,
-                "MCP server",
-                "While teams-client runs it serves MCP at http://127.0.0.1:7325/mcp: chats, channels, the calendar, mail and files to read, and mail drafts, filing and inbox rules to write; nothing is ever sent. An agent signs in once; a card in teams-client asks whether to let it in. Off, nothing listens.",
-            ),
-            note_row(
-                t,
-                "mcp-owner-note",
-                if s.mcp_serving() {
-                    "This copy serves it now, and the agents below are the ones its list (mcp-auth.json) has let in."
-                } else {
-                    "teams-client serves it, not this copy: the agents below are read from its list (mcp-auth.json), which this copy never changes."
-                },
-            ),
-        ],
-    );
-    let none_yet = "None yet. Add http://127.0.0.1:7325/mcp to an agent (Claude Code, Codex, opencode) and sign in from there: a card in teams-client asks whether to let it in.";
-    let rows = if !s.m.read().prefs.mcp_server {
-        vec![note_row(t, "agents-note", "The server is off in teams-client's settings. The agents already let in keep their access for when it is on again.")]
+    let k = &t.kit;
+    let serving = s.m.read().prefs.mcp_server;
+    let running = s.mcp_serving();
+    // The copy that serves: the live one, or a test copy given a port and
+    // a store of its own. Beside teams-client, an observer never does.
+    let here = running || s.svc.live();
+    let status = if !here {
+        "Not serving: this copy runs beside teams-client. Agents connect to the copy that serves."
+    } else if running {
+        "Agents can read your Teams, calendar, mail, files and recorded calls. They can save mail drafts, file mail and manage inbox rules. Never sends."
     } else {
-        match &s.ui.settings.agents {
-            Agents::NotRead | Agents::Missing => vec![note_row(t, "agents-note", none_yet)],
-            Agents::Listed(list) if list.is_empty() => vec![note_row(t, "agents-note", none_yet)],
-            Agents::Unreadable(why) => vec![note_row(t, "agents-note", format!("teams-client's list of agents (mcp-auth.json) is there but {why}, so none are shown."))],
-            Agents::Listed(list) => list
+        "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
+    };
+    // The switch says it is on; beside it, only that it is not in fact
+    // running when it should be.
+    let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
+    let not_running = (here && serving && !running).then(|| state_mark(t, "mcp-not-running", t.danger, "Not running"));
+    let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
+    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), "MCP server", status, switch).radius(8.0).hover(k.c.hover).on_press_tx(flip);
+    let mut server_rows = vec![server];
+    if here && serving {
+        // The address an agent is given, with a button to copy it, and
+        // whether it is in fact taking connections there.
+        let address = mcp_address();
+        let copied = address.clone();
+        let copy = Button::new("Copy")
+            .icon(k.glyph.copy)
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Regular)
+            .help("Copy the address")
+            .on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(copied.clone()))
+            .build(k)
+            .key("mcp-address-copy");
+        let listening = if running { state_mark(t, "mcp-listening", t.success, "Listening") } else { state_mark(t, "mcp-listening", t.danger, "Not listening") };
+        let words = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(100.0)
+            .gap(2.0)
+            .child(text("Address").font(k.ty.ui).color(k.c.text_base))
+            .child(text(address).key("mcp-address").font(crate::look::MONO).color(k.c.text_muted).selectable(true).selection_color(t.selection).wrap().w_full());
+        server_rows.push(
+            row().key("row-mcp-address").label("Address").w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(row().gap(12.0).items_center().child(listening).child(copy)),
+        );
+    } else if !here {
+        server_rows.push(note_row(t, "mcp-owner-note", "The agents below are read from teams-client's list (mcp-auth.json), which this copy never changes."));
+    }
+    let listed = match &s.ui.settings.agents {
+        Agents::Listed(list) => list.as_slice(),
+        _ => &[],
+    };
+    // No agents yet is an empty state, not a group of settings.
+    let none_yet = serving && listed.is_empty() && !matches!(s.ui.settings.agents, Agents::Unreadable(_));
+    let connected = if !serving {
+        card(t, vec![note_row(t, "agents-note", "The server is off. Turn it on above to let agents in again; the ones already let in keep their access.")])
+    } else if let Agents::Unreadable(why) = &s.ui.settings.agents {
+        card(t, vec![note_row(t, "agents-note", format!("The list of agents (mcp-auth.json) is there but {why}, so none are shown."))])
+    } else if none_yet {
+        // One empty state, its steps a list in it.
+        let line = |words: &str| text(words.to_owned()).font(k.ty.caption()).color(k.c.text_muted).wrap().w_full();
+        col()
+            .key("agents-none")
+            .w_full()
+            .px(16.0)
+            .py(16.0)
+            .gap(6.0)
+            .radius(12.0)
+            .border(1.0, k.c.border_base)
+            .border_dash(4.0, 3.0)
+            .child(text("No agents connected yet").font(k.ty.ui).color(k.c.text_base))
+            .child(line("1. Add the address above to an agent (Claude Code, Codex, opencode) as an MCP server."))
+            .child(line("2. Connect from the agent, then approve the connection request in this app."))
+    } else {
+        card(
+            t,
+            listed
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
@@ -453,15 +496,20 @@ fn agents_page(s: &Teams, t: &Look) -> El {
                         .control_size(ControlSize::Regular)
                         .help(format!("Remove {}", a.client_name))
                         .on_press(move |s: &mut Teams| s.revoke_agent(i))
-                        .build(&t.kit)
+                        .build(k)
                         .key(format!("agent-remove-{i}"));
                     let linked = agents::linked(a);
-                    setting_row(t, &format!("agent-{i}"), a.client_name.clone(), format!("Linked {linked}. Reads your Teams, calendar and mail through teams-client."), remove)
+                    setting_row(t, &format!("agent-{i}"), a.client_name.clone(), format!("Linked {linked}. Reads your Teams, calendar and mail through this app."), remove)
                 })
                 .collect(),
-        }
+        )
     };
-    col().w_full().gap(20.0).child(server).child(crate::composer::suggested::settings(s, t)).child(section(t, "Connected agents", rows))
+    col()
+        .w_full()
+        .gap(20.0)
+        .child(section(t, "Server", server_rows))
+        .child(col().w_full().gap(8.0).child(heading(t, "Connected agents")).child(connected))
+        .child(crate::composer::suggested::settings(s, t))
 }
 
 impl Teams {

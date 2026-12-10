@@ -134,6 +134,11 @@ pub struct Prefs {
     /// `None` is the system's default.
     pub mic_device: Option<PreferredDevice>,
     pub speaker_device: Option<PreferredDevice>,
+    /// The camera a call starts on, by its name, when it is present
+    /// (else the first camera); `None` is the first camera. The GPUI
+    /// app's field, written only once chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera_device: Option<String>,
     /// The width of the panel beside a call's stage (its chat, people or
     /// notes).
     pub call_panel_w: f32,
@@ -239,6 +244,7 @@ impl Default for Prefs {
             panel_animation_ms: teams_model::motion::PANEL_MS,
             mic_device: None,
             speaker_device: None,
+            camera_device: None,
             call_panel_w: crate::call::CALL_PANEL_W,
             camera_background: teams_model::call::Background::Off,
             camera_pictures: Vec::new(),

@@ -1,4 +1,4 @@
-//! The Calls settings page's microphone and speaker, as the GPUI app's
+//! The Calls settings page's microphone, speaker and camera, as the GPUI app's
 //! (`refresh_device_selects`, `set_preferred_device`): where this window
 //! joins calls, what is plugged in now (listed as the page shows and as
 //! a list opens), the
@@ -49,7 +49,58 @@ impl Teams {
         let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
         let mut m = self.m.write();
         m.call.listed = listed;
+        m.call.camera_select = false;
         m.call.device_select = Some(mic);
+    }
+
+    /// Open the camera's list, listing what is plugged in now; or close
+    /// it when it is open.
+    pub fn toggle_camera_select(&mut self) {
+        if self.m.read().call.camera_select {
+            self.m.write().call.camera_select = false;
+            return;
+        }
+        let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+        let mut m = self.m.write();
+        m.call.listed = listed;
+        m.call.device_select = None;
+        m.call.camera_select = true;
+    }
+
+    /// The camera list's choices after the default: the cameras there
+    /// are, by name, then the preferred one when it is away (the GPUI
+    /// app's `refresh_device_selects`). Until something has been listed,
+    /// the preferred camera is shown as it was saved.
+    pub fn camera_choices(&self) -> Vec<String> {
+        let m = self.m.read();
+        let listed = &m.call.listed;
+        let any = !listed.inputs.is_empty() || !listed.outputs.is_empty() || !listed.cameras.is_empty();
+        let mut names: Vec<String> = listed.cameras.iter().map(|c| c.name.clone()).collect();
+        if let Some(p) = m.prefs.camera_device.as_ref().filter(|p| !names.contains(p)) {
+            names.push(if any { format!("{p}{AWAY}") } else { p.clone() });
+        }
+        names
+    }
+
+    /// `name` picked from the camera's list: kept as the preferred one
+    /// (the default's none, the first camera). A preview that is on would
+    /// still show the camera it began on, so it stops, as the GPUI app's.
+    pub fn choose_preferred_camera(&mut self, name: &str) {
+        self.m.write().call.camera_select = false;
+        let chosen = (name != DEVICE_DEFAULT).then(|| name.trim_end_matches(AWAY).to_owned());
+        if self.m.read().prefs.camera_device == chosen {
+            return;
+        }
+        self.m.write().prefs.camera_device = chosen;
+        self.stop_settings_camera();
+        self.prefs_changed();
+    }
+
+    /// The preferred camera's id where it is plugged in now.
+    pub fn preferred_camera_here(&self) -> Option<String> {
+        let m = self.m.read();
+        let cameras = m.call.dialer.as_ref().map(|d| d.devices().cameras).unwrap_or_default();
+        preferred_camera(m.prefs.camera_device.as_deref(), &cameras)
     }
 
     /// A list's choices after the default: what is plugged in, then the
@@ -87,6 +138,37 @@ impl Teams {
         }
         self.prefs_changed();
     }
+}
+
+/// The camera chosen in settings, where it is among `cameras`: its id
+/// now (a camera's index changes between boots; its name doesn't), as the
+/// GPUI app's `preferred_camera`.
+pub fn preferred_camera(name: Option<&str>, cameras: &[Device]) -> Option<String> {
+    let name = name?;
+    cameras.iter().find(|c| c.name == name).map(|c| c.id.clone())
+}
+
+/// The camera's picker, keyed `key`, as the microphone's: the first
+/// camera its default.
+pub fn camera_select(s: &Teams, key: &str, t: &Look, floating: &mut Vec<El>) -> El {
+    let preferred = s.m.read().prefs.camera_device.clone();
+    let current = preferred.as_deref().unwrap_or(DEVICE_DEFAULT);
+    if !s.devices_choosable() {
+        return Select::new(key, &[current]).current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
+    }
+    let choices = s.camera_choices();
+    let names: Vec<&str> = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(String::as_str)).collect();
+    // The preferred one as its list names it (away, with the mark).
+    let shown = preferred.as_deref().and_then(|p| choices.iter().find(|c| c.trim_end_matches(AWAY) == p)).map_or(current, String::as_str);
+    Select::new(key, &names)
+        .current(Some(shown))
+        .appearance(SelectAppearance::Field)
+        .width(260.0)
+        .open(s.m.read().call.camera_select)
+        .on_toggle(|s: &mut Teams| s.toggle_camera_select())
+        .on_close(|s: &mut Teams| s.m.write().call.camera_select = false)
+        .on_choose(|s: &mut Teams, name: &str, _| s.choose_preferred_camera(name))
+        .build(&t.kit, floating)
 }
 
 /// The microphone's (`mic`) or the speaker's picker, keyed `key`.

@@ -124,7 +124,7 @@ pub fn profile_away(s: &mut Teams) {
     // (The type isn't named outside teams-core: made by its default.)
     let away = card.out_of_office.insert(Default::default());
     away.until = chrono::Utc::now().checked_add_signed(chrono::Duration::days(3));
-    away.note = "I am out of the office until Monday with limited access to email.\nFor anything about the spacing tokens, please write to Ruth Mbeki; for the release train, Tomas Varga has the notes.".to_owned();
+    away.note = "I am out of the office until Monday with limited access to email.\nFor anything about the spacing tokens, please write to Ruth Mbeki; for the release train, Mira Okafor has the notes.".to_owned();
     s.on_people_card("fx-lena", Ok(card));
     s.m.write().people.presence.insert("fx-lena".to_owned(), "OutOfOffice".to_owned());
     s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));

@@ -77,7 +77,9 @@ impl Teams {
             return;
         }
         let background = self.camera_background();
-        let Some(preview) = self.m.read().call.dialer.as_ref().and_then(|d| d.camera_preview(None, background)) else { return };
+        // Through the camera chosen above it, where it is plugged in.
+        let camera = self.preferred_camera_here();
+        let Some(preview) = self.m.read().call.dialer.as_ref().and_then(|d| d.camera_preview(camera, background)) else { return };
         let source: Arc<dyn video::FrameFeed> = preview.clone();
         let feed = video::Feed::start(source, self.ui.wake.clone());
         self.ui.settings.camera = Some(SettingsCamera { preview, feed });
@@ -137,7 +139,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         .build(k)
         .key("settings-camera-preview");
     let note = match held {
-        None => "A look through the camera with the background applied, seen only here.",
+        None => "Preview your camera and background. Only you see it.",
         Some(CameraHeld::InUse) => "A call has the camera now: its camera menu has a preview.",
         Some(CameraHeld::Window(Held::NotYet)) => "Calls aren't in this copy, so it doesn't open the camera. Preview it in teams-client.",
         Some(CameraHeld::Window(_)) => "This copy joins no calls beside teams-client, so it doesn't open the camera. Preview it in teams-client.",
@@ -145,7 +147,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
     let mut rows = vec![
         col().key("row-background").w_full().padding(12.0).gap(8.0)
             .child(text("Background").font(look::LABEL_STRONG).color(t.text))
-            .child(text("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again.").font(look::SMALL).color(t.secondary).wrap())
+            .child(text("Blur what is behind you on camera, or put a picture there. Pictures you add stay here to pick again. The pre-join screen and the call's camera menu share this choice.").font(look::SMALL).color(t.secondary).wrap())
             .child(crate::call::backgrounds::gallery(s, "settings-bg", 96.0, t)),
         setting_row(t, "row-camera-preview", "Preview", note, switch),
     ];
@@ -154,7 +156,7 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
         rows.extend(crate::call::keep::controls(s, crate::call::keep::Preview::Settings, t));
     }
     rows.extend(s.ui.settings.camera.as_ref().map(|camera| picture(s, camera, &background, t)));
-    section(t, "Camera", rows)
+    section(t, "Video", rows)
 }
 
 /// The preview's picture, 480 by 270 at most: the camera's, or a word

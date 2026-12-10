@@ -587,7 +587,8 @@ fn a_prefs_json_that_doesnt_read_is_never_written_over_even_live() {
     tap(&mut rt, "open-settings");
     tap(&mut rt, "settings-tab-calls");
     assert!(!dir.0.join("prefs.json").exists(), "nothing written until something changes");
-    tap(&mut rt, Toggle::RecordCalls.key());
+    // (Under the devices and the camera's card since the parity pass.)
+    tap_shown(&mut rt, Toggle::RecordCalls.key());
     assert_eq!(dir.prefs()["record_calls"], true);
     assert_eq!(rt.state.m.read().prefs_file, PrefsFile::Read);
 }
