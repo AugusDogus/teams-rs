@@ -11,7 +11,7 @@ use rune_kit::{Button, ButtonVariant, ColorPicker, Combobox, ComboboxOption, Con
 use teams_model::theme::{self as model, Rgba, Theme, ThemePreference};
 
 use super::{Dial, Toggle};
-use super::view::{card, heading, section, setting_row, slider, toggle, toggle_row};
+use super::view::{card, heading, section, setting_row, slider, slider_held, toggle, toggle_row};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::prefs::{INTERFACE_ZOOMS, MessageSpacing};
@@ -244,7 +244,19 @@ fn interface(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
             "Interface",
             vec![
                 glass,
-                setting_row(t, "row-glass-opacity", "Glass opacity", "Higher values make menus, dialogs, and the composer more solid.", slider(s, Dial::GlassOpacity, t)),
+                // Held while glass is off, as the GPUI app holds it where
+                // its glass is solid: the setting is kept and does nothing.
+                setting_row(
+                    t,
+                    "row-glass-opacity",
+                    "Glass opacity",
+                    if t.glass {
+                        "Higher values make menus, dialogs, and the composer more solid."
+                    } else {
+                        "Off while Glass is off: menus, dialogs, and the composer are solid. Your setting is kept."
+                    },
+                    slider_held(s, Dial::GlassOpacity, t, !t.glass),
+                ),
                 setting_row(t, "row-contrast", "Contrast", "Adjust the contrast of colors and borders across the interface.", slider(s, Dial::Contrast, t)),
             ],
         ))

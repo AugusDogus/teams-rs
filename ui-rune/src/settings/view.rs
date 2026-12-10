@@ -233,12 +233,19 @@ pub(super) fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, descripti
 /// A drag applies as it goes and is kept when it lets go;
 /// an Escape mid-drag puts the value back.
 pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
+    slider_held(s, dial, t, false)
+}
+
+/// [`slider`], `held` while what it sets does nothing (glass's opacity
+/// with glass off): dimmed, taking no press or key, with no reset arrow,
+/// as the GPUI app holds its own. The value stays as it was set.
+pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
     let k = &t.kit;
     let c = &k.c;
     let value = dial.get(&s.m.read().prefs);
     let (lo, hi, step, default) = dial.range();
     let key = dial.key();
-    let reset = (value != default).then(|| {
+    let reset = (value != default && !held).then(|| {
         IconButton::new(&icons::ROTATE_CCW)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Regular)
@@ -268,6 +275,7 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
         .label(dial.title())
         .hide_label()
         .value_text(dial.label(value))
+        .disabled(held)
         .on_change(move |s: &mut Teams, value, done| {
             s.set_dial(dial, value.round() as u16);
             if done {
@@ -275,6 +283,7 @@ pub(super) fn slider(s: &Teams, dial: Dial, t: &Look) -> El {
             }
         })
         .build(k);
+    let label = if held { label.opacity(0.45) } else { label };
     row().gap(12.0).items_center().children(reset).child(label).child(rail)
 }
 
