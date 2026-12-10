@@ -85,8 +85,14 @@ fn m15_glass_opacity_is_held_while_glass_is_off() {
 #[test]
 fn m21_a_member_who_cant_be_removed_is_no_lit_row() {
     let mut rt = scene("chat");
+    // The header's count opens the members panel where there is room, and
+    // the panel's button the menu.
     tap(&mut rt, "members-count");
     settle(&mut rt);
+    if rt.find("members-menu").is_none() {
+        tap(&mut rt, "members-panel-menu");
+        settle(&mut rt);
+    }
     // My own row does nothing: not a stop, not lit, the arrow over it.
     let me = element(&rt, "member-fx-me");
     assert!(!me.focusable);
