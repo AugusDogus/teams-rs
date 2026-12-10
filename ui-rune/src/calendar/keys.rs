@@ -44,6 +44,11 @@ impl Teams {
                 None => return false,
             },
             Key::Escape if focused.is_some() => self.ui.cal.focus = None,
+            // Delete on the focused event asks once, then does it.
+            Key::Delete | Key::Backspace => match focused {
+                Some(meeting) => self.calendar_delete_key(meeting),
+                None => return false,
+            },
             Key::Text(letter) => match letter.as_str() {
                 "t" => self.cal_go_to(self.ui.cal.today()),
                 "d" => self.set_cal_view(CalView::Day),

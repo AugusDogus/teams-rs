@@ -11,7 +11,7 @@
 //! the meeting's link is never handed to the browser.
 
 use rune::{Align, Cursor, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, ANSWERS};
@@ -48,6 +48,8 @@ pub struct EventModal {
 pub struct EventMenu {
     pub event: EventVm,
     pub at: (f32, f32),
+    /// Delete was pressed once: the next press does it.
+    pub armed: bool,
 }
 
 /// The Calendars menu, while open: the window point the press on its
@@ -91,7 +93,9 @@ impl Teams {
     /// One of the user's own events' menu at `at`.
     pub fn open_event_menu(&mut self, e: EventVm, at: (f32, f32)) {
         self.ui.layers.event_flyout = None;
-        self.ui.layers.event_menu = Some(EventMenu { event: e, at });
+        // (Who is invited, for what removing it would do.)
+        self.ensure_event_detail(&e.id);
+        self.ui.layers.event_menu = Some(EventMenu { event: e, at, armed: false });
     }
 
     pub fn open_calendars_menu(&mut self) {
@@ -188,6 +192,48 @@ impl Teams {
         self.ensure_event_detail(id);
     }
 
+    /// Whether `e` has people invited, so that taking it off the calendar
+    /// cancels a meeting for them: by its attendees once they are read,
+    /// else by its being a meeting online (the GPUI app's
+    /// `event_has_people`).
+    pub fn event_has_people(&self, e: &EventVm) -> bool {
+        match self.m.read().calendar.details.get(&e.id) {
+            Some(detail) => !detail.attendees.is_empty(),
+            None => e.online || e.join_url.is_some(),
+        }
+    }
+
+    /// Delete or Backspace on the focused event `e`: the first press says
+    /// what a second would do, and the second, while that is still said,
+    /// does it (the menu's Delete asks twice the same way). One that isn't
+    /// ours says whose it is to delete.
+    pub fn calendar_delete_key(&mut self, e: EventVm) {
+        let ours = {
+            let m = self.m.read();
+            cal::event_is_ours(&e, &m.calendar.calendars, &m.me.name)
+        };
+        if !ours {
+            self.ui.cal.delete_asked = None;
+            self.notify(format!("\u{201c}{}\u{201d} isn't yours to delete: only its organizer can.", e.subject));
+            return;
+        }
+        let asked = self.ui.cal.delete_asked.take();
+        if asked.is_some_and(|(id, said)| id == e.id && self.notice_text() == Some(said.as_str())) {
+            self.ui.menus.notice = None;
+            self.ui.cal.focus = None;
+            self.delete_event(&e.id);
+            return;
+        }
+        self.ensure_event_detail(&e.id);
+        let said = if self.event_has_people(&e) {
+            format!("Press Delete again to cancel \u{201c}{}\u{201d} for everyone.\nEveryone invited is told, and it leaves every calendar. It can't be undone here.", e.subject)
+        } else {
+            format!("Press Delete again to delete \u{201c}{}\u{201d}.\nIt is taken off your calendar. It can't be undone here.", e.subject)
+        };
+        self.ui.cal.delete_asked = Some((e.id, said.clone()));
+        self.notify(said);
+    }
+
     /// Take one of the user's events off the calendar (its invited are
     /// told): the live copy takes it off at once and the grid loads again
     /// after; an observer's stays, and the notice says so.
@@ -205,6 +251,28 @@ impl Teams {
             true
         });
     }
+}
+
+/// How you've answered `e`, said before its answers (the GPUI app's
+/// event sheet): that it was canceled, whenever it was to be, before any
+/// answer.
+pub fn answer_words(e: &EventVm) -> &'static str {
+    match e.response.as_deref() {
+        _ if e.cancelled => "This meeting was canceled",
+        Some("Accepted") => "You accepted",
+        Some("TentativelyAccepted") => "You answered tentative",
+        Some("Declined") => "You declined",
+        _ => "Not answered",
+    }
+}
+
+/// The timed meetings of `events` that share `e`'s time: those still on
+/// (what it conflicts with), and those canceled. None for an all-day
+/// event or one that was itself canceled.
+pub fn sharing_its_time<'a>(e: &EventVm, events: &'a [EventVm]) -> (Vec<&'a EventVm>, Vec<&'a EventVm>) {
+    let (false, Some(start), Some(end)) = (e.all_day || e.cancelled, e.start, e.end) else { return (Vec::new(), Vec::new()) };
+    let at_its_time = |o: &&EventVm| o.id != e.id && !o.all_day && o.start.zip(o.end).is_some_and(|(from, to)| from < end && to > start);
+    events.iter().filter(at_its_time).partition(|o| !o.cancelled)
 }
 
 /// Join: the kit's submit button, as the plan maps the GPUI app's
@@ -341,6 +409,9 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
     let model = s.m.read();
     let detail = model.calendar.details.get(&e.id);
 
+    // A meeting that is over asks nothing: no Join, no answer to give.
+    // (Nor does one that was canceled, whenever it was to be.)
+    let ended = e.cancelled || e.end.is_some_and(|end| end.naive_local() < s.ui.cal.now);
     let mut toolbar = row().w_full().gap(8.0).items_center().px(16.0).py(10.0);
     if e.response.as_deref() == Some("Organizer") {
         let mut label = row().key("ev-dlg-organizer").gap(6.0).items_center().px(10.0).h(28.0).radius(k.radius.lg).border(1.0, k.c.border_muted);
@@ -349,10 +420,14 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         }
         toolbar = toolbar.child(label.child(text(resp).font(k.ty.ui).color(if resp_ok { t.accent_text } else { k.c.text_muted })));
     } else {
-        // The answers, as the web client's event view offers them: the one
-        // given lit and ticked; a press sends it to the organizer.
+        // How you've answered, then the answers, as the web client's event
+        // view offers them: the one given lit and ticked; a press sends it
+        // to the organizer. A meeting that is over, or was canceled, asks
+        // nothing: what you answered is said, and there is nothing left to
+        // answer.
+        toolbar = toolbar.child(text(answer_words(e)).key("ev-dlg-answer").font(k.ty.ui_medium).color(k.c.text_base).mr(4.0));
         let pending = s.m.read().calendar.responding.as_deref() == Some(e.id.as_str());
-        for (answer, label, reads) in ANSWERS {
+        for (answer, label, reads) in ANSWERS.into_iter().filter(|_| !ended) {
             let current = e.response.as_deref() == Some(reads);
             let id = e.id.clone();
             let variant = if current { ButtonVariant::Neutral } else { ButtonVariant::Outline };
@@ -372,12 +447,13 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
         }
     }
     toolbar = toolbar.child(el().grow(1.0));
-    if e.join_url.is_some() {
+    // (No Join on a meeting that is over, or was canceled.)
+    if e.join_url.is_some() && !ended {
         toolbar = toolbar.child(join_button().on_press(|s: &mut Teams| s.join_event(Layer::EventModal)).build(k).key("ev-dlg-join"));
     }
     if e.chat_id.is_some() {
         let ev = e.clone();
-        toolbar = toolbar.child(outlined("Chat").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(k).key("ev-dlg-chat"));
+        toolbar = toolbar.child(outlined("Open chat").on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(k).key("ev-dlg-chat"));
     }
     if let Some(url) = e.join_url.clone() {
         toolbar = toolbar.child(outlined("Copy link").on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(url.clone())).build(k).key("ev-dlg-copy"));
@@ -392,19 +468,72 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
             .child(col().w(96.0).child(text(name.to_owned()).font(k.ty.text_xsmall).color(k.c.text_faint)))
             .child(col().grow(1.0).min_w(0.0).child(body))
     };
-    let mut when = row().gap(8.0).child(text(cal::event_when(e)).font(k.ty.ui).color(k.c.text_base));
+    // When, and before it that it was canceled or has ended.
+    let when_words = if e.cancelled {
+        format!("Canceled · {}", cal::event_when(e))
+    } else if ended {
+        format!("Ended · {}", cal::event_when(e))
+    } else {
+        cal::event_when(e)
+    };
+    let mut when = row().gap(8.0).child(text(when_words).key("ev-dlg-when").font(k.ty.ui).color(k.c.text_base));
     if e.series {
-        when = when.child(text("Series ↻").font(k.ty.ui).color(k.c.text_faint));
+        when = when.child(text("· Repeats").font(k.ty.ui).color(k.c.text_faint));
     }
     let mut details = card(col().key("ev-dlg-details").w_full().padding(16.0).gap(2.0))
         .child(col().pb(8.0).child(t.name(&e.subject).key("ev-dlg-title").font(rune::TextStyle { size: 20.0, ..k.ty.ui_medium }.lh(24.0)).color(k.c.text_base).wrap().w_full()));
     if !e.organizer.is_empty() {
         details = details.child(detail_row("Organizer", t.name(&e.organizer).font(k.ty.ui).color(k.c.text_base)));
     }
-    details = details
-        .child(detail_row("When", when))
-        .child(detail_row("Where", location(e, "ev-where-dlg", &t)))
-        .child(detail_row("Teams meeting", text(if e.online { "Yes" } else { "No" }).font(k.ty.ui).color(if e.online { k.c.text_base } else { k.c.text_faint })));
+    details = details.child(detail_row("When", when));
+    // (Not a place that only says it is a Teams meeting: Join says so.)
+    if !(e.join_url.is_some() && e.location.trim().eq_ignore_ascii_case("Microsoft Teams Meeting")) {
+        details = details.child(detail_row("Where", location(e, "ev-where-dlg", &t)));
+    }
+    // One of a series: what an answer given here answers.
+    if e.series && !ended && e.response.as_deref() != Some("Organizer") {
+        details = details.child(col().pt(6.0).child(text("This meeting repeats. Your answer here is for this occurrence.").key("ev-dlg-series-note").font(k.ty.text_xsmall).color(k.c.text_faint).wrap().w_full()));
+    }
+    // The meetings it shares its time with, and one canceled at its time:
+    // each a way to that meeting.
+    let (overlaps, called_off) = sharing_its_time(e, &model.calendar.events);
+    if !overlaps.is_empty() {
+        let mut block = col()
+            .key("ev-dlg-conflict")
+            .w_full()
+            .mt(8.0)
+            .px(10.0)
+            .py(8.0)
+            .gap(4.0)
+            .radius(k.radius.md)
+            .fill(t.warning.alpha(0.10))
+            .child(text(if overlaps.len() == 1 { "Conflicts with another meeting" } else { "Conflicts with other meetings" }).font(k.ty.text_xsmall_medium).color(t.warning));
+        for (n, other) in overlaps.into_iter().enumerate() {
+            let range = other.start.zip(other.end).map(|(from, to)| format!("{} – {}", from.format("%-I:%M"), to.format("%-I:%M %p")));
+            let open = other.clone();
+            block = block.child(
+                t.kit
+                    .interactive(col().key(format!("ev-dlg-overlap-{n}")).role("button").label(t.shown(&other.subject).into_owned()).w_full().px(6.0).py(3.0).radius(k.radius.sm))
+                    .child(t.name(&other.subject).font(k.ty.ui).color(k.c.text_base).max_lines(2).w_full())
+                    .children(range.map(|range| text(range).font(k.ty.text_xsmall).color(k.c.text_faint)))
+                    .on_press(move |s: &mut Teams| s.open_event(open.clone())),
+            );
+        }
+        details = details.child(block);
+    }
+    for (n, other) in called_off.into_iter().enumerate() {
+        let name = other.subject.strip_prefix("Canceled: ").unwrap_or(&other.subject).to_owned();
+        let shown = format!("Also at this time, canceled: {}", t.shown(&name));
+        let open = other.clone();
+        details = details.child(
+            t.kit
+                .interactive(row().key(format!("ev-dlg-called-off-{n}")).role("button").label(shown.clone()).w_full().mt(6.0).h(28.0).px(8.0).gap(7.0).items_center().radius(k.radius.md).fill(k.c.layer_01))
+                .child(icon(&icons::CALENDAR_X, 13.0).color(k.c.icon_muted))
+                .child(text(shown).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().grow(1.0).shrink().min_w(0.0))
+                .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(k.c.icon_muted))
+                .on_press(move |s: &mut Teams| s.open_event(open.clone())),
+        );
+    }
 
     // The invitation's body scrolls in its card; the details stay put.
     let mut body = col().w_full().padding(16.0).gap(6.0);
@@ -513,20 +642,49 @@ pub fn modal_view(s: &Teams, m: &EventModal, height: f32) -> El {
 /// tall as its Close button (20 points, drawn 2 above the row's top).
 const DIALOG_HEADER: f32 = 16.0 + 18.0 + 16.0;
 
-/// One of the user's own events' menu: rune_kit's Menu
-/// (`menus::kit_menu`, keyed `event`: its surface `event-menu`), Open,
-/// then Delete event as the kit's danger item.
-pub fn menu_view(m: &EventMenu) -> El {
+/// One of the user's own events' menu, ours on the Kit's tokens
+/// (`chrome::menu`, keyed `event-menu`): a kit `Menu` closes on a choice,
+/// and deleting asks once more, the menu staying to say what it does (it
+/// can't be taken back here as a move can). Open, then the danger row: a
+/// meeting with people invited is canceled for them all ("Cancel
+/// meeting…"), an appointment of one's own only taken off the calendar
+/// ("Delete event"); armed, the row asks again and its consequence is
+/// said under it (the GPUI app's `render_event_menu`).
+pub fn menu_view(s: &Teams, m: &EventMenu) -> El {
+    let t = Look::current();
+    let k = &t.kit;
     let (open, delete) = (m.event.clone(), m.event.id.clone());
-    let open = MenuItem::new("Open").icon(&icons::CALENDAR).on_select(move |s: &mut Teams| {
+    let shared = s.event_has_people(&m.event);
+    let (label, armed, consequence) = if shared {
+        ("Cancel meeting…", "Cancel it for everyone? Click again", "Everyone invited is told the meeting is canceled, and it leaves every calendar. It can't be undone here.")
+    } else {
+        ("Delete event", "Delete it? Click again", "It is taken off your calendar. It can't be undone here.")
+    };
+    let words = if m.armed { armed } else { label };
+    let open = chrome::menu_item(&t, "ev-menu-open", Some(&icons::CALENDAR), "Open").on_press(move |s: &mut Teams| {
         s.close_layer(Layer::EventMenu);
         s.open_event(open.clone());
     });
-    let remove = MenuItem::new("Delete event").icon(&icons::X).danger(true).on_select(move |s: &mut Teams| {
-        s.close_layer(Layer::EventMenu);
-        s.delete_event(&delete);
-    });
-    menus::kit_menu("event", Place::At(m.at.0, m.at.1), Teams::dismiss_top_layer, |menu| menu.min_width(180.0).item(open).separator().item(remove))
+    let remove = chrome::menu_row(&t, "ev-menu-delete")
+        .label(words)
+        .child(icon(&icons::X, 14.0).color(k.c.danger.fg))
+        .child(text(words).font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink())
+        .on_press(move |s: &mut Teams| {
+            let armed = s.ui.layers.event_menu.as_ref().is_some_and(|m| m.armed);
+            if !armed {
+                if let Some(m) = s.ui.layers.event_menu.as_mut() {
+                    m.armed = true;
+                }
+                return;
+            }
+            s.close_layer(Layer::EventMenu);
+            s.delete_event(&delete);
+        });
+    let mut panel = chrome::menu(&t).w(250.0).child(open).child(chrome::menu_separator(&t)).child(remove);
+    if m.armed {
+        panel = panel.child(col().px(12.0).pt(2.0).pb(6.0).child(text(consequence).key("ev-menu-consequence").font(k.ty.text_xsmall).color(k.c.text_faint).wrap().w_full()));
+    }
+    menus::popover("event-menu", Place::At(m.at.0, m.at.1), panel, None, Teams::dismiss_top_layer)
 }
 
 /// The Calendars menu, ours on the Kit's floating surface

@@ -238,6 +238,11 @@ fn an_events_menu_deletes_in_the_kits_danger_ink_from_the_keyboard() {
     assert_eq!(focused_label(&rt).as_deref(), Some("Open"));
     key(&mut rt, Key::Up);
     assert_eq!(lit(&rt).as_deref(), Some("Delete event"));
+    // Enter arms it, the keyboard staying on its row (parity K1); Enter
+    // again does it.
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.ui.layers.event_menu.as_ref().is_some_and(|m| m.armed));
+    assert_eq!(lit(&rt).as_deref(), Some("Delete it? Click again"));
     key(&mut rt, Key::Enter);
     assert!(rt.state.ui.layers.event_menu.is_none());
     assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"), "held");

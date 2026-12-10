@@ -362,7 +362,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::CalendarsMenu => s.ui.layers.calendars_menu.map(|_| crate::calendar::event::calendars_view(s)),
         Layer::EventFlyout => s.ui.layers.event_flyout.as_ref().map(|f| crate::calendar::event::flyout_view(s, f)),
         Layer::EventModal => s.ui.layers.event_modal.as_ref().map(|m| crate::calendar::event::modal_view(s, m, size[1])),
-        Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(crate::calendar::event::menu_view),
+        Layer::EventMenu => s.ui.layers.event_menu.as_ref().map(|m| crate::calendar::event::menu_view(s, m)),
         Layer::NewEventForm => s.ui.layers.new_event_form.as_ref().map(|f| crate::new_event::view(s, f, size, cx)),
         Layer::EventPicker => {
             let picker = s.ui.layers.new_event_form.as_ref().and_then(|f| f.draft.picker.as_ref().map(|(which, at)| crate::new_event::picker_view(s, &f.draft, *which, at)));

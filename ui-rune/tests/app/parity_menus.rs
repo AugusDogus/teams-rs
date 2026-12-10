@@ -468,3 +468,214 @@ fn m18_someone_of_another_organisation_is_found_by_the_chats_they_are_in() {
     assert_eq!(found("robin moor"), Vec::<String>::new());
     assert_eq!(found("r"), Vec::<String>::new());
 }
+
+/// A secondary press in the middle of the element keyed `key`.
+fn secondary_on(rt: &mut Runtime<Teams>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn k1_an_events_delete_asks_again_and_a_meeting_with_people_is_canceled_by_name() {
+    use teams_rune::Layer;
+    // An appointment of one's own: Delete event, armed by the first
+    // press with what it does said under it.
+    let mut rt = scene("calendar-week");
+    secondary_on(&mut rt, "evb-fx-ev-pairing");
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Delete event"]);
+    assert!(rt.find("ev-menu-consequence").is_none());
+    tap(&mut rt, "ev-menu-delete");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventMenu), "the first press only asks");
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Delete it? Click again"]);
+    assert_eq!(element(&rt, "ev-menu-consequence").text.as_deref(), Some("It is taken off your calendar. It can't be undone here."));
+    assert!(rt.state.m.read().calendar.events.iter().any(|e| e.id == "fx-ev-pairing"));
+    assert!(rt.state.notice_text().is_none(), "nothing asked of the service yet");
+    // Escape puts it away unarmed.
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    secondary_on(&mut rt, "evb-fx-ev-pairing");
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Delete event"], "opened afresh, it asks afresh");
+    // A meeting with people invited is canceled for them all, and says so.
+    press(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s, _| {
+        if let Some(e) = s.m.write().calendar.events.iter_mut().find(|e| e.id == "fx-ev-pairing") {
+            e.online = true;
+        }
+    });
+    settle(&mut rt);
+    secondary_on(&mut rt, "evb-fx-ev-pairing");
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Cancel meeting…"]);
+    tap(&mut rt, "ev-menu-delete");
+    settle(&mut rt);
+    assert_eq!(texts_in(&rt, "ev-menu-delete"), ["Cancel it for everyone? Click again"]);
+    assert!(element(&rt, "ev-menu-consequence").text.unwrap_or_default().starts_with("Everyone invited is told the meeting is canceled"));
+    tap(&mut rt, "ev-menu-delete");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), None);
+    assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"), "held offline: {:?}", rt.state.notice_text());
+}
+
+#[test]
+fn k2_delete_on_the_focused_event_asks_once_then_does_it() {
+    let mut rt = scene("calendar-week");
+    rt.update(|s, _| s.ui.cal.focus = Some("fx-ev-pairing".to_owned()));
+    settle(&mut rt);
+    press(&mut rt, Key::Delete, Mods::default());
+    settle(&mut rt);
+    let asked = rt.state.notice_text().unwrap_or_default().to_owned();
+    assert!(asked.starts_with("Press Delete again to delete \u{201c}Pairing\u{201d}."), "{asked}");
+    assert!(rt.state.m.read().calendar.events.iter().any(|e| e.id == "fx-ev-pairing"));
+    press(&mut rt, Key::Delete, Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"), "the second press does it (held offline): {:?}", rt.state.notice_text());
+    assert_eq!(rt.state.ui.cal.focus, None);
+    // Someone else's meeting isn't ours to delete, and says so.
+    rt.update(|s, _| s.ui.cal.focus = Some("fx-ev-customer".to_owned()));
+    press(&mut rt, Key::Backspace, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), Some("\u{201c}Customer call\u{201d} isn't yours to delete: only its organizer can."));
+}
+
+/// The calendar's week with `id`'s dialog open, `change` made to the
+/// event first.
+fn event_dialog(id: &'static str, change: fn(&mut teams_model::EventVm)) -> Runtime<Teams> {
+    let mut rt = scene("calendar-week");
+    rt.update(move |s, _| {
+        let found = {
+            let mut m = s.m.write();
+            m.calendar.events.iter_mut().find(|e| e.id == id).map(|e| {
+                change(e);
+                e.clone()
+            })
+        };
+        if let Some(e) = found {
+            s.open_event(e);
+        }
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn k3_k4_the_event_dialog_says_how_you_answered_and_asks_nothing_of_one_that_is_over() {
+    // An invitation still to answer, not yet begun: said, with the three
+    // answers and Join.
+    let rt = event_dialog("fx-ev-customer", |e| {
+        e.response = Some("NotResponded".into());
+        e.start = e.start.map(|at| at + chrono::Duration::days(1));
+        e.end = e.end.map(|at| at + chrono::Duration::days(1));
+    });
+    assert_eq!(element(&rt, "ev-dlg-answer").text.as_deref(), Some("Not answered"));
+    for key in ["ev-dlg-rsvp-Accept", "ev-dlg-rsvp-Tentative", "ev-dlg-rsvp-Decline", "ev-dlg-join"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(!element(&rt, "ev-dlg-when").text.unwrap_or_default().contains('·'));
+    assert_eq!(element(&rt, "ev-dlg-chat").label.as_deref(), Some("Open chat"), "K7: named for what it does");
+
+    // Over: what you answered is said, and there is nothing to answer or join.
+    let rt = event_dialog("fx-ev-customer", |e| {
+        e.response = Some("Accepted".into());
+        e.start = e.start.map(|at| at - chrono::Duration::days(2));
+        e.end = e.end.map(|at| at - chrono::Duration::days(2));
+    });
+    assert_eq!(element(&rt, "ev-dlg-answer").text.as_deref(), Some("You accepted"));
+    for key in ["ev-dlg-rsvp-Accept", "ev-dlg-rsvp-Tentative", "ev-dlg-rsvp-Decline", "ev-dlg-join"] {
+        assert!(rt.find(key).is_none(), "{key} on a meeting that has ended");
+    }
+    assert!(element(&rt, "ev-dlg-when").text.unwrap_or_default().starts_with("Ended · "), "K8");
+    assert!(rt.find("ev-dlg-copy").is_some(), "its link can still be copied");
+
+    // Canceled, whenever it was to be: said in place of the answer.
+    let rt = event_dialog("fx-ev-customer", |e| {
+        e.cancelled = true;
+        e.start = e.start.map(|at| at + chrono::Duration::days(1));
+        e.end = e.end.map(|at| at + chrono::Duration::days(1));
+    });
+    assert_eq!(element(&rt, "ev-dlg-answer").text.as_deref(), Some("This meeting was canceled"));
+    assert!(rt.find("ev-dlg-rsvp-Accept").is_none() && rt.find("ev-dlg-join").is_none());
+    assert!(element(&rt, "ev-dlg-when").text.unwrap_or_default().starts_with("Canceled · "));
+}
+
+#[test]
+fn k5_k6_the_event_dialog_says_what_a_series_answer_is_for_and_what_it_runs_into() {
+    use teams_rune::calendar::event::{answer_words, sharing_its_time};
+    // The customer call shares its time with Office hours and the
+    // Interview; cancel the interview, and make the call one of a series.
+    let mut rt = scene("calendar-week");
+    rt.update(|s, _| {
+        let found = {
+            let mut m = s.m.write();
+            for e in m.calendar.events.iter_mut() {
+                match e.id.as_str() {
+                    "fx-ev-interview" => {
+                        e.cancelled = true;
+                        e.subject = "Canceled: Interview".into();
+                    }
+                    "fx-ev-customer" => {
+                        e.series = true;
+                        e.start = e.start.map(|at| at + chrono::Duration::days(7));
+                        e.end = e.end.map(|at| at + chrono::Duration::days(7));
+                    }
+                    "fx-ev-office" => {
+                        e.start = e.start.map(|at| at + chrono::Duration::days(7));
+                        e.end = e.end.map(|at| at + chrono::Duration::days(7));
+                    }
+                    _ => {}
+                }
+            }
+            let call = m.calendar.events.iter().find(|e| e.id == "fx-ev-customer").cloned();
+            let mut interview = m.calendar.events.iter().find(|e| e.id == "fx-ev-interview").cloned();
+            if let (Some(i), Some(slot)) = (interview.as_mut(), m.calendar.events.iter_mut().find(|e| e.id == "fx-ev-interview")) {
+                i.start = i.start.map(|at| at + chrono::Duration::days(7));
+                i.end = i.end.map(|at| at + chrono::Duration::days(7));
+                *slot = i.clone();
+            }
+            call
+        };
+        if let Some(e) = found {
+            s.open_event(e);
+        }
+    });
+    settle(&mut rt);
+    assert_eq!(element(&rt, "ev-dlg-series-note").text.as_deref(), Some("This meeting repeats. Your answer here is for this occurrence."));
+    let conflict = texts_in(&rt, "ev-dlg-conflict");
+    assert_eq!(conflict.first().map(String::as_str), Some("Conflicts with another meeting"));
+    assert!(conflict.iter().any(|t| t == "Office hours"), "{conflict:?}");
+    assert!(!conflict.iter().any(|t| t.contains("Interview")), "a canceled one is no conflict");
+    assert_eq!(texts_in(&rt, "ev-dlg-called-off-0"), ["Also at this time, canceled: Interview"]);
+    // Each is a way to that meeting.
+    tap(&mut rt, "ev-dlg-overlap-0");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.event_modal.as_ref().map(|m| m.event.id.as_str()), Some("fx-ev-office"));
+
+    // The pure halves.
+    let model = rt.state.m.read();
+    let call = model.calendar.events.iter().find(|e| e.id == "fx-ev-customer").unwrap_or_else(|| panic!("the call"));
+    let (on, off) = sharing_its_time(call, &model.calendar.events);
+    assert_eq!(on.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["fx-ev-office"]);
+    assert_eq!(off.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["fx-ev-interview"]);
+    let mut e = call.clone();
+    e.response = Some("TentativelyAccepted".into());
+    assert_eq!(answer_words(&e), "You answered tentative");
+    e.response = Some("Declined".into());
+    assert_eq!(answer_words(&e), "You declined");
+}
+
+#[test]
+fn k11_a_months_date_opens_its_day() {
+    use teams_model::calendar::CalView;
+    let mut rt = scene("calendar-month");
+    assert_eq!(rt.state.ui.cal.view, CalView::Month);
+    let day = rt.state.ui.cal.today() + chrono::Duration::days(1);
+    let key = format!("cal-mday-{day}");
+    over(&mut rt, &key);
+    assert!(element(&rt, &key).hover > 0.0, "lit under the pointer");
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+    tap(&mut rt, &key);
+    settle(&mut rt);
+    assert_eq!((rt.state.ui.cal.view, rt.state.ui.cal.anchor), (CalView::Day, day));
+}

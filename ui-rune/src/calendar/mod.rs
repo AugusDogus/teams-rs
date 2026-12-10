@@ -158,6 +158,10 @@ pub struct CalUi {
     pub(super) moves: moves::History,
     pub find: find::Find,
     pub focus: Option<String>,
+    /// Delete was pressed once on the focused event: its id and what the
+    /// notice said a second press would do, which does it only while that
+    /// is still what the notice says.
+    pub delete_asked: Option<(String, String)>,
     /// The day the views are around.
     pub anchor: NaiveDate,
     /// The month the sidebar's small calendar shows when it isn't the one
@@ -192,6 +196,7 @@ impl Default for CalUi {
             moves: moves::History::default(),
             find: find::Find::default(),
             focus: None,
+            delete_asked: None,
             anchor: now.date(),
             mini_month: None,
             allday_expanded: false,

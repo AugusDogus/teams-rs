@@ -490,7 +490,11 @@ fn one_of_ours_has_a_menu_whose_delete_is_held() {
     rt.secondary_up(x, y);
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventMenu));
+    // Deleting asks once more (parity K1): the first press arms the row.
     tap_label(&mut rt, "menuitem", "Delete event");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.layers.top(), Some(Layer::EventMenu), "still open, asking");
+    tap_label(&mut rt, "menuitem", "Delete it? Click again");
     settle(&mut rt);
     assert!(rt.state.notice_text().unwrap_or_default().starts_with("Deleting an event wasn't sent"));
     assert!(start_of(&rt, "fx-ev-pairing").is_some(), "still on the calendar");
