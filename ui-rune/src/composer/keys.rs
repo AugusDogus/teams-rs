@@ -7,7 +7,8 @@
 //! for the box is its edit, reply or attachments), the box keeping the
 //! keyboard as the GPUI app's does; Up in an empty box edits our last
 //! message; Backspace right after a chip edits the chip; Ctrl+B, Ctrl+I,
-//! Ctrl+U and Ctrl+Shift+S wrap the selection in markdown markers; Alt+Up and
+//! Ctrl+U and Ctrl+Shift+S wrap the selection in markdown markers;
+//! Ctrl+Shift+9 (or Ctrl+Shift+.) makes its lines a quote; Alt+Up and
 //! Alt+Down walk the sidebar as anywhere else; Tab indents as the GPUI
 //! app's textarea does (its `IndentInline`), keeping the keyboard. Enter
 //! sends through the field's submit, Shift+Enter breaks the line.
@@ -59,6 +60,10 @@ impl Teams {
             Key::Command('i') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Italic),
             Key::Command('u') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Underline),
             Key::Command('s') if ev.mods.shift => self.wrap_selection(pane, Wrap::Strike),
+            // Ctrl+Shift+9 (Slack's and Google's) or Ctrl+Shift+. (the
+            // `>` a quote's line starts with), whichever character the
+            // layout gives the key with Shift held.
+            Key::Command('9' | '(' | '.' | '>') if ev.mods.shift => self.toggle_quote(pane),
             _ => false,
         };
         if taken {
@@ -155,6 +160,31 @@ impl Teams {
         }
         self.composer_changed(pane);
         true
+    }
+
+    /// Make the lines the selection touches (the caret's line with nothing
+    /// selected) a quote, or ordinary again where they all are one, as one
+    /// undo step: the `> ` lines the send makes a `<blockquote>` of, which
+    /// the box draws as the quote they will be. The lines stay selected; a
+    /// lone caret goes to its line's end.
+    pub fn toggle_quote(&mut self, pane: Pane) -> bool {
+        let c = self.composer_mut(pane);
+        let (a, b) = c.edit.range();
+        let (text, (start, end)) = teams_core::util::toggle_quote(&c.edit.text, a, b);
+        if text != c.edit.text {
+            c.replace_text(&text);
+            c.edit.set_selection(if a == b { end } else { start }, end);
+            self.composer_changed(pane);
+        }
+        true
+    }
+
+    /// Whether [`Self::toggle_quote`] would take the quote off the lines
+    /// the selection touches, for its menu row's name.
+    pub fn selection_is_quoted(&self, pane: Pane) -> bool {
+        let edit = &self.composer(pane).edit;
+        let (a, b) = edit.range();
+        teams_core::util::toggle_quote(&edit.text, a, b).0.len() < edit.text.len()
     }
 
     /// Wrap the selection in `wrap`'s markers, the same text selected

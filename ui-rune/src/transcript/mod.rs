@@ -69,6 +69,10 @@ pub struct TranscriptUi {
     /// selection reaches (`stand_in`), and how.
     pub stand_ins: [stand_in::Lit; Pane::COUNT],
     pub reach: [stand_in::Reach; Pane::COUNT],
+    /// The words last copied out of a message here (a selection's copy,
+    /// the menu's Copy and Copy message): pasted into a box, they are
+    /// being quoted (`Teams::paste_into_composer`).
+    pub copied: Rc<RefCell<Option<String>>>,
 }
 
 /// What a copy book was made from.
@@ -87,6 +91,12 @@ impl Teams {
     /// clipboard: the transcript's copy of it, or its text as drawn.
     pub(crate) fn selection_text(&self, pane: Pane, sel: &rune::TextSelection) -> String {
         copy::copy(&self.copy_book(pane), &self.ui.transcript.stand_ins[pane.ix()], sel).unwrap_or_else(|| sel.text().to_owned())
+    }
+
+    /// `text` was copied out of a message (by a menu's row; a selection's
+    /// own copy notes itself).
+    pub fn note_copied_from_message(&self, text: &str) {
+        *self.ui.transcript.copied.borrow_mut() = Some(text.to_owned());
     }
 
     /// The copy book of `pane`'s conversation, made again when its
@@ -162,6 +172,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             let rows = crate::autoscroll::text_column(rows);
             let book = s.copy_book(pane);
             let lit = s.ui.transcript.stand_ins[pane.ix()].clone();
+            let copied = s.ui.transcript.copied.clone();
             let list = col()
                 .key("transcript")
                 .w_full()
@@ -170,7 +181,11 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 .scroll(ScrollSpec { stick_bottom: true })
                 .on_at_bottom(move |s: &mut Teams, at| s.ui.at_bottom[pane.ix()] = at)
                 .selection_group(true)
-                .selection_copy(move |sel| copy::copy(&book, &lit, sel))
+                .selection_copy(move |sel| {
+                    let text = copy::copy(&book, &lit, sel);
+                    *copied.borrow_mut() = Some(text.clone().unwrap_or_else(|| sel.text().to_owned()));
+                    text
+                })
                 // The stand-ins it reaches, lit whole as the GPUI app's:
                 // those it selects some of, and the one a drag's end is in.
                 .on_selection_change(move |s: &mut Teams, change, tx| s.transcript_selection_changed(pane, change, tx))

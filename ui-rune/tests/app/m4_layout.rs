@@ -82,11 +82,12 @@ fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     assert!(text[0] >= bubble[0] + 12.0 + 3.0 + 15.0 - 0.5 && text[0] + text[2] <= bubble[0] + bubble[2], "{text:?} in {bubble:?}");
     let row = element(&rt, "m-1700000000000").rect;
     assert!(row[1] + row[3] >= bubble[1] + bubble[3] - 0.5, "the row holds the bubble: {row:?} {bubble:?}");
-    // The quote's text in the body's colour, not our bubble's.
+    // The quote's text in the quote's own colour (stepped back from the
+    // body's, `quotes.rs`), not our bubble's.
     let look = teams_rune::look::Look::current();
     let color = row_elements(&rt, "1700000000000").into_iter().find(|e| e.key.as_deref() == Some("b0.0")).and_then(|e| e.text_color);
-    assert_eq!(color, Some(look.text));
-    assert_ne!(look.text, look.message_text, "the two differ in this theme");
+    assert_eq!(color, Some(look.quote_ink()));
+    assert_ne!(look.quote_ink(), look.message_text, "the two differ in this theme");
 }
 
 #[test]

@@ -238,6 +238,116 @@ pub fn compose_html(text: &str) -> String {
     wrap_blocks(&compose_body(text))
 }
 
+/// Whether a line of the box's text is a quote's, as the send takes it
+/// (`classify`, which reads the line escaped): `> ` after any indent, or a
+/// `>` alone, a blank line inside a quote.
+fn is_quote_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("> ") || trimmed == ">"
+}
+
+/// The quotes in the box's `text` as the send will make them: each run of
+/// `> ` lines, from its first line's start to its last line's end, outside
+/// fenced code (whose lines are the code's). What the box draws as a quote
+/// while it is typed.
+pub fn quote_runs(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut runs = Vec::new();
+    let (mut base, mut rest) = (0, text);
+    loop {
+        let block = fenced_block(rest);
+        let plain = block.map_or(rest, |(before, ..)| before);
+        let (mut at, mut open) = (base, None::<std::ops::Range<usize>>);
+        for line in plain.split('\n') {
+            let end = at + line.len();
+            match (&mut open, is_quote_line(line)) {
+                (Some(run), true) => run.end = end,
+                (None, true) => open = Some(at..end),
+                (_, false) => runs.extend(open.take()),
+            }
+            at = end + 1;
+        }
+        runs.extend(open);
+        match block {
+            Some((.., after)) => {
+                base += rest.len() - after.len();
+                rest = after;
+            }
+            None => return runs,
+        }
+    }
+}
+
+/// `lines` as one quote: `> ` before each, a `>` alone for a blank line
+/// between two of them (so the quote stays one block), and a line that is
+/// a quote's already left as it is. Blank lines before the first words
+/// and after the last stay blank.
+fn quoted_lines(lines: &[&str]) -> Vec<String> {
+    let worded = |line: &&str| !line.trim().is_empty();
+    let (first, last) = (lines.iter().position(worded), lines.iter().rposition(worded));
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| match (first, last) {
+            _ if is_quote_line(line) => line.to_string(),
+            (Some(first), Some(last)) if i >= first && i <= last => {
+                if line.trim().is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {line}")
+                }
+            }
+            _ => line.to_string(),
+        })
+        .collect()
+}
+
+/// Whether words copied from a message and pasted into the box are being
+/// quoted rather than used: more than one line of them, or a sentence (six
+/// words). A name, a link, a number or a command copied out of a message
+/// is pasted to be used, and stays as it is.
+pub fn reads_as_quote(text: &str) -> bool {
+    text.lines().filter(|line| !line.trim().is_empty()).count() > 1 || text.split_whitespace().count() >= 6
+}
+
+/// `text` (words copied from a message) as the box's quote of it: every
+/// line a `> ` line, the blank lines around it dropped.
+pub fn as_quote(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.trim_matches('\n').split('\n').collect();
+    quoted_lines(&lines).join("\n")
+}
+
+/// The box's `text` with the lines `a..b` touches made a quote, or, where
+/// every one of them that has words is a quote's already, made ordinary
+/// again; and the selection that takes those lines in whole. A selection
+/// that ends at a line's start does not touch that line.
+pub fn toggle_quote(text: &str, a: usize, b: usize) -> (String, (usize, usize)) {
+    let b = if b > a && text[..b].ends_with('\n') { b - 1 } else { b };
+    let start = text[..a].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[b..].find('\n').map_or(text.len(), |i| b + i);
+    let lines: Vec<&str> = text[start..end].split('\n').collect();
+    let mut worded = lines.iter().filter(|line| !line.trim().is_empty()).peekable();
+    let quoted = worded.peek().is_some() && worded.all(|line| is_quote_line(line));
+    let changed = if quoted {
+        lines
+            .iter()
+            .map(|line| {
+                let words = line.trim_start();
+                let indent = &line[..line.len() - words.len()];
+                match words.strip_prefix("> ").or_else(|| words.strip_prefix('>')) {
+                    Some(rest) => format!("{indent}{rest}"),
+                    None => line.to_string(),
+                }
+            })
+            .collect()
+    } else {
+        quoted_lines(&lines)
+    }
+    .join("\n");
+    let selection = (start, start + changed.len());
+    (format!("{}{changed}{}", &text[..start], &text[end..]), selection)
+}
+
 /// A line of the formatted body: a list item with its nesting level, or
 /// ordinary text.
 enum Line<'a> {
@@ -2562,5 +2672,62 @@ mod image_token_tests {
         assert_eq!(renumber_image_tokens("[image 1]", 1), "");
         assert_eq!(renumber_image_tokens("[image 1] after", 1), "after");
         assert_eq!(renumber_image_tokens("before [image 1]", 1), "before");
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::{as_quote, compose_html, quote_runs, toggle_quote};
+
+    #[test]
+    fn the_boxs_quotes_are_the_runs_of_lines_the_send_makes_blockquotes() {
+        let text = "hi\n> one\n> two\nmine\n  > three\n>\n> four\n>no\n- > item";
+        let runs: Vec<&str> = quote_runs(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(runs, ["> one\n> two", "  > three\n>\n> four"]);
+        // As many quotes as the send makes of it.
+        assert_eq!(compose_html(text).matches("<blockquote>").count(), runs.len());
+        // A fenced block's lines are its code.
+        let fenced = "> a\n```\n> code\n```\n> b";
+        let runs: Vec<&str> = quote_runs(fenced).into_iter().map(|r| &fenced[r]).collect();
+        assert_eq!(runs, ["> a", "> b"]);
+        assert_eq!(compose_html(fenced).matches("<blockquote>").count(), 2);
+        assert!(quote_runs("no quote here\n").is_empty());
+    }
+
+    #[test]
+    fn copied_words_become_one_quote_and_go_out_as_one_block() {
+        // A checklist copied whole: its numbers stay the words typed, a
+        // blank line between its parts stays inside the quote.
+        let quote = as_quote("1. Ship the fix\r\n2. Tell Sam\n\nThanks\n");
+        assert_eq!(quote, "> 1. Ship the fix\n> 2. Tell Sam\n>\n> Thanks");
+        assert_eq!(compose_html(&quote), "<blockquote><p>1. Ship the fix<br>2. Tell Sam<br><br>Thanks</p></blockquote>");
+        // An answer typed under each point parts the quote there.
+        let answered = "> 1. Ship the fix\nDone.\n> 2. Tell Sam\nWill do.";
+        assert_eq!(
+            compose_html(answered),
+            "<blockquote><p>1. Ship the fix</p></blockquote><p>Done.</p><blockquote><p>2. Tell Sam</p></blockquote><p>Will do.</p>"
+        );
+    }
+
+    #[test]
+    fn the_toggle_quotes_the_lines_touched_and_unquotes_them_again() {
+        let text = "before\none\n\ntwo\nafter";
+        // From inside "one" to inside "two".
+        let (quoted, (a, b)) = toggle_quote(text, 8, 13);
+        assert_eq!(quoted, "before\n> one\n>\n> two\nafter");
+        assert_eq!(&quoted[a..b], "> one\n>\n> two");
+        let (back, (a, b)) = toggle_quote(&quoted, a, b);
+        assert_eq!(back, text);
+        assert_eq!(&back[a..b], "one\n\ntwo");
+        // The caret alone: its line.
+        assert_eq!(toggle_quote("a\nb", 3, 3).0, "a\n> b");
+        assert_eq!(toggle_quote("a\n> b", 2, 2).0, "a\nb");
+        // A selection of whole lines ends at the next line's start, which
+        // it does not touch.
+        assert_eq!(toggle_quote("a\nb\nc", 0, 2).0, "> a\nb\nc");
+        // Some quoted and some not: all become the quote.
+        assert_eq!(toggle_quote("> a\nb", 0, 5).0, "> a\n> b");
+        // An empty box: nothing to quote.
+        assert_eq!(toggle_quote("", 0, 0).0, "");
     }
 }

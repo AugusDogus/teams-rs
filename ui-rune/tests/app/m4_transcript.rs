@@ -524,7 +524,9 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         let step = row_elements(&rt, MIRA_TABLE).into_iter().find(|e| e.text.as_deref() == Some("Step")).and_then(|e| e.text_color).unwrap_or_default();
         assert_eq!(step, head_text, "{case}: the header's text");
         reveal(&mut rt, TOMAS);
-        assert!(matches!(fills(&rt, TOMAS, 4.0).as_slice(), [f] if same(*f, theme.overlay)), "{case}: the quote");
+        // A wash of the accent (`Look::quote_ground`, `quotes.rs`).
+        let wash = teams_rune::look::Look::current().quote_ground();
+        assert!(matches!(fills(&rt, TOMAS, 4.0).as_slice(), [f] if *f == wash), "{case}: the quote");
         let rule = row_elements(&rt, TOMAS).into_iter().find(|e| e.rect[3] == 2.0).map(|e| e.fill).unwrap_or_default();
         assert!(same(rule, theme.border), "{case}: the rule");
         reveal(&mut rt, FIRST);

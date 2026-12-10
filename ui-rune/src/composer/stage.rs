@@ -240,6 +240,7 @@ impl Teams {
         if self.open_id(pane).is_none() && pane != Pane::Forward {
             return false;
         }
+        let copied = self.ui.transcript.copied.borrow().clone();
         let c = self.composer_mut(pane);
         let text_first = order == crate::clipboard_image::Order::TextFirst && !content.text().is_empty();
         if content.files().is_empty() && (content.image().is_none() || text_first) {
@@ -257,6 +258,22 @@ impl Teams {
             }
             if !content.text().is_empty() {
                 let pasted = content.text();
+                if let Some(copied) = copied_to_quote(&copied, pasted) {
+                    let at = c.edit.range().0;
+                    // The words as any paste, then made the quote: two
+                    // steps, so one undo leaves them as they were pasted.
+                    c.edit.insert(&copied);
+                    let before = if c.edit.text[..at].is_empty() || c.edit.text[..at].ends_with('\n') { "" } else { "\n" };
+                    let after = if c.edit.text[at + copied.len()..].starts_with('\n') { "" } else { "\n" };
+                    let quote = format!("{before}{}{after}", teams_core::util::as_quote(&copied));
+                    c.edit.undo_group(|edit| {
+                        edit.set_selection(at, at + copied.len());
+                        edit.insert(&quote);
+                    });
+                    self.note_named_mentions(pane, pasted);
+                    self.composer_changed(pane);
+                    return true;
+                }
                 c.edit.insert(pasted);
                 self.note_named_mentions(pane, pasted);
                 self.composer_changed(pane);
@@ -327,4 +344,14 @@ mod tests {
         assert!(is_picture(Path::new("/tmp/a.JPG")));
         assert!(!is_picture(Path::new("/tmp/a.pdf")));
     }
+}
+
+/// `pasted`, when it is the words last copied out of a message here
+/// (`copied`) and reads as a quote of them (`reads_as_quote`): those words,
+/// their line ends plain, to go in as a quote.
+fn copied_to_quote(copied: &Option<String>, pasted: &str) -> Option<String> {
+    let plain = |text: &str| text.replace("\r\n", "\n").trim_matches('\n').to_owned();
+    let pasted = plain(pasted);
+    let same = copied.as_deref().is_some_and(|copied| plain(copied) == pasted);
+    (same && teams_core::util::reads_as_quote(&pasted)).then_some(pasted)
 }

@@ -10,7 +10,7 @@
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
-use rune::{Align, Color, El, PillStyle, Side, Span, SurfaceFit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, LineFill, PillStyle, Side, Span, SurfaceFit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind};
 use teams_core::util::{MarkupStyle, markup_spans};
 
@@ -169,6 +169,22 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // its own (none) over them.
         for (start, end) in strikes {
             field = field.strike(start, end, None);
+        }
+        // Its quotes as the transcript will draw them (`html_view`'s
+        // `quote`): the accent down their left over a wash of it, their
+        // words stepped back, so what is quoted and what is said about it
+        // are told apart as they are typed.
+        for run in teams_core::util::quote_runs(&c.edit.text) {
+            field = field.line_fill(LineFill::new(run.start, run.end).bg(t.quote_ground()).left_bar(3.0, t.quote_edge()).radius(4.0));
+            // Each line's `>` is drawn clear: the edge stands where it is.
+            let mut at = run.start;
+            for line in c.edit.text[run.clone()].split('\n') {
+                let mark = at + line.len() - line.trim_start().len();
+                field = field
+                    .text_highlight(TextHighlight::new(mark..mark + 1, Color::TRANSPARENT).color(Color::TRANSPARENT).pad(0.0))
+                    .text_highlight(TextHighlight::new(mark + 1..at + line.len(), Color::TRANSPARENT).color(t.quote_ink()).pad(0.0));
+                at += line.len() + 1;
+            }
         }
     }
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).

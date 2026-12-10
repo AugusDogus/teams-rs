@@ -277,6 +277,23 @@ impl Look {
         installed.unwrap_or_else(|| Rc::new(Look::opencode(true, model::Look { contrast: 100, glass_opacity: 100 }, false, 0)))
     }
 
+    /// A quote's edge, in a message and in the box: the accent as ink, so
+    /// what is quoted is told at a glance from what is said about it
+    /// (Augie, 2026-12-09, of answering a long message point by point).
+    pub fn quote_edge(&self) -> Color {
+        self.accent_text
+    }
+
+    /// A quote's ground: a wash of its edge's colour.
+    pub fn quote_ground(&self) -> Color {
+        self.accent_text.alpha(0.14)
+    }
+
+    /// A quote's words: stepped back from the words around them.
+    pub fn quote_ink(&self) -> Color {
+        self.secondary
+    }
+
     /// The look `prefs` choose for the appearance `dark`.
     pub fn of_prefs(prefs: &Prefs, dark: bool, rev: u64) -> Look {
         let choice = if dark { prefs.dark_theme.as_deref() } else { prefs.light_theme.as_deref() };

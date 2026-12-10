@@ -51,6 +51,7 @@ mod m9_activity;
 mod m9_files;
 mod m9_sidebar_drag;
 mod m9_threads;
+mod quotes;
 mod menu_keys;
 mod notes_stub;
 mod motion_shell;

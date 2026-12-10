@@ -275,6 +275,41 @@ pub fn composer() -> Teams {
     s
 }
 
+/// The checklist the quotes scene answers.
+pub const QUOTED_LIST: &str = "1. Can the staging box go back to Tomás by noon?\n2. Who is on call over the break?\n3. Is the contrast fix in this release?";
+
+/// [`compose`] with a list of Mira's answered point by point: our answer
+/// as it was sent (each point a quote, as the send makes them, our words
+/// under it), and the next one being typed in the box, its quotes drawn
+/// as they will be.
+pub fn quotes() -> Teams {
+    let mut s = compose();
+    let message = |json: serde_json::Value| serde_json::from_value::<teams_model::MessageVm>(json).ok();
+    let list = teams_core::util::compose_html(QUOTED_LIST);
+    let answered = teams_core::util::compose_html(
+        "> 1. Can the staging box go back to Tomás by noon?\nYes, I'm off it.\n> 2. Who is on call over the break?\nJonah, then Ada from the 2nd.\n> 3. Is the contrast fix in this release?\nNo. It needs the theme work first.",
+    );
+    let added = [
+        message(serde_json::json!({
+            "id": "1793185500031", "sender": "Mira Okafor", "sender_id": "fx-mira", "html": list, "time": "Oct 28, 11:10 AM",
+            "iso": "2025-10-28T16:10:00.000Z", "from_me": false, "reactions": [], "images": []
+        })),
+        message(serde_json::json!({
+            "id": "1793185620032", "sender": "Alex Brandt", "sender_id": "fx-me", "html": answered, "time": "Oct 28, 11:12 AM",
+            "iso": "2025-10-28T16:12:00.000Z", "from_me": true, "reactions": [], "images": []
+        })),
+    ];
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
+        && let crate::state::History::Known(messages) = &mut conv.history
+    {
+        messages.extend(added.into_iter().flatten());
+    }
+    s.m.write().panes[Pane::Main.ix()].rev += 1;
+    s.composer_mut(Pane::Main).set_text("> 1. Can the staging box go back to Tomás by noon?\nYes, **by 11**.\n> 2. Who is on call over the break?\n");
+    s.focus_composer(Pane::Main);
+    s
+}
+
 /// [`compose`] with emoji in its box drawn as their art (a hue each, the
 /// sparkle's never come), wrapping past the box's edge, the caret before
 /// the rocket or, `selected`, all of it selected.
@@ -534,6 +569,8 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // For a script to type into (tests/fixtures/scripts/composer.json).
     ("compose", |s| *s = compose()),
     ("composer", |s| *s = composer()),
+    // A list answered point by point: sent, and being typed.
+    ("quotes", |s| *s = quotes()),
     // Emoji in the box drawn as their art, the caret before one; and the
     // box's text selected, the pictures over the selection.
     ("composer-emoji", |s| composer_emoji(s, false)),

@@ -84,6 +84,7 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Up (empty composer) | edit our last message | |
 | Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+S (composer) | bold, italic, underline, strike | |
 | Up, Down, Enter, Tab, Escape (mention list) | move, pick, close; the list takes no keyboard, the pointer over a row only lights it (Enter puts in the keyboard's row, as the GPUI app's), and a press off the list goes where it lands (no backdrop, as the GPUI app's) | |
+| Ctrl+Shift+9, Ctrl+Shift+. (composer) | the lines the selection touches (the caret's line) become a quote, or ordinary again where they all are one; one undo step; also the box's menu (Quote, Remove Quote) | |
 | A press on Send, a composer tool, the reply bar's cancel, the toast's buttons, the hover bar, jump to latest, a code block's Copy, the thread's Follow or Close | does what it does; the composer keeps the keyboard and nothing joins the Tab order (`chrome::keeps_focus`, `tests/app/focus_composer.rs`) | guarded |
 | Alt+Up, Alt+Down | the chat above or below | |
 | Ctrl+E | focus the filter, reopening a folded sidebar on its spring | |

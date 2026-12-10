@@ -144,6 +144,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     if let Some(selection) = m.selection.clone() {
         panel = panel.child(chrome::menu_item(&t, "msg-menu-copy", None, "Copy").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
+            s.note_copied_from_message(&selection);
             tx.copy(selection.clone());
         }));
     }
@@ -179,6 +180,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         let copy = s.message_copy_text(msg);
         panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-message", None, "Copy message").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
+            s.note_copied_from_message(&copy);
             tx.copy(copy.clone());
         }));
         // The link pressed on, else its first, to copy.

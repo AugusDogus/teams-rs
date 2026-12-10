@@ -17,7 +17,7 @@ pub use crate::panel_scenes::{
 pub use crate::cal_scenes as calendar;
 pub use crate::call::scenes as calls;
 pub use crate::scenes::{
-    DESIGN_REVIEW, EMOJI_CHAT, EMOJI_LINES_ALONE, EMOJI_LINES_QUOTE, FX_PARROT, NOTES, NOTES_GIF, SHOWCASE, composer, emoji_art, emoji_chat, emoji_lines, emoji_picker, emoji_shown,
+    DESIGN_REVIEW, EMOJI_CHAT, EMOJI_LINES_ALONE, EMOJI_LINES_QUOTE, FX_PARROT, NOTES, NOTES_GIF, QUOTED_LIST, SHOWCASE, composer, emoji_art, emoji_chat, emoji_lines, emoji_picker, emoji_shown,
     fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, reacted, showcase,
 };
 
@@ -204,6 +204,15 @@ pub fn tap_label(rt: &mut Runtime<Teams>, role: &str, label: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
+}
+
+/// `top` drawn over the opaque `ground` (rune's colours are linear, and
+/// the window blends in sRGB: mixed there, as it is drawn).
+pub fn over(top: rune::Color, ground: rune::Color) -> rune::Color {
+    let srgb = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let mix = |t: f32, g: f32| linear(srgb(t) * top.a + srgb(g) * (1.0 - top.a));
+    rune::Color { r: mix(top.r, ground.r), g: mix(top.g, ground.g), b: mix(top.b, ground.b), a: 1.0 }
 }
 
 /// WCAG's contrast ratio of two colours (rune's are linear, so their

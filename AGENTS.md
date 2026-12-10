@@ -645,6 +645,40 @@ whether the official client draws them is not known, so nothing sends them.
 A received `start` is drawn and read (`patches/gpui-component-list-start.patch`,
 `html_to_text`); an item's own `value` is not.
 
+### Quotes
+
+A message's `> ` lines go out as the official client's own Quote
+formatting, a plain `<blockquote>` (a run of them one block, a line break
+a line; `blocks` in `crates/core/src/util.rs`), and a blockquote read back
+for an edit is `> ` lines again. An answer typed under each point of a
+quoted list parts the quote there, which is what the official client
+sends for the same (the fixture in `compose_tests`, from a message of its
+own). A reply's quote (`itemtype` Reply) and a forward's are other
+things, lifted out of the body before it is drawn.
+
+Since 2026-12-09, in the Rune app, for Augie's way of answering a long
+message point by point ("a way to make messages a different color ... so
+it's easy to differentiate what's the original message and what our
+answer is"): a quote is drawn in colours of its own, the accent down its
+left over a wash of it and its words stepped back (`Look::quote_edge` and
+its kin), in a message (`html_view::render`'s `quote`, whose shape is
+still the official client's) and in the box as it is typed
+(`composer::view`: rune's `LineFill` over each run of `quote_runs`, each
+line's `>` drawn clear under the edge). Ctrl+Shift+9 (or Ctrl+Shift+.)
+and the box's menu make the lines the selection touches a quote and take
+it off again (`toggle_quote`, one undo step). Words copied out of a
+message here (a selection's copy, the menu's Copy and Copy message:
+`TranscriptUi::copied`) and pasted into a box go in as a quote on lines
+of their own when they read as one (`reads_as_quote`: more than one
+line, or six words; a link or a name copied to be used is pasted as it
+is), and one undo leaves them as pasted. Words copied in another app
+are pasted as they are: the toggle quotes them. Checked by
+`ui-rune/tests/app/quotes.rs` and the `quotes` scene, dark, light, both
+layouts and a palette. Not done: the GPUI app's box draws no quote, and
+its quotes keep the grey. Not seen: the official client drawing a
+message sent this way since the colours changed (the markup sent has not
+changed).
+
 ### Forwarding
 
 Forward opens a dialog after the official client's (`src/ui/app/forward.rs`):

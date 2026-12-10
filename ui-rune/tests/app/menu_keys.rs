@@ -121,8 +121,12 @@ fn a_fields_menu_opened_by_shift_f10_is_used_from_the_keyboard_end_to_end() {
     assert_eq!(lit(&rt).as_deref(), Some("Paste"), "Down shows where it is");
     key(&mut rt, Key::Down);
     assert_eq!(lit(&rt).as_deref(), Some("Select All"));
+    // A message's box has Quote under it (`quotes.rs`).
+    key(&mut rt, Key::Down);
+    assert!(lit(&rt).is_some_and(|label| label.starts_with("Quote")), "{:?}", lit(&rt));
     key(&mut rt, Key::Down);
     assert_eq!(lit(&rt).as_deref(), Some("Paste"), "wrapping");
+    key(&mut rt, Key::Up);
     key(&mut rt, Key::Up);
     assert_eq!(lit(&rt).as_deref(), Some("Select All"));
     key(&mut rt, Key::Enter);

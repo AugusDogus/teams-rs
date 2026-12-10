@@ -194,17 +194,23 @@ fn marker(start: Option<usize>, depth: usize, ix: usize) -> String {
     }
 }
 
-/// A quote as the official client draws one (our blockquote patch): a
-/// 1 px border, 4 px down the left, 4 px corners, 7 by 15 px of padding,
-/// 7 px above and below, at least 36 px tall, on its own surface, its
-/// text in the body's colour whatever the bubble's (`body_text_style`).
+/// A quote, shaped as the official client draws one (our blockquote
+/// patch): a 1 px border, 4 px down the left, 4 px corners, 7 by 15 px of
+/// padding, 7 px above and below, at least 36 px tall, on its own surface.
+/// Its colours are ours since 2026-12-09 (`Look::quote_edge` and its
+/// kin): the edge in the accent over a wash of it, the words stepped
+/// back, so a message that answers another point by point reads as the
+/// points and the answers at a glance. Until then it was the official
+/// client's grey on grey with the body's own text colour, and Augie could
+/// not tell his answers from what they answered. The box draws a quote
+/// being typed the same (`composer::view`).
 ///
 /// A column, its thick edge pinned down its left: a row's grown column
 /// (flex basis 0) gives a bubble sized by its content nothing but its
 /// padding, so a quote alone in our bubble drew it a few points wide.
 fn quote(inner: &[Block], depth: usize, cx: &mut Ctx) -> El {
-    let (edge, ground) = (cx.look.border_strong, cx.look.overlay);
-    let bubble_color = std::mem::replace(&mut cx.color, cx.look.text);
+    let (edge, ground) = (cx.look.quote_edge(), cx.look.quote_ground());
+    let bubble_color = std::mem::replace(&mut cx.color, cx.look.quote_ink());
     let content = blocks_at(inner, depth, cx);
     cx.color = bubble_color;
     col()
@@ -212,7 +218,7 @@ fn quote(inner: &[Block], depth: usize, cx: &mut Ctx) -> El {
         .min_h(36.0)
         .radius(4.0)
         .clip_rounded(4.0)
-        .border(1.0, edge)
+        .border(1.0, edge.alpha(0.25))
         .fill(ground)
         .pl(EDGE + 15.0)
         .pr(15.0)

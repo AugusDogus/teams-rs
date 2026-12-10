@@ -206,11 +206,24 @@ pub fn view(s: &Teams) -> Option<El> {
                 menu = menu.separator();
             }
         }
-        menu
+        let mut menu = menu
             .item(act("Cut", selected, EditKey::Cut))
             .item(act("Copy", selected, EditKey::Copy))
             .item(act("Paste", m.clipboard != Clipboard::Empty, EditKey::Paste))
             .separator()
-            .item(act("Select All", true, EditKey::SelectAll))
+            .item(act("Select All", true, EditKey::SelectAll));
+        // A message's box: its lines as a quote (`Teams::toggle_quote`).
+        if let Field::Composer(pane) = field {
+            let label = if s.selection_is_quoted(pane) { "Remove Quote" } else { "Quote" };
+            let has_words = !s.composer(pane).edit.text.trim().is_empty();
+            menu = menu.separator().item(MenuItem::new(label).disabled(!has_words).shortcut("Ctrl+Shift+9").on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.close_field_menu();
+                tx.resolve_field_menu(None);
+                s.field_edit(field).focused = true;
+                s.toggle_quote(pane);
+            }));
+        }
+        menu
     }))
 }
