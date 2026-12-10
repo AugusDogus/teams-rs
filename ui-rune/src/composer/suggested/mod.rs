@@ -38,6 +38,9 @@ pub struct Suggested {
     placed: HashMap<String, String>,
     displaced: HashMap<String, String>,
     changes: HashMap<String, Change>,
+    /// Streamer mode as the sidebar's rows were last made: they say
+    /// nothing of a draft's words while it is on.
+    hidden: bool,
 }
 
 #[derive(Clone)]
@@ -89,9 +92,10 @@ impl Suggested {
         let mut rows: Vec<DraftRowVm> = Vec::new();
         for draft in feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)) {
             let chat = sidebar.find(&draft.conversation);
+            // (Hidden words are not found by either: a match would tell of them.)
             if !filter.is_empty()
                 && !chat.is_some_and(|chat| chat.title.to_lowercase().contains(filter))
-                && !draft.summary().to_lowercase().contains(filter)
+                && (self.hidden || !draft.summary().to_lowercase().contains(filter))
             {
                 continue;
             }
@@ -101,7 +105,7 @@ impl Suggested {
                 rows.push(DraftRowVm {
                     conversation: draft.conversation.clone(),
                     chat: chat.cloned(),
-                    line: draft.summary(),
+                    line: if self.hidden { "Suggested message".into() } else { draft.summary() },
                     reply: draft.reply_to.is_some(),
                     count: 1,
                 });
@@ -118,7 +122,7 @@ impl Suggested {
                 rows.push(DraftRowVm {
                     conversation: edit.conversation.clone(),
                     chat: chat.cloned(),
-                    line: format!("Edit: {}", edit.summary()),
+                    line: if self.hidden { "Suggested edit".into() } else { format!("Edit: {}", edit.summary()) },
                     reply: false,
                     count: 1,
                 });
@@ -164,6 +168,15 @@ impl Teams {
             }
         }
         let mut changed = self.retire_late_edits();
+        // Streamer mode turned on or off: the sidebar's Drafts rows are
+        // made again, with or without their drafts' words.
+        let hidden = self.m.read().prefs.streamer_mode;
+        let was = self.m.read().compose.suggested.hidden;
+        if was != hidden {
+            self.m.write().compose.suggested.hidden = hidden;
+            self.refresh_sidebar();
+            changed = true;
+        }
         for pane in Pane::ALL {
             changed |= self.settle_draft_reply(pane);
             changed |= self.expire_draft_feedback(pane, now, tx);
@@ -321,6 +334,11 @@ impl Teams {
             return None;
         }
         let model = self.m.read();
+        // No draft's words are offered while the screen is being shown to
+        // others (the GPUI app's hint gives way to its smudge).
+        if model.prefs.streamer_mode {
+            return None;
+        }
         let conversation = model.open_id(pane)?;
         let inbox = &model.compose.suggested;
         let mut drafts = inbox.waiting(conversation);

@@ -80,7 +80,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.secondary).pl(6.0).pb(2.0));
         for (n, draft) in drafts.iter().enumerate() {
             let open = shown == Some(draft.id.as_str());
-            let line = picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, t);
+            let line = picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, source, t);
             // The one shown whole: a card of its own, the accent down its
             // left, its words under its row inside it.
             let card = col().key(format!("suggestion-card-{}", draft.id)).w_full().radius(t.kit.radius.md);
@@ -89,7 +89,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
                     .child(el().w(2.0).pin(Some(0.0), Some(5.0), None, Some(5.0)).radius(1.0).fill(t.accent_text))
                     .child(line)
                     .child(el().h(1.0).ml(26.0).mr(8.0).fill(t.kit.c.border_muted))
-                    .child(preview(&draft.text, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
+                    .child(preview(draft, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
             } else {
                 card.child(line)
             });
@@ -97,12 +97,67 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         // (Clear of the reply's bar, which runs a point over what is above it.)
         panel = panel.child(el().h(5.0));
     } else if let Some(first) = drafts.first() {
-        panel = panel.child(draft_row(first, 0, pane, source, channel, false, t));
+        panel = panel.child(draft_row(s, first, pane, source, channel, t));
         if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
-            panel = panel.child(preview(&first.text, t));
+            panel = panel.child(preview(first, t));
         }
     }
     Some(super::super::view::attached_banner(t, panel))
+}
+
+/// What a card or row says of a draft: nothing of its words while the
+/// screen is being shown to others (the GPUI app's `suggested_summary`).
+fn summary(draft: &SuggestedDraft, t: &Look) -> String {
+    if t.streamer { "Suggested message".to_owned() } else { draft.summary() }
+}
+
+/// What Insert is waiting on for `draft`, if anything: its files being
+/// fetched, or the message it answers being found (the GPUI app's
+/// `suggested_controls`).
+fn waiting_on(s: &Teams, pane: Pane, draft: &SuggestedDraft) -> Option<&'static str> {
+    let composer = s.composer(pane);
+    if composer.fetching_suggestion.as_deref() == Some(draft.id.as_str()) {
+        Some("Getting its files…")
+    } else if composer.pending_suggestion.as_ref().is_some_and(|pending| pending.draft.id == draft.id) {
+        Some("Finding the message…")
+    } else {
+        None
+    }
+}
+
+/// A draft's Insert: it puts the draft in the box and sends nothing,
+/// which its tip says; while its message is being found or its files
+/// fetched it says so, dimmed, and a press does nothing.
+fn insert_button(s: &Teams, pane: Pane, draft: &SuggestedDraft, t: &Look) -> El {
+    let waiting = waiting_on(s, pane, draft);
+    let id = draft.id.clone();
+    let button = Button::new(waiting.unwrap_or("Insert"))
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .disabled(waiting.is_some())
+        .help("Put this draft in your message to read and edit. Nothing is sent until you send it.")
+        .on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
+        .build(&t.kit)
+        .label(format!("Insert the suggested draft into your message: {}", summary(draft, t)));
+    chrome::keeps_focus(button).key(format!("suggestion-insert-{}", draft.id))
+}
+
+/// A draft's cross: for good, its feed told, which its tip says.
+fn dismiss_button(pane: Pane, draft: &SuggestedDraft, source: &str, t: &Look) -> El {
+    let id = draft.id.clone();
+    cross(format!("Dismiss the suggested draft for good: {}", summary(draft, t)), format!("Dismiss this draft for good: {source} is told, and takes it off its list"), t)
+        .key(format!("suggestion-dismiss-{}", draft.id))
+        .on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()))
+}
+
+/// A paperclip and how many files a draft comes with, where it has any.
+fn files_mark(draft: &SuggestedDraft, t: &Look) -> Option<El> {
+    let held = draft.attachments.len();
+    (held > 0).then(|| {
+        row().key(format!("suggestion-files-{}", draft.id)).gap(3.0).items_center().shrink_by(0.0)
+            .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary))
+            .child(text(held.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
+    })
 }
 
 /// One of several drafts: its place in the order, what it says (its
@@ -111,11 +166,13 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
 /// cross. A press shows it whole under the row and takes the transcript
 /// to the message it answers; a press on the one shown folds it.
 #[allow(clippy::too_many_arguments)]
-fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane, open: bool, in_box: bool, channel: bool, t: &Look) -> El {
+fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane, open: bool, in_box: bool, channel: bool, source: &str, t: &Look) -> El {
     let answers = match &draft.reply_to {
         Some(target) => match s.message_in(pane, target) {
             Some(message) => {
                 let said = teams_core::util::html_to_text(&message.html).split_whitespace().collect::<Vec<_>>().join(" ");
+                // (The names it holds are scrambled while the screen is shown.)
+                let said = t.scrubbed(&s.known_names(pane), &said).into_owned();
                 let who = if message.from_me { "you".to_owned() } else { t.shown(&message.sender).into_owned() };
                 // (A message of pictures alone has no words to show.)
                 if said.is_empty() { format!("Answers {who}, {} (a picture or a file)", message.time) } else { format!("Answers {who}, {}: {said}", message.time) }
@@ -125,7 +182,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         None if channel => "A new post".to_owned(),
         None => "A new message".to_owned(),
     };
-    let summary = draft.summary();
+    let summary = summary(draft, t);
     let (uid, target) = (draft.id.clone(), draft.reply_to.clone());
     let words = col()
         .grow(1.0)
@@ -144,6 +201,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         .label(format!("Draft {} of {of}. {summary}. {answers}", n + 1))
         .child(text(format!("{}", n + 1)).font(t.kit.ty.text_xsmall_medium).color(t.secondary).w(12.0))
         .child(words)
+        .children(files_mark(draft, t))
         .on_press(move |s: &mut Teams| {
             let composer = s.composer_mut(pane);
             composer.suggestions_folded = open;
@@ -153,7 +211,6 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
             }
         });
     let title = if open { title } else { t.kit.interactive(title) };
-    let id = draft.id.clone();
     let act = if in_box {
         row()
             .key(format!("suggestion-in-box-{}", draft.id))
@@ -165,15 +222,18 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
             .help("This draft is in the message box now")
             .child(text("In the box").font(t.kit.ty.text_xsmall_medium).color(t.accent_text))
     } else {
-        action("Insert", ButtonVariant::Outline, t).key(format!("suggestion-insert-{}", draft.id)).on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
+        insert_button(s, pane, draft, t)
     };
-    let id = draft.id.clone();
-    let dismiss = cross("Dismiss this draft for good (its feed is told)", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
-    row().key(format!("suggestion-{}", draft.id)).gap(4.0).pr(2.0).items_center().child(title).child(act).child(dismiss)
+    row().key(format!("suggestion-{}", draft.id)).gap(4.0).pr(2.0).items_center().child(title).child(act).child(dismiss_button(pane, draft, source, t))
 }
 
-fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, channel: bool, open: bool, t: &Look) -> El {
-    let id = draft.id.clone();
+/// A chat's one draft: where it would go and from whom, what it says,
+/// Insert and the cross. Its words are the box's hint, so a press on the
+/// row goes to the message it answers, where it answers one; one that
+/// answers none shows its words under the row (the hint is not there
+/// while the box holds anything, which the GPUI app's row has no answer
+/// for).
+fn draft_row(s: &Teams, draft: &SuggestedDraft, pane: Pane, source: &str, channel: bool, t: &Look) -> El {
     let uid = draft.id.clone();
     let kind = if draft.reply_to.is_some() {
         "Reply"
@@ -182,26 +242,22 @@ fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, chan
     } else {
         "New message"
     };
-    let files = match draft.attachments.len() {
-        0 => String::new(),
-        1 => " · 1 attachment".into(),
-        n => format!(" · {n} attachments"),
+    let target = draft.reply_to.clone().filter(|_| pane != Pane::Thread);
+    let wording = summary(draft, t);
+    let label = match &target {
+        Some(_) => format!("Go to the message this draft answers: {wording}"),
+        None => format!("{kind}. {wording}"),
     };
-    let target = draft.reply_to.clone();
-    let wording = draft.summary();
     let title = row().min_h(24.0).pl(6.0).gap(4.0).items_center()
         .grow(1.0)
         .min_w(0.0)
+        .radius(t.kit.radius.md)
         .role("button")
-        .label(format!("{kind}. {wording}"))
+        .label(label)
         .child(icon(if draft.reply_to.is_some() { &icons::REPLY } else { &icons::NOTEBOOK_PEN }, 14.0).color(t.secondary))
         .child(text(format!("{kind} from {source}")).font(t.kit.ty.text_xsmall_medium).color(t.text).shrink())
         .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0))
-        .children((!files.is_empty()).then(|| text(files).font(t.kit.ty.small).color(t.secondary)))
-        .children((more > 0).then(|| {
-            text(if open { "Show less".into() } else { format!("+{more} more") })
-                .font(t.kit.ty.text_xsmall).color(t.secondary)
-        }))
+        .children(files_mark(draft, t))
         .on_press(move |s: &mut Teams| {
             if let Some(target) = &target {
                 s.show_suggestion_target(pane, target);
@@ -210,16 +266,13 @@ fn draft_row(draft: &SuggestedDraft, more: usize, pane: Pane, source: &str, chan
                 composer.previewed_suggestion = (composer.previewed_suggestion.as_deref() != Some(uid.as_str())).then(|| uid.clone());
             }
         });
-    let insert = action("Insert", ButtonVariant::Outline, t).on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id));
-    let id = draft.id.clone();
-    let dismiss = cross("Dismiss draft", t).on_press(move |s: &mut Teams| s.dismiss_suggestion(pane, id.clone()));
     row()
         .key(format!("suggestion-{}", draft.id))
         .gap(4.0)
         .items_center()
-        .child(title)
-        .child(insert)
-        .child(dismiss)
+        .child(t.kit.interactive(title))
+        .child(insert_button(s, pane, draft, t))
+        .child(dismiss_button(pane, draft, source, t))
 }
 
 fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
@@ -228,7 +281,7 @@ fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
         Change::Withdrawn { .. } => ("The suggested draft was withdrawn", "Clear"),
     };
     let replace = action(control, ButtonVariant::Outline, t).on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, true));
-    let keep = cross("Keep my text", t).on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, false));
+    let keep = cross("Keep your message", "Keep your message", t).on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, false));
     let mut panel = col().key("suggested-change").gap(4.0).child(
         row()
             .gap(6.0)
@@ -238,7 +291,7 @@ fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
             .child(keep),
     );
     if let Change::Updated(draft) = change {
-        panel = panel.child(preview(&draft.text, t));
+        panel = panel.child(preview(draft, t));
     }
     panel
 }
@@ -247,28 +300,34 @@ fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
 /// markup of them, through the transcript's renderer): its quotes as
 /// quotes, its lists as lists. Drawn as the text typed, a draft answering
 /// a list point by point was `> ` lines among plain ones in one grey, and
-/// Augie asked which was which (2026-12-10).
-fn preview(words: &str, t: &Look) -> El {
-    let html = teams_core::util::compose_html(words.trim());
+/// Augie asked which was which (2026-12-10). None of them while the
+/// screen is being shown to others, as the GPUI app's.
+fn preview(draft: &SuggestedDraft, t: &Look) -> El {
+    let words = if t.streamer {
+        text("Hidden while the screen is being shown.").key("suggested-hidden").font(t.kit.ty.text_xsmall).color(t.secondary).wrap()
+    } else {
+        let html = teams_core::util::compose_html(draft.text.trim());
+        crate::html_view::piece(&html, &mut crate::html_view::Ctx::new(t, t.text, "suggested-words"))
+    };
     col()
         .key("suggested-preview")
         .w_full()
         .max_h(240.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(crate::html_view::piece(&html, &mut crate::html_view::Ctx::new(t, t.text, "suggested-words")))
+        .child(words)
 }
 
 fn action(label: &'static str, variant: ButtonVariant, t: &Look) -> El {
     chrome::keeps_focus(Button::new(label).variant(variant).control_size(ControlSize::Small).build(&t.kit))
 }
 
-fn cross(label: &'static str, t: &Look) -> El {
+fn cross(label: impl Into<String>, tip: impl Into<String>, t: &Look) -> El {
     chrome::keeps_focus(
         IconButton::new(&crate::icons::X)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label(label)
-            .help(label)
+            .help(tip)
             .build(&t.kit),
     )
 }
@@ -312,7 +371,7 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, t: &Look) -
         .child(text(label).font(t.kit.ty.ui_medium).color(t.text))
         .child(field)
         .child(submit)
-        .child(cross("Close feedback", t).on_press(move |s: &mut Teams| s.composer_mut(pane).draft_feedback = None))
+        .child(cross("Close without sending feedback", "Close without sending feedback", t).on_press(move |s: &mut Teams| s.composer_mut(pane).draft_feedback = None))
 }
 
 pub fn settings(s: &Teams, t: &Look) -> El {

@@ -374,7 +374,10 @@ pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
 
 fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selected: bool) -> El {
     let id = entry.id.clone();
-    let snippet = Stash::snippet(entry);
+    // Nothing of its words while the screen is being shown to others
+    // (the GPUI app's `render_stash_row`); one with no words already says
+    // only what it holds.
+    let snippet = if t.streamer && !entry.text.trim().is_empty() { "Stashed message".to_owned() } else { Stash::snippet(entry) };
     let held = entry.pictures.len() + entry.files.len();
     let show_held = held > 0 && !snippet.starts_with('(');
     let minutes = now.saturating_sub(entry.created_ms).max(0) / 60_000;
@@ -387,7 +390,7 @@ fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selec
     let restore = row().key(format!("restore-{id}")).role("button").h(24.0).px(6.0).gap(6.0).items_center()
         .grow(1.0)
         .min_w(0.0)
-        .label(snippet.clone())
+        .label(format!("Restore stashed message: {snippet}"))
         .child(icon(&icons::FILE, 14.0).color(t.tertiary))
         .child(text(snippet).font(t.kit.ty.text_xsmall).color(t.text).truncate().grow(1.0).min_w(0.0))
         .children(show_held.then(|| row().gap(3.0).items_center()
