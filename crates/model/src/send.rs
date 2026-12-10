@@ -264,6 +264,21 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_of_a_message_with_no_words_is_never_empty() {
+        use crate::composer::ReplyTo;
+        // Words: the words. Pictures alone: the official client's camera.
+        // Files alone: the file's name.
+        let words = pending_message("pending-1", ("me", "Me"), now(), "<p>the plan</p>", &[], &[]);
+        assert_eq!(ReplyTo::preview_of(&words), "the plan");
+        let picture = pending_message("pending-2", ("me", "Me"), now(), "", &[Some((60.0, 40.0))], &[]);
+        assert_eq!(ReplyTo::preview_of(&picture), "\u{1F4F7}");
+        let file = pending_message("pending-3", ("me", "Me"), now(), "", &[], &["notes.txt".to_owned()]);
+        assert_eq!(ReplyTo::preview_of(&file), "notes.txt");
+        let reply = ReplyTo::to(&picture, ("me", "Me"));
+        assert!(reply.quote("<p>yes</p>").contains("<p itemprop=\"preview\">\u{1F4F7}</p>"));
+    }
+
+    #[test]
     fn a_reply_shows_its_card_on_the_pending_row() {
         let reply = crate::composer::ReplyTo { id: "1".into(), author: "Ana".into(), mri: "8:orgid:a".into(), preview: "the plan".into() };
         let m = pending_message("pending-1", ("me", "Me"), now(), &reply.quote("<p>yes</p>"), &[], &[]);

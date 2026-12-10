@@ -3415,6 +3415,8 @@ impl TeamsClient {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let client_message_id = format!("{}", rand_i64());
 
+        // A reply says which message it quotes (`util::quoted_messages`).
+        let properties = crate::util::with_quoted_messages(properties, html);
         let mut body = json!({
             "id": "-1",
             "type": "Message",

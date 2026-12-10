@@ -1329,10 +1329,15 @@ async fn main() -> Result<()> {
             let file = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
             let html = if what == "note-text" { teams_core::util::compose_html(file.trim()) } else { file.trim().to_owned() };
             let before: std::collections::HashSet<String> = client.get_messages(&conv, 5).await.unwrap_or_default().into_iter().map(|m| m.id).collect();
-            client.send_message(&conv, &html).await?;
+            // (A fourth word: a file of the properties to send with it.)
+            let properties = match std::env::args().nth(4) {
+                Some(path) => serde_json::from_str(&std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?).context("the properties are not JSON")?,
+                None => serde_json::json!({}),
+            };
+            client.send_message_with(&conv, &html, properties, &[]).await?;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let sent = client.get_messages(&conv, 5).await?.into_iter().filter(|m| !before.contains(&m.id)).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the message was not found after posting")?;
-            println!("posted {} ({} bytes of markup)", sent.id, html.len());
+            println!("posted {} ({} bytes of markup)\nproperties held: {}", sent.id, html.len(), sent.properties.as_ref().map(|p| p.to_string()).unwrap_or_default());
         }
         "note-delete" => {
             let id = std::env::args().nth(2).context("note-delete <message id> [chat, for a test account]")?;

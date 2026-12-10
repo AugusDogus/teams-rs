@@ -50,7 +50,7 @@ impl AppRoot {
         }
         let author = if msg.from_me { self.my_name.clone() } else { msg.sender.clone() };
         let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| self.my_id.clone()));
-        let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
+        let preview = teams_model::composer::ReplyTo::preview_of(&msg);
         let id = msg.id.clone();
         chat!(self).editing_msg = None;
         chat!(self).composing_reply = Some(ReplyTo { id, author, mri, preview });

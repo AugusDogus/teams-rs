@@ -26,6 +26,43 @@ pub struct ReplyContext {
     pub quote: String,
 }
 
+/// What a reply's quote card shows of a message with no words: the camera
+/// the official client quotes a picture with (its own reply to a
+/// picture-only message, 2026-12-10), or a file's name. Empty, the
+/// official client draws the card as a bare name with no time.
+pub const QUOTED_PICTURE: &str = "\u{1F4F7}";
+
+/// The `qtdMsgs` property a reply is sent with, for `html` that begins
+/// with a reply's quote: the message quoted, its sender and its time (a
+/// message's id is its arrival time), as JSON in a string, which is how
+/// the official client sends it. The service checks it against the chat
+/// and answers with `validationResult` and `hasValidMsgReferences`;
+/// without it the official client marks the quote unverified (an "i" on
+/// the card), and with an empty preview besides it shows no time.
+pub fn quoted_messages(html: &str) -> Option<String> {
+    let open = html.trim_start();
+    if !open.starts_with("<blockquote") {
+        return None;
+    }
+    let tag = &open[..open.find('>')? + 1];
+    if !tag.contains("schema.skype.com/Reply") {
+        return None;
+    }
+    let id: u64 = attr_values(tag, "itemid").into_iter().next()?.parse().ok()?;
+    let author = &open[open.find("<strong")?..];
+    let mri = attr_values(&author[..author.find('>')? + 1], "itemid").into_iter().next().filter(|mri| !mri.is_empty())?;
+    Some(serde_json::json!([{ "messageId": id, "sender": mri, "time": id }]).to_string())
+}
+
+/// `properties` with the `qtdMsgs` of the reply `html` is, where it is
+/// one and they name none.
+pub fn with_quoted_messages(mut properties: serde_json::Value, html: &str) -> serde_json::Value {
+    if let (Some(held), Some(quoted)) = (properties.as_object_mut(), quoted_messages(html)) {
+        held.entry("qtdMsgs").or_insert(serde_json::Value::String(quoted));
+    }
+    properties
+}
+
 /// Split a Teams reply body into the quoted message and the reply itself.
 /// Messages without a reply quote come back unchanged with `None`.
 pub fn split_reply(html: &str) -> (String, Option<ReplyContext>) {
@@ -709,7 +746,9 @@ pub fn edit_properties(kept: &serde_json::Map<String, serde_json::Value>, links:
     let mut properties = kept.clone();
     properties.insert("links".into(), serde_json::Value::String(serde_json::Value::Array(links).to_string()));
     properties.insert("mentions".into(), serde_json::Value::String(mentions.unwrap_or_else(|| "[]".into())));
-    serde_json::Value::Object(properties)
+    // (A reply's quote stays vouched for: an edit's properties replace
+    // the message's.)
+    with_quoted_messages(serde_json::Value::Object(properties), html)
 }
 
 /// A `links` entry for a URL we composed, shaped as the official client
@@ -2848,5 +2887,32 @@ mod red_tests {
         assert_eq!(compose_html("> 1. Top\n>   1. Under"), "<blockquote><p>1. Top<br>&nbsp;&nbsp;1. Under</p></blockquote>");
         // A list that shows its numbers is still a list.
         assert_eq!(compose_html("1. a\n  1. b").matches("<ol>").count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod quoted_tests {
+    use super::{edit_properties, quoted_messages, with_quoted_messages};
+
+    #[test]
+    fn a_reply_names_the_message_it_quotes_as_the_official_client_does() {
+        // Ours, and the official client's own (no blank attribute, no line ends).
+        let ours = "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"1796926016555\">\r\n<strong itemprop=\"mri\" itemid=\"8:orgid:c1744c25\">coderabbit</strong><span itemprop=\"time\" itemid=\"1796926016555\"></span>\r\n<p itemprop=\"preview\">\u{1F4F7}</p>\r\n</blockquote>\r\n<p>yes</p>";
+        let theirs = "<blockquote itemscope itemtype=\"http://schema.skype.com/Reply\" itemid=\"1796926016555\"><strong itemprop=\"mri\" itemid=\"8:orgid:c1744c25\">coderabbit</strong><span itemprop=\"time\" itemid=\"1796926016555\"></span><p itemprop=\"preview\">\u{1F4F7}</p></blockquote>\n<p>yes</p>";
+        let want = "[{\"messageId\":1796926016555,\"sender\":\"8:orgid:c1744c25\",\"time\":1796926016555}]";
+        assert_eq!(quoted_messages(ours).as_deref(), Some(want));
+        assert_eq!(quoted_messages(theirs).as_deref(), Some(want));
+        // Not a reply: a plain quote, a forward, words.
+        for html in ["<blockquote><p>a quote</p></blockquote><p>mine</p>", "<blockquote itemtype=\"http://schema.skype.com/Forward\"><p>x</p></blockquote>", "<p>words</p>"] {
+            assert_eq!(quoted_messages(html), None, "{html}");
+        }
+        // Sent with the message, beside what it has; never over one named.
+        let sent = with_quoted_messages(serde_json::json!({"mentions": "[]"}), ours);
+        assert_eq!(sent["qtdMsgs"], want);
+        assert_eq!(sent["mentions"], "[]");
+        assert_eq!(with_quoted_messages(serde_json::json!({"qtdMsgs": "kept"}), ours)["qtdMsgs"], "kept");
+        assert_eq!(with_quoted_messages(serde_json::json!({}), "<p>words</p>"), serde_json::json!({}));
+        // An edit of a reply keeps it.
+        assert_eq!(edit_properties(&Default::default(), None, ours, None)["qtdMsgs"], want);
     }
 }

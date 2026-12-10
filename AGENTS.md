@@ -679,6 +679,21 @@ its quotes keep the grey. Not seen: the official client drawing a
 message sent this way since the colours changed (the markup sent has not
 changed).
 
+A reply's own quote (the card over a reply) is sent as the official
+client sends it since 2026-12-10, when Augie's reply to Henry's
+screenshots showed in the official client as a bare name with no time
+or picture: the quote of a message with no words is the camera the
+official client writes (`ReplyTo::preview_of`, `QUOTED_PICTURE`; a
+file's name for files alone, which is ours, its quote of a file not
+seen), and every reply goes with `qtdMsgs` naming the message quoted
+(`util::quoted_messages`, added to a post's and an edit's properties by
+`post_message_to` and `edit_properties`), which the service checks and
+answers with `validationResult: Valid` and `hasValidMsgReferences`.
+Without it the official client marks the card unverified; with an empty
+preview besides, it drops the time. Held against the official web
+client's own reply to a picture among the test accounts, and seen there
+beside it (`api-probe note-html`, a fourth word a file of properties).
+
 ### Answers in red, under the points of a list
 
 2026-12-10, the day after the quotes: Augie saw a draft that answered

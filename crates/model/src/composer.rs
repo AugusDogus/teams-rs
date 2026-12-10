@@ -204,12 +204,29 @@ pub struct ReplyTo {
 
 impl ReplyTo {
     /// A reply to `msg`, ours named `me` (`(object id, name)`): its
-    /// first 150 characters of text quoted.
+    /// first 150 characters of text quoted ([`Self::preview_of`]).
     pub fn to(msg: &MessageVm, me: (&str, &str)) -> ReplyTo {
         let author = if msg.from_me { me.1.to_string() } else { msg.sender.clone() };
         let mri = format!("8:orgid:{}", msg.sender_id.clone().unwrap_or_else(|| me.0.to_string()));
-        let preview: String = html_to_text(&msg.html).trim().chars().take(150).collect();
-        ReplyTo { id: msg.id.clone(), author, mri, preview }
+        ReplyTo { id: msg.id.clone(), author, mri, preview: ReplyTo::preview_of(msg) }
+    }
+
+    /// What a quote of `msg` shows: its first 150 characters of text; for
+    /// a message of pictures alone the camera the official client quotes
+    /// one with (`teams_core::util::QUOTED_PICTURE`); for one of files
+    /// alone the first file's name (ours: the official client's quote of
+    /// a file has not been seen). Never empty where there is one of
+    /// these: the official client draws an empty quote as a bare name
+    /// with no time (Augie's reply to Henry's screenshots, 2026-12-10).
+    pub fn preview_of(msg: &MessageVm) -> String {
+        let text: String = html_to_text(&msg.html).trim().chars().take(150).collect();
+        if !text.is_empty() {
+            text
+        } else if !msg.images.is_empty() {
+            crate::util::QUOTED_PICTURE.to_owned()
+        } else {
+            msg.files.first().map(|file| file.name.clone()).unwrap_or_default()
+        }
     }
 
     /// The quote block official clients render as a reply card (the exact
