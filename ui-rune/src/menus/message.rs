@@ -2,8 +2,9 @@
 //! secondary press on the message's bubble, its links' text included:
 //! quick reactions and the emoji picker up top, as Discord's, then Copy
 //! (when text is selected), Reply, Edit and Delete (ours), Forward, then
-//! Copy message and Copy link (the link pressed on, else the message's
-//! first). And a link's menu (the GPUI app's `link_menu.rs`): Open link
+//! Copy message, Copy link (a link to the message itself, as the official
+//! client's) and, where the press was on a link, Copy link address. And a
+//! link's menu (the GPUI app's `link_menu.rs`): Open link
 //! and Copy link, for a link in text with no menu of its own (the event
 //! dialog's, M10).
 //!
@@ -15,6 +16,7 @@
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::MenuItem;
 use teams_model::MessageVm;
+use teams_model::vm::{ChannelPlace, message_link};
 
 use crate::chrome;
 use crate::layers::{Layer, PickerFor};
@@ -88,6 +90,34 @@ impl Teams {
     /// The message `id` in `pane`'s conversation.
     pub fn message_in(&self, pane: Pane, id: &str) -> Option<MessageVm> {
         self.m.read().panes[pane.ix()].conv.as_ref()?.messages().iter().find(|m| m.id == id).cloned()
+    }
+
+    /// The link to `m` in `pane`'s conversation, as the GPUI app's
+    /// `message_link_for`: a chat's, or a channel's with its team and
+    /// channel and the post it is in (a thread pane's conversation is
+    /// `<channel>;messageid=<post>`).
+    pub fn message_link_for(&self, pane: Pane, m: &MessageVm) -> String {
+        let model = self.m.read();
+        let open = model.open_id(pane).unwrap_or_default();
+        let (conversation, post) = match open.split_once(";messageid=") {
+            Some((channel, post)) => (channel, Some(post)),
+            None => (open, None),
+        };
+        let place = model.sidebar.teams.iter().find_map(|team| team.channels.iter().find(|c| c.id == conversation).map(|channel| (team, channel)));
+        match place {
+            Some((team, channel)) if channel.group_id.is_some() => {
+                let parent = post.or(m.thread_root.as_deref()).unwrap_or(&m.id);
+                let place = ChannelPlace {
+                    tenant_id: &model.tenant,
+                    group_id: channel.group_id.as_deref().unwrap_or_default(),
+                    team_name: &team.name,
+                    channel_name: &channel.title,
+                    parent_id: parent,
+                };
+                message_link(conversation, &m.id, Some(&place))
+            }
+            _ => message_link(conversation, &m.id, None),
+        }
     }
 
     /// What "Copy message" copies: the message whole, headed by its name
@@ -183,9 +213,16 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
             s.note_copied_from_message(&copy);
             tx.copy(copy.clone());
         }));
-        // The link pressed on, else its first, to copy.
-        if let Some(url) = m.link.clone().or_else(|| teams_core::util::hrefs(&msg.html).into_iter().next()) {
-            panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link", None, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        // A link to the message itself, as the official client's Copy
+        // link gives; the link pressed on, if it was one, has its own row
+        // (a link anywhere else in the message is no answer to either).
+        let url = s.message_link_for(pane, msg);
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link", None, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            s.close_layer(Layer::MsgMenu);
+            tx.copy(url.clone());
+        }));
+        if let Some(url) = m.link.clone() {
+            panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link-address", None, "Copy link address").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
                 s.close_layer(Layer::MsgMenu);
                 tx.copy(url.clone());
             }));

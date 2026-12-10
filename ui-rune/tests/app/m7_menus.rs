@@ -198,17 +198,22 @@ fn a_message_menu_offers_what_the_gpui_apps_does() {
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(rt.state.message_copy_text(&m).as_str()));
     assert!(rt.state.ui.layers.msg_menu.is_none());
 
+    // Off its link, Copy link is the message's own link and there is no
+    // Copy link address (parity T18: the GPUI app's `message_link_for`).
     secondary(&mut rt, body[0] + 4.0, body[1] + body[3] / 2.0);
+    assert!(rt.find("msg-menu-copy-link-address").is_none(), "the press was on no link");
     tap(&mut rt, "msg-menu-copy-link");
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("https://example.com/build/42"), "off its link, its first");
+    let own = format!("https://teams.microsoft.com/l/message/{}/{MINE_LINK}?context=%7B%22contextType%22%3A%22chat%22%7D", testing::SHOWCASE);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(own.as_str()), "the message's link");
 
-    // Someone else's: no Edit or Delete, and no link to copy.
+    // Someone else's: no Edit or Delete; its link is still there to copy.
     reveal(&mut rt, FIRST);
     let first = message_text(&rt, FIRST, "b0.0").rect;
     secondary(&mut rt, first[0] + 4.0, first[1] + first[3] / 2.0);
     assert_eq!(rt.state.ui.layers.msg_menu.as_ref().map(|m| m.msg_id.as_str()), Some(FIRST));
     assert!(rt.find("msg-menu-reply").is_some() && rt.find("msg-menu-forward").is_some());
-    assert!(rt.find("msg-menu-edit").is_none() && rt.find("msg-menu-delete").is_none() && rt.find("msg-menu-copy-link").is_none());
+    assert!(rt.find("msg-menu-edit").is_none() && rt.find("msg-menu-delete").is_none());
+    assert!(rt.find("msg-menu-copy-link").is_some() && rt.find("msg-menu-copy-link-address").is_none());
     // Reply is the composer's: the menu closes for it.
     tap(&mut rt, "msg-menu-reply");
     assert!(rt.state.ui.layers.msg_menu.is_none());
@@ -309,11 +314,12 @@ fn a_secondary_press_on_a_link_opens_the_messages_menu_which_copies_that_link() 
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     // "Nice, merging it after the build passes.": the message's menu all
-    // along the line, the link its Copy link's while the press is on it.
+    // along the line, the link its Copy link address's while the press is
+    // on it.
     let build = Some("https://example.com/build/42".to_owned());
     assert_eq!(menus_along(&mut rt, MINE_LINK), vec![None, build, None]);
     // "See you there: Join the meeting, or read General first.": on its
-    // second link, Copy link copies that one, not its first.
+    // second link, Copy link address copies that one, not its first.
     let links = menus_along(&mut rt, TWO_LINKS);
     let general = "https://teams.microsoft.com/l/channel/19%3afx-eng-general%40thread.tacv2/General?groupId=fx";
     assert!(links.contains(&Some(general.to_owned())) && links.iter().flatten().count() == 2, "{links:?}");
@@ -329,7 +335,8 @@ fn a_secondary_press_on_a_link_opens_the_messages_menu_which_copies_that_link() 
         x -= 4.0;
         assert!(x > body[0], "General's link not found");
     }
-    tap(&mut rt, "msg-menu-copy-link");
+    assert!(rt.find("msg-menu-copy-link").is_some(), "the message's own link beside it");
+    tap(&mut rt, "msg-menu-copy-link-address");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(general));
 
     // A link's own menu stays for text with no menu of its own (the
