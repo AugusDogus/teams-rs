@@ -97,7 +97,11 @@ fn file(name: &str, bytes: &[u8]) -> PathBuf {
 fn the_reply_bar_joins_the_top_of_the_box_as_one_shape() {
     let rt = scene("composer");
     let (bar, box_) = (element(&rt, "compose-context"), element(&rt, "composer-box"));
-    assert_eq!(bar.radius, 16.0, "its top corners");
+    // The scene's staged picture is a banner as wide as the bar over it:
+    // the bar's top corners are square to meet its sides, and the round
+    // ones are the banner's (alone over the box the bar's are 16 too:
+    // `parity_composer`).
+    assert_eq!(bar.radius, 0.0, "its top corners under the staged banner");
     assert_eq!(box_.radius, 16.0, "the box uses the matching corner radius");
     // It runs 1 pt under the box, which is drawn over it.
     assert!((bar.rect[1] + bar.rect[3] - (box_.rect[1] + 1.0)).abs() < 0.5, "bar {:?} box {:?}", bar.rect, box_.rect);

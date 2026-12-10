@@ -179,3 +179,141 @@ fn insert_says_what_it_waits_on_and_does_nothing_meanwhile() {
     settle(&mut rt);
     assert!(!rt.state.composer(Pane::Main).text().is_empty());
 }
+
+// C5, C6: the reply's bar under a banner, and where the tabs stand.
+
+fn reply_to_first(rt: &mut Runtime<Teams>) {
+    rt.update(|s, _| {
+        let message = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|chat| chat.messages().iter().find(|m| !m.from_me).cloned());
+        let message = message.unwrap_or_else(|| panic!("a message to answer"));
+        let reply = teams_model::composer::ReplyTo::to(&message, ("fx-me", "Alex Brandt"));
+        s.composer_mut(Pane::Main).context = teams_rune::composer::Context::Reply(reply);
+    });
+    settle(rt);
+}
+
+fn stash_one(rt: &mut Runtime<Teams>) {
+    rt.update(|s, _| {
+        s.composer_mut(Pane::Main).set_text("Set aside for later.");
+        s.stash_shortcut(Pane::Main);
+    });
+    settle(rt);
+}
+
+#[test]
+fn the_replys_bar_is_square_under_a_drafts_banner_and_round_alone() {
+    let mut rt = chat();
+    reply_to_first(&mut rt);
+    assert!(element(&rt, "compose-context").radius > 0.0, "round on the box alone");
+    rt.update(|s, _| s.receive_draft_feed(three()));
+    settle(&mut rt);
+    let (bar, banner) = (element(&rt, "compose-context"), element(&rt, "suggested-drafts"));
+    assert_eq!(bar.radius, 0.0, "square under the banner");
+    assert!((bar.rect[0] - banner.rect[0]).abs() < 0.5 && (bar.rect[2] - banner.rect[2]).abs() < 0.5, "as wide as it: {:?} {:?}", bar.rect, banner.rect);
+}
+
+#[test]
+fn the_stash_tab_stands_clear_of_a_banners_round_corner() {
+    let mut rt = chat();
+    stash_one(&mut rt);
+    rt.update(|s, _| s.receive_draft_feed(three()));
+    settle(&mut rt);
+    let (tab, banner) = (element(&rt, "pane-main-stash-tab"), element(&rt, "suggested-drafts"));
+    let (tab_right, banner_right) = (tab.rect[0] + tab.rect[2], banner.rect[0] + banner.rect[2]);
+    assert!(tab_right <= banner_right - 15.5, "a corner's radius in from the banner's side: {tab_right} {banner_right}");
+    let tab_foot = tab.rect[1] + tab.rect[3];
+    assert!((tab_foot - banner.rect[1] - 1.0).abs() < 0.6, "on its top edge: {tab_foot} {}", banner.rect[1]);
+}
+
+#[test]
+fn the_stash_tab_stands_beside_the_replys_bar_alone() {
+    let mut rt = chat();
+    stash_one(&mut rt);
+    reply_to_first(&mut rt);
+    let (tab, bar, box_) = (element(&rt, "pane-main-stash-tab"), element(&rt, "compose-context"), element(&rt, "composer-box"));
+    assert!(tab.rect[0] >= bar.rect[0] + bar.rect[2], "after the bar, not over its corner: {:?} {:?}", tab.rect, bar.rect);
+    let (tab_foot, bar_foot) = (tab.rect[1] + tab.rect[3], bar.rect[1] + bar.rect[3]);
+    assert!((tab_foot - bar_foot).abs() < 0.6 && (bar_foot - box_.rect[1] - 1.0).abs() < 0.6, "both a point into the box: {tab_foot} {bar_foot} {}", box_.rect[1]);
+    let tab_right = tab.rect[0] + tab.rect[2];
+    assert!((tab_right - (box_.rect[0] + box_.rect[2] - 16.0)).abs() < 0.6, "at the box's right shoulder");
+}
+
+#[test]
+fn the_tabs_meet_the_box_with_nothing_else_over_it() {
+    let mut rt = chat();
+    stash_one(&mut rt);
+    let (tab, box_) = (element(&rt, "pane-main-stash-tab"), element(&rt, "composer-box"));
+    assert!((tab.rect[1] + tab.rect[3] - box_.rect[1] - 1.0).abs() < 0.6, "{:?} {:?}", tab.rect, box_.rect);
+}
+
+// C9: several drafts scroll under a cap.
+
+#[test]
+fn a_long_list_of_drafts_scrolls_under_its_cap() {
+    let mut rt = chat();
+    let drafts: Vec<_> = (0..14).map(|n| serde_json::json!({"id": format!("d{n}"), "conversation": DESIGN_REVIEW, "title": format!("Draft number {n}"), "text": "Words."})).collect();
+    let feed = serde_json::json!({"version": 1, "source": "Design Assistant", "drafts": drafts});
+    let feed = Feed::parse(&feed.to_string()).unwrap_or_else(|error| panic!("draft fixture: {error}"));
+    rt.update(move |s, _| s.receive_draft_feed(feed));
+    settle(&mut rt);
+    let rows = element(&rt, "suggested-rows");
+    assert!(rows.rect[3] <= 320.5, "capped: {}", rows.rect[3]);
+    let last = element(&rt, "suggestion-d13");
+    assert!(last.visible[3] < 1.0, "the last row is scrolled out of view: {:?}", last.visible);
+    // The window still shows its messages over the banner.
+    assert!(element(&rt, "suggested-drafts").rect[1] > 200.0);
+}
+
+// C21: the note beside the tools can be read whole.
+
+#[test]
+fn the_note_beside_the_tools_is_whole_under_the_pointer() {
+    let mut rt = chat();
+    let note = teams_rune::composer::read_only_note();
+    rt.update(|s, _| s.composer_mut(Pane::Main).note = Some(teams_rune::composer::Note::Refused(teams_rune::composer::read_only_note())));
+    settle(&mut rt);
+    let hint = element(&rt, "composer-hint");
+    assert_eq!(hint.help.as_deref(), Some(note.as_str()));
+    assert_eq!(hint.text.as_deref(), Some(note.as_str()));
+}
+
+// C23: the `:name` list is headed by what was typed.
+
+#[test]
+fn the_emoji_list_is_headed_by_what_was_typed() {
+    let mut rt = chat();
+    for c in ":smi".chars() {
+        teams_rune::testing::press(&mut rt, rune::Key::Text(c.to_string()), rune::Mods::default());
+    }
+    settle(&mut rt);
+    assert_eq!(element(&rt, "pane-main-mentions-heading").text.as_deref(), Some("Emoji matching :smi"));
+    // The people's list has none.
+    let make = teams_rune::testing::scenes().iter().find(|(name, _)| *name == "composer-picker").map(|(_, make)| *make).unwrap_or_else(|| panic!("no composer-picker scene"));
+    let mut s = fixtures();
+    make(&mut s);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    assert!(rt.find("pane-main-mentions-content").is_some() && rt.find("pane-main-mentions-heading").is_none());
+}
+
+// C24: a press on the hint's lower lines gives the box the keyboard.
+
+#[test]
+fn a_press_on_a_hints_lower_lines_focuses_the_box() {
+    let mut rt = chat();
+    rt.update(|s, _| {
+        s.receive_draft_feed(feed());
+        s.composer_mut(Pane::Main).edit.focused = false;
+    });
+    settle(&mut rt);
+    let hint = element(&rt, "suggested-hint");
+    assert!(hint.rect[3] > 40.0, "a hint of several lines: {:?}", hint.rect);
+    let (x, y) = (hint.rect[0] + 40.0, hint.rect[1] + hint.rect[3] - 6.0);
+    rt.pointer_move(x, y);
+    assert_eq!(rt.cursor(), rune::Cursor::Text);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.composer(Pane::Main).edit.focused, "the box has the keyboard");
+    assert!(rt.state.composer(Pane::Main).text().is_empty(), "and nothing was put in it");
+}

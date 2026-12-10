@@ -31,6 +31,9 @@ pub(super) const BOX_RADIUS: f32 = 16.0;
 pub(crate) const SIDE_PAD: f32 = 22.0;
 /// How far down its column the box starts.
 const BOX_TOP_GAP: f32 = 4.0;
+/// How tall the tabs on the box's top edge stand (who is typing, the
+/// stash's).
+pub(super) const TAB_H: f32 = 20.0;
 
 /// The key of `pane`'s composer, whose height the transcript keeps clear
 /// below its last message.
@@ -59,35 +62,64 @@ fn typing_line(line: &TypingLine, t: &Look) -> El {
 pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floating: &mut Vec<El>) -> El {
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
-    if let Some(line) = typing {
-        // A tab on the box's own surface, as the GPUI app's: bare words
-        // here sat on whatever message had scrolled under them.
+    // A tab on the box's own surface, as the GPUI app's: bare words here
+    // sat on whatever message had scrolled under them.
+    let typing = typing.map(|line| {
         let sf = surface(t);
-        let tab = row().h(20.0).px(8.0).items_center().corners([8.0, 8.0, 0.0, 0.0]).fill(sf.fill).border_sides([1.0, 1.0, 0.0, 1.0], sf.outline).child(typing_line(&line, t));
-        let tab = match sf.blur {
+        let tab = row().key("typing-tab").h(TAB_H).px(8.0).items_center().corners([8.0, 8.0, 0.0, 0.0]).fill(sf.fill).border_sides([1.0, 1.0, 0.0, 1.0], sf.outline).child(typing_line(&line, t));
+        match sf.blur {
             Some(blur) => tab.backdrop_blur(blur),
             None => tab,
-        };
-        column = column.child(row().key("typing-dock").pin(Some(0.0), Some(-20.0), Some(0.0), None).justify_center().child(row().w_full().max_w(MAX_W).px(SIDE_PAD + BOX_RADIUS).child(tab)));
-    }
-    let (stash, tab) = if pane != Pane::Forward { super::stash::dock(s, pane, t) } else { (None, None) };
-    if let Some(tab) = tab {
-        let dock = row().w_full().justify_end().pr(BOX_RADIUS).child(tab);
-        column = column.child(row().key("stash-dock").pin(Some(0.0), Some(-20.0), Some(0.0), None).child(composer_column(dock)));
-    }
+        }
+    });
+    let (stash, stash_tab) = if pane != Pane::Forward { super::stash::dock(s, pane, t) } else { (None, None) };
     let card = super::suggested::card(s, pane, t);
-    if card.is_some() || stash.is_some() {
-        column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
-    }
-    if !c.staged.is_empty() {
-        // On the box's own surface, a banner over it as the reply's bar
-        // is: on nothing, its files' names sat on the messages scrolled
-        // under them (the GPUI app keeps them inside the box).
-        let strip = attached_banner(t, col().w_full().px(6.0).pb(8.0).child(staged(s, pane, c, t)));
-        column = column.child(composer_column(col().px(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0)).child(strip)).key("staged-dock"));
-    }
-    if let Some(bar) = context_bar(pane, c, t) {
-        column = column.child(composer_column(bar).key("context-dock"));
+    // What is as wide as the box over it: a draft's banner, the stash's
+    // list, the staged files. Under any of them the reply's bar is as
+    // wide with its top corners square, so they read as one panel, and
+    // the small tabs (who is typing, the stash's) stand on that panel's
+    // top edge, clear of its round corners (the GPUI app's
+    // `render_composer_dock`: the stash's tab sat on the corner, and a
+    // round-cornered bar under a banner left the banner's sides hanging).
+    let banner = card.is_some() || stash.is_some();
+    let wide = banner || !c.staged.is_empty();
+    let bar = context_bar(pane, c, t, wide);
+    let tabs = |inset: f32, sink: f32, typing: Option<El>, stash_tab: Option<El>| {
+        // Over the column's top edge and taking no height, so the
+        // transcript stays where it is as typing comes and goes; `sink`
+        // points down it, a point into what they stand on.
+        let tabs = row().w_full().items_end().children(typing).child(el().grow(1.0)).children(stash_tab);
+        row().key("tab-dock").pin(Some(0.0), Some(sink - TAB_H), Some(0.0), None).h(TAB_H).items_end().child(composer_column(tabs.px(inset)))
+    };
+    let any_tab = typing.is_some() || stash_tab.is_some();
+    if wide {
+        if any_tab {
+            column = column.child(tabs(2.0 * BOX_RADIUS, 1.0, typing, stash_tab));
+        }
+        if banner {
+            column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
+        }
+        if !c.staged.is_empty() {
+            // On the box's own surface, a banner over it as the reply's
+            // bar is: on nothing, its files' names sat on the messages
+            // scrolled under them (the GPUI app keeps them inside the
+            // box). Square under a draft's banner or the stash's list.
+            let strip = attached_banner(t, col().w_full().px(6.0).pb(8.0).child(staged(s, pane, c, t)));
+            let strip = if banner { strip.corners([0.0; 4]) } else { strip };
+            column = column.child(composer_column(col().px(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0)).child(strip)).key("staged-dock"));
+        }
+        if let Some(bar) = bar {
+            column = column.child(composer_column(bar.mx(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0))).key("context-dock"));
+        }
+    } else if let Some(bar) = bar {
+        // The bar alone: the tabs beside it in its row, the typing tab at
+        // its left and the stash's at its right, each on the box's top
+        // edge where it is straight.
+        let line = row().mx(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0)).gap(4.0).items_end().children(typing).child(bar.grow(1.0).min_w(0.0)).children(stash_tab);
+        column = column.child(composer_column(line).key("context-dock"));
+    } else if any_tab {
+        // (The box sits a little down its column.)
+        column = column.child(tabs(BOX_RADIUS, BOX_TOP_GAP + 1.0, typing, stash_tab));
     }
     mentions(s, pane, c, t, floating);
     column.child(composer_box(s, pane, c, t))
@@ -201,7 +233,14 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let field = super::art::grow(s, pane, field, style, t.text, (1, 8));
     let mut text_area = col().key("composer-text-area").w_full().min_h(24.0);
     if let Some(suggested) = suggested {
-        text_area = text_area.child(suggested.w_full().inert()).child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));
+        // The field lies over the hint's first line: a press on the lines
+        // under it is the box's too, and gives it the keyboard (the GPUI
+        // app's hint focuses its field).
+        text_area = text_area
+            .cursor(rune::Cursor::Text)
+            .on_press(move |s: &mut Teams| s.focus_composer(pane))
+            .child(suggested.w_full().inert())
+            .child(field.pin(Some(0.0), Some(0.0), Some(0.0), None));
     } else {
         text_area = text_area.child(field);
     }
@@ -293,7 +332,11 @@ fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // this one ran under Send in a narrow pane).
         None => (String::new(), t.ghost),
     };
-    let label = text(line).key("composer-hint").font(k.ty.small).color(tint).truncate();
+    // Two lines at most beside the tools, and the whole of it under the
+    // pointer: one line cut short said half of why a send was refused
+    // with no way to read the rest.
+    let label = text(line.clone()).key("composer-hint").font(k.ty.small).color(tint).max_lines(2);
+    let label = if line.is_empty() { label } else { label.help(line) };
     col().ml(10.0).grow(1.0).min_w(0.0).child(label)
 }
 
@@ -354,20 +397,20 @@ fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
 }
 
 /// The bar attached over the box: an edit, or a reply (who and what).
-fn context_bar(pane: Pane, c: &Composer, t: &Look) -> Option<El> {
+/// `square`, under a banner as wide as it: its top corners square to meet
+/// that banner's sides.
+fn context_bar(pane: Pane, c: &Composer, t: &Look, square: bool) -> Option<El> {
     // T3 Code's attached banner, as the GPUI app's: inset by the box's
     // corner radius, its top corners rounded, the box's surface and
     // outline, and running 1 pt into the box (drawn over it) with no
     // bottom edge.
     let k = &t.kit;
-    let top = [BOX_RADIUS, BOX_RADIUS, 0.0, 0.0];
+    let top = if square { [0.0; 4] } else { [BOX_RADIUS, BOX_RADIUS, 0.0, 0.0] };
     let (bar_text, bar_title) = (k.ty.text_xsmall, k.ty.text_xsmall_medium);
     let bar = |title: &str, detail: Option<El>| {
         let sf = surface(t);
         let bar = row()
             .key("compose-context")
-            .mx(BOX_RADIUS)
-            .mb(-(BOX_TOP_GAP + 1.0))
             .px(4.0)
             .pt(5.0)
             .pb(6.0)
@@ -519,8 +562,16 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
         tx.instant();
         s.pick_mention(pane, id);
     };
-    let label = if matches!(picker.items.first(), Some(PickerItem::Emoji { .. })) { "Emoji suggestions" } else { "People to mention" };
-    floating.push(crate::suggestions::list(&mentions_key(pane), hang, label, items, Some(picker.selected), choose, t));
+    // The `:name` list is headed by what was typed, as the GPUI app's
+    // (`emoji_completion_list`); the people's has no heading there either.
+    let emoji = matches!(picker.items.first(), Some(PickerItem::Emoji { .. }));
+    let (label, heading) = if emoji {
+        let query = c.edit.text.get(picker.at + 1..picker.caret).unwrap_or_default();
+        ("Emoji suggestions", Some(format!("Emoji matching :{query}")))
+    } else {
+        ("People to mention", None)
+    };
+    floating.push(crate::suggestions::list_headed(&mentions_key(pane), hang, label, heading, items, Some(picker.selected), choose, t));
 }
 
 /// `pane`'s drop zone while files are dragged over it (the GPUI app's

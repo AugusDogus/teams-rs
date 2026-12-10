@@ -71,6 +71,13 @@ pub struct Hang<'a> {
 /// assistive technology. Nothing under it: a press off it goes where it
 /// lands.
 pub fn list(key: &str, hang: Hang, label: &str, items: Vec<Suggestion>, active: Option<usize>, on_choose: impl Fn(&mut Teams, &str, &mut Tx) + Clone + 'static, t: &Look) -> El {
+    list_headed(key, hang, label, None, items, active, on_choose, t)
+}
+
+/// [`list`] under a line of `heading` (keyed `KEY-heading`), where it has
+/// one: what the composer's `:name` list was typed for.
+#[allow(clippy::too_many_arguments)]
+pub fn list_headed(key: &str, hang: Hang, label: &str, heading: Option<String>, items: Vec<Suggestion>, active: Option<usize>, on_choose: impl Fn(&mut Teams, &str, &mut Tx) + Clone + 'static, t: &Look) -> El {
     let k = &t.kit;
     let n = items.len();
     let mut rows = col().key("rows").w_full().growth(GrowthSpec::default()).virtualize(ROW_H).reveal_selected(true);
@@ -133,6 +140,7 @@ pub fn list(key: &str, hang: Hang, label: &str, items: Vec<Suggestion>, active: 
         // A press on the surface (its padding) is its own.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .instant_changes()
+        .children(heading.map(|heading| row().h(22.0).px(8.0).center_y().child(rune::text(heading).key(format!("{key}-heading")).font(k.ty.small_medium).color(k.c.text_faint).truncate())))
         .child(col().key("list").preserve_focus_on_press(true).w_full().shrink().min_h(0.0).child(scroll));
     let surface = rune_kit::popover::raised(k, content, k.radius.md);
     crate::chrome::raised_in(k, surface, hang.anchor, hang.side, hang.align, hang.gap)
