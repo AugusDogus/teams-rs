@@ -41,17 +41,12 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
     let now = chrono::Utc::now().timestamp();
-    let teams = model.sidebar.teams.iter().map(|team| {
+    // (No two teams show the same letters: `team_tile_labels`.)
+    let labels = team_tile_labels(&model.sidebar.teams.iter().map(|team| t.shown(&team.name).into_owned()).collect::<Vec<_>>());
+    let teams = model.sidebar.teams.iter().zip(labels).map(|(team, label)| {
         let id = team.id.clone();
         let menu_id = id.clone();
         let shown = t.shown(&team.name);
-        let mut words = shown.split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric));
-        let first = words.next().unwrap_or_default();
-        let label: String = if let Some(second) = words.next() {
-            first.chars().take(1).chain(second.chars().take(1)).flat_map(char::to_uppercase).collect()
-        } else {
-            first.chars().take(2).flat_map(char::to_uppercase).collect()
-        };
         let lit = active && current == Some(id.as_str());
         let unread = unread.iter().any(|chat| team.channels.iter().any(|channel| channel.id == chat.id));
         let count = model.activity.rows.iter().filter(|item| {
@@ -66,11 +61,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .mix(t.sidebar, if lit { 0.2 } else { 0.45 });
         let face = el().size(38.0, 38.0).center().radius(if lit { 12.0 } else { 19.0 }).fill(fill)
             .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)))
-            .children((count > 0).then(|| {
-                el().min_w(16.0).h(16.0).px(3.0).center().radius(8.0).fill(t.accent)
-                    .pin(None, None, Some(-3.0), Some(-3.0))
-                    .child(text(if count > 99 { "99+".into() } else { count.to_string() }).font(t.kit.ty.small).color(t.kit.c.submit_fg))
-            }));
+            .children((count > 0).then(|| count_pill(count, ground, t)));
         tile(&format!("space-{id}"), &shown, lit, unread, t, face)
             .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
             .on_secondary_press(move |s: &mut Teams, p, tx| {
@@ -94,4 +85,60 @@ fn tile(key: &str, label: &str, lit: bool, unread: bool, t: &Look, face: El) -> 
             el().size(4.0, if lit { 28.0 } else { 10.0 }).radius(2.0).fill(t.text)
                 .pin(Some(0.0), Some(if lit { 9.0 } else { 18.0 }), None, None)
         })))
+}
+
+/// What is waiting on you in a space, on its tile's corner: the number in
+/// the accent, ringed in the rail's ground so it reads as its own thing
+/// over the tile's edge (the GPUI app's).
+fn count_pill(count: usize, ground: Color, t: &Look) -> El {
+    el().key("space-count").min_w(18.0).h(18.0).px(4.0).center().radius(9.0).fill(t.accent).border(2.0, ground)
+        .pin(None, None, Some(-5.0), Some(-5.0))
+        .child(text(if count > 99 { "99+".into() } else { count.to_string() }).font(rune::TextStyle::new(10.0, 700.0)).color(t.kit.c.submit_fg))
+}
+
+/// The letters on each team's tile, in the teams' order, in capitals: its
+/// first two words' initials ("AP"; a name of one word gives its first
+/// two letters, "IT"). Teams that would show the same letters move on
+/// together to their first and last words' initials, and then to their
+/// first word's first two letters, until no two match or none has another
+/// form to try (the GPUI app's `team_tile_labels`).
+pub(crate) fn team_tile_labels(names: &[String]) -> Vec<String> {
+    let upper = |word: &str| word.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let forms: Vec<[String; 3]> = names
+        .iter()
+        .map(|name| {
+            let words: Vec<&str> = name.split_whitespace().filter(|word| word.chars().next().is_some_and(char::is_alphanumeric)).collect();
+            let head = words.first().copied().unwrap_or_default();
+            let two = head.chars().take(2).collect::<String>().to_uppercase();
+            match (words.get(1), words.last()) {
+                (Some(second), Some(last)) => [format!("{}{}", upper(head), upper(second)), format!("{}{}", upper(head), upper(last)), two],
+                _ => [two.clone(), two.clone(), two],
+            }
+        })
+        .collect();
+    let mut level = vec![0usize; forms.len()];
+    for _ in 0..2 {
+        let shown: Vec<&String> = forms.iter().zip(&level).map(|(forms, level)| &forms[*level]).collect();
+        let clashing: Vec<bool> = shown.iter().map(|label| shown.iter().filter(|other| other == &label).count() > 1).collect();
+        for (level, clashing) in level.iter_mut().zip(clashing) {
+            if clashing && *level < 2 {
+                *level += 1;
+            }
+        }
+    }
+    forms.iter().zip(level).map(|(forms, level)| forms[level].clone()).collect()
+}
+
+#[cfg(test)]
+mod team_tile_tests {
+    use super::team_tile_labels;
+
+    #[test]
+    fn two_teams_never_show_the_same_letters_where_their_names_differ() {
+        let names: Vec<String> = ["IT", "Pricing Platform", "Design - North Wing", "Design - East Wing", "Ask Ops", "Platform Web Site", "Platform Web Notices"].iter().map(|name| name.to_string()).collect();
+        assert_eq!(team_tile_labels(&names), ["IT", "PP", "DN", "DE", "AO", "PS", "PN"]);
+        // Where two teams' second forms match as well, both go on to their third.
+        let more: Vec<String> = ["Ask Atlas", "AppDev Atlas Apps", "AppDev Micro Apps"].iter().map(|name| name.to_string()).collect();
+        assert_eq!(team_tile_labels(&more), ["AS", "AP", "AM"]);
+    }
 }
