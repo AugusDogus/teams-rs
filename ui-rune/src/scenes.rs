@@ -803,6 +803,11 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.open_calendar_find();
         s.set_calendar_find_text("pairing");
     }),
+    ("calendar-help", |s| {
+        *s = crate::cal_scenes::shown(teams_model::calendar::CalView::WorkWeek);
+        s.open_calendar_help();
+    }),
+    ("calendar-join", crate::cal_scenes::calendar_join),
     ("calendar-day", crate::cal_scenes::calendar_day),
     ("calendar-month", crate::cal_scenes::calendar_month),
     ("calendar-folded", crate::cal_scenes::calendar_folded),

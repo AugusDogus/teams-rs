@@ -379,3 +379,81 @@ fn find_says_what_it_looked_through_only_when_it_searched() {
     let rt = finding("Design sync tomorrow 1pm", |_| {});
     assert_eq!(label_of(&rt, "calendar-hit-0"), "Create \u{201c}Design sync\u{201d} · Thu, Oct 29 · 1:00 – 1:30 PM");
 }
+
+#[test]
+fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
+    let mut rt = shown(CalView::WorkWeek);
+    let texts = |rt: &Runtime<Teams>| rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>();
+    testing::press(&mut rt, Key::Text("?".to_owned()), Mods { shift: true, ..Mods::default() });
+    settle(&mut rt);
+    assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
+    let said = texts(&rt);
+    for words in [
+        "Open the calendar, from anywhere",
+        "Hour height, 0 resets",
+        "Show / hide agenda",
+        "This sheet",
+        "Change its start",
+        "Delete or cancel it (asks again)",
+        "Five-minute steps",
+        "Open, cancel or delete",
+        "Filled: you accepted, or it is yours",
+        "Outlined with a ring: not answered",
+        "Outlined with a question: tentative",
+        "Outlined with a barred circle: declined",
+        "Muted: it has ended",
+        "Struck through: canceled",
+        "Join: on now, or starts within 5 minutes",
+        "Amber (a dot on a month's day): shared time",
+    ] {
+        assert!(said.iter().any(|t| t == words), "the sheet says {words:?}");
+    }
+    for title in ["GO", "EVENTS", "WITH THE POINTER", "ON A CARD"] {
+        assert!(said.iter().any(|t| t == title), "a group titled {title}");
+    }
+    assert!(text_of(&rt, "cal-help-note").starts_with("The keys work while the calendar has the keyboard: it has it when opened (Ctrl+4 from anywhere)"), "{}", text_of(&rt, "cal-help-note"));
+    // While it is open the calendar's keys are its own: M doesn't change the view.
+    testing::press(&mut rt, Key::Text("m".to_owned()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.cal.view, CalView::WorkWeek);
+    // Escape closes it, and the keys are the calendar's again.
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find("cal-help-dialog").is_none() && !rt.state.ui.cal.help);
+    testing::press(&mut rt, Key::Text("m".to_owned()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.cal.view, CalView::Month);
+
+    // In a short window the sheet stays inside it, its columns scrolling.
+    let mut s = fx::shown(CalView::WorkWeek);
+    s.open_calendar_help();
+    let mut rt = testing::runtime_sized(s, (900.0, 420.0));
+    settle(&mut rt);
+    let panel = rect(&rt, "cal-help-dialog");
+    assert!(panel[1] >= 0.0 && panel[1] + panel[3] <= 420.5 && panel[0] >= 0.0 && panel[0] + panel[2] <= 900.5, "{panel:?}");
+    assert!(rect(&rt, "cal-help-note")[1] + rect(&rt, "cal-help-note")[3] <= panel[1] + panel[3], "when the keys work is still said");
+}
+
+#[test]
+fn the_calendars_menu_heads_its_parts_says_each_views_key_and_leads_to_the_sheet() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| s.open_calendars_menu());
+    settle(&mut rt);
+    let inside = |rt: &Runtime<Teams>, key: &str| {
+        let path = element(rt, key).path;
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{path}/"))).filter_map(|e| e.text).collect::<Vec<_>>()
+    };
+    let menu = inside(&rt, "calendars-menu");
+    let at = |words: &str| menu.iter().position(|t| t == words).unwrap_or_else(|| panic!("the menu says {words:?}: {menu:?}"));
+    assert!(at("View") < at("Day") && at("Month") < at("Calendars") && at("Calendars") < at("Engineering") && at("Engineering") < at("Shortcuts and legend"), "{menu:?}");
+    // Each view's key beside it, and the sheet's.
+    for (view, key) in [("Day", "D"), ("3 days", "3"), ("Work week", "X"), ("Week", "W"), ("Month", "M")] {
+        assert!(inside(&rt, &format!("calendar-view-{view}")).iter().any(|t| t == key), "{view} says {key}");
+    }
+    assert!(inside(&rt, "cal-menu-help").iter().any(|t| t == "?"));
+    // The row closes the menu and opens the sheet.
+    tap(&mut rt, "cal-menu-help");
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.calendars_menu.is_none());
+    assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
+}

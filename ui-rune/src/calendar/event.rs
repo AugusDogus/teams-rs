@@ -707,11 +707,15 @@ pub fn calendars_view(s: &Teams) -> El {
     let t = Look::current();
     let k = &t.kit;
     let model = s.m.read();
-    let mut panel = chrome::menu(&t).min_w(240.0);
-    for view in cal::CalView::ALL {
+    // The views, each with its key: this is 3 days' way by the pointer
+    // where the bar has no button for it.
+    let mut panel = chrome::menu(&t).min_w(240.0).child(chrome::menu_heading(&t, "View"));
+    for (view, key) in cal::CalView::ALL.into_iter().zip(["D", "3", "X", "W", "M"]) {
         let line = chrome::menu_row(&t, format!("calendar-view-{}", view.label()))
             .role("menuitemradio").label(view.label()).checked(s.ui.cal.view == view)
             .child(text(view.label()).font(k.ty.ui_compact).color(t.text))
+            .child(el().grow(1.0))
+            .child(rune_kit::Keybind::new(&[key]).build(k))
             .on_press(move |s: &mut Teams| {
                 s.set_cal_view(view);
                 s.close_layer(Layer::CalendarsMenu);
@@ -719,8 +723,11 @@ pub fn calendars_view(s: &Teams) -> El {
         panel = panel.child(chrome::menu_choice(&t, line, s.ui.cal.view == view).focus_selected(false));
     }
     if !model.calendar.calendars.is_empty() {
-        panel = panel.child(el().w_full().h(1.0).my(4.0).fill(t.border));
+        panel = panel.child(chrome::menu_separator(&t)).child(chrome::menu_heading(&t, "Calendars"));
     }
+    // (A long list of colleagues' calendars scrolls in its own height:
+    // the views over it and the sheet's row under it stay.)
+    let mut calendars = col().key("cal-menu-calendars").w_full().max_h(264.0).scroll(rune::ScrollSpec { stick_bottom: false });
     for c in &model.calendar.calendars {
         let shown = cal::calendar_shown(c, &model.prefs.shown_calendars);
         let owner = c.owner.as_ref().map(|o| o.name.as_str()).unwrap_or_default();
@@ -740,8 +747,18 @@ pub fn calendars_view(s: &Teams) -> El {
             chrome::menu_row(&t, key).on_press(move |s: &mut Teams| s.toggle_calendar(&id))
         };
         let line = line.role("menuitemcheckbox").checked(shown).label(t.shown(&c.name).into_owned()).h(if two { 40.0 } else { 28.0 }).child(names);
-        panel = panel.child(chrome::menu_choice(&t, line, shown));
+        calendars = calendars.child(chrome::menu_choice(&t, line, shown));
     }
+    // The way to the sheet of keys and gestures.
+    let help = chrome::menu_row(&t, "cal-menu-help")
+        .label("Shortcuts and legend")
+        .child(text("Shortcuts and legend").font(k.ty.ui_compact).color(t.text).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(rune_kit::Keybind::new(&["?"]).build(k))
+        .on_press(|s: &mut Teams| {
+            s.close_layer(Layer::CalendarsMenu);
+            s.open_calendar_help();
+        });
+    panel = panel.child(calendars).child(chrome::menu_separator(&t)).child(help);
     let at = s.ui.layers.calendars_menu.and_then(|m| m.at);
     menu_layer("calendars-menu", Place::at_or_under(at, (0.0, CALENDARS_MENU_DROP), "cal-list"), panel, Teams::dismiss_top_layer)
 }

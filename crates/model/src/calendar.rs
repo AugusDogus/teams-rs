@@ -207,8 +207,19 @@ pub fn minute_at(y: f32) -> i64 {
 
 /// [`minute_at`] on a grid whose hours are `hour_h` points tall.
 pub fn minute_at_h(y: f32, hour_h: f32) -> i64 {
+    minute_at_step(y, hour_h, DRAG_STEP)
+}
+
+/// A gesture's step in minutes, and its finer one with Alt held (the
+/// GPUI app's, kloq's "15-minute steps, Alt for 5").
+pub const DRAG_STEP: i64 = 15;
+pub const DRAG_STEP_FINE: i64 = 5;
+
+/// The minute of the day `y` points down a day column whose hours are
+/// `hour_h` points tall, to the nearest `step` minutes.
+pub fn minute_at_step(y: f32, hour_h: f32, step: i64) -> i64 {
     let minutes = y / hour_h * 60.0;
-    ((minutes / 15.0).round() as i64 * 15).clamp(0, 24 * 60)
+    ((minutes / step as f32).round() as i64 * step).clamp(0, 24 * 60)
 }
 
 /// An hour's height as kept in prefs.json, held to the heights the grid
@@ -855,11 +866,17 @@ impl CalDrag {
     /// starting on `start_day`): the gesture follows. Whether anything
     /// changed.
     pub fn follow(&mut self, start_day: NaiveDate, col: usize, minute: i64) -> bool {
+        self.follow_by(start_day, col, minute, DRAG_STEP)
+    }
+
+    /// [`CalDrag::follow`] by steps of `step` minutes (`minute` is to that
+    /// step): a carried event's start keeps to them.
+    pub fn follow_by(&mut self, start_day: NaiveDate, col: usize, minute: i64, step: i64) -> bool {
         match self {
             CalDrag::Move { grab_min, start, end, moved, .. } => {
                 let day = start_day + Duration::days(col as i64);
                 let length = *end - *start;
-                let m = ((minute - *grab_min) / 15 * 15).clamp(0, 24 * 60 - 15);
+                let m = ((minute - *grab_min) / step * step).clamp(0, 24 * 60 - step);
                 let new_start = at_minute(day, m);
                 if new_start == *start {
                     return false;
@@ -994,6 +1011,7 @@ mod tests {
         assert_eq!(format_minute(24 * 60), "12:00 AM");
         assert_eq!(minute_at(HOUR_H * 9.0 + 10.0), 9 * 60 + 15, "rounds to the nearest quarter");
         assert_eq!(minute_at_h(52.0 * 9.0 + 10.0, 52.0), 9 * 60 + 15, "on a shorter hour too");
+        assert_eq!(minute_at_step(HOUR_H * 9.0 + 10.0, HOUR_H, DRAG_STEP_FINE), 9 * 60 + 10, "by fives with Alt held");
         // The hours step between five heights and stop at the ends.
         assert_eq!((hour_h_step(HOUR_H, true), hour_h_step(HOUR_H, false)), (92.0, 64.0));
         assert_eq!((hour_h_step(112.0, true), hour_h_step(52.0, false)), (112.0, 52.0));

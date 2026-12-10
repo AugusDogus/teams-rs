@@ -30,8 +30,10 @@ pub fn recurring_pairing(s: &mut Teams) {
     pairing.series = true;
     let mut next = pairing.clone();
     next.id.push_str("-next");
-    next.start = next.start.map(|at| at + Duration::days(7));
-    next.end = next.end.map(|at| at + Duration::days(7));
+    // (A week on by the wall clock, whatever daylight saving does between.)
+    let week_on = |at: chrono::DateTime<chrono::Local>| (at.naive_local() + Duration::days(7)).and_local_timezone(chrono::Local).single();
+    next.start = next.start.and_then(week_on);
+    next.end = next.end.and_then(week_on);
     model.calendar.events.push(next);
 }
 
@@ -230,6 +232,24 @@ pub fn ringing() -> Teams {
 /// The calendar's scenes, by name (`scenes::SCENES` lists them).
 pub fn calendar(s: &mut Teams) {
     *s = shown(CalView::WorkWeek);
+}
+
+/// The work week with the meeting that is on now (the pairing) one that
+/// can be joined, and the one after it not answered: Join on a card, and
+/// an answer owed said in words.
+pub fn calendar_join(s: &mut Teams) {
+    *s = shown(CalView::WorkWeek);
+    for e in s.m.write().calendar.own.iter_mut() {
+        match e.id.as_str() {
+            "fx-ev-pairing" => {
+                e.online = true;
+                e.join_url = Some("https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-pairing%40thread.v2/0".to_owned());
+            }
+            "fx-ev-demo" => e.response = None,
+            _ => {}
+        }
+    }
+    s.merge_events();
 }
 
 pub fn calendar_week(s: &mut Teams) {

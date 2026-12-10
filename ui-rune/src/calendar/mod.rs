@@ -24,6 +24,7 @@ pub mod event;
 mod fetch;
 pub mod find;
 mod grid;
+pub mod help;
 pub(crate) use grid::DRAFT_SLOT;
 mod hatch;
 mod keys;
@@ -183,6 +184,8 @@ pub struct CalUi {
     pub view: CalView,
     pub(super) moves: moves::History,
     pub find: find::Find,
+    /// The sheet of keys and what a card's look means is open.
+    pub help: bool,
     pub focus: Option<String>,
     /// Delete was pressed once on the focused event: its id and what the
     /// notice said a second press would do, which does it only while that
@@ -224,6 +227,7 @@ impl Default for CalUi {
             view: CalView::WorkWeek,
             moves: moves::History::default(),
             find: find::Find::default(),
+            help: false,
             focus: None,
             delete_asked: None,
             anchor: now.date(),

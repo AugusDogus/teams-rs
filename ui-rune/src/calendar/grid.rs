@@ -168,7 +168,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
     let hour_h = s.hour_h();
     let m = s.m.read();
     let colw = if days > 0 { cols_w / days as f32 } else { 0.0 };
-    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * hour_h).on_drag(|s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_empty_time(d));
+    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * hour_h).on_drag(|s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_empty_time(d, tx.mods().alt));
     // Today's column, tinted.
     if let Some(i) = (0..days).find(|i| start + Duration::days(*i) == s.ui.cal.today()) {
         cols = cols.child(el().key("cal-today-col").pin(Some(i as f32 * colw), Some(0.0), None, None).size(colw, 24.0 * hour_h).fill(t.accent.alpha(TODAY_TINT)).inert());
@@ -312,7 +312,8 @@ impl Teams {
     /// stretches it, and the release opens the new event's form for it
     /// (half an hour at least). A second click opens the default half hour
     /// on release, so the opening click cannot dismiss the form.
-    fn drag_on_empty_time(&mut self, d: &mut Drag) {
+    fn drag_on_empty_time(&mut self, d: &mut Drag, fine: bool) {
+        let step = if fine { cal::DRAG_STEP_FINE } else { cal::DRAG_STEP };
         let (start, _) = self.ui.cal.range();
         let days = self.ui.cal.view.columns();
         if days <= 0 || d.w <= 0.0 {
@@ -329,7 +330,7 @@ impl Teams {
             Phase::Down => {}
             Phase::Move => {
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, 0, cal::minute_at_h(d.y, hour_h));
+                    drag.follow_by(start, 0, cal::minute_at_step(d.y, hour_h, step), step);
                 }
             }
             Phase::Up => {

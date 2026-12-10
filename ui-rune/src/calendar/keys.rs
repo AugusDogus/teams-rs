@@ -6,7 +6,7 @@ use crate::{scrollbar::Surface, state::Teams};
 
 impl Teams {
     pub(crate) fn calendar_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.ui.shell.view != AppView::Calendar || self.ui.cal.find.open || self.ui.layers.top().is_some()
+        if self.ui.shell.view != AppView::Calendar || self.ui.cal.find.open || self.ui.cal.help || self.ui.layers.top().is_some()
             || self.search_open() || self.ui.shell.filter.focused
         {
             return false;
@@ -71,6 +71,8 @@ impl Teams {
                 "m" => self.set_cal_view(CalView::Month),
                 "a" => self.toggle_calendar_agenda(),
                 "g" | "/" => self.open_calendar_find(),
+                // The sheet of keys and what a card's look means.
+                "?" => self.open_calendar_help(),
                 "n" => self.open_new_event(),
                 "c" => {
                     let now = self.ui.cal.now;

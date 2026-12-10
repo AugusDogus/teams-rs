@@ -543,7 +543,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active
     let height = (height - 3.0).max(20.0);
     let ev = e.clone();
     card = card
-        .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 3.0, top, colw)), d))
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 3.0, top, colw)), d, tx.mods().alt))
         .on_press({
             let (ev, key) = (e.clone(), key.clone());
             move |s: &mut Teams| s.event_pressed(&ev, &key)
@@ -567,7 +567,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active
                 .justify_center()
                 .items_center()
                 .cursor(Cursor::ResizeRow)
-                .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.stretch_event(&ev, day_col, top_edge, grip_top, d));
+                .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.stretch_event(&ev, day_col, top_edge, grip_top, d, tx.mods().alt));
             if !top_edge {
                 grip = grip.child(el().size(18.0, 3.0).radius(1.5).fill(t.secondary.alpha(0.7)).group_opacity(0.0, 1.0));
             }
@@ -723,8 +723,10 @@ impl Teams {
     /// A gesture on an event's card: the press is noted for its flyout;
     /// one of the user's own (`grab`: the card's corner in the columns'
     /// row, and a column's width) is picked up to carry, and moves once
-    /// the pointer has, to the day and quarter hour under it.
-    fn drag_on_event(&mut self, e: &EventVm, grab: Option<(f32, f32, f32)>, d: &mut Drag) {
+    /// the pointer has, to the day and quarter hour under it (five
+    /// minutes with Alt held, `fine`).
+    fn drag_on_event(&mut self, e: &EventVm, grab: Option<(f32, f32, f32)>, d: &mut Drag, fine: bool) {
+        let step = if fine { cal::DRAG_STEP_FINE } else { cal::DRAG_STEP };
         match d.phase {
             Phase::Down => {
                 // A press of its own: a carry let go off the card before it
@@ -750,7 +752,7 @@ impl Teams {
                 }
                 let col = ((px / colw).floor() as i64).clamp(0, days - 1) as usize;
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, col, cal::minute_at_h(py, hour_h));
+                    drag.follow_by(start, col, cal::minute_at_step(py, hour_h, step), step);
                 }
             }
             Phase::Up => {
@@ -769,8 +771,10 @@ impl Teams {
 
     /// A gesture on an edge of one of the user's own events (the top one
     /// when `top`), its grip `grip_top` points down the columns' row: the
-    /// edge follows the pointer by quarter hours.
-    fn stretch_event(&mut self, e: &EventVm, col: usize, top: bool, grip_top: f32, d: &mut Drag) {
+    /// edge follows the pointer by quarter hours (fives with Alt held,
+    /// `fine`).
+    fn stretch_event(&mut self, e: &EventVm, col: usize, top: bool, grip_top: f32, d: &mut Drag, fine: bool) {
+        let step = if fine { cal::DRAG_STEP_FINE } else { cal::DRAG_STEP };
         match d.phase {
             Phase::Down => {
                 d.data = grip_top + d.y;
@@ -780,7 +784,7 @@ impl Teams {
                 let (start, _) = self.ui.cal.range();
                 let hour_h = self.hour_h();
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow(start, col, cal::minute_at_h(d.data + d.dy, hour_h));
+                    drag.follow_by(start, col, cal::minute_at_step(d.data + d.dy, hour_h, step), step);
                 }
             }
             Phase::Up => {
