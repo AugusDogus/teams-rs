@@ -185,7 +185,11 @@ fn the_sidebar_stacks_the_unread_cards_and_fans_them_out_under_the_pointer() {
     assert!(rt.state.ui.activity.stack_open);
     assert_eq!(keys(&rt, "activity-card-").len(), 4, "fanned out, the four unread");
     // Its dismiss, a read mark the user asked for: held offline.
-    let dismiss = format!("activity-dismiss-{}", rt.state.ui.activity.hovered_card.clone().unwrap_or_default());
+    let hovered = rt.state.ui.activity.hovered_card.clone().unwrap_or_default();
+    let dismiss = format!("activity-dismiss-{hovered}");
+    // The card's words end before it: under it, they showed through.
+    let (line, button) = (testing::element(&rt, &format!("activity-line-{hovered}")).rect, testing::element(&rt, &dismiss).rect);
+    assert!(line[0] + line[2] <= button[0], "the line {line:?} ends before the dismiss {button:?}");
     tap(&mut rt, &dismiss);
     settle(&mut rt);
     assert_eq!(rt.state.activity_unread(), 4);

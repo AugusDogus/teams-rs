@@ -123,6 +123,10 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
     Some(col().w_full().px(10.0).pt(6.0).pb(8.0).child(stack))
 }
 
+/// The room a card's words leave its dismiss: the button and its inset,
+/// less the card's own padding.
+const DISMISS_ROOM: f32 = 28.0;
+
 /// One card: the actor's face (a meeting's calendar mark), its line and
 /// preview, how long ago; on hover in the open stack, its dismiss.
 fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
@@ -145,9 +149,11 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     if !card.preview.is_empty() {
         words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &card.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
     }
-    // The text ends before a meeting card's buttons.
-    if hovered && open && meeting {
-        words = words.pr(150.0);
+    // The text ends before the card's buttons: a meeting card's three,
+    // or the dismiss alone (it takes the age's place; left to run under
+    // it, the words showed through the button's wash: Augie, 2026-12-10).
+    if hovered && open {
+        words = words.pr(if meeting { 150.0 } else { DISMISS_ROOM });
     }
     let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(look::AGE).color(t.tertiary));
     let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age);
