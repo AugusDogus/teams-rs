@@ -274,8 +274,15 @@ impl Teams {
 /// (rune-kit has no accent-filled one), the others neutral. Its press is
 /// the caller's.
 pub(crate) fn pill(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, t: &Look) -> El {
+    pill_sized(key, label, glyph, accent, ControlSize::Regular, t)
+}
+
+/// [`pill`] at `size`: the stack's cards take the kit's small one, so the
+/// meeting's name keeps some of the card beside its three buttons (the
+/// GPUI app's pills leave it about a third).
+pub(crate) fn pill_sized(key: String, label: &str, glyph: &'static rune::Icon, accent: bool, size: ControlSize, t: &Look) -> El {
     let variant = if accent { ButtonVariant::Submit } else { ButtonVariant::Neutral };
-    Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Regular).build(&t.kit).key(key)
+    Button::new(label).icon(glyph).variant(variant).control_size(size).build(&t.kit).key(key)
 }
 
 /// `button` doing `act` as a press on it goes down (a drag's first phase:
@@ -302,11 +309,16 @@ pub(crate) fn dismiss_button(key: String, t: &Look) -> El {
 /// the press: the card may slide from under the pointer), or under it
 /// from the keyboard.
 pub(crate) fn snooze_pill(key: String, event_id: &str, t: &Look) -> El {
+    snooze_pill_sized(key, event_id, ControlSize::Regular, t)
+}
+
+/// [`snooze_pill`] at `size`.
+pub(crate) fn snooze_pill_sized(key: String, event_id: &str, size: ControlSize, t: &Look) -> El {
     let (id, anchor) = (event_id.to_owned(), key.clone());
     let open = move |s: &mut Teams, at: Option<(f32, f32)>| s.open_snooze_menu_at(&id, anchor.clone(), at);
     let shown = key.clone();
     let is_open = move |s: &Teams| s.ui.layers.snooze_menu.as_ref().is_some_and(|m| m.anchor == shown);
-    crate::menus::opens_on_press_down(pill(key, "Snooze", &icons::CLOCK, false, t), open, is_open)
+    crate::menus::opens_on_press_down(pill_sized(key, "Snooze", &icons::CLOCK, false, size, t), open, is_open)
 }
 
 /// A card's Snooze menu: rune_kit's Menu (`menus::kit_menu`, keyed
