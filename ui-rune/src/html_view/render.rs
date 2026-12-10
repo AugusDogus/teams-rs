@@ -380,6 +380,7 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             }
             Mark::Mention(_) => span.weight(500.0).color(look.chip_ink(teams_model::theme::chip::Kind::Mention, color)),
             Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
+            Mark::Red => span.color(look.danger),
             // Drawn by `emoji::draw`, whose spans go last.
             Mark::Emoji(..) => continue,
         };

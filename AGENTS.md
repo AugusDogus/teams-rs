@@ -679,6 +679,38 @@ its quotes keep the grey. Not seen: the official client drawing a
 message sent this way since the colours changed (the markup sent has not
 changed).
 
+### Answers in red, under the points of a list
+
+2026-12-10, the day after the quotes: Augie saw a draft that answered
+Julian's nested checklist with `> ` quotes in the official client and
+turned the quotes down for this ("the reply is actually for the NEXT
+quote instead of the one above it ... This is why I wanted to use red
+text"; the nesting was lost too). What an answer under a list is now, in
+the box's text and in a feed's draft:
+
+- `==words==` are red: sent as `<span style="color:#B6424C">`, which is
+  what the official client's font colour writes (his own test message of
+  that morning), at a word's edge only, so `a == b` stays as typed
+  (`marks` and `RED` in `crates/core/src/util.rs`). Ctrl+Shift+R wraps the
+  selection. The Rune app draws that red, and no other font colour, in
+  the theme's red, in a message, in the box and in a draft's preview; it
+  is no forced colour (no note, and Remove leaves it). The GPUI app sends
+  it and does not draw it.
+- A line right under a list item and indented past the item's marker is
+  more of that item (`blocks`): the list goes on, so its numbers and
+  nesting stay whole, and the line is drawn under its item. Read back
+  for an edit it is indented again.
+- A line's indent is kept on send as non-breaking spaces (paragraphs and
+  quotes), so numbered lines that go as the text typed keep their
+  nesting.
+- A draft's preview is drawn as it would be sent (`suggested::view`'s
+  `preview`), not as the text typed.
+
+Seen in the official web client, light and dark, on the test accounts'
+own chat (`api-probe note-text`, `scripts/callharness`): Julian's list as
+nested lists (1., a., i.), each answer red under its item; and Augie's
+own red in his official app, dark. Quotes stay for quoting.
+
 ### Forwarding
 
 Forward opens a dialog after the official client's (`src/ui/app/forward.rs`):

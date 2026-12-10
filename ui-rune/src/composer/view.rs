@@ -313,6 +313,9 @@ fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
             span.color = Some(t.accent_text);
             span.underline = Some(t.accent_text);
         }
+        if marks.has(MarkupStyle::RED) {
+            span.color = Some(t.danger);
+        }
         if marks.has(MarkupStyle::CODE) {
             span = span.mono();
             span.color = Some(t.code_text);

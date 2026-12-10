@@ -282,7 +282,14 @@ pub const QUOTED_LIST: &str = "1. Can the staging box go back to Tomás by noon?
 /// as it was sent (each point a quote, as the send makes them, our words
 /// under it), and the next one being typed in the box, its quotes drawn
 /// as they will be.
+///
+/// `TEAMS_SCENE_QUOTES=<file>` draws a file's text in their place (ours,
+/// sent, and the same in the box), to look at a real message before it
+/// goes.
 pub fn quotes() -> Teams {
+    if let Some(text) = std::env::var_os("TEAMS_SCENE_QUOTES").and_then(|path| std::fs::read_to_string(path).ok()) {
+        return quotes_of(text.trim());
+    }
     let mut s = compose();
     let message = |json: serde_json::Value| serde_json::from_value::<teams_model::MessageVm>(json).ok();
     let list = teams_core::util::compose_html(QUOTED_LIST);
@@ -306,6 +313,25 @@ pub fn quotes() -> Teams {
     }
     s.m.write().panes[Pane::Main.ix()].rev += 1;
     s.composer_mut(Pane::Main).set_text("> 1. Can the staging box go back to Tomás by noon?\nYes, **by 11**.\n> 2. Who is on call over the break?\n");
+    s.focus_composer(Pane::Main);
+    s
+}
+
+/// [`compose`] with `text` as our last message, as the send makes it, and
+/// in the box.
+pub fn quotes_of(text: &str) -> Teams {
+    let mut s = compose();
+    let sent = serde_json::from_value::<teams_model::MessageVm>(serde_json::json!({
+        "id": "1793185620032", "sender": "Alex Brandt", "sender_id": "fx-me", "html": teams_core::util::compose_html(text), "time": "Oct 28, 11:12 AM",
+        "iso": "2025-10-28T16:12:00.000Z", "from_me": true, "reactions": [], "images": []
+    }));
+    if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
+        && let crate::state::History::Known(messages) = &mut conv.history
+    {
+        messages.extend(sent.ok());
+    }
+    s.m.write().panes[Pane::Main.ix()].rev += 1;
+    s.composer_mut(Pane::Main).set_text(text);
     s.focus_composer(Pane::Main);
     s
 }

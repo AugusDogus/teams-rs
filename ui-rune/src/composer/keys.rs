@@ -60,6 +60,8 @@ impl Teams {
             Key::Command('i') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Italic),
             Key::Command('u') if !ev.mods.shift => self.wrap_selection(pane, Wrap::Underline),
             Key::Command('s') if ev.mods.shift => self.wrap_selection(pane, Wrap::Strike),
+            // Red words (`==`), the official client's font colour.
+            Key::Command('r' | 'R') if ev.mods.shift => self.wrap_selection(pane, Wrap::Red),
             // Ctrl+Shift+9 (Slack's and Google's) or Ctrl+Shift+. (the
             // `>` a quote's line starts with), whichever character the
             // layout gives the key with Shift held.

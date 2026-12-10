@@ -18,7 +18,7 @@ pub use crate::cal_scenes as calendar;
 pub use crate::call::scenes as calls;
 pub use crate::scenes::{
     DESIGN_REVIEW, EMOJI_CHAT, EMOJI_LINES_ALONE, EMOJI_LINES_QUOTE, FX_PARROT, NOTES, NOTES_GIF, QUOTED_LIST, SHOWCASE, composer, emoji_art, emoji_chat, emoji_lines, emoji_picker, emoji_shown,
-    fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, reacted, showcase,
+    fixture_gifs, fixtures, lightbox, no_cache, notes, notes_shown, pictures, quotes_of, reacted, showcase,
 };
 
 /// `state` in a runtime of the window's size, at scale 1, after its first

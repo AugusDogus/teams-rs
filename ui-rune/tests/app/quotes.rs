@@ -175,3 +175,65 @@ fn a_message_copied_from_its_menu_pastes_as_a_quote_of_it() {
         assert!(lines.iter().any(|line| line == &format!("> {point}")), "{point:?} quoted with its number, in {lines:?}");
     }
 }
+
+#[test]
+fn a_drafts_words_are_previewed_as_they_would_be_sent() {
+    // A draft that answers a list point by point: the points quotes, our
+    // words plain, not `> ` lines among others in one colour.
+    let mut feed = teams_model::suggested::Feed::parse(include_str!("../fixtures/drafts/design-review.json")).unwrap_or_else(|e| panic!("draft fixture: {e}"));
+    let mut second = feed.drafts[0].clone();
+    feed.drafts[0].text = "> 1. Who is on call?\nJonah.\n> 2. Is the fix in?\nNo.".into();
+    second.id = "another".into();
+    feed.drafts.push(second);
+    let mut s = testing::fixtures();
+    s.open(Pane::Main, testing::DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let mut rt = testing::runtime(s);
+    rt.update(move |s, _| s.receive_draft_feed(feed));
+    settle(&mut rt);
+    // Two drafts: the list, opened, shows the first one's words.
+    rt.update(|s, _| {
+        let c = s.composer_mut(Pane::Main);
+        c.suggestions_open = true;
+        c.previewed_suggestion = Some(c_first());
+    });
+    settle(&mut rt);
+    let t = Look::current();
+    let preview = testing::element(&rt, "suggested-preview");
+    let inside: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", preview.path))).collect();
+    assert_eq!(inside.iter().filter(|e| e.fill == t.quote_ground()).count(), 2, "each point a quote");
+    let words = |said: &str| inside.iter().find(|e| e.text.as_deref() == Some(said)).unwrap_or_else(|| panic!("no {said:?} in the preview"));
+    assert_eq!(words("1. Who is on call?").text_color, Some(t.quote_ink()));
+    assert_eq!(words("Jonah.").text_color, Some(t.text));
+    assert!(!inside.iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("> "))), "no marker left as text");
+}
+
+fn c_first() -> String {
+    teams_model::suggested::Feed::parse(include_str!("../fixtures/drafts/design-review.json")).map(|f| f.drafts[0].id.clone()).unwrap_or_default()
+}
+
+#[test]
+fn red_words_are_drawn_red_in_a_message_and_in_the_box_and_the_shortcut_marks_them() {
+    // Ours, sent: an item as it was written, our answer under it in the
+    // official client's font colour.
+    let mut rt = testing::runtime(testing::quotes_of("1. Top\n  1. Under\n  ==Yes, by noon.==\n  2. Next\n  ==No.=="));
+    settle(&mut rt);
+    let t = Look::current();
+    let sent = rt.state.message_in(Pane::Main, "1793185620032").unwrap_or_else(|| panic!("our message"));
+    assert!(sent.html.contains("<span style=\"color:#B6424C\">Yes, by noon.</span>"), "{}", sent.html);
+    assert!(sent.html.contains("&nbsp;&nbsp;1. Under"), "the nesting kept: {}", sent.html);
+    assert!(teams_core::util::forced_colors(&sent.html).is_empty(), "no note about a forced colour");
+    for dark in [true, false] {
+        let t = Look::of_prefs(&Default::default(), dark, 1);
+        assert!(testing::contrast(t.danger, t.message) >= 4.5, "dark {dark}: red on a bubble at {:.2}:1", testing::contrast(t.danger, t.message));
+    }
+    let words = rt.elements().into_iter().find(|e| e.path.contains("/m-1793185620032/") && e.text.as_deref().is_some_and(|w| w.contains("Yes, by noon."))).unwrap_or_else(|| panic!("the message's words"));
+    assert!(words.text.as_deref().is_some_and(|w| w.contains("\u{a0}\u{a0}1. Under")), "the indent drawn: {:?}", words.text);
+    let _ = t;
+
+    // Typed: Ctrl+Shift+R wraps the selection.
+    let mut rt = scene("compose");
+    typed(&mut rt, "item\nanswer", 5, 11);
+    press(&mut rt, Key::Command('r'), CTRL_SHIFT);
+    assert_eq!(text(&rt), "item\n==answer==");
+}

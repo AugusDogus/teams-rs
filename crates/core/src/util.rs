@@ -165,6 +165,25 @@ fn forced_color(declaration: &str) -> Option<&str> {
     (forces && !names_none).then_some(value)
 }
 
+/// The red the official client's font colour writes (Augie's own test
+/// message of 2026-12-10, `<span style="color:#B6424C">`): what the box's
+/// `==words==` go out as, to set an answer apart from what it answers,
+/// and the one colour the transcript draws, in its own red.
+pub const RED: &str = "#B6424C";
+
+/// Whether a tag's `style` colours its text [`RED`] and nothing else.
+pub fn is_red(style: &str) -> bool {
+    let mut colors = style.split(';').filter_map(forced_color_decl);
+    matches!((colors.next(), colors.next()), (Some(("color", value)), None) if value.eq_ignore_ascii_case(RED))
+}
+
+/// A declaration that forces a colour: its property and its value.
+fn forced_color_decl(decl: &str) -> Option<(&'static str, &str)> {
+    let (name, _) = decl.split_once(':')?;
+    let value = forced_color(decl)?;
+    Some((if name.trim().eq_ignore_ascii_case("color") { "color" } else { "background" }, value))
+}
+
 /// The colours a message's markup forces on its text or behind it (a
 /// `color` or `background-color` in a `style`), each once, as written.
 /// The transcript draws none of them, so a message that is near-white on
@@ -179,6 +198,10 @@ pub fn forced_colors(html: &str) -> Vec<String> {
         let tag = &rest[open..=close];
         rest = &rest[close + 1..];
         let Some((from, to)) = tag_style(tag) else { continue };
+        // (The red is drawn, so it is no colour forced unseen.)
+        if is_red(&tag[from..to]) {
+            continue;
+        }
         for color in tag[from..to].split(';').filter_map(forced_color) {
             if !out.iter().any(|seen| seen == color) {
                 out.push(color.to_string());
@@ -207,7 +230,7 @@ pub fn without_forced_colors(html: &str) -> String {
         let tag = &rest[open..=close];
         rest = &rest[close + 1..];
         match tag_style(tag) {
-            Some((from, to)) if tag[from..to].split(';').any(|d| forced_color(d).is_some()) => {
+            Some((from, to)) if !is_red(&tag[from..to]) && tag[from..to].split(';').any(|d| forced_color(d).is_some()) => {
                 let kept: Vec<&str> = tag[from..to].split(';').filter(|d| !d.trim().is_empty() && forced_color(d).is_none()).collect();
                 // (The attribute begins at the blank before `style="`.)
                 let attribute = from - " style=\"".len();
@@ -425,11 +448,17 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
     let mut as_typed = true;
     let mut paragraph: Vec<&str> = Vec::new();
     let mut quote: Vec<&str> = Vec::new();
-    let mut items: Vec<(usize, Marker, &str)> = Vec::new();
+    let mut items: Vec<(usize, Marker, String)> = Vec::new();
+    // A line's indent is kept as typed (markup folds plain blanks away,
+    // and a list answered line by line lost its nesting, 2026-12-10).
+    let indented = |line: &&str| {
+        let words = line.trim_start_matches(' ');
+        format!("{}{words}", "&nbsp;".repeat(line.len() - words.len()))
+    };
     let flush_paragraph = |out: &mut String, paragraph: &mut Vec<&str>| {
         if !paragraph.is_empty() {
             out.push_str("<p>");
-            out.push_str(&paragraph.join("<br>"));
+            out.push_str(&paragraph.iter().map(indented).collect::<Vec<_>>().join("<br>"));
             out.push_str("</p>");
             paragraph.clear();
         }
@@ -437,12 +466,12 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
     let flush_quote = |out: &mut String, quote: &mut Vec<&str>| {
         if !quote.is_empty() {
             out.push_str("<blockquote><p>");
-            out.push_str(&quote.join("<br>"));
+            out.push_str(&quote.iter().map(indented).collect::<Vec<_>>().join("<br>"));
             out.push_str("</p></blockquote>");
             quote.clear();
         }
     };
-    let mut flush_list = |out: &mut String, items: &mut Vec<(usize, Marker, &str)>| {
+    let mut flush_list = |out: &mut String, items: &mut Vec<(usize, Marker, String)>| {
         if !items.is_empty() {
             let (html, shown) = render_list(items);
             out.push_str(&html);
@@ -470,7 +499,7 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
                     out.push_str(&BLANK.repeat((above + after_list.take().unwrap_or(0)).saturating_sub(gaps)));
                 }
                 flush_quote(&mut out, &mut quote);
-                items.push((level, marker, text));
+                items.push((level, marker, text.to_owned()));
             }
             Line::Quote(text) => {
                 flush_paragraph(&mut out, &mut paragraph);
@@ -486,6 +515,17 @@ fn blocks(body: &str, number_lists: bool) -> (String, bool) {
                 out.push_str(html);
             }
             Line::Text(text) => {
+                // A line right under an item and indented past its marker
+                // is more of that item (an answer under a point of a
+                // list): the list goes on, its numbers and nesting whole.
+                let words = text.trim_start_matches(' ');
+                if let Some((level, _, item)) = items.last_mut() {
+                    if !words.trim().is_empty() && text.len() - words.len() > *level * 2 {
+                        item.push_str("<br>");
+                        item.push_str(words);
+                        continue;
+                    }
+                }
                 if !items.is_empty() {
                     flush_list(&mut out, &mut items);
                     after_list = Some(0);
@@ -533,7 +573,7 @@ struct OpenList {
 /// `<ul>`/`<ol>` markup for items in order, nesting by level (a level can
 /// only go one deeper than the list it follows), and whether every
 /// numbered list among them shows the numbers typed.
-fn render_list(items: &[(usize, Marker, &str)]) -> (String, bool) {
+fn render_list(items: &[(usize, Marker, String)]) -> (String, bool) {
     let mut out = String::new();
     let mut as_typed = true;
     // The open lists, outermost first.
@@ -553,7 +593,8 @@ fn render_list(items: &[(usize, Marker, &str)]) -> (String, bool) {
             as_typed &= shown_as_typed(&list.numbers);
         }
     };
-    for &(level, marker, text) in items {
+    for (level, marker, text) in items {
+        let (level, marker) = (*level, *marker);
         let tag = match marker {
             Marker::Bullet => "ul",
             Marker::Number(_) => "ol",
@@ -1075,6 +1116,9 @@ fn marks(s: &str) -> String {
     let s = wrap_pairs(&s, "**", "<strong>", "</strong>", false);
     let s = wrap_pairs(&s, "~~", "<s>", "</s>", false);
     let s = wrap_pairs(&s, "__", "<u>", "</u>", false);
+    // Red, as the official client's font colour writes it. At a word's
+    // edge only: `a == b` and `x==1` stay as typed.
+    let s = wrap_pairs(&s, "==", &format!("<span style=\"color:{RED}\">"), "</span>", true);
     let s = wrap_pairs(&s, "_", "<em>", "</em>", true);
     wrap_pairs(&s, "*", "<em>", "</em>", false)
 }
@@ -1138,6 +1182,8 @@ impl MarkupStyle {
     pub const UNDERLINE: MarkupStyle = MarkupStyle(8);
     pub const CODE: MarkupStyle = MarkupStyle(16);
     pub const LINK: MarkupStyle = MarkupStyle(32);
+    /// `==words==`: red.
+    pub const RED: MarkupStyle = MarkupStyle(64);
 
     pub fn has(self, other: MarkupStyle) -> bool {
         self.0 & other.0 != 0
@@ -1212,6 +1258,7 @@ pub fn markup_spans(text: &str) -> Vec<(std::ops::Range<usize>, MarkupStyle)> {
             ("**", MarkupStyle::BOLD, false),
             ("~~", MarkupStyle::STRIKE, false),
             ("__", MarkupStyle::UNDERLINE, false),
+            ("==", MarkupStyle::RED, true),
             ("_", MarkupStyle::ITALIC, true),
             ("*", MarkupStyle::ITALIC, false),
         ] {
@@ -2268,6 +2315,8 @@ fn markdown_with_quotes(html: &str) -> String {
 fn inline_markdown(html: &str) -> String {
     let mut out = String::new();
     let mut link_hrefs: Vec<Option<String>> = Vec::new();
+    // The spans open: whether each is the red one (`==`).
+    let mut spans: Vec<bool> = Vec::new();
     // The lists open, outermost first: whether each is numbered, and the
     // number of its last item.
     let mut lists: Vec<(bool, usize)> = Vec::new();
@@ -2285,7 +2334,12 @@ fn inline_markdown(html: &str) -> String {
                 let closing = tag.starts_with('/');
                 let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("").to_lowercase();
                 match name.as_str() {
-                    "br" => out.push('\n'),
+                    // (Inside an item, a line of it: indented past its
+                    // marker, so the box makes it the item's again.)
+                    "br" => {
+                        out.push('\n');
+                        out.push_str(&"  ".repeat(lists.len()));
+                    }
                     // A block's end is a line's end; a `<br>` right before
                     // it, or an empty block, adds no line (as a browser
                     // draws them).
@@ -2330,6 +2384,16 @@ fn inline_markdown(html: &str) -> String {
                         }
                         if lists.is_empty() {
                             out.push('\n');
+                        }
+                    }
+                    "span" => {
+                        let red = if closing { spans.pop().unwrap_or(false) } else {
+                            let red = tag_style(&format!("<{tag}>")).is_some_and(|(from, to)| is_red(&format!("<{tag}>")[from..to]));
+                            spans.push(red);
+                            red
+                        };
+                        if red {
+                            out.push_str("==");
                         }
                     }
                     "b" | "strong" => out.push_str("**"),
@@ -2729,5 +2793,60 @@ mod quote_tests {
         assert_eq!(toggle_quote("> a\nb", 0, 5).0, "> a\n> b");
         // An empty box: nothing to quote.
         assert_eq!(toggle_quote("", 0, 0).0, "");
+    }
+}
+
+#[cfg(test)]
+mod red_tests {
+    use super::{compose_html, forced_colors, html_to_markdown, markup_spans, without_forced_colors, MarkupStyle};
+
+    #[test]
+    fn red_words_go_out_as_the_official_clients_font_colour_and_read_back() {
+        let html = compose_html("Ship it?\n==Done.==");
+        assert_eq!(html, "<p>Ship it?<br><span style=\"color:#B6424C\">Done.</span></p>");
+        assert_eq!(html_to_markdown(&html), "Ship it?\n==Done.==");
+        // The official client's own, as it wrote it.
+        assert_eq!(html_to_markdown("<p>Test1 <span style=\"color:#B6424C\">Test2</span></p>"), "Test1 ==Test2==");
+        // A comparison is not a marker.
+        for typed in ["a == b and c == d", "x==1 and y==2", "=== rule ===", "==alone"] {
+            assert!(!compose_html(typed).contains("<span"), "{typed}");
+        }
+        assert_eq!(markup_spans("say ==this== now"), vec![(4..12, MarkupStyle::RED)]);
+        // Drawn, so not a colour forced unseen, and Remove leaves it.
+        assert!(forced_colors(&html).is_empty());
+        let both = "<p><span style=\"color:#B6424C\">red</span> <span style=\"color:#f9f8fb\">pale</span></p>";
+        assert_eq!(forced_colors(both), ["#f9f8fb"]);
+        assert_eq!(without_forced_colors(both), "<p><span style=\"color:#B6424C\">red</span> <span>pale</span></p>");
+    }
+
+    #[test]
+    fn a_line_under_an_item_and_indented_past_it_is_more_of_the_item() {
+        let typed = "1. Top\n  1. Under\n    ==Yes.==\n  2. Next\n    ==No.==\n2. Last\n  ==Fine.==\nafter";
+        let html = compose_html(typed);
+        let red = |words: &str| format!("<br><span style=\"color:#B6424C\">{words}</span>");
+        assert_eq!(
+            html,
+            format!("<ol><li>Top<ol><li>Under{}</li><li>Next{}</li></ol></li><li>Last{}</li></ol><p>after</p>", red("Yes."), red("No."), red("Fine."))
+        );
+        // And reads back as it was typed (the list's gap after it), to
+        // go out the same again.
+        assert_eq!(html_to_markdown(&html), typed.replace("\nafter", "\n\nafter"));
+        assert_eq!(compose_html(&html_to_markdown(&html)), html);
+        // A line at the item's own indent ends the list, as before.
+        assert_eq!(compose_html("1. a\nb"), "<ol><li>a</li></ol><p>b</p>");
+    }
+
+    #[test]
+    fn a_lines_indent_is_kept_as_typed() {
+        // A list answered line by line goes as the text typed (its lists
+        // would not show the numbers typed): its nesting stays.
+        let html = compose_html("1. Top\n  1. Under\n  ==Yes.==\n  3. Next\n  ==No.==");
+        assert_eq!(
+            html,
+            "<p>1. Top<br>&nbsp;&nbsp;1. Under<br>&nbsp;&nbsp;<span style=\"color:#B6424C\">Yes.</span><br>&nbsp;&nbsp;3. Next<br>&nbsp;&nbsp;<span style=\"color:#B6424C\">No.</span></p>"
+        );
+        assert_eq!(compose_html("> 1. Top\n>   1. Under"), "<blockquote><p>1. Top<br>&nbsp;&nbsp;1. Under</p></blockquote>");
+        // A list that shows its numbers is still a list.
+        assert_eq!(compose_html("1. a\n  1. b").matches("<ol>").count(), 2);
     }
 }

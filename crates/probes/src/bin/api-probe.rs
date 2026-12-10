@@ -11,6 +11,16 @@ use teams_core::auth::{Session, TokenManager};
 #[path = "api_probe/notes_canary.rs"]
 mod notes_canary;
 
+/// The chat a note goes to: the notes chat, or, for a test account alone
+/// (`PROBE_ACCOUNT` names the account signed in), the one named.
+fn test_chat(named: Option<String>, my_name: &str) -> Result<String> {
+    match (named, std::env::var("PROBE_ACCOUNT").ok()) {
+        (None, _) => Ok("48:notes".to_owned()),
+        (Some(conv), Some(account)) if my_name.to_lowercase().contains(&account.to_lowercase()) => Ok(conv),
+        (Some(_), _) => anyhow::bail!("another chat than the notes is for a test account alone: set PROBE_ACCOUNT to its name (signed in as {my_name:?}); nothing was done"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("teams_client=info")).try_init();
@@ -1304,6 +1314,31 @@ async fn main() -> Result<()> {
                 reactions(msg.properties.as_ref()),
                 reactions(now.properties.as_ref())
             );
+        }
+        "note-text" | "note-html" => {
+            // A message to the notes chat, for a look at how a client
+            // draws it (the official one says how it draws what we send):
+            // `note-text`, a file of the box's text (as typed: `> ` lines,
+            // lists, marks) made the send's markup; `note-html`, a file of
+            // markup as it is. A test account (`PROBE_ACCOUNT` names it,
+            // as for call-probe) may name another chat of its own, among
+            // the test accounts. Prints the id; `note-delete <id> [chat]`
+            // takes it out again.
+            let path = std::env::args().nth(2).context("note-text|note-html <file> [chat, for a test account]")?;
+            let conv = test_chat(std::env::args().nth(3), &my_name)?;
+            let file = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+            let html = if what == "note-text" { teams_core::util::compose_html(file.trim()) } else { file.trim().to_owned() };
+            let before: std::collections::HashSet<String> = client.get_messages(&conv, 5).await.unwrap_or_default().into_iter().map(|m| m.id).collect();
+            client.send_message(&conv, &html).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let sent = client.get_messages(&conv, 5).await?.into_iter().filter(|m| !before.contains(&m.id)).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the message was not found after posting")?;
+            println!("posted {} ({} bytes of markup)", sent.id, html.len());
+        }
+        "note-delete" => {
+            let id = std::env::args().nth(2).context("note-delete <message id> [chat, for a test account]")?;
+            let conv = test_chat(std::env::args().nth(3), &my_name)?;
+            client.delete_message(&conv, &id).await?;
+            println!("deleted {id}");
         }
         "delete-own" => {
             // Delete our newest message in a chat whose content contains a

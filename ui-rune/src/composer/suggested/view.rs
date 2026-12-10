@@ -17,9 +17,15 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let label = format!("{words}. Press Tab to insert the suggested draft.");
     let tab = Keybind::new(&["Tab"]).build(&t.kit);
     let style = t.message_font(look::BODY);
+    // Its quotes marked as the box will draw them once it is put in.
+    let quotes: Vec<rune::LineFill> = teams_core::util::quote_runs(&words)
+        .into_iter()
+        .map(|run| rune::LineFill::new(run.start, run.end).bg(t.quote_ground()).left_bar(3.0, t.quote_edge().alpha(0.6)).radius(4.0))
+        .collect();
     Some(
         text(words)
             .key("suggested-hint")
+            .line_fills(quotes)
             .label(label)
             .font(style)
             .color(t.tertiary)
@@ -155,13 +161,19 @@ fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
     panel
 }
 
+/// A draft's words whole, drawn as they would be sent (the send's own
+/// markup of them, through the transcript's renderer): its quotes as
+/// quotes, its lists as lists. Drawn as the text typed, a draft answering
+/// a list point by point was `> ` lines among plain ones in one grey, and
+/// Augie asked which was which (2026-12-10).
 fn preview(words: &str, t: &Look) -> El {
+    let html = teams_core::util::compose_html(words.trim());
     col()
         .key("suggested-preview")
         .w_full()
-        .max_h(160.0)
+        .max_h(240.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(words.to_owned()).font(t.message_font(look::BODY)).color(t.secondary).wrap())
+        .child(crate::html_view::piece(&html, &mut crate::html_view::Ctx::new(t, t.text, "suggested-words")))
 }
 
 fn action(label: &'static str, variant: ButtonVariant, t: &Look) -> El {

@@ -47,6 +47,9 @@ pub enum Mark {
     Mention(String),
     /// `<mark>`: its colour as `0xRRGGBB` when the tag names one.
     Highlight(Option<u32>),
+    /// Words in the official client's red (`teams_core::util::RED`): the
+    /// one font colour drawn, in the theme's own red.
+    Red,
     /// An emoji's picture, over the text it stands for (its character, or
     /// a custom emoji's `:name:`): its art and its side in points (20 in a
     /// line of text, 40 in a message of emoji alone).
@@ -550,6 +553,7 @@ fn inline_mark(name: &str, attrs: &[(String, String)]) -> Option<Mark> {
             }
         }
         "mark" => Mark::Highlight(mark_color(attrs)),
+        "span" | "font" if attr(attrs, "style").is_some_and(teams_core::util::is_red) => Mark::Red,
         _ => return None,
     })
 }

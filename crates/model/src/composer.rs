@@ -135,6 +135,8 @@ pub enum Wrap {
     Italic,
     Underline,
     Strike,
+    /// Red, the official client's font colour (`teams_core::util::RED`).
+    Red,
 }
 
 impl Wrap {
@@ -144,6 +146,7 @@ impl Wrap {
             Wrap::Italic => "*",
             Wrap::Underline => "__",
             Wrap::Strike => "~~",
+            Wrap::Red => "==",
         }
     }
 
