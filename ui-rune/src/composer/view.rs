@@ -82,7 +82,7 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
     // `render_composer_dock`: the stash's tab sat on the corner, and a
     // round-cornered bar under a banner left the banner's sides hanging).
     let banner = card.is_some() || stash.is_some();
-    let wide = banner || !c.staged.is_empty();
+    let wide = banner || c.has_strip();
     let bar = context_bar(pane, c, t, wide);
     let tabs = |inset: f32, sink: f32, typing: Option<El>, stash_tab: Option<El>| {
         // Over the column's top edge and taking no height, so the
@@ -99,7 +99,7 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
         if banner {
             column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
         }
-        if !c.staged.is_empty() {
+        if c.has_strip() {
             // On the box's own surface, a banner over it as the reply's
             // bar is: on nothing, its files' names sat on the messages
             // scrolled under them (the GPUI app keeps them inside the
@@ -473,6 +473,22 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             .child(text(name).font(k.ty.small).color(if anonymised { t.tertiary } else { t.secondary }).truncate().px(2.0))
     };
     let frame = || col().h(80.0).w_full().radius(k.radius.lg).border(1.0, k.c.border_base).fill(k.c.bg_deep);
+    // The pictures the message being edited already has, first, as their
+    // tokens count: each drawn (the GPUI app draws it in its token's
+    // place; here the box showed "image 1" and no picture), with a cross
+    // that takes it out of the message.
+    for (n, pic) in c.kept_shown() {
+        let mut frame = frame().clip_rounded(k.radius.lg);
+        if let Some(picture) = pic.and_then(|pic| s.m.read().media.picture(pic)) {
+            frame = frame.child(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill));
+        }
+        let remove = corner(format!("rm-kept-{n}"), &icons::X, false)
+            .label("Remove")
+            .help("Take this picture out of the message")
+            .on_press(move |s: &mut Teams| s.remove_kept_image(pane, n));
+        let buttons = row().pin(None, Some(3.0), Some(3.0), None).gap(3.0).child(remove);
+        strip = strip.child(card(format!("kept-img-{n}"), frame.child(buttons), &format!("image {n}"), false));
+    }
     for (ix, im) in c.staged.images.iter().enumerate() {
         let mut frame = frame().clip_rounded(k.radius.lg);
         if let Some(picture) = s.m.read().media.picture(&Pic::Message(im.id.clone())) {

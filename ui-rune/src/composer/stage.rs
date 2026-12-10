@@ -16,6 +16,7 @@ use rune::{ClipboardContent, FileDialogResult, Tx};
 use teams_core::util::{anonymised_file_name, image_token, renumber_image_tokens};
 use teams_model::composer::{html_has_markup, link_over_selection};
 
+use super::Context;
 use crate::media::{Pic, Region};
 use crate::state::{Pane, Teams};
 
@@ -189,6 +190,31 @@ impl Teams {
         self.show_staged(pane);
     }
 
+    /// Take picture `n` (from 1) of the message being edited out of it:
+    /// its tag, and its token out of the text, the later pictures' tokens
+    /// counting one lower (the GPUI app's `remove_composer_picture`).
+    pub fn remove_kept_image(&mut self, pane: Pane, n: usize) {
+        let c = self.composer_mut(pane);
+        let Context::Edit(editing) = &mut c.context else { return };
+        if n == 0 || n > editing.images.len() {
+            return;
+        }
+        editing.images.remove(n - 1);
+        if n <= editing.shown.len() {
+            editing.shown.remove(n - 1);
+        }
+        let text = c.edit.text.clone();
+        let renumbered = renumber_image_tokens(&text, n);
+        if renumbered != text {
+            let at = text.bytes().zip(renumbered.bytes()).take_while(|(a, b)| a == b).count().min(renumbered.len());
+            c.set_text(&renumbered);
+            c.edit.set_caret(at);
+        }
+        self.composer_changed(pane);
+        self.restyle_composer(pane);
+        self.show_staged(pane);
+    }
+
     /// Take staged file `ix` off the strip.
     pub fn remove_staged_file(&mut self, pane: Pane, ix: usize) {
         let staged = &mut self.composer_mut(pane).staged;
@@ -211,12 +237,22 @@ impl Teams {
     /// would a fetched picture's bytes) and kept while staged.
     pub(crate) fn show_staged(&mut self, pane: Pane) {
         let images: Vec<(Pic, Vec<u8>)> = self.composer(pane).staged.images.iter().map(|i| (Pic::Message(i.id.clone()), i.bytes.to_vec())).collect();
-        let pics: Vec<Pic> = images.iter().map(|(p, _)| p.clone()).collect();
+        let mut pics: Vec<Pic> = images.iter().map(|(p, _)| p.clone()).collect();
         for (pic, bytes) in images {
             if self.m.read().media.picture(&pic).is_none() {
                 self.on_picture(&pic, Ok(Some(bytes)));
             }
         }
+        // The pictures of a message being edited, shown beside them: asked
+        // for where its row had scrolled out and they were let go.
+        let kept: Vec<Pic> = match &self.composer(pane).context {
+            Context::Edit(editing) => editing.shown.iter().flatten().cloned().collect(),
+            _ => Vec::new(),
+        };
+        for pic in &kept {
+            self.want_picture(pic);
+        }
+        pics.extend(kept);
         self.m.write().media.show(Region::Staged(pane), pics);
     }
 

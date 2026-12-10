@@ -162,7 +162,7 @@ impl Teams {
         c.set_text("");
         let images: Vec<OutgoingImage> = std::mem::take(&mut c.staged.images).iter().map(|i| (i.bytes.to_vec(), i.name.upload().to_owned(), i.dims)).collect();
         let html = match std::mem::take(&mut c.context) {
-            Context::Edit(Editing { id, images: kept }) => {
+            Context::Edit(Editing { id, images: kept, .. }) => {
                 c.sending = Some(Sending::Edit { conv: conv.clone(), id: id.clone(), unsent });
                 self.restyle_composer(pane);
                 self.show_staged(pane);
@@ -505,8 +505,10 @@ impl Teams {
         let (html, mentions) = teams_model::html::lift_mentions(&html, &m.mentions);
         let text = message_markdown(&html);
 
+        // (Tag for picture, in order: `lift_pictures` makes one of each.)
+        let shown = m.images.iter().take(images.len()).map(crate::media::Pic::of_image).collect();
         let c = self.composer_mut(pane);
-        c.context = Context::Edit(Editing { id: id.to_owned(), images });
+        c.context = Context::Edit(Editing { id: id.to_owned(), images, shown });
         c.mentions = mentions;
         c.staged.images.clear();
         c.picker = None;

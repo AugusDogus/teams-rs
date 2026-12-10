@@ -552,3 +552,64 @@ fn the_feedback_line_asks_by_outcome_and_says_what_its_buttons_do() {
     settle(&mut rt);
     assert!(rt.find("draft-feedback").is_none() && rt.state.composer(Pane::Main).edit.focused);
 }
+
+// C12: editing a message with a picture shows the picture.
+
+const MINE_IN_REVIEW: &str = "1793184720027";
+
+#[test]
+fn editing_a_message_with_a_picture_shows_it_and_its_cross_takes_it_out() {
+    let mut s = fixtures();
+    s.m.write().me = teams_rune::testing::fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    // Ours, with a picture after its words.
+    if let Some(teams_rune::History::Known(messages)) = s.m.write().conv_mut(Pane::Main).map(|conv| &mut conv.history) {
+        for message in messages.iter_mut().filter(|m| m.id == MINE_IN_REVIEW) {
+            message.html.push_str(teams_model::html::PICTURE_MARK);
+            message.images.push(teams_model::MsgImage { id: "fx-own-picture".into(), w: Some(600.0), h: Some(300.0), url: None });
+        }
+    }
+    s.on_picture(&teams_rune::Pic::Message("fx-own-picture".into()), Ok(Some(teams_rune::testing::art::landscape("fx-own-picture", 600, 300))));
+    s.m.read().media.wait_decoding();
+    s.take_decoded_pictures();
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    assert!(rt.find("staged").is_none(), "nothing over the box before the edit");
+    rt.update(|s, _| s.start_edit(Pane::Main, MINE_IN_REVIEW));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).text().contains("[image 1]"));
+    let card = element(&rt, "kept-img-1");
+    assert!(card.rect[2] > 100.0 && card.rect[3] > 80.0, "its picture over the box: {:?}", card.rect);
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", card.path)) && e.text.as_deref() == Some("image 1")), "named as its token");
+    // Under the "Editing message" bar's banner, which is square to meet it.
+    assert_eq!(element(&rt, "compose-context").radius, 0.0);
+    // The cross takes it out of the message: its token with it.
+    tap(&mut rt, "rm-kept-1");
+    settle(&mut rt);
+    assert!(!rt.state.composer(Pane::Main).text().contains("[image 1]"));
+    assert!(rt.find("kept-img-1").is_none() && rt.find("staged").is_none());
+    assert!(matches!(&rt.state.composer(Pane::Main).context, teams_rune::composer::Context::Edit(edit) if edit.images.is_empty()));
+}
+
+#[test]
+fn a_kept_pictures_token_deleted_by_hand_takes_its_picture_off_the_strip() {
+    let mut s = fixtures();
+    s.m.write().me = teams_rune::testing::fixture_me();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    if let Some(teams_rune::History::Known(messages)) = s.m.write().conv_mut(Pane::Main).map(|conv| &mut conv.history) {
+        for message in messages.iter_mut().filter(|m| m.id == MINE_IN_REVIEW) {
+            message.html.push_str(teams_model::html::PICTURE_MARK);
+            message.images.push(teams_model::MsgImage { id: "fx-own-picture".into(), w: Some(600.0), h: Some(300.0), url: None });
+        }
+    }
+    let mut rt = runtime(s);
+    rt.update(|s, _| s.start_edit(Pane::Main, MINE_IN_REVIEW));
+    settle(&mut rt);
+    assert!(rt.find("kept-img-1").is_some());
+    rt.update(|s, _| {
+        let text = s.composer(Pane::Main).text().replace("[image 1]", "");
+        s.composer_mut(Pane::Main).set_text(&text);
+    });
+    settle(&mut rt);
+    assert!(rt.find("kept-img-1").is_none());
+}

@@ -121,6 +121,9 @@ pub struct Editing {
     /// count in the box stand for them, and a staged picture's token
     /// counts on from there.
     pub images: Vec<String>,
+    /// What each is drawn from, in the strip over the box, one for one
+    /// with `images` (none for a picture the window can't draw).
+    pub shown: Vec<Option<crate::media::Pic>>,
 }
 
 /// What the box held as a send left it.
@@ -264,6 +267,21 @@ impl Composer {
             Context::Edit(e) => e.images.len(),
             _ => 0,
         }
+    }
+
+    /// The pictures the message being edited already had that are still
+    /// in it: each one's number (from 1) whose `[image N]` token the box
+    /// still holds, with what it is drawn from.
+    pub fn kept_shown(&self) -> Vec<(usize, Option<&crate::media::Pic>)> {
+        let Context::Edit(editing) = &self.context else { return Vec::new() };
+        let tokens: Vec<usize> = teams_core::util::image_tokens(&self.edit.text).into_iter().map(|(_, n)| n).collect();
+        editing.shown.iter().enumerate().map(|(ix, pic)| (ix + 1, pic.as_ref())).filter(|(n, _)| tokens.contains(n)).collect()
+    }
+
+    /// Whether the strip over the box has anything to show: staged
+    /// pictures or files, or an edited message's own pictures.
+    pub fn has_strip(&self) -> bool {
+        !self.staged.is_empty() || !self.kept_shown().is_empty()
     }
 }
 
