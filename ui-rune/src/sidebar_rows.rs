@@ -529,15 +529,14 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
     // in the row's ground at the avatar's foot.
     if let Some(availability) = &line.presence {
         let ring = if line.chosen { t.sidebar_item } else { t.sidebar };
-        avatar = avatar.child(
-            col()
-                .key("presence")
-                .size(11.0, 11.0)
-                .radius(5.5)
-                .fill(crate::people::color(Some(availability), t))
-                .border(2.0, ring)
-                .pin(None, None, Some(-1.0), Some(-1.0)),
-        );
+        // (Out of office is the official client's ring, the ground showing
+        // through it, as everywhere else: `people::badge`.)
+        let mark = if availability == "OutOfOffice" {
+            crate::people::badge(Some(availability), 11.0, ring, t)
+        } else {
+            col().size(11.0, 11.0).radius(5.5).fill(crate::people::color(Some(availability), t)).border(2.0, ring)
+        };
+        avatar = avatar.child(mark.key("presence").pin(None, None, Some(-1.0), Some(-1.0)));
     }
     // A person's avatar opens their card when the pointer rests on it
     // (the GPUI app's `person-anchor-{uid}`), under it; the card is asked

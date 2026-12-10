@@ -169,8 +169,11 @@ fn footer(s: &Teams, t: &Look) -> El {
     let status = crate::people::label(availability);
     let face = el().size(32.0, 32.0)
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), 32.0))
-        .child(el().key("me-presence").size(11.0, 11.0).radius(5.5)
-            .fill(crate::people::color(availability, t)).border(2.0, t.sidebar).pin(None, None, Some(-2.0), Some(-2.0)));
+        .child(if availability == Some("OutOfOffice") {
+            crate::people::badge(availability, 11.0, t.sidebar, t)
+        } else {
+            el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.sidebar)
+        }.key("me-presence").pin(None, None, Some(-2.0), Some(-2.0)));
     let name = t.name(&me.name).color(t.sidebar_text).font(t.kit.ty.ui_medium).truncate();
     let profile = t.kit.interactive(row().key("me-avatar").grow(1.0).min_w(0.0).h(40.0).pl(8.0).pr(2.0)
         .gap(10.0).items_center().radius(t.kit.radius.md))

@@ -20,12 +20,6 @@ pub fn view(s: &Teams, t: &Look) -> El {
     col().key("activity-page").w_full().grow(1.0).min_h(0.0).items_center().child(page)
 }
 
-/// The Activity bar's centre: nothing. It held Feed, Unread and Alerts
-/// tabs, which the GPUI app dropped; the top bar still asks.
-pub fn tabs(_s: &Teams, _t: &Look) -> Option<El> {
-    None
-}
-
 /// Mark all read, at the band's right over the feed: dimmed with nothing
 /// unread, as the GPUI app's (it came and went with the unread rows).
 pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {

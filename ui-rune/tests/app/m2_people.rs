@@ -58,7 +58,9 @@ fn presence_dots_show_what_the_service_says_as_the_gpui_app_draws_them() {
     settle(&mut rt);
     assert_eq!(dot(&rt, MIRA), Some(colour("Available")));
     assert_eq!(dot(&rt, TOMAS), Some(colour("Busy")));
-    assert_eq!(dot(&rt, PRIYA), Some(colour("OutOfOffice")), "away with automatic replies on is out of office");
+    // Away with automatic replies on is out of office: the official
+    // client's ring, the row's ground showing through it.
+    assert_eq!(dot(&rt, PRIYA), Some(Look::current().sidebar));
     assert_eq!(element(&rt, "me-presence").fill, colour("BeRightBack"), "mine, in the footer");
     assert_eq!(element(&rt, "dm-presence-label").text.as_deref(), Some("Available"), "the open chat's person, by its title");
     let mira_dot = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("presence") && e.path.starts_with(&element(&rt, &format!("c-{MIRA}")).path)).map(|e| e.rect);

@@ -80,10 +80,6 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
         }
         AppView::Activity => {
             let bar = bar.leading(title.truncate().shrink());
-            let bar = match crate::activity::tabs(s, t) {
-                Some(tabs) => bar.center(tabs),
-                None => bar,
-            };
             match crate::activity::mark_all(s, t) {
                 Some(mark) => bar.trailing(mark),
                 None => bar,

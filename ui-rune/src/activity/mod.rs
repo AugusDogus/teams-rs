@@ -39,7 +39,7 @@ use teams_model::{AppView, ChatVm, SideRow};
 
 pub use feed::{FEED_MAX_W, FeedItem};
 pub use stack::stack;
-pub use view::{mark_all, tabs, view};
+pub use view::{mark_all, view};
 pub use waiting::{WaitingRow, count_pill as waiting_count, section as waiting};
 
 use crate::state::{Pane, Teams};
