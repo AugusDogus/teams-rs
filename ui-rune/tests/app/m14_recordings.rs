@@ -173,7 +173,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     set(&mut rt, Some(Progress::Queued));
     assert_eq!(status(&rt, STANDUP), "Waiting to transcribe");
     set(&mut rt, Some(Progress::Downloading(3 << 20, 487 << 20)));
-    assert_eq!(status(&rt, STANDUP), "Fetching the speech model, 3 of 487 MB");
+    assert_eq!(status(&rt, STANDUP), "Downloading the speech model, 3 of 511 MB");
     set(&mut rt, Some(Progress::Transcribing(40)));
     assert_eq!(status(&rt, STANDUP), "Transcribing, 40%");
     // Open, the header says where it is in place of Transcribe.

@@ -127,11 +127,16 @@ pub fn cue_ms(start: &str) -> Option<u64> {
 pub fn progress_label(p: &Progress) -> String {
     match p {
         Progress::Queued => "Waiting to transcribe".into(),
-        Progress::Downloading(got, all) => format!("Fetching the speech model, {} of {} MB", got >> 20, all >> 20),
+        Progress::Downloading(got, all) => format!("Downloading the speech model, {} of {} MB", megabytes(*got), megabytes(*all)),
         Progress::Transcribing(pct) => format!("Transcribing, {pct}%"),
-        Progress::Paused(_) => "Paused for the call".into(),
+        Progress::Paused(pct) => format!("Paused for the call, {pct}%"),
         Progress::Failed(e) => format!("Failed: {e}"),
     }
+}
+
+/// Bytes as megabytes, to the nearest (the GPUI app's `megabytes`).
+fn megabytes(bytes: u64) -> u64 {
+    (bytes + 500_000) / 1_000_000
 }
 
 /// Whether the transcript is being made (waiting, the model coming, under
@@ -491,7 +496,9 @@ mod tests {
 
     #[test]
     fn the_queue_reads_as_the_gpui_apps_cards() {
-        assert_eq!(progress_label(&Progress::Downloading(3 << 20, 487 << 20)), "Fetching the speech model, 3 of 487 MB");
+        assert_eq!(progress_label(&Progress::Downloading(3 << 20, 487 << 20)), "Downloading the speech model, 3 of 511 MB");
+        assert_eq!(progress_label(&Progress::Paused(40)), "Paused for the call, 40%");
+        assert_eq!(progress_label(&Progress::Failed("no audio".into())), "Failed: no audio");
         assert_eq!(progress_label(&Progress::Transcribing(42)), "Transcribing, 42%");
         assert!(running(Some(&Progress::Queued)) && !running(Some(&Progress::Failed("x".into()))) && !running(None));
     }

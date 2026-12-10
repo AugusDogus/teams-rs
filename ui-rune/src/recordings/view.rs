@@ -215,11 +215,15 @@ fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
                 .gap(4.0)
                 .child(t.name(&e.title).font(CARD_TITLE).color(t.text).truncate())
                 .child(text(format!("{} · {length}{people}", started(e))).font(CARD_LINE).color(t.secondary))
-                .children(transcript_status(s, e, t)),
+                .children(card_status(s, e, t)),
         )
         .on_press(move |s: &mut Teams| s.open_recording(&id))
 }
 
+/// What a list's row says of a recording's transcript, where it is not
+/// simply there (the GPUI app's `render_recordings` list): that it
+/// failed and why in the danger ink, how far it is, or that there is
+/// none.
 fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
     let (status, color) = match (s.ui.recordings.queue.get(&entry.id), entry.has_transcript) {
         (Some(Progress::Failed(why)), _) => (format!("Transcript failed: {why}"), t.danger),
@@ -227,6 +231,20 @@ fn transcript_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
         (None, true) => return None,
         (None, false) => ("No transcript".to_owned(), t.tertiary),
     };
+    Some(text(status).key("rec-status").font(CARD_LINE).color(color))
+}
+
+/// The same on a grid's card (the GPUI app's `recording_card`): its
+/// progress's own words, a failure's too ("Failed: why", in the danger
+/// ink), under the card's two lines in the quiet ink.
+fn card_status(s: &Teams, entry: &Entry, t: &Look) -> Option<El> {
+    let progress = s.ui.recordings.queue.get(&entry.id);
+    let status = match (progress, entry.has_transcript) {
+        (Some(progress), _) => progress_label(progress),
+        (None, true) => return None,
+        (None, false) => "No transcript".to_owned(),
+    };
+    let color = if matches!(progress, Some(Progress::Failed(_))) { t.danger } else { t.tertiary };
     Some(text(status).key("rec-status").font(CARD_LINE).color(color))
 }
 

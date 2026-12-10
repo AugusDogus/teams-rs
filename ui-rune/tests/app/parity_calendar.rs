@@ -457,3 +457,43 @@ fn the_calendars_menu_heads_its_parts_says_each_views_key_and_leads_to_the_sheet
     assert!(rt.state.ui.layers.calendars_menu.is_none());
     assert_eq!(label_of(&rt, "cal-help-dialog"), "Calendar shortcuts");
 }
+
+/// The Recordings view's cards say a transcript's progress in its own
+/// words, a failure's too, where the list's rows name it a transcript's.
+#[cfg(feature = "calls")]
+#[test]
+fn a_recordings_card_says_a_failed_transcript_as_its_progress_and_a_row_names_it() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use teams_call::transcribe::Progress;
+    use teams_rune::recordings::card_key;
+
+    const STANDUP: &str = "2026-10-27 14.00 Standup";
+    let status = |rt: &Runtime<Teams>| {
+        let card = element(rt, &card_key(STANDUP)).path;
+        rt.elements().into_iter().find(|e| e.path.starts_with(&card) && e.key.as_deref() == Some("rec-status")).map(|e| (e.text.unwrap_or_default(), e.text_color))
+    };
+    // The view in `layout` ("List" or "Grid", its switch's words) with the
+    // standup's transcript at `progress`.
+    let shown = |layout: &str, progress: Progress| {
+        let mut s = teams_rune::rec_scenes::recordings();
+        let queue: Rc<RefCell<HashMap<PathBuf, Progress>>> = Rc::default();
+        queue.borrow_mut().insert(s.ui.recordings.root.join(STANDUP), progress);
+        s.ui.recordings.queue_of = Rc::new(move |dir| queue.borrow().get(dir).cloned());
+        let mut rt = runtime(s);
+        testing::tap_label(&mut rt, "radio", layout);
+        for _ in 0..5 {
+            rt.frame(0.1);
+        }
+        rt
+    };
+    let t = Look::current();
+    let failed = || Progress::Failed("no audio".into());
+    assert_eq!(status(&shown("Grid", failed())), Some(("Failed: no audio".to_owned(), Some(t.danger))));
+    assert_eq!(status(&shown("List", failed())), Some(("Transcript failed: no audio".to_owned(), Some(t.danger))));
+    // Under way: the card's line in the quiet ink, the row's a step up.
+    assert_eq!(status(&shown("Grid", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.tertiary))));
+    assert_eq!(status(&shown("List", Progress::Paused(40))), Some(("Paused for the call, 40%".to_owned(), Some(t.secondary))));
+}
