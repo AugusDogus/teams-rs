@@ -281,10 +281,8 @@ pub fn scene_activity_unread(s: &mut Teams) {
     s.ui.activity.tab = teams_model::activity::ActivityTab::Unread;
 }
 
-/// The sidebar's stack fanned out under the pointer, the newest card's
-/// dismiss showing.
+/// The chats with what is waiting on you listed over them (the stack
+/// over the foot holds meeting reminders only: the `reminders` scene).
 pub fn scene_activity_stack(s: &mut Teams) {
     *s = with_activity();
-    s.ui.activity.stack_open = true;
-    s.ui.activity.hovered_card = s.activity_cards(1).first().map(|c| c.id.clone());
 }

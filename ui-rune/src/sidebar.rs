@@ -61,6 +61,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
         .child(filter_row(s, t))
         .children(team.map(|_| caption("sidebar-channels", "CHANNELS", t)))
         .children(home.then(|| crate::calendar::toolbar::mini_month(s, t)).flatten())
+        // What is waiting on you, while something is, over your own list.
+        .children(crate::activity::waiting(s, t))
         // Beside the Activity feed the list is what is unread, said so.
         .children(unread_only.then(|| caption("sidebar-unread", "UNREAD", t)))
         .children((unread_only && model.sidebar.rows.is_empty()).then(|| {

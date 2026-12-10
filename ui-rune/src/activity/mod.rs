@@ -2,8 +2,9 @@
 //! `follow.rs`): the feed of mentions, reactions and replies aimed at us
 //! (`48:notifications`, with the mentions feed's own marks beside it), the
 //! followed threads with unread replies (`48:threads`), the unread chats
-//! the bell's dot counts, and the sidebar's stack of the unread
-//! activities' cards (`stack.rs`). The rows are teams-model's
+//! the bell's dot counts, what of it is waiting on you, which the sidebar
+//! lists over the chats (`waiting.rs`), and the sidebar's stack of
+//! meetings about to start (`stack.rs`). The rows are teams-model's
 //! (`teams_model::activity`); this is when they are asked for, what
 //! opening one does, and the read marks.
 //!
@@ -22,6 +23,7 @@
 mod feed;
 mod stack;
 mod view;
+mod waiting;
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +40,7 @@ use teams_model::{AppView, ChatVm, SideRow};
 pub use feed::{FEED_MAX_W, FeedItem};
 pub use stack::stack;
 pub use view::{mark_all, tabs, view};
+pub use waiting::{WaitingRow, count_pill as waiting_count, section as waiting};
 
 use crate::state::{Pane, Teams};
 use crate::sync::Fetch;
@@ -156,7 +159,8 @@ impl Teams {
                 if self.m.read().sidebar.unread_only {
                     self.refresh_sidebar();
                 }
-                // The stack's faces; the view's come as its rows show.
+                // The faces of what waits on you; the view's come as its
+                // rows show.
                 self.show_activity_faces(Vec::new());
             }
             Err(e) => log::warn!("activity feed not read (the view keeps what it showed): {e:#}"),
@@ -463,12 +467,7 @@ impl Teams {
 
 impl crate::state::Model {
     pub(crate) fn activity_sidebar_rows(&self, recent_shown: usize, now_ms: i64) -> Vec<SideRow> {
-        use teams_model::activity::ActivityKind;
-
-        let waiting: HashSet<&str> = self.activity.rows.iter().filter(|a| {
-            !a.read && (matches!(a.kind, ActivityKind::Mention { .. } | ActivityKind::Reply)
-                || matches!(&a.kind, ActivityKind::App { subtype, .. } if subtype == "privateMeetingCreated"))
-        }).map(|a| a.thread_id.as_str()).collect();
+        let waiting: HashSet<&str> = self.waiting_on_you().map(|a| a.thread_id.as_str()).collect();
         let now = now_ms / 1_000;
         let listed = |chat: &ChatVm| {
             (chat.unread && !chat.muted && !self.prefs.muted_at(&chat.id, now)) || waiting.contains(chat.id.as_str())

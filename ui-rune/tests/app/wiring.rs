@@ -375,18 +375,17 @@ fn on_calendar(mut s: Teams) -> Teams {
 #[test]
 fn the_stack_heads_the_activity_with_the_meetings_due_and_the_alerts_tab_snoozes_brings_back_and_dismisses_them() {
     let mut rt = activity_and_reminders();
-    // Collapsed: three cards, the two meetings in front of the activity.
+    // The stack holds the two meetings due and nothing else: the unread
+    // activity is in the feed (the GPUI app's `meeting_cards`).
     let cards = keys(&rt, "activity-card-");
-    assert_eq!(cards.len(), 3, "{cards:?}");
-    assert!(cards.contains(&"activity-card-meeting:fx-ev-pairing".to_owned()) && cards.contains(&"activity-card-meeting:fx-ev-customer".to_owned()), "{cards:?}");
+    assert_eq!(cards, ["activity-card-meeting:fx-ev-customer", "activity-card-meeting:fx-ev-pairing"], "back to front");
     assert!(rt.find("activity-dot").is_some());
-    // Fanned out: five of the six (two meetings, four unread), and the
-    // rest in Activity.
+    // Fanned out it is still the two, with nothing more to say.
     let (x, y) = rt.find("activity-card-meeting:fx-ev-pairing").expect("the front card");
     rt.pointer_move(x, y);
     settle(&mut rt);
-    assert_eq!(keys(&rt, "activity-card-").len(), 5);
-    assert_eq!(texts_in(&rt, "activity-stack-more"), ["1 more in Activity"]);
+    assert_eq!(keys(&rt, "activity-card-").len(), 2);
+    assert!(rt.find("activity-stack-more").is_none());
     // The Alerts tab counts the two ringing and lists them, soonest first.
     assert_eq!(texts_in(&rt, "activity-tabs/segment2"), ["Alerts · 2"]);
     tap(&mut rt, "activity-tabs/segment2");

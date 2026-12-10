@@ -1,7 +1,7 @@
 //! The leading rail selects which team's channels the sidebar lists.
 
 use rune::{Color, El, ScrollSpec, Tx, col, el, icon, text};
-use teams_model::{AppView, activity::ActivityKind};
+use teams_model::AppView;
 
 use crate::{icons, look::Look, menus::MenuTarget, state::Teams};
 
@@ -32,15 +32,19 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let current = model.sidebar.team_space.as_deref();
     let ground = t.sidebar.mix(Color::BLACK, if t.dark { 0.3 } else { 0.05 });
     let unread = model.unread_chats(s.ui.recent_shown);
+    // You: a chat of your own with something new is the pip, what is
+    // waiting on you the number, which is the list's own where the list is
+    // beside the tile saying it: one count, not two side by side.
+    let waiting = if s.waiting_listed() { 0 } else { model.waiting_on_you().count() };
     let home = tile("space-home", "Your chats", active && current.is_none(),
         unread.iter().any(|chat| !teams_model::is_channel(&chat.id)), t,
         el().size(38.0, 38.0).center().radius(if active && current.is_none() { 12.0 } else { 19.0 })
             .fill(t.sidebar.mix(t.text, if active && current.is_none() { 0.2 } else { 0.12 }))
-            .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text)))
+            .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text))
+            .children((waiting > 0).then(|| count_pill(waiting, ground, t))))
         .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.show_space(None, tx));
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
-    let now = chrono::Utc::now().timestamp();
     // (No two teams show the same letters: `team_tile_labels`.)
     let labels = team_tile_labels(&model.sidebar.teams.iter().map(|team| t.shown(&team.name).into_owned()).collect::<Vec<_>>());
     let teams = model.sidebar.teams.iter().zip(labels).map(|(team, label)| {
@@ -49,11 +53,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
         let shown = t.shown(&team.name);
         let lit = active && current == Some(id.as_str());
         let unread = unread.iter().any(|chat| team.channels.iter().any(|channel| channel.id == chat.id));
-        let count = model.activity.rows.iter().filter(|item| {
-            !item.read && matches!(item.kind, ActivityKind::Mention { .. } | ActivityKind::Reply)
-                && team.channels.iter().any(|channel| channel.id == item.thread_id)
-                && !model.prefs.muted_at(&crate::prefs::Prefs::team_key(&id), now)
-        }).count();
+        // What is waiting on you in its channels, muted or not.
+        let count = model.waiting_in_team(team);
         let ix = ids.binary_search(&id.as_str()).unwrap_or_default();
         let hue = (ix as f32 * 0.381_966).fract();
         let lightness = if (0.11..0.53).contains(&hue) { 0.36 } else { 0.45 };

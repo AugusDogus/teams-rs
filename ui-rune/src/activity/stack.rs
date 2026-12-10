@@ -1,24 +1,21 @@
-//! The sidebar's stack of unread activity, above its footer, as the GPUI
-//! app's (`render_activity_stack` in `src/ui/sidebar.rs`): collapsed, the
-//! newest card in front with the next two peeking out above it, inset;
-//! under the pointer the stack fans out into a list of up to five, with
-//! "N more in Activity" over them. A card opens what it is about; its
-//! dismiss, on hover, marks it read (a change on the service, held with a
-//! notice where this copy may not make it). Meetings about to start head
-//! the stack, as the calendar's reminders give them (`reminders.rs`), with
-//! Snooze and Join beside their dismiss.
+//! The sidebar's stack of meetings about to start, above its footer, as
+//! the GPUI app's (`render_activity_stack` in `src/ui/sidebar.rs`, fed by
+//! `meeting_cards`): collapsed, the soonest card in front with the next
+//! two peeking out above it, inset; under the pointer the stack fans out
+//! into a list of up to five, with "N more in Activity" over them. A card
+//! opens its event; under the pointer it offers Snooze, Join and its
+//! dismiss, which act as the press goes down. Only meetings are here,
+//! which can't wait for a look at Activity: the rest of the activity is
+//! there, the bell's dot saying when it's new, and what of it asks
+//! something of you is listed over the chats (`waiting.rs`).
 
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use teams_model::activity::{ActivityCard, CardKind};
-use teams_model::vm::rel_time;
 
-use super::Asked;
-use crate::avatar;
 use crate::icons;
 use crate::look::{self, Look};
-use crate::media::Pic;
 use crate::reminders::{acts_on_press_down, pill, snooze_pill};
-use crate::state::{Pane, Teams};
+use crate::state::Teams;
 
 const CARD_H: f32 = 54.0;
 const GAP: f32 = 6.0;
@@ -32,52 +29,34 @@ const LINE: TextStyle = look::SECTION;
 const PREVIEW: TextStyle = look::SMALL;
 
 impl Teams {
-    /// The stack's first `n` cards, newest first: the meetings about to
-    /// start, then the unread activities. Only those are made (each looks
-    /// its chat up in the sidebar), however many the feed has unread.
+    /// The stack's first `n` cards, soonest first: the meetings about to
+    /// start.
     pub fn activity_cards(&self, n: usize) -> Vec<ActivityCard> {
         let mut cards = self.meeting_cards();
         cards.truncate(n);
-        let room = n - cards.len();
-        cards.extend(self.m.read().activity.rows.iter().filter(|a| !a.read).take(room).map(|a| {
-            let one_on_one = self.m.read().sidebar.find(&a.thread_id).is_some_and(|c| c.user_id.is_some());
-            a.card(one_on_one, &self.activity_place(a))
-        }));
         cards
     }
 
-    /// How many cards the stack holds: the meetings ringing and the unread
-    /// activities.
+    /// How many cards the stack holds: the meetings ringing.
     pub fn activity_card_count(&self) -> usize {
-        self.ringing_alert_count() + self.activity_unread()
+        self.ringing_alert_count()
     }
 
-    /// A card pressed: a meeting's reminder, or an activity opened (and so
-    /// read).
-    pub fn open_activity_card(&mut self, id: &str, tx: &mut Tx) {
-        match id.strip_prefix("meeting:") {
-            Some(event) => self.open_meeting_alert(event),
-            None => self.open_activity(id, tx),
+    /// A card pressed: its meeting's reminder opens the event.
+    pub fn open_activity_card(&mut self, id: &str, _tx: &mut Tx) {
+        if let Some(event) = id.strip_prefix("meeting:") {
+            self.open_meeting_alert(event);
         }
     }
 
-    /// A card's dismiss: a meeting's reminder put away, or an activity
-    /// marked read, as the user asked.
+    /// A card's dismiss: its meeting's reminder put away.
     pub fn dismiss_activity_card(&mut self, id: &str) {
-        match id.strip_prefix("meeting:") {
-            Some(event) => self.dismiss_meeting_alert(event),
-            None => {
-                self.mark_activity_read(id, Asked::ByUser);
-            }
+        if let Some(event) = id.strip_prefix("meeting:") {
+            self.dismiss_meeting_alert(event);
         }
         if self.ui.activity.hovered_card.as_deref() == Some(id) {
             self.ui.activity.hovered_card = None;
         }
-    }
-
-    /// The faces the stack shows: its first cards' actors.
-    pub(crate) fn stack_faces(&self) -> Vec<Pic> {
-        self.activity_cards(EXPANDED_SHOWN).into_iter().filter(|c| c.kind == CardKind::Activity && !c.actor_id.is_empty()).map(|c| Pic::Avatar(c.actor_id)).collect()
     }
 }
 
@@ -127,53 +106,40 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
     Some(col().w_full().px(10.0).pt(6.0).pb(8.0).child(stack))
 }
 
-/// One card: the actor's face (a meeting's calendar mark), its line and
-/// preview, how long ago; on hover in the open stack, its dismiss.
+/// One card: the calendar's mark, the meeting's subject and when it
+/// starts; on hover in the open stack, Snooze, Join and its dismiss.
 fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
     let hovered = s.ui.activity.hovered_card.as_deref() == Some(card.id.as_str());
-    let meeting = card.kind == CardKind::Meeting;
-    let face = if meeting {
-        col().size(20.0, 20.0).radius(10.0).fill(t.accent.alpha(0.18)).center().child(icon(&icons::CALENDAR, 12.0).color(t.accent))
-    } else {
-        let picture = s.m.read().media.picture(&Pic::Avatar(card.actor_id.clone()));
-        avatar::person(&card.actor, &card.actor_id, picture.as_ref(), 20.0)
-    };
-    // In streamer mode the actor leading the line, and a meeting's
-    // subject, are names.
-    let line = match card.line.strip_prefix(card.actor.as_str()) {
-        _ if !t.streamer => text(&card.line),
-        Some(rest) if !card.actor.is_empty() => row().min_w(0.0).child(t.name(&card.actor).font(LINE).color(t.text)).child(text(rest).font(LINE).color(t.text).truncate().shrink()),
-        _ => t.name(&card.line),
-    };
+    debug_assert!(card.kind == CardKind::Meeting, "the stack holds meetings only");
+    let face = col().size(20.0, 20.0).radius(10.0).fill(t.accent.alpha(0.18)).center().child(icon(&icons::CALENDAR, 12.0).color(t.accent));
+    // A meeting's subject is a name in streamer mode.
+    let line = t.name(&card.line);
     let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(line.key(format!("activity-line-{}", card.id)).font(LINE).color(t.text).truncate());
     if !card.preview.is_empty() {
-        words = words.child(text(t.scrubbed(&s.known_names(Pane::Main), &card.preview).into_owned()).font(PREVIEW).color(t.tertiary).truncate());
+        words = words.child(text(&card.preview).font(PREVIEW).color(t.tertiary).truncate());
     }
-    let age = (!hovered && !meeting).then(|| rel_time(&card.when)).flatten().map(|age| text(age).font(look::AGE).color(t.tertiary));
     // Under the pointer in the open stack, its buttons, in the row after
-    // its words (which end before them at any width): a meeting's Snooze
-    // and Join, then the dismiss, an opaque chip (`chrome::chip`) as the
-    // GPUI app's is. Pinned over the row they covered the words, and the
-    // kit's neutral fill is a wash the words showed through (Augie,
+    // its words (which end before them at any width): Snooze and Join,
+    // then the dismiss, an opaque chip (`chrome::chip`) as the GPUI app's
+    // is. Pinned over the row they covered the words, and the kit's
+    // neutral fill is a wash the words showed through (Augie,
     // 2026-12-10); the GPUI app's own are opaque and smaller.
     let k = &t.kit;
     let mut actions = Vec::new();
-    if hovered && open && meeting {
+    if hovered && open {
         let event_id = card.id.trim_start_matches("meeting:").to_owned();
         actions.push(snooze_pill(format!("meeting-snooze-{}", card.id), &event_id, t));
         // Join and the dismiss act on the press, as Snooze opens on it.
         actions.push(acts_on_press_down(pill(format!("meeting-join-{}", card.id), "Join", &icons::VIDEO, true, t), move |s: &mut Teams| s.join_meeting_alert(&event_id)));
-    }
-    if hovered && open {
         let id = card.id.clone();
         actions.push(acts_on_press_down(crate::chrome::chip(t, k.glyph.close, 26.0, "Dismiss").key(format!("activity-dismiss-{}", card.id)), move |s: &mut Teams| s.dismiss_activity_card(&id)));
     }
     let actions = (!actions.is_empty()).then(|| row().gap(4.0).items_center().shrink_by(0.0).mr(-2.0).children(actions));
-    let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(age).children(actions);
+    let body = row().w_full().h_full().px(10.0).gap(8.0).items_center().child(face).child(words).children(actions);
     let (opened, hover_id) = (card.id.clone(), card.id.clone());
     // A card on the kit's first layer, lit under the pointer as its rows
     // are (opaque, over the cards behind it).
-    let c = col()
+    col()
         .key(format!("activity-card-{}", card.id))
         .h(CARD_H)
         .radius(k.radius.xl)
@@ -188,6 +154,5 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
             }
         })
         .on_press_tx(move |s: &mut Teams, tx| s.open_activity_card(&opened, tx))
-        .child(body);
-    c
+        .child(body)
 }

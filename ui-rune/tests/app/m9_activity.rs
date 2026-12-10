@@ -2,7 +2,7 @@
 //! synthetic fixtures and an invented feed: its rows newest first, worded
 //! by where each happened; opening one lands on its message (a reply
 //! inside a thread with the thread open); its tabs' counts and the bell's
-//! dot; the sidebar's stack of unread cards; and the read marks, which an
+//! dot; what waits on you, listed over the chats; and the read marks, which an
 //! observer (as an offline window judges) never makes, a user's own being
 //! held with a notice.
 
@@ -179,33 +179,23 @@ fn mark_all_as_read_is_a_change_the_offline_window_holds() {
 }
 
 #[test]
-fn the_sidebar_stacks_the_unread_cards_and_fans_them_out_under_the_pointer() {
+fn what_waits_on_you_is_listed_over_the_chats_and_the_stack_holds_no_activity() {
     let mut rt = shown(with_activity());
-    let cards: Vec<String> = keys(&rt, "activity-card-");
-    assert_eq!(cards.len(), 3, "collapsed, three show: {cards:?}");
-    let (x, y) = rt.find(&format!("activity-card-{MIRA_REACTION}")).expect("the newest card");
-    rt.pointer_move(x, y);
-    rt.frame(1.0 / 60.0);
+    // The stack over the foot is for meetings about to start: unread
+    // activity isn't stacked there (the GPUI app's `meeting_cards`).
+    assert_eq!(keys(&rt, "activity-card-"), Vec::<String>::new());
+    assert!(rt.find("activity-stack").is_none(), "no meeting rings: no stack");
+    // What asks something of you is listed over the chats, newest first:
+    // the mention, the reply and the invitation; a reaction asks nothing.
+    assert_eq!(keys(&rt, "waiting-1"), [format!("waiting-{LENA_MENTION}"), format!("waiting-{TOMAS_REPLY}"), format!("waiting-{INVITE}")]);
+    assert_eq!(texts_in(&rt, "waiting-head"), ["Waiting on you", "3"]);
+    assert!(rt.find("activity-dot").is_some(), "the bell still says something is new");
+    // A row opens what it is about; the offline window makes no read mark.
+    tap(&mut rt, &format!("waiting-{LENA_MENTION}"));
     settle(&mut rt);
-    assert!(rt.state.ui.activity.stack_open);
-    assert_eq!(keys(&rt, "activity-card-").len(), 4, "fanned out, the four unread");
-    // Its dismiss, a read mark the user asked for: held offline.
-    let hovered = rt.state.ui.activity.hovered_card.clone().unwrap_or_default();
-    let dismiss = format!("activity-dismiss-{hovered}");
-    // The card's words end before it: under it, they showed through.
-    let (line, button) = (testing::element(&rt, &format!("activity-line-{hovered}")).rect, testing::element(&rt, &dismiss).rect);
-    assert!(line[0] + line[2] <= button[0], "the line {line:?} ends before the dismiss {button:?}");
-    // And it is opaque, on the card's resting ground, as the GPUI app's.
-    let chip = testing::element(&rt, &dismiss);
-    assert_eq!((chip.fill.a, chip.fill), (1.0, teams_rune::look::Look::current().kit.c.layer_01));
-    tap(&mut rt, &dismiss);
-    settle(&mut rt);
-    assert_eq!(rt.state.activity_unread(), 4);
-    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Marking an activity read").as_str()));
-    // A card opens what it is about.
-    tap(&mut rt, &format!("activity-card-{MIRA_REACTION}"));
-    settle(&mut rt);
-    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DESIGN_REVIEW));
+    assert!(rt.state.flash_of(Pane::Main, "1793185380031").is_some(), "at the message");
+    assert!(unread(&rt, LENA_MENTION));
 }
 
 #[test]

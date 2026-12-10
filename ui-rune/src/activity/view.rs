@@ -158,10 +158,10 @@ pub fn mark_all(s: &Teams, t: &Look) -> Option<El> {
 }
 
 impl Teams {
-    /// The Activity view's faces in view (`pics`) and the stack's, wanted
-    /// and kept in view.
+    /// The Activity view's faces in view (`pics`) and those of what the
+    /// sidebar lists as waiting on you, wanted and kept in view.
     pub(crate) fn show_activity_faces(&mut self, mut pics: Vec<Pic>) {
-        pics.extend(self.stack_faces());
+        pics.extend(self.waiting_faces());
         for pic in &pics {
             self.want_picture(pic);
         }

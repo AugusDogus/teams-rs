@@ -201,7 +201,7 @@ impl Teams {
     /// The person whose picture a row shows: the actor's id, or (a notice
     /// from the calendar names its sender without one) the person of that
     /// name the window knows.
-    fn feed_actor_id(&self, a: &ActivityVm) -> String {
+    pub(super) fn feed_actor_id(&self, a: &ActivityVm) -> String {
         a.actor_id.clone().or_else(|| self.m.read().sidebar.names.iter().find(|(_, name)| **name == a.actor).map(|(id, _)| id.clone())).unwrap_or_default()
     }
 

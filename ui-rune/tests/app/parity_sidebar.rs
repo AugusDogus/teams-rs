@@ -541,3 +541,141 @@ fn the_feed_has_day_headings_reaction_runs_badges_and_where_each_was() {
     assert_eq!(texts_in(&rt, &row(2))[..2], ["Mira Okafor".to_owned(), "reacted".to_owned()]);
     assert!(rt.state.ui.shell.view == AppView::Activity, "opening a run goes nowhere");
 }
+
+// S1: what is waiting on you is listed over your own chats: the unread
+// mentions, replies and invitations, newest first, each with what it is,
+// where, who said what and when; four at most, then the way to the rest.
+#[test]
+fn waiting_on_you_lists_what_asks_something_of_you_over_your_own_chats() {
+    let mut rt = shown(with_activity());
+    let rows = rt.state.waiting_rows(4).0;
+    assert_eq!(rows.iter().map(|w| (w.kind, w.hot, w.title.as_str(), w.line.as_str())).collect::<Vec<_>>(), [
+        ("MENTION", true, "Design review", "Lena: can you check the spacing tokens?"),
+        ("REPLY", false, "Incidents", "Tomas: Yes, it times out at 30 s. Raising the limit for this one."),
+        ("INVITE", false, "Planning", "Clara Novak invited you"),
+    ]);
+    // Over the list, under Search; its count the section's own.
+    let (section, search, list) = (testing::element(&rt, "waiting-on-you").rect, testing::element(&rt, "sidebar-search-row").rect, testing::element(&rt, "sidebar").rect);
+    assert!(section[1] >= search[1] + search[3] && section[1] + section[3] <= list[1] + 0.5, "between Search and the list");
+    assert_eq!(testing::element(&rt, "waiting-count").fill, Look::current().accent);
+    // An invitation has the calendar's tile, the others a face.
+    let invite = rows.iter().find(|w| w.meeting).map(|w| format!("waiting-{}", w.id)).expect("the invitation");
+    assert!(rt.elements().iter().all(|e| !(e.path.starts_with(&testing::element(&rt, &invite).path) && e.role == "image")), "no face on an invitation");
+    // A mention's kind is in the accent's ink, a reply's quiet.
+    let t = Look::current();
+    let kind = |rt: &Runtime<Teams>, id: &str| rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{}/", testing::element(rt, id).path)) && e.text.is_some()).and_then(|e| e.text_color).expect("the kind");
+    assert!(same(kind(&rt, &format!("waiting-{}", rows[0].id)), t.accent_text) && same(kind(&rt, &format!("waiting-{}", rows[1].id)), t.tertiary));
+    // It lights under the pointer and a press works it.
+    let (x, y) = rt.find(&format!("waiting-{}", rows[1].id)).expect("the reply's row");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(testing::element(&rt, &format!("waiting-{}", rows[1].id)).hover > 0.5);
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+    // The reply opens its channel at its post, the thread beside it.
+    tap(&mut rt, &format!("waiting-{}", rows[1].id));
+    settle(&mut rt);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(INCIDENTS));
+    assert_eq!(rt.state.thread_root().as_deref(), Some(INCIDENT_POST));
+}
+
+// S1: the section is your own list's: not over a filter's matches, a
+// team's channels, the unread list beside the feed or the agenda; and
+// more than four are counted, the rest a press away in Activity.
+#[test]
+fn waiting_on_you_shows_only_over_your_own_list_and_counts_the_rest() {
+    let mut s = with_rail(with_activity());
+    // Three more replies waiting, so the section has more than it lists.
+    let mut feed = testing::fixture_feed();
+    for n in 0..3 {
+        feed.push(teams_core::api::models::Message {
+            id: format!("179330000000{n}"),
+            properties: Some(serde_json::json!({ "isread": "false", "activity": {
+                "activityType": "reply", "activityTimestamp": format!("2026-10-29T0{n}:00:00.000Z"), "sourceThreadId": BUILDS, "sourceMessageId": format!("176174990000{n}"),
+                "sourceUserId": "8:orgid:fx-sam", "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Green again.", "sourceThreadTopic": "Builds"
+            }})),
+            ..Default::default()
+        });
+    }
+    s.on_activity(Ok((feed, Vec::new())));
+    let mut rt = shown(s);
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    assert_eq!(testing::keys(&rt, "waiting-1").len(), 4, "four are listed");
+    assert_eq!(texts_in(&rt, "waiting-head"), ["Waiting on you", "6"]);
+    assert_eq!(texts_in(&rt, "waiting-more"), ["2 more"]);
+    // While the list says it, your tile doesn't say it again; the team's
+    // tile says how many are in its channels (the reply in Incidents and
+    // the three in Builds), muted or not.
+    assert!(part_of(&rt, "space-home", "space-count").is_none(), "one count, not two side by side");
+    assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).last().map(String::as_str), Some("4"));
+    // A filter's matches: no section.
+    rt.update(|s, _| {
+        s.ui.shell.filter = rune::TextEdit::new("re");
+        s.filter_changed();
+    });
+    settle(&mut rt);
+    assert!(rt.find("waiting-on-you").is_none(), "not over a filter's matches");
+    rt.update(|s, _| s.clear_filter());
+    settle(&mut rt);
+    assert!(rt.find("waiting-on-you").is_some());
+    // A team's channels: no section, and your tile takes the number.
+    tap(&mut rt, &format!("space-{ENGINEERING}"));
+    settle(&mut rt);
+    assert!(rt.find("waiting-on-you").is_none(), "not over a team's channels");
+    assert_eq!(texts_in(&rt, "space-home").last().map(String::as_str), Some("6"), "your tile says what the list no longer does");
+    // S7: the channels they are in carry the number, in the dot's place.
+    assert_eq!(texts_in(&rt, &format!("ch-{BUILDS}")).last().map(String::as_str), Some("3"));
+    assert_eq!(texts_in(&rt, &format!("ch-{INCIDENTS}")).last().map(String::as_str), Some("1"), "a muted channel's too");
+    assert!(part_of(&rt, &format!("ch-{ENGINEERING}"), "channel-waiting").is_none(), "none where nothing waits");
+    // Beside the feed the list is what is unread: the feed has them.
+    rt.update(|s, _| s.show_view(AppView::Activity));
+    settle(&mut rt);
+    assert!(rt.find("waiting-on-you").is_none(), "not beside the feed");
+    // The rest are a press away.
+    rt.update(|s, _| s.show_view(AppView::Chat));
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    tap(&mut rt, "waiting-more");
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Activity);
+}
+
+// S2: the stack over the foot holds meeting reminders only; a card's
+// words end before its buttons, which are opaque on the card's ground.
+#[test]
+fn the_stack_holds_meeting_reminders_only_with_its_buttons_after_the_words() {
+    // Unread activity alone raises no stack.
+    assert!(shown(with_activity()).find("activity-stack").is_none());
+    // Six meetings ringing: three show collapsed, five fanned out, and
+    // the sixth is said to be in Activity.
+    let mut s = with_activity();
+    let now = s.ui.cal.wall.now_utc(0.0);
+    for n in 0..6 {
+        let start = now + chrono::Duration::minutes(2 + n);
+        let reminder = teams_core::api::client::GraphReminder { event_id: format!("fx-ring-{n}"), subject: format!("Fixture meeting {n}"), location: String::new(), start, fire: now };
+        s.m.write().reminders.alerts.raise(&reminder, now);
+    }
+    let mut rt = shown(s);
+    assert_eq!(testing::keys(&rt, "activity-card-").len(), 3, "collapsed, three show");
+    let (x, y) = rt.find("activity-card-meeting:fx-ring-0").expect("the soonest meeting's card, in front");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert_eq!(testing::keys(&rt, "activity-card-").len(), 5, "fanned out, five");
+    assert!(testing::keys(&rt, "activity-card-").iter().all(|k| k.starts_with("activity-card-meeting:")), "meetings only");
+    assert_eq!(texts_in(&rt, "activity-stack-more"), ["1 more in Activity"]);
+    // The card under the pointer: its words end before its buttons, and
+    // its dismiss is opaque, on the card's resting ground.
+    let hovered = rt.state.ui.activity.hovered_card.clone().expect("a card under the pointer");
+    let (line, snooze, dismiss) = (testing::element(&rt, &format!("activity-line-{hovered}")).rect, testing::element(&rt, &format!("meeting-snooze-{hovered}")).rect, testing::element(&rt, &format!("activity-dismiss-{hovered}")));
+    assert!(line[0] + line[2] <= snooze[0], "the line {line:?} ends before Snooze {snooze:?}");
+    assert_eq!((dismiss.fill.a, dismiss.fill), (1.0, Look::current().kit.c.layer_01));
+    // S25: the more line lights its words under the pointer and goes to Activity.
+    let (x, y) = rt.find("activity-stack-more").expect("the more line");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Activity);
+}

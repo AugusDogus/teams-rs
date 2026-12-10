@@ -410,6 +410,9 @@ struct ConvLine {
     listed: bool,
     /// A call is known to be running in it.
     live: bool,
+    /// What is waiting on you in it (a mention, a reply): the count its
+    /// team's tile carries, on the channel it is in.
+    waiting: usize,
     look: u64,
     /// The section it is listed under (its drags and drops), and what a
     /// drag over it draws.
@@ -450,6 +453,7 @@ impl ConvLine {
             // The call known to be running: the open chat's (the GPUI
             // app's `open_chat_is_live`).
             live: model.call.live_meeting.is_some() && model.open_id(Pane::Main) == Some(chat.id.as_str()),
+            waiting: if teams_model::is_channel(&chat.id) { model.waiting_in(&chat.id) } else { 0 },
             look,
             section: None,
             mark: None,
@@ -569,7 +573,9 @@ fn conv_row(t: &Look, line: &ConvLine) -> El {
 /// has a slot of one width, a hash's or a lock's, so the names after them
 /// start in one column (the GPUI app's).
 fn channel_row(t: &Look, line: &ConvLine) -> El {
-    let lit = line.unread && !line.muted;
+    // What waits on you here is there whether or not the channel has
+    // anything unread, and whether or not it is muted.
+    let lit = line.waiting > 0 || (line.unread && !line.muted);
     let mark = if line.private { icon(&icons::LOCK, 12.0).color(t.ghost) } else { text("#").font(look::LABEL).color(t.ghost) };
     let mark = row().key("channel-glyph").w(if line.listed { 20.0 } else { 16.0 }).shrink_by(0.0).justify_center().items_center().child(mark);
     // The channel you're in reads as bright as an unread one, and as firm.
@@ -595,7 +601,10 @@ fn channel_row(t: &Look, line: &ConvLine) -> El {
         .child(mark)
         .child(name)
         .children(line.muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
-        .children(lit.then(|| dot(t)));
+        // The number as the tile has it; with none, the dot of something
+        // unread.
+        .children((line.waiting > 0).then(|| crate::activity::waiting_count(line.waiting, t).key("channel-waiting")))
+        .children((line.waiting == 0 && lit).then(|| dot(t)));
     self::lit(t, row, line.chosen)
 }
 
