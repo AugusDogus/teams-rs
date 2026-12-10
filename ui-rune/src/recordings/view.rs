@@ -123,8 +123,7 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
         None if people.is_empty() => thumb.child(icon(&icons::MIC, 15.0).color(t.ghost)),
         None => thumb.children(people.iter().take(2).map(|name| face(name, 20.0))),
     };
-    let duration = format!("{}:{:02}", entry.seconds / 60, entry.seconds % 60);
-    let details = format!("{duration} · {with}");
+    let details = format!("{} · {with}", short_duration(entry.seconds));
     let label = if t.streamer { teams_model::streamer::scramble(&entry.title) } else { entry.title.clone() };
     let id = entry.id.clone();
     t.kit.interactive(row().key(card_key(&id)).role("button").label(label).w_full().h(52.0).px(10.0).gap(14.0).items_center().radius(8.0))
@@ -132,8 +131,14 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
         .child(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))
         .child(col().min_w(0.0).grow(1.0).child(t.name(&entry.title).font(crate::look::LABEL_STRONG).color(t.text).truncate()).child(text(details).font(CARD_LINE).color(t.secondary).truncate()))
         .children(transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate()))
-        .child(row().gap(3.0).items_center().children(people.iter().take(4).map(|name| face(name, 24.0)))
-            .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).font(CARD_LINE).color(t.tertiary)))
+        // The faces overlapped, each ringed in the canvas, as the GPUI
+        // app stacks them; a count's width kept where there is none, so
+        // the faces line up down the list.
+        .child(row().key("rec-faces").items_center()
+            .children(people.iter().take(4).enumerate().map(|(n, name)| {
+                el().key(format!("rec-face-{n}")).padding(2.0).radius(14.0).fill(t.canvas).ml(if n > 0 { -7.0 } else { 0.0 }).child(face(name, 24.0))
+            }))
+            .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).ml(5.0).font(CARD_LINE).color(t.tertiary)))
         .on_press(move |s: &mut Teams| s.open_recording(&id))
 }
 
@@ -153,16 +158,48 @@ fn started(e: &Entry) -> String {
     chrono::DateTime::parse_from_rfc3339(&e.started).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string()).unwrap_or_default()
 }
 
-/// A recording's card: the shared screen's picture (a microphone without
-/// one), the title, when, how long and how many people, and where its
-/// transcript is.
+/// "24 min", "1 h 2 min", "45 sec": a recording's length as the list
+/// says it (the GPUI app's `short_duration`), to the minute as a
+/// meeting's is.
+pub fn short_duration(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    if h > 0 {
+        format!("{h} h {m} min")
+    } else if m > 0 {
+        format!("{} min", m + u64::from(s >= 30))
+    } else {
+        format!("{s} sec")
+    }
+}
+
+/// A recording's card: the shared screen's picture, the title, when, how
+/// long and how many people, and where its transcript is. A call nobody
+/// shared a screen in has no picture of its own (cameras aren't
+/// recorded): who was in it stands in, as the call's tiles were, four
+/// faces at most and a count of the rest; a microphone where it was only
+/// us.
 fn card(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     let share = Pic::Local(e.dir.join("share.png").to_string_lossy().into_owned());
-    let mut picture = col().w_full().h((width * 9.0 / 16.0).round()).center().fill(t.kit.c.bg_deep);
-    picture = match s.m.read().media.picture(&share) {
+    let mut picture = row().key("rec-picture").w_full().h((width * 9.0 / 16.0).round()).center().gap(10.0).fill(t.kit.c.bg_deep);
+    let model = s.m.read();
+    picture = match model.media.picture(&share) {
         Some(p) => picture.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fill)),
-        None => picture.child(icon(&icons::MIC, 28.0).color(t.ghost)),
+        None => {
+            let others: Vec<&String> = e.participants.iter().filter(|name| **name != e.me).collect();
+            if others.is_empty() {
+                picture.child(icon(&icons::MIC, 28.0).color(t.ghost))
+            } else {
+                let faces = others.iter().take(4).map(|name| {
+                    let id = model.sidebar.names.iter().find_map(|(id, known)| (known == *name).then_some(id));
+                    let face = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
+                    crate::avatar::person(name, id.map_or(name.as_str(), String::as_str), face.as_ref(), 48.0)
+                });
+                let more = (others.len() > 4).then(|| text(format!("+{}", others.len() - 4)).font(crate::look::LABEL).color(t.tertiary));
+                picture.children(faces).children(more)
+            }
+        }
     };
+    drop(model);
     let length = format!("{}:{:02}", e.seconds / 60, e.seconds % 60);
     let people = if e.participants.is_empty() { String::new() } else { format!(" · {} people", e.participants.len()) };
     let id = e.id.clone();
@@ -408,6 +445,15 @@ fn tile_view(s: &Teams, n: usize, tile: &Tile, layout: &Layout, t: &Look) -> El 
 #[cfg(test)]
 mod tests {
     use super::Layout;
+
+    #[test]
+    fn a_length_is_said_to_the_minute_as_the_gpui_apps() {
+        use super::short_duration;
+        assert_eq!(short_duration(6), "6 sec");
+        assert_eq!(short_duration(26 * 60 + 4), "26 min");
+        assert_eq!(short_duration(26 * 60 + 30), "27 min");
+        assert_eq!(short_duration(3600 + 2 * 60 + 59), "1 h 2 min");
+    }
 
     #[test]
     fn tiles_lay_out_as_the_calls_do() {

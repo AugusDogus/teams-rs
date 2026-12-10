@@ -68,7 +68,7 @@ fn the_recordings_default_to_a_list_and_can_switch_to_cards() {
     let mut rt = shown(recordings());
     assert!(rt.find("recordings-list").is_some());
     assert_eq!(keys(&rt, "rec-card-"), [card_key(DESIGN), card_key(STANDUP), card_key(ONE_ON_ONE)]);
-    assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|line| line == "0:06 · With Mira, Sam"));
+    assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|line| line == "6 sec · With Mira, Sam"));
     assert!(status(&rt, DESIGN).is_empty());
     tap_label(&mut rt, "radio", "Grid");
     settle(&mut rt);
