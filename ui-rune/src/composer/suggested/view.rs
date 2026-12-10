@@ -269,8 +269,11 @@ fn draft_row(s: &Teams, draft: &SuggestedDraft, pane: Pane, source: &str, channe
         .label(label)
         .child(icon(if draft.reply_to.is_some() { &icons::REPLY } else { &icons::NOTEBOOK_PEN }, 14.0).color(t.secondary))
         .child(text(format!("{kind} from {source}")).font(t.kit.ty.text_xsmall_medium).color(t.text).shrink())
-        .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0))
+        // (Its words brighten with the row under the pointer, as the
+        // GPUI app's.)
+        .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).group_color(t.text).truncate().grow(1.0).min_w(0.0))
         .children(files_mark(draft, t))
+        .hover_group()
         .on_press(move |s: &mut Teams| {
             if let Some(target) = &target {
                 s.show_suggestion_target(pane, target);

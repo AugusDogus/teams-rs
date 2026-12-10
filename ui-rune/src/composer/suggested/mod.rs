@@ -708,6 +708,16 @@ impl Teams {
         }
     }
 
+    /// The feedback line as a draft just sent (`sent`) or dismissed
+    /// leaves it over `pane`'s box, with `words` typed in it: for scenes,
+    /// which are offline, where no draft is reported and so none offers it.
+    pub(crate) fn show_draft_feedback(&mut self, pane: Pane, sent: bool, words: &str) {
+        let until = self.ui.clock.now() + 60.0;
+        let composer = self.composer_mut(pane);
+        composer.draft_feedback_text = TextEdit::new(words);
+        composer.draft_feedback = Some(Feedback { id: String::new(), outcome: if sent { Outcome::Done } else { Outcome::Dismissed }, told: Told::default(), until, sending: false });
+    }
+
     fn report_suggestion(&mut self, id: String, outcome: Outcome, told: Told, feedback: bool, pane: Pane) -> bool {
         let Some(source) = self.m.read().compose.suggested.source.clone().filter(|_| self.svc.live()) else {
             return false;

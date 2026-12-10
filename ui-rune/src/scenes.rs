@@ -497,6 +497,23 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.open(Pane::Main, DESIGN_REVIEW, None);
     }),
     ("suggested-draft", |s| *s = draft_scene()),
+    // Three drafts for one chat: two answering messages, one answering
+    // none and bringing a file; and the line that takes a note for the
+    // writer of one just dismissed.
+    ("suggested-several", |s| {
+        *s = draft_scene();
+        let feed = r#"{"version": 1, "source": "Design Assistant", "drafts": [
+            {"id": "to-mira", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184840028", "title": "Confirm the contrast check", "text": "Yes: the time labels pass at 4.6:1 on both themes."},
+            {"id": "to-lena", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184540026", "title": "Thank Lena for the reference build", "text": "Thanks, that matches what I see too."},
+            {"id": "to-all", "conversation": "19:fx-design-review@thread.v2", "title": "Share the comparison", "text": "Here is the updated comparison for Thursday.",
+                "attachments": [{"name": "comparison.pdf", "url": "files/comparison.pdf"}]}
+        ]}"#;
+        s.receive_draft_feed(teams_model::suggested::Feed::parse(feed).unwrap_or_else(|error| panic!("draft fixture: {error}")));
+    }),
+    ("draft-feedback", |s| {
+        *s = draft_scene();
+        s.show_draft_feedback(Pane::Main, false, "");
+    }),
     ("suggested-updated", |s| {
         *s = draft_scene();
         s.insert_suggestion(Pane::Main, "design-review-next-steps");
@@ -534,6 +551,27 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         s.start_forward(Pane::Main, "1793184720027");
         s.toggle_forward_target("19:fx-me_fx-mira@unq.gbl.spaces", "Mira Okafor");
         s.composer_mut(Pane::Forward).set_text("Sharing this for our design review on Thursday.");
+    }),
+    // The Forward dialog as it opens: nobody picked, the chats listed.
+    ("forward-list", |s| {
+        *s = signed_in();
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.start_forward(Pane::Main, "1793184720027");
+    }),
+    // One of our messages with a picture, being edited: the picture over
+    // the box, its token in the text.
+    ("edit-picture", |s| {
+        *s = compose();
+        if let Some(crate::state::History::Known(messages)) = s.m.write().conv_mut(Pane::Main).map(|conv| &mut conv.history) {
+            for message in messages.iter_mut().filter(|m| m.id == "1793184720027") {
+                message.html.push_str(teams_model::html::PICTURE_MARK);
+                message.images.push(teams_model::MsgImage { id: "fx-own-picture".into(), w: Some(600.0), h: Some(300.0), url: None });
+            }
+        }
+        s.on_picture(&crate::media::Pic::Message("fx-own-picture".to_owned()), Ok(Some(crate::fixture_art::landscape("fx-own-picture", 600, 300))));
+        s.m.read().media.wait_decoding();
+        s.take_decoded_pictures();
+        s.start_edit(Pane::Main, "1793184720027");
     }),
     ("delete-confirm", |s| {
         *s = draft_scene();
