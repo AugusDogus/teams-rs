@@ -9,6 +9,13 @@ use crate::icons;
 use crate::look::{self, Look};
 use crate::state::{Pane, Teams};
 
+/// How tall the list of several drafts grows before it scrolls (the GPUI
+/// app's `suggested-rows`).
+const LIST_MAX_H: f32 = 320.0;
+/// How tall a draft's words shown whole grow before they scroll (the
+/// GPUI app's `render_suggested_preview`).
+const PREVIEW_MAX_H: f32 = 180.0;
+
 /// A placeholder laid out like the composer, with Tab in the text flow.
 pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let draft = s.suggested_hint(pane)?;
@@ -78,13 +85,17 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         let held = inbox.in_box.get(id).map(String::as_str);
         let head = format!("{} drafts from {source}. Send in this order, oldest message first.", drafts.len());
         panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.secondary).pl(6.0).pb(2.0));
+        // As tall as 320 points, then scrolling (the GPUI app's list): a
+        // chat with a dozen drafts would otherwise push its transcript
+        // off the window.
+        let mut rows = col().key("suggested-rows").w_full().gap(2.0).max_h(LIST_MAX_H).scroll(rune::ScrollSpec { stick_bottom: false });
         for (n, draft) in drafts.iter().enumerate() {
             let open = shown == Some(draft.id.as_str());
             let line = picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, source, t);
             // The one shown whole: a card of its own, the accent down its
             // left, its words under its row inside it.
             let card = col().key(format!("suggestion-card-{}", draft.id)).w_full().radius(t.kit.radius.md);
-            panel = panel.child(if open {
+            rows = rows.child(if open {
                 card.fill(t.overlay)
                     .child(el().w(2.0).pin(Some(0.0), Some(5.0), None, Some(5.0)).radius(1.0).fill(t.accent_text))
                     .child(line)
@@ -95,7 +106,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
             });
         }
         // (Clear of the reply's bar, which runs a point over what is above it.)
-        panel = panel.child(el().h(5.0));
+        panel = panel.child(rows).child(el().h(5.0));
     } else if let Some(first) = drafts.first() {
         panel = panel.child(draft_row(s, first, pane, source, channel, t));
         if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
@@ -312,7 +323,7 @@ fn preview(draft: &SuggestedDraft, t: &Look) -> El {
     col()
         .key("suggested-preview")
         .w_full()
-        .max_h(240.0)
+        .max_h(PREVIEW_MAX_H)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(words)
 }
