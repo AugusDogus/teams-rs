@@ -679,3 +679,15 @@ fn k11_a_months_date_opens_its_day() {
     settle(&mut rt);
     assert_eq!((rt.state.ui.cal.view, rt.state.ui.cal.anchor), (CalView::Day, day));
 }
+
+#[test]
+fn k16_find_in_calendar_says_what_to_type_and_what_it_looked_through() {
+    let mut rt = scene("calendar-week");
+    rt.update(|s, _| s.open_calendar_find());
+    settle(&mut rt);
+    let scope = |rt: &Runtime<Teams>| element(rt, "calendar-find-scope").text.unwrap_or_default();
+    assert!(scope(&rt).starts_with("Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name"), "{}", scope(&rt));
+    press(&mut rt, Key::Text("p".into()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(scope(&rt), "Only the weeks loaded so far are searched for a single letter.");
+}

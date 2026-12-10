@@ -202,14 +202,26 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .build(&t.kit)
         .key("calendar-find-input");
     let hits = s.calendar_hits();
-    let scope = match &find.remote {
-        Some(Ok(_)) => {
-            let (from, to) = bounds(s.ui.cal.today());
-            format!("Searched {} through {}.", from.format("%b %-d, %Y"), to.format("%b %-d, %Y"))
+    // What the field looked through, for the line under its finds, in
+    // the GPUI app's words (`cal_find_scope`); before anything is asked,
+    // what can be typed; with nothing found, that.
+    let words = find.edit.text.trim();
+    let scope = if words.is_empty() {
+        "Type a date to go to it (nov 20, 11/20, friday, tomorrow), or part of a meeting's name to find it in your calendar, from three months back to a year on.".to_owned()
+    } else if hits.is_empty() {
+        "That isn't a date, and no meeting has that in its name.".to_owned()
+    } else {
+        match &find.remote {
+            Some(Ok(_)) => {
+                let (from, to) = bounds(s.ui.cal.today());
+                format!("Searched your calendar from {} to {}.", from.format("%b %-d, %Y"), to.format("%b %-d, %Y"))
+            }
+            Some(Err(_)) => "Only the weeks loaded so far were searched: the search of the whole calendar failed.".to_owned(),
+            None if words.chars().count() < 2 => "Only the weeks loaded so far are searched for a single letter.".to_owned(),
+            None if s.svc.online() => "From the weeks loaded so far; searching the whole calendar…".to_owned(),
+            // (This window's own: offline, nothing more is asked for.)
+            None => "Only the weeks loaded so far are searched: this window is offline.".to_owned(),
         }
-        Some(Err(_)) => "The full calendar search failed. Showing matches from the loaded dates.".into(),
-        None if s.svc.online() && find.edit.text.trim().chars().count() >= 2 => "Searching the calendar…".into(),
-        None => "Search the loaded events, go to a date, or type a new event with its time.".into(),
     };
     let selected = find.selected.min(hits.len().saturating_sub(1));
     let results = col().key("calendar-find-results").w_full().max_h(320.0)
@@ -243,6 +255,6 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false)
         .width(525.0)
         .child(col().gap(8.0).w_full().px(16.0).pb(16.0).child(field).child(results)
-            .child(text(scope).font(t.kit.ty.small).color(t.secondary).wrap()))
+            .child(text(scope).key("calendar-find-scope").font(t.kit.ty.small).color(t.secondary).wrap()))
         .build(t))
 }
