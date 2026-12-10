@@ -196,28 +196,38 @@ impl Teams {
 pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> El {
     let id = proposal.id.clone();
     let message_id = message.id.clone();
-    let apply = row().size(26.0, 26.0).center().radius(8.0).fill(t.success)
-        .role("button").label("Apply edit").help("Apply the suggested edit to your message")
-        .child(icon(&icons::CHECK, 15.0).color(rune::Color::WHITE))
+    let apply = row().size(26.0, 26.0).center().radius(8.0).fill(t.success).hover(t.success.alpha(0.85))
+        .role("button").label("Apply the suggested edit to your message")
+        .help("Change your message to this now. Everyone in the chat sees the change.")
+        .child(icon(&icons::CHECK, 15.0).color(crate::chrome::ink_on(&t.kit, t.success)))
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.apply_edit_proposal(pane, &message_id, &id))
         .key("apply-edit");
+    let apply = if proposal.applying { apply.opacity(0.5) } else { apply };
     let id = proposal.id.clone();
     let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular).label("Dismiss suggested edit").help("Dismiss suggested edit")
+        .control_size(ControlSize::Regular).label("Dismiss the suggested edit for good")
+        .help("Dismiss this suggestion for good. Your message stays as it is.")
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.dismiss_edit_proposal(pane, id.clone()))
-        .build(&t.kit).size(26.0, 26.0);
-    let old = teams_core::util::html_to_text(&message.html);
-    let changes = added_ranges(&old, &proposal.words)
-        .into_iter()
-        .map(|range| Span::new(range.start, range.end).bg(t.success.alpha(0.18), 1.0))
-        .collect();
-    let preview = rune::rich(proposal.words.clone(), changes)
-        .font(t.message_font(TextStyle::new(15.0, 400.0).lh(22.0)))
-        .color(t.text)
-        .wrap();
+        .build(&t.kit).size(26.0, 26.0).key("dismiss-edit");
+    let font = t.message_font(TextStyle::new(15.0, 400.0).lh(22.0));
+    // None of its words while the screen is being shown to others, as
+    // the GPUI app's.
+    let preview = if t.streamer {
+        text("Hidden while the screen is being shown.").key("suggested-edit-hidden").font(font).color(t.secondary).wrap()
+    } else {
+        // Both as plain words, as they are read: the proposal's markdown
+        // is no change to mark.
+        let plain = |words: &str| teams_core::util::html_to_text(&teams_core::util::compose_html(words.trim())).trim().to_owned();
+        let (old, new) = (teams_core::util::html_to_text(&message.html), plain(&proposal.words));
+        let changes = added_ranges(&old, &new).into_iter().map(|range| Span::new(range.start, range.end).bg(t.success.alpha(0.18), 1.0)).collect();
+        rune::rich(new, changes).key("suggested-edit-words").font(font).color(t.text).wrap()
+    };
     let label = if proposal.applying { "Applying edit…" } else { "Suggested edit" };
+    // Who the edit tells again: the people the message names (scrambled
+    // while the screen is shown, where the GPUI app's line names them).
+    let named: Vec<String> = teams_model::html::lift_mentions(&message.html, &message.mentions).1.iter().map(|mention| t.shown(mention.name.trim_start_matches('@')).into_owned()).collect();
     col()
         .key("suggested-edit")
         .role("group")
@@ -239,9 +249,9 @@ pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> E
                 .child(dismiss),
         )
         .child(col().px(12.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border).child(preview))
-        .children((!message.mentions.is_empty()).then(|| {
+        .children((!named.is_empty()).then(|| {
             col().px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], t.border)
-                .child(text("People mentioned in this message may be notified again.")
+                .child(text(format!("Applying this notifies {} again.", named.join(", "))).key("suggested-edit-named")
                     .font(t.kit.ty.text_xsmall).color(t.warning).wrap())
         }))
 }
