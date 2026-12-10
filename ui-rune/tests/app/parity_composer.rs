@@ -429,3 +429,126 @@ fn the_files_tabs_failure_is_whole_and_copies() {
     tap(&mut rt, "files-note-copy");
     assert_eq!(clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said);
 }
+
+// C11: a draft's files and the "new post" note.
+
+#[test]
+fn a_drafts_files_are_marked_on_its_row_and_named_under_its_words() {
+    let mut rt = chat();
+    rt.update(|s, _| s.receive_draft_feed(three()));
+    settle(&mut rt);
+    let mark = element(&rt, "suggestion-files-to-all");
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", mark.path)) && e.text.as_deref() == Some("1")), "how many it brings");
+    assert!(rt.find("suggestion-files-to-lena").is_none(), "none on a draft with no files");
+    tap(&mut rt, "suggestion-to-all");
+    settle(&mut rt);
+    let files = element(&rt, "suggested-files");
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", files.path)) && e.text.as_deref() == Some("comparison.pdf")));
+    assert!(rt.find("suggested-new-post").is_none(), "a chat's draft is no post");
+}
+
+#[test]
+fn a_channels_draft_that_answers_nothing_says_it_is_a_new_post() {
+    let mut s = teams_rune::testing::channel();
+    s.open(Pane::Main, teams_rune::testing::INCIDENTS, None);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    let feed = serde_json::json!({"version": 1, "source": "Design Assistant", "drafts": [
+        {"id": "post", "conversation": teams_rune::testing::INCIDENTS, "title": "Postmortem is up", "text": "The postmortem is in the wiki."},
+    ]});
+    let feed = Feed::parse(&feed.to_string()).unwrap_or_else(|error| panic!("draft fixture: {error}"));
+    rt.update(move |s, _| s.receive_draft_feed(feed));
+    settle(&mut rt);
+    assert!(drawn(&rt).contains("New post from Design Assistant"));
+    tap(&mut rt, "suggestion-post");
+    settle(&mut rt);
+    let note = text_of(&rt, "suggested-new-post");
+    assert!(note.starts_with("A new post for ") && note.ends_with("not a reply: no thread exists for it yet. Insert puts it in \"Start a new post\" below."), "{note}");
+}
+
+// C19: a draft changed or withdrawn after its words were edited.
+
+fn scene(name: &str) -> Runtime<Teams> {
+    let make = teams_rune::testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, make)| *make).unwrap_or_else(|| panic!("no {name} scene"));
+    let mut s = fixtures();
+    make(&mut s);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_changed_draft_is_one_line_that_opens_its_words_and_replace_says_what_it_does() {
+    let mut rt = scene("suggested-updated");
+    let all = drawn(&rt);
+    assert!(all.contains("Draft updated") && all.contains("Your message is unchanged."), "{all}");
+    assert!(rt.find("suggested-preview").is_none(), "its words wait for a press");
+    assert!(rt.find("suggestion-design-review-next-steps").is_none(), "the line stands in the rows' place");
+    let act = element(&rt, "suggested-change-act");
+    assert_eq!(act.help.as_deref(), Some("Replace your message with the updated draft. Nothing is sent."));
+    assert_eq!(act.label.as_deref(), Some("Replace your message with the updated draft"));
+    assert_eq!(element(&rt, "suggested-change-keep").help.as_deref(), Some("Keep your message"));
+    tap(&mut rt, "suggested-change-line");
+    settle(&mut rt);
+    let preview = element(&rt, "suggested-preview");
+    let words: String = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", preview.path))).filter_map(|e| e.text).collect::<Vec<_>>().join(" ");
+    assert!(words.contains("ready by Friday"), "{words}");
+    tap(&mut rt, "suggested-change-line");
+    settle(&mut rt);
+    assert!(rt.find("suggested-preview").is_none(), "pressed again, put away");
+    tap(&mut rt, "suggested-change-act");
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).text().contains("ready by Friday"));
+    assert!(rt.find("suggested-change").is_none());
+}
+
+#[test]
+fn a_withdrawn_draft_is_said_with_clear_and_keep() {
+    let mut rt = scene("suggested-withdrawn");
+    let all = drawn(&rt);
+    assert!(all.contains("Draft withdrawn") && all.contains("Your message is unchanged."), "{all}");
+    let act = element(&rt, "suggested-change-act");
+    assert_eq!(act.help.as_deref(), Some("Clear your message. Nothing is sent."));
+    tap(&mut rt, "suggested-change-keep");
+    settle(&mut rt);
+    assert!(rt.find("suggested-change").is_none());
+    assert!(!rt.state.composer(Pane::Main).text().is_empty(), "the message is kept");
+    let mut rt = scene("suggested-withdrawn");
+    tap(&mut rt, "suggested-change-act");
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).text().is_empty(), "Clear empties the box");
+}
+
+// C18: the line that takes a note for a draft's writer.
+
+#[test]
+fn the_feedback_line_asks_by_outcome_and_says_what_its_buttons_do() {
+    let mut s = fixtures();
+    s.open(Pane::Main, DESIGN_REVIEW, None);
+    s.focus_composer(Pane::Main);
+    let (s, _net) = teams_rune::testing::online_as(s, teams_rune::Role::Live);
+    let mut rt = runtime(s);
+    settle(&mut rt);
+    rt.update(|s, _| s.receive_draft_feed(feed()));
+    settle(&mut rt);
+    tap(&mut rt, "suggestion-dismiss-design-review-next-steps");
+    settle(&mut rt);
+    let all = drawn(&rt);
+    assert!(all.contains("Draft dismissed"), "{all}");
+    // (What its field asks, "What was wrong with it? (optional)", is a
+    // placeholder, which the tree does not hold: seen in its picture.)
+    assert!(rt.find("draft-feedback-text").is_some());
+    let send = element(&rt, "draft-feedback-send");
+    assert_eq!(send.help.as_deref(), Some("Send this note to Design Assistant. Nothing is posted in the chat."));
+    assert_eq!(send.label.as_deref(), Some("Send your feedback on this draft to Design Assistant"));
+    assert_eq!(element(&rt, "draft-feedback-close").help.as_deref(), Some("Close without sending feedback"));
+    // More than a feed takes: said beside the field.
+    assert!(rt.find("draft-feedback-limit").is_none());
+    rt.update(|s, _| s.composer_mut(Pane::Main).draft_feedback_text = rune::TextEdit::new(&"long ".repeat(1100)));
+    settle(&mut rt);
+    assert_eq!(text_of(&rt, "draft-feedback-limit"), "Only the first 5000 characters are sent");
+    // The cross puts the line away, the keyboard back in the box.
+    tap(&mut rt, "draft-feedback-close");
+    settle(&mut rt);
+    assert!(rt.find("draft-feedback").is_none() && rt.state.composer(Pane::Main).edit.focused);
+}

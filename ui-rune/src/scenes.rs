@@ -645,7 +645,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     }),
     // A send the service refused: the toast says what failed, why and
     // the service's codes, with Copy for its answer whole.
-    ("composer-refused", |s| {
+    ("toast-failure", |s| {
         *s = compose();
         s.svc.offline_mode = teams_core::api::Mode::Live;
         s.composer_mut(Pane::Main).set_text("Is the build green?");

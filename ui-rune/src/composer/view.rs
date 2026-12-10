@@ -337,7 +337,7 @@ fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     // with no way to read the rest.
     let label = text(line.clone()).key("composer-hint").font(k.ty.small).color(tint).max_lines(2);
     let label = if line.is_empty() { label } else { label.help(line) };
-    col().ml(10.0).grow(1.0).min_w(0.0).child(label)
+    col().ml(10.0).mr(10.0).grow(1.0).min_w(0.0).child(label)
 }
 
 /// The box's markdown as it will look: each span of the send's rules

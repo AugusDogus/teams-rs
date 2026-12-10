@@ -54,10 +54,11 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let composer = s.composer(pane);
     let drafts = s.suggestion_list(pane);
     let warning = inbox.changes.get(id);
+    let source = inbox.feed.as_ref().map_or("Draft feed", |feed| feed.source.as_str());
     let feedback = composer
         .draft_feedback
         .as_ref()
-        .map(|note| feedback_row(pane, note, &composer.draft_feedback_text, t));
+        .map(|note| feedback_row(pane, note, &composer.draft_feedback_text, source, t));
     if drafts.is_empty() && warning.is_none() && feedback.is_none() {
         return None;
     }
@@ -73,12 +74,13 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     if let Some(note) = feedback {
         panel = panel.child(note);
     }
-    if let Some(change) = warning {
-        panel = panel.child(change_row(pane, change, t));
-    }
-    let source = inbox.feed.as_ref().map_or("Draft feed", |feed| feed.source.as_str());
     let channel = id.contains("@thread.tacv2") && pane != Pane::Thread;
-    if drafts.len() > 1 {
+    if let Some(change) = warning {
+        // The draft in this box, changed or withdrawn at its source since
+        // its words were edited here: said in the rows' place, as the
+        // GPUI app's, until it is answered.
+        panel = panel.child(change_row(s, pane, change, t));
+    } else if drafts.len() > 1 {
         // Several: every one a row, in the order to send them, the one
         // pressed shown whole under its row (the first until one is).
         let shown = (!composer.suggestions_folded).then(|| composer.previewed_suggestion.as_deref().filter(|id| drafts.iter().any(|draft| draft.id == *id)).unwrap_or(drafts[0].id.as_str()));
@@ -100,7 +102,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
                     .child(el().w(2.0).pin(Some(0.0), Some(5.0), None, Some(5.0)).radius(1.0).fill(t.accent_text))
                     .child(line)
                     .child(el().h(1.0).ml(26.0).mr(8.0).fill(t.kit.c.border_muted))
-                    .child(preview(draft, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
+                    .child(preview(s, draft, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
             } else {
                 card.child(line)
             });
@@ -110,7 +112,7 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     } else if let Some(first) = drafts.first() {
         panel = panel.child(draft_row(s, first, pane, source, channel, t));
         if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
-            panel = panel.child(preview(first, t));
+            panel = panel.child(preview(s, first, t).pl(24.0).pr(8.0));
         }
     }
     Some(super::super::view::attached_banner(t, panel))
@@ -286,23 +288,57 @@ fn draft_row(s: &Teams, draft: &SuggestedDraft, pane: Pane, source: &str, channe
         .child(dismiss_button(pane, draft, source, t))
 }
 
-fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
-    let (label, control) = match change {
-        Change::Updated(_) => ("The suggested draft was updated", "Replace"),
-        Change::Withdrawn { .. } => ("The suggested draft was withdrawn", "Clear"),
+/// The line over a box whose draft its feed has changed or withdrawn
+/// since the words were edited there (the GPUI app's
+/// `render_suggested_changed` and `render_suggested_withdrawn`). Changed:
+/// pressed, it shows the changed words; Replace puts them in place of
+/// what the box has, the cross keeps what the box has. Withdrawn: Clear
+/// empties the box, the cross keeps it.
+fn change_row(s: &Teams, pane: Pane, change: &Change, t: &Look) -> El {
+    let k = &t.kit;
+    let (said, control, does, tip) = match change {
+        Change::Updated(_) => ("Draft updated", "Replace", "Replace your message with the updated draft", "Replace your message with the updated draft. Nothing is sent."),
+        Change::Withdrawn { .. } => ("Draft withdrawn", "Clear", "Clear your message", "Clear your message. Nothing is sent."),
     };
-    let replace = action(control, ButtonVariant::Outline, t).on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, true));
-    let keep = cross("Keep your message", "Keep your message", t).on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, false));
-    let mut panel = col().key("suggested-change").gap(4.0).child(
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(text(label).font(t.kit.ty.ui_medium).color(t.text).grow(1.0).min_w(0.0).wrap())
-            .child(replace)
-            .child(keep),
-    );
-    if let Change::Updated(draft) = change {
-        panel = panel.child(preview(draft, t));
+    let act = Button::new(control)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .help(tip)
+        .on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, true))
+        .build(k)
+        .label(does);
+    let act = chrome::keeps_focus(act).key("suggested-change-act");
+    let keep = cross("Keep your message", "Keep your message", t).key("suggested-change-keep").on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, false));
+    let line = row()
+        .key("suggested-change-line")
+        .min_h(24.0)
+        .pl(6.0)
+        .gap(4.0)
+        .items_center()
+        .grow(1.0)
+        .min_w(0.0)
+        .radius(k.radius.md)
+        .child(icon(&icons::NOTEBOOK_PEN, 14.0).color(t.secondary))
+        .child(text(said).font(k.ty.text_xsmall_medium).color(t.text).shrink_by(0.0))
+        .child(text("Your message is unchanged.").font(k.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0));
+    let mut panel = col().key("suggested-change").w_full();
+    match change {
+        Change::Updated(draft) => {
+            let open = s.composer(pane).previewed_suggestion.as_deref() == Some(draft.id.as_str());
+            let id = draft.id.clone();
+            let line = k
+                .interactive(line.role("button").label("Draft updated since you edited it. Show the updated draft").expanded(open))
+                .child(icon(if open { &icons::component::CHEVRON_DOWN } else { &icons::CHEVRON_UP }, 13.0).color(t.tertiary))
+                .on_press(move |s: &mut Teams| {
+                    let composer = s.composer_mut(pane);
+                    composer.previewed_suggestion = (composer.previewed_suggestion.as_deref() != Some(id.as_str())).then(|| id.clone());
+                });
+            panel = panel.child(row().gap(4.0).items_center().child(line).child(act).child(keep));
+            if open {
+                panel = panel.child(preview(s, draft, t).pl(24.0).pr(8.0).pt(2.0).pb(6.0));
+            }
+        }
+        Change::Withdrawn { .. } => panel = panel.child(row().gap(4.0).items_center().child(line).child(act).child(keep)),
     }
     panel
 }
@@ -313,19 +349,42 @@ fn change_row(pane: Pane, change: &Change, t: &Look) -> El {
 /// a list point by point was `> ` lines among plain ones in one grey, and
 /// Augie asked which was which (2026-12-10). None of them while the
 /// screen is being shown to others, as the GPUI app's.
-fn preview(draft: &SuggestedDraft, t: &Look) -> El {
+fn preview(s: &Teams, draft: &SuggestedDraft, t: &Look) -> El {
+    let k = &t.kit;
+    // A channel's draft that answers nothing is a post of its own, and
+    // says so in a line: pressed, it has no thread to open, which "New
+    // post" on its row alone did not get across (the GPUI app's
+    // `render_suggested_preview`).
+    let new_post = (draft.reply_to.is_none() && teams_model::is_channel(&draft.conversation)).then(|| {
+        let channel = s.m.read().sidebar.title_of(&draft.conversation).map_or_else(|| "this channel".to_owned(), |title| t.shown(title).into_owned());
+        let note = format!("A new post for {channel}, not a reply: no thread exists for it yet. Insert puts it in \"Start a new post\" below.");
+        text(note).key("suggested-new-post").font(k.ty.text_xsmall).color(t.secondary).wrap().pb(6.0)
+    });
     let words = if t.streamer {
-        text("Hidden while the screen is being shown.").key("suggested-hidden").font(t.kit.ty.text_xsmall).color(t.secondary).wrap()
+        text("Hidden while the screen is being shown.").key("suggested-hidden").font(k.ty.text_xsmall).color(t.secondary).wrap()
     } else {
         let html = teams_core::util::compose_html(draft.text.trim());
         crate::html_view::piece(&html, &mut crate::html_view::Ctx::new(t, t.text, "suggested-words"))
     };
+    // The files it comes with, by name (none of them while the screen is
+    // shown).
+    let files = (!draft.attachments.is_empty() && !t.streamer).then(|| {
+        let names: Vec<&str> = draft.attachments.iter().map(|file| file.name.as_str()).collect();
+        row()
+            .key("suggested-files")
+            .pt(6.0)
+            .gap(5.0)
+            .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary).mt(2.0))
+            .child(text(names.join(", ")).font(k.ty.text_xsmall).color(t.secondary).wrap().grow(1.0).min_w(0.0))
+    });
     col()
         .key("suggested-preview")
         .w_full()
         .max_h(PREVIEW_MAX_H)
         .scroll(rune::ScrollSpec { stick_bottom: false })
+        .children(new_post)
         .child(words)
+        .children(files)
 }
 
 fn action(label: &'static str, variant: ButtonVariant, t: &Look) -> El {
@@ -343,17 +402,24 @@ fn cross(label: impl Into<String>, tip: impl Into<String>, t: &Look) -> El {
     )
 }
 
-fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, t: &Look) -> El {
-    let label = match note.outcome {
-        Outcome::Done => "Draft sent",
-        Outcome::Dismissed => "Draft dismissed",
+/// The line over the box of a chat whose draft was just sent or
+/// dismissed (the GPUI app's `render_suggested_note`): what became of the
+/// draft, a field for a note to its writer, a button that sends it to the
+/// feed, and a cross.
+fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &str, t: &Look) -> El {
+    let k = &t.kit;
+    let (mark, label, asks): (&'static rune::Icon, _, _) = match note.outcome {
+        Outcome::Done => (&icons::CHECK, "Draft sent", "Anything to do differently next time? (optional)"),
+        Outcome::Dismissed => (&icons::MESSAGE_SQUARE, "Draft dismissed", "What was wrong with it? (optional)"),
     };
+    let written = edit.text.trim();
+    let (ready, long) = (!written.is_empty() && !note.sending, written.chars().count() > teams_core::draft_feed::FEEDBACK_LIMIT);
     let field = TextInput::new(edit)
         .label("Draft feedback")
         .plain()
         .width(None)
-        .text_style(t.kit.ty.ui)
-        .placeholder("Feedback for the draft writer")
+        .text_style(k.ty.ui)
+        .placeholder(asks)
         .on_key(move |s: &mut Teams, key, _| match key.key {
             Key::Tab => true,
             Key::Escape => {
@@ -365,24 +431,38 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, t: &Look) -
         })
         .on_edit(move |s: &mut Teams| &mut s.composer_mut(pane).draft_feedback_text)
         .on_submit(move |s: &mut Teams, _| s.send_draft_feedback(pane))
-        .build(&t.kit)
+        .build(k)
         .key("draft-feedback-text")
         .grow(1.0)
         .min_w(0.0);
-    let submit = Button::new("Send feedback")
+    let submit = Button::new(if note.sending { "Sending…" } else { "Send feedback" })
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .disabled(note.sending || edit.text.trim().is_empty())
+        .disabled(!ready)
+        .help(format!("Send this note to {source}. Nothing is posted in the chat."))
         .on_press(move |s: &mut Teams| s.send_draft_feedback(pane))
-        .build(&t.kit);
+        .build(k)
+        .label(format!("Send your feedback on this draft to {source}"))
+        .key("draft-feedback-send");
+    let close = cross("Close without sending feedback", "Close without sending feedback", t).key("draft-feedback-close").on_press(move |s: &mut Teams| {
+        // (The keyboard goes back to the box under it.)
+        s.composer_mut(pane).draft_feedback = None;
+        s.focus_composer(pane);
+    });
     row()
         .key("draft-feedback")
+        .min_h(24.0)
+        .pl(6.0)
         .gap(6.0)
         .items_center()
-        .child(text(label).font(t.kit.ty.ui_medium).color(t.text))
+        .child(icon(mark, 14.0).color(t.secondary))
+        .child(text(label).font(k.ty.text_xsmall_medium).color(t.text).shrink_by(0.0))
         .child(field)
+        .children(long.then(|| {
+            text(format!("Only the first {} characters are sent", teams_core::draft_feed::FEEDBACK_LIMIT)).key("draft-feedback-limit").font(k.ty.text_xsmall).color(t.secondary).shrink_by(0.0)
+        }))
         .child(submit)
-        .child(cross("Close without sending feedback", "Close without sending feedback", t).on_press(move |s: &mut Teams| s.composer_mut(pane).draft_feedback = None))
+        .child(close)
 }
 
 pub fn settings(s: &Teams, t: &Look) -> El {

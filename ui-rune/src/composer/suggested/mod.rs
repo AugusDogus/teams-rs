@@ -713,18 +713,31 @@ impl Teams {
             return false;
         };
         let request_id = id.clone();
+        let name = self.m.read().compose.suggested.feed.as_ref().map_or_else(|| "the draft feed".to_owned(), |feed| feed.source.clone());
         self.svc.spawn(
             move |_| async move { source.report(&request_id, outcome, &told).await },
             move |s, result, _| {
-                if feedback && s.composer(pane).draft_feedback.as_ref().is_some_and(|note| note.id == id) {
-                    if result.is_ok() {
-                        s.composer_mut(pane).draft_feedback = None;
-                        s.focus_composer(pane);
-                    } else if let Some(note) = &mut s.composer_mut(pane).draft_feedback {
-                        note.sending = false;
+                // A note on a draft: said either way, as the GPUI app's
+                // (`send_suggested_note`).
+                if feedback {
+                    let standing = s.composer(pane).draft_feedback.as_ref().is_some_and(|note| note.id == id);
+                    match &result {
+                        Ok(()) => {
+                            if standing {
+                                s.composer_mut(pane).draft_feedback = None;
+                                s.focus_composer(pane);
+                            }
+                            s.show_toast(pane, format!("Your feedback was sent to {name}."));
+                        }
+                        Err(error) => {
+                            let kept = if standing { "It is still where you typed it; Send feedback tries again." } else { "It was not kept." };
+                            if let Some(note) = s.composer_mut(pane).draft_feedback.as_mut().filter(|note| note.id == id) {
+                                note.sending = false;
+                            }
+                            s.show_toast(pane, format!("Your feedback was not sent to {name}: {error}.\n{kept}"));
+                        }
                     }
-                }
-                if let Err(error) = result {
+                } else if let Err(error) = result {
                     s.show_toast(pane, format!("Could not report the draft outcome to its feed ({error})."));
                 }
                 true
