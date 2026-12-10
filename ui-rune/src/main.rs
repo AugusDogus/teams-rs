@@ -33,8 +33,12 @@ fn main() {
         teams_core::link_handoff::open_at_launch(link);
     }
     teams_core::store::set_read_only(true);
-    // Its own log, teams-rune.log beside the GPUI app's teams.log.
-    teams_core::logging::init_at("teams-rune.log", teams_rune::LOG_TARGETS);
+    // Its own log, teams-rune.log beside the GPUI app's teams.log; a test
+    // copy's (a headless snapshot, an observer beside the live app) is
+    // teams-rune-test.log, so the log of the app the user runs holds only
+    // what that app did.
+    let test_copy = std::env::var_os("TEAMS_NO_PERSIST").is_some();
+    teams_core::logging::init_at(if test_copy { "teams-rune-test.log" } else { "teams-rune.log" }, teams_rune::LOG_TARGETS);
     // TLS takes ring, as the GPUI app pins it (one already installed stays).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mode = match teams_rune::mode::decide() {

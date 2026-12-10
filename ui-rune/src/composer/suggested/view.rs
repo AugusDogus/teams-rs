@@ -390,10 +390,6 @@ fn preview(s: &Teams, draft: &SuggestedDraft, t: &Look) -> El {
         .children(files)
 }
 
-fn action(label: &'static str, variant: ButtonVariant, t: &Look) -> El {
-    chrome::keeps_focus(Button::new(label).variant(variant).control_size(ControlSize::Small).build(&t.kit))
-}
-
 fn cross(label: impl Into<String>, tip: impl Into<String>, t: &Look) -> El {
     chrome::keeps_focus(
         IconButton::new(&crate::icons::X)
@@ -468,53 +464,51 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .child(close)
 }
 
-pub fn settings(s: &Teams, t: &Look) -> El {
+/// What Settings, Agents shows of the draft feed, as the GPUI app's rows
+/// do: the address's field, the token's, what the feed last said, and
+/// Save.
+pub struct FeedSettings {
+    pub address: El,
+    pub token: El,
+    pub status: String,
+    pub save: El,
+}
+
+pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
     let ui = &s.ui.settings;
     let model = s.m.read();
     let inbox = &model.compose.suggested;
-    let status = if let Some(problem) = &inbox.problem {
-        format!("Could not read the draft feed ({problem}).")
-    } else if let Some(feed) = &inbox.feed {
-        format!("Connected to {}. {} suggested drafts.", feed.source, feed.drafts.len())
-    } else if inbox.source.is_some() {
-        "Waiting for the draft feed.".into()
-    } else {
-        "A draft feed can suggest messages for you to review.".into()
+    let status = match (&inbox.source, &inbox.problem, &inbox.feed) {
+        (None, ..) => "Off. Give a feed's address to have its drafts shown over the chats they are for.".to_owned(),
+        (Some(_), Some(problem), _) => problem.clone(),
+        (Some(source), None, None) => format!("Asking {}.", source.url),
+        (Some(_), None, Some(feed)) => {
+            let waiting = feed.drafts.iter().filter(|draft| !inbox.settled.contains(&draft.id) && !inbox.in_box.values().any(|placed| placed == &draft.id)).count();
+            let from = if feed.source.is_empty() { "The feed" } else { feed.source.as_str() };
+            format!("{from} lists {waiting} draft{} to use.", if waiting == 1 { "" } else { "s" })
+        }
     };
-    col()
-        .key("draft-feed-settings")
-        .gap(8.0)
-        .w_full()
-        .padding(12.0)
-        .radius(t.kit.radius.lg)
-        .border(1.0, t.kit.c.border_base)
-        .child(text("Draft feed").font(t.kit.ty.ui_medium).color(t.text))
-        .child(text(status).font(t.kit.ty.small).color(t.secondary).wrap())
-        .child(config_field(&ui.draft_feed_url, "Feed address", false, t, |ui| {
-            &mut ui.draft_feed_url
-        }))
-        .child(config_field(&ui.draft_feed_token, "Feed token", true, t, |ui| {
-            &mut ui.draft_feed_token
-        }))
-        .child(
-            row()
-                .justify_end()
-                .child(action("Save feed", ButtonVariant::Outline, t).on_press(|s: &mut Teams| s.configure_draft_feed())),
-        )
+    FeedSettings {
+        address: config_field(&ui.draft_feed_url, "Feed address", "https://example.com/drafts", false, t, |ui| &mut ui.draft_feed_url),
+        token: config_field(&ui.draft_feed_token, "Token", "Token", true, t, |ui| &mut ui.draft_feed_token),
+        status,
+        save: Button::new("Save").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(|s: &mut Teams| s.configure_draft_feed()).build(&t.kit).key("draft-feed-save").label("Save the draft feed"),
+    }
 }
 
 fn config_field(
     edit: &TextEdit,
     label: &'static str,
+    placeholder: &'static str,
     secure: bool,
     t: &Look,
     lens: fn(&mut crate::settings::SettingsUi) -> &mut TextEdit,
 ) -> El {
     let field = TextInput::new(edit)
-        .width(None)
+        .width(Some(260.0))
         .text_style(t.kit.ty.ui)
         .label(label)
-        .placeholder(label)
+        .placeholder(placeholder)
         .on_edit(move |s: &mut Teams| lens(&mut s.ui.settings));
     let field = if secure { field.secure() } else { field };
     field.build(&t.kit)

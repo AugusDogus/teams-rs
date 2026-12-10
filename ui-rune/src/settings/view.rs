@@ -509,7 +509,14 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         .gap(20.0)
         .child(section(t, "Server", server_rows))
         .child(col().w_full().gap(8.0).child(heading(t, "Connected agents")).child(connected))
-        .child(crate::composer::suggested::settings(s, t))
+        .child(section(t, "Draft feed", {
+            let feed = crate::composer::suggested::settings(s, t);
+            vec![
+                setting_row(t, "draft-feed-address", "Feed address", "A service that lists messages suggested for your chats. Each one shows over the chat it is for, to use or dismiss; nothing is sent for you. Leave empty for none.", feed.address),
+                setting_row(t, "draft-feed-token", "Token", "Sent to that address alone, and kept in your config folder, readable only by you.", feed.token),
+                setting_row(t, "draft-feed-status", "Status", feed.status, feed.save),
+            ]
+        }))
 }
 
 impl Teams {
