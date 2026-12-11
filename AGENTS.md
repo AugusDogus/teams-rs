@@ -520,6 +520,46 @@ sent with its id (the one the push then named) and the line after it,
 Tab, and Escape. Not seen: Studio's own feed taking a note, the line in
 the thread and meeting panes, and a note longer than the limit.
 
+A draft in its box keeps its files in step with the feed
+(`keep_suggestion_files`, `settle_suggestion_files` in the Rune app's
+`composer/suggested/mod.rs`, since 2026-12-11). Until then they were
+fetched at Insert alone, and staged files are kept in memory alone, so:
+a draft the feed gave its pictures after it had gone in kept none
+(Augie, of five screenshots Studio attached a minute after the draft's
+first words: "seems like the images aren't attached that I asked for"),
+and after a restart a box held its draft's `[image N]` words with no
+pictures behind them, which a send would have posted as those words.
+Now, each time the feed is asked, the draft in the open chat's box is
+held against what this run staged for it: with nothing staged and a
+token for each picture in the words, the pictures go back behind their
+tokens; with nothing staged and no tokens, they are set after the words
+as Insert sets them; where the feed's files changed and the box is as
+the draft was put, the draft goes in afresh; where the box was edited,
+the line over it says the draft was updated and Replace brings words
+and files both. A send pressed while files are being fetched waits and
+says so. Files that cannot be had are said once and asked for again
+every fifteen seconds. Seen in an observer copy of Augie's own account
+against Studio's feed: the chat's box restored from disk with its five
+pictures fetched back (nothing sent); and against a stand-in feed in
+the notes chat: five pictures of 0.4 to 2.5 MB inserted, sent, and the
+note deleted. The GPUI app has none of this.
+
+The same morning's crash was the box pushed out of its pane: five
+pictures in a narrow or short pane stand a row each, their banner grew
+taller than the pane had room for, and the box under it went out under
+the pane's foot. rune (fac59e4) goes down drawing a text field wholly
+outside its clip: its spelling pass slices the text by the bytes of the
+paragraphs shown, which are none, from past the text's end to 0 ("byte
+range starts at 788 but ends at 0", read out of the core's memory; the
+core's own trace is winit's teardown after the panic, `wl_proxy_destroy`
+on a session-lock global). The banners over a box now give way to it
+(`composer::view`'s `composer-banners`: they shrink and scroll, and the
+composer is no taller than its pane), checked at seven window sizes that
+went down before (`draft_feed.rs`). A panic is now written to the log
+before the process goes (`main.rs`); that one left no line anywhere.
+Upstream's field painter has since been rewritten; whether it still
+slices so has not been looked at, and the pin is unchanged.
+
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;
 `TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a
