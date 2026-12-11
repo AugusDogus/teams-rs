@@ -234,3 +234,169 @@ fn several_drafts_are_listed_in_the_order_of_the_messages_they_answer_and_swap_i
     settle(&mut rt);
     assert_eq!(box_text(&rt), "Words for everyone, and mine.\n\nWords for Lena.");
 }
+
+/// A feed with one draft for the design review that comes with five
+/// pictures, its words the shape of the one Augie's app went down on
+/// (2026-12-11): paragraphs, two links, a list, 788 bytes with its tokens.
+fn with_pictures() -> Feed {
+    let files: Vec<String> = (1..=5).map(|n| format!(r#"{{"id":"f{n}","name":"shot-{n}.png","content_type":"image/png","size":4641,"url":"https://feed.example/api/feed/d-pics/files/f{n}"}}"#)).collect();
+    let text = "Next round on the photo labels is up on the new design with the tagged photos and their matched originals, as asked.\\n\\nOverview - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/overview-of-the-thing\\nMedia gallery - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/media-gallery-of-the-thing\\n\\n- Everything rendered full-width under the photo, with nothing cut on the phone layouts now.\\n- Gallery tiles keep their before-and-after in a wide lightbox, and the labels sit over each one cleanly.\\n- Downloading 3x works where it did not before.\\n\\nAttached are desktop and phone screenshots plus mockups for the download page and the original photo page as well.";
+    Feed::parse(&format!(r#"{{"version":1,"source":"Fixture feed","drafts":[{{"id":"d-pics","conversation":"{DESIGN_REVIEW}","text":"{text}","attachments":[{}]}}]}}"#, files.join(","))).unwrap_or_else(|error| panic!("draft fixture: {error}"))
+}
+
+fn five_pictures() -> Vec<Vec<u8>> {
+    (0..5).map(|n| teams_rune::fixture_art::landscape(&format!("fx-shot-{n}"), 60, 30)).collect()
+}
+
+/// The design review open in a window of `size`, its box focused, sends
+/// taken as the live copy's.
+fn composer_sized(size: (f32, f32)) -> Runtime<Teams> {
+    let mut teams = fixtures();
+    teams.svc.offline_mode = teams_core::api::Mode::Live;
+    teams.m.write().me = teams_rune::testing::fixture_me();
+    teams.open(Pane::Main, DESIGN_REVIEW, None);
+    teams.focus_composer(Pane::Main);
+    let mut rt = teams_rune::testing::runtime_sized(teams, size);
+    settle(&mut rt);
+    rt
+}
+
+/// The box's own viewport (its text scrolls inside it).
+fn box_viewport(rt: &Runtime<Teams>) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some("scroll") && e.path.contains("composer")).map(|e| e.rect).unwrap_or_else(|| panic!("no box"))
+}
+
+#[test]
+fn a_draft_with_five_pictures_goes_in_with_them_and_the_box_stays_in_view_at_any_size() {
+    // Augie's crash of 2026-12-11: the five pictures' banner stood taller
+    // than a short or narrow pane had room for and pushed the box out
+    // under its foot, and rune went down drawing a text field wholly
+    // outside its clip ("byte range starts at 788 but ends at 0"), taking
+    // the app with it. At every size here that happened before the
+    // banners gave way to the box.
+    for size in [(1100.0, 760.0), (1100.0, 330.0), (900.0, 372.0), (700.0, 390.0), (640.0, 440.0), (560.0, 516.0), (560.0, 300.0)] {
+        let mut rt = composer_sized(size);
+        rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+        settle(&mut rt);
+        rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, "d-pics", five_pictures()));
+        settle(&mut rt);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let words = box_text(&rt);
+        assert!(words.ends_with("[image 1]\n[image 2]\n[image 3]\n[image 4]\n[image 5]"), "{size:?}: {words}");
+        assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 5, "{size:?}");
+        // The box is inside the pane, whatever the banners over it need.
+        let (pane, viewport) = (element(&rt, "pane-main").rect, box_viewport(&rt));
+        assert!(viewport[1] >= pane[1] && viewport[1] + viewport[3] <= pane[1] + pane[3] + 0.5, "{size:?}: the box {viewport:?} in its pane {pane:?}");
+        // Enter sends it: the box empties, and the window draws on.
+        press(&mut rt, Key::Enter, Mods::default());
+        settle(&mut rt);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(box_text(&rt), "", "{size:?}");
+        assert!(rt.state.composer(Pane::Main).sending.is_some(), "{size:?}");
+    }
+}
+
+/// [`with_pictures`]'s draft as the feed had it before its files were
+/// attached: the same words, no files.
+fn without_pictures() -> Feed {
+    let mut feed = with_pictures();
+    feed.drafts[0].attachments.clear();
+    feed
+}
+
+const TOKENS: &str = "[image 1]\n[image 2]\n[image 3]\n[image 4]\n[image 5]";
+
+#[test]
+fn a_draft_given_its_pictures_after_it_went_in_gets_them_in_its_box() {
+    // Augie, 2026-12-11: "seems like the images aren't attached that I
+    // asked for". The feed gave the draft its five pictures a minute
+    // after it had gone into his box, and the box kept none.
+    let mut rt = composer_sized((1100.0, 760.0));
+    rt.update(|s, _| s.receive_draft_feed(without_pictures()));
+    settle(&mut rt);
+    rt.update(|s, _| s.insert_suggestion(Pane::Main, "d-pics"));
+    settle(&mut rt);
+    let words = box_text(&rt);
+    assert!(!words.contains("[image") && rt.state.composer(Pane::Main).staged.images.is_empty());
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none(), "nothing is owed a draft with no files");
+    // The feed's next list has them: the box is owed them, and they go in
+    // after its words, as Insert would have set them.
+    rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+    settle(&mut rt);
+    assert_eq!(rt.state.suggestion_files_owed(Pane::Main).map(|draft| draft.attachments.len()), Some(5));
+    rt.update(|s, _| s.give_suggestion_files(Pane::Main, five_pictures()));
+    settle(&mut rt);
+    assert_eq!(box_text(&rt), format!("{words}\n{TOKENS}"));
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 5);
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none(), "and the box is in step");
+    assert!(rt.find("suggested-change").is_none(), "nothing to ask: nothing of the reader's was in the way");
+}
+
+#[test]
+fn a_draft_left_in_its_box_over_a_restart_gets_its_pictures_back_behind_their_tokens() {
+    let mut rt = composer_sized((1100.0, 760.0));
+    rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+    settle(&mut rt);
+    rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, "d-pics", five_pictures()));
+    settle(&mut rt);
+    let words = box_text(&rt);
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none());
+    // Started again: the words and whose they are come back from disk,
+    // the pictures do not (a send then posted "[image 1]" as words).
+    rt.update(|s, _| s.forget_staged_as_a_restart_does(Pane::Main));
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).staged.images.is_empty());
+    assert_eq!(rt.state.suggestion_files_owed(Pane::Main).map(|draft| draft.id), Some("d-pics".to_owned()));
+    rt.update(|s, _| s.give_suggestion_files(Pane::Main, five_pictures()));
+    settle(&mut rt);
+    assert_eq!(box_text(&rt), words, "the words are left as they were");
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 5, "a picture behind each token");
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none());
+}
+
+#[test]
+fn a_drafts_changed_files_replace_the_ones_in_an_untouched_box_and_ask_over_an_edited_one() {
+    // The feed swaps the draft's five pictures for two others.
+    let fewer = || {
+        let mut feed = with_pictures();
+        feed.drafts[0].attachments.truncate(2);
+        for file in &mut feed.drafts[0].attachments {
+            file.url.push_str("-v2");
+        }
+        feed
+    };
+    let two = || five_pictures().into_iter().take(2).collect::<Vec<_>>();
+    // Untouched: the draft goes in afresh with the new ones.
+    let mut rt = composer_sized((1100.0, 760.0));
+    rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+    rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, "d-pics", five_pictures()));
+    settle(&mut rt);
+    rt.update(move |s, _| s.receive_draft_feed(fewer()));
+    settle(&mut rt);
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_some());
+    rt.update(move |s, _| s.give_suggestion_files(Pane::Main, two()));
+    settle(&mut rt);
+    assert!(box_text(&rt).ends_with("as well.\n[image 1]\n[image 2]"), "{}", box_text(&rt));
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 2);
+    assert!(rt.find("suggested-change").is_none());
+    // Edited by hand: nothing is taken or added, and the line over the
+    // box says the draft was updated.
+    let mut rt = composer_sized((1100.0, 760.0));
+    rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+    rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, "d-pics", five_pictures()));
+    settle(&mut rt);
+    press(&mut rt, Key::Text("!".to_owned()), Mods::default());
+    let edited = box_text(&rt);
+    rt.update(move |s, _| s.receive_draft_feed(fewer()));
+    settle(&mut rt);
+    rt.update(move |s, _| s.give_suggestion_files(Pane::Main, two()));
+    settle(&mut rt);
+    assert_eq!(box_text(&rt), edited);
+    assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 5);
+    assert!(rt.find("suggested-change").is_some(), "the reader is asked");
+    assert!(rt.state.suggestion_files_owed(Pane::Main).is_none(), "and nothing is fetched again meanwhile");
+}

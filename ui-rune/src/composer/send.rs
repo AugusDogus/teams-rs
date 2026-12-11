@@ -41,6 +41,9 @@ pub enum Sending {
 
 /// What the line under the box says to a send while one that failed is
 /// still offered for Retry.
+/// What the box says of a send pressed while its draft's files are being
+/// fetched.
+pub const WAIT_FOR_FILES: &str = "Getting the draft's attachments. Send again once they are in; nothing was sent.";
 pub const WAIT_FOR_FAILED: &str = "Your last message wasn't sent: retry it or close its toast first. Your text is still here.";
 
 /// The notice while a forward is on its way.
@@ -116,6 +119,12 @@ impl Teams {
                 let id = e.id.clone();
                 self.request_message_delete(pane, &id, false);
             }
+            return false;
+        }
+        // A draft's files on their way in are waited for: sent now, the
+        // message would go with its `[image N]` words and no pictures.
+        if c.fetching_suggestion.is_some() {
+            self.composer_mut(pane).note = Some(Note::Problem(WAIT_FOR_FILES.to_owned()));
             return false;
         }
         let editing = matches!(c.context, Context::Edit(_));

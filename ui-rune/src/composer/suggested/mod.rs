@@ -21,6 +21,9 @@ pub use view::{card, hint, settings};
 const IN_BOX: &str = "suggested-in-box.json";
 const PLACED: &str = "suggested-placed.json";
 const INTERVAL: Duration = Duration::from_secs(10);
+/// How long before a box's draft's files are asked for again after they
+/// could not be had.
+const FILES_RETRY: f64 = 15.0;
 
 #[derive(Default)]
 pub struct Suggested {
@@ -38,6 +41,14 @@ pub struct Suggested {
     placed: HashMap<String, String>,
     displaced: HashMap<String, String>,
     changes: HashMap<String, Change>,
+    /// The draft whose files this run put in each conversation's box, and
+    /// which files: what [`Teams::keep_suggestion_files`] holds against
+    /// the feed's. Kept in memory alone, as staged files are: after a
+    /// restart a box holds its draft's words and none of its files.
+    staged_files: HashMap<String, (String, Vec<DraftFile>)>,
+    /// The files of a box's draft that could not be had, and when: asked
+    /// for again after [`FILES_RETRY`], said once.
+    files_refused: HashMap<String, (String, Vec<DraftFile>, f64)>,
     /// Streamer mode as the sidebar's rows were last made: they say
     /// nothing of a draft's words while it is on.
     hidden: bool,
@@ -179,6 +190,7 @@ impl Teams {
         }
         for pane in Pane::ALL {
             changed |= self.settle_draft_reply(pane);
+            changed |= self.keep_suggestion_files(pane, now);
             changed |= self.expire_draft_feedback(pane, now, tx);
         }
         changed
@@ -489,6 +501,229 @@ impl Teams {
         }
     }
 
+    /// The draft in `pane`'s box whose files the box does not have as the
+    /// feed lists them: none staged (the app was started again, and
+    /// staged files are kept in memory alone; or the feed gave the draft
+    /// its files after it had gone in), or others than the feed's now.
+    #[doc(hidden)]
+    pub fn suggestion_files_owed(&self, pane: Pane) -> Option<SuggestedDraft> {
+        let conversation = self.open_id(pane)?;
+        let composer = self.composer(pane);
+        if composer.sending.is_some()
+            || composer.fetching_suggestion.is_some()
+            || composer.pending_suggestion.is_some()
+            || matches!(composer.context, Context::Edit(_))
+        {
+            return None;
+        }
+        let model = self.m.read();
+        let inbox = &model.compose.suggested;
+        // (A change already put to the reader waits on their answer.)
+        if inbox.changes.contains_key(&conversation) {
+            return None;
+        }
+        let id = inbox.in_box.get(&conversation)?;
+        let draft = inbox.find(id).filter(|draft| draft.is_for(&conversation))?;
+        match inbox.staged_files.get(&conversation) {
+            Some((held, files)) if held == id && *files == draft.attachments => None,
+            None if draft.attachments.is_empty() => None,
+            _ => Some(draft.clone()),
+        }
+    }
+
+    /// Keep the files of the draft in `pane`'s box in step with the feed:
+    /// what [`Self::suggestion_files_owed`] names is fetched and put in
+    /// ([`Self::settle_suggestion_files`]). Before 2026-12-11 a draft's
+    /// files were fetched at Insert alone: a draft given its pictures a
+    /// minute after it had gone in kept none (Augie: "seems like the
+    /// images aren't attached that I asked for"), and after a restart the
+    /// box had its `[image N]` words and no pictures, which a send would
+    /// have posted as those words. Whether anything changed.
+    fn keep_suggestion_files(&mut self, pane: Pane, now: f64) -> bool {
+        let Some(draft) = self.suggestion_files_owed(pane) else { return false };
+        let Some(conversation) = self.open_id(pane) else { return false };
+        let waiting = {
+            let model = self.m.read();
+            let inbox = &model.compose.suggested;
+            inbox.files_refused.get(&conversation).is_some_and(|(id, files, at)| *id == draft.id && *files == draft.attachments && now - at < FILES_RETRY)
+        };
+        if waiting {
+            return false;
+        }
+        if draft.attachments.is_empty() {
+            self.settle_suggestion_files(pane, &draft, Vec::new());
+            return true;
+        }
+        let Some(source) = self.m.read().compose.suggested.source.clone() else { return false };
+        let files = draft.attachments.clone();
+        self.composer_mut(pane).fetching_suggestion = Some(draft.id.clone());
+        let asked_of = conversation.clone();
+        let refused = (draft.id.clone(), draft.attachments.clone(), now);
+        let started = self.svc.spawn(
+            move |_| async move {
+                let mut fetched = Vec::with_capacity(files.len());
+                for file in files {
+                    let bytes = source.file(&file.url).await.map_err(|error| format!("{}: {error}", file.name))?;
+                    fetched.push((file, bytes));
+                }
+                Ok::<_, String>(fetched)
+            },
+            move |s, result, _| {
+                if s.open_id(pane).as_deref() != Some(&asked_of) || s.composer(pane).fetching_suggestion.as_deref() != Some(&draft.id) {
+                    return false;
+                }
+                s.composer_mut(pane).fetching_suggestion = None;
+                if s.m.read().compose.suggested.find(&draft.id) != Some(&draft) {
+                    return true;
+                }
+                match result {
+                    Ok(files) => s.settle_suggestion_files(pane, &draft, files),
+                    Err(error) => {
+                        log::warn!("draft {}: its files were not had: {error}", draft.id);
+                        let at = s.ui.clock.now();
+                        let first = s.m.write().compose.suggested.files_refused.insert(asked_of.clone(), (draft.id.clone(), draft.attachments.clone(), at)).is_none();
+                        if first {
+                            s.show_toast(pane, format!("The draft's attachments are not in your message yet: they could not be fetched ({error}). Trying again."));
+                        }
+                    }
+                }
+                true
+            },
+        );
+        if !started {
+            // Offline: asked again later, with nothing said.
+            self.composer_mut(pane).fetching_suggestion = None;
+            self.m.write().compose.suggested.files_refused.insert(conversation, refused);
+        }
+        started
+    }
+
+    /// `files` are the feed's for the draft in `pane`'s box, which did not
+    /// have them:
+    /// - none of the draft's were staged and the box's words still have a
+    ///   token for each picture with no picture behind it (the app was
+    ///   started again): the pictures go behind their tokens, the words
+    ///   left as they are;
+    /// - none were staged and the words name none (the feed gave the
+    ///   draft its files after it went in): each picture is set after the
+    ///   words, as Insert sets them;
+    /// - others were staged and the box is as the draft was put: the
+    ///   draft goes in afresh with these;
+    /// - anything else is the reader's own work: the line over the box
+    ///   says the draft was updated and offers Replace.
+    #[doc(hidden)]
+    pub fn settle_suggestion_files(&mut self, pane: Pane, draft: &SuggestedDraft, files: Files) {
+        let Some(conversation) = self.open_id(pane) else { return };
+        let (before, placed) = {
+            let model = self.m.read();
+            let inbox = &model.compose.suggested;
+            (inbox.staged_files.get(&conversation).filter(|(id, _)| *id == draft.id).map(|(_, files)| files.clone()), inbox.placed.get(&draft.id).cloned().unwrap_or_default())
+        };
+        let composer = self.composer(pane);
+        let words = composer.edit.text.clone();
+        let (staged_pictures, staged_others) = (composer.staged.images.len(), composer.staged.files.len());
+        let pictures = files.iter().filter(|(file, _)| file.is_picture()).count();
+        // The tokens the words have, counted from the first.
+        let tokens = (1..).take_while(|n| words.contains(&teams_core::util::image_token(*n))).count();
+        let orphans = tokens.saturating_sub(staged_pictures);
+        let as_put = |old: &[DraftFile]| {
+            let old_pictures = old.iter().filter(|file| file.is_picture()).count();
+            let mut expected = placed.trim().to_owned();
+            for n in 1..=old_pictures {
+                expected.push('\n');
+                expected.push_str(&teams_core::util::image_token(n));
+            }
+            words.trim() == expected && staged_pictures == old_pictures && staged_others == old.len() - old_pictures
+        };
+        enum Way {
+            Behind,
+            After,
+            Afresh,
+            Ask,
+        }
+        let way = match &before {
+            None if pictures > 0 && orphans == pictures => Way::Behind,
+            None if orphans == 0 => Way::After,
+            Some(old) if as_put(old) => Way::Afresh,
+            _ => Way::Ask,
+        };
+        match way {
+            Way::Ask => {
+                self.m.write().compose.suggested.changes.insert(conversation, Change::Updated(draft.clone()));
+                return;
+            }
+            Way::Afresh => {
+                let composer = self.composer_mut(pane);
+                composer.replace_text("");
+                composer.staged = Staged::default();
+                self.place_suggestion(ReplyTarget { pane, reply: None }, draft, files);
+                return;
+            }
+            Way::Behind | Way::After => {}
+        }
+        let given: Vec<DraftFile> = files.iter().map(|(file, _)| file.clone()).collect();
+        let mut attachments = Staged::default();
+        let mut text = words.trim_end().to_owned();
+        for (file, bytes) in files {
+            let picture = file.is_picture();
+            if !picture && self.composer(pane).staged.files.iter().any(|held| held.name.upload() == file.name) {
+                continue;
+            }
+            attachments.push_named(bytes, file.name, false, picture);
+            if picture && matches!(way, Way::After) {
+                text.push('\n');
+                text.push_str(&teams_core::util::image_token(staged_pictures + attachments.images.len()));
+            }
+        }
+        let composer = self.composer_mut(pane);
+        for mut image in attachments.images {
+            composer.staged_seq += 1;
+            image.id = format!("staged-{}-{}", pane.ix(), composer.staged_seq);
+            composer.staged.images.push(image);
+        }
+        composer.staged.files.extend(attachments.files);
+        if matches!(way, Way::After) && text != words {
+            composer.replace_text(&text);
+        }
+        {
+            let mut model = self.m.write();
+            let inbox = &mut model.compose.suggested;
+            inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            inbox.files_refused.remove(&conversation);
+        }
+        self.composer_changed(pane);
+        self.show_staged(pane);
+    }
+
+    /// The feed's files for the draft in `pane`'s box, their bytes given:
+    /// the tests' way in, with no feed to fetch from.
+    #[doc(hidden)]
+    pub fn give_suggestion_files(&mut self, pane: Pane, files: Vec<Vec<u8>>) {
+        let Some(draft) = self.suggestion_files_owed(pane) else { return };
+        let files = draft.attachments.iter().cloned().zip(files).collect();
+        self.settle_suggestion_files(pane, &draft, files);
+    }
+
+    /// What a restart loses of `pane`'s box: the files staged in it, which
+    /// are kept in memory alone. Its words and its draft are kept on disk.
+    #[doc(hidden)]
+    pub fn forget_staged_as_a_restart_does(&mut self, pane: Pane) {
+        let Some(conversation) = self.open_id(pane) else { return };
+        self.composer_mut(pane).staged = Staged::default();
+        self.m.write().compose.suggested.staged_files.remove(&conversation);
+        self.show_staged(pane);
+    }
+
+    /// Put draft `id` in `pane`'s box with `files` as its attachments' bytes,
+    /// in the feed's order, as the fetch's answer does: the tests' way in
+    /// with no feed to fetch from.
+    #[doc(hidden)]
+    pub fn insert_suggestion_with_files(&mut self, pane: Pane, id: &str, files: Vec<Vec<u8>>) {
+        let Some(draft) = self.m.read().compose.suggested.find(id).cloned() else { return };
+        let files = draft.attachments.iter().cloned().zip(files).collect();
+        self.place_suggestion(ReplyTarget { pane, reply: None }, &draft, files);
+    }
+
     fn place_suggestion(&mut self, target: ReplyTarget, draft: &SuggestedDraft, files: Files) {
         let pane = target.pane;
         let Some(conversation) = self.open_id(pane) else { return };
@@ -518,6 +753,7 @@ impl Teams {
         };
         let mut attachments = Staged::default();
         let first = composer.staged.images.len();
+        let given: Vec<DraftFile> = files.iter().map(|(file, _)| file.clone()).collect();
         for (file, bytes) in files {
             let picture = file.is_picture();
             attachments.push_named(bytes, file.name, false, picture);
@@ -549,6 +785,8 @@ impl Teams {
             inbox.placed.insert(draft.id.clone(), draft.text.trim().to_owned());
             inbox.displaced.remove(&conversation);
             inbox.changes.remove(&conversation);
+            inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), given));
+            inbox.files_refused.remove(&conversation);
         }
         self.note_named_mentions(pane, &draft.text);
         self.focus_composer(pane);
@@ -562,8 +800,14 @@ impl Teams {
         let change = self.m.write().compose.suggested.changes.remove(&conversation);
         match (change, replace) {
             (Some(Change::Updated(draft)), true) => {
-                self.composer_mut(pane).replace_text("");
-                self.place_suggestion(ReplyTarget { pane, reply: None }, &draft, Vec::new());
+                // All the box, its pictures and files with its words: the
+                // draft comes with its own (it had gone in with none).
+                let composer = self.composer_mut(pane);
+                composer.replace_text("");
+                composer.staged = Staged::default();
+                self.m.write().compose.suggested.staged_files.remove(&conversation);
+                self.show_staged(pane);
+                self.load_suggestion_files(ReplyTarget { pane, reply: None }, draft);
             }
             (Some(Change::Withdrawn { reply_to }), clear) => {
                 if clear {
@@ -578,7 +822,10 @@ impl Teams {
                 }
             }
             (Some(Change::Updated(draft)), false) => {
-                self.m.write().compose.suggested.placed.insert(draft.id, draft.text);
+                let mut model = self.m.write();
+                let inbox = &mut model.compose.suggested;
+                inbox.staged_files.insert(conversation.clone(), (draft.id.clone(), draft.attachments.clone()));
+                inbox.placed.insert(draft.id, draft.text);
             }
             _ => {}
         }
@@ -660,6 +907,7 @@ impl Teams {
     }
 
     pub(super) fn suggested_sent(&mut self, pane: Pane, conversation: &str, message: Option<String>) {
+        self.m.write().compose.suggested.staged_files.remove(conversation);
         let Some(id) = self.m.write().compose.suggested.in_box.remove(conversation) else {
             return;
         };

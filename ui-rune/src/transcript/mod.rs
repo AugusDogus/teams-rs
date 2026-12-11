@@ -141,6 +141,10 @@ impl Teams {
     }
 }
 
+/// The room left over the composer at the pane's top, so the tabs on its
+/// top edge (who is typing, the stash's) stay inside the pane.
+const COMPOSER_HEADROOM: f32 = 28.0;
+
 /// `pane`'s transcript and its composer; kit overlays they build go into
 /// `floating`.
 pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
@@ -231,7 +235,12 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         }
     };
     let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
+    // Pinned to the pane's foot and no taller than the pane (its height a
+    // frame behind): the banners over its box scroll where they are too
+    // many, the box staying in view (`composer::view`).
+    let pane_h = rune::memo::layout_size(pane.key()).map_or(0.0, |[_, h]| h);
     let composer = crate::composer::view(s, pane, typing, &t, floating).pin(Some(0.0), None, Some(0.0), Some(0.0));
+    let composer = if pane_h > 0.0 { composer.max_h((pane_h - COMPOSER_HEADROOM).max(0.0)) } else { composer };
     // Files dropped on the pane stage on its composer; while they are
     // dragged over it, its drop zone over everything.
     column

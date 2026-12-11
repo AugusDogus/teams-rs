@@ -39,6 +39,16 @@ fn main() {
     // what that app did.
     let test_copy = std::env::var_os("TEAMS_NO_PERSIST").is_some();
     teams_core::logging::init_at(if test_copy { "teams-rune-test.log" } else { "teams-rune.log" }, teams_rune::LOG_TARGETS);
+    // A panic is written to the log before the process goes: a launcher
+    // swallows stderr, and the crash of 2026-12-11 left a core dump of the
+    // teardown and no word of what had panicked (rune, drawing a text
+    // field outside its clip; read out of the core's memory).
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        teams_core::logging::flush();
+        default_hook(info);
+    }));
     // TLS takes ring, as the GPUI app pins it (one already installed stays).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mode = match teams_rune::mode::decide() {

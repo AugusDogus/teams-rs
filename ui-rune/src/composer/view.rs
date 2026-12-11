@@ -34,6 +34,9 @@ const BOX_TOP_GAP: f32 = 4.0;
 /// How tall the tabs on the box's top edge stand (who is typing, the
 /// stash's).
 pub(super) const TAB_H: f32 = 20.0;
+/// How far a banner over the box reaches under the edge of what it stands
+/// on, so the two read as one panel.
+const OVERLAP: f32 = BOX_TOP_GAP + 1.0;
 
 /// The key of `pane`'s composer, whose height the transcript keeps clear
 /// below its last message.
@@ -96,8 +99,17 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
         if any_tab {
             column = column.child(tabs(2.0 * BOX_RADIUS, 1.0, typing, stash_tab));
         }
+        // The banners over the box give way to it: where the pane is too
+        // short for all of them (five pictures in a narrow pane stand a
+        // row each) they keep what height is left and scroll, and the box
+        // stays where it can be typed in. Left to their height they
+        // pushed the box out under the pane's foot, and a text field
+        // drawn wholly outside its clip takes rune down
+        // (`paint_text_field`'s spelling pass slices the bytes shown,
+        // from past the text's end to 0: Augie's crash of 2026-12-11).
+        let mut over: Vec<El> = Vec::new();
         if banner {
-            column = column.child(composer_column(col().px(BOX_RADIUS).mb(-5.0).children(card).children(stash)).key("suggested-dock"));
+            over.push(composer_column(col().px(BOX_RADIUS).children(card).children(stash)).key("suggested-dock"));
         }
         if c.has_strip() {
             // On the box's own surface, a banner over it as the reply's
@@ -106,8 +118,14 @@ pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floatin
             // box). Square under a draft's banner or the stash's list.
             let strip = attached_banner(t, col().w_full().px(6.0).pb(8.0).child(staged(s, pane, c, t)));
             let strip = if banner { strip.corners([0.0; 4]) } else { strip };
-            column = column.child(composer_column(col().px(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0)).child(strip)).key("staged-dock"));
+            over.push(composer_column(col().px(BOX_RADIUS).child(strip)).key("staged-dock"));
         }
+        // Each a little under the edge of what it stands on, as before.
+        let last = over.len().saturating_sub(1);
+        let over = over.into_iter().enumerate().map(|(n, banner)| if n < last { banner.mb(-OVERLAP) } else { banner });
+        column = column.child(
+            col().key("composer-banners").w_full().shrink().min_h(0.0).mb(-OVERLAP).scroll(rune::ScrollSpec { stick_bottom: false }).children(over),
+        );
         if let Some(bar) = bar {
             column = column.child(composer_column(bar.mx(BOX_RADIUS).mb(-(BOX_TOP_GAP + 1.0))).key("context-dock"));
         }
