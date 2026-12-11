@@ -34,6 +34,17 @@ const BOX_TOP_GAP: f32 = 4.0;
 /// How tall the tabs on the box's top edge stand (who is typing, the
 /// stash's).
 pub(super) const TAB_H: f32 = 20.0;
+/// Whether rune's spelling pass may run on the box. Off: at the pinned
+/// revision (fac59e4) its painter slices the field's text by the bytes of
+/// the paragraphs on screen with no check that there are any
+/// (`paint_text_field`, field.rs:206: "byte range starts at 788 but ends
+/// at 0"), and the panic takes the app down. It did twice on 2026-12-11,
+/// the second time eleven seconds into a start, with the box in its pane.
+/// The pass is the only code that slices so, and only the box turns it
+/// on, so with it off that line cannot be reached. Back on once rune
+/// guards the slice.
+const RUNE_SPELLING_IS_SAFE: bool = false;
+
 /// How far a banner over the box reaches under the edge of what it stands
 /// on, so the two read as one panel.
 const OVERLAP: f32 = BOX_TOP_GAP + 1.0;
@@ -213,7 +224,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             false
         })
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
-        .spellcheck(spellcheck);
+        .spellcheck(spellcheck && RUNE_SPELLING_IS_SAFE);
     if rich {
         let (mut spans, strikes) = decorations(&c.edit.text, t);
         // Each chip's token at its label's size and weight; the pill drawn
