@@ -45,6 +45,8 @@ pub struct GifUi {
     pub search: TextEdit,
     /// The latest search's number: an older answer is dropped.
     pub seq: u64,
+    /// The rows of the grid on screen, as it last said.
+    rows: Range<usize>,
 }
 
 impl Teams {
@@ -95,6 +97,11 @@ impl Teams {
         match result {
             Ok(gifs) => {
                 picker.gifs = gifs;
+                // The grid says which rows it shows when they change, and
+                // another search's answer is the same rows of other GIFs:
+                // theirs are asked for here (a search over the trending
+                // ones was a grid of empty tiles).
+                self.on_gif_rows(self.ui.gifs.rows.clone());
                 true
             }
             Err(e) => {
@@ -139,6 +146,7 @@ impl Teams {
 
     /// The grid shows rows `rows`: their previews are wanted, and play.
     fn on_gif_rows(&mut self, rows: Range<usize>) -> bool {
+        self.ui.gifs.rows = rows.clone();
         let Some(picker) = self.ui.layers.gif_picker.as_ref() else { return false };
         let tiles = rows.start * 3..(rows.end * 3).min(picker.gifs.len());
         let pics: Vec<Pic> = picker.gifs.get(tiles.start.min(tiles.end)..tiles.end).unwrap_or_default().iter().map(tile_pic).collect();

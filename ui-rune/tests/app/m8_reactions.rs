@@ -259,6 +259,33 @@ fn the_gif_picker_searches_once_typing_pauses_and_drops_a_stale_answer() {
 }
 
 #[test]
+fn a_search_after_the_trending_gifs_asks_for_its_own_previews() {
+    // Augie, 2026-12-11: "gif search isn't working?", a grid of empty
+    // tiles under "he's right you know". The grid asked for previews as
+    // the rows on screen changed, and a search's answer over the trending
+    // GIFs is the same rows of other GIFs.
+    let mut rt = shown(notes());
+    rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
+    settle(&mut rt);
+    let trending = rt.state.ui.gifs.seq;
+    rt.update_if(move |s, _| s.on_gifs(trending, Ok(fixture_gifs(12))));
+    settle(&mut rt);
+    assert!(rt.state.m.read().media.holds(&Pic::Remote(fixture_gifs(1)[0].webp.clone())), "the trending previews are asked for");
+    typed(&mut rt, "right");
+    rt.frame(0.4);
+    let searched = rt.state.ui.gifs.seq;
+    let found: Vec<_> = fixture_gifs(12).into_iter().map(|mut gif| {
+        gif.webp = gif.webp.replace("fx-", "found-");
+        gif.url = gif.url.replace("fx-", "found-");
+        gif
+    }).collect();
+    let first = Pic::Remote(found[0].webp.clone());
+    rt.update_if(move |s, _| s.on_gifs(searched, Ok(found)));
+    settle(&mut rt);
+    assert!(rt.state.m.read().media.holds(&first), "and so are the search's");
+}
+
+#[test]
 fn elsewhere_a_gif_isnt_sent_and_the_toast_says_why() {
     let mut rt = shown(showcase());
     rt.update(|s, _| s.open_gif_picker(Pane::Main, "sidebar-filter".to_owned()));
