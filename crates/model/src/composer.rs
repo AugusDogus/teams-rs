@@ -128,6 +128,96 @@ pub fn image_tokens_to_slots(text: &str, count: usize) -> String {
     out
 }
 
+/// A composed body, its pictures still slots ([`image_slot`]), with each
+/// picture a paragraph of its own, which is how the official client posts
+/// one (`<p>words</p><p><img ...></p>`, in every post of its own in the
+/// captures: its editor has no picture inside a line). A picture left in
+/// the paragraph of the words around it is drawn beside them by the
+/// official client, the words at its foot (Augie's "Silly me" of
+/// 2026-12-11, a picture pasted after a line's last word). The words
+/// either side of a picture become paragraphs of their own, a blank line
+/// between words and a picture stays one, and a paragraph whose picture
+/// is inside bold or a link is left as it is.
+pub fn pictures_in_their_own_paragraphs(html: &str) -> String {
+    const OPEN: &str = "<p>";
+    const CLOSE: &str = "</p>";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find(OPEN) {
+        let Some(len) = rest[at..].find(CLOSE) else { break };
+        let inner = &rest[at + OPEN.len()..at + len];
+        out.push_str(&rest[..at]);
+        match paragraphs_around_pictures(inner) {
+            Some(split) => out.push_str(&split),
+            None => out.push_str(&rest[at..at + len + CLOSE.len()]),
+        }
+        rest = &rest[at + len + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A paragraph's `inner` as the paragraphs its pictures part it into, or
+/// None where it has no picture, nothing but one, or one inside a tag.
+fn paragraphs_around_pictures(inner: &str) -> Option<String> {
+    const SLOT: char = '\u{FFFC}';
+    const BREAK: &str = "<br>";
+    const BLANK: &str = "<p>&nbsp;</p>";
+    // The words and the slots, in turn: an even piece is words.
+    let pieces: Vec<&str> = inner.split(SLOT).collect();
+    let slots = pieces.len() / 2;
+    let numbered = pieces.iter().skip(1).step_by(2).all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if slots == 0 || pieces.len() % 2 == 0 || !numbered {
+        return None;
+    }
+    let words = || pieces.iter().step_by(2);
+    if words().all(|w| w.trim().is_empty()) && slots == 1 || !words().all(|w| closes_its_tags(w)) {
+        return None;
+    }
+    // A line break ends the line; each one more is a blank line.
+    let blanks = |breaks: usize| BLANK.repeat(breaks.saturating_sub(1));
+    let mut out = String::new();
+    for (n, piece) in pieces.iter().enumerate() {
+        if n % 2 == 1 {
+            out.push_str(&format!("<p>{SLOT}{piece}{SLOT}</p>"));
+            continue;
+        }
+        let (first, last) = (n == 0, n == pieces.len() - 1);
+        let (mut text, mut before, mut after) = (piece.trim_matches(' '), 0, 0);
+        while let Some(cut) = text.strip_prefix(BREAK).filter(|_| !first) {
+            (text, before) = (cut.trim_start_matches(' '), before + 1);
+        }
+        while let Some(cut) = text.strip_suffix(BREAK).filter(|_| !last) {
+            (text, after) = (cut.trim_end_matches(' '), after + 1);
+        }
+        if text.is_empty() {
+            // Nothing but line breaks between two pictures.
+            if !first && !last {
+                out.push_str(&blanks(before + after));
+            }
+            continue;
+        }
+        out.push_str(&blanks(before));
+        out.push_str(&format!("<p>{text}</p>"));
+        out.push_str(&blanks(after));
+    }
+    Some(out)
+}
+
+/// Whether every tag `html` opens it also closes (a line break opens none).
+fn closes_its_tags(html: &str) -> bool {
+    let mut open = 0usize;
+    for tag in html.split('<').skip(1) {
+        if tag.starts_with('/') {
+            let Some(left) = open.checked_sub(1) else { return false };
+            open = left;
+        } else if !tag.starts_with("br") && !tag.starts_with("img") {
+            open += 1;
+        }
+    }
+    open == 0
+}
+
 /// The markers Ctrl+B and the like wrap a selection in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wrap {
@@ -316,6 +406,30 @@ mod tests {
         assert_eq!(text, format!("see\n{}\nand {} here, not [image 3]", image_slot(0), image_slot(1)));
         let html = crate::util::compose_html(&text);
         assert_eq!(html, format!("<p>see<br>{}<br>and {} here, not [image 3]</p>", image_slot(0), image_slot(1)));
+    }
+
+    #[test]
+    fn a_picture_goes_out_in_a_paragraph_of_its_own() {
+        let (a, b) = (image_slot(0), image_slot(1));
+        let sent = |text: &str| pictures_in_their_own_paragraphs(&crate::util::compose_html(text));
+        // Augie's message of 2026-12-11: a picture pasted after the words,
+        // which the official client drew beside them.
+        assert_eq!(sent(&format!("Silly me thinking {a}")), format!("<p>Silly me thinking</p><p>{a}</p>"));
+        // What the official client posts for words, a picture and more words.
+        assert_eq!(sent(&format!("see {a} here")), format!("<p>see</p><p>{a}</p><p>here</p>"));
+        // On a line of its own, as a draft's pictures are set: no blank line made.
+        assert_eq!(sent(&format!("words\nmore\n{a}\n{b}")), format!("<p>words<br>more</p><p>{a}</p><p>{b}</p>"));
+        // A blank line typed between them stays one.
+        assert_eq!(sent(&format!("words\n\n{a}\n\n\nafter")), format!("<p>words</p><p>&nbsp;</p><p>{a}</p><p>&nbsp;</p><p>&nbsp;</p><p>after</p>"));
+        assert_eq!(sent(&format!("{a}\n\n{b}")), format!("<p>{a}</p><p>&nbsp;</p><p>{b}</p>"));
+        // Alone already, in a quote, and beside formatted words.
+        assert_eq!(sent(&a), format!("<p>{a}</p>"));
+        assert_eq!(sent(&format!("> quoted {a}")), format!("<blockquote><p>quoted</p><p>{a}</p></blockquote>"));
+        assert_eq!(sent(&format!("**bold** {a} and `code`")), format!("<p><strong>bold</strong></p><p>{a}</p><p>and <code>code</code></p>"));
+        // Inside bold it stays where it is, and a message with no picture is untouched.
+        assert_eq!(sent(&format!("**in {a} bold**")), format!("<p><strong>in {a} bold</strong></p>"));
+        assert_eq!(sent("no picture\nhere"), "<p>no picture<br>here</p>");
+        assert_eq!(sent(&format!("- item\n\nafter {a}")), format!("<ul><li>item</li></ul><p>after</p><p>{a}</p>"));
     }
 
     #[test]

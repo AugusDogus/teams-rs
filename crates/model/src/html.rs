@@ -628,6 +628,15 @@ mod picture_split_tests {
     }
 
     #[test]
+    fn a_picture_goes_out_at_its_own_size_in_whole_pixels() {
+        // The official client's own post of 2026-12-11: width="1912" height="2091".
+        let tag = ams_image_tag("0-a", "png", Some((1912.0, 2091.0)));
+        assert!(tag.contains(" width=\"1912\" height=\"2091\" "), "{tag}");
+        let tag = ams_image_tag("0-a", "png", Some((400.4, 465.6)));
+        assert!(tag.contains(" width=\"400\" height=\"466\" "), "{tag}");
+    }
+
+    #[test]
     fn a_messages_pictures_lift_out_as_tokens_and_back() {
         let raw = r#"<p>see <img alt="image" src="https://us-api.asm.skype.com/v1/objects/0-a/views/imgo" itemtype="http://schema.skype.com/AMSImage" width="120" height="80" itemid="0-a"> and 😁</p><p><img src="https://x/objects/0-b/views/imgo"></p>"#;
         let (html, images) = process_message_html(raw);
@@ -850,12 +859,14 @@ pub fn lift_mentions(html: &str, sent: &[crate::util::SentMention]) -> (String, 
 }
 
 /// The tag a picture goes out as, the official client's AMSImage markup,
-/// sized as it sends: 250 tall at most.
+/// sized as it sends: the picture's own size in whole pixels
+/// (`width="1912" height="2091"` in its posts of 2026-12-11), which each
+/// client then fits to its own box. Until that day ours said 250 tall at
+/// most, the width scaled to it and not rounded (`width="214.79884"`).
 pub fn ams_image_tag(id: &str, ext: &str, dims: Option<(f32, f32)>) -> String {
     let (w, h) = dims.unwrap_or((300., 200.));
-    let (w, h) = if h > 250. { (w * 250. / h, 250.) } else { (w, h) };
     format!(
-        "<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w}\" height=\"{h}\" itemscope=\"{ext}\" itemid=\"{id}\">"
+        "<img alt=\"image\" src=\"https://us-api.asm.skype.com/v1/objects/{id}/views/imgo\" itemtype=\"http://schema.skype.com/AMSImage\" width=\"{w:.0}\" height=\"{h:.0}\" itemscope=\"{ext}\" itemid=\"{id}\">"
     )
 }
 

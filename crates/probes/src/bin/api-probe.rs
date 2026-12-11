@@ -1373,7 +1373,18 @@ async fn main() -> Result<()> {
                 Some(path) => serde_json::from_str(&std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?).context("the properties are not JSON")?,
                 None => serde_json::json!({}),
             };
-            client.send_message_with(&conv, &html, properties, &[]).await?;
+            // (`NOTE_PICTURE` names a picture to upload for the chat: its
+            // object's id takes the place of every `{id}` in the markup,
+            // to see how a client draws a picture where the markup has it.)
+            let (html, pictures) = match std::env::var("NOTE_PICTURE") {
+                Ok(picture) => {
+                    let bytes = std::fs::read(&picture).with_context(|| format!("reading {picture}"))?;
+                    let id = client.upload_image(&conv, "image.png", bytes).await?;
+                    (html.replace("{id}", &id), vec![id])
+                }
+                Err(_) => (html, Vec::new()),
+            };
+            client.send_message_with(&conv, &html, properties, &pictures).await?;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let sent = client.get_messages(&conv, 5).await?.into_iter().filter(|m| !before.contains(&m.id)).max_by_key(|m| m.id.parse::<i64>().unwrap_or(0)).context("the message was not found after posting")?;
             println!("posted {} ({} bytes of markup)\nproperties held: {}", sent.id, html.len(), sent.properties.as_ref().map(|p| p.to_string()).unwrap_or_default());

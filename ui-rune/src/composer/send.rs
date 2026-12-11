@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rune::Tx;
 use teams_core::api::{Change, Refused};
 use teams_core::util::{compose_html_mentions, message_markdown};
-use teams_model::composer::{ReplyTo, image_tokens_to_slots};
+use teams_model::composer::{ReplyTo, image_tokens_to_slots, pictures_in_their_own_paragraphs};
 use teams_model::html::{custom_emoji_to_teams_markup, mark_emoticons, emoji_to_teams_markup, lift_pictures};
 use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
 
@@ -161,6 +161,7 @@ impl Teams {
         // then the staged ones the upload fills in.
         let text = image_tokens_to_slots(c.text(), c.kept_images() + c.staged.images.len());
         let (body, mentions) = if text.is_empty() { (String::new(), None) } else { compose_html_mentions(&text, &c.mentions) };
+        let body = pictures_in_their_own_paragraphs(&body);
         // Emoji go out as the official clients' pictures.
         let body = custom_emoji_to_teams_markup(&emoji_to_teams_markup(&body), custom);
         drop(model);

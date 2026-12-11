@@ -263,6 +263,7 @@ impl AppRoot {
         let kept = chat!(self).editing_images.len();
         let text = image_tokens_to_slots(&text, kept + chat!(self).pending_images.len());
         let (body, mentions) = self.outgoing_markup(&text, &chat!(self).composer_mentions.borrow());
+        let body = teams_model::composer::pictures_in_their_own_paragraphs(&body);
         chat!(self).composer_mentions.borrow_mut().clear();
         chat!(self).mention_picker = None;
         chat!(self).emoji_completion = None;
