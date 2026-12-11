@@ -898,6 +898,43 @@ on 2026-12-01: all eleven sections granted. On 2026-12-03 three cameras
 drew at once in a meeting of five (Augie's screenshot of the App Dev
 Scrum).
 
+### Joining a meeting: preheat
+
+A join of ours (a meeting by its link, a call running in a chat:
+`JoinRequest` in `crates/call/src/call/join.rs`) goes in *preheated*,
+as the web client's does (`endpointState.endpointProperties.preheatProperties: 1`):
+the endpoint is in the roster, its transport and the control plane's
+channel connect, the dominant speaker is told, and the meeting server
+sends it no media and forwards none of its own. What takes it out is its
+first state after the join, `preheatProperties: 0`
+(`updateEndpointState`; the web client's join of a test meeting,
+2026-12-11, its fifth request). A call we answered or placed to a person
+is another conversation, which answers a state naming
+`preheatProperties` with a 500 (see Answering a call), so the state's
+form goes by how the call was entered (`session::Entered`).
+
+From 2026-12-04 (the change for calls between two people) to 2026-12-11
+every joined meeting stayed preheated: Augie's scrum that morning
+connected in 2.9 s, showed everyone and who was speaking, and had no
+audio, no cameras, no share, and nobody heard him. Nothing had joined a
+meeting among the test accounts since the change. Now
+`scripts/callharness/meeting.sh` does (its README): the web client and
+our client in one test meeting, audio heard, the camera and the shared
+screen decoding; and that day about fifty audio packets a second were
+counted each way on the server. Run it after any change to a join, the
+endpoint's state or a meeting's offer.
+
+Seen the same morning and left alone, since none was the cause: the web
+client's offer has changed since ours was matched to it on 2026-11-30
+(its share section says `a=x-multi-stream:2 <ssrc> 99` in place of a
+range and `max-mbps=135000`, and its data section is mid 20, not 19);
+its control plane's `syn` names `dsh, bwe, sr, ssbwe, leave, vdclc,
+heartbeat` where ours names `dsh` and `sr`, and it sends
+`{"type":"heartbeat","state":0}` each second; its
+`clientEndpointCapabilities` is 248477418 (ours 63928042); and the
+meeting server's candidate is on port 3480 some joins, 3478 others. A
+meeting carries media both ways without any of them matched.
+
 ### Answering a call
 
 An incoming call's offer is answered by the engine (`ring_until_answered`

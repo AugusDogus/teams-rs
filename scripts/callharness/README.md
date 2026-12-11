@@ -97,6 +97,24 @@ streams), and mutes 44 s in (it must send nothing from then, and the
 caller's roster must come to say "muted"). `ring.sh` reads the caller's
 `framesDecoded` in `chrome://webrtc-internals`.
 
+`meeting.sh` is a meeting joined by our client (2026-12-11), which the
+scenarios above never did: `ask`'s web client joins a test meeting by its
+link, turns its camera on and shares its screen, and our client joins the
+same meeting as the app joins one (`harness.sh native coderabbit join
+<link>`). A line a check: the browser in the meeting, our client
+connected, the meeting's audio heard, the browser sharing, and both the
+camera and the shared screen decoding in our client. The meeting is on
+coderabbit's own calendar with nobody invited (`api-probe meeting-create`,
+run as coderabbit with `PROBE_ACCOUNT=coderabbit`); its join link is kept
+in `state/meeting.link` on the server, not in the repository. Run it
+after any change to a join, to the endpoint's state or to the meeting's
+offer: from 2026-12-04 to 2026-12-11 every meeting we joined connected
+and carried no media either way, since our endpoint's state no longer
+took it out of preheat (`session::Entered`), and nothing here joined a
+meeting to say so. What the other end hears of us is not among its
+checks; that day it was read from the packets on the server (about fifty
+a second each way).
+
 `scenario.sh place` is a call the other way: our client calls `ask`
 (`call-probe place`, which calls the one account `PROBE_TO` names), whose
 browser accepts it, and the same is checked. `watch` has the browser share
