@@ -1128,6 +1128,45 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::Value::Object(pick));
             }
         }
+        "meeting-create" => {
+            // A Teams meeting on a test account's own calendar, starting
+            // now, with nobody invited: something for the call harness to
+            // join as a meeting is joined. Its id and join link; remove it
+            // with event-delete.
+            anyhow::ensure!(std::env::var("PROBE_ACCOUNT").is_ok_and(|account| my_name.to_lowercase().contains(&account.to_lowercase())), "meeting-create is for a test account alone: set PROBE_ACCOUNT to its name (signed in as {my_name:?}); nothing was done");
+            let start = chrono::Local::now().naive_local();
+            let ev = teams_core::api::client::NewEvent {
+                subject: "call harness meeting (delete me)".into(),
+                start,
+                end: start + chrono::Duration::hours(1),
+                time_zone: "America/Chicago".into(),
+                all_day: false,
+                required: Vec::new(),
+                optional: Vec::new(),
+                location: String::new(),
+                body_html: String::new(),
+                online: true,
+                show_as: "free".into(),
+                reminder: None,
+                categories: Vec::new(),
+                private: true,
+                recurrence: None,
+                response_requested: false,
+                hide_attendees: false,
+                allow_new_time_proposals: false,
+                calendar_id: None,
+            };
+            let id = client.create_event(&ev).await?;
+            println!("created {id}");
+            for _ in 0..10 {
+                let got = client.graph_event(&id).await?;
+                if let Some(link) = got.online_meeting.as_ref().and_then(|meeting| meeting.join_url.clone()) {
+                    println!("join {link}");
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        }
         "event-show" => {
             let id = std::env::args().nth(2).context("event-show <id>")?;
             let got = client.graph_event(&id).await?;

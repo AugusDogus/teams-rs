@@ -51,8 +51,11 @@ case "${1:-}" in
     # cache: nothing of anyone's real account is in reach.
     ACCOUNT="${2:?an account}"; shift 2
     # (`place` before the settings calls someone; else it waits for a ring.)
+    # (`join <thread or meeting link>` joins a call already running there,
+    # as a meeting is joined.)
     MODE=answer
     if [ "${1:-}" = place ] || [ "${1:-}" = answer ]; then MODE="$1"; shift; fi
+    if [ "${1:-}" = join ]; then MODE="'${2:?join: a thread id or a meeting link}'"; shift 2; fi
     IMAGE="teams-build:$(sha256sum "$HERE/../remote-build.Dockerfile" | cut -c1-12)"
     ENVS=()
     for pair in "$@"; do ENVS+=(-e "$pair"); done

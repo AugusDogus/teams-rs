@@ -849,7 +849,10 @@ async fn run_call(
     // after ten seconds, during which the loop stood still, the call was
     // "connecting" with its media up, and nothing asked of it was done
     // (the harness's one to one ring, 2026-12-04).
-    let endpoint = endpoint_notes(http.clone(), auth.skype_token.clone(), chain_id.clone(), from.clone(), ep_url("updateEndpointState"), ep_url("updateEndpointMetadata"));
+    // (A call joined by our own join request went in preheated, as the web
+    // client's joins do: its state is what takes it out of that.)
+    let entered = if !direct && incoming.is_none() { Entered::Preheated } else { Entered::Answering };
+    let endpoint = endpoint_notes(http.clone(), auth.skype_token.clone(), chain_id.clone(), from.clone(), ep_url("updateEndpointState"), ep_url("updateEndpointMetadata"), entered);
     let _ = endpoint.send(EndpointNote::State { seq: 1, muted: Some(start_muted) });
     let _ = endpoint.send(EndpointNote::Metadata);
 
@@ -1040,10 +1043,21 @@ async fn run_call(
                             let chain = chain_id.clone();
                             let payload = ack_body(&trouter_base);
                             tokio::spawn(async move {
-                                let _ = calling_headers(
+                                // (Its answer is said: one refused went
+                                // unseen, and a call with no media has
+                                // this among the first things to rule out.)
+                                match calling_headers(
                                     http.post(&url).header("x-skypetoken", token).header("Origin", consts::ORIGIN),
                                     &chain,
-                                ).json(&payload).send().await;
+                                ).json(&payload).send().await {
+                                    Ok(answer) if answer.status().is_success() => log::info!("the acceptance's acknowledgement: {}", answer.status()),
+                                    Ok(answer) => {
+                                        let status = answer.status();
+                                        let text = answer.text().await.unwrap_or_default();
+                                        log::warn!("the acceptance's acknowledgement was refused, {status}: {}", &text[..text.len().min(300)]);
+                                    }
+                                    Err(e) => log::warn!("the acceptance's acknowledgement was not sent: {e:#}"),
+                                }
                             });
                         }
                     }
@@ -1291,16 +1305,51 @@ enum EndpointNote {
     Metadata,
 }
 
+/// How our endpoint came to be in the call, which is what its state has
+/// to say.
+///
+/// A join of ours ([`JoinRequest`]: a meeting, a call running in a chat)
+/// goes in *preheated* (`preheatProperties: 1`), as the web client's does:
+/// the endpoint is in the roster and its transport connects, and the
+/// meeting server sends it no media and forwards none of its own until
+/// its state says `preheatProperties: 0`, which is the web client's first
+/// state after a join (its join of a meeting, 2026-12-11). From
+/// 2026-12-04 to 2026-12-11 ours said only what a call between two people
+/// takes ([`Entered::Answering`]), so every meeting we joined stayed
+/// preheated: connected, the roster and the dominant speaker coming, no
+/// audio, no cameras, no share, and nobody hearing us (Augie's scrum of
+/// 2026-12-11).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Entered {
+    /// By our own join request, preheated.
+    Preheated,
+    /// By answering a call or placing one to a person. That conversation
+    /// answers a state naming `preheatProperties` with a 500 after ten
+    /// seconds; the web client's state there has
+    /// `additionalEndpointProperties` alone (its calls of 2026-12-01).
+    Answering,
+}
+
+impl Entered {
+    /// The `endpointProperties` of our state in such a call.
+    fn endpoint_properties(self) -> serde_json::Value {
+        match self {
+            Entered::Preheated => json!({"preheatProperties": 0}),
+            Entered::Answering => json!({"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}}),
+        }
+    }
+}
+
 /// Where a call's notes about our endpoint are handed in: they are posted
 /// in the order given by a task of their own, which ends with the call
 /// (the sender dropped). The call's loop waits for none of them.
-fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, from: ParticipantFrom, state_url: String, metadata_url: String) -> mpsc::UnboundedSender<EndpointNote> {
+fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, from: ParticipantFrom, state_url: String, metadata_url: String, entered: Entered) -> mpsc::UnboundedSender<EndpointNote> {
     let (tx, mut rx) = mpsc::unbounded_channel::<EndpointNote>();
     tokio::spawn(async move {
         let sig = Signalling { trouter_base: "", http: &http, skype_token: &skype_token, chain_id: &chain_id, from: &from };
         while let Some(note) = rx.recv().await {
             match note {
-                EndpointNote::State { seq, muted } => update_endpoint_state(&sig, &state_url, seq, muted).await,
+                EndpointNote::State { seq, muted } => update_endpoint_state(&sig, &state_url, seq, muted, entered).await,
                 EndpointNote::Metadata => {
                     let asked = Instant::now();
                     let answer = calling_headers(http.put(&metadata_url).header("x-skypetoken", &skype_token).header("Origin", consts::ORIGIN), &chain_id)
@@ -1315,15 +1364,9 @@ fn endpoint_notes(http: reqwest::Client, skype_token: String, chain_id: String, 
     tx
 }
 
-async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>) {
+async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted: Option<bool>, entered: Entered) {
     let Signalling { http, skype_token, chain_id, from, .. } = *sig;
-    let mut endpoint_state = json!({
-        "endpointStateSequenceNumber": seq,
-        "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}}
-    });
-    if let Some(m) = muted {
-        endpoint_state["state"] = json!({"isMuted": m});
-    }
+    let endpoint_state = endpoint_state(seq, muted, entered);
     let asked = Instant::now();
     let answer = calling_headers(
         http.post(url).header("x-skypetoken", skype_token).header("Origin", consts::ORIGIN),
@@ -1333,6 +1376,15 @@ async fn update_endpoint_state(sig: &Signalling<'_>, url: &str, seq: i64, muted:
     .send()
     .await;
     said_of_endpoint("state", seq, url, asked, answer.map(|r| r.status()));
+}
+
+/// Our endpoint's state as the conversation is told it.
+fn endpoint_state(seq: i64, muted: Option<bool>, entered: Entered) -> serde_json::Value {
+    let mut state = json!({"endpointStateSequenceNumber": seq, "endpointProperties": entered.endpoint_properties()});
+    if let Some(m) = muted {
+        state["state"] = json!({"isMuted": m});
+    }
+    state
 }
 
 /// The log's line on a request about our endpoint: how it was answered
@@ -3020,7 +3072,7 @@ mod roster_mute_tests {
 
 #[cfg(test)]
 mod video_control_tests {
-    use super::{video_controls_from_frame, VideoControl, parse_incoming, negotiation_from_frame};
+    use super::{endpoint_state, negotiation_from_frame, parse_incoming, video_controls_from_frame, Entered, VideoControl};
     use crate::call::video_caps::VideoCaps;
 
     /// The answer to our acceptance of a group call's ring says where its
@@ -3098,6 +3150,19 @@ mod video_control_tests {
         assert_eq!(call.call_id, "a0ec");
         let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/x/y/call/end/", "body": "{\"callEnd\":{}}"}));
         assert!(parse_incoming(&other).is_none());
+    }
+
+    #[test]
+    fn a_joined_calls_state_takes_it_out_of_preheat_and_an_answered_calls_never_names_it() {
+        // A join goes in preheated; its state is the web client's first
+        // after a join, without which the meeting sends and takes no media.
+        let joined = endpoint_state(1, Some(true), Entered::Preheated);
+        assert_eq!(joined, serde_json::json!({"endpointStateSequenceNumber": 1, "endpointProperties": {"preheatProperties": 0}, "state": {"isMuted": true}}));
+        // A call between two people refuses a state that names it.
+        let answered = endpoint_state(2, None, Entered::Answering);
+        assert!(answered["endpointProperties"].get("preheatProperties").is_none());
+        assert_eq!(answered["endpointProperties"]["additionalEndpointProperties"]["infoShownInReportMode"], "FullInformation");
+        assert!(answered.get("state").is_none());
     }
 
     #[test]
