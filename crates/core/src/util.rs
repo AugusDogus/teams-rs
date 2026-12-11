@@ -389,23 +389,41 @@ pub fn toggle_quote(text: &str, a: usize, b: usize) -> (String, (usize, usize)) 
     let mut worded = lines.iter().filter(|line| !line.trim().is_empty()).peekable();
     let quoted = worded.peek().is_some() && worded.all(|line| is_quote_line(line));
     let changed = if quoted {
-        lines
-            .iter()
-            .map(|line| {
-                let words = line.trim_start();
-                let indent = &line[..line.len() - words.len()];
-                match words.strip_prefix("> ").or_else(|| words.strip_prefix('>')) {
-                    Some(rest) => format!("{indent}{rest}"),
-                    None => line.to_string(),
-                }
-            })
-            .collect()
+        lines.iter().map(|line| without_quote_mark(line)).collect()
     } else {
         quoted_lines(&lines)
     }
     .join("\n");
     let selection = (start, start + changed.len());
     (format!("{}{changed}{}", &text[..start], &text[end..]), selection)
+}
+
+/// `line` without the `>` that makes it a quote's, its indent kept.
+fn without_quote_mark(line: &str) -> String {
+    let words = line.trim_start();
+    let indent = &line[..line.len() - words.len()];
+    match words.strip_prefix("> ").or_else(|| words.strip_prefix('>')) {
+        Some(rest) => format!("{indent}{rest}"),
+        None => line.to_string(),
+    }
+}
+
+/// `text` as the box would hold it with no quote in it: each line the box
+/// would draw and send as a quote's ([`quote_runs`]) loses its `>`. What
+/// a plain paste puts in, so that words copied as a quote go in as words.
+pub fn unquoted(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let runs = quote_runs(&text);
+    let mut at = 0;
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let start = at;
+            at += line.len() + 1;
+            if runs.iter().any(|run| run.contains(&start)) { without_quote_mark(line) } else { line.to_owned() }
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// A line of the formatted body: a list item with its nesting level, or
@@ -1849,6 +1867,14 @@ mod compose_tests {
         let html = "<blockquote>\n<p>one</p>\n</blockquote>\n<p>reply<br>\n&nbsp;</p>\n<p>&nbsp;</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n<p><br>\nafter<br>\n</p>";
         assert_eq!(super::message_markdown(html), "> one\nreply\n\n\n> two\n\nafter");
         assert_eq!(super::html_to_markdown(html), "> one\nreply\n\n> two\n\nafter");
+    }
+
+    #[test]
+    fn unquoted_takes_the_mark_off_every_quotes_line_and_leaves_code_alone() {
+        assert_eq!(super::unquoted("> one\r\n>\r\n> two\nafter"), "one\n\ntwo\nafter");
+        assert_eq!(super::unquoted("a > b\n  > indented"), "a > b\n  indented");
+        assert_eq!(super::unquoted("```sh\n> prompt\n```\n> said"), "```sh\n> prompt\n```\nsaid");
+        assert_eq!(super::unquoted("plain"), "plain");
     }
 
     #[test]

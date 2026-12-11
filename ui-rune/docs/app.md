@@ -112,6 +112,7 @@ Window keys go through `shell::on_key`, so they work with focus on a button or n
 | Tab (a call bar menu open) | reaches its rows (the bar's buttons are out of the Tab order), the Kit's focus ring on the row; then Up, Down, Enter and Space as in any menu. The pointer over a row lights it without taking the keyboard from the call's chat | yes |
 | Left, Right (a segmented control focused: the org view's, the calendar's views, Appearance, Event/Series, sheet tabs) | the next segment, chosen as it is reached (kit `SegmentedControl`) | yes |
 | Up, Down (settings pages focused) | the next page, shown as it is reached (kit `Sidebar`) | yes |
+| Ctrl+Shift+V (composer) | Paste the clipboard's words alone: no quote made of them (lines that came with `> ` lose it), no formatting from its HTML, no link over a selection. Ctrl+V does those. |
 | Shift+F10, Menu key (composer, filter or palette field) | Open the field's menu at its lower left. Rune supplies the composer's spelling actions; the filter and palette use TextInput's secondary-press hook. |
 | Escape (New event) | closes an open picker, then the form | |
 | Enter (attendee field) | invites the first suggestion; the list never takes the keyboard (`suggestions::list`) | |

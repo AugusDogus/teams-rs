@@ -125,6 +125,57 @@ fn words_copied_from_a_message_paste_as_a_quote_one_undo_from_plain() {
 }
 
 #[test]
+fn ctrl_shift_v_pastes_the_clipboards_words_with_no_quote_made_of_them() {
+    // Augie, 2026-12-11: a message he was told to copy went into the box
+    // "as a quote thing instead of letting me just paste the raw text ...
+    // which is fine if we want to paste quotes, but ... I should be able
+    // to paste ... with Ctrl-Shift-V to get the raw text pasted."
+    let mut rt = scene("compose");
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let both = |rt: &mut Runtime<Teams>| {
+        typed(rt, "", 0, 0);
+        press(rt, Key::Command('v'), CTRL);
+        settle(rt);
+        let pasted = text(rt);
+        typed(rt, "", 0, 0);
+        press(rt, Key::Command('V'), CTRL_SHIFT);
+        settle(rt);
+        (pasted, text(rt))
+    };
+    // A quote copied from a page (a rendered markdown quote): Ctrl+V keeps
+    // it a quote, Ctrl+Shift+V takes the words alone.
+    let words = "Thanks, that works for me.\nI will send the list tomorrow.";
+    clipboard.set_content(ClipboardContent::new(words).with_html("<blockquote><p>Thanks, that works for me.</p><p>I will send the list tomorrow.</p></blockquote>"));
+    let (pasted, plain) = both(&mut rt);
+    assert!(pasted.starts_with("> Thanks, that works for me."), "{pasted}");
+    assert_eq!(plain, words);
+    // Markdown copied as it is written, its `> ` with it.
+    clipboard.set_content(ClipboardContent::new("> Thanks, that works for me.\n>\n> I will send the list tomorrow.\nand a line after"));
+    let (pasted, plain) = both(&mut rt);
+    assert_eq!(pasted, "> Thanks, that works for me.\n>\n> I will send the list tomorrow.\nand a line after");
+    assert_eq!(plain, "Thanks, that works for me.\n\nI will send the list tomorrow.\nand a line after");
+    // Words copied out of a message here.
+    let list = teams_rune::testing::QUOTED_LIST;
+    rt.update(|s, _| s.note_copied_from_message(list));
+    clipboard.set_content(ClipboardContent::new(list));
+    let (pasted, plain) = both(&mut rt);
+    assert!(pasted.starts_with("> 1. Can the staging box"), "{pasted}");
+    assert_eq!(plain, list);
+    // Formatted words: Ctrl+V keeps the formatting as the box writes it,
+    // Ctrl+Shift+V the words. And it goes in at the caret, one undo out.
+    clipboard.set_content(ClipboardContent::new("really bold").with_html("<p>really <strong>bold</strong></p>"));
+    let (pasted, plain) = both(&mut rt);
+    assert_eq!((pasted.as_str(), plain.as_str()), ("really **bold**", "really bold"));
+    typed(&mut rt, "say: ", 5, 5);
+    press(&mut rt, Key::Command('V'), CTRL_SHIFT);
+    settle(&mut rt);
+    assert_eq!(text(&rt), "say: really bold");
+    press(&mut rt, Key::Command('z'), CTRL);
+    assert_eq!(text(&rt), "say: ");
+}
+
+#[test]
 fn the_boxs_menu_quotes_and_names_what_it_will_do() {
     let mut s = testing::fixtures();
     let make = testing::scenes().iter().find(|(n, _)| *n == "compose").map(|(_, f)| *f).unwrap_or_else(|| panic!("no compose scene"));

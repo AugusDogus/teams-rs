@@ -66,6 +66,15 @@ impl Teams {
             // `>` a quote's line starts with), whichever character the
             // layout gives the key with Shift held.
             Key::Command('9' | '(' | '.' | '>') if ev.mods.shift => self.toggle_quote(pane),
+            // Ctrl+Shift+V: the clipboard's words alone (`paste_plain`).
+            // rune leaves the key to us (its paste is Ctrl+V with no
+            // Shift), and reads the clipboard off the event thread.
+            Key::Command('v' | 'V') if ev.mods.shift => {
+                tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _: &mut Tx| {
+                    s.paste_plain(pane, content);
+                });
+                true
+            }
             _ => false,
         };
         if taken {

@@ -326,6 +326,32 @@ impl Teams {
         true
     }
 
+    /// Ctrl+Shift+V: the clipboard's words as words, at the caret. Nothing
+    /// is made of them: no quote (of words copied from a message here, of
+    /// a page's `<blockquote>`, or of lines that came with their `> `,
+    /// which lose it), no formatting written out from the clipboard's
+    /// HTML, no link laid over a selection. Ctrl+V does those. Augie,
+    /// 2026-12-11, of a message he was told to copy that went in as a
+    /// quote: "I should be able to paste ... with Ctrl-Shift-V to get the
+    /// raw text pasted." Whether anything went in.
+    pub fn paste_plain(&mut self, pane: Pane, content: &ClipboardContent) -> bool {
+        if self.open_id(pane).is_none() && pane != Pane::Forward {
+            return false;
+        }
+        // (A clipboard with a page's markup and no words of its own.)
+        let words = match content.text() {
+            "" => content.html().map(teams_core::util::html_to_text).unwrap_or_default(),
+            text => teams_core::util::unquoted(text),
+        };
+        if words.is_empty() {
+            return false;
+        }
+        self.composer_mut(pane).edit.insert(&words);
+        self.note_named_mentions(pane, &words);
+        self.composer_changed(pane);
+        true
+    }
+
     /// A pasted picture's `bytes` staged as `name`, its token at the caret
     /// (the GPUI app's `paste_into_composer`, which names it
     /// `image.<its format's extension>`).
