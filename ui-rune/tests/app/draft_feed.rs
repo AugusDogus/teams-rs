@@ -359,6 +359,43 @@ fn a_draft_left_in_its_box_over_a_restart_gets_its_pictures_back_behind_their_to
 }
 
 #[test]
+fn a_restored_drafts_pictures_come_into_a_narrow_window_of_any_height_and_it_draws_on() {
+    // Augie's second crash of 2026-12-11, eleven seconds into a start: the
+    // box came back from disk with its draft's words, the feed's first
+    // answer staged the five pictures, and at some heights of a narrow
+    // window the part of the field then on screen held no paragraph of
+    // its text. rune at fac59e4 sliced the text by the paragraphs shown
+    // for its spelling pass, from past the end to 0 ("byte range starts
+    // at 788 but ends at 0", field.rs:206), and the panic took the app
+    // down. Upstream guards the slice since 73e878f (#3573); here it went
+    // down at 640 by 547 and 640 by 550.
+    for height in 520..=580 {
+        let size = (640.0, height as f32);
+        let mut rt = composer_sized(size);
+        rt.update(|s, _| s.receive_draft_feed(with_pictures()));
+        settle(&mut rt);
+        rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, "d-pics", shots()));
+        settle(&mut rt);
+        rt.update(|s, _| s.forget_staged_as_a_restart_does(Pane::Main));
+        settle(&mut rt);
+        press(&mut rt, Key::End, Mods { ctrl: true, cmd: true, ..Mods::default() });
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.update(|s, _| s.give_suggestion_files(Pane::Main, shots()));
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 5, "{size:?}");
+    }
+}
+
+/// Five pictures the shape of a screenshot.
+fn shots() -> Vec<Vec<u8>> {
+    (0..5).map(|n| teams_rune::fixture_art::landscape(&format!("fx-wide-shot-{n}"), 256, 160)).collect()
+}
+
+#[test]
 fn a_drafts_changed_files_replace_the_ones_in_an_untouched_box_and_ask_over_an_edited_one() {
     // The feed swaps the draft's five pictures for two others.
     let fewer = || {

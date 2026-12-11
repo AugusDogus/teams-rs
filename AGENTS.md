@@ -557,8 +557,23 @@ on a session-lock global). The banners over a box now give way to it
 composer is no taller than its pane), checked at seven window sizes that
 went down before (`draft_feed.rs`). A panic is now written to the log
 before the process goes (`main.rs`); that one left no line anywhere.
-Upstream's field painter has since been rewritten; whether it still
-slices so has not been looked at, and the pin is unchanged.
+
+It went down again that afternoon with those changes in, eleven seconds
+into a start: the box was in its pane, and the same slice failed. The
+painter goes by the paragraphs in the part of the field on screen, and
+there can be none with the field in view: the box came back from disk
+with its draft's words, the feed's first answer staged the five
+pictures, and at some heights of a narrow window what was left of the
+field showed no paragraph (a test window 640 wide went down so at 547
+and at 550 high, and at neither 544 nor 553; what size Augie's window
+was is not known). So no layout of ours keeps that line from
+being reached. For two hours the box ran no spelling pass at all
+(43bb9bb1). rune had guarded the slice the day of our pin, 35 commits
+after it ("guard empty visible clip band in paint_text_field", #3573),
+and the pin is now that commit, 73e878f, with spelling back on.
+`a_restored_drafts_pictures_come_into_a_narrow_window_of_any_height_and_it_draws_on`
+in `draft_feed.rs` is the afternoon's crash, and failed with its panic
+at the old pin.
 
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;

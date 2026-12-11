@@ -225,6 +225,10 @@ Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayl
 
 ## Rune bumps
 
+### 73e878f, 2026-12-11
+
+Rune, rune-kit, rune-theme-opencode and the nine dependency patches use upstream dev `73e878f6ece6173df09d15dc11bf75ef01ca93fa`, 35 commits after `fac59e4` and of the same day. It is the commit that guards the field painter's spelling pass (#3573): at `fac59e4` a multi-line field with spelling on, some text and no paragraph in the part of it on screen panicked slicing its text (`field.rs:206`, "byte range starts at 788 but ends at 0"), which took the app down twice on 2026-12-11 with a draft's five pictures over the box. The composer is the only field with spelling on. `draft_feed.rs` holds the crash as a test, which failed at the old pin.
+
 ### fac59e4, 2026-12-04
 
 Rune, rune-kit and rune-theme-opencode use upstream dev `fac59e4dfc5b178cf142e6f5a597d691e5697a02`, 2,566 commits after `07c369b`. The workspace uses upstream's nine dependency patches at the same revision. Rune now gates release snapshot and scene arguments behind its `tooling` feature. The release enables it, and the batch renderer checks that both window catalogs return scenes before creating the snapshot set.
