@@ -349,7 +349,7 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
         "```rust\nfn main() {\n    let answer = 42; // kept as typed\n    println!(\"{answer}\");\n}\n```".to_owned(),
         "It keeps whitespace.".to_owned(),
         String::new(),
-        "Ava Marchand · Oct 27, 10:10 AM".to_owned(),
+        "Theo Hartley · Oct 27, 10:10 AM".to_owned(),
         "> ↩ Replying to **Felix Calder**: Here is the parser fix: fn main() { let answer = 42; }".to_owned(),
         md(MINE_REPLY),
         String::new(),
@@ -377,7 +377,7 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
         "Clara Whitmore · Oct 28, 10:30 AM".to_owned(),
         md(LENA_SUBJECT),
         String::new(),
-        "Ava Marchand · Oct 28, 10:35 AM".to_owned(),
+        "Theo Hartley · Oct 28, 10:35 AM".to_owned(),
         md("1761665700000"),
     ];
     for i in 0..last {

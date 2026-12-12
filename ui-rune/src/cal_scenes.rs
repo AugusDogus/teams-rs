@@ -381,7 +381,7 @@ pub fn snooze_menu(s: &mut Teams) {
 /// People the attendee lookup finds.
 pub fn people() -> Vec<teams_core::api::models::Person> {
     let p = |id: &str, name: &str, email: &str| teams_core::api::models::Person { object_id: id.to_owned(), display_name: name.to_owned(), email: Some(email.to_owned()) };
-    vec![p("fx-lena", "Clara Whitmore", "lena@example.com"), p("fx-leo", "Leo Hartley", "leo@example.com")]
+    vec![p("fx-lena", "Clara Whitmore", "lena@example.com"), p("fx-leo", "Leo Carrow", "leo@example.com")]
 }
 
 /// A new event for the fixtures' Wednesday afternoon with two people

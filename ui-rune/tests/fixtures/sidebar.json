@@ -212,7 +212,7 @@
   },
   {
    "id": "19:fx-me_fx-oskar@unq.gbl.spaces",
-   "title": "Oskar Nyberg",
+   "title": "Silas Thorne",
    "preview": "Got it.",
    "unread": false,
    "member_ids": [],
@@ -237,7 +237,7 @@
   },
   {
    "id": "19:fx-me_fx-yara@unq.gbl.spaces",
-   "title": "Yara Haddad",
+   "title": "Imogen Blake",
    "preview": "You: Will do.",
    "unread": false,
    "member_ids": [],
@@ -274,7 +274,7 @@
   {
    "id": "19:fx-security-champions@thread.v2",
    "title": "Security champions",
-   "preview": "Oskar: Patch notes posted.",
+   "preview": "Silas: Patch notes posted.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -287,7 +287,7 @@
   },
   {
    "id": "19:fx-me_fx-nina@unq.gbl.spaces",
-   "title": "Nina Petrova",
+   "title": "Elise Fairfax",
    "preview": "Happy Friday!",
    "unread": false,
    "member_ids": [],
@@ -299,7 +299,7 @@
   {
    "id": "19:fx-accessibility-review@thread.v2",
    "title": "Accessibility review",
-   "preview": "Yara: Contrast fixes are in.",
+   "preview": "Imogen: Contrast fixes are in.",
    "unread": false,
    "member_ids": [
     "fx-sam",

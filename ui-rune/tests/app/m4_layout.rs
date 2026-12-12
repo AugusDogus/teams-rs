@@ -59,7 +59,7 @@ fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
                 run <code>cargo test --workspace</code> before tagging the release<br>\
                 and check <a href=\"https://example.com/build/42\">the nightly build</a> first</p></blockquote>";
     let message = serde_json::json!({
-        "id": "1700000000000", "sender": "Ava Marchand", "sender_id": "fx-me", "html": html,
+        "id": "1700000000000", "sender": "Theo Hartley", "sender_id": "fx-me", "html": html,
         "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
         "from_me": true, "reactions": [], "images": [],
     });

@@ -44,7 +44,7 @@
  },
  {
   "id": "1761577800000",
-  "sender": "Ava Marchand",
+  "sender": "Theo Hartley",
   "sender_id": "fx-me",
   "html": "<p>Nice, merging it after the <a href=\"https://example.com/build/42\">build</a> passes.</p>",
   "time": "Oct 27, 10:10 AM",
@@ -216,7 +216,7 @@
  },
  {
   "id": "1761665700000",
-  "sender": "Ava Marchand",
+  "sender": "Theo Hartley",
   "sender_id": "fx-me",
   "html": "<p>See you there: <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx%40thread.v2/0\">Join the meeting</a>, or read <a href=\"https://teams.microsoft.com/l/channel/19%3afx-eng-general%40thread.tacv2/General?groupId=fx\">General</a> first.</p>",
   "time": "Oct 28, 10:35 AM",

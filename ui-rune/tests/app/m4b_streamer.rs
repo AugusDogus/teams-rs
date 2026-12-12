@@ -15,7 +15,6 @@ const PEOPLE: &[&str] = &[
     "Clara Whitmore",
     "Felix Calder",
     "Sloane Avery",
-    "Ava Marchand",
     "Theo Hartley",
     "Harper Lane",
     "Owen Hale",
@@ -27,10 +26,10 @@ const PEOPLE: &[&str] = &[
     "August Grant",
     "Eloise Hart",
     "Celeste Monroe",
-    "Yara Haddad",
-    "Oskar Nyberg",
-    "Nina Petrova",
-    "Leo Hartley",
+    "Imogen Blake",
+    "Silas Thorne",
+    "Elise Fairfax",
+    "Leo Carrow",
     "Remy Moreau",
 ];
 
