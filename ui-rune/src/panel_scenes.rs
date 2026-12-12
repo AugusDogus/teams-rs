@@ -26,7 +26,7 @@ pub const ENGINEERING_GROUP: &str = "fx-engineering-group";
 pub fn channel() -> Teams {
     let mut s = crate::scenes::fixtures();
     s.m.write().me = crate::testing::fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Clara Novak"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-tomas", "Oliver Sterling"), ("fx-priya", "Camille Durand"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     for team in s.m.write().sidebar.teams.iter_mut().filter(|t| t.channels.iter().any(|c| c.id == INCIDENTS)) {
@@ -103,9 +103,9 @@ fn feed_message(id: &str, read: bool, activity: serde_json::Value) -> Message {
     Message { id: id.to_owned(), properties: Some(serde_json::json!({ "isread": if read { "true" } else { "false" }, "activity": activity })), ..Message::default() }
 }
 
-/// An invented activity feed, oldest last as the service has it: Lena's
-/// mention in the design review, Tomas's reply inside the Incidents
-/// thread, Mira's reaction in her 1:1, a Calendar invite, and an older
+/// An invented activity feed, oldest last as the service has it: Clara's
+/// mention in the design review, Oliver's reply inside the Incidents
+/// thread, Sloane's reaction in her 1:1, a Calendar invite, and an older
 /// reply, read.
 pub fn fixture_feed() -> Vec<Message> {
     vec![
@@ -115,7 +115,7 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "mentionInChat", "activitySubtype": "person", "activityTimestamp": "2026-10-28T11:03:00.000Z",
                 "sourceThreadId": "19:fx-design-review@thread.v2", "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
-                "sourceUserImDisplayName": "Lena Hoffmann", "messagePreview": "Alex Brandt can you check the spacing tokens?", "sourceThreadTopic": "Design review"
+                "sourceUserImDisplayName": "Clara Whitmore", "messagePreview": "Theo Hartley can you check the spacing tokens?", "sourceThreadTopic": "Design review"
             }),
         ),
         feed_message(
@@ -124,7 +124,7 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "replyToReply", "activityTimestamp": "2026-10-28T09:33:20.000Z",
                 "sourceThreadId": INCIDENTS, "sourceMessageId": "1761740600000", "sourceReplyChainId": INCIDENT_POST, "sourceUserId": "8:orgid:fx-tomas",
-                "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "Yes, it times out at 30 s. Raising the limit for this one.", "sourceThreadTopic": "Incidents"
+                "sourceUserImDisplayName": "Oliver Sterling", "messagePreview": "Yes, it times out at 30 s. Raising the limit for this one.", "sourceThreadTopic": "Incidents"
             }),
         ),
         feed_message(
@@ -133,7 +133,7 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "reactionInChat", "activitySubtype": "heart", "activityTimestamp": "2026-10-29T02:48:00.000Z",
                 "sourceThreadId": "19:fx-me_fx-mira@unq.gbl.spaces", "sourceMessageId": "1793240100023", "sourceUserId": "8:orgid:fx-mira",
-                "sourceUserImDisplayName": "Mira Okafor", "messagePreview": "Thanks. Ping me if anything moves."
+                "sourceUserImDisplayName": "Sloane Avery", "messagePreview": "Thanks. Ping me if anything moves."
             }),
         ),
         feed_message(
@@ -141,7 +141,7 @@ pub fn fixture_feed() -> Vec<Message> {
             false,
             serde_json::json!({
                 "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "activityTimestamp": "2026-10-27T10:00:00.000Z",
-                "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Clara Novak",
+                "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar", "sourceUserImDisplayName": "Camille Durand",
                 "messagePreview": "Planning", "sourceAppDisplayName": "Calendar",
                 "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFXplanning%3D&orderBy=1"
             }),
@@ -152,13 +152,13 @@ pub fn fixture_feed() -> Vec<Message> {
             serde_json::json!({
                 "activityType": "reply", "activityTimestamp": "2026-10-25T08:00:00.000Z",
                 "sourceThreadId": INCIDENTS, "sourceMessageId": "1761747500000", "sourceReplyChainId": "1761747200000", "sourceUserId": "8:orgid:fx-sam",
-                "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
+                "sourceUserImDisplayName": "Felix Calder", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
             }),
         ),
     ]
 }
 
-/// An invented feed dated from now back: a mention today, Mira's three
+/// An invented feed dated from now back: a mention today, Sloane's three
 /// reactions and a picture reply yesterday, an invitation from nobody the
 /// window knows and a read reply last week (the feed's day headings go
 /// by the system's clock).
@@ -175,21 +175,21 @@ pub fn fixture_feed_dated() -> Vec<Message> {
     let reaction = |minutes: i64, key: &str, said: &str| {
         row(noon(1, minutes), false, serde_json::json!({
             "activityType": "reactionInChat", "activitySubtype": key, "sourceThreadId": "19:fx-me_fx-mira@unq.gbl.spaces", "sourceMessageId": format!("17932401000{minutes}"),
-            "sourceUserId": "8:orgid:fx-mira", "sourceUserImDisplayName": "Mira Okafor", "messagePreview": said
+            "sourceUserId": "8:orgid:fx-mira", "sourceUserImDisplayName": "Sloane Avery", "messagePreview": said
         }))
     };
     vec![
         row(now - chrono::Duration::minutes(3), false, serde_json::json!({
             "activityType": "mentionInChat", "activitySubtype": "person", "sourceThreadId": crate::scenes::DESIGN_REVIEW, "sourceMessageId": "1793185380031", "sourceUserId": "8:orgid:fx-lena",
-            "sourceUserImDisplayName": "Lena Hoffmann", "sourceThreadTopic": "Design review",
-            "messagePreview": "Alex Brandt can you check the spacing tokens before the review on Thursday, and say which of the three header heights we are keeping so the comparison build can be cut today?"
+            "sourceUserImDisplayName": "Clara Whitmore", "sourceThreadTopic": "Design review",
+            "messagePreview": "Theo Hartley can you check the spacing tokens before the review on Thursday, and say which of the three header heights we are keeping so the comparison build can be cut today?"
         })),
         reaction(1, "heart", "Thanks. Ping me if anything moves."),
         reaction(2, "like", "The checklist is done."),
         reaction(3, "heart", "Sent the notes."),
         row(noon(1, 30), false, serde_json::json!({
             "activityType": "replyToReply", "sourceThreadId": INCIDENTS, "sourceMessageId": "1761740600000", "sourceReplyChainId": INCIDENT_POST, "sourceUserId": "8:orgid:fx-tomas",
-            "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "image", "sourceThreadTopic": "Incidents"
+            "sourceUserImDisplayName": "Oliver Sterling", "messagePreview": "image", "sourceThreadTopic": "Incidents"
         })),
         row(noon(6, 0), false, serde_json::json!({
             "activityType": "msGraph", "activitySubtype": "privateMeetingCreated", "sourceThreadId": "", "sourceMessageId": "1", "sourceUserId": "28:app:fx-calendar",
@@ -198,7 +198,7 @@ pub fn fixture_feed_dated() -> Vec<Message> {
         })),
         row(noon(7, 0), true, serde_json::json!({
             "activityType": "reply", "sourceThreadId": INCIDENTS, "sourceMessageId": "1761747500000", "sourceReplyChainId": "1761747200000", "sourceUserId": "8:orgid:fx-sam",
-            "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
+            "sourceUserImDisplayName": "Felix Calder", "messagePreview": "Read them, looks complete.", "sourceThreadTopic": "Incidents"
         })),
     ]
 }
@@ -211,7 +211,7 @@ pub fn fixture_followed() -> Vec<Message> {
         serde_json::json!({
             "activityType": "replyToReply", "activityTimestamp": "2026-10-28T09:50:00.000Z",
             "sourceThreadId": INCIDENTS, "sourceMessageId": "1761741200000", "sourceReplyChainId": INCIDENT_POST,
-            "sourceUserImDisplayName": "Alex Brandt", "messagePreview": "Thanks, I'll rerun the pipeline once it's in.", "sourceThreadTopic": "Incidents"
+            "sourceUserImDisplayName": "Theo Hartley", "messagePreview": "Thanks, I'll rerun the pipeline once it's in.", "sourceThreadTopic": "Incidents"
         }),
     )]
 }

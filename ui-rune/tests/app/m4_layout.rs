@@ -33,7 +33,7 @@ fn consecutive_messages_share_the_sender_header() {
     let mut s = testing::fixtures();
     s.open(Pane::Main, testing::DESIGN_REVIEW, None);
     let message = |id: &str, iso: &str| serde_json::from_value(serde_json::json!({
-        "id": id, "sender": "Ana Ruiz", "sender_id": "fx-ana", "html": "<p>Hi</p>",
+        "id": id, "sender": "Lila Reyes", "sender_id": "fx-ana", "html": "<p>Hi</p>",
         "time": "16:00", "iso": iso, "from_me": false, "reactions": [], "images": []
     })).expect("message fixture");
     if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
@@ -55,11 +55,11 @@ fn consecutive_messages_share_the_sender_header() {
 fn our_message_that_is_only_a_quote_is_as_wide_as_its_text() {
     // A quote holding one paragraph of three lines, with inline code and a
     // link, sent by us: nothing else in the bubble.
-    let html = "<blockquote><p><strong>Ana Ruiz</strong> wrote at the stand-up this morning:<br>\
+    let html = "<blockquote><p><strong>Lila Reyes</strong> wrote at the stand-up this morning:<br>\
                 run <code>cargo test --workspace</code> before tagging the release<br>\
                 and check <a href=\"https://example.com/build/42\">the nightly build</a> first</p></blockquote>";
     let message = serde_json::json!({
-        "id": "1700000000000", "sender": "Alex Rivera", "sender_id": "fx-me", "html": html,
+        "id": "1700000000000", "sender": "Ava Marchand", "sender_id": "fx-me", "html": html,
         "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
         "from_me": true, "reactions": [], "images": [],
     });

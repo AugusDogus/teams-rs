@@ -337,10 +337,10 @@ fn a_recordings_buttons_dim_while_held() {
     assert!(rt.state.ui.recordings.open.is_some(), "still open");
 }
 
-/// In a direct call with Mira, connected.
+/// In a direct call with Sloane, connected.
 fn direct_call() -> Teams {
     let (mut s, dialer) = calls::calling(2);
-    s.start_direct_call("fx-mira", Some("Mira Okafor".to_owned()));
+    s.start_direct_call("fx-mira", Some("Sloane Avery".to_owned()));
     s.join_from_prejoin();
     if let Some(call) = dialer.calls().pop() {
         call.with(|c| c.status = Some(teams_rune::call::link::CallStatus::Connected));
@@ -355,22 +355,22 @@ fn adding_someone_says_so_then_clears_or_says_why_not() {
     rt.update(|s, _| s.toggle_call_side(teams_rune::call::controls::CallSide::People));
     settle(&mut rt);
     shows_press(&mut rt, "call-add-people");
-    let adding = "Adding Ada Kerr to the call…";
+    let adding = "Adding Maeve Kerr to the call…";
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Ok("19:fx-group@thread.v2".into()));
+        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Ok("19:fx-group@thread.v2".into()));
     });
     assert_eq!(rt.state.notice_text(), None, "added: the notice goes");
     assert_eq!(rt.state.m.read().call.call.as_ref().and_then(|c| c.chat_direct.clone()).as_deref(), Some("19:fx-group@thread.v2"));
     rt.update(|s, _| {
         s.notify(adding);
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::anyhow!("the service said 403")));
+        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::anyhow!("the service said 403")));
     });
-    assert_eq!(rt.state.notice_text(), Some("Couldn't add Ada Kerr: the service said 403"));
+    assert_eq!(rt.state.notice_text(), Some("Couldn't add Maeve Kerr: the service said 403"));
     // A refusal keeps the gate's words.
     rt.update(|s, _| {
         s.notify("held");
-        s.added_to_call("8:orgid:fx-ada".into(), "Ada Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None, canary: false })));
+        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", adding, Err(anyhow::Error::new(teams_core::api::Refused { what: "adding someone", conv: None, canary: false })));
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
 }

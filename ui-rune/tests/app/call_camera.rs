@@ -221,7 +221,7 @@ fn a_call_or_the_prejoin_screen_takes_the_camera_from_settings_preview() {
     let look = last_look(&dialer);
     assert!(held(&look), "allowed again");
     rt.update(|s, _| {
-        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None));
+        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None));
         s.accept_incoming();
     });
     settle(&mut rt);

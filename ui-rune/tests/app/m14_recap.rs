@@ -49,11 +49,11 @@ fn the_transcript_read_lists_its_lines_and_the_search_finds_words_or_a_speaker()
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-0", "recap-cue-1", "recap-cue-2"]);
     let first = texts_in(&rt, "recap-cue-0");
     // Their initials (no picture of them is known), name, time and words.
-    assert_eq!(first, ["MH", "Mira Holm", "0:00:03", "Morning, the build is green again."]);
+    assert_eq!(first, ["HL", "Harper Lane", "0:00:03", "Morning, the build is green again."]);
     rt.update(|s, _| s.ui.recaps.search.replace_text("friday"));
     settle(&mut rt);
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-1"]);
-    rt.update(|s, _| s.ui.recaps.search.replace_text("sam"));
+    rt.update(|s, _| s.ui.recaps.search.replace_text("owen"));
     settle(&mut rt);
     assert_eq!(keys(&rt, "recap-cue-"), ["recap-cue-2"]);
     rt.update(|s, _| s.ui.recaps.search.replace_text("monday"));

@@ -290,9 +290,9 @@ mod tests {
     #[test]
     fn a_pending_row_is_ours_with_its_pictures_in_slot_order_then_the_rest() {
         let html = format!("<p>two {} one {}</p>", image_slot(1), image_slot(0));
-        let m = pending_message("pending-5", ("fx-me", "Alex"), now(), &html, &[Some((10., 20.)), None, Some((1., 1.))], &["notes.txt".to_string()]);
+        let m = pending_message("pending-5", ("fx-me", "Theo"), now(), &html, &[Some((10., 20.)), None, Some((1., 1.))], &["notes.txt".to_string()]);
         assert!(m.pending && m.from_me);
-        assert_eq!((m.sender.as_str(), m.sender_id.as_deref()), ("Alex", Some("fx-me")));
+        assert_eq!((m.sender.as_str(), m.sender_id.as_deref()), ("Theo", Some("fx-me")));
         let ids: Vec<&str> = m.images.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, vec!["pending-5-img1", "pending-5-img0", "pending-5-img2"]);
         assert_eq!((m.images[1].w, m.images[1].h), (Some(10.), Some(20.)));
@@ -317,9 +317,9 @@ mod tests {
 
     #[test]
     fn a_reply_shows_its_card_on_the_pending_row() {
-        let reply = crate::composer::ReplyTo { id: "1".into(), author: "Ana".into(), mri: "8:orgid:a".into(), preview: "the plan".into() };
+        let reply = crate::composer::ReplyTo { id: "1".into(), author: "Lila".into(), mri: "8:orgid:a".into(), preview: "the plan".into() };
         let m = pending_message("pending-1", ("me", "Me"), now(), &reply.quote("<p>yes</p>"), &[], &[]);
-        assert_eq!(m.reply.as_ref().map(|r| (r.author.as_str(), r.preview.as_str())), Some(("Ana", "the plan")));
+        assert_eq!(m.reply.as_ref().map(|r| (r.author.as_str(), r.preview.as_str())), Some(("Lila", "the plan")));
         assert!(!m.html.contains("blockquote"));
     }
 

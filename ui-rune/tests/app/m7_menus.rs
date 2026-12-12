@@ -10,9 +10,9 @@ use teams_rune::{DurationDraft, Escape, Held, Layer, MenuTarget, Pane, PresenceD
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// Our message in the showcase, with a link in it.
 const MINE_LINK: &str = "1761577800000";
-/// Lena's first message in the showcase.
+/// Clara's first message in the showcase.
 const FIRST: &str = "1761577200000";
-/// Lena's message with three lines.
+/// Clara's message with three lines.
 const LENA_SUBJECT: &str = "1761665400000";
 /// Our message in the showcase with two links.
 const TWO_LINKS: &str = "1761665700000";
@@ -373,16 +373,16 @@ fn a_secondary_press_on_a_link_opens_the_messages_menu_which_copies_that_link() 
 #[test]
 fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
     let mut rt = shown(chat());
-    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Ruth Mbeki".into(), email: None };
+    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Vivian Rhodes".into(), email: None };
     rt.update(move |s, _| {
         s.open_search();
         s.m.write().cards.orgs.insert("fx-lena".to_owned(), Default::default());
-        s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
+        s.open_org_modal("fx-lena", "Clara Whitmore", teams_rune::OrgTab::Organization);
         s.open_rename_dialog(DESIGN_REVIEW);
         s.open_new_section_dialog(DESIGN_REVIEW);
         s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone());
         s.open_members_menu(Pane::Main);
-        s.open_profile("fx-lena", "Lena Hoffmann", "pa-1793185380031");
+        s.open_profile("fx-lena", "Clara Whitmore", "pa-1793185380031");
         s.open_sidebar_menu(DESIGN_REVIEW, MenuTarget::Chat, false, (150.0, 214.0));
         s.open_msg_menu(Pane::Main, "1793185380031", (700.0, 380.0), None);
         s.open_link_menu("https://example.com/x", (500.0, 300.0));

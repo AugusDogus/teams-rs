@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 /// The signed-in user in the fixtures' calls (the fixtures' own user).
-pub const FIXTURE_ME: &str = "Alex Brandt";
+pub const FIXTURE_ME: &str = "Theo Hartley";
 
 /// One invented call.
 struct Call {
@@ -33,15 +33,15 @@ const CALLS: [Call; 3] = [
         dir: "2026-10-28 09.30 Design sync",
         title: "Design sync",
         started: "2026-10-28T09:30:00+00:00",
-        people: &["Alex Brandt", "Mira Holm", "Sam Lowe"],
+        people: &["Theo Hartley", "Harper Lane", "Owen Hale"],
         ms: 6_000,
         others: &[(0, 1_800), (4_000, 5_800)],
         me: &[(2_000, 3_800)],
-        speakers: &[(0, "Mira Holm"), (4_000, "Sam Lowe")],
+        speakers: &[(0, "Harper Lane"), (4_000, "Owen Hale")],
         transcript: Some(&[
-            ("0:00:00", "Mira Holm", "Morning, the build is green again."),
-            ("0:00:02", "Alex Brandt", "Then the release train can leave on Friday."),
-            ("0:00:04", "Sam Lowe", "I'll write the notes for it."),
+            ("0:00:00", "Harper Lane", "Morning, the build is green again."),
+            ("0:00:02", "Theo Hartley", "Then the release train can leave on Friday."),
+            ("0:00:04", "Owen Hale", "I'll write the notes for it."),
         ]),
         share: true,
     },
@@ -49,7 +49,7 @@ const CALLS: [Call; 3] = [
         dir: "2026-10-27 14.00 Standup",
         title: "Standup",
         started: "2026-10-27T14:00:00+00:00",
-        people: &["Alex Brandt", "Mira Holm"],
+        people: &["Theo Hartley", "Harper Lane"],
         ms: 3_000,
         others: &[(0, 1_500)],
         me: &[(1_500, 3_000)],
@@ -61,7 +61,7 @@ const CALLS: [Call; 3] = [
         dir: "2026-10-21 11.15 Project check-in",
         title: "Project check-in",
         started: "2026-10-21T11:15:00+00:00",
-        people: &["Alex Brandt", "Sam Lowe"],
+        people: &["Theo Hartley", "Owen Hale"],
         ms: 2_000,
         others: &[],
         me: &[],

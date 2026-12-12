@@ -7,7 +7,7 @@
     {
      "id": "19:fx-design-review@thread.v2",
      "title": "Design review",
-     "preview": "Lena: I'll update the spacing tokens tonight.",
+     "preview": "Clara: I'll update the spacing tokens tonight.",
      "unread": false,
      "member_ids": [
       "fx-lena",
@@ -17,12 +17,12 @@
      "titled": true,
      "last_time": "2026-10-28T11:03:00.000Z",
      "muted": false,
-     "members_label": "Lena Hoffmann, Sam Adeyemi, Mira Okafor"
+     "members_label": "Clara Whitmore, Felix Calder, Sloane Avery"
     },
     {
      "id": "19:fx-ops-standup@thread.v2",
      "title": "Ops standup",
-     "preview": "Sam: Nothing blocking from me.",
+     "preview": "Felix: Nothing blocking from me.",
      "unread": false,
      "member_ids": [
       "fx-sam",
@@ -31,7 +31,7 @@
      "titled": true,
      "last_time": "2026-10-29T09:15:00.000Z",
      "muted": false,
-     "members_label": "Sam Adeyemi, Jonah Weiss"
+     "members_label": "Felix Calder, Rhys Whitfield"
     }
    ]
   }
@@ -39,7 +39,7 @@
  "recent": [
   {
    "id": "19:fx-me_fx-mira@unq.gbl.spaces",
-   "title": "Mira Okafor",
+   "title": "Sloane Avery",
    "preview": "Can you review the checklist before tomorrow?",
    "unread": true,
    "member_ids": [],
@@ -51,7 +51,7 @@
   {
    "id": "19:fx-release-train@thread.v2",
    "title": "Release train",
-   "preview": "Jonah: Tagging at noon unless anyone objects.",
+   "preview": "Rhys: Tagging at noon unless anyone objects.",
    "unread": true,
    "member_ids": [
     "fx-jonah",
@@ -61,12 +61,12 @@
    "titled": true,
    "last_time": "2026-10-29T08:38:00.000Z",
    "muted": false,
-   "members_label": "Jonah Weiss, Clara Novak, Tomás Lindqvist"
+   "members_label": "Rhys Whitfield, Camille Durand, Tobias Lindgren"
   },
   {
    "id": "19:meeting_fx-weekly-planning@thread.v2",
    "title": "Weekly planning",
-   "preview": "Clara: Notes are in the agenda doc.",
+   "preview": "Camille: Notes are in the agenda doc.",
    "unread": false,
    "member_ids": [
     "fx-priya",
@@ -75,11 +75,11 @@
    "titled": true,
    "last_time": "2026-10-28T16:05:00.000Z",
    "muted": false,
-   "members_label": "Clara Novak, Sam Adeyemi"
+   "members_label": "Camille Durand, Felix Calder"
   },
   {
    "id": "19:fx-me_fx-tomas@unq.gbl.spaces",
-   "title": "Tomás Lindqvist",
+   "title": "Tobias Lindgren",
    "preview": "The staging box is free again.",
    "unread": false,
    "member_ids": [],
@@ -90,7 +90,7 @@
   },
   {
    "id": "19:fx-me_fx-priya@unq.gbl.spaces",
-   "title": "Clara Novak",
+   "title": "Camille Durand",
    "preview": "You: Thanks, that fixed it.",
    "unread": false,
    "member_ids": [],
@@ -101,7 +101,7 @@
   },
   {
    "id": "19:fx-me_fx-jonah@unq.gbl.spaces",
-   "title": "Jonah Weiss",
+   "title": "Rhys Whitfield",
    "preview": "On call handover at 5?",
    "unread": false,
    "member_ids": [],
@@ -112,7 +112,7 @@
   },
   {
    "id": "19:fx-me_fx-sam@unq.gbl.spaces",
-   "title": "Sam Adeyemi",
+   "title": "Felix Calder",
    "preview": "Sent you the notes.",
    "unread": false,
    "member_ids": [],
@@ -124,7 +124,7 @@
   {
    "id": "19:fx-lunch-crew@thread.v2",
    "title": "Lunch crew",
-   "preview": "Kenji: Tacos on Thursday?",
+   "preview": "Eloise: Tacos on Thursday?",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -133,12 +133,12 @@
    "titled": true,
    "last_time": "2026-10-26T17:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-platform-on-call@thread.v2",
    "title": "Platform on-call",
-   "preview": "Ada: Pager is quiet today.",
+   "preview": "Celeste: Pager is quiet today.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -147,11 +147,11 @@
    "titled": true,
    "last_time": "2026-10-26T16:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-kenji@unq.gbl.spaces",
-   "title": "Kenji Watanabe",
+   "title": "Eloise Hart",
    "preview": "See you at the offsite.",
    "unread": false,
    "member_ids": [],
@@ -162,7 +162,7 @@
   },
   {
    "id": "19:fx-me_fx-ada@unq.gbl.spaces",
-   "title": "Ada Brennan",
+   "title": "Celeste Monroe",
    "preview": "You: Merged, thanks!",
    "unread": false,
    "member_ids": [],
@@ -174,7 +174,7 @@
   {
    "id": "19:fx-data-guild@thread.v2",
    "title": "Data guild",
-   "preview": "Ruth: Slides are uploaded.",
+   "preview": "Vivian: Slides are uploaded.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -183,11 +183,11 @@
    "titled": true,
    "last_time": "2026-10-25T17:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-ruth@unq.gbl.spaces",
-   "title": "Ruth Mbeki",
+   "title": "Vivian Rhodes",
    "preview": "Can we move our 1:1?",
    "unread": false,
    "member_ids": [],
@@ -199,7 +199,7 @@
   {
    "id": "19:fx-hiring-loop@thread.v2",
    "title": "Hiring loop",
-   "preview": "Sam: Feedback due Friday.",
+   "preview": "Felix: Feedback due Friday.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -208,7 +208,7 @@
    "titled": true,
    "last_time": "2026-10-25T15:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-oskar@unq.gbl.spaces",
@@ -233,7 +233,7 @@
    "titled": true,
    "last_time": "2026-10-24T17:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-yara@unq.gbl.spaces",
@@ -249,7 +249,7 @@
   {
    "id": "19:fx-book-club@thread.v2",
    "title": "Book club",
-   "preview": "Lena: Next pick is up.",
+   "preview": "Clara: Next pick is up.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -258,11 +258,11 @@
    "titled": true,
    "last_time": "2026-10-24T15:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-felix@unq.gbl.spaces",
-   "title": "Felix Moreau",
+   "title": "Remy Moreau",
    "preview": "Thanks for the review!",
    "unread": false,
    "member_ids": [],
@@ -283,7 +283,7 @@
    "titled": true,
    "last_time": "2026-10-23T17:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-nina@unq.gbl.spaces",
@@ -308,11 +308,11 @@
    "titled": true,
    "last_time": "2026-10-23T15:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   },
   {
    "id": "19:fx-me_fx-theo@unq.gbl.spaces",
-   "title": "Theo Grant",
+   "title": "August Grant",
    "preview": "You: Sounds good.",
    "unread": false,
    "member_ids": [],
@@ -324,7 +324,7 @@
   {
    "id": "19:fx-quarterly-offsite@thread.v2",
    "title": "Quarterly offsite",
-   "preview": "Kenji: Agenda draft attached.",
+   "preview": "Eloise: Agenda draft attached.",
    "unread": false,
    "member_ids": [
     "fx-sam",
@@ -333,7 +333,7 @@
    "titled": true,
    "last_time": "2026-10-22T17:10:00.000Z",
    "muted": false,
-   "members_label": "Sam Adeyemi, Lena Hoffmann"
+   "members_label": "Felix Calder, Clara Whitmore"
   }
  ],
  "teams": [

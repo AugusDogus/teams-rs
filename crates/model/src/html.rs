@@ -932,13 +932,13 @@ mod message_html_tests {
         use crate::util::{Mention, SentMention};
         let sent = |itemid: &str, mri: &str, kind: &str| SentMention { itemid: itemid.into(), mri: mri.into(), kind: kind.into() };
         // (The official client sends a name a word a span.)
-        let html = "<p><a href=\"mention:0\">Ada</a> <a href=\"mention:1\">O&#39;Brien</a> and <a href=\"mention:2\">Dev Team</a>, see <a href=\"https://x.io\">x</a> <a href=\"mention:9\">Gone</a></p>";
+        let html = "<p><a href=\"mention:0\">Celeste</a> <a href=\"mention:1\">O&#39;Brien</a> and <a href=\"mention:2\">Dev Team</a>, see <a href=\"https://x.io\">x</a> <a href=\"mention:9\">Gone</a></p>";
         let (lifted, named) = lift_mentions(html, &[sent("0", "8:orgid:a", "person"), sent("1", "8:orgid:a", "person"), sent("2", "19:t@thread.tacv2", "team")]);
-        assert_eq!(lifted, "<p>@Ada @O&#39;Brien and @Dev Team, see <a href=\"https://x.io\">x</a> Gone</p>");
+        assert_eq!(lifted, "<p>@Celeste @O&#39;Brien and @Dev Team, see <a href=\"https://x.io\">x</a> Gone</p>");
         assert_eq!(
             named,
             vec![
-                Mention::person("Ada", "8:orgid:a"),
+                Mention::person("Celeste", "8:orgid:a"),
                 Mention::person("O'Brien", "8:orgid:a"),
                 Mention { name: "Dev Team".into(), mri: "19:t@thread.tacv2".into(), kind: "team".into() },
             ]

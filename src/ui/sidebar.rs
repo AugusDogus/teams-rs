@@ -1894,7 +1894,7 @@ mod group_title_tests {
         let title = "Miles Carrington, Julian Ashford, Nora Ellison +2";
         assert_eq!(short_group_title(title, false, 27).as_deref(), Some("Miles, Julian, Nora +2"));
         // One that fits, or has a name of its own, is left as it is.
-        assert_eq!(short_group_title("Julian Ashford, Henry Langford", false, 27), None);
+        assert_eq!(short_group_title("Julian Ashford, Owen Hale", false, 27), None);
         assert_eq!(short_group_title(title, true, 27), None);
         // Two of one first name would read as one person twice.
         assert_eq!(short_group_title("Julian Ashford, Julian Marx, Nora Ellison", false, 27), None);
@@ -1944,9 +1944,9 @@ mod team_tile_tests {
             .iter()
             .map(|name| name.to_string())
             .collect();
-        assert_eq!(team_tile_labels(&names), ["IT", "PP", "DT", "DE", "AA", "AW", "AN"]);
+        assert_eq!(team_tile_labels(&names), ["IT", "PP", "DT", "DE", "AL", "AW", "AN"]);
         // Where two teams' second forms match as well, both go on to their third.
-        let more: Vec<String> = ["Ask Larkspur", "AppDev Larkspur Apps", "AppDev Micro Apps"].iter().map(|name| name.to_string()).collect();
+        let more: Vec<String> = ["Ask Larkspur", "AppDev Larkspur Labs", "AppDev Micro Apps"].iter().map(|name| name.to_string()).collect();
         assert_eq!(team_tile_labels(&more), ["AS", "AP", "AM"]);
     }
 }

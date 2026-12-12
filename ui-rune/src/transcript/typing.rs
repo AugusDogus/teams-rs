@@ -59,8 +59,8 @@ pub enum TypingLine {
 }
 
 impl TypingLine {
-    /// The line in pieces, as the official client words it ("Ana is
-    /// typing…", "Ana and Ben are typing…", "Several people are
+    /// The line in pieces, as the official client words it ("Lila is
+    /// typing…", "Lila and Ben are typing…", "Several people are
     /// typing…"): each a name (`true`) or words between them.
     pub fn pieces(&self) -> Vec<(bool, &str)> {
         match self {
@@ -76,7 +76,7 @@ impl TypingLine {
     }
 }
 
-/// "Ana" of "Ana Ruiz".
+/// "Lila" of "Lila Reyes".
 fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
 }

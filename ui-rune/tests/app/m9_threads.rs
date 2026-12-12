@@ -14,7 +14,7 @@ use teams_rune::{Escape, History, Pane, Teams};
 
 /// The Incidents thread's own conversation.
 const THREAD: &str = "19:fx-eng-incidents@thread.tacv2;messageid=1761740000000";
-/// Lena's reply in it.
+/// Clara's reply in it.
 const LENA_REPLY: &str = "1761740300000";
 /// The thread's newest reply.
 const NEWEST_REPLY: i64 = 1_761_741_200_000;
@@ -88,7 +88,7 @@ fn reply_on_a_post_opens_its_thread_and_reply_inside_the_thread_quotes() {
     // Inside the thread, Reply quotes the reply in the thread's box.
     rt.update(|s, _| s.start_reply(Pane::Thread, LENA_REPLY));
     settle(&mut rt);
-    assert!(matches!(&rt.state.composer(Pane::Thread).context, Context::Reply(r) if r.author == "Lena Hoffmann"), "{:?}", rt.state.composer(Pane::Thread).context);
+    assert!(matches!(&rt.state.composer(Pane::Thread).context, Context::Reply(r) if r.author == "Clara Whitmore"), "{:?}", rt.state.composer(Pane::Thread).context);
     assert!(under(&rt, "pane-thread", "compose-context") && !under(&rt, "pane-main", "compose-context"));
 }
 

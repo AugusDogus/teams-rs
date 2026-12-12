@@ -296,13 +296,13 @@ fn tab_indents_at_the_caret_and_keeps_the_keyboard_unless_the_picker_is_up() {
     assert_eq!(text(&rt), "a  b");
     // With the picker up, Tab puts the chosen person in.
     rt.update(|s, _| {
-        s.m.write().sidebar.names.insert("fx-sam".to_owned(), "Sam Adeyemi".to_owned());
+        s.m.write().sidebar.names.insert("fx-sam".to_owned(), "Felix Calder".to_owned());
         s.composer_mut(Pane::Main).set_text("");
     });
-    typed(&mut rt, "@sa");
+    typed(&mut rt, "@fe");
     assert!(rt.state.composer(Pane::Main).picker.is_some(), "the picker is up");
     press(&mut rt, Key::Tab, Mods::default());
-    assert!(text(&rt).starts_with("@Sam Adeyemi"), "{}", text(&rt));
+    assert!(text(&rt).starts_with("@Felix Calder"), "{}", text(&rt));
 }
 
 #[test]

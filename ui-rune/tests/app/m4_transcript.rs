@@ -55,7 +55,7 @@ fn message(rt: &Runtime<Teams>, id: &str) -> teams_model::MessageVm {
 #[test]
 fn repeated_messages_keep_the_senders_first_header() {
     let rt = shown(showcase());
-    assert_eq!(text_in(&rt, MIRA_PICTURE, "hdr").text.as_deref(), Some("Mira Okafor"));
+    assert_eq!(text_in(&rt, MIRA_PICTURE, "hdr").text.as_deref(), Some("Sloane Avery"));
     text_in(&rt, MIRA_PICTURE, "hdr.time");
     assert!(!row_elements(&rt, MIRA_EMOJI).iter().any(|e| e.key.as_deref() == Some("hdr")));
     text_in(&rt, MIRA_EMOJI, "run-time");
@@ -94,7 +94,7 @@ fn the_new_messages_line_is_over_the_first_unread_message_from_someone_else() {
     }
     assert_eq!(lines, vec![TOMAS.to_owned()]);
 
-    // Read up to Lena's last: the only message after it is ours, so no line.
+    // Read up to Clara's last: the only message after it is ours, so no line.
     let mut s = showcase();
     if let Some(conv) = s.m.write().panes[0].conv.as_mut() {
         conv.unread_after = LENA_SUBJECT.parse().ok();
@@ -212,12 +212,12 @@ fn the_typing_line_names_who_types_until_they_send() {
         conversation_id: SHOWCASE.to_owned(),
         kind: PushKind::Typing { sender_mri: mri.to_owned(), sender_name: name.to_owned(), active: true },
     };
-    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-tomas", "Tomas Varga"), typing("8:orgid:fx-mira", "Mira Okafor")]));
+    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-tomas", "Oliver Sterling"), typing("8:orgid:fx-mira", "Sloane Avery")]));
     settle(&mut rt);
-    assert_eq!(element(&rt, "typing").text.as_deref(), Some("Tomas and Mira are typing…"));
+    assert_eq!(element(&rt, "typing").text.as_deref(), Some("Oliver and Sloane are typing…"));
     let sent = PushMessage {
         id: "1761666000000".into(),
-        sender_name: "Tomas Varga".into(),
+        sender_name: "Oliver Sterling".into(),
         sender_mri: "8:orgid:fx-tomas".into(),
         content: "<p>done</p>".into(),
         message_type: "RichText/Html".into(),
@@ -226,7 +226,7 @@ fn the_typing_line_names_who_types_until_they_send() {
     };
     rt.update_if(|s, _| s.on_pushes(vec![TrouterEvent { conversation_id: SHOWCASE.to_owned(), kind: PushKind::Message(sent) }]));
     settle(&mut rt);
-    assert_eq!(element(&rt, "typing").text.as_deref(), Some("Mira is typing…"));
+    assert_eq!(element(&rt, "typing").text.as_deref(), Some("Sloane is typing…"));
 }
 
 #[test]
@@ -281,7 +281,7 @@ fn copy(rt: &mut Runtime<Teams>) {
     rt.frame(1.0 / 60.0);
 }
 
-/// The showcase with `n` short messages from Ana after it, so that its
+/// The showcase with `n` short messages from Lila after it, so that its
 /// own rows are far above the newest (out of the virtual window's reach
 /// when the list is at its end).
 fn filler_time(i: u64) -> String {
@@ -294,7 +294,7 @@ fn showcase_then_fillers(n: u64) -> Teams {
         .map(|i| {
             serde_json::json!({
                 "id": (1_761_670_000_000u64 + i * 60_000).to_string(),
-                "sender": "Ana Ruiz", "sender_id": "fx-ana", "html": format!("<p>Filler {i}</p>"),
+                "sender": "Lila Reyes", "sender_id": "fx-ana", "html": format!("<p>Filler {i}</p>"),
                 "time": filler_time(i), "iso": "2025-10-28T16:00:00.000Z",
                 "from_me": false, "reactions": [], "images": [],
             })
@@ -318,7 +318,7 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
     let mut rt = shown(s);
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    // From "parser fix:" in Sam's message near the top…
+    // From "parser fix:" in Felix's message near the top…
     rt.update(|_, tx| tx.select_text(format!("m-{SAM_CODE}/b0.0"), 12..13));
     rt.frame(1.0 / 60.0);
     // …scrolled away from, so the rows after it leave the virtual window…
@@ -344,44 +344,44 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
     let md = |id: &str| html_to_markdown(&message(&rt, id).html);
     let forwarded_at = short_time("2025-10-20T14:00:00.000Z");
     let mut expected = vec![
-        "Sam Adeyemi · Oct 27, 10:05 AM".to_owned(),
+        "Felix Calder · Oct 27, 10:05 AM".to_owned(),
         "parser fix:".to_owned(),
         "```rust\nfn main() {\n    let answer = 42; // kept as typed\n    println!(\"{answer}\");\n}\n```".to_owned(),
         "It keeps whitespace.".to_owned(),
         String::new(),
-        "Alex Rivera · Oct 27, 10:10 AM".to_owned(),
-        "> ↩ Replying to **Sam Adeyemi**: Here is the parser fix: fn main() { let answer = 42; }".to_owned(),
+        "Ava Marchand · Oct 27, 10:10 AM".to_owned(),
+        "> ↩ Replying to **Felix Calder**: Here is the parser fix: fn main() { let answer = 42; }".to_owned(),
         md(MINE_REPLY),
         String::new(),
-        "Mira Okafor · Oct 27, 10:15 AM".to_owned(),
+        "Sloane Avery · Oct 27, 10:15 AM".to_owned(),
         md(MIRA_TABLE),
         String::new(),
-        "Tomas Varga · Oct 28, 10:05 AM".to_owned(),
+        "Oliver Sterling · Oct 28, 10:05 AM".to_owned(),
         md(TOMAS),
         String::new(),
-        "Lena Hoffmann · Oct 28, 10:10 AM".to_owned(),
-        format!("> ↪ Forwarded from **Clara Novak** · {forwarded_at}"),
+        "Clara Whitmore · Oct 28, 10:10 AM".to_owned(),
+        format!("> ↪ Forwarded from **Camille Durand** · {forwarded_at}"),
         md(LENA_FORWARD),
         String::new(),
-        "Sam Adeyemi · Oct 28, 10:15 AM".to_owned(),
+        "Felix Calder · Oct 28, 10:15 AM".to_owned(),
         "The new avatar sizes:".to_owned(),
         "[Image]".to_owned(),
         "Both fit the row.".to_owned(),
         String::new(),
-        "Mira Okafor · Oct 28, 10:20 AM".to_owned(),
+        "Sloane Avery · Oct 28, 10:20 AM".to_owned(),
         "[Image]".to_owned(),
         String::new(),
-        "Mira Okafor · Oct 28, 10:25 AM".to_owned(),
+        "Sloane Avery · Oct 28, 10:25 AM".to_owned(),
         md(MIRA_EMOJI),
         String::new(),
-        "Lena Hoffmann · Oct 28, 10:30 AM".to_owned(),
+        "Clara Whitmore · Oct 28, 10:30 AM".to_owned(),
         md(LENA_SUBJECT),
         String::new(),
-        "Alex Rivera · Oct 28, 10:35 AM".to_owned(),
+        "Ava Marchand · Oct 28, 10:35 AM".to_owned(),
         md("1761665700000"),
     ];
     for i in 0..last {
-        expected.extend([String::new(), format!("Ana Ruiz · {}", filler_time(i)), format!("Filler {i}")]);
+        expected.extend([String::new(), format!("Lila Reyes · {}", filler_time(i)), format!("Filler {i}")]);
     }
     // The boundary is at the first byte of a message inside a run.
     // Its shared header is earlier, and none of this message is selected.
@@ -409,7 +409,7 @@ fn a_selection_inside_a_table_copies_each_row_on_its_line() {
     // From inside "Step" in the header row…
     rt.update(|_, tx| tx.select_text(format!("m-{MIRA_TABLE}/tr:b0.0.0/b0.1"), 1..4));
     rt.frame(1.0 / 60.0);
-    // …to the end of "Mira" in the next, shift-clicked.
+    // …to the end of "Sloane" in the next, shift-clicked.
     let end = text_in(&rt, MIRA_TABLE, "b0.5").rect;
     let (x, y) = (end[0] + end[2] - 0.5, end[1] + end[3] * 0.5);
     rt.physical_input(PhysicalInput::Modifiers(Mods { shift: true, ..Mods::default() }));
@@ -421,7 +421,7 @@ fn a_selection_inside_a_table_copies_each_row_on_its_line() {
     copy(&mut rt);
     // A row's cells on one line between spaces, as the GPUI app's plain
     // copy of a table.
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("tep Owner Status\nFreeze branch Mira"));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("tep Owner Status\nFreeze branch Sloane"));
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn select_all_copies_every_message_headed_once_in_order() {
     for h in &headings[1..] {
         assert!(text.contains(&format!("\n\n{h}\n")), "{h} after a blank line: {text}");
     }
-    assert!(text.contains("> ↩ Replying to **Sam Adeyemi**"));
+    assert!(text.contains("> ↩ Replying to **Felix Calder**"));
     assert!(text.ends_with(&html_to_markdown(&message(&rt, "1761665700000").html)));
 }
 

@@ -143,9 +143,9 @@ pub const EMOJI_LINES_QUOTED: &str =
     "The release notes go out once the last checks pass: we post them in the channel 🦩 then tell everyone the build is out, the docs are current and the next review round starts on Monday";
 
 /// [`emoji_shown`] and two messages more, each line of their text as tall
-/// as what is on it, as the GPUI app's flow measures a line: Lena's reply
-/// quoting a long message of Tomas's with a flamingo in it (its 12 on 18
-/// lines, the flamingo's 20 pt), and Sam's emoji alone over two lines with
+/// as what is on it, as the GPUI app's flow measures a line: Clara's reply
+/// quoting a long message of Oliver's with a flamingo in it (its 12 on 18
+/// lines, the flamingo's 20 pt), and Felix's emoji alone over two lines with
 /// a blank one between (40 pt lines, the blank one the text's). The
 /// flamingo is in the process's emoji table, as the catalog puts it there,
 /// for a quote's text to draw it (`emoji_to_fluent`).
@@ -155,12 +155,12 @@ pub fn emoji_lines() -> Teams {
     let party = format!(r#"<span><img src="{}" width="40" height="40" alt="🎉"></span>"#, emoticon_asset_url("party", "40_f"));
     let added = serde_json::json!([
         {
-            "id": EMOJI_LINES_QUOTE, "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": "<p>Agreed, ship it</p>",
+            "id": EMOJI_LINES_QUOTE, "sender": "Clara Whitmore", "sender_id": "fx-lena", "html": "<p>Agreed, ship it</p>",
             "time": "Oct 30, 10:35 AM", "iso": "2025-10-30T15:35:00.000Z", "from_me": false, "reactions": [], "images": [],
-            "reply": {"author": "Tomas Varga", "author_id": "fx-tomas", "preview": EMOJI_LINES_QUOTED}
+            "reply": {"author": "Oliver Sterling", "author_id": "fx-tomas", "preview": EMOJI_LINES_QUOTED}
         },
         {
-            "id": EMOJI_LINES_ALONE, "sender": "Sam Adeyemi", "sender_id": "fx-sam", "html": format!("<p>{party}{party}<br><br>{party}</p>"),
+            "id": EMOJI_LINES_ALONE, "sender": "Felix Calder", "sender_id": "fx-sam", "html": format!("<p>{party}{party}<br><br>{party}</p>"),
             "time": "Oct 30, 10:40 AM", "iso": "2025-10-30T15:40:00.000Z", "from_me": false, "reactions": [], "images": []
         }
     ]);
@@ -197,23 +197,23 @@ pub fn emoji_art(keys: &[&str]) -> Vec<(crate::media::Pic, Vec<u8>)> {
 }
 
 /// The fixtures' window with [`SHOWCASE`] open, read up to its
-/// membership change, and Sam typing in it.
+/// membership change, and Felix typing in it.
 pub fn showcase() -> Teams {
     let mut s = fixtures();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-tomas", "Tomas Varga"), ("fx-priya", "Clara Novak"), ("fx-sam", "Sam Adeyemi")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-tomas", "Oliver Sterling"), ("fx-priya", "Camille Durand"), ("fx-sam", "Felix Calder")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, SHOWCASE, Some("Showcase".to_owned()));
     if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut() {
         conv.unread_after = Some(1_761_663_600_000);
     }
-    s.note_typing(SHOWCASE, "8:orgid:fx-sam", "Sam Adeyemi", true);
+    s.note_typing(SHOWCASE, "8:orgid:fx-sam", "Felix Calder", true);
     s
 }
 
 /// [`showcase`] signed in, as a window shows it once pictures, presence
 /// and receipts have come: synthetic portraits for most of its people
-/// (Ada, Kenji and the rest keep their initials, as people without a
+/// (Celeste, Eloise and the rest keep their initials, as people without a
 /// picture do), its two pictures, the lone emoji's art, presence on a few,
 /// and our messages read up to the first of them.
 pub fn pictures() -> Teams {
@@ -246,7 +246,7 @@ pub fn pictures() -> Teams {
 pub fn compose() -> Teams {
     let mut s = signed_in();
     s.svc.offline_mode = teams_core::api::Mode::Live;
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
@@ -256,7 +256,7 @@ pub fn compose() -> Teams {
 /// [`compose`] with a draft in its
 /// composer as the GPUI app's box draws one: markdown styled as it will
 /// go, a picked person as a chip, a staged picture with its token, and a
-/// reply to Lena quoted over the box.
+/// reply to Clara quoted over the box.
 pub fn composer() -> Teams {
     let mut s = compose();
     let lena = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().rev().find(|m| m.sender_id.as_deref() == Some("fx-lena")).map(|m| m.id.clone()));
@@ -264,8 +264,8 @@ pub fn composer() -> Teams {
         s.start_reply(Pane::Main, &id);
     }
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
-    c.set_text("@Sam Adeyemi the **spacing** looks _right_ now, see `tokens.json` and ~~the old one~~ ");
+    c.mentions.push(teams_core::util::Mention::person("Felix Calder", "8:orgid:fx-sam"));
+    c.set_text("@Felix Calder the **spacing** looks _right_ now, see `tokens.json` and ~~the old one~~ ");
     let shot = rune::ClipboardImage::from_png(crate::fixture_art::landscape("fx-shot", 320, 180));
     if let Some(image) = shot {
         s.paste_into_composer(Pane::Main, &rune::ClipboardContent::new("").with_image(image));
@@ -276,9 +276,9 @@ pub fn composer() -> Teams {
 }
 
 /// The checklist the quotes scene answers.
-pub const QUOTED_LIST: &str = "1. Can the staging box go back to Tomás by noon?\n2. Who is on call over the break?\n3. Is the contrast fix in this release?";
+pub const QUOTED_LIST: &str = "1. Can the staging box go back to Tobias by noon?\n2. Who is on call over the break?\n3. Is the contrast fix in this release?";
 
-/// [`compose`] with a list of Mira's answered point by point: our answer
+/// [`compose`] with a list of Sloane's answered point by point: our answer
 /// as it was sent (each point a quote, as the send makes them, our words
 /// under it), and the next one being typed in the box, its quotes drawn
 /// as they will be.
@@ -294,15 +294,15 @@ pub fn quotes() -> Teams {
     let message = |json: serde_json::Value| serde_json::from_value::<teams_model::MessageVm>(json).ok();
     let list = teams_core::util::compose_html(QUOTED_LIST);
     let answered = teams_core::util::compose_html(
-        "> 1. Can the staging box go back to Tomás by noon?\nYes, I'm off it.\n> 2. Who is on call over the break?\nJonah, then Ada from the 2nd.\n> 3. Is the contrast fix in this release?\nNo. It needs the theme work first.",
+        "> 1. Can the staging box go back to Tobias by noon?\nYes, I'm off it.\n> 2. Who is on call over the break?\nRhys, then Celeste from the 2nd.\n> 3. Is the contrast fix in this release?\nNo. It needs the theme work first.",
     );
     let added = [
         message(serde_json::json!({
-            "id": "1793185500031", "sender": "Mira Okafor", "sender_id": "fx-mira", "html": list, "time": "Oct 28, 11:10 AM",
+            "id": "1793185500031", "sender": "Sloane Avery", "sender_id": "fx-mira", "html": list, "time": "Oct 28, 11:10 AM",
             "iso": "2025-10-28T16:10:00.000Z", "from_me": false, "reactions": [], "images": []
         })),
         message(serde_json::json!({
-            "id": "1793185620032", "sender": "Alex Brandt", "sender_id": "fx-me", "html": answered, "time": "Oct 28, 11:12 AM",
+            "id": "1793185620032", "sender": "Theo Hartley", "sender_id": "fx-me", "html": answered, "time": "Oct 28, 11:12 AM",
             "iso": "2025-10-28T16:12:00.000Z", "from_me": true, "reactions": [], "images": []
         })),
     ];
@@ -312,7 +312,7 @@ pub fn quotes() -> Teams {
         messages.extend(added.into_iter().flatten());
     }
     s.m.write().panes[Pane::Main.ix()].rev += 1;
-    s.composer_mut(Pane::Main).set_text("> 1. Can the staging box go back to Tomás by noon?\nYes, **by 11**.\n> 2. Who is on call over the break?\n");
+    s.composer_mut(Pane::Main).set_text("> 1. Can the staging box go back to Tobias by noon?\nYes, **by 11**.\n> 2. Who is on call over the break?\n");
     s.focus_composer(Pane::Main);
     s
 }
@@ -322,7 +322,7 @@ pub fn quotes() -> Teams {
 pub fn quotes_of(text: &str) -> Teams {
     let mut s = compose();
     let sent = serde_json::from_value::<teams_model::MessageVm>(serde_json::json!({
-        "id": "1793185620032", "sender": "Alex Brandt", "sender_id": "fx-me", "html": teams_core::util::compose_html(text), "time": "Oct 28, 11:12 AM",
+        "id": "1793185620032", "sender": "Theo Hartley", "sender_id": "fx-me", "html": teams_core::util::compose_html(text), "time": "Oct 28, 11:12 AM",
         "iso": "2025-10-28T16:12:00.000Z", "from_me": true, "reactions": [], "images": []
     }));
     if let Some(conv) = s.m.write().panes[Pane::Main.ix()].conv.as_mut()
@@ -432,7 +432,7 @@ pub fn notes_shown() -> Teams {
     s
 }
 
-/// [`pictures`] read at its top, the pointer on Lena's message: its hover
+/// [`pictures`] read at its top, the pointer on Clara's message: its hover
 /// bar, and who reacted with 👍 listed over the chip.
 pub fn reacted() -> Teams {
     let first = "1761577200000";
@@ -504,7 +504,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         *s = draft_scene();
         let feed = r#"{"version": 1, "source": "Design Assistant", "drafts": [
             {"id": "to-mira", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184840028", "title": "Confirm the contrast check", "text": "Yes: the time labels pass at 4.6:1 on both themes."},
-            {"id": "to-lena", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184540026", "title": "Thank Lena for the reference build", "text": "Thanks, that matches what I see too."},
+            {"id": "to-lena", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184540026", "title": "Thank Clara for the reference build", "text": "Thanks, that matches what I see too."},
             {"id": "to-all", "conversation": "19:fx-design-review@thread.v2", "title": "Share the comparison", "text": "Here is the updated comparison for Thursday.",
                 "attachments": [{"name": "comparison.pdf", "url": "files/comparison.pdf"}]}
         ]}"#;
@@ -549,7 +549,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
         *s = signed_in();
         s.open(Pane::Main, DESIGN_REVIEW, None);
         s.start_forward(Pane::Main, "1793184720027");
-        s.toggle_forward_target("19:fx-me_fx-mira@unq.gbl.spaces", "Mira Okafor");
+        s.toggle_forward_target("19:fx-me_fx-mira@unq.gbl.spaces", "Sloane Avery");
         s.composer_mut(Pane::Forward).set_text("Sharing this for our design review on Thursday.");
     }),
     // The Forward dialog as it opens: nobody picked, the chats listed.
@@ -652,7 +652,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // rocket.
     ("composer-emoji-card", |s| {
         composer_emoji(s, false);
-        s.open_profile("fx-lena", "Lena Hoffmann", "chat-title");
+        s.open_profile("fx-lena", "Clara Whitmore", "chat-title");
     }),
     // The mention picker open over the box on "@"; the plain box beside.
     ("composer-picker", |s| {

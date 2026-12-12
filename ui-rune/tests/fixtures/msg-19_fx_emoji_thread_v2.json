@@ -1,7 +1,7 @@
 [
   {
     "id": "1761836400000",
-    "sender": "Lena Hoffmann",
+    "sender": "Clara Whitmore",
     "sender_id": "fx-lena",
     "html": "<p>Morning all <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/wave/default/20_f.png\" width=\"20\" height=\"20\" alt=\"👋\"></span> the nightly build is green again <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span> and the release notes are in <a href=\"https://example.com/notes\">the shared notes</a><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/smile/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🙂\"></span> so please read them before the sync, there is a short list of breaking changes at the end <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/like/default/20_f.png\" width=\"20\" height=\"20\" alt=\"👍\"></span></p>",
     "time": "Oct 30, 10:00 AM",
@@ -12,9 +12,9 @@
   },
   {
     "id": "1761836700000",
-    "sender": "Tomas Varga",
+    "sender": "Oliver Sterling",
     "sender_id": "fx-tomas",
-    "html": "<p>That fixed it <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span> thanks <a href=\"mention:0\">Clara Novak</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span></p><p><strong>Bold <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🔥\"></span> move</strong>, running <code>cargo test</code> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/rocket/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🚀\"></span> now</p>",
+    "html": "<p>That fixed it <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/20_f.png\" width=\"20\" height=\"20\" alt=\"😆\"></span> thanks <a href=\"mention:0\">Camille Durand</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span></p><p><strong>Bold <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🔥\"></span> move</strong>, running <code>cargo test</code> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/rocket/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🚀\"></span> now</p>",
     "time": "Oct 30, 10:05 AM",
     "iso": "2025-10-30T15:05:00.000Z",
     "from_me": false,
@@ -23,7 +23,7 @@
   },
   {
     "id": "1761837000000",
-    "sender": "Clara Novak",
+    "sender": "Camille Durand",
     "sender_id": "fx-priya",
     "html": "<p>Ship it <span><img src=\"file:///fixtures/img/reaction-fx_parrot\" width=\"20\" height=\"20\" alt=\":fx_parrot:\"></span> today <span><img src=\"file:///fixtures/img/reaction-fx_shipit\" width=\"20\" height=\"20\" alt=\":fx_shipit:\"></span>! The <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/sparkles/default/20_f.png\" width=\"20\" height=\"20\" alt=\"✨\"></span> one is still on its way.</p>",
     "time": "Oct 30, 10:10 AM",
@@ -34,7 +34,7 @@
   },
   {
     "id": "1761837300000",
-    "sender": "Sam Adeyemi",
+    "sender": "Felix Calder",
     "sender_id": "fx-sam",
     "html": "<p><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/40_f.png\" width=\"40\" height=\"40\" alt=\"😆\"></span></p>",
     "time": "Oct 30, 10:15 AM",
@@ -46,7 +46,7 @@
   },
   {
     "id": "1761837600000",
-    "sender": "Alex Rivera",
+    "sender": "Ava Marchand",
     "sender_id": "fx-me",
     "html": "<p><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/40_f.png\" width=\"40\" height=\"40\" alt=\"❤️\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/40_f.png\" width=\"40\" height=\"40\" alt=\"🎉\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/like/default/40_f.png\" width=\"40\" height=\"40\" alt=\"👍\"></span></p>",
     "time": "Oct 30, 10:20 AM",
@@ -57,7 +57,7 @@
   },
   {
     "id": "1761837900000",
-    "sender": "Lena Hoffmann",
+    "sender": "Clara Whitmore",
     "sender_id": "fx-lena",
     "html": "<p>Agenda <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/smile/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🙂\"></span> item one, item two <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/like/default/20_f.png\" width=\"20\" height=\"20\" alt=\"👍\"></span> item three, then the demo <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span> and questions <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span> and lunch <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/fire/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🔥\"></span> after it, back by two <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/wave/default/20_f.png\" width=\"20\" height=\"20\" alt=\"👋\"></span></p>",
     "time": "Oct 30, 10:25 AM",
@@ -68,7 +68,7 @@
   },
   {
     "id": "1761838200000",
-    "sender": "Tomas Varga",
+    "sender": "Oliver Sterling",
     "sender_id": "fx-tomas",
     "html": "<p><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span>Congrats<span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span> on the release, from all of us <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/20_f.png\" width=\"20\" height=\"20\" alt=\"❤️\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/sparkles/default/20_f.png\" width=\"20\" height=\"20\" alt=\"✨\"></span><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/like/default/20_f.png\" width=\"20\" height=\"20\" alt=\"👍\"></span></p>",
     "time": "Oct 30, 10:30 AM",

@@ -139,12 +139,12 @@ mod tests {
     /// a short one, and a link with words of its own, are left alone.
     #[test]
     fn long_bare_addresses_are_drawn_short_and_copied_whole() {
-        let long = "https://ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/00000000-0000-4000-8000-0000000e7d7f";
+        let long = "https://ask-git-margot-pending-tols-larkspur.vercel.app/chat/00000000-0000-4000-8000-0000000e7d7f";
         let html = format!(
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
+        let short = "ask-git-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string()), ("larkspur.example/a?b=1&c=2".to_string(), "https://larkspur.example/a?b=1&c=2".to_string())]);
         assert_eq!(
             shown,
@@ -153,7 +153,7 @@ mod tests {
             )
         );
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
-        assert_eq!(short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-tols-larkspur.vercel.app"));
+        assert_eq!(short_address("https://ask-git-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-margot-pending-tols-larkspur.vercel.app"));
         assert_eq!(
             short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
             Some("ask-git-t3-margot-…-larkspur.vercel.app")

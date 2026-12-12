@@ -158,8 +158,8 @@ fn the_stash_opens_on_the_composer_and_restores_the_highlighted_row() {
     assert!(rt.find("stash-menu").is_none());
 }
 
-/// Three drafts for the design review: one answering Mira's later message,
-/// one answering Lena's earlier one, one answering nothing.
+/// Three drafts for the design review: one answering Sloane's later message,
+/// one answering Clara's earlier one, one answering nothing.
 fn three() -> Feed {
     let draft = |id: &str, reply_to: Option<&str>, text: &str| {
         let mut draft = serde_json::json!({"id": id, "conversation": DESIGN_REVIEW, "title": format!("Title of {id}"), "text": text});
@@ -169,8 +169,8 @@ fn three() -> Feed {
         draft
     };
     let feed = serde_json::json!({"version": 1, "source": "Design Assistant", "drafts": [
-        draft("to-mira", Some("1793184840028"), "Words for Mira."),
-        draft("to-lena", Some("1793184540026"), "Words for Lena."),
+        draft("to-mira", Some("1793184840028"), "Words for Sloane."),
+        draft("to-lena", Some("1793184540026"), "Words for Clara."),
         draft("to-all", None, "Words for everyone."),
     ]});
     Feed::parse(&feed.to_string()).unwrap_or_else(|error| panic!("draft fixture: {error}"))
@@ -190,18 +190,18 @@ fn several_drafts_are_listed_in_the_order_of_the_messages_they_answer_and_swap_i
     let top = |id: &str| element(&rt, &format!("suggestion-{id}")).rect[1];
     assert!(top("to-lena") < top("to-mira") && top("to-mira") < top("to-all"), "in reply order");
     let answers = |id: &str| element(&rt, &format!("suggestion-answers-{id}")).text.unwrap_or_default();
-    assert!(answers("to-lena").starts_with("Answers Lena Hoffmann, ") && answers("to-lena").ends_with("Matches the reference build."), "{}", answers("to-lena"));
-    assert!(answers("to-mira").starts_with("Answers Mira Okafor, "), "{}", answers("to-mira"));
+    assert!(answers("to-lena").starts_with("Answers Clara Whitmore, ") && answers("to-lena").ends_with("Matches the reference build."), "{}", answers("to-lena"));
+    assert!(answers("to-mira").starts_with("Answers Sloane Avery, "), "{}", answers("to-mira"));
     assert_eq!(answers("to-all"), "A new message");
     // The first is shown whole until another is pressed.
     let shown = |rt: &Runtime<Teams>| {
         let preview = element(rt, "suggested-preview");
         rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", preview.path))).filter_map(|e| e.text).collect::<Vec<_>>().join(" ")
     };
-    assert_eq!(shown(&rt), "Words for Lena.");
+    assert_eq!(shown(&rt), "Words for Clara.");
     tap(&mut rt, "suggestion-to-mira");
     settle(&mut rt);
-    assert_eq!(shown(&rt), "Words for Mira.");
+    assert_eq!(shown(&rt), "Words for Sloane.");
     // Pressed again, it folds.
     tap(&mut rt, "suggestion-to-mira");
     settle(&mut rt);
@@ -211,13 +211,13 @@ fn several_drafts_are_listed_in_the_order_of_the_messages_they_answer_and_swap_i
     // the one in the box.
     tap(&mut rt, "suggestion-insert-to-lena");
     settle(&mut rt);
-    assert_eq!(box_text(&rt), "Words for Lena.");
+    assert_eq!(box_text(&rt), "Words for Clara.");
     assert!(matches!(&rt.state.composer(Pane::Main).context, teams_rune::composer::Context::Reply(reply) if reply.id == "1793184540026"));
     assert!(rt.find("suggestion-in-box-to-lena").is_some() && rt.find("suggestion-insert-to-lena").is_none());
     // Another's Insert swaps it: its words and its reply in the first's place.
     tap(&mut rt, "suggestion-insert-to-mira");
     settle(&mut rt);
-    assert_eq!(box_text(&rt), "Words for Mira.");
+    assert_eq!(box_text(&rt), "Words for Sloane.");
     assert!(matches!(&rt.state.composer(Pane::Main).context, teams_rune::composer::Context::Reply(reply) if reply.id == "1793184840028"));
     assert!(rt.find("suggestion-insert-to-lena").is_some(), "the first waits again");
     // One that answers nothing takes the reply off with the words.
@@ -232,7 +232,7 @@ fn several_drafts_are_listed_in_the_order_of_the_messages_they_answer_and_swap_i
     });
     tap(&mut rt, "suggestion-insert-to-lena");
     settle(&mut rt);
-    assert_eq!(box_text(&rt), "Words for everyone, and mine.\n\nWords for Lena.");
+    assert_eq!(box_text(&rt), "Words for everyone, and mine.\n\nWords for Clara.");
 }
 
 /// A feed with one draft for the design review that comes with five

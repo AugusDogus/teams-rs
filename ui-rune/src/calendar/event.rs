@@ -877,13 +877,13 @@ mod tests {
 
     #[test]
     fn who_else_is_coming_is_named_for_a_few_and_counted_for_more() {
-        let said = |d: Option<&GraphEvent>| attendees_summary(d, "Mira Okafor", "Alex Brandt", |name| name.to_owned());
+        let said = |d: Option<&GraphEvent>| attendees_summary(d, "Sloane Avery", "Theo Hartley", |name| name.to_owned());
         assert_eq!(said(None), "Loading…");
         // The organizer and you are no part of it.
-        assert_eq!(said(Some(&detail(&[("Mira Okafor", "organizer"), ("Alex Brandt", "accepted")]))), "No one else invited");
+        assert_eq!(said(Some(&detail(&[("Sloane Avery", "organizer"), ("Theo Hartley", "accepted")]))), "No one else invited");
         // A few are named with their answers, those who accepted first.
-        let few = detail(&[("Tomas Varga", "none"), ("Clara Novak", "tentativelyAccepted"), ("Lena Hoffmann", "accepted"), ("Alex Brandt", "declined")]);
-        assert_eq!(said(Some(&few)), "Lena Hoffmann accepted · Clara Novak is tentative · Tomas Varga hasn't answered");
+        let few = detail(&[("Oliver Sterling", "none"), ("Camille Durand", "tentativelyAccepted"), ("Clara Whitmore", "accepted"), ("Theo Hartley", "declined")]);
+        assert_eq!(said(Some(&few)), "Clara Whitmore accepted · Camille Durand is tentative · Oliver Sterling hasn't answered");
         // More are counted: how many of them accepted, then the tentative and the declined.
         let more = detail(&[("A", "accepted"), ("B", "accepted"), ("C", "tentativelyAccepted"), ("D", "declined"), ("E", "none")]);
         assert_eq!(said(Some(&more)), "2 of 5 accepted · 1 tentative · 1 declined");

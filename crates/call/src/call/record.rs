@@ -648,7 +648,7 @@ mod tests {
             w.write_sample(if loud { if i % 2 == 0 { 8000i16 } else { -8000 } } else { 0 }).unwrap();
         }
         w.finalize().unwrap();
-        std::fs::write(dir.join("speakers.jsonl"), "{\"t_ms\":900,\"source\":1,\"name\":\"Ada\"}\n{\"t_ms\":2500,\"source\":2,\"name\":\"Bo\"}\n").unwrap();
+        std::fs::write(dir.join("speakers.jsonl"), "{\"t_ms\":900,\"source\":1,\"name\":\"Celeste\"}\n{\"t_ms\":2500,\"source\":2,\"name\":\"Bo\"}\n").unwrap();
         let talk = Talk::read(&dir);
         assert!(!talk.others_at(500));
         assert!(talk.others_at(1500));
@@ -656,7 +656,7 @@ mod tests {
         assert!(!talk.others_at(2400));
         assert!(!talk.me_at(1500), "no track of ours reads as silent");
         assert_eq!(talk.dominant_at(800), None);
-        assert_eq!(talk.dominant_at(1500), Some("Ada"));
+        assert_eq!(talk.dominant_at(1500), Some("Celeste"));
         assert_eq!(talk.dominant_at(2600), Some("Bo"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

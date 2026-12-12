@@ -243,7 +243,7 @@ async fn socket(stream: TcpStream, seen: Arc<Mutex<Seen>>, sequence: Arc<AtomicI
                 let reply = if t == "40/fluid," {
                     Some(r#"40/fluid,{"sid":"fx-ns"}"#.to_owned())
                 } else if t.starts_with(r#"42/fluid,["connect_document""#) {
-                    let user = json!({"id": "fx-me@fixture.example", "name": "Alex Brandt", "email": "alex@fixture.example", "oid": "fx-me"});
+                    let user = json!({"id": "fx-me@fixture.example", "name": "Theo Hartley", "email": "alex@fixture.example", "oid": "fx-me"});
                     let info = json!({"clientId": CLIENT_ID, "checkpointSequenceNumber": CHECKPOINT, "claims": {"scopes": scopes, "user": user}});
                     Some(format!("42/fluid,{}", json!(["connect_document_success", info])))
                 } else if t.starts_with(r#"42/fluid,["submitOp""#) {

@@ -36,7 +36,7 @@ case "${1:-}" in
     ;;
   run)
     SCRIPT="${2:?a script of this directory}"; shift 2
-    exec ssh "$HOST" docker exec -i teams-harness "/harness/$SCRIPT" "$@"
+    exec ssh "$HOST" docker exec -i -e "HARNESS_DOMAIN=${HARNESS_DOMAIN:-}" teams-harness "/harness/$SCRIPT" "$@"
     ;;
   fill)
     # Over ssh's standard input: never a command line, never a file there.

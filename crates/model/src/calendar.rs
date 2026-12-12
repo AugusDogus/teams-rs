@@ -1103,7 +1103,7 @@ mod tests {
     fn cards_read_top_down_and_side_by_side_give_the_start_alone() {
         let day = d(2026, 10, 28);
         let mut e = event("standup", at(day, 9, 0), at(day, 9, 30), false);
-        e.organizer = "Alex Fixture".into();
+        e.organizer = "Theo Fixture".into();
         // A week's column has the room for the range, only events side by
         // side give the start alone.
         let week = Placement::of(9.0, 10.0, 0, 1, 7);
@@ -1119,7 +1119,7 @@ mod tests {
         assert!(week.shows_organizer(&e));
         assert!(!Placement::of(9.0, 10.0, 0, 2, 5).shows_organizer(&e));
         let mut pto = e.clone();
-        pto.calendar = Some("Alex Fixture".into());
+        pto.calendar = Some("Theo Fixture".into());
         assert!(!week.shows_organizer(&pto));
         e.organizer.clear();
         assert!(!week.shows_organizer(&e));
@@ -1273,12 +1273,12 @@ mod tests {
         let ids: Vec<String> = merge_events(&own, &shared).into_iter().map(|e| e.id).collect();
         assert_eq!(ids, ["a", "c", "b"]);
         let mut mine = event("m", at(day, 9, 0), at(day, 10, 0), false);
-        mine.organizer = "Alex Fixture".into();
-        assert!(event_is_ours(&mine, &[], "Alex Fixture"));
+        mine.organizer = "Theo Fixture".into();
+        assert!(event_is_ours(&mine, &[], "Theo Fixture"));
         assert!(!event_is_ours(&mine, &[], "Someone Else"));
         mine.response = Some("Organizer".into());
         assert!(event_is_ours(&mine, &[], "Someone Else"));
         mine.all_day = true;
-        assert!(!event_is_ours(&mine, &[], "Alex Fixture"), "never an all-day one");
+        assert!(!event_is_ours(&mine, &[], "Theo Fixture"), "never an all-day one");
     }
 }

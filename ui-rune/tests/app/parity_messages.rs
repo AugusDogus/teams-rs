@@ -74,10 +74,10 @@ fn a_quote_of_our_own_message_is_headed_you() {
         reveal(&mut rt, QUOTES_ME);
         assert_eq!(part_of(&rt, QUOTES_ME, "q.who").text.as_deref(), Some("You"), "{layout}");
     }
-    // Someone else's keeps their name (the showcase's reply quotes Sam).
+    // Someone else's keeps their name (the showcase's reply quotes Felix).
     let mut rt = scene("pictures");
     reveal(&mut rt, "1761577800000");
-    assert_eq!(part_of(&rt, "1761577800000", "q.who").text.as_deref(), Some("Sam Adeyemi"));
+    assert_eq!(part_of(&rt, "1761577800000", "q.who").text.as_deref(), Some("Felix Calder"));
 }
 
 #[test]
@@ -255,12 +255,12 @@ fn a_picture_keeps_to_a_narrow_pane() {
 #[test]
 fn a_mention_of_us_is_told_from_the_rest() {
     // The renderer's rule, on the scene's message: our name is boxed,
-    // Lena's is the name in the mention's tone alone.
+    // Clara's is the name in the mention's tone alone.
     let rt = scene("parity-messages");
     let me = rt.state.m.read().me.name.clone();
-    assert_eq!(me, "Alex Brandt");
+    assert_eq!(me, "Theo Hartley");
     let html = rt.state.m.read().panes[0].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == QUOTES_ME).map(|m| m.html.clone())).unwrap_or_default();
-    assert_eq!(teams_rune::html_view::own_mentions(&html, &me), vec!["Alex Brandt".to_owned()]);
+    assert_eq!(teams_rune::html_view::own_mentions(&html, &me), vec!["Theo Hartley".to_owned()]);
     assert!(teams_rune::html_view::own_mentions(&html, "").is_empty(), "none while our name isn't known");
 }
 
@@ -305,7 +305,7 @@ fn a_videos_controls_are_there_before_it_plays() {
     assert_eq!(element(&rt, "video-time").text.as_deref(), Some("0:00 / 0:00"));
 }
 
-/// The fixtures' channel: Tomas's post with three replies, Clara's with
+/// The fixtures' channel: Oliver's post with three replies, Camille's with
 /// none, ours with one, and the scene's post with a bold first line.
 const INCIDENT_POST: &str = "1761740000000";
 const QUIET_POST: &str = "1761743600000";
@@ -325,10 +325,10 @@ fn a_posts_footer_says_view_n_replies_with_who_answered_and_when() {
         assert!(part_of(&rt, INCIDENT_POST, "last-reply").text.as_deref().is_some_and(|t| t.starts_with("Last reply ")), "{layout}");
         // The faces of who answered, the latest first, each once.
         let faces = part_of(&rt, INCIDENT_POST, "repliers");
-        // (Their initials, no pictures having come: Alex Brandt, Tomas
-        // Varga, Lena Hoffmann.)
+        // (Their initials, no pictures having come: Theo Hartley, Oliver
+        // Sterling, Clara Whitmore.)
         let who: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", faces.path))).filter_map(|e| e.text).collect();
-        assert_eq!(who, vec!["AB", "TV", "LH"], "{layout}");
+        assert_eq!(who, vec!["TH", "OS", "CW"], "{layout}");
         // Under the post's words, inside its card, its glyph at their edge.
         let body = part_of(&rt, INCIDENT_POST, "b0.0");
         assert!(pill.rect[1] >= body.rect[1] + body.rect[3], "{layout}: under the words");
@@ -384,9 +384,9 @@ fn what_a_forward_carries_is_boxed_under_who_it_is_from() {
         assert_eq!(ours.text.as_deref(), Some("For Thursday."), "{layout}");
         assert_eq!(theirs.text.as_deref(), Some("The palette notes are final: two greys go, the accent stays."), "{layout}");
         let head = part_of(&rt, FORWARD, "forwarded");
-        assert_eq!(part_of(&rt, FORWARD, "forwarded-name").text.as_deref(), Some("Clara Novak"), "{layout}");
+        assert_eq!(part_of(&rt, FORWARD, "forwarded-name").text.as_deref(), Some("Camille Durand"), "{layout}");
         assert!(part(&rt, FORWARD, "forwarded-time").is_some(), "{layout}");
-        assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", head.path)) && e.text.as_deref() == Some("CN")), "{layout}: their face (their initials, no picture having come)");
+        assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{}/", head.path)) && e.text.as_deref() == Some("CD")), "{layout}: their face (their initials, no picture having come)");
         let boxed = row_elements(&rt, FORWARD).into_iter().filter(|e| e.fill == t.inset && e.radius == 8.0).max_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).unwrap_or_else(|| panic!("{layout}: no box"));
         let inside = |e: &ElementInfo| e.rect[1] >= boxed.rect[1] && e.rect[1] + e.rect[3] <= boxed.rect[1] + boxed.rect[3] + 0.5 && e.rect[0] >= boxed.rect[0];
         assert!(inside(&head) && inside(&theirs), "{layout}: the heading and the words in the box");
@@ -405,7 +405,7 @@ fn what_a_forward_carries_is_boxed_under_who_it_is_from() {
     let head = part_of(&rt, "1761664200000", "forwarded");
     let body = part_of(&rt, "1761664200000", "b0.0");
     assert!(head.rect[1] + head.rect[3] <= body.rect[1] + 12.0 && head.rect[1] < body.rect[1], "over the message: {:?} {:?}", head.rect, body.rect);
-    assert_eq!(part_of(&rt, "1761664200000", "forwarded-name").text.as_deref(), Some("Clara Novak"));
+    assert_eq!(part_of(&rt, "1761664200000", "forwarded-name").text.as_deref(), Some("Camille Durand"));
 }
 
 #[test]
@@ -455,7 +455,7 @@ fn a_running_meetings_line_has_its_time_in_words_and_join_and_an_ended_one_its_r
             dir: std::path::PathBuf::from("/nowhere").join(id),
             title: "Showcase".to_owned(),
             thread: thread.map(str::to_owned),
-            me: "Alex Brandt".to_owned(),
+            me: "Theo Hartley".to_owned(),
             started: started.to_owned(),
             ended: None,
             participants: Vec::new(),
@@ -615,10 +615,10 @@ fn the_members_panel_lists_who_is_around_first_with_presence_and_leads_to_the_me
         let said: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", panel.path))).filter_map(|e| e.text).filter(|t| t.chars().count() > 2).collect();
         // Us first among who is around, then by name; who is busy says
         // so; who is not around after, with no status.
-        assert_eq!(said, ["ONLINE  ·  3", "Alex Brandt", "you", "Lena Hoffmann", "Busy", "Mira Okafor", "OFFLINE  ·  1", "Sam Adeyemi"], "dark {dark}");
+        assert_eq!(said, ["ONLINE  ·  3", "Theo Hartley", "you", "Clara Whitmore", "Busy", "Sloane Avery", "OFFLINE  ·  1", "Felix Calder"], "dark {dark}");
         // A row lights under the pointer, and its cut name is its tooltip.
         let lena = element(&rt, "person-anchor-panel-fx-lena");
-        assert_eq!((lena.role, lena.help.as_deref()), ("listitem", Some("Lena Hoffmann")), "dark {dark}");
+        assert_eq!((lena.role, lena.help.as_deref()), ("listitem", Some("Clara Whitmore")), "dark {dark}");
         hover(&mut rt, &lena);
         assert!(element(&rt, "person-anchor-panel-fx-lena").hover > 0.0, "dark {dark}: lit under the pointer");
         // Its own button opens the members menu (add, name, leave).

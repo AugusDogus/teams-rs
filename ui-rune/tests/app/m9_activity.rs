@@ -49,7 +49,7 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
     // under it: a 1:1 is a chat with you, a group its title, a channel's
     // reply the channel (the GPUI app's rows).
     let words = |id: &str| texts_in(&rt, &format!("activity-{id}")).last().cloned().unwrap_or_default();
-    assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Mira Okafor".to_owned(), "reacted".to_owned()]);
+    assert_eq!(texts_in(&rt, &format!("activity-{MIRA_REACTION}"))[..2], ["Sloane Avery".to_owned(), "reacted".to_owned()]);
     assert_eq!(words(MIRA_REACTION), "Chat with you · Thanks. Ping me if anything moves.");
     assert_eq!(texts_in(&rt, &format!("activity-{LENA_MENTION}"))[1], "mentioned you");
     assert_eq!(words(LENA_MENTION), "Design review · can you check the spacing tokens?", "the mention's words start after your name");

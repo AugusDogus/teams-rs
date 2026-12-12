@@ -276,24 +276,24 @@ mod tests {
 
     #[test]
     fn copy_message_puts_the_forward_the_reply_and_each_picture_in_place() {
-        let mut m = message("1", "Lena Fixture", "<p>see</p><!--picture--><p>and after</p>");
+        let mut m = message("1", "Clara Fixture", "<p>see</p><!--picture--><p>and after</p>");
         m.images = vec![
             crate::MsgImage { id: "a".into(), w: None, h: None, url: None },
             crate::MsgImage { id: "b".into(), w: None, h: None, url: None },
         ];
         m.forwarded = Some(ForwardContext { sender_id: "fx-ana".into(), time: None, thread_id: None, message_id: None });
-        m.reply = Some(ReplyContext { author: "Ana Fixture".into(), author_id: None, preview: "the   quoted\nline".into(), quote: String::new() });
-        let names = HashMap::from([("fx-ana".to_string(), "Ana Fixture".to_string())]);
+        m.reply = Some(ReplyContext { author: "Lila Fixture".into(), author_id: None, preview: "the   quoted\nline".into(), quote: String::new() });
+        let names = HashMap::from([("fx-ana".to_string(), "Lila Fixture".to_string())]);
         assert_eq!(
             message_copy_text(&m, "Me", &names),
-            "Lena Fixture · Oct 28, 9:00 AM\n> ↪ Forwarded from **Ana Fixture**\n> ↩ Replying to **Ana Fixture**: the quoted line\nsee\n[Image 1]\nand after\n[Image 2]"
+            "Clara Fixture · Oct 28, 9:00 AM\n> ↪ Forwarded from **Lila Fixture**\n> ↩ Replying to **Lila Fixture**: the quoted line\nsee\n[Image 1]\nand after\n[Image 2]"
         );
     }
 
     #[test]
     fn our_own_message_is_headed_with_our_name() {
-        let mut m = message("1", "Alex Fixture", "<p>hi</p>");
+        let mut m = message("1", "Theo Fixture", "<p>hi</p>");
         m.from_me = true;
-        assert_eq!(message_heading(&m, "Alex F."), "Alex F. · Oct 28, 9:00 AM");
+        assert_eq!(message_heading(&m, "Theo F."), "Theo F. · Oct 28, 9:00 AM");
     }
 }

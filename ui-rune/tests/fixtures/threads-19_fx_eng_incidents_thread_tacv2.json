@@ -2,7 +2,7 @@
  "1761740000000": [
   {
    "id": "1761740300000",
-   "sender": "Lena Hoffmann",
+   "sender": "Clara Whitmore",
    "sender_id": "fx-lena",
    "html": "<p>Is it the new index? It took a while on my copy too.</p>",
    "time": "Oct 29, 8:18 AM",
@@ -14,7 +14,7 @@
   },
   {
    "id": "1761740600000",
-   "sender": "Tomas Varga",
+   "sender": "Oliver Sterling",
    "sender_id": "fx-tomas",
    "html": "<p>Yes, it times out at 30 s. Raising the limit for this one.</p>",
    "time": "Oct 29, 8:23 AM",
@@ -26,7 +26,7 @@
   },
   {
    "id": "1761741200000",
-   "sender": "Alex Brandt",
+   "sender": "Theo Hartley",
    "sender_id": "fx-me",
    "html": "<p>Thanks, I'll rerun the pipeline once it's in.</p>",
    "time": "Oct 29, 8:33 AM",
@@ -41,7 +41,7 @@
  "1761747200000": [
   {
    "id": "1761747500000",
-   "sender": "Sam Adeyemi",
+   "sender": "Felix Calder",
    "sender_id": "fx-sam",
    "html": "<p>Read them, looks complete.</p>",
    "time": "Oct 29, 10:18 AM",

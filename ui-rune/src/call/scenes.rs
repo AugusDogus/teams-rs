@@ -21,14 +21,14 @@ pub const MEETING_THREAD: &str = "19:meeting_fx-standup@thread.v2";
 
 /// The invented people a call has, after us.
 const PEOPLE: [(&str, &str); 8] = [
-    ("fx-mira", "Mira Okafor"),
-    ("fx-lena", "Lena Hoffmann"),
-    ("fx-tomas", "Tomas Varga"),
-    ("fx-priya", "Clara Novak"),
-    ("fx-sam", "Sam Adeyemi"),
-    ("fx-jonah", "Jonah Park"),
-    ("fx-ruth", "Ruth Alvarez"),
-    ("fx-kenji", "Kenji Mori"),
+    ("fx-mira", "Sloane Avery"),
+    ("fx-lena", "Clara Whitmore"),
+    ("fx-tomas", "Oliver Sterling"),
+    ("fx-priya", "Camille Durand"),
+    ("fx-sam", "Felix Calder"),
+    ("fx-jonah", "Rhys Park"),
+    ("fx-ruth", "Vivian Alvarez"),
+    ("fx-kenji", "Eloise Mori"),
 ];
 
 /// The fixtures' devices.
@@ -133,12 +133,12 @@ pub fn synthetic_video(s: &mut Teams, call: &FakeCall, (w, h): (u32, u32)) {
     s.tick_call();
 }
 
-/// A call from Mira ringing.
+/// A call from Sloane ringing.
 pub fn ringing() -> (Teams, Arc<FakeCall>) {
     let (mut s, _) = calling(2);
     let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
     let link: Arc<dyn CallLink> = call.clone();
-    s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Mira Okafor".to_owned(), link);
+    s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Sloane Avery".to_owned(), link);
     (s, call)
 }
 
@@ -237,7 +237,7 @@ fn with_notes(t: &mut Teams, who: Option<teams_core::notes::edit::Attribution>) 
 
 /// The fixtures' writer of the notes: us.
 pub fn fixture_writer() -> teams_core::notes::edit::Attribution {
-    teams_core::notes::edit::Attribution { id: "fx-me@fixture.example".into(), name: "Alex Brandt".into(), email: "alex@fixture.example".into(), oid: "fx-me".into() }
+    teams_core::notes::edit::Attribution { id: "fx-me@fixture.example".into(), name: "Theo Hartley".into(), email: "alex@fixture.example".into(), oid: "fx-me".into() }
 }
 
 /// A meeting's notes page as its snapshot's text chunk has it: headings,
@@ -252,9 +252,9 @@ pub fn fixture_notes_chunk() -> serde_json::Value {
         "Design review of the onboarding flow", bullet(0),
         "Copy for the empty states", bullet(1),
         "Release timing", bullet(0),
-        "Mira shares the updated mocks by Thursday.", plain,
+        "Sloane shares the updated mocks by Thursday.", plain,
         "Action items", heading(2),
-        "Lena drafts the release note", bullet(0),
+        "Clara drafts the release note", bullet(0),
     ]})
 }
 

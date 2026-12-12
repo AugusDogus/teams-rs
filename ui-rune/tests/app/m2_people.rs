@@ -119,20 +119,20 @@ fn a_typist_drops_out_22_seconds_after_their_last_push_on_the_poll_clock() {
     s.note_typing(SHOWCASE, "8:orgid:fx-sam", "", false);
     let mut rt = testing::runtime(s);
     settle(&mut rt);
-    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-tomas", "Tomas Varga")]));
+    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-tomas", "Oliver Sterling")]));
     settle(&mut rt);
-    assert_eq!(typing_line(&rt).as_deref(), Some("Tomas is typing…"));
+    assert_eq!(typing_line(&rt).as_deref(), Some("Oliver is typing…"));
     rt.frame(15.0);
-    // Mira starts; Tomas is still within his 22 s.
-    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-mira", "Mira Okafor")]));
+    // Sloane starts; Oliver is still within his 22 s.
+    rt.update_if(|s, _| s.on_pushes(vec![typing("8:orgid:fx-mira", "Sloane Avery")]));
     settle(&mut rt);
-    assert_eq!(typing_line(&rt).as_deref(), Some("Tomas and Mira are typing…"));
-    // Past Tomas's 22 s, the timer he armed redraws the line without him,
+    assert_eq!(typing_line(&rt).as_deref(), Some("Oliver and Sloane are typing…"));
+    // Past Oliver's 22 s, the timer he armed redraws the line without him,
     // with nothing else happening.
     assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 2);
     rt.frame(8.0);
     assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 1, "his timer dropped him");
-    assert_eq!(typing_line(&rt).as_deref(), Some("Mira is typing…"));
+    assert_eq!(typing_line(&rt).as_deref(), Some("Sloane is typing…"));
     rt.frame(15.0);
     assert_eq!(rt.state.m.read().typing.typists(SHOWCASE), 0, "and hers her");
     assert_eq!(typing_line(&rt), None);

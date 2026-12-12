@@ -544,7 +544,7 @@ fn the_sheet_heads_with_the_meeting_and_join_then_your_answer_then_its_facts() {
     assert_eq!(label_of(&rt, "ev-dlg-copy"), "Copy link");
     let facts = texts_in(&rt, "ev-dlg-facts");
     let at = |words: &str| facts.iter().position(|t| t == words).unwrap_or_else(|| panic!("the facts say {words:?}: {facts:?}"));
-    assert!(at("Organizer") < at("Mira Okafor") && at("Mira Okafor") < at("Attendees"), "{facts:?}");
+    assert!(at("Organizer") < at("Sloane Avery") && at("Sloane Avery") < at("Attendees"), "{facts:?}");
     // (A place that only says it is a Teams meeting is left out: Join says so.)
     assert!(!facts.iter().any(|t| t == "Where") || !facts.iter().any(|t| t == "Microsoft Teams Meeting"));
     // The invitation doesn't repeat Join.
@@ -573,7 +573,7 @@ fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
     settle(&mut rt);
     let list = texts_in(&rt, "ev-dlg-tracking");
     // (Each with their face, its initials here.)
-    assert_eq!(list, ["Accepted: 2", "LH", "Lena Hoffmann", "Required", "SA", "Sam Adeyemi", "Required", "Tentative: 1", "CN", "Clara Novak", "Optional", "Didn't respond: 1", "TV", "Tomas Varga", "Required"]);
+    assert_eq!(list, ["Accepted: 2", "CW", "Clara Whitmore", "Required", "FC", "Felix Calder", "Required", "Tentative: 1", "CD", "Camille Durand", "Optional", "Didn't respond: 1", "OS", "Oliver Sterling", "Required"]);
     assert!(rect(&rt, "event-sheet")[3] > before + 100.0, "the sheet grows with it");
     assert!(rect(&rt, "ev-dlg-tracking")[3] <= 220.5, "in its own height");
     // A press on the line folds it again.
@@ -719,7 +719,7 @@ mod call_screens {
         let (s, _) = calls::call_of(2);
         let rt = shown(s, (1100.0, 760.0));
         let (name, you) = (element(&rt, &format!("tile-name-{me}")), rect(&rt, &format!("tile-you-{me}")));
-        assert_eq!(name.text.as_deref(), Some("Alex Brandt"));
+        assert_eq!(name.text.as_deref(), Some("Theo Hartley"));
         assert!(name.rect[0] + name.rect[2] <= you[0] + 0.5);
     }
 

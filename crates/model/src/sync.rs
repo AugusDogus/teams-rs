@@ -120,7 +120,7 @@ mod tests {
 
     fn message(id: &str, html: &str) -> MessageVm {
         let json = serde_json::json!({
-            "id": id, "sender": "Ana", "sender_id": null, "html": html, "time": "", "from_me": false,
+            "id": id, "sender": "Lila", "sender_id": null, "html": html, "time": "", "from_me": false,
             "reactions": [], "images": [], "forwarded": null, "iso": "2026-10-30T09:00:00Z"
         });
         serde_json::from_value(json).unwrap_or_else(|e| panic!("a message: {e}"))

@@ -322,7 +322,7 @@ fn a_message_the_main_window_is_pushed_for_the_meetings_chat_is_drawn_in_the_mee
     let id = "1793300000000";
     let sent = PushMessage {
         id: id.into(),
-        sender_name: "Mira Okafor".into(),
+        sender_name: "Sloane Avery".into(),
         sender_mri: "8:orgid:fx-mira".into(),
         content: "<p>one more thing</p>".into(),
         message_type: "RichText/Html".into(),

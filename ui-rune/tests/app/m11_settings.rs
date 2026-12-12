@@ -14,7 +14,7 @@ use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, fixtures, ke
 use teams_rune::{Cache, Keep, Layer, Pane, PrefsFile, SettingsPage, Teams, Toggle, Unsaved};
 
 const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
-/// The design review's last message, from Lena.
+/// The design review's last message, from Clara.
 const LENA_LAST: &str = "1793185380031";
 
 #[test]
@@ -206,7 +206,7 @@ fn same(drawn: Color, token: Rgba) -> bool {
     srgb(drawn).iter().zip([token.r, token.g, token.b, token.a]).all(|(a, b)| (a - b).abs() < 1e-4)
 }
 
-/// The colour Lena's name is drawn in over her last message.
+/// The colour Clara's name is drawn in over her last message.
 fn lena_name(rt: &Runtime<Teams>) -> Color {
     let row = element(rt, &format!("m-{LENA_LAST}")).path;
     let name = rt.elements().into_iter().find(|e| e.path.starts_with(&format!("{row}/")) && e.key.as_deref() == Some("hdr"));

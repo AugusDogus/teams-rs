@@ -169,7 +169,7 @@ fn people_are_looked_up_once_typing_pauses_and_enter_invites_the_first() {
         s.pick_first_attendee();
     });
     let draft = rt.state.new_event_draft().expect("the form");
-    assert_eq!(draft.optional.iter().map(|p| p.object_id.as_str()).collect::<Vec<_>>(), ["fx-leo"], "Lena, invited already, isn't suggested again");
+    assert_eq!(draft.optional.iter().map(|p| p.object_id.as_str()).collect::<Vec<_>>(), ["fx-leo"], "Clara, invited already, isn't suggested again");
 }
 
 #[test]

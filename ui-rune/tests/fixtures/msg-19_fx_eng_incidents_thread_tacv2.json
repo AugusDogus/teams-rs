@@ -1,7 +1,7 @@
 [
  {
   "id": "1761740000000",
-  "sender": "Tomas Varga",
+  "sender": "Oliver Sterling",
   "sender_id": "fx-tomas",
   "html": "<p>The staging deploy is failing on the migration step. Looking into it.</p>",
   "time": "Oct 29, 8:13 AM",
@@ -14,7 +14,7 @@
  },
  {
   "id": "1761743600000",
-  "sender": "Clara Novak",
+  "sender": "Camille Durand",
   "sender_id": "fx-priya",
   "html": "<p>Rotating the fixture certificates at noon; expect a short blip on the test cluster.</p>",
   "time": "Oct 29, 9:13 AM",
@@ -26,7 +26,7 @@
  },
  {
   "id": "1761747200000",
-  "sender": "Alex Brandt",
+  "sender": "Theo Hartley",
   "sender_id": "fx-me",
   "html": "<p>Postmortem notes for last week's outage are in the Files tab.</p>",
   "time": "Oct 29, 10:13 AM",

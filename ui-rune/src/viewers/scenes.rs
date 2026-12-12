@@ -66,7 +66,7 @@ pub fn capacity() -> Workbook {
 pub fn shared() -> Teams {
     let mut s = crate::scenes::notes();
     let message = serde_json::json!({
-        "id": SHARED_MSG, "sender": "Alex Brandt", "sender_id": "fx-me", "html": "<p>The plan and the numbers.</p>",
+        "id": SHARED_MSG, "sender": "Theo Hartley", "sender_id": "fx-me", "html": "<p>The plan and the numbers.</p>",
         "time": "Oct 29, 9:20 AM", "iso": "2025-10-29T14:20:00.000Z", "from_me": true, "reactions": [], "images": [],
         "files": [
             {"name": "rollout-plan.md", "ext": "md", "url": PLAN_URL},
@@ -91,7 +91,7 @@ pub fn shared() -> Teams {
 pub fn picture_and_pdf() -> Teams {
     let mut s = crate::scenes::notes();
     let message = serde_json::json!({
-        "id": PICTURE_MSG, "sender": "Alex Brandt", "sender_id": "fx-me", "html": "<p>The diagram and the brief.</p>",
+        "id": PICTURE_MSG, "sender": "Theo Hartley", "sender_id": "fx-me", "html": "<p>The diagram and the brief.</p>",
         "time": "Oct 29, 9:21 AM", "iso": "2025-10-29T14:21:00.000Z", "from_me": true, "reactions": [], "images": [],
         "files": [
             {"name": "fixture-diagram.png", "ext": "png", "url": PICTURE_URL},

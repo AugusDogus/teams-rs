@@ -2705,12 +2705,12 @@ mod link_tests {
     /// a short one, and a link with words of its own, are left alone.
     #[test]
     fn long_bare_addresses_are_drawn_short_and_copied_whole() {
-        let long = "https://ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/00000000-0000-4000-8000-0000000e7d7f";
+        let long = "https://ask-git-margot-pending-tols-larkspur.vercel.app/chat/00000000-0000-4000-8000-0000000e7d7f";
         let html = format!(
             "<p>See <a href=\"{long}\" title=\"{long}\">{long}</a>, <a href=\"https://larkspur.example/a?b=1&amp;c=2\">https://larkspur.example/a?b=1&amp;c=2</a> and <a href=\"{long}\">the chat</a>.</p>"
         );
         let (shown, pairs) = shortened_links(&html);
-        let short = "ask-git-t3-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
+        let short = "ask-git-margot-pending-tols-larkspur.vercel.app/chat/…e7d7f";
         assert_eq!(pairs, vec![(short.to_string(), long.to_string()), ("larkspur.example/a?b=1&c=2".to_string(), "https://larkspur.example/a?b=1&c=2".to_string())]);
         assert_eq!(
             shown,
@@ -2721,7 +2721,7 @@ mod link_tests {
         assert_eq!(shortened_links("<p>no links, an ellipsis…</p>"), ("<p>no links, an ellipsis…</p>".to_string(), Vec::new()));
         // A long site name with no path, and a long path on a short site.
         // A site's name is whole where a line has room for it; a longer one is cut between its words.
-        assert_eq!(super::short_address("https://ask-git-t3-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-t3-margot-pending-tols-larkspur.vercel.app"));
+        assert_eq!(super::short_address("https://ask-git-margot-pending-tols-larkspur.vercel.app").as_deref(), Some("ask-git-margot-pending-tols-larkspur.vercel.app"));
         assert_eq!(
             super::short_address("https://ask-git-t3-margot-pending-tols-and-more-of-the-same-larkspur.vercel.app").as_deref(),
             Some("ask-git-t3-margot-…-larkspur.vercel.app")
@@ -2734,13 +2734,13 @@ mod link_tests {
         assert_eq!(super::short_address("larkspur.example/apartments"), None);
         // A mention of you is marked in its link and set between its box's spaces; another's is left as it is.
         assert_eq!(
-            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Ada Byron", false),
-            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
+            super::mention_chips("<p><a href=\"mention:0\">Celeste Byron</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>", "Celeste Byron", false),
+            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Celeste Byron\u{202f}\u{202f}</a> and <a href=\"mention:1\">Julian</a>, see <a href=\"https://x.io\">x</a></p>"
         );
         // In a bubble no chip colour reads on, the others are marked for the text's colour.
         assert_eq!(
-            super::mention_chips("<p><a href=\"mention:0\">Ada Byron</a> and <a href=\"mention:1\">Julian</a></p>", "Ada Byron", true),
-            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Ada Byron\u{202f}\u{202f}</a> and <a href=\"mention:1#text\">Julian</a></p>"
+            super::mention_chips("<p><a href=\"mention:0\">Celeste Byron</a> and <a href=\"mention:1\">Julian</a></p>", "Celeste Byron", true),
+            "<p><a href=\"mention:0#me\">\u{202f}\u{202f}Celeste Byron\u{202f}\u{202f}</a> and <a href=\"mention:1#text\">Julian</a></p>"
         );
         // Inline code has room either side of it; a code block has none.
         assert_eq!(

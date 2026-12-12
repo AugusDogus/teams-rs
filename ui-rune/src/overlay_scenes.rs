@@ -12,7 +12,7 @@ use crate::profile::OrgTab;
 use crate::scenes::DESIGN_REVIEW;
 use crate::state::{Pane, Teams};
 
-/// The design review's last message, from Lena: a card hangs off her
+/// The design review's last message, from Clara: a card hangs off her
 /// avatar beside it.
 const LENA_LAST: &str = "1793185380031";
 
@@ -21,7 +21,7 @@ const LENA_LAST: &str = "1793185380031";
 fn base() -> Teams {
     let mut s = crate::scenes::fixtures();
     s.m.write().me = crate::testing::fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     for (id, availability) in [("fx-lena", "Available"), ("fx-sam", "Busy"), ("fx-mira", "Away")] {
@@ -62,7 +62,7 @@ pub fn link_menu(s: &mut Teams) {
     s.open_link_menu("https://example.com/design/spacing", (520.0, 420.0));
 }
 
-/// The design review's members, Sam's row hovered.
+/// The design review's members, Felix's row hovered.
 pub fn members(s: &mut Teams) {
     *s = base();
     s.open_members_menu(Pane::Main);
@@ -87,10 +87,10 @@ pub fn presence_status(s: &mut Teams) {
     s.ui.menus.status_note.focused = true;
 }
 
-/// A new group of Sam and Lena, a draft until its first message.
+/// A new group of Felix and Clara, a draft until its first message.
 pub fn draft_group(s: &mut Teams) {
     *s = base();
-    let people = vec![person("fx-sam", "Sam Adeyemi", "sam@example.com"), person("fx-lena", "Lena Hoffmann", "lena@example.com")];
+    let people = vec![person("fx-sam", "Felix Calder", "sam@example.com"), person("fx-lena", "Clara Whitmore", "lena@example.com")];
     s.start_group_draft(people, &mut rune::Tx::default());
 }
 
@@ -108,14 +108,14 @@ pub fn duration(s: &mut Teams) {
     s.ui.layers.duration_dialog = Some(DurationDraft { availability: "Busy", reset_after: PresenceDuration::Minutes(60) });
 }
 
-/// Lena's card, open under her avatar.
+/// Clara's card, open under her avatar.
 pub fn profile(s: &mut Teams) {
     *s = base();
     s.on_people_card("fx-lena", Ok(lena_card()));
-    s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));
+    s.open_profile("fx-lena", "Clara Whitmore", &format!("pa-{LENA_LAST}"));
 }
 
-/// Lena's card while her automatic replies are on, until a day ahead:
+/// Clara's card while her automatic replies are on, until a day ahead:
 /// the reply over the facts, long enough to offer the rest, and her
 /// presence the out-of-office ring.
 pub fn profile_away(s: &mut Teams) {
@@ -124,24 +124,24 @@ pub fn profile_away(s: &mut Teams) {
     // (The type isn't named outside teams-core: made by its default.)
     let away = card.out_of_office.insert(Default::default());
     away.until = chrono::Utc::now().checked_add_signed(chrono::Duration::days(3));
-    away.note = "I am out of the office until Monday with limited access to email.\nFor anything about the spacing tokens, please write to Ruth Mbeki; for the release train, Mira Okafor has the notes.".to_owned();
+    away.note = "I am out of the office until Monday with limited access to email.\nFor anything about the spacing tokens, please write to Vivian Rhodes; for the release train, Sloane Avery has the notes.".to_owned();
     s.on_people_card("fx-lena", Ok(card));
     s.m.write().people.presence.insert("fx-lena".to_owned(), "OutOfOffice".to_owned());
-    s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));
+    s.open_profile("fx-lena", "Clara Whitmore", &format!("pa-{LENA_LAST}"));
 }
 
-/// Lena's card before its answer is in.
+/// Clara's card before its answer is in.
 pub fn profile_loading(s: &mut Teams) {
     *s = base();
-    s.open_profile("fx-lena", "Lena Hoffmann", &format!("pa-{LENA_LAST}"));
+    s.open_profile("fx-lena", "Clara Whitmore", &format!("pa-{LENA_LAST}"));
 }
 
-/// The organization view on Lena.
+/// The organization view on Clara.
 pub fn org(s: &mut Teams) {
     *s = base();
     s.on_people_card("fx-lena", Ok(lena_card()));
     s.m.write().cards.orgs.insert("fx-lena".to_owned(), lena_org());
-    s.open_org_modal("fx-lena", "Lena Hoffmann", OrgTab::Organization);
+    s.open_org_modal("fx-lena", "Clara Whitmore", OrgTab::Organization);
 }
 
 /// The palette at its root.
@@ -156,12 +156,12 @@ pub fn palette_query(s: &mut Teams) {
     s.open_search();
     s.ui.palette.field = rune::TextEdit::new("re");
     s.ui.palette.field.focused = true;
-    s.ui.palette.people = vec![person("fx-ruth", "Ruth Mbeki", "ruth.mbeki@example.com")];
+    s.ui.palette.people = vec![person("fx-ruth", "Vivian Rhodes", "vivian.rhodes@example.com")];
     s.ui.palette.hits = vec![MessageHit {
         conversation_id: "19:fx-release-train@thread.v2".to_owned(),
         message_id: "1793184000001".to_owned(),
         parent_id: None,
-        sender: "Clara Novak".to_owned(),
+        sender: "Camille Durand".to_owned(),
         sender_id: Some("fx-priya".to_owned()),
         to: "Release train".to_owned(),
         preview: "The release notes are ready for review".to_owned(),
@@ -180,7 +180,7 @@ pub fn new_chat(s: &mut Teams) {
 pub fn new_group(s: &mut Teams) {
     *s = base();
     s.open_palette(SearchMode::NewGroup);
-    s.ui.palette.group_draft = vec![person("fx-sam", "Sam Adeyemi", "sam@example.com"), person("fx-lena", "Lena Hoffmann", "lena@example.com")];
+    s.ui.palette.group_draft = vec![person("fx-sam", "Felix Calder", "sam@example.com"), person("fx-lena", "Clara Whitmore", "lena@example.com")];
 }
 
 /// Naming the design review.
@@ -189,10 +189,10 @@ pub fn rename(s: &mut Teams) {
     s.open_rename_dialog(DESIGN_REVIEW);
 }
 
-/// Adding Ruth to the design review, a week of history chosen.
+/// Adding Vivian to the design review, a week of history chosen.
 pub fn add_member(s: &mut Teams) {
     *s = base();
-    s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), person("fx-ruth", "Ruth Mbeki", "ruth.mbeki@example.com"));
+    s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), person("fx-ruth", "Vivian Rhodes", "vivian.rhodes@example.com"));
     if let Some(d) = s.ui.layers.add_member_dialog.as_mut() {
         d.history = crate::menus::HistoryShare::Days(7);
     }
@@ -233,14 +233,14 @@ fn person(id: &str, name: &str, email: &str) -> Person {
 
 fn lena_card() -> PeopleCard {
     PeopleCard {
-        name: "Lena Hoffmann".to_owned(),
+        name: "Clara Whitmore".to_owned(),
         title: "Senior Product Designer".to_owned(),
         department: "Design Systems".to_owned(),
         office: "Building 4, Floor 2".to_owned(),
-        email: "lena.hoffmann@example.com".to_owned(),
+        email: "clara.whitmore@example.com".to_owned(),
         phone: "+1 555 0100".to_owned(),
 
-        manager_name: "Ruth Mbeki".to_owned(),
+        manager_name: "Vivian Rhodes".to_owned(),
         work_start: "09:00:00.0000000".to_owned(),
         work_end: "17:30:00.0000000".to_owned(),
         ..PeopleCard::default()
@@ -254,18 +254,18 @@ fn org_person(id: &str, name: &str, title: &str, reports: usize) -> OrgPerson {
 fn lena_org() -> OrgChart {
     OrgChart {
         chain: vec![
-            org_person("fx-ada", "Ada Brennan", "Chief Product Officer", 6),
-            org_person("fx-kenji", "Kenji Watanabe", "VP, Design", 4),
-            org_person("fx-ruth", "Ruth Mbeki", "Design Director", 5),
+            org_person("fx-ada", "Celeste Monroe", "Chief Product Officer", 6),
+            org_person("fx-kenji", "Eloise Hart", "VP, Design", 4),
+            org_person("fx-ruth", "Vivian Rhodes", "Design Director", 5),
         ],
-        person: OrgPerson { location: "Building 4".to_owned(), ..org_person("fx-lena", "Lena Hoffmann", "Senior Product Designer", 1) },
-        directs: vec![org_person("fx-theo", "Theo Grant", "Product Designer", 0)],
+        person: OrgPerson { location: "Building 4".to_owned(), ..org_person("fx-lena", "Clara Whitmore", "Senior Product Designer", 1) },
+        directs: vec![org_person("fx-theo", "August Grant", "Product Designer", 0)],
         works_with: vec![
-            org_person("fx-sam", "Sam Adeyemi", "Engineer", 0),
-            org_person("fx-mira", "Mira Okafor", "Engineer", 0),
-            org_person("fx-tomas", "Tomás Lindqvist", "Researcher", 0),
-            org_person("fx-priya", "Clara Novak", "Product Manager", 0),
-            org_person("fx-jonah", "Jonah Weiss", "Writer", 0),
+            org_person("fx-sam", "Felix Calder", "Engineer", 0),
+            org_person("fx-mira", "Sloane Avery", "Engineer", 0),
+            org_person("fx-tomas", "Tobias Lindgren", "Researcher", 0),
+            org_person("fx-priya", "Camille Durand", "Product Manager", 0),
+            org_person("fx-jonah", "Rhys Whitfield", "Writer", 0),
         ],
     }
 }

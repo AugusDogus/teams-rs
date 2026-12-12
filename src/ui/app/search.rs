@@ -815,9 +815,9 @@ mod outside_people_tests {
             ..Default::default()
         };
         let directory: HashMap<String, Profile> = [
-            ("outside", person("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd"))),
-            ("colleague", person("Robin Vance", "robin.vance@home.example", None)),
-            ("other", person("Alex Moor", "alex@partner.example", Some("Partner Ltd"))),
+            ("outside", person("Rowan Vance", "rowan.vance@partner.example", Some("Partner Ltd"))),
+            ("colleague", person("Rowan Vance", "rowan.vance@home.example", None)),
+            ("other", person("Theo Moor", "alex@partner.example", Some("Partner Ltd"))),
             ("me", person("Robin Me", "me@elsewhere.example", Some("Elsewhere"))),
         ]
         .into_iter()
@@ -826,10 +826,10 @@ mod outside_people_tests {
         let found = |q: &str| outside_people_matching(&directory, q, |id| id == "me").into_iter().map(|p| p.object_id).collect::<Vec<_>>();
         // Every word, in any order, in the name or the address; a
         // colleague is the search's to answer for, not this list's.
-        assert_eq!(found("robin vance"), ["outside"]);
-        assert_eq!(found("vance rob"), ["outside"]);
-        assert_eq!(found("partner.example"), ["other", "outside"]);
-        assert_eq!(found("robin moor"), Vec::<String>::new());
+        assert_eq!(found("rowan vance"), ["outside"]);
+        assert_eq!(found("vance row"), ["outside"]);
+        assert_eq!(found("partner.example"), ["outside", "other"]);
+        assert_eq!(found("rowan moor"), Vec::<String>::new());
         assert_eq!(found("r"), Vec::<String>::new());
     }
 }

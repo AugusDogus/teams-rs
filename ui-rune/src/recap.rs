@@ -394,10 +394,10 @@ mod tests {
 
     #[test]
     fn a_search_finds_words_or_the_speaker() {
-        let cue = VttCue { start: "0:00:05".into(), speaker: Some("Mira Holm".into()), text: "The release train leaves Friday".into() };
+        let cue = VttCue { start: "0:00:05".into(), speaker: Some("Harper Lane".into()), text: "The release train leaves Friday".into() };
         assert!(matches(&cue, ""));
         assert!(matches(&cue, "friday"));
-        assert!(matches(&cue, "mira"));
+        assert!(matches(&cue, "harper"));
         assert!(!matches(&cue, "monday"));
     }
 }

@@ -206,16 +206,16 @@ mod tests {
 
     #[test]
     fn mentions_are_scrambled_in_both_forms_and_nothing_else_is() {
-        let html = r#"<p>hi <a href="mention:0">Ines</a> <a href="mention:1">Vale</a>, <a href="https://x.example">a link</a> and <span itemtype="http://schema.skype.com/Mention" itemid="2">Bo Hart</span><span class="x">kept</span></p>"#;
+        let html = r#"<p>hi <a href="mention:0">Isla</a> <a href="mention:1">Vale</a>, <a href="https://x.example">a link</a> and <span itemtype="http://schema.skype.com/Mention" itemid="2">Bo Hart</span><span class="x">kept</span></p>"#;
         let out = redact_mentions(html);
-        assert!(!out.contains("Ines") && !out.contains("Vale") && !out.contains("Bo Hart"), "{out}");
-        assert!(out.contains(&format!(r#"<a href="mention:0">{}</a>"#, scramble("Ines"))), "{out}");
+        assert!(!out.contains("Isla") && !out.contains("Vale") && !out.contains("Bo Hart"), "{out}");
+        assert!(out.contains(&format!(r#"<a href="mention:0">{}</a>"#, scramble("Isla"))), "{out}");
         assert!(out.contains(r#"<a href="https://x.example">a link</a>"#) && out.contains(r#"<span class="x">kept</span>"#), "{out}");
     }
 
     #[test]
     fn a_copy_holds_the_known_names_scrambled() {
-        let known = vec!["Ines Vale".to_owned()];
-        assert_eq!(scramble_names("ask Ines Vale today", &known), format!("ask {} today", scramble("Ines Vale")));
+        let known = vec!["Isla Vale".to_owned()];
+        assert_eq!(scramble_names("ask Isla Vale today", &known), format!("ask {} today", scramble("Isla Vale")));
     }
 }

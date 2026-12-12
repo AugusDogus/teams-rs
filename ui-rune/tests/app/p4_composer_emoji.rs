@@ -328,7 +328,7 @@ fn a_persons_card_over_the_window_leaves_the_caret_over_the_picture() {
     let copy = element(&rt, "emoji-caret").rect;
     // Opened as a rest on an avatar opens it: no modal, the box keeps the
     // keyboard and rune keeps drawing its caret.
-    rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
+    rt.update(|s, _| s.open_profile("fx-lena", "Clara Whitmore", "chat-title"));
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(teams_rune::Layer::ProfileCard));
     assert!(rt.find("profile-card").is_some(), "the card is drawn");

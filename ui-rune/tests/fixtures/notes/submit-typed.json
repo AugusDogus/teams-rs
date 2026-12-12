@@ -8,7 +8,7 @@
           "address": "text",
           "contents": {
             "pos1": 84,
-            "seg": {"text": "!", "props": {"attribution": {"id": "fx-me@fixture.example", "name": "Alex Brandt", "timestamp": "<minute>", "email": "alex@fixture.example", "oid": "fx-me", "dataSource": 0}}},
+            "seg": {"text": "!", "props": {"attribution": {"id": "fx-me@fixture.example", "name": "Theo Hartley", "timestamp": "<minute>", "email": "alex@fixture.example", "oid": "fx-me", "dataSource": 0}}},
             "type": 0
           }
         },

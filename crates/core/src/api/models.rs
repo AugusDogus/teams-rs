@@ -798,7 +798,7 @@ mod directory_profile_tests {
     #[test]
     fn a_colleagues_card_is_headed_by_what_the_directory_says_of_them() {
         let answer = r#"{"value":[
-            {"mri":"8:orgid:a","displayName":"Ada Byron","jobTitle":"Engineer","department":"MIS","email":"ada@example.com","mail":"ada@example.com",
+            {"mri":"8:orgid:a","displayName":"Celeste Byron","jobTitle":"Engineer","department":"MIS","email":"ada@example.com","mail":"ada@example.com",
              "telephoneNumber":"5550100","phones":[{"type":"Business","number":"5550100"}],"physicalDeliveryOfficeName":"Chicago Corporate","userLocation":"US"},
             {"mri":"8:orgid:b","displayName":"Bo Lee","mail":"bo@example.com","telephoneNumber":"","phones":[{"type":"Mobile","number":"5550111"}]},
             {"mri":"8:orgid:c","displayName":"Cy Dax","phones":null,"telephoneNumber":null,"email":""},
@@ -807,7 +807,7 @@ mod directory_profile_tests {
         let parsed: FetchUsersResponse = serde_json::from_str(answer).expect("the answer parses");
         let profiles: Vec<(String, Profile)> = parsed.value.into_iter().filter_map(super::UserProfile::into_directory_profile).collect();
         let ada = Profile {
-            name: "Ada Byron".into(),
+            name: "Celeste Byron".into(),
             title: "Engineer".into(),
             department: "MIS".into(),
             phone: "5550100".into(),

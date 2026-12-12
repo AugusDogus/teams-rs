@@ -27,7 +27,7 @@ use teams_rune::{Escape, Layer, MenuTarget, Pane, PickerFor, Place, ReactionPick
 const MINE_IN_REVIEW: &str = "1793184720027";
 /// The notes chat's plain message (ours).
 const PLAIN: &str = "1761750900000";
-/// A post of Lena's in the showcase, the root of its thread.
+/// A post of Clara's in the showcase, the root of its thread.
 const LENA_POST: &str = "1761665400000";
 
 fn shown(state: Teams) -> Runtime<Teams> {
@@ -232,7 +232,7 @@ fn escape_peels_every_lanes_layers_in_the_stacks_order_then_the_palette_then_the
         // M7's.
         s.open_sidebar_menu(DESIGN_REVIEW, MenuTarget::Chat, false, (150.0, 214.0));
         s.open_link_menu("https://example.com/x", (500.0, 300.0));
-        s.open_profile("fx-lena", "Lena Hoffmann", "pa-1793185380031");
+        s.open_profile("fx-lena", "Clara Whitmore", "pa-1793185380031");
         // M8's.
         s.open_gif_picker(Pane::Main, "composer-gif".to_owned());
         s.open_lightbox("fx-img-1");
@@ -324,7 +324,7 @@ fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
     // The organization view hands it back as it closes.
     rt.update(|s, _| {
         s.m.write().cards.orgs.insert("fx-lena".to_owned(), Default::default());
-        s.open_org_modal("fx-lena", "Lena Hoffmann", teams_rune::OrgTab::Organization);
+        s.open_org_modal("fx-lena", "Clara Whitmore", teams_rune::OrgTab::Organization);
         s.composer_mut(Pane::Main).edit.focused = false;
     });
     settle(&mut rt);

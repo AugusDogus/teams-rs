@@ -65,7 +65,7 @@ fn ctrl_e_focuses_the_filter_and_typing_lists_only_the_matches() {
     typed(&mut rt, "re");
     assert_eq!(rt.state.ui.shell.filter.text, "re");
     let titles: Vec<String> = listed(&rt).iter().filter_map(|id| rt.state.m.read().sidebar.title_of(id).map(str::to_owned)).collect();
-    assert_eq!(titles, ["Design review", "Release train", "Lunch crew", "Ada Brennan", "Felix Moreau", "Accessibility review"]);
+    assert_eq!(titles, ["Design review", "Release train", "Tobias Lindgren", "Lunch crew", "Remy Moreau", "Accessibility review"]);
     assert!(rt.state.m.read().sidebar.rows.len() < whole);
     assert!(keys(&rt, "h-").is_empty(), "no section headers while filtering");
     assert!(rt.find("sidebar-filter/action").is_some(), "and a way to clear it");
@@ -341,7 +341,7 @@ fn the_views_not_drawn_yet_say_so_and_a_chat_brings_the_chat_view_back() {
     tap(&mut rt, &format!("c-{MIRA}"));
     assert!(rt.state.ui.shell.view == AppView::Chat, "the view is {}", stringify!(Chat));
     assert!(rt.find("view-placeholder").is_none());
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Mira Okafor"));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Sloane Avery"));
 }
 
 #[test]

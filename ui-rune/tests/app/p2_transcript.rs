@@ -94,11 +94,11 @@ fn drag_select(rt: &mut Runtime<Teams>, key: &str) -> Option<String> {
 }
 
 /// The design review with the others' read positions in: our newest
-/// message Seen by Lena and Sam.
+/// message Seen by Clara and Felix.
 fn seen() -> Runtime<Teams> {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
-    for (who, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (who, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(who.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
@@ -207,7 +207,7 @@ fn seen_by_waits_for_the_pointer_to_rest_and_outlasts_it_by_the_grace() {
     rt.pointer_move(name[0] + 2.0, name[1] + name[3] / 2.0);
     wait(&mut rt, 0.3);
     assert!(rt.find("seen-by").is_some(), "held open over the list");
-    assert!(drag_select(&mut rt, "seen-name-fx-lena").is_some_and(|t| t.contains("Lena")), "a name selected");
+    assert!(drag_select(&mut rt, "seen-name-fx-lena").is_some_and(|t| t.contains("Clara")), "a name selected");
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_ligh
     rt.pointer_up(x, y);
     settle(&mut rt);
     let conv = rt.state.m.read().panes[0].conv.as_ref().map(|c| (c.id.clone(), c.title.clone()));
-    assert_eq!(conv, Some((elsewhere.to_owned(), "Clara Novak".to_owned())), "opened, titled with the forwarder's name");
+    assert_eq!(conv, Some((elsewhere.to_owned(), "Camille Durand".to_owned())), "opened, titled with the forwarder's name");
 }
 
 #[test]
@@ -298,17 +298,17 @@ fn a_video_cards_download_says_what_it_does() {
 fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
     let mut rt = scene("recap");
     rt.update(|s, _| {
-        s.m.write().sidebar.names.insert("fx-lena".to_owned(), "Lena Hoffmann".to_owned());
+        s.m.write().sidebar.names.insert("fx-lena".to_owned(), "Clara Whitmore".to_owned());
         s.m.write().sidebar.rev += 1;
         if let Some(r) = s.ui.layers.recap.as_mut() {
-            r.card.title = "Sync with Lena Hoffmann".to_owned();
+            r.card.title = "Sync with Clara Whitmore".to_owned();
         }
         s.m.write().prefs.streamer_mode = true;
     });
     settle(&mut rt);
     let panel = element(&rt, "recap").path;
     let texts: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{panel}/")) && e.text.is_some()).collect();
-    assert!(texts.iter().all(|e| !e.text.as_deref().unwrap_or_default().contains("Lena Hoffmann")), "the name never in the clear");
+    assert!(texts.iter().all(|e| !e.text.as_deref().unwrap_or_default().contains("Clara Whitmore")), "the name never in the clear");
     assert!(texts.iter().any(|e| e.blur > 0.0 && e.text.as_deref().is_some_and(|t| t.split(' ').count() == 2)), "drawn as a name, blurred");
 }
 

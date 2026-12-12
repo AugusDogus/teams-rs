@@ -445,7 +445,7 @@ mod tests {
     fn chat(id: &str, msg_id: i64, from: &str) -> Chat {
         let json = serde_json::json!({
             "id": id,
-            "lastMessage": {"id": msg_id.to_string(), "content": "hi", "imDisplayName": "Ana", "from": from, "messageType": "Text"}
+            "lastMessage": {"id": msg_id.to_string(), "content": "hi", "imDisplayName": "Lila", "from": from, "messageType": "Text"}
         });
         serde_json::from_value(json).unwrap_or_else(|e| panic!("a chat: {e}"))
     }

@@ -44,7 +44,7 @@ fn until_shown(rt: &mut Runtime<Teams>, key: &str, seconds: f64) -> Option<f64> 
 fn seen() -> Runtime<Teams> {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
-    for (who, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi")] {
+    for (who, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder")] {
         s.m.write().sidebar.names.insert(who.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);

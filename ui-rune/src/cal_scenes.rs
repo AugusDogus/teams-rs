@@ -58,7 +58,7 @@ pub fn event(id: &str, subject: &str, start: NaiveDateTime, end: NaiveDateTime) 
         id: id.to_owned(),
         subject: subject.to_owned(),
         location: String::new(),
-        organizer: "Mira Okafor".to_owned(),
+        organizer: "Sloane Avery".to_owned(),
         online: false,
         start: local(start),
         end: local(end),
@@ -148,7 +148,7 @@ pub fn shared_events() -> Vec<EventVm> {
 }
 
 fn graph_calendar(id: &str, name: &str, default: bool) -> GraphCalendar {
-    let owner = if default { GraphEmail { name: "Alex Brandt".to_owned(), address: "alex@example.com".to_owned() } } else { GraphEmail { name: name.to_owned(), address: "eng@example.com".to_owned() } };
+    let owner = if default { GraphEmail { name: "Theo Hartley".to_owned(), address: "alex@example.com".to_owned() } } else { GraphEmail { name: name.to_owned(), address: "eng@example.com".to_owned() } };
     GraphCalendar { id: id.to_owned(), name: name.to_owned(), is_default_calendar: default, can_edit: !default, owner: Some(owner) }
 }
 
@@ -172,10 +172,10 @@ pub fn customer_detail() -> GraphEvent {
         "id": "fx-ev-customer",
         "subject": "Customer call",
         "attendees": [
-            attendee("Lena Hoffmann", "lena@example.com", "accepted", "required"),
-            attendee("Sam Adeyemi", "sam@example.com", "accepted", "required"),
-            attendee("Clara Novak", "clara@example.com", "tentativelyAccepted", "optional"),
-            attendee("Tomas Varga", "tomas@example.com", "none", "required"),
+            attendee("Clara Whitmore", "lena@example.com", "accepted", "required"),
+            attendee("Felix Calder", "sam@example.com", "accepted", "required"),
+            attendee("Camille Durand", "clara@example.com", "tentativelyAccepted", "optional"),
+            attendee("Oliver Sterling", "tomas@example.com", "none", "required"),
         ],
         "body": { "contentType": "html", "content": "<p>Agenda: the fixture rollout, then questions.</p><p><a href=\"https://example.com/agenda\">The agenda</a></p>" }
     });
@@ -187,7 +187,7 @@ pub fn customer_detail() -> GraphEvent {
 pub fn shown(view: CalView) -> Teams {
     let mut s = crate::scenes::fixtures();
     s.m.write().me = crate::testing::fixture_me();
-    for (id, name) in [("fx-mira", "Mira Okafor"), ("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi")] {
+    for (id, name) in [("fx-mira", "Sloane Avery"), ("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.m.write().prefs.shown_calendars = vec!["fx-cal-eng".to_owned()];
@@ -381,7 +381,7 @@ pub fn snooze_menu(s: &mut Teams) {
 /// People the attendee lookup finds.
 pub fn people() -> Vec<teams_core::api::models::Person> {
     let p = |id: &str, name: &str, email: &str| teams_core::api::models::Person { object_id: id.to_owned(), display_name: name.to_owned(), email: Some(email.to_owned()) };
-    vec![p("fx-lena", "Lena Hoffmann", "lena@example.com"), p("fx-leo", "Leo Brandt", "leo@example.com")]
+    vec![p("fx-lena", "Clara Whitmore", "lena@example.com"), p("fx-leo", "Leo Hartley", "leo@example.com")]
 }
 
 /// A new event for the fixtures' Wednesday afternoon with two people

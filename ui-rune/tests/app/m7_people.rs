@@ -9,13 +9,13 @@ use teams_rune::testing::{self, element, fixture_me, fixtures, press, settle, ta
 use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceSub, SearchMode, Teams};
 
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
-/// Lena's last message in the design review.
+/// Clara's last message in the design review.
 const LENA_LAST: &str = "1793185380031";
 
 fn shown() -> Runtime<Teams> {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.m.write().people.presence.insert("fx-sam".to_owned(), "Busy".to_owned());
@@ -74,9 +74,9 @@ fn the_member_count_lists_the_group_and_its_changes_are_held() {
     let menu = rt.state.ui.layers.members_menu.clone().expect("the members");
     assert_eq!(menu.conv, DESIGN_REVIEW);
     let members: Vec<String> = testing::keys(&rt, "member-fx").into_iter().collect();
-    assert_eq!(members, ["member-fx-me", "member-fx-lena", "member-fx-mira", "member-fx-sam"], "me first, then by name");
+    assert_eq!(members, ["member-fx-me", "member-fx-lena", "member-fx-sam", "member-fx-mira"], "me first, then by name");
     let names = texts_in(&rt, "members-list");
-    for name in ["Alex Brandt (you)", "Lena Hoffmann", "Mira Okafor", "Sam Adeyemi"] {
+    for name in ["Theo Hartley (you)", "Clara Whitmore", "Sloane Avery", "Felix Calder"] {
         assert!(names.contains(&name.to_owned()), "{name} in {names:?}");
     }
     assert!(rt.find("members-menu").is_some() && texts_in(&rt, "members-menu").contains(&"4 members".to_owned()));
@@ -126,10 +126,10 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     assert!(rt.state.ui.layers.rename_dialog.is_none());
     assert_eq!(notice(&rt), Held::Offline.notice("Naming a group"));
 
-    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Ruth Mbeki".into(), email: None };
+    let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Vivian Rhodes".into(), email: None };
     rt.update(move |s, _| s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone()));
     settle(&mut rt);
-    assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Ruth Mbeki to the chat"));
+    assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Vivian Rhodes to the chat"));
     tap(&mut rt, "hist-days");
     tap(&mut rt, "hist-count/stepper/increment");
     settle(&mut rt);
@@ -207,12 +207,12 @@ fn my_avatar_opens_my_presence_and_each_choice_is_held() {
 
 fn lena_card() -> PeopleCard {
     PeopleCard {
-        name: "Lena Hoffmann".into(),
+        name: "Clara Whitmore".into(),
         title: "Senior Product Designer".into(),
         department: "Design Systems".into(),
         email: "lena@example.com".into(),
         phone: "+1 555 0100".into(),
-        manager_name: "Ruth Mbeki".into(),
+        manager_name: "Vivian Rhodes".into(),
         work_start: "09:00:00.0000000".into(),
         work_end: "17:30:00.0000000".into(),
         ..PeopleCard::default()
@@ -267,8 +267,8 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     rt.pointer_move(x, y);
     wait(&mut rt, 0.7);
     settle(&mut rt);
-    let card = rt.state.ui.layers.profile_card.clone().expect("Lena's card");
-    assert_eq!((card.user_id.as_str(), card.name.as_str()), ("fx-lena", "Lena Hoffmann"));
+    let card = rt.state.ui.layers.profile_card.clone().expect("Clara's card");
+    assert_eq!((card.user_id.as_str(), card.name.as_str()), ("fx-lena", "Clara Whitmore"));
     assert!(rt.find("profile-skeleton").is_some(), "bars until the card's answer is in (offline, never)");
     let (panel, avatar) = (element(&rt, "profile-card").rect, element(&rt, &format!("pa-{LENA_LAST}")).rect);
     assert!(panel[1] >= avatar[1] + avatar[3] || panel[1] + panel[3] <= avatar[1], "beside the avatar, not over it: {panel:?} {avatar:?}");
@@ -280,7 +280,7 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert!(rt.find("profile-skeleton").is_none() && rt.find("profile-contact").is_some());
     assert_eq!(element(&rt, "profile-title").text.as_deref(), Some("Senior Product Designer"));
     let contact = texts_in(&rt, "profile-contact");
-    for line in ["Contact", "lena@example.com", "+1 555 0100", "Reports to Ruth Mbeki"] {
+    for line in ["Contact", "lena@example.com", "+1 555 0100", "Reports to Vivian Rhodes"] {
         assert!(contact.contains(&line.to_owned()), "{line} in {contact:?}");
     }
     assert!(texts_in(&rt, "profile-facts").iter().any(|l| l.starts_with("Work hours: 9:00 AM - 5:30 PM")));
@@ -300,9 +300,9 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::OrgModal));
     assert_eq!(texts_in(&rt, "org-modal-body"), ["The org chart didn't load."]);
     let chart = OrgChart {
-        chain: vec![person("fx-ada", "Ada Brennan"), person("fx-kenji", "Kenji Watanabe"), person("fx-ruth", "Ruth Mbeki")],
-        person: person("fx-lena", "Lena Hoffmann"),
-        directs: vec![person("fx-theo", "Theo Grant")],
+        chain: vec![person("fx-ada", "Celeste Monroe"), person("fx-kenji", "Eloise Hart"), person("fx-ruth", "Vivian Rhodes")],
+        person: person("fx-lena", "Clara Whitmore"),
+        directs: vec![person("fx-theo", "August Grant")],
         works_with: (0..6).map(|i| person(&format!("fx-w{i}"), &format!("Worker {i}"))).collect(),
     };
     rt.update(move |s, _| {
@@ -342,5 +342,5 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), None);
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-lena_fx-me@unq.gbl.spaces"));
-    assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Lena Hoffmann"));
+    assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Clara Whitmore"));
 }

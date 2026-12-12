@@ -45,12 +45,12 @@ pub fn notes_with_media() -> Teams {
     let mut s = crate::scenes::notes_shown();
     let added = [
         message(serde_json::json!({
-            "id": RECORDING_MSG, "sender": "Mira Holm", "sender_id": "fx-mira", "html": "", "time": "Oct 29, 10:05 AM",
+            "id": RECORDING_MSG, "sender": "Harper Lane", "sender_id": "fx-mira", "html": "", "time": "Oct 29, 10:05 AM",
             "iso": "2025-10-29T15:05:00.000Z", "from_me": false, "reactions": [], "images": [],
             "recording": { "title": "Sync", "href": RECORDING_URL, "thumbnail_id": "fx-rec-thumb", "duration": "1:05" }
         })),
         message(serde_json::json!({
-            "id": VIDEO_MSG, "sender": "Alex Brandt", "sender_id": "fx-me", "html": "<p>The clip from the demo.</p>", "time": "Oct 29, 10:20 AM",
+            "id": VIDEO_MSG, "sender": "Theo Hartley", "sender_id": "fx-me", "html": "<p>The clip from the demo.</p>", "time": "Oct 29, 10:20 AM",
             "iso": "2025-10-29T15:20:00.000Z", "from_me": true, "reactions": [], "images": [],
             "files": [{ "name": "fixture-clip.mp4", "ext": "mp4", "url": VIDEO_URL }]
         })),
@@ -126,7 +126,7 @@ pub fn recap() -> Teams {
     let card = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.id == RECORDING_MSG)?.recording.clone());
     if let Some(card) = card {
         s.open_recap(&card, "Oct 29, 10:05 AM");
-        let vtt = "WEBVTT\n\n1\n00:00:03.000 --> 00:00:06.000\n<v Mira Holm>Morning, the build is green again.</v>\n\n2\n00:00:07.000 --> 00:00:09.000\n<v Alex Brandt>Then the release train can leave on Friday.</v>\n\n3\n00:00:12.000 --> 00:00:14.000\n<v Sam Lowe>I'll write the notes for it.</v>\n";
+        let vtt = "WEBVTT\n\n1\n00:00:03.000 --> 00:00:06.000\n<v Harper Lane>Morning, the build is green again.</v>\n\n2\n00:00:07.000 --> 00:00:09.000\n<v Theo Hartley>Then the release train can leave on Friday.</v>\n\n3\n00:00:12.000 --> 00:00:14.000\n<v Owen Hale>I'll write the notes for it.</v>\n";
         s.on_recap_transcript(RECORDING_URL, Ok(vtt.to_owned()));
     }
     s

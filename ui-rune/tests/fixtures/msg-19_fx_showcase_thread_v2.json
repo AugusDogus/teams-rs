@@ -1,7 +1,7 @@
 [
  {
   "id": "1761577200000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
   "html": "<p>Morning! Notes from <strong>yesterday's</strong> review, <em>finally</em>:</p><ol><li>Sidebar width stays at <code>280</code></li><li>Day separators <u>keep</u> their labels<ol><li>Today</li><li>Yesterday</li></ol></li><li><s>Drop</s> keep the avatars</li></ol>",
   "time": "Oct 27, 10:00 AM",
@@ -33,7 +33,7 @@
  },
  {
   "id": "1761577500000",
-  "sender": "Sam Adeyemi",
+  "sender": "Felix Calder",
   "sender_id": "fx-sam",
   "html": "<p>Here is the parser fix:</p><pre class=\"language-rust\"><code>fn main() {<br>&nbsp;&nbsp;&nbsp; let answer = 42; // kept as typed<br>&nbsp;&nbsp;&nbsp; println!(&quot;{answer}&quot;);<br>}</code></pre><p>It keeps whitespace.</p>",
   "time": "Oct 27, 10:05 AM",
@@ -44,7 +44,7 @@
  },
  {
   "id": "1761577800000",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Nice, merging it after the <a href=\"https://example.com/build/42\">build</a> passes.</p>",
   "time": "Oct 27, 10:10 AM",
@@ -53,16 +53,16 @@
   "reactions": [],
   "images": [],
   "reply": {
-   "author": "Sam Adeyemi",
+   "author": "Felix Calder",
    "author_id": "fx-sam",
    "preview": "Here is the parser fix: fn main() { let answer = 42; }"
   }
  },
  {
   "id": "1761578100000",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
-  "html": "<p>Release checklist:</p><table><tbody><tr><th>Step</th><th>Owner</th><th>Status</th></tr><tr><td>Freeze branch</td><td>Mira</td><td>Done</td></tr><tr><td>Tag build</td><td>Sam</td><td>In progress</td></tr></tbody></table>",
+  "html": "<p>Release checklist:</p><table><tbody><tr><th>Step</th><th>Owner</th><th>Status</th></tr><tr><td>Freeze branch</td><td>Sloane</td><td>Done</td></tr><tr><td>Tag build</td><td>Felix</td><td>In progress</td></tr></tbody></table>",
   "time": "Oct 27, 10:15 AM",
   "iso": "2025-10-27T15:15:00.000Z",
   "from_me": false,
@@ -71,7 +71,7 @@
  },
  {
   "id": "1761579000000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
   "html": "",
   "time": "Oct 27, 10:30 AM",
@@ -87,7 +87,7 @@
  },
  {
   "id": "1761580500000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
   "html": "",
   "time": "Oct 27, 10:55 AM",
@@ -103,7 +103,7 @@
  },
  {
   "id": "1761663600000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
   "html": "",
   "time": "Oct 28, 10:00 AM",
@@ -122,9 +122,9 @@
  },
  {
   "id": "1761663900000",
-  "sender": "Tomas Varga",
+  "sender": "Oliver Sterling",
   "sender_id": "fx-tomas",
-  "html": "<h2>Launch plan</h2><p>Everything <mark>highlighted</mark> is new.</p><hr><blockquote><p>Ship small, ship often.</p></blockquote><p>Thanks <a href=\"mention:0\">Lena Hoffmann</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span></p>",
+  "html": "<h2>Launch plan</h2><p>Everything <mark>highlighted</mark> is new.</p><hr><blockquote><p>Ship small, ship often.</p></blockquote><p>Thanks <a href=\"mention:0\">Clara Whitmore</a> <span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/party/default/20_f.png\" width=\"20\" height=\"20\" alt=\"🎉\"></span></p>",
   "time": "Oct 28, 10:05 AM",
   "iso": "2025-10-28T15:05:00.000Z",
   "from_me": false,
@@ -133,9 +133,9 @@
  },
  {
   "id": "1761664200000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
-  "html": "<p>Forwarding Clara's note on the palette.</p>",
+  "html": "<p>Forwarding Camille's note on the palette.</p>",
   "time": "Oct 28, 10:10 AM",
   "iso": "2025-10-28T15:10:00.000Z",
   "from_me": false,
@@ -150,7 +150,7 @@
  },
  {
   "id": "1761664500000",
-  "sender": "Sam Adeyemi",
+  "sender": "Felix Calder",
   "sender_id": "fx-sam",
   "html": "<p>The new avatar sizes:</p><!--picture--><p>Both fit the row.</p>",
   "time": "Oct 28, 10:15 AM",
@@ -174,7 +174,7 @@
  },
  {
   "id": "1761664800000",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "",
   "time": "Oct 28, 10:20 AM",
@@ -191,7 +191,7 @@
  },
  {
   "id": "1761665100000",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p><span><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/laugh/default/40_f.png\" width=\"40\" height=\"40\" alt=\"😆\"></span></p>",
   "time": "Oct 28, 10:25 AM",
@@ -203,7 +203,7 @@
  },
  {
   "id": "1761665400000",
-  "sender": "Lena Hoffmann",
+  "sender": "Clara Whitmore",
   "sender_id": "fx-lena",
   "html": "<p>We meet Thursday at 3 instead.</p><p>Line one<br>Line two<br>Line three</p>",
   "time": "Oct 28, 10:30 AM",
@@ -216,7 +216,7 @@
  },
  {
   "id": "1761665700000",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>See you there: <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx%40thread.v2/0\">Join the meeting</a>, or read <a href=\"https://teams.microsoft.com/l/channel/19%3afx-eng-general%40thread.tacv2/General?groupId=fx\">General</a> first.</p>",
   "time": "Oct 28, 10:35 AM",

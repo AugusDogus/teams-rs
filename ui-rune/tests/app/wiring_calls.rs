@@ -37,25 +37,25 @@ fn scrambled_and_blurred(rt: &Runtime<Teams>, under: &str, name: &str) -> usize 
 #[test]
 fn a_call_draws_its_people_scrambled_and_blurred() {
     let rt = streaming("call-4");
-    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-mira", "Mira Okafor") > 0, "Mira's tile");
-    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-me", "Alex Brandt") > 0, "ours");
+    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-mira", "Sloane Avery") > 0, "Sloane's tile");
+    assert!(scrambled_and_blurred(&rt, "call-tile-8:orgid:fx-me", "Theo Hartley") > 0, "ours");
     let rt = streaming("call-people");
-    assert!(scrambled_and_blurred(&rt, "call-person-8:orgid:fx-lena", "Lena Hoffmann") > 0, "the people panel");
+    assert!(scrambled_and_blurred(&rt, "call-person-8:orgid:fx-lena", "Clara Whitmore") > 0, "the people panel");
     let rt = streaming("call-incoming");
-    assert!(scrambled_and_blurred(&rt, "incoming-call", "Mira Okafor") > 0, "the ring's caller");
+    assert!(scrambled_and_blurred(&rt, "incoming-call", "Sloane Avery") > 0, "the ring's caller");
     let rt = streaming("call-share");
-    let sharer = format!("{} is sharing", scramble("Mira Okafor"));
+    let sharer = format!("{} is sharing", scramble("Sloane Avery"));
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(sharer.as_str())), "the share's line");
 }
 
 #[test]
 fn a_recordings_speakers_are_scrambled_and_blurred() {
     let rt = streaming("recap");
-    assert!(scrambled_and_blurred(&rt, "recap-transcript", "Alex Brandt") > 0, "the recap's speaker");
+    assert!(scrambled_and_blurred(&rt, "recap-transcript", "Theo Hartley") > 0, "the recap's speaker");
     #[cfg(feature = "calls")]
     {
         let rt = streaming("recording");
-        assert!(scrambled_and_blurred(&rt, "rec-cue-", "Sam Lowe") > 0, "a recording's speaker");
+        assert!(scrambled_and_blurred(&rt, "rec-cue-", "Owen Hale") > 0, "a recording's speaker");
     }
 }
 

@@ -357,7 +357,7 @@ pub struct SidebarSnapshot {
 
 pub fn initials(title: &str) -> String {
     let mut out = String::new();
-    // Words, not punctuation: "Development - Larkspur Golden" is "DA", not "D-".
+    // Words, not punctuation: "Development - Larkspur Golden" is "DL", not "D-".
     for word in title.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).take(2) {
         if let Some(c) = word.chars().find(|c| c.is_alphanumeric()) {
             out.push(c.to_ascii_uppercase());
@@ -390,8 +390,8 @@ mod initials_tests {
 
     #[test]
     fn initials_come_from_words_not_punctuation() {
-        assert_eq!(initials("Development - Larkspur Golden Triangle"), "DA");
-        assert_eq!(initials("Ask Larkspur"), "AA");
+        assert_eq!(initials("Development - Larkspur Golden Triangle"), "DL");
+        assert_eq!(initials("Ask Larkspur"), "AL");
         assert_eq!(initials("(Old) Pricing"), "OP");
         assert_eq!(initials("- -"), "#");
     }

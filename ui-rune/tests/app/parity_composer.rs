@@ -16,8 +16,8 @@ fn feed() -> Feed {
 /// answering nothing and bringing a file.
 fn three() -> Feed {
     let feed = serde_json::json!({"version": 1, "source": "Design Assistant", "drafts": [
-        {"id": "to-mira", "conversation": DESIGN_REVIEW, "title": "Title of to-mira", "text": "Words for Mira.", "reply_to": "1793184840028"},
-        {"id": "to-lena", "conversation": DESIGN_REVIEW, "title": "Title of to-lena", "text": "Words for Lena.", "reply_to": "1793184540026"},
+        {"id": "to-mira", "conversation": DESIGN_REVIEW, "title": "Title of to-mira", "text": "Words for Sloane.", "reply_to": "1793184840028"},
+        {"id": "to-lena", "conversation": DESIGN_REVIEW, "title": "Title of to-lena", "text": "Words for Clara.", "reply_to": "1793184540026"},
         {"id": "to-all", "conversation": DESIGN_REVIEW, "title": "Title of to-all", "text": "Words for everyone.",
             "attachments": [{"name": "comparison.pdf", "url": "files/comparison.pdf"}]},
     ]});
@@ -79,7 +79,7 @@ fn streamer_mode_hides_the_words_of_several_drafts_and_their_preview() {
     streamer(&mut rt);
     let all = drawn(&rt);
     assert!(element(&rt, "suggested-hidden").text.as_deref() == Some("Hidden while the screen is being shown."));
-    for words in ["Title of to-", "Words for", "comparison.pdf", "Lena Hoffmann", "Mira Okafor"] {
+    for words in ["Title of to-", "Words for", "comparison.pdf", "Clara Whitmore", "Sloane Avery"] {
         assert!(!all.contains(words), "{words:?} is drawn in streamer mode:\n{all}");
     }
 }
@@ -186,7 +186,7 @@ fn reply_to_first(rt: &mut Runtime<Teams>) {
     rt.update(|s, _| {
         let message = s.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|chat| chat.messages().iter().find(|m| !m.from_me).cloned());
         let message = message.unwrap_or_else(|| panic!("a message to answer"));
-        let reply = teams_model::composer::ReplyTo::to(&message, ("fx-me", "Alex Brandt"));
+        let reply = teams_model::composer::ReplyTo::to(&message, ("fx-me", "Theo Hartley"));
         s.composer_mut(Pane::Main).context = teams_rune::composer::Context::Reply(reply);
     });
     settle(rt);
@@ -397,7 +397,7 @@ fn a_failed_write_notice_is_whole_stays_thirty_seconds_and_copies() {
 #[test]
 fn an_error_with_no_answer_is_drawn_whole_and_wrapped() {
     let mut rt = chat();
-    let long = "Couldn't add Lena Hoffmann: the request did not finish because the connection to the service was reset while its answer was still being read, twice in a row";
+    let long = "Couldn't add Clara Whitmore: the request did not finish because the connection to the service was reset while its answer was still being read, twice in a row";
     rt.update(move |s, _| s.notify(long));
     settle(&mut rt);
     let words = element(&rt, "notice-text");
@@ -646,7 +646,7 @@ fn the_forward_dialog_lists_chats_as_rows_with_faces_and_says_what_to_do() {
     assert_eq!(text_of(&rt, "forward-hint"), "Pick who to forward to");
     // A row a chat: its face, its name and what it is.
     let row = element(&rt, &format!("forward-to-{MIRA}"));
-    assert_eq!((row.role, row.label.as_deref()), ("option", Some("Mira Okafor")));
+    assert_eq!((row.role, row.label.as_deref()), ("option", Some("Sloane Avery")));
     assert!(row.rect[3] >= 40.0, "a row of two lines: {:?}", row.rect);
     let inside: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", row.path))).collect();
     assert!(inside.iter().any(|e| e.rect[2] == 26.0 && e.rect[3] == 26.0), "its face");
@@ -655,7 +655,7 @@ fn the_forward_dialog_lists_chats_as_rows_with_faces_and_says_what_to_do() {
     let listed = teams_rune::testing::keys(&rt, "forward-to-").len();
     assert!(listed <= 6 && listed > 1, "{listed}");
     let tall = element(&rt, "forward-destinations").rect[3];
-    type_words(&mut rt, "mira");
+    type_words(&mut rt, "sloane");
     assert_eq!(teams_rune::testing::keys(&rt, "forward-to-"), [format!("forward-to-{MIRA}")]);
     assert_eq!(element(&rt, "forward-destinations").rect[3], tall, "the dialog holds still");
     // Nothing by that name: said.
@@ -675,7 +675,7 @@ fn the_to_fields_keys_walk_pick_and_take_back() {
     key(&mut rt, rune::Key::Up);
     assert_eq!(lit(&rt), first.first().cloned(), "Up stops at the first");
     // Enter picks it: a chip, the list put away, the keyboard on to the message.
-    type_words(&mut rt, "mira");
+    type_words(&mut rt, "sloane");
     key(&mut rt, rune::Key::Enter);
     assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some(), "a chip");
     assert!(teams_rune::testing::keys(&rt, "forward-to-").is_empty(), "no list with someone picked and nothing typed");
@@ -688,10 +688,10 @@ fn the_to_fields_keys_walk_pick_and_take_back() {
         s.ui.forward_query.focused = true;
     });
     settle(&mut rt);
-    type_words(&mut rt, "mira");
+    type_words(&mut rt, "sloane");
     assert!(rt.find(&format!("forward-to-{MIRA}")).is_none(), "not offered twice");
     // Backspace in the empty field takes the last pick back.
-    for _ in 0..4 {
+    for _ in 0..6 {
         key(&mut rt, rune::Key::Backspace);
     }
     assert!(rt.find(&format!("forward-pick-{MIRA}")).is_some(), "the words went first");
@@ -749,5 +749,5 @@ fn the_forward_dialogs_note_box_is_bare() {
     // What is forwarded stands under it, headed by who it is from and when.
     let original = element(&rt, "forward-original");
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", original.path))).filter_map(|e| e.text).collect();
-    assert!(words.iter().any(|w| w == "Alex Brandt") && words.iter().any(|w| w.contains("revisit with the theme work")), "{words:?}");
+    assert!(words.iter().any(|w| w == "Theo Hartley") && words.iter().any(|w| w.contains("revisit with the theme work")), "{words:?}");
 }

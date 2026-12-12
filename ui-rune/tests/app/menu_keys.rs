@@ -30,7 +30,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 fn chat() -> Teams {
     let mut s = fixtures();
     s.m.write().me = fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
@@ -527,7 +527,7 @@ fn a_groups_members_are_walked_and_one_removed_from_the_keyboard() {
     // My own row does nothing, so it is no stop (parity M21): the
     // keyboard starts on the first member who can be removed.
     assert_eq!(focused(&rt).and_then(|e| e.key).as_deref(), Some("member-fx-lena"));
-    down_to(&mut rt, "Sam Adeyemi", 6);
+    down_to(&mut rt, "Felix Calder", 6);
     assert!(rt.find("member-remove-fx-sam").is_none());
     // Enter on a member shows their remove button, the next stop down.
     key(&mut rt, Key::Enter);

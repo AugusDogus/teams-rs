@@ -102,13 +102,13 @@ fn a_card_opens_at_once_just_after_another_closed_and_follows_the_pointer_betwee
     wait(&mut rt, 0.3);
     assert_eq!(open(&rt).as_deref(), Some("fx-mira"), "after 550 ms");
 
-    // Straight onto Tomas's avatar: his card in hers' place, at once.
+    // Straight onto Oliver's avatar: his card in hers' place, at once.
     let (x, y) = at(&rt, tomas);
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
     assert_eq!(open(&rt).as_deref(), Some("fx-tomas"), "swapped at once");
 
-    // Off both: it goes after the grace; back on Mira's within 400 ms of
+    // Off both: it goes after the grace; back on Sloane's within 400 ms of
     // that, hers opens with no wait.
     rt.pointer_move(5.0, 700.0);
     wait(&mut rt, 0.2);
@@ -139,7 +139,7 @@ fn a_window_at_rest_is_woken_to_open_and_close_a_card() {
     // the grace is.
     let mut rt = shown(chat(DESIGN_REVIEW));
     let open = |rt: &Runtime<Teams>| rt.state.ui.layers.profile_card.as_ref().map(|c| c.user_id.clone());
-    let (x, y) = rt.find("person-anchor-fx-mira").unwrap_or_else(|| panic!("Mira's row's avatar"));
+    let (x, y) = rt.find("person-anchor-fx-mira").unwrap_or_else(|| panic!("Sloane's row's avatar"));
     rt.pointer_move(x + 120.0, y);
     settle(&mut rt);
     rt.pointer_move(x, y);
@@ -279,7 +279,7 @@ fn the_lightbox_the_card_and_the_calls_menus_arrive_as_the_gpui_apps_do() {
     // A person's card arrives as rune-kit's raised overlays do: fading in
     // from 0.96 of its size, held at the corner by its anchor.
     let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
+    rt.update(|s, _| s.open_profile("fx-lena", "Clara Whitmore", "chat-title"));
     rt.frame(1.0 / 60.0);
     let card = element(&rt, "profile-card");
     let (r, at) = (card.rect, card.target);
@@ -349,12 +349,12 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     assert_eq!(rt.state.composer(Pane::Main).edit.selected(), "hello ");
 
     // Paste into the sidebar's filter, which filters as typing would.
-    clipboard.set_text("Mira");
+    clipboard.set_text("Sloane");
     let rows = testing::keys(&rt, "c-").len();
     right_click(&mut rt, "sidebar-filter");
     tap_label(&mut rt, "menuitem", "Paste");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.shell.filter.text, "Mira");
+    assert_eq!(rt.state.ui.shell.filter.text, "Sloane");
     assert!(rt.find(&format!("c-{MIRA}")).is_some() && testing::keys(&rt, "c-").len() < rows, "the list filtered");
 }
 
@@ -373,17 +373,17 @@ fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
     rt.update(|s, _| s.focus_composer(Pane::Main));
     settle(&mut rt);
     assert!(rt.state.composer(Pane::Main).edit.focused, "the composer has the keyboard");
-    clipboard.set_text("Mi\n");
+    clipboard.set_text("Sloa\n");
     right_click(&mut rt, "sidebar-filter");
     tap_label(&mut rt, "menuitem", "Paste");
     settle(&mut rt);
-    assert_eq!(rt.state.ui.shell.filter.text, "Mi", "pasted as the field takes a paste");
+    assert_eq!(rt.state.ui.shell.filter.text, "Sloa", "pasted as the field takes a paste");
     assert!(rt.state.ui.shell.filter.focused && !rt.state.composer(Pane::Main).edit.focused, "the filter has the keyboard");
-    for c in ["r", "a"] {
+    for c in ["n", "e"] {
         press(&mut rt, Key::Text(c.into()), Mods::default());
     }
     settle(&mut rt);
-    assert_eq!(rt.state.ui.shell.filter.text, "Mira", "typing goes on in it");
+    assert_eq!(rt.state.ui.shell.filter.text, "Sloane", "typing goes on in it");
     assert!(rt.find(&format!("c-{MIRA}")).is_some());
 
     // Select All from the composer's menu, with the filter focused: the

@@ -19,7 +19,7 @@ use teams_rune::{Layer, Pane, PickerFor, Pic, Teams};
 /// The notes chat's reacted message, and its plain one.
 const LIKED: &str = "1761750000000";
 const PLAIN: &str = "1761750900000";
-/// Lena's message at the showcase's top: 👍 from us and two others.
+/// Clara's message at the showcase's top: 👍 from us and two others.
 const FIRST: &str = "1761577200000";
 
 fn shown(state: Teams) -> Runtime<Teams> {
@@ -124,10 +124,10 @@ fn resting_on_a_chip_others_reacted_with_lists_who_did() {
     }
     settle(&mut rt);
     let names: Vec<String> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("reacted-name")).filter_map(|e| e.text).collect();
-    assert_eq!(names, ["You", "Lena Hoffmann", "Tomas Varga"]);
+    assert_eq!(names, ["You", "Clara Whitmore", "Oliver Sterling"]);
     let list = element(&rt, "reaction-people").rect;
     assert!(list[1] + list[3] <= chip[1] + 0.5, "over the chip: {list:?} above {chip:?}");
-    assert_eq!(rt.state.reacted(Pane::Main, FIRST, "heart"), vec![("fx-priya".to_owned(), "Clara Novak".to_owned())], "♥: Clara alone");
+    assert_eq!(rt.state.reacted(Pane::Main, FIRST, "heart"), vec![("fx-priya".to_owned(), "Camille Durand".to_owned())], "♥: Camille alone");
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn a_smile_reaction_is_the_smiling_face_not_a_heart() {
     settle(&mut rt);
     let message = json!({
         "id": SMILED, "type": "Message", "messagetype": "RichText/Html",
-        "from": "https://x/v1/users/ME/contacts/8:orgid:fx-mira", "imdisplayname": "Mira Okafor",
+        "from": "https://x/v1/users/ME/contacts/8:orgid:fx-mira", "imdisplayname": "Sloane Avery",
         "content": "<p>Shipped</p>", "composetime": "2026-10-29T10:00:00.000Z",
         "properties": {"emotions": [{"key": "smile", "users": [{"mri": "8:orgid:fx-me", "time": 1, "value": "1"}]}]}
     });

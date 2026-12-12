@@ -68,7 +68,7 @@ fn an_offline_window_and_an_observer_show_join_and_join_nothing() {
     // A ring in an observer's window (as a test can put one there) neither
     // rings nor is answered.
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring.clone());
+    s.on_incoming_call("fx-call".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), ring.clone());
     s.accept_incoming();
     assert!(s.m.read().call.incoming.is_none() && s.m.read().call.call.is_none());
     assert!(ring.asked().is_empty());
@@ -178,7 +178,7 @@ fn a_shared_screen_takes_the_stage_letterboxed_and_the_tiles_go_to_a_strip() {
     assert!((picture[2] / picture[3] - 16.0 / 9.0).abs() < 0.01, "{picture:?}");
     assert!(((picture[2] - stage[2]).abs() < 0.5) || ((picture[3] - stage[3]).abs() < 0.5), "fitted: {picture:?} in {stage:?}");
     assert!((picture[0] + picture[2] / 2.0 - (stage[0] + stage[2] / 2.0)).abs() < 1.0);
-    assert_eq!(element(&rt, "share-sharer-text").text.as_deref(), Some("Mira Okafor is sharing"));
+    assert_eq!(element(&rt, "share-sharer-text").text.as_deref(), Some("Sloane Avery is sharing"));
     let strip = TileLayout::new(4, true, None);
     for t in tiles(&rt) {
         assert!((t.rect[2] - strip.w).abs() < 0.5, "a strip tile {:?}", t.rect);
@@ -364,7 +364,7 @@ fn the_side_panel_opens_one_at_a_time_and_its_edge_drags_within_its_limits() {
 fn a_ringing_call_rings_again_after_its_tone_until_answered_or_given_up() {
     let (s, call) = calls::ringing();
     let mut rt = shown(s);
-    assert_eq!(element(&rt, "incoming-caller").text.as_deref(), Some("Mira Okafor"));
+    assert_eq!(element(&rt, "incoming-caller").text.as_deref(), Some("Sloane Avery"));
     assert_eq!(rt.state.m.read().call.sounds.played, vec![CallSound::Ring]);
     // It rang at 0 on the clock: again after the tone (3 s until its
     // sound has loaded) and the 0.6 s gap.
@@ -421,7 +421,7 @@ fn a_rings_tone_stops_as_the_ring_does() {
         }));
         let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
         let link: std::sync::Arc<dyn teams_rune::call::CallLink> = call.clone();
-        s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), link);
+        s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), link);
         let mut rt = shown(s);
         assert_eq!(sounding.get(), 1, "the tone sounds while the call rings");
         end(&mut rt, &call, &sounding);
@@ -461,7 +461,7 @@ fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
     run_to(&mut rt, 2.0);
     rt.update(|s, _| {
         let link: std::sync::Arc<dyn teams_rune::call::CallLink> = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-lena".into(), "Lena Hoffmann".into(), link);
+        s.on_incoming_call("fx-call-2".into(), "8:orgid:fx-lena".into(), "Clara Whitmore".into(), link);
     });
     assert_eq!(rt.state.m.read().call.sounds.played.len(), 2);
     run_to(&mut rt, 3.7);
@@ -484,7 +484,7 @@ fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     s.pick_call_device(DevicePicker::Speaker, Some("fx-headset".into()));
     s.end_call();
     let ring = teams_rune::call::link::FakeCall::new(CallStatus::Ringing, Vec::new(), None);
-    s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Mira Okafor".into(), ring);
+    s.on_incoming_call("fx-call-1".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), ring);
     s.accept_incoming();
     let call = s.m.read().call.call.as_ref().map(|c| (c.mic.clone(), c.speaker.clone()));
     assert_eq!(call, Some((Some("fx-headset-mic".to_owned()), Some("fx-headset".to_owned()))), "the device menu ticks them");

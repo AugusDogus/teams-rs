@@ -1311,6 +1311,15 @@ message that mentions people notifies them again.
   Unicode and drops authenticated AMS images (they need a token to fetch).
 - Keep changes minimal and match existing style. No `unwrap`/`expect` on live
   paths; errors as values where practical.
+- **No real people, chats or employer.** The repository is public. Code,
+  tests, fixtures, docs, screenshots and commit messages use the invented
+  cast (Theo Hartley is you; Clara Whitmore, Sloane Avery, Felix Calder,
+  Julian Ashford, Henry Langford, Nora Ellison and the rest of the
+  fixtures) and the invented company Larkspur (`larkspur.example`). Never a
+  colleague's name, a real chat's words, a real conversation, user or
+  tenant id, or the employer's name or domain, even to record who asked
+  for something. Write "a colleague" or use the cast. Test accounts'
+  addresses and the like go in the git-ignored `.remote-build.env`.
 - **Git:** never add AI/agent attribution to commits or PRs. Terse,
   subject-first messages describing the code change. Don't commit the HAR
   (`teams.cloud.microsoft.har`) or `session.json` — both are git-ignored.

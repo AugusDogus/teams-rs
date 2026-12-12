@@ -136,7 +136,7 @@ fn a_team_s_own_list_starts_at_the_list_s_edge() {
 #[test]
 fn a_cut_name_is_whole_under_the_pointer_and_a_long_group_is_its_first_names() {
     const LONG: &str = "Quarterly planning and budget review for the whole platform organisation";
-    const GROUP: &str = "Lena Hoffmann, Sam Adeyemi, Mira Okafor +2";
+    const GROUP: &str = "Clara Whitmore, Felix Calder, Sloane Avery +2";
     let renamed = |streamer: bool| {
         let mut s = testing::fixtures();
         {
@@ -157,7 +157,7 @@ fn a_cut_name_is_whole_under_the_pointer_and_a_long_group_is_its_first_names() {
     let title = |rt: &Runtime<Teams>, id: &str| part(rt, &format!("c-{id}"), "row-title");
     assert_eq!(title(&rt, MIRA).help.as_deref(), Some(LONG), "a cut name's whole text is its tooltip");
     assert_eq!(title(&rt, TOMAS).help, None, "a name that fits has none");
-    assert_eq!(title(&rt, RELEASE_TRAIN).text.as_deref(), Some("Lena, Sam, Mira +2"), "an unnamed group too long for the list");
+    assert_eq!(title(&rt, RELEASE_TRAIN).text.as_deref(), Some("Clara, Felix, Sloane +2"), "an unnamed group too long for the list");
     assert_eq!(title(&rt, RELEASE_TRAIN).help.as_deref(), Some(GROUP), "whose whole title is under the pointer");
     // A group with a name of its own keeps it.
     assert_eq!(title(&rt, DESIGN_REVIEW).text.as_deref(), Some("Design review"));
@@ -230,7 +230,7 @@ fn a_drafted_chat_shows_its_own_face_a_channel_its_hash_and_a_stranger_the_noteb
     assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-face").is_some(), "a chat's own face");
     assert!(part_of(&rt, &row(DESIGN_REVIEW), "draft-tile").is_none());
     assert_eq!(testing::element(&rt, &row(DESIGN_REVIEW)).label.as_deref(), Some("Draft for Design review"));
-    assert_eq!(testing::element(&rt, &row(MIRA)).label.as_deref(), Some("Reply drafted for Mira Okafor"));
+    assert_eq!(testing::element(&rt, &row(MIRA)).label.as_deref(), Some("Reply drafted for Sloane Avery"));
     assert!(part_of(&rt, &row(INCIDENTS), "draft-face").is_none(), "a channel has no face");
     assert_eq!(texts_in(&rt, &row(INCIDENTS)).first().map(String::as_str), Some("#"), "a channel's hash on its tile");
     assert!(part_of(&rt, &row(STRANGER), "draft-tile").is_some(), "the notebook's tile for a chat not listed");
@@ -259,7 +259,7 @@ fn rail_tiles_show_different_letters_and_a_count_over_the_corner() {
     let listed = shown(listed);
     assert_eq!(texts_in(&listed, &format!("t-{ENGINEERING}")).first().map(String::as_str), Some("PS"));
     assert_eq!(texts_in(&listed, &format!("t-{OPERATIONS}")).first().map(String::as_str), Some("PN"));
-    // Tomas's unread reply in Incidents is the Engineering tile's number.
+    // Oliver's unread reply in Incidents is the Engineering tile's number.
     let (tile, count) = (testing::element(&rt, &format!("space-{ENGINEERING}")), part(&rt, &format!("space-{ENGINEERING}"), "space-count"));
     assert_eq!(texts_in(&rt, &format!("space-{ENGINEERING}")).last().map(String::as_str), Some("1"));
     assert_eq!(count.rect[3], 18.0, "the pill with its ring");
@@ -518,7 +518,7 @@ fn the_feed_has_day_headings_reaction_runs_badges_and_where_each_was() {
     let one_line = words(&rt, &row(6)).rect[3];
     assert!(said.rect[3] > one_line * 1.5, "what was said to you has two lines where it needs them: {} against {one_line}", said.rect[3]);
     assert!(testing::element(&rt, &row(0)).rect[3] > testing::element(&rt, &row(6)).rect[3], "and its row is taller for it");
-    assert_eq!(texts_in(&rt, &row(0))[..2], ["Lena Hoffmann".to_owned(), "mentioned you".to_owned()]);
+    assert_eq!(texts_in(&rt, &row(0))[..2], ["Clara Whitmore".to_owned(), "mentioned you".to_owned()]);
     // Today's row says how long ago; yesterday's the time; last week's the date.
     assert_eq!(part(&rt, &row(0), "activity-time").text.as_deref(), Some("3m"));
     assert_eq!(part(&rt, &row(4), "activity-time").text.as_deref(), Some("11:30 AM"));
@@ -527,10 +527,10 @@ fn the_feed_has_day_headings_reaction_runs_badges_and_where_each_was() {
     // The times share the row's trailing edge.
     let edge = |key: &str| { let r = part(&rt, key, "activity-time").rect; r[0] + r[2] };
     assert!((edge(&row(0)) - edge(&row(6))).abs() < 0.5, "one column of times");
-    // Mira's three reactions are one row: how many, the faces given, and
+    // Sloane's three reactions are one row: how many, the faces given, and
     // the latest's words after where it was.
     let run = format!("activity-run-{}", ids[1]);
-    assert_eq!(texts_in(&rt, &run)[..2], ["Mira Okafor".to_owned(), "reacted ×3".to_owned()]);
+    assert_eq!(texts_in(&rt, &run)[..2], ["Sloane Avery".to_owned(), "reacted ×3".to_owned()]);
     assert_eq!(words(&rt, &run).text.as_deref(), Some("Chat with you · Thanks. Ping me if anything moves."));
     assert!(part_of(&rt, &run, "activity-badge").is_none(), "a reaction asks nothing: no badge");
     assert!(rt.find(&row(2)).is_none(), "its rows are folded into it");
@@ -550,7 +550,7 @@ fn the_feed_has_day_headings_reaction_runs_badges_and_where_each_was() {
     tap(&mut rt, &run);
     settle(&mut rt);
     assert!(rt.find(&run).is_none() && rt.find(&row(1)).is_some() && rt.find(&row(3)).is_some(), "the run's rows are listed");
-    assert_eq!(texts_in(&rt, &row(2))[..2], ["Mira Okafor".to_owned(), "reacted".to_owned()]);
+    assert_eq!(texts_in(&rt, &row(2))[..2], ["Sloane Avery".to_owned(), "reacted".to_owned()]);
     assert!(rt.state.ui.shell.view == AppView::Activity, "opening a run goes nowhere");
 }
 
@@ -562,9 +562,9 @@ fn waiting_on_you_lists_what_asks_something_of_you_over_your_own_chats() {
     let mut rt = shown(with_activity());
     let rows = rt.state.waiting_rows(4).0;
     assert_eq!(rows.iter().map(|w| (w.kind, w.hot, w.title.as_str(), w.line.as_str())).collect::<Vec<_>>(), [
-        ("MENTION", true, "Design review", "Lena: can you check the spacing tokens?"),
-        ("REPLY", false, "Incidents", "Tomas: Yes, it times out at 30 s. Raising the limit for this one."),
-        ("INVITE", false, "Planning", "Clara Novak invited you"),
+        ("MENTION", true, "Design review", "Clara: can you check the spacing tokens?"),
+        ("REPLY", false, "Incidents", "Oliver: Yes, it times out at 30 s. Raising the limit for this one."),
+        ("INVITE", false, "Planning", "Camille Durand invited you"),
     ]);
     // Over the list, under Search; its count the section's own.
     let (section, search, list) = (testing::element(&rt, "waiting-on-you").rect, testing::element(&rt, "sidebar-search-row").rect, testing::element(&rt, "sidebar").rect);
@@ -603,7 +603,7 @@ fn waiting_on_you_shows_only_over_your_own_list_and_counts_the_rest() {
             id: format!("179330000000{n}"),
             properties: Some(serde_json::json!({ "isread": "false", "activity": {
                 "activityType": "reply", "activityTimestamp": format!("2026-10-29T0{n}:00:00.000Z"), "sourceThreadId": BUILDS, "sourceMessageId": format!("176174990000{n}"),
-                "sourceUserId": "8:orgid:fx-sam", "sourceUserImDisplayName": "Sam Adeyemi", "messagePreview": "Green again.", "sourceThreadTopic": "Builds"
+                "sourceUserId": "8:orgid:fx-sam", "sourceUserImDisplayName": "Felix Calder", "messagePreview": "Green again.", "sourceThreadTopic": "Builds"
             }})),
             ..Default::default()
         });

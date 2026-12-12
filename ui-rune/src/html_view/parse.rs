@@ -716,12 +716,12 @@ mod tests {
 
     #[test]
     fn marks_cover_their_text_and_nest() {
-        let blocks = parse(r#"<p>x <b>bold <i>both</i></b> <a href="mention:7">Ana</a></p>"#);
+        let blocks = parse(r#"<p>x <b>bold <i>both</i></b> <a href="mention:7">Lila</a></p>"#);
         let Some(Block::Para(inline)) = blocks.first() else { panic!("{blocks:?}") };
-        assert_eq!(inline.text, "x bold both Ana");
+        assert_eq!(inline.text, "x bold both Lila");
         assert!(inline.marks.contains(&(2..11, Mark::Bold)));
         assert!(inline.marks.contains(&(7..11, Mark::Italic)));
-        assert!(inline.marks.contains(&(12..15, Mark::Mention("7".into()))));
+        assert!(inline.marks.contains(&(12..16, Mark::Mention("7".into()))));
     }
 
     #[test]
@@ -747,8 +747,8 @@ mod tests {
 
     #[test]
     fn a_mention_span_as_the_service_sends_it_is_a_mention() {
-        let blocks = parse(r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="2">Ana</span> hi</p>"#);
+        let blocks = parse(r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="2">Lila</span> hi</p>"#);
         let Some(Block::Para(inline)) = blocks.first() else { panic!("{blocks:?}") };
-        assert_eq!(inline.marks, vec![(0..3, Mark::Mention("2".into()))]);
+        assert_eq!(inline.marks, vec![(0..4, Mark::Mention("2".into()))]);
     }
 }

@@ -10,13 +10,13 @@ pub const NOTIFY_EVERY: Duration = Duration::from_secs(20);
 /// A typist drops out this long after their last typing push.
 pub const TYPIST_TIMEOUT: Duration = Duration::from_secs(22);
 
-/// "Lena" of "Lena Hoffmann": the indicator names people by first name.
+/// "Clara" of "Clara Whitmore": the indicator names people by first name.
 pub fn first_name(name: &str) -> &str {
     name.split_whitespace().next().unwrap_or(name)
 }
 
-/// Who is typing, as the official client words it: "Ana is typing…",
-/// "Ana and Ben are typing…", "Several people are typing…". None for
+/// Who is typing, as the official client words it: "Lila is typing…",
+/// "Lila and Ben are typing…", "Several people are typing…". None for
 /// nobody. `names` are full names; the line takes their first.
 pub fn typing_line(names: &[&str]) -> Option<String> {
     let first: Vec<&str> = names.iter().map(|n| first_name(n)).collect();
@@ -46,8 +46,8 @@ mod tests {
     #[test]
     fn the_line_names_first_names_then_gives_up() {
         assert_eq!(typing_line(&[]), None);
-        assert_eq!(typing_line(&["Ana Fixture"]).as_deref(), Some("Ana is typing…"));
-        assert_eq!(typing_line(&["Ana Fixture", "Ben"]).as_deref(), Some("Ana and Ben are typing…"));
+        assert_eq!(typing_line(&["Lila Fixture"]).as_deref(), Some("Lila is typing…"));
+        assert_eq!(typing_line(&["Lila Fixture", "Ben"]).as_deref(), Some("Lila and Ben are typing…"));
         assert_eq!(typing_line(&["A", "B", "C"]).as_deref(), Some("Several people are typing…"));
     }
 

@@ -7,7 +7,7 @@ use crate::{ChatVm, MessageVm};
 
 /// A stand-in name with the same shape as `name` (word lengths, case,
 /// punctuation) but different letters, fixed per name so the same person
-/// always scrambles the same way. "Avery Quinlan" → "Kbsxt Pmeowzv"-ish.
+/// always scrambles the same way. "Quinn Mercer" → "Kbsxt Pmeowzv"-ish.
 pub fn scramble(name: &str) -> String {
     let mut state = name
         .bytes()
@@ -34,7 +34,7 @@ pub fn scramble(name: &str) -> String {
 /// senders and the authors it quotes, the resolved ids' names, and the
 /// people in 1:1 and unnamed group chats. Only names of two words or more
 /// (a lone first name would match ordinary words), longest first so a
-/// scan matches "Wren Halloway" before "Wren".
+/// scan matches "Wren Ashby" before "Wren".
 pub fn known_names<'a>(
     me: &str,
     messages: &[MessageVm],
@@ -105,14 +105,14 @@ mod tests {
 
     #[test]
     fn scrambles_keep_shape_and_are_stable() {
-        let a = scramble("Avery Quinlan");
-        assert_eq!(a, scramble("Avery Quinlan"));
-        assert_ne!(a, "Avery Quinlan");
-        assert_eq!(a.len(), "Avery Quinlan".len());
+        let a = scramble("Quinn Mercer");
+        assert_eq!(a, scramble("Quinn Mercer"));
+        assert_ne!(a, "Quinn Mercer");
+        assert_eq!(a.len(), "Quinn Mercer".len());
         assert_eq!(a.chars().nth(5), Some(' '));
         assert!(a.chars().next().is_some_and(|c| c.is_ascii_uppercase()));
         assert!(a.chars().nth(1).is_some_and(|c| c.is_ascii_lowercase()));
-        assert_ne!(scramble("Lena Okafor"), scramble("Lena Okafur"));
+        assert_ne!(scramble("Clara Avery"), scramble("Clara Okafur"));
         assert_eq!(scramble("J. (You)").matches(['.', '(', ')']).count(), 3);
     }
 
@@ -127,20 +127,20 @@ mod tests {
 
     #[test]
     fn known_names_are_whole_names_longest_first() {
-        let resolved = ["Wren Halloway".to_string(), "Wren".to_string()];
-        let chats = [chat("Theo Brandt (You)", Some("u1"), ""), chat("Design crew", None, "Ines Vale, Wren Halloway-Hart, Bo")];
-        let names = known_names("Sam Ito", &[], &resolved, &chats);
-        assert_eq!(names, ["Wren Halloway-Hart", "Wren Halloway", "Theo Brandt", "Ines Vale", "Sam Ito"]);
+        let resolved = ["Wren Ashby".to_string(), "Wren".to_string()];
+        let chats = [chat("Theo Hartley (You)", Some("u1"), ""), chat("Design crew", None, "Isla Vale, Wren Ashby-Hart, Bo")];
+        let names = known_names("Felix Ito", &[], &resolved, &chats);
+        assert_eq!(names, ["Wren Ashby-Hart", "Theo Hartley", "Wren Ashby", "Felix Ito", "Isla Vale"]);
     }
 
     #[test]
     fn a_name_is_cut_out_where_a_word_begins_and_only_whole() {
-        let known = known_names("", &[], &["Wren Halloway".to_string(), "Wren Halloway-Hart".to_string()], &[]);
+        let known = known_names("", &[], &["Wren Ashby".to_string(), "Wren Ashby-Hart".to_string()], &[]);
         let words = |p: &[Piece]| p.iter().map(|p| match p { Piece::Word(w) => w.clone(), Piece::Name(n) => format!("<{n}>") }).collect::<String>();
-        assert_eq!(words(&pieces("ask Wren Halloway-Hart, then Wren Halloway.", &known)), "ask <Wren Halloway-Hart>, then <Wren Halloway>.");
+        assert_eq!(words(&pieces("ask Wren Ashby-Hart, then Wren Ashby.", &known)), "ask <Wren Ashby-Hart>, then <Wren Ashby>.");
         // Inside a word, or running on into one, it is no name.
         assert_eq!(words(&pieces("xWren Halloway Wren Halloways", &known)), "xWren Halloway Wren Halloways");
-        assert_eq!(pieces("Wren Halloway", &known), [Piece::Name("Wren Halloway")]);
+        assert_eq!(pieces("Wren Ashby", &known), [Piece::Name("Wren Ashby")]);
         assert_eq!(pieces("two words", &known), [Piece::Word("two ".into()), Piece::Word("words".into())]);
     }
 }

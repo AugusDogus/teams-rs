@@ -36,7 +36,7 @@ fn open(id: &str) -> Teams {
 fn message_json(id: i64, who: &str, text: &str) -> serde_json::Value {
     json!({
         "id": id.to_string(), "type": "Message", "messagetype": "RichText/Html",
-        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}"), "imdisplayname": "Mira Okafor",
+        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}"), "imdisplayname": "Sloane Avery",
         "content": format!("<p>{text}</p>"), "composetime": "2026-10-29T10:00:00.000Z"
     })
 }
@@ -258,7 +258,7 @@ fn on_disk_the_live_copys_caches_are_written_whole() {
     let mut s = Teams::from_cache(Cache::Disk(dir.0.clone()), None);
     s.m.write().me = fixture_me();
     s.svc.offline_mode = Mode::Live;
-    s.open(Pane::Main, MIRA, Some("Mira".to_owned()));
+    s.open(Pane::Main, MIRA, Some("Sloane".to_owned()));
     s.on_page(Pane::Main, MIRA, false, Ok(page(vec![message_json(NEW_ID, "fx-mira", "On disk")])));
     s.persist_sidebar();
     let mut names: Vec<String> = std::fs::read_dir(&dir.0).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -284,7 +284,7 @@ fn only_the_live_copy_fetches_stale_chats_ahead_and_it_keeps_what_it_fetched() {
     let checked = rt.state.m.read().sync.cache_checked.clone();
     assert!(!checked.contains(DESIGN_REVIEW), "the open chat keeps its own");
     assert!(checked.contains(MIRA), "Recent's first: {checked:?}");
-    // Mira's chat is cached already: what the cache holds is learned.
+    // Sloane's chat is cached already: what the cache holds is learned.
     assert!(rt.state.m.read().sync.cache_last.contains_key(MIRA));
     // A fetch landing is kept as the chat's cache, and the sidebar's time
     // is what it now covers.
@@ -306,7 +306,7 @@ fn profile(name: &str, title: &str, email: Option<&str>) -> Profile {
 #[test]
 fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_card() {
     let mut s = open(DESIGN_REVIEW);
-    s.m.write().sidebar.names.insert("fx-tomas".into(), "Tomas Varga".into());
+    s.m.write().sidebar.names.insert("fx-tomas".into(), "Oliver Sterling".into());
     let (s, _net) = online(s, Role::Observer { live_refused: None });
     let mut rt = testing::runtime(s);
     rt.update(|s, _| s.resolve_profiles());
@@ -314,7 +314,7 @@ fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_
     assert!(rt.state.m.read().sync.names_asked.contains("fx-tomas"));
     assert!(rt.state.m.read().sync.names_asked.contains("fx-mira"));
     let answer: HashMap<String, Profile> =
-        [("8:orgid:fx-tomas".to_owned(), profile("Tomas Varga", "Site Reliability Lead", None)), ("8:orgid:fx-mira".to_owned(), profile("Mira Okafor", "", Some("mira@elsewhere.example")))].into();
+        [("8:orgid:fx-tomas".to_owned(), profile("Oliver Sterling", "Site Reliability Lead", None)), ("8:orgid:fx-mira".to_owned(), profile("Sloane Avery", "", Some("mira@elsewhere.example")))].into();
     rt.update_if(|s, _| s.on_profiles(Ok(answer)));
     assert!(rt.state.m.read().cards.directory.contains_key("fx-tomas"));
     assert!(rt.state.m.read().cards.externals.contains_key("fx-mira") && !rt.state.m.read().cards.externals.contains_key("fx-tomas"), "only the other organisation's");
@@ -322,8 +322,8 @@ fn the_sidebars_people_are_resolved_once_and_their_directory_stands_in_on_their_
     let asked = rt.state.m.read().sync.names_asked.len();
     rt.update(|s, _| s.resolve_profiles());
     assert_eq!(rt.state.m.read().sync.names_asked.len(), asked);
-    // Tomas's card before its answer: the directory's title.
-    rt.update(|s, _| s.open_profile("fx-tomas", "Tomas Varga", "chat-title"));
+    // Oliver's card before its answer: the directory's title.
+    rt.update(|s, _| s.open_profile("fx-tomas", "Oliver Sterling", "chat-title"));
     settle(&mut rt);
     assert_eq!(element(&rt, "profile-title").text.as_deref(), Some("Site Reliability Lead"));
 }

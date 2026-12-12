@@ -61,7 +61,7 @@ fn meeting_chat() -> ChatVm {
 /// `role`'s client (the live copy's, or an observer's), its tokens fixed
 /// and every request on the stub at `port`.
 fn client(role: &Role, port: u16) -> TeamsClient {
-    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Brandt".into()) };
+    let session = Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Theo Hartley".into()) };
     let tokens = Arc::new(TokenManager::fixed(session, "fx-token"));
     let client = match role {
         Role::Live => TeamsClient::new(tokens),
@@ -118,7 +118,7 @@ fn writable(rt: &Runtime<Teams>) -> bool {
 }
 
 /// The fixtures' page in the editor's display form.
-const SHOWN: &str = "# Agenda\n• Design review of the onboarding flow\n  • Copy for the empty states\n• Release timing\nMira shares the updated mocks by Thursday.\n## Action items\n• Lena drafts the release note\n";
+const SHOWN: &str = "# Agenda\n• Design review of the onboarding flow\n  • Copy for the empty states\n• Release timing\nSloane shares the updated mocks by Thursday.\n## Action items\n• Clara drafts the release note\n";
 
 /// The editor focused with its caret just past `after`'s first time in it.
 fn caret_after(rt: &mut Runtime<Teams>, after: &str) {
@@ -262,13 +262,13 @@ fn return_in_a_bullet_carries_the_list_on_and_typing_goes_on_there() {
     assert_eq!(plain(&o.stub.submitted()[0]), golden("submit-return.json"), "a new marker keeping the bullet's list");
     // The new line is a bullet too, the caret past its lead, so what is
     // typed next lands in it in order.
-    assert!(editor(&o.rt).contains("\n• Release timing\n• \nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Release timing\n• \nSloane"), "{}", editor(&o.rt));
     assert_eq!(caret(&o.rt), editor(&o.rt).find("timing\n• ").map(|i| i + "timing\n• ".len()).unwrap_or_default(), "past the new bullet's lead");
     typed(&mut o.rt, "QA");
-    assert!(editor(&o.rt).contains("\n• Release timing\n• QA\nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Release timing\n• QA\nSloane"), "{}", editor(&o.rt));
     // Shift+Return breaks the line too (a rune field's own line break).
     press(&mut o.rt, Key::Enter, Mods { shift: true, ..Mods::default() });
-    assert!(editor(&o.rt).contains("\n• QA\n• \nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• QA\n• \nSloane"), "{}", editor(&o.rt));
     // A lead pasted at a line's start makes the paragraph a bullet, as
     // the GPUI app's `typed_lead`; the page shows it as one.
     caret_after(&mut o.rt, "• \n");
@@ -277,12 +277,12 @@ fn return_in_a_bullet_carries_the_list_on_and_typing_goes_on_there() {
         s.call_notes_edited();
     });
     o.rt.frame(1.0 / 60.0);
-    assert!(editor(&o.rt).contains("\n• Mira shares"), "the lead became a bullet: {}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Sloane shares"), "the lead became a bullet: {}", editor(&o.rt));
     let paragraphs = o.rt.state.m.read().call.ui.notes.as_ref().and_then(|n| match &n.state {
         NotesState::Ready(p) => Some(p.text.doc.paragraphs()),
         _ => None,
     });
-    assert!(paragraphs.unwrap_or_default().iter().any(|p| p.text == "Mira shares the updated mocks by Thursday." && p.list_level == Some(0)));
+    assert!(paragraphs.unwrap_or_default().iter().any(|p| p.text == "Sloane shares the updated mocks by Thursday." && p.list_level == Some(0)));
 }
 
 /// The page's paragraph `text`'s list level, if it is there.
@@ -299,15 +299,15 @@ fn return_at_a_bullets_end_taken_back_by_backspace_leaves_the_bullet_a_bullet() 
     until(&mut o.rt, "writable", writable);
     caret_after(&mut o.rt, "Release timing");
     press(&mut o.rt, Key::Enter, Mods::default());
-    assert!(editor(&o.rt).contains("\n• Release timing\n• \nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Release timing\n• \nSloane"), "{}", editor(&o.rt));
     // Backspace: the new line's lead goes, a plain empty line left.
     press(&mut o.rt, Key::Backspace, Mods::default());
-    assert!(editor(&o.rt).contains("\n• Release timing\n\nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Release timing\n\nSloane"), "{}", editor(&o.rt));
     assert_eq!(caret(&o.rt), editor(&o.rt).find("timing\n\n").map(|i| i + "timing\n".len()).unwrap_or_default(), "at the empty line's start");
     // Backspace again: the empty line goes, and the bullet before it is
     // still a bullet, as the GPUI app leaves it.
     press(&mut o.rt, Key::Backspace, Mods::default());
-    assert!(editor(&o.rt).contains("\n• Release timing\nMira"), "{}", editor(&o.rt));
+    assert!(editor(&o.rt).contains("\n• Release timing\nSloane"), "{}", editor(&o.rt));
     assert_eq!(list_level_of(&o.rt, "Release timing"), Some(Some(0)), "Release timing is still a bullet");
     until(&mut o.rt, "the three ops submitted", |_| o.stub.submitted().len() == 3);
     // The last took out the empty line's marker: one remove, no change to
@@ -325,7 +325,7 @@ fn others_edits_land_around_the_caret() {
     caret_after(&mut o.rt, "Release timing");
     let before = caret(&o.rt);
     // Someone types before the caret: it moves on with the text.
-    o.stub.others_op(json!({"type": 0, "pos1": 0, "seg": {"text": "Weekly ", "props": {"attribution": {"name": "Mira Okafor"}}}}));
+    o.stub.others_op(json!({"type": 0, "pos1": 0, "seg": {"text": "Weekly ", "props": {"attribution": {"name": "Sloane Avery"}}}}));
     until(&mut o.rt, "their text in", |rt| editor(rt).starts_with("# Weekly Agenda\n"));
     assert_eq!(caret(&o.rt), before + "Weekly ".len(), "the caret kept its place in the text");
     // And after it: it stays.

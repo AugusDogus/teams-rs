@@ -12,8 +12,9 @@ browser through that port, one `--session` an account; `record.mjs` (the
 Teams for Linux capture recorder) listens on the same port and writes a HAR
 with websocket frames to `state/captures`.
 
-Accounts: `ask@larkspur.example` (port 9311) and `coderabbit@larkspur.example` (9313) work.
-`sentry@larkspur.example` signs in but Teams answers "You don't have the required
+Accounts: `ask` (port 9311) and `coderabbit` (9313) work, at the domain
+named by `HARNESS_DOMAIN` in `.remote-build.env` (git-ignored, beside
+`HARNESS_OWNER`). `sentry` signs in but Teams answers "You don't have the required
 permissions to access this org": it can be a member of a chat, never a client.
 None has MFA. Calls are placed only among these accounts, in the group chat
 "call harness" (ask, coderabbit, sentry) or one to one, never in a chat a

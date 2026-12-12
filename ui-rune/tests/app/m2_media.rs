@@ -19,7 +19,7 @@ const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
 const TOMAS: &str = "19:fx-me_fx-tomas@unq.gbl.spaces";
 /// The last chat Recent lists.
 const LAST_RECENT: &str = "19:fx-me_fx-yara@unq.gbl.spaces";
-/// A message of Mira's in her chat, and the showcase's picture and lone
+/// A message of Sloane's in her chat, and the showcase's picture and lone
 /// emoji.
 const MIRA_RUN_START: &str = "1793241900024";
 const MIRA_PICTURE: &str = "1761664800000";
@@ -79,19 +79,19 @@ fn a_loaded_avatar_takes_the_place_of_the_initials_in_the_sidebar_and_the_transc
     let mut rt = shown(s);
     let row = format!("c-{MIRA}");
     let message = format!("m-{MIRA_RUN_START}");
-    assert!(texts(&within(&rt, &row)).contains(&"MO".to_owned()), "initials before the picture comes");
+    assert!(texts(&within(&rt, &row)).contains(&"SA".to_owned()), "initials before the picture comes");
     assert!(pictures_in(&within(&rt, &row)).is_empty());
-    assert!(texts(&within(&rt, &message)).contains(&"MO".to_owned()));
+    assert!(texts(&within(&rt, &message)).contains(&"SA".to_owned()));
     let mira = Pic::Avatar("fx-mira".to_owned());
     assert!(rt.state.m.read().media.holds(&mira), "the rows in view asked for her picture");
 
     arrives(&mut rt, mira, art::portrait("fx-mira", 64));
     for key in [&row, &message] {
         let elements = within(&rt, key);
-        assert!(!texts(&elements).contains(&"MO".to_owned()), "{key}: the initials gave way: {:?}", texts(&elements));
+        assert!(!texts(&elements).contains(&"SA".to_owned()), "{key}: the initials gave way: {:?}", texts(&elements));
         let pictures = pictures_in(&elements);
         assert_eq!(pictures.len(), 1, "{key}: her picture");
-        assert_eq!(pictures[0].label.as_deref(), Some("Mira Okafor"));
+        assert_eq!(pictures[0].label.as_deref(), Some("Sloane Avery"));
         assert_eq!([pictures[0].rect[2], pictures[0].rect[3]], [32.0, 32.0], "{key}: a 32 pt disc");
         assert_eq!(pictures[0].radius, 16.0);
     }
@@ -312,8 +312,8 @@ fn the_gpui_apps_image_cache_is_read_and_never_written() {
     std::fs::create_dir_all(&img).unwrap_or_else(|e| panic!("{e}"));
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     std::fs::copy(fixtures.join("sidebar.json"), dir.0.join("sidebar.json")).unwrap_or_else(|e| panic!("{e}"));
-    // As the GPUI app names them (`store::save_image`): Mira's fresh,
-    // Tomás's eight days old, past the week a picture stands.
+    // As the GPUI app names them (`store::save_image`): Sloane's fresh,
+    // Tobias's eight days old, past the week a picture stands.
     std::fs::write(img.join("avatar_fx_mira"), art::portrait("fx-mira", 64)).unwrap_or_else(|e| panic!("{e}"));
     let old = img.join("avatar_fx_tomas");
     std::fs::write(&old, art::portrait("fx-tomas", 64)).unwrap_or_else(|e| panic!("{e}"));
@@ -324,7 +324,7 @@ fn the_gpui_apps_image_cache_is_read_and_never_written() {
     let mut rt = shown(signed_in(Teams::from_cache(Cache::Disk(dir.0.clone()), None)));
     rt.state.m.read().media.wait_decoding();
     settle(&mut rt);
-    for (row, name) in [(MIRA, "Mira Okafor"), (TOMAS, "Tomás Lindqvist")] {
+    for (row, name) in [(MIRA, "Sloane Avery"), (TOMAS, "Tobias Lindgren")] {
         let elements = within(&rt, &format!("c-{row}"));
         assert_eq!(pictures_in(&elements).first().and_then(|p| p.label.clone()).as_deref(), Some(name), "{name}'s cached picture");
     }

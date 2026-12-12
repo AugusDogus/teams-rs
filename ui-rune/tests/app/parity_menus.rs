@@ -127,7 +127,7 @@ fn m19_m8_a_recordings_row_and_card_say_and_show_what_the_gpui_apps_do() {
     let mut rt = testing::runtime(teams_rune::rec_scenes::recordings());
     settle(&mut rt);
     // The list: a length in words, and the faces overlapped.
-    assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|line| line == "6 sec · With Mira, Sam"));
+    assert!(texts_in(&rt, &card_key(DESIGN)).iter().any(|line| line == "6 sec · With Harper, Owen"));
     let faces: Vec<[f32; 4]> = under(&rt, &card_key(DESIGN)).into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("rec-face-"))).map(|e| e.rect).collect();
     assert_eq!(faces.len(), 2);
     assert!((faces[1][0] - (faces[0][0] + faces[0][2] - 7.0)).abs() < 0.5, "the second face overlaps the first by 7: {faces:?}");
@@ -140,11 +140,11 @@ fn m19_m8_a_recordings_row_and_card_say_and_show_what_the_gpui_apps_do() {
     let standup = under(&rt, &card_key(STANDUP));
     let picture = standup.iter().find(|e| e.key.as_deref() == Some("rec-picture")).unwrap_or_else(|| panic!("the card's picture"));
     let faces: Vec<&rune::ElementInfo> = standup.iter().filter(|e| e.path.starts_with(&format!("{}/", picture.path)) && e.text.is_some()).collect();
-    assert_eq!(faces.iter().filter_map(|e| e.text.as_deref()).collect::<Vec<_>>(), ["MH"], "Mira, and not our own face");
+    assert_eq!(faces.iter().filter_map(|e| e.text.as_deref()).collect::<Vec<_>>(), ["HL"], "Harper, and not our own face");
     let disc = standup.iter().find(|e| e.path.starts_with(&format!("{}/", picture.path)) && (e.rect[2] - 48.0).abs() < 0.5 && (e.rect[3] - 48.0).abs() < 0.5);
     assert!(disc.is_some(), "48 pt, as the GPUI app's");
     let design = under(&rt, &card_key(DESIGN));
-    assert!(!design.iter().any(|e| e.text.as_deref() == Some("MH")), "a shared screen's picture stands alone");
+    assert!(!design.iter().any(|e| e.text.as_deref() == Some("HL")), "a shared screen's picture stands alone");
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn m6_out_of_office_says_until_when() {
     assert_eq!(out_of_office_until(at(12, 9), today), "Out of office until Dec 12");
     assert_eq!(out_of_office_until(None, today), "Out of office");
     assert!(!reply_is_long("Back on Monday."));
-    assert!(reply_is_long("Back on Monday.\nWrite to Ruth."));
+    assert!(reply_is_long("Back on Monday.\nWrite to Vivian."));
     assert!(reply_is_long(&"word ".repeat(20)));
 }
 
@@ -413,10 +413,10 @@ fn m18_the_palette_finds_people_of_other_organisations_and_names_their_organisat
     rt.update(|s, _| {
         // What the directory answered of two people already in chats
         // here: one of a partner company, one a colleague.
-        s.m.write().cards.note_profile("fx-out-robin", profile("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd")));
-        s.m.write().cards.note_profile("fx-in-robin", profile("Robin Vance", "robin.vance@home.example", None));
+        s.m.write().cards.note_profile("fx-out-robin", profile("Rowan Vance", "rowan.vance@partner.example", Some("Partner Ltd")));
+        s.m.write().cards.note_profile("fx-in-robin", profile("Rowan Vance", "rowan.vance@home.example", None));
         s.open_search();
-        s.ui.palette.field = rune::TextEdit::new("robin van");
+        s.ui.palette.field = rune::TextEdit::new("rowan van");
         s.ui.palette.field.focused = true;
     });
     settle(&mut rt);
@@ -426,7 +426,7 @@ fn m18_the_palette_finds_people_of_other_organisations_and_names_their_organisat
     // search's to answer for.
     let found = people(&rt);
     assert_eq!(found.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["sr-p-fx-out-robin"]);
-    assert_eq!(found[0].subtitle.as_deref(), Some("robin.vance@partner.example · Partner Ltd"));
+    assert_eq!(found[0].subtitle.as_deref(), Some("rowan.vance@partner.example · Partner Ltd"));
     assert!(rt.find("sr-p-fx-out-robin").is_some(), "drawn in the list");
 
     // An address: whoever its own organisation says has it heads the
@@ -459,19 +459,19 @@ fn m18_someone_of_another_organisation_is_found_by_the_chats_they_are_in() {
     use teams_core::api::models::Profile;
     let person = |name: &str, email: &str, organisation: Option<&str>| Profile { name: name.into(), email: Some(email.into()), organisation: organisation.map(str::to_owned), ..Default::default() };
     let directory: std::collections::HashMap<String, Profile> = [
-        ("outside", person("Robin Vance", "robin.vance@partner.example", Some("Partner Ltd"))),
-        ("colleague", person("Robin Vance", "robin.vance@home.example", None)),
-        ("other", person("Alex Moor", "alex@partner.example", Some("Partner Ltd"))),
+        ("outside", person("Rowan Vance", "rowan.vance@partner.example", Some("Partner Ltd"))),
+        ("colleague", person("Rowan Vance", "rowan.vance@home.example", None)),
+        ("other", person("Theo Moor", "alex@partner.example", Some("Partner Ltd"))),
         ("me", person("Robin Me", "me@elsewhere.example", Some("Elsewhere"))),
     ]
     .into_iter()
     .map(|(id, p)| (id.to_owned(), p))
     .collect();
     let found = |q: &str| teams_rune::palette::outside_people_matching(&directory, q, |id| id == "me").into_iter().map(|p| p.object_id).collect::<Vec<_>>();
-    assert_eq!(found("robin vance"), ["outside"]);
-    assert_eq!(found("vance rob"), ["outside"]);
-    assert_eq!(found("partner.example"), ["other", "outside"]);
-    assert_eq!(found("robin moor"), Vec::<String>::new());
+    assert_eq!(found("rowan vance"), ["outside"]);
+    assert_eq!(found("vance row"), ["outside"]);
+    assert_eq!(found("partner.example"), ["outside", "other"]);
+    assert_eq!(found("rowan moor"), Vec::<String>::new());
     assert_eq!(found("r"), Vec::<String>::new());
 }
 

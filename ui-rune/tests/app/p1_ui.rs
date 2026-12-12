@@ -101,7 +101,7 @@ fn activity_rows_and_the_cards_actions_darken_while_pressed() {
     for key in ["profile-chat", "profile-org"] {
         // Opened afresh each time: the pointer leaving the card closes it.
         wait(&mut rt, 0.6);
-        rt.update(|s, _| s.open_profile("fx-lena", "Lena Hoffmann", "chat-title"));
+        rt.update(|s, _| s.open_profile("fx-lena", "Clara Whitmore", "chat-title"));
         settle(&mut rt);
         assert!(darkens_while_pressed(&mut rt, key), "{key}");
     }
@@ -341,7 +341,7 @@ fn the_mute_submenu_mutes_the_row_it_was_opened_on() {
 fn resting_on_a_persons_avatar_in_the_sidebar_opens_their_card() {
     let mut rt = shown(chat(DESIGN_REVIEW));
     let avatar = "person-anchor-fx-mira";
-    let (x, y) = rt.find(avatar).unwrap_or_else(|| panic!("Mira's row's avatar"));
+    let (x, y) = rt.find(avatar).unwrap_or_else(|| panic!("Sloane's row's avatar"));
     rt.pointer_move(x, y);
     wait(&mut rt, 0.3);
     assert!(rt.state.ui.layers.profile_card.is_none(), "not before 550 ms");
@@ -370,7 +370,7 @@ fn the_download_notice_stays_while_the_download_runs() {
 }
 
 fn people() -> Vec<Person> {
-    [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi")].map(|(id, name)| Person { object_id: id.into(), display_name: name.into(), email: None }).to_vec()
+    [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder")].map(|(id, name)| Person { object_id: id.into(), display_name: name.into(), email: None }).to_vec()
 }
 
 const DRAFT: &str = "draft:fx-lena,fx-sam";
@@ -386,7 +386,7 @@ fn a_new_group_opens_a_draft_chat_and_its_first_message_makes_it() {
     });
     settle(&mut rt);
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(DRAFT));
-    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Lena Hoffmann, Sam Adeyemi"));
+    assert_eq!(element(&rt, "chat-title").text.as_deref(), Some("Clara Whitmore, Felix Calder"));
     assert_eq!(rt.state.m.read().sidebar.recent.first().map(|c| c.id.as_str()), Some(DRAFT), "at the top of Recent");
     assert!(rt.find("transcript-note").is_none(), "an empty chat to write in, nothing said to be loading");
     rt.update(|s, _| s.composer_mut(Pane::Main).set_text("Hello both"));
@@ -416,12 +416,12 @@ fn a_new_group_opens_a_draft_chat_and_its_first_message_makes_it() {
 #[test]
 fn membership_changes_are_confirmed_in_the_notice() {
     let mut s = chat(DESIGN_REVIEW);
-    s.m.write().sidebar.names.insert("fx-lena".into(), "Lena Hoffmann".into());
+    s.m.write().sidebar.names.insert("fx-lena".into(), "Clara Whitmore".into());
     let mut rt = shown(s);
-    rt.update(|s, _| s.membership_changed(Ok(()), "Added Lena Hoffmann".to_owned(), || "Couldn't add Lena Hoffmann".to_owned()));
-    assert_eq!(rt.state.notice_text(), Some("Added Lena Hoffmann"));
-    rt.update(|s, _| s.membership_changed(Err(anyhow::anyhow!("the service answered 403")), "Removed Lena Hoffmann".to_owned(), || "Couldn't remove Lena Hoffmann".to_owned()));
-    assert_eq!(rt.state.notice_text(), Some("Couldn't remove Lena Hoffmann: the service answered 403"));
+    rt.update(|s, _| s.membership_changed(Ok(()), "Added Clara Whitmore".to_owned(), || "Couldn't add Clara Whitmore".to_owned()));
+    assert_eq!(rt.state.notice_text(), Some("Added Clara Whitmore"));
+    rt.update(|s, _| s.membership_changed(Err(anyhow::anyhow!("the service answered 403")), "Removed Clara Whitmore".to_owned(), || "Couldn't remove Clara Whitmore".to_owned()));
+    assert_eq!(rt.state.notice_text(), Some("Couldn't remove Clara Whitmore: the service answered 403"));
     // A refusal was said already, and stays said.
     rt.update(|s, _| {
         s.notify("held");
@@ -429,7 +429,7 @@ fn membership_changes_are_confirmed_in_the_notice() {
         s.membership_changed(Err(anyhow::Error::new(refused)), "Removed".to_owned(), || "Couldn't".to_owned());
     });
     assert_eq!(rt.state.notice_text(), Some("held"));
-    assert_eq!(rt.state.shown_person("fx-lena").as_deref(), Some("Lena Hoffmann"));
+    assert_eq!(rt.state.shown_person("fx-lena").as_deref(), Some("Clara Whitmore"));
 }
 
 #[test]

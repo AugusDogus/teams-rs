@@ -373,30 +373,30 @@ mod tests {
     use super::*;
 
     fn people() -> Vec<Mention> {
-        vec![Mention::person("Lena Hoffmann", "8:orgid:fx-lena"), Mention::person("Lena", "8:orgid:fx-lena")]
+        vec![Mention::person("Clara Whitmore", "8:orgid:fx-lena"), Mention::person("Clara", "8:orgid:fx-lena")]
     }
 
     #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
         use ChipBackspace::*;
         let people = people();
-        let text = "hey @Lena Hoffmann and @Lena [image 2]";
-        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Lena".to_string())));
-        assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));
-        assert_eq!(backspace_into_chip(text, 38, &people), Some(RemoveImage(29..38, 2)));
+        let text = "hey @Clara Whitmore and @Clara [image 2]";
+        assert_eq!(backspace_into_chip(text, 19, &people), Some(Replace(4..19, "@Clara".to_string())));
+        assert_eq!(backspace_into_chip(text, 30, &people), Some(Replace(24..30, String::new())));
+        assert_eq!(backspace_into_chip(text, 40, &people), Some(RemoveImage(31..40, 2)));
         // Elsewhere, Backspace is the box's own.
-        assert_eq!(backspace_into_chip(text, 17, &people), None);
-        assert_eq!(backspace_into_chip(text, 22, &people), None);
-        assert_eq!(backspace_into_chip(text, 37, &people), None);
+        assert_eq!(backspace_into_chip(text, 18, &people), None);
+        assert_eq!(backspace_into_chip(text, 23, &people), None);
+        assert_eq!(backspace_into_chip(text, 39, &people), None);
     }
 
     #[test]
     fn a_mention_trimmed_to_its_first_name_stays_picked_for_the_same_person() {
-        let mut picked = vec![Mention::person("Lena Hoffmann", "8:orgid:fx-lena")];
-        trimmed_mention("hey @Lena Hoffmann", &(4..18), "@Lena", &mut picked);
-        assert_eq!(picked[1], Mention::person("Lena", "8:orgid:fx-lena"));
+        let mut picked = vec![Mention::person("Clara Whitmore", "8:orgid:fx-lena")];
+        trimmed_mention("hey @Clara Whitmore", &(4..19), "@Clara", &mut picked);
+        assert_eq!(picked[1], Mention::person("Clara", "8:orgid:fx-lena"));
         // Taken out whole, nobody new is picked.
-        trimmed_mention("hey @Lena", &(4..9), "", &mut picked);
+        trimmed_mention("hey @Clara", &(4..10), "", &mut picked);
         assert_eq!(picked.len(), 2);
     }
 
@@ -456,14 +456,14 @@ mod tests {
         assert_eq!(mention_query("@", 1), Some((0, "")));
         assert_eq!(mention_query("mail me@ka", 10), None);
         assert_eq!(mention_query("@ka\nnext", 8), None);
-        assert_eq!(mention_query("hi @Lena Ho", 11), Some((3, "Lena Ho")));
+        assert_eq!(mention_query("hi @Clara Ho", 12), Some((3, "Clara Ho")));
     }
 
     #[test]
     fn matches_are_by_name_or_a_word_of_it_and_a_name_just_picked_closes_the_picker() {
-        let all = vec![("a".to_string(), "Ana Fixture".to_string()), ("b".to_string(), "Ben Anders".to_string()), ("c".to_string(), "Cy".to_string())];
+        let all = vec![("a".to_string(), "Lila Fixture".to_string()), ("b".to_string(), "Ben Lindgren".to_string()), ("c".to_string(), "Cy".to_string())];
         let ids = |m: Option<Vec<(String, String)>>| m.map(|m| m.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
-        assert_eq!(ids(mention_matches(all.clone(), "an", &[])), Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(ids(mention_matches(all.clone(), "li", &[])), Some(vec!["a".to_string(), "b".to_string()]));
         assert_eq!(ids(mention_matches(all.clone(), "", &[])), Some(vec!["a".to_string(), "b".to_string(), "c".to_string()]));
         assert_eq!(mention_matches(all.clone(), "zz", &[]), None);
         let picked = [Mention::person("Cy", "8:orgid:c")];

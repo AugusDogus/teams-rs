@@ -58,7 +58,7 @@ fn chat_json(conv: &str, who: &str, name: &str, id: i64, read: bool) -> serde_js
 fn message_json(id: i64, who: &str, text: &str) -> serde_json::Value {
     json!({
         "id": id.to_string(), "type": "Message", "messagetype": "RichText/Html",
-        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}"), "imdisplayname": "Mira Okafor",
+        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}"), "imdisplayname": "Sloane Avery",
         "content": format!("<p>{text}</p>"), "composetime": "2026-10-29T10:00:00.000Z"
     })
 }
@@ -180,7 +180,7 @@ fn a_partial_updates_payload_never_empties_a_populated_sidebar() {
     assert!(line.contains("online") && line.contains("partial list at") && !line.contains("refreshed"), "{line}");
 
     // Flagged partial, with one chat: that chat is folded in, the rest kept.
-    let flagged = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, true)], "teams": [], "metadata": {"isPartialData": true}});
+    let flagged = json!({"chats": [chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID, true)], "teams": [], "metadata": {"isPartialData": true}});
     rt.update_if(|s, _| s.on_updates(true, Ok(updates(flagged))));
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.m.read().sidebar.recent.len(), 24, "every chat kept");
@@ -200,7 +200,7 @@ fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
     assert!(line.starts_with("Observer, read-only") && line.contains("offline: updates request failed"), "{line}");
 
     let cold = json!({
-        "chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, false), chat_json(TOMAS, "fx-tomas", "Tomás Lindqvist", NEW_ID - 5, true)],
+        "chats": [chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID, false), chat_json(TOMAS, "fx-tomas", "Tobias Lindgren", NEW_ID - 5, true)],
         "teams": [],
         "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
         "metadata": {"syncToken": "t2"}
@@ -208,8 +208,8 @@ fn a_cold_refresh_rebuilds_the_sidebar_and_a_failed_one_keeps_it() {
     rt.update_if(|s, _| s.on_updates(true, Ok(updates(cold))));
     rt.frame(1.0 / 60.0);
     assert_eq!(recent_rows(&rt), vec![MIRA.to_owned(), TOMAS.to_owned()], "the service's list");
-    assert_eq!(chat(&rt, MIRA).title, "Mira Okafor", "titled from the name its last message came with");
-    assert_eq!(chat(&rt, TOMAS).title, "Tomás Lindqvist");
+    assert_eq!(chat(&rt, MIRA).title, "Sloane Avery", "titled from the name its last message came with");
+    assert_eq!(chat(&rt, TOMAS).title, "Tobias Lindgren");
     assert_eq!(rt.state.m.read().sync.updates.token.as_deref(), Some("t2"));
     let line = element(&rt, "status-text").text.unwrap_or_default();
     assert!(line.contains("online") && line.contains("refreshed") && !line.contains("offline") && !line.contains("partial"), "{line}");
@@ -257,11 +257,11 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
     assert!(!chat(&rt, MIRA).unread, "still read here");
 
     // A delta that lags the read still says unread: it stays read.
-    let lagging = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, false)], "metadata": {}});
+    let lagging = json!({"chats": [chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID - 10, false)], "metadata": {}});
     rt.update_if(|s, _| s.on_updates(false, Ok(updates(lagging))));
     assert!(!chat(&rt, MIRA).unread, "what was read here stays read");
     // A newer message is unread again.
-    let newer = json!({"chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID, false)], "metadata": {}});
+    let newer = json!({"chats": [chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID, false)], "metadata": {}});
     rt.update_if(|s, _| s.on_updates(false, Ok(updates(newer))));
     assert!(chat(&rt, MIRA).unread, "a newer message");
 
@@ -286,20 +286,20 @@ fn a_refused_read_mark_leaves_the_chat_read_here_and_is_not_asked_again() {
 fn a_cold_refresh_keeps_what_was_read_here_read() {
     let mut rt = window();
     rt.state.m.write().status = Status::Observer(Link::default());
-    // Tomás's chat read here and left, Mira's read here and open.
+    // Tobias's chat read here and left, Sloane's read here and open.
     rt.update(|s, tx| s.select(Pane::Main, TOMAS, tx));
     rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID - 30, "fx-tomas", "Earlier")]))));
     rt.update(|s, tx| s.select(Pane::Main, MIRA, tx));
     rt.update_if(|s, _| s.on_page(Pane::Main, MIRA, false, Ok(page(vec![message_json(NEW_ID - 10, "fx-mira", "Newest")]))));
 
     // The service never heard either read mark: it says both are unread,
-    // Tomás's with a message newer than the one read here.
+    // Tobias's with a message newer than the one read here.
     const INES: &str = "19:fx-me_fx-ines@unq.gbl.spaces";
     let cold = json!({
         "chats": [
-            chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, false),
-            chat_json(TOMAS, "fx-tomas", "Tomás Lindqvist", NEW_ID - 5, false),
-            chat_json(INES, "fx-ines", "Inés Varga", NEW_ID - 1, false)
+            chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID - 10, false),
+            chat_json(TOMAS, "fx-tomas", "Tobias Lindgren", NEW_ID - 5, false),
+            chat_json(INES, "fx-ines", "Inés Sterling", NEW_ID - 1, false)
         ],
         "teams": [],
         "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
@@ -316,7 +316,7 @@ fn a_cold_refresh_asked_for_while_a_delta_is_on_its_way_follows_it() {
     let mut rt = window();
     rt.state.m.write().status = Status::Observer(Link::default());
     let cold = json!({
-        "chats": [chat_json(MIRA, "fx-mira", "Mira Okafor", NEW_ID - 10, true)],
+        "chats": [chat_json(MIRA, "fx-mira", "Sloane Avery", NEW_ID - 10, true)],
         "teams": [],
         "conversationFolders": {"conversationFolders": [], "conversationFolderOrder": []},
         "metadata": {"syncToken": "t1"}
@@ -453,10 +453,10 @@ fn the_people_messages_were_forwarded_from_are_asked_for_by_name() {
     // asked for, once.
     rt.update_if(|s, _| s.on_page(Pane::Main, testing::SHOWCASE, true, Ok(page(Vec::new()))));
     assert!(rt.state.m.read().sync.names_asked.contains("fx-priya"));
-    let profile = teams_core::api::models::Profile { name: "Clara Novak".into(), title: String::new(), department: String::new(), email: None, organisation: None, ..Default::default() };
+    let profile = teams_core::api::models::Profile { name: "Camille Durand".into(), title: String::new(), department: String::new(), email: None, organisation: None, ..Default::default() };
     rt.update_if(|s, _| s.on_profiles(Ok([("8:orgid:fx-priya".to_owned(), profile)].into())));
     settle(&mut rt);
-    assert!(line(&rt).is_some_and(|l| l == "Clara Novak"), "{:?}", line(&rt));
+    assert!(line(&rt).is_some_and(|l| l == "Camille Durand"), "{:?}", line(&rt));
 }
 
 #[test]

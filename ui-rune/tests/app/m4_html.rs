@@ -23,7 +23,7 @@ fn a_table_has_its_header_row_first_and_drops_empty_cells() {
             para("Release checklist:"),
             Block::Table(vec![
                 vec![marked("Step", vec![]), marked("Owner", vec![])],
-                vec![marked("Freeze branch", vec![(7..13, Mark::Bold)]), marked("Mira", vec![])],
+                vec![marked("Freeze branch", vec![(7..13, Mark::Bold)]), marked("Sloane", vec![])],
                 vec![marked("Tag build", vec![])],
             ]),
         ]
@@ -109,7 +109,7 @@ fn a_quote_holds_its_paragraphs_and_a_rule_stands_alone() {
 #[test]
 fn inline_marks_links_and_mentions() {
     let blocks = parse(include_str!("../fixtures/html/inline.html"));
-    let text = "plain bold italic under struck a link Ana Ruiz";
+    let text = "plain bold italic under struck a link Lila Reyes";
     assert_eq!(
         blocks,
         vec![Block::Para(marked(
@@ -120,7 +120,7 @@ fn inline_marks_links_and_mentions() {
                 (18..23, Mark::Underline),
                 (24..30, Mark::Strike),
                 (31..37, Mark::Link("https://example.com/x".into())),
-                (38..46, Mark::Mention("3".into())),
+                (38..48, Mark::Mention("3".into())),
             ]
         ))]
     );
@@ -163,7 +163,7 @@ fn drawn(files: &[&str]) -> rune::Runtime<teams_rune::Teams> {
         .map(|(i, html)| {
             serde_json::json!({
                 "id": (1_700_000_000_000u64 + i as u64 * 60_000).to_string(),
-                "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": html,
+                "sender": "Clara Whitmore", "sender_id": "fx-lena", "html": html,
                 "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
                 "from_me": false, "reactions": [], "images": [],
             })
@@ -195,7 +195,7 @@ fn a_tables_cells_sit_side_by_side_under_its_header() {
     let mut rt = fixtures_drawn();
     let texts = texts_of(&mut rt, 0);
     let at = |t: &str| texts.iter().find(|e| e.text.as_deref() == Some(t)).map(|e| e.rect).unwrap_or_else(|| panic!("no {t}: {texts:?}"));
-    let (step, owner, freeze, mira) = (at("Step"), at("Owner"), at("Freeze branch"), at("Mira"));
+    let (step, owner, freeze, mira) = (at("Step"), at("Owner"), at("Freeze branch"), at("Sloane"));
     assert!((step[1] - owner[1]).abs() < 0.5 && owner[0] > step[0], "a row: {step:?} {owner:?}");
     assert!(freeze[1] > step[1] && (freeze[0] - step[0]).abs() < 0.5, "a column: {step:?} {freeze:?}");
     assert!((mira[0] - owner[0]).abs() < 0.5);

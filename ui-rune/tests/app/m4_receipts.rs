@@ -8,7 +8,7 @@ use teams_rune::testing::{self, DESIGN_REVIEW, element, fixtures, settle};
 use teams_rune::{Pane, Receipt, Teams, receipt};
 
 const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
-/// Our last three messages to Mira, oldest first (her last message, after
+/// Our last three messages to Sloane, oldest first (her last message, after
 /// them, is hers).
 const MINE: [&str; 3] = ["1793203740019", "1793239920021", "1793240100023"];
 /// Our newest message in the design review.
@@ -79,7 +79,7 @@ fn where_the_gpui_app_saw_them_read_to_is_taken_at_open() {
 #[test]
 fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
     let mut rt = opened(DESIGN_REVIEW, |s| {
-        for (who, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+        for (who, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
             s.m.write().sidebar.names.insert(who.to_owned(), name.to_owned());
         }
     });
@@ -100,7 +100,7 @@ fn a_groups_seen_lists_who_read_it_while_the_pointer_is_on_it() {
     let list = element(&rt, "seen-by").path;
     // Its texts but the avatars' initials.
     let names: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{list}/"))).filter_map(|e| e.text).filter(|t| t.contains(' ')).collect();
-    assert_eq!(names, vec!["Seen by 2", "Lena Hoffmann", "Sam Adeyemi"], "those read that far, by name");
+    assert_eq!(names, vec!["Seen by 2", "Clara Whitmore", "Felix Calder"], "those read that far, by name");
     rt.pointer_move(5.0, 5.0);
     // It outlasts the pointer by 80 ms.
     for _ in 0..12 {

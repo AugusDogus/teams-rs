@@ -23,7 +23,7 @@ fn shown(state: Teams) -> Runtime<Teams> {
 /// list up with everyone the chat knows.
 fn mentioning() -> Runtime<Teams> {
     let mut s = testing::fixtures();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, DESIGN_REVIEW, None);
@@ -170,7 +170,7 @@ fn streamer_mode_draws_new_events_calendars_and_an_attendees_address_as_the_gpui
     // An attendee suggestion: the name blurred, the address in the clear.
     let rt = streamed("new-event-suggest", |_| {});
     clear(&rt, "ev-sug-content", "lena@example.com");
-    let name = under(&rt, "ev-sug-content").into_iter().find(|e| e.text.as_deref() == Some(scramble("Lena Hoffmann").as_str())).unwrap_or_else(|| panic!("the name scrambled"));
+    let name = under(&rt, "ev-sug-content").into_iter().find(|e| e.text.as_deref() == Some(scramble("Clara Whitmore").as_str())).unwrap_or_else(|| panic!("the name scrambled"));
     assert!(name.blur > 0.0, "the name still blurred: {name:?}");
 }
 
@@ -180,8 +180,8 @@ fn a_picked_persons_chip_starts_where_its_at_sign_does() {
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
-    c.set_text("thanks @Sam Adeyemi for the review");
+    c.mentions.push(teams_core::util::Mention::person("Felix Calder", "8:orgid:fx-sam"));
+    c.set_text("thanks @Felix Calder for the review");
     s.restyle_composer(Pane::Main);
     let mut rt = testing::runtime(s);
     for _ in 0..6 {
@@ -212,8 +212,8 @@ fn with_struck_text_in_the_box_a_chips_at_sign_keeps_the_labels_size() {
     s.open(Pane::Main, DESIGN_REVIEW, None);
     s.focus_composer(Pane::Main);
     let c = s.composer_mut(Pane::Main);
-    c.mentions.push(teams_core::util::Mention::person("Sam Adeyemi", "8:orgid:fx-sam"));
-    c.set_text("@Sam Adeyemi drop ~~the old one~~");
+    c.mentions.push(teams_core::util::Mention::person("Felix Calder", "8:orgid:fx-sam"));
+    c.set_text("@Felix Calder drop ~~the old one~~");
     s.restyle_composer(Pane::Main);
     let mut rt = testing::runtime(s);
     for _ in 0..6 {

@@ -2827,14 +2827,14 @@ mod quote_tests {
     fn copied_words_become_one_quote_and_go_out_as_one_block() {
         // A checklist copied whole: its numbers stay the words typed, a
         // blank line between its parts stays inside the quote.
-        let quote = as_quote("1. Ship the fix\r\n2. Tell Sam\n\nThanks\n");
-        assert_eq!(quote, "> 1. Ship the fix\n> 2. Tell Sam\n>\n> Thanks");
-        assert_eq!(compose_html(&quote), "<blockquote><p>1. Ship the fix<br>2. Tell Sam<br><br>Thanks</p></blockquote>");
+        let quote = as_quote("1. Ship the fix\r\n2. Tell Felix\n\nThanks\n");
+        assert_eq!(quote, "> 1. Ship the fix\n> 2. Tell Felix\n>\n> Thanks");
+        assert_eq!(compose_html(&quote), "<blockquote><p>1. Ship the fix<br>2. Tell Felix<br><br>Thanks</p></blockquote>");
         // An answer typed under each point parts the quote there.
-        let answered = "> 1. Ship the fix\nDone.\n> 2. Tell Sam\nWill do.";
+        let answered = "> 1. Ship the fix\nDone.\n> 2. Tell Felix\nWill do.";
         assert_eq!(
             compose_html(answered),
-            "<blockquote><p>1. Ship the fix</p></blockquote><p>Done.</p><blockquote><p>2. Tell Sam</p></blockquote><p>Will do.</p>"
+            "<blockquote><p>1. Ship the fix</p></blockquote><p>Done.</p><blockquote><p>2. Tell Felix</p></blockquote><p>Will do.</p>"
         );
     }
 

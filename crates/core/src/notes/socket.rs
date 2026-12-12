@@ -254,7 +254,7 @@ mod tests {
                         let reply = if t == "40/fluid," {
                             Some(r#"40/fluid,{"sid":"fx-ns"}"#.to_string())
                         } else if t.starts_with(r#"42/fluid,["connect_document""#) {
-                            let user = json!({"id": "fx-me@fixture.example", "name": "Alex Fixture", "email": "alex@fixture.example", "oid": "fx-me"});
+                            let user = json!({"id": "fx-me@fixture.example", "name": "Theo Fixture", "email": "alex@fixture.example", "oid": "fx-me"});
                             let info = json!({"clientId": "fx-client", "checkpointSequenceNumber": 7, "claims": {"scopes": scopes, "user": user}});
                             Some(format!("42/fluid,{}", json!(["connect_document_success", info])))
                         } else {
@@ -333,7 +333,7 @@ mod tests {
         match next(&mut events, "connected").await {
             NotesEvent::Connected { checkpoint, writable, who } => {
                 assert_eq!((checkpoint, writable), (7, true));
-                assert_eq!(who.map(|w| (w.name, w.oid)), Some(("Alex Fixture".into(), "fx-me".into())));
+                assert_eq!(who.map(|w| (w.name, w.oid)), Some(("Theo Fixture".into(), "fx-me".into())));
             }
             other => panic!("{other:?}"),
         }

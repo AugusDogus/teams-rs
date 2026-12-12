@@ -275,7 +275,7 @@ fn uneven_chat(n: usize) -> Teams {
     for i in 0..n {
         let html = if i % 2 == 0 { format!("<p>Short {i}</p>") } else { (0..14).map(|k| format!("<p>Long {i} line {k}</p>")).collect() };
         let message = serde_json::json!({
-            "id": format!("{}", 1_700_000_000_000u64 + i as u64), "sender": "Alex Brandt", "sender_id": "fx-me", "html": html,
+            "id": format!("{}", 1_700_000_000_000u64 + i as u64), "sender": "Theo Hartley", "sender_id": "fx-me", "html": html,
             "time": "Oct 29, 9:20 AM", "iso": "2025-10-29T14:20:00.000Z", "from_me": true, "reactions": [], "images": [], "files": [],
         });
         if let Ok(m) = serde_json::from_value::<teams_model::MessageVm>(message)

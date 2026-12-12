@@ -58,7 +58,7 @@ DISPLAY="$D" xdotool type --delay 60 'scrum'; sleep 4
 grab find
 key Escape
 key g
-DISPLAY="$D" xdotool type --delay 60 'lunch with Sam tomorrow 1pm'; sleep 2
+DISPLAY="$D" xdotool type --delay 60 'lunch with Felix tomorrow 1pm'; sleep 2
 grab quick-add
 key Escape
 key a; grab work-week-agenda

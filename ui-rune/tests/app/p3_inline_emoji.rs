@@ -15,23 +15,23 @@ use teams_rune::html_view::TEXT;
 use teams_rune::testing::{self, FX_PARROT, art, element, emoji_art, emoji_chat, emoji_shown, settle};
 use teams_rune::{Pane, Pic, Teams};
 
-/// Lena's wrapped paragraph: emoji in its lines, one after a link, one
+/// Clara's wrapped paragraph: emoji in its lines, one after a link, one
 /// ending it.
 const LENA: &str = "1761836400000";
-/// Tomas's: three in a row, then a mention and a heart; under it bold and
+/// Oliver's: three in a row, then a mention and a heart; under it bold and
 /// code beside emoji.
 const TOMAS: &str = "1761836700000";
-/// Clara's: a custom emoji, one the tenant's list lacks, and a sparkle
+/// Camille's: a custom emoji, one the tenant's list lacks, and a sparkle
 /// whose art never comes.
 const PRIYA: &str = "1761837000000";
-/// Where the markup says the GPUI app's cache keeps the art of Clara's
+/// Where the markup says the GPUI app's cache keeps the art of Camille's
 /// custom emoji the tenant's list lacks.
 const SHIPIT_FILE: &str = "/fixtures/img/reaction-fx_shipit";
 /// Ours: three emoji alone.
 const ALONE: &str = "1761837600000";
-/// Lena's paragraph spaced with emoji.
+/// Clara's paragraph spaced with emoji.
 const AGENDA: &str = "1761837900000";
-/// Tomas's: a word between two pictures with no space, then three in a
+/// Oliver's: a word between two pictures with no space, then three in a
 /// row, the middle one the sparkle whose art never comes.
 const CONGRATS: &str = "1761838200000";
 /// The emoticons the chat draws, the sparkle's aside.
@@ -194,7 +194,7 @@ fn a_selection_across_emoji_tints_their_pictures_and_copies_their_characters() {
     rt.frame(1.0 / 60.0);
     // The characters, as the GPUI app copies a picture's alt; nothing of
     // what keeps the pictures apart and centred.
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("That fixed it 😆😆😆 thanks Clara Novak ❤\u{fe0f}"));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("That fixed it 😆😆😆 thanks Camille Durand ❤\u{fe0f}"));
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn the_art_of_emoji_in_text_is_asked_for_with_the_rows_pictures() {
     assert!(media.holds(&Pic::Local(SHIPIT_FILE.to_owned())), "the cached file of one the list lacks");
 }
 
-/// Tomas's lone emoji.
+/// Oliver's lone emoji.
 const LONE: &str = "1761837300000";
 
 #[test]
@@ -447,7 +447,7 @@ fn a_double_click_on_a_picture_takes_it_and_a_triple_its_paragraph() {
         text
     };
     assert_eq!(copied(&mut rt, 2).as_deref(), Some("😆"));
-    assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Clara Novak ❤\u{fe0f}"));
+    assert_eq!(copied(&mut rt, 3).as_deref(), Some("That fixed it 😆😆😆 thanks Camille Durand ❤\u{fe0f}"));
 }
 
 #[test]
@@ -509,7 +509,7 @@ fn long_transcript(n: usize) -> Teams {
             );
             serde_json::json!({
                 "id": (1_800_000_000_000u64 + i as u64 * 60_000).to_string(),
-                "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": html,
+                "sender": "Clara Whitmore", "sender_id": "fx-lena", "html": html,
                 "time": "Oct 27, 10:00 AM", "iso": "2025-10-27T15:00:00.000Z",
                 "from_me": false, "reactions": [], "images": [],
             })
@@ -608,9 +608,9 @@ fn a_quoted_replys_emoji_are_pictures_outside_streamer_mode() {
     const QUOTING: &str = "1761838500000";
     let mut s = emoji_chat();
     let quoting = serde_json::json!({
-        "id": QUOTING, "sender": "Lena Hoffmann", "sender_id": "fx-lena", "html": "<p>Agreed</p>",
+        "id": QUOTING, "sender": "Clara Whitmore", "sender_id": "fx-lena", "html": "<p>Agreed</p>",
         "time": "Oct 30, 4:15 PM", "iso": "2025-10-30T16:15:00.000Z", "from_me": false, "reactions": [], "images": [],
-        "reply": {"author": "Tomas Varga", "author_id": "fx-tomas", "preview": "Ready 🦩 to ship"}
+        "reply": {"author": "Oliver Sterling", "author_id": "fx-tomas", "preview": "Ready 🦩 to ship"}
     });
     let quoting: teams_model::MessageVm = serde_json::from_value(quoting).unwrap_or_else(|e| panic!("a message: {e}"));
     if let Some(conv) = s.m.write().panes[0].conv.as_mut()

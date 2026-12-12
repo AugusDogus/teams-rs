@@ -390,7 +390,7 @@ fn short_duration(secs: u64) -> String {
     }
 }
 
-/// "Ana added Ben to the chat and shared all chat history": a membership
+/// "Lila added Ben to the chat and shared all chat history": a membership
 /// change as the official client words it, people by `names`, us as "You",
 /// the `known` names drawn as names in streamer mode.
 pub fn member_line(m: &MessageVm, event: &MemberEvent, names: &HashMap<String, String>, me: &str, known: &[String], look: &Look) -> El {

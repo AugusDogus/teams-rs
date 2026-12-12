@@ -32,7 +32,7 @@ fn messages(n: usize) -> String {
     let all: Vec<serde_json::Value> = (0..n)
         .map(|i| {
             serde_json::json!({
-                "id": format!("{}", 1_700_000_000_000u64 + i as u64), "sender": "Alex Brandt", "sender_id": "fx-me",
+                "id": format!("{}", 1_700_000_000_000u64 + i as u64), "sender": "Theo Hartley", "sender_id": "fx-me",
                 "html": format!("<p>Message {i}</p><p>its second line</p><p>and its third</p>"),
                 "time": "Oct 29, 9:20 AM", "iso": "2025-10-29T14:20:00.000Z", "from_me": true, "reactions": [], "images": [], "files": [],
             })

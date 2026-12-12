@@ -1425,11 +1425,11 @@ mod image_slot_tests {
         let person = |name: &str, id: &str| (name.to_string(), format!("8:orgid:{id}"));
         // By the whole name, wherever it stands, and once.
         assert_eq!(named("@Julian Ashford, could you look? cc @Nora Ellison\n(@Julian Ashford again)"), [person("Julian Ashford", "k"), person("Nora Ellison", "a")]);
-        // By a first name only one of them has; two Dans are neither.
+        // By a first name only one of them has; two Henrys are neither.
         assert_eq!(named("Thanks @Julian's team and @Henry."), [person("Julian", "k")]);
         assert_eq!(named("@Henry Langford and @Henry Moreland"), [person("Henry Langford", "d"), person("Henry Moreland", "d2")]);
         // Not an address, not a longer word, not someone who isn't here.
-        assert_eq!(named("mail julian@Julian.example or @Karlsson or @Nobody Here or @ alone"), []);
+        assert_eq!(named("mail julian@Julian.example or @Julianne or @Nobody Here or @ alone"), []);
     }
 
     #[test]
@@ -1437,13 +1437,13 @@ mod image_slot_tests {
         use super::ChipBackspace::*;
         let people = vec![crate::util::Mention::person("Julian Ashford", "8:orgid:ko"), crate::util::Mention::person("Julian", "8:orgid:ko")];
         let text = "hey @Julian Ashford and @Julian [image 2]";
-        assert_eq!(backspace_into_chip(text, 18, &people), Some(Replace(4..18, "@Julian".to_string())));
-        assert_eq!(backspace_into_chip(text, 28, &people), Some(Replace(23..28, String::new())));
-        assert_eq!(backspace_into_chip(text, 38, &people), Some(RemoveImage(29..38, 2)));
+        assert_eq!(backspace_into_chip(text, 19, &people), Some(Replace(4..19, "@Julian".to_string())));
+        assert_eq!(backspace_into_chip(text, 31, &people), Some(Replace(24..31, String::new())));
+        assert_eq!(backspace_into_chip(text, 41, &people), Some(RemoveImage(32..41, 2)));
         // Elsewhere, Backspace is the box's own.
-        assert_eq!(backspace_into_chip(text, 17, &people), None);
-        assert_eq!(backspace_into_chip(text, 22, &people), None);
-        assert_eq!(backspace_into_chip(text, 37, &people), None);
+        assert_eq!(backspace_into_chip(text, 18, &people), None);
+        assert_eq!(backspace_into_chip(text, 23, &people), None);
+        assert_eq!(backspace_into_chip(text, 40, &people), None);
     }
 
     #[test]

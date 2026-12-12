@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_label_splits_into_its_words_without_the_spaces() {
-        assert_eq!(words("@Sam  Adeyemi x", 1..13), vec![1..4, 6..13]);
+        assert_eq!(words("@Felix  Calder x", 1..14), vec![1..6, 8..14]);
         assert_eq!(words("[image 2]", 1..8), vec![1..6, 7..8]);
     }
 }

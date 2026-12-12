@@ -56,7 +56,7 @@ fn a_quote_in_a_message_is_drawn_in_the_quotes_colours() {
     let quotes: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains("/m-1793185620032/") && e.fill == t.quote_ground()).collect();
     assert_eq!(quotes.len(), 3, "each point quoted on the quote's ground");
     let words = |said: &str| rt.elements().into_iter().find(|e| e.path.contains("/m-1793185620032/") && e.text.as_deref() == Some(said)).unwrap_or_else(|| panic!("no {said:?}"));
-    assert_eq!(words("1. Can the staging box go back to Tomás by noon?").text_color, Some(t.quote_ink()), "what is quoted, stepped back");
+    assert_eq!(words("1. Can the staging box go back to Tobias by noon?").text_color, Some(t.quote_ink()), "what is quoted, stepped back");
     assert_eq!(words("Yes, I'm off it.").text_color, Some(t.text), "what we said, in the message's own colour");
     assert_ne!(t.quote_ink(), t.text);
     // Both read on what they are drawn on.
@@ -98,7 +98,7 @@ fn words_copied_from_a_message_paste_as_a_quote_one_undo_from_plain() {
     typed(&mut rt, "On these:", 9, 9);
     rt.paste_content(ClipboardContent::new(list));
     settle(&mut rt);
-    let quoted = "On these:\n> 1. Can the staging box go back to Tomás by noon?\n> 2. Who is on call over the break?\n> 3. Is the contrast fix in this release?\n";
+    let quoted = "On these:\n> 1. Can the staging box go back to Tobias by noon?\n> 2. Who is on call over the break?\n> 3. Is the contrast fix in this release?\n";
     assert_eq!(text(&rt), quoted);
     assert_eq!(rt.state.composer(Pane::Main).edit.range(), (quoted.len(), quoted.len()), "the caret on the line under it");
     // One undo: the words as any paste leaves them.
@@ -208,7 +208,7 @@ fn a_message_copied_from_its_menu_pastes_as_a_quote_of_it() {
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     typed(&mut rt, "", 0, 0);
-    // Mira's list, by its menu's Copy message.
+    // Sloane's list, by its menu's Copy message.
     let list = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Who is on call over the break?") && e.path.contains("/m-1793185500031/")).unwrap_or_else(|| panic!("the list's second point"));
     let (x, y) = (list.rect[0] + 4.0, list.rect[1] + list.rect[3] / 2.0);
     rt.pointer_move(x, y);
@@ -222,7 +222,7 @@ fn a_message_copied_from_its_menu_pastes_as_a_quote_of_it() {
     settle(&mut rt);
     let lines: Vec<String> = text(&rt).lines().map(str::to_owned).collect();
     assert!(lines.iter().all(|line| line.starts_with("> ") || line == ">"), "every line the quote's: {lines:?}");
-    for point in ["1. Can the staging box go back to Tomás by noon?", "2. Who is on call over the break?", "3. Is the contrast fix in this release?"] {
+    for point in ["1. Can the staging box go back to Tobias by noon?", "2. Who is on call over the break?", "3. Is the contrast fix in this release?"] {
         assert!(lines.iter().any(|line| line == &format!("> {point}")), "{point:?} quoted with its number, in {lines:?}");
     }
 }
@@ -233,7 +233,7 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     // words plain, not `> ` lines among others in one colour.
     let mut feed = teams_model::suggested::Feed::parse(include_str!("../fixtures/drafts/design-review.json")).unwrap_or_else(|e| panic!("draft fixture: {e}"));
     let mut second = feed.drafts[0].clone();
-    feed.drafts[0].text = "> 1. Who is on call?\nJonah.\n> 2. Is the fix in?\nNo.".into();
+    feed.drafts[0].text = "> 1. Who is on call?\nRhys.\n> 2. Is the fix in?\nNo.".into();
     second.id = "another".into();
     feed.drafts.push(second);
     let mut s = testing::fixtures();
@@ -255,7 +255,7 @@ fn a_drafts_words_are_previewed_as_they_would_be_sent() {
     assert_eq!(inside.iter().filter(|e| e.fill == t.quote_ground()).count(), 2, "each point a quote");
     let words = |said: &str| inside.iter().find(|e| e.text.as_deref() == Some(said)).unwrap_or_else(|| panic!("no {said:?} in the preview"));
     assert_eq!(words("1. Who is on call?").text_color, Some(t.quote_ink()));
-    assert_eq!(words("Jonah.").text_color, Some(t.text));
+    assert_eq!(words("Rhys.").text_color, Some(t.text));
     assert!(!inside.iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains("> "))), "no marker left as text");
 }
 

@@ -123,7 +123,7 @@ pub struct ActivityCard {
     pub actor: String,
     /// The actor's object id, for their avatar.
     pub actor_id: String,
-    /// "Lena Hoffmann mentioned you in Design Review".
+    /// "Clara Whitmore mentioned you in Design Review".
     pub line: String,
     pub preview: String,
     /// When it happened, ISO-8601.
@@ -432,7 +432,7 @@ mod tests {
                     "activityTimestamp": "2026-08-25T22:04:06.308Z",
                     "sourceThreadId": "19:fx-builds@thread.tacv2", "sourceMessageId": "1787694603183",
                     "sourceReplyChainId": "1787668541887", "sourceUserId": "8:orgid:fx-tomas",
-                    "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "It won't be ready today.",
+                    "sourceUserImDisplayName": "Oliver Sterling", "messagePreview": "It won't be ready today.",
                     "sourceThreadTopic": "Builds"
                 }),
             ),
@@ -443,16 +443,16 @@ mod tests {
                     "activityTimestamp": "2026-09-01T14:55:10.972Z",
                     "sourceThreadId": "19:fx-review@thread.v2", "sourceMessageId": 1788274510972i64,
                     "sourceReplyChainId": 1788274510972i64, "sourceUserId": "8:orgid:fx-lena",
-                    "sourceUserImDisplayName": "Lena Hoffmann",
-                    "messagePreview": "How I imagine Alex Fixture feels\r\nabout August", "sourceThreadTopic": "Design Review"
+                    "sourceUserImDisplayName": "Clara Whitmore",
+                    "messagePreview": "How I imagine Theo Fixture feels\r\nabout August", "sourceThreadTopic": "Design Review"
                 }),
             ),
         ]);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].actor, "Lena Hoffmann");
+        assert_eq!(rows[0].actor, "Clara Whitmore");
         assert_eq!(rows[0].kind, ActivityKind::Mention { subtype: "person".into() });
         assert_eq!(rows[0].message_id.as_deref(), Some("1788274510972"));
-        assert_eq!(rows[0].preview, "How I imagine Alex Fixture feels about August");
+        assert_eq!(rows[0].preview, "How I imagine Theo Fixture feels about August");
         assert!(!rows[0].in_channel());
         assert_eq!(rows[1].kind, ActivityKind::Reaction { key: "like".into() });
         assert_eq!(rows[1].actor_id.as_deref(), Some("fx-tomas"));
@@ -501,7 +501,7 @@ mod tests {
                 serde_json::json!({
                     "activityType": "msGraph", "activitySubtype": "privateMeetingCreated",
                     "sourceThreadId": "", "sourceMessageId": "1",
-                    "sourceUserId": "28:app:fx", "sourceUserImDisplayName": "Lena Hoffmann",
+                    "sourceUserId": "28:app:fx", "sourceUserImDisplayName": "Clara Whitmore",
                     "messagePreview": "Fixture sync", "sourceAppDisplayName": "Calendar",
                     "customTapAction": "https://teams.microsoft.com/l/meeting/details/?eventId=AAMkFX%2BQ%3D&orderBy=1790173672422&context=%7b%22providerType%22%3a0%7d",
                     "activityContext": {
@@ -525,7 +525,7 @@ mod tests {
             id: "9".into(),
             when_ms: 0,
             kind,
-            actor: "Lena Hoffmann".into(),
+            actor: "Clara Whitmore".into(),
             actor_id: Some("fx-lena".into()),
             when: String::new(),
             preview: String::new(),
@@ -547,12 +547,12 @@ mod tests {
         assert_eq!(mention.place(None), "Builds");
         assert_eq!(mention.verb(false, "Design Review").0, "mentioned you in Design Review");
         // A 1:1 chat is the actor: no place named.
-        assert_eq!(mention.verb(true, "Lena Hoffmann").0, "mentioned you");
+        assert_eq!(mention.verb(true, "Clara Whitmore").0, "mentioned you");
         let channel = row(ActivityKind::Mention { subtype: "channel".into() }, "19:fx-builds@thread.tacv2", Some("5"), Some("5"));
         assert_eq!(channel.verb(false, "Builds").0, "mentioned Builds");
         let reaction = row(ActivityKind::Reaction { key: "like".into() }, "19:fx-review@thread.v2", Some("5"), None);
         let card = reaction.card(false, "Design Review");
-        assert!(card.line.starts_with("Lena Hoffmann reacted to your message in Design Review "), "{}", card.line);
+        assert!(card.line.starts_with("Clara Whitmore reacted to your message in Design Review "), "{}", card.line);
         assert_eq!(card.kind, CardKind::Activity);
     }
 
@@ -581,7 +581,7 @@ mod tests {
                 id: "31".into(),
                 properties: Some(serde_json::json!({ "isread": "false", "activity": {
                     "activityType": "replyToReply", "sourceThreadId": "19:fx-builds@thread.tacv2", "sourceMessageId": "40",
-                    "sourceReplyChainId": "30", "sourceUserImDisplayName": "Tomas Varga", "messagePreview": "Done", "activityTimestamp": "2026-09-02T10:00:00Z"
+                    "sourceReplyChainId": "30", "sourceUserImDisplayName": "Oliver Sterling", "messagePreview": "Done", "activityTimestamp": "2026-09-02T10:00:00Z"
                 }})),
                 ..Message::default()
             },

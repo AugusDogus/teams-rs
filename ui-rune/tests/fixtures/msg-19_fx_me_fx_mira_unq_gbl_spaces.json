@@ -1,7 +1,7 @@
 [
  {
   "id": "1793196000000",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Hey, do you have ten minutes before the planning meeting?</p>",
   "time": "Oct 28, 2:00 PM",
@@ -12,7 +12,7 @@
  },
  {
   "id": "1793196120001",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Sure, what's up?</p>",
   "time": "Oct 28, 2:02 PM",
@@ -23,7 +23,7 @@
  },
  {
   "id": "1793196180002",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>I want to walk through the rollout checklist once more.</p>",
   "time": "Oct 28, 2:03 PM",
@@ -34,7 +34,7 @@
  },
  {
   "id": "1793196240003",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Mostly the order of the flag flips.</p>",
   "time": "Oct 28, 2:04 PM",
@@ -45,7 +45,7 @@
  },
  {
   "id": "1793196420004",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Search first, then the new composer, then notifications?</p>",
   "time": "Oct 28, 2:07 PM",
@@ -56,7 +56,7 @@
  },
  {
   "id": "1793196540005",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>That's what I had. Notifications last because they touch the most people.</p>",
   "time": "Oct 28, 2:09 PM",
@@ -67,7 +67,7 @@
  },
  {
   "id": "1793196600006",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Makes sense. Who's on call that week?</p>",
   "time": "Oct 28, 2:10 PM",
@@ -78,9 +78,9 @@
  },
  {
   "id": "1793196720007",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
-  "html": "<p>Jonah, with Clara as backup.</p>",
+  "html": "<p>Rhys, with Camille as backup.</p>",
   "time": "Oct 28, 2:12 PM",
   "iso": "2026-10-28T14:12:00.000Z",
   "from_me": false,
@@ -89,7 +89,7 @@
  },
  {
   "id": "1793196960008",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>I'll give them a heads-up.</p>",
   "time": "Oct 28, 2:16 PM",
@@ -100,7 +100,7 @@
  },
  {
   "id": "1793197020009",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Thanks. Also, the dashboard link moved: it's under Operations now.</p>",
   "time": "Oct 28, 2:17 PM",
@@ -111,7 +111,7 @@
  },
  {
   "id": "1793197380010",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Found it.</p>",
   "time": "Oct 28, 2:23 PM",
@@ -122,7 +122,7 @@
  },
  {
   "id": "1793197500011",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Great. One more thing: the release notes draft needs a pass.</p>",
   "time": "Oct 28, 2:25 PM",
@@ -133,7 +133,7 @@
  },
  {
   "id": "1793197560012",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Send it over, I'll read it this afternoon.</p>",
   "time": "Oct 28, 2:26 PM",
@@ -144,7 +144,7 @@
  },
  {
   "id": "1793197740013",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Sent. It's short, mostly bug fixes.</p>",
   "time": "Oct 28, 2:29 PM",
@@ -155,7 +155,7 @@
  },
  {
   "id": "1793199540014",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Read it. Two small edits in the second section, otherwise good to go.</p>",
   "time": "Oct 28, 2:59 PM",
@@ -166,7 +166,7 @@
  },
  {
   "id": "1793199660015",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Perfect, applying them now.</p>",
   "time": "Oct 28, 3:01 PM",
@@ -177,7 +177,7 @@
  },
  {
   "id": "1793199960016",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Done. Want to look once more before I post it?</p>",
   "time": "Oct 28, 3:06 PM",
@@ -188,7 +188,7 @@
  },
  {
   "id": "1793200020017",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>No need, ship it.</p>",
   "time": "Oct 28, 3:07 PM",
@@ -199,7 +199,7 @@
  },
  {
   "id": "1793203620018",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Posted. Thanks for the quick turnaround!</p>",
   "time": "Oct 28, 4:07 PM",
@@ -210,7 +210,7 @@
  },
  {
   "id": "1793203740019",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Anytime.</p>",
   "time": "Oct 28, 4:09 PM",
@@ -221,7 +221,7 @@
  },
  {
   "id": "1793239740020",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Morning. The first flag flip went out without issues.</p>",
   "time": "Oct 29, 2:09 AM",
@@ -232,7 +232,7 @@
  },
  {
   "id": "1793239920021",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Great news. Any errors in the logs?</p>",
   "time": "Oct 29, 2:12 AM",
@@ -243,7 +243,7 @@
  },
  {
   "id": "1793240040022",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Nothing new. I'll keep an eye on it through lunch.</p>",
   "time": "Oct 29, 2:14 AM",
@@ -254,7 +254,7 @@
  },
  {
   "id": "1793240100023",
-  "sender": "Alex Rivera",
+  "sender": "Ava Marchand",
   "sender_id": "fx-me",
   "html": "<p>Thanks. Ping me if anything moves.</p>",
   "time": "Oct 29, 2:15 AM",
@@ -265,7 +265,7 @@
  },
  {
   "id": "1793241900024",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Still quiet. Moving on to the composer flag tomorrow.</p>",
   "time": "Oct 29, 2:45 AM",
@@ -276,7 +276,7 @@
  },
  {
   "id": "1793242020025",
-  "sender": "Mira Okafor",
+  "sender": "Sloane Avery",
   "sender_id": "fx-mira",
   "html": "<p>Can you review the checklist before tomorrow?</p>",
   "time": "Oct 29, 2:47 AM",

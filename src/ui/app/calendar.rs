@@ -4313,7 +4313,7 @@ mod drag_tests {
         // A Tuesday morning.
         let now = d(2026, 11, 10, 9, 20);
         let read = |line: &str| super::parse_quick_add(line, now);
-        assert_eq!(read("lunch with Sam tomorrow 1pm"), Some(("lunch with Sam".to_string(), d(2026, 11, 11, 13, 0), d(2026, 11, 11, 13, 30))));
+        assert_eq!(read("lunch with Felix tomorrow 1pm"), Some(("lunch with Felix".to_string(), d(2026, 11, 11, 13, 0), d(2026, 11, 11, 13, 30))));
         assert_eq!(read("Standup fri 9:30 for 15m"), Some(("Standup".to_string(), d(2026, 11, 13, 9, 30), d(2026, 11, 13, 9, 45))));
         assert_eq!(read("Design review at 3 on nov 20 1.5h"), Some(("Design review".to_string(), d(2026, 11, 20, 15, 0), d(2026, 11, 20, 16, 30))));
         assert_eq!(read("retro 2 pm"), Some(("retro".to_string(), d(2026, 11, 10, 14, 0), d(2026, 11, 10, 14, 30))));

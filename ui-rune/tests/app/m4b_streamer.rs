@@ -12,26 +12,26 @@ use teams_rune::{Pane, Teams};
 
 /// Everyone the fixtures and the scenes name.
 const PEOPLE: &[&str] = &[
-    "Lena Hoffmann",
-    "Sam Adeyemi",
-    "Mira Okafor",
-    "Alex Rivera",
-    "Alex Brandt",
-    "Mira Holm",
-    "Sam Lowe",
-    "Clara Novak",
-    "Tomas Varga",
-    "Tomás Lindqvist",
-    "Jonah Weiss",
-    "Ruth Mbeki",
-    "Theo Grant",
-    "Kenji Watanabe",
-    "Ada Brennan",
+    "Clara Whitmore",
+    "Felix Calder",
+    "Sloane Avery",
+    "Ava Marchand",
+    "Theo Hartley",
+    "Harper Lane",
+    "Owen Hale",
+    "Camille Durand",
+    "Oliver Sterling",
+    "Tobias Lindgren",
+    "Rhys Whitfield",
+    "Vivian Rhodes",
+    "August Grant",
+    "Eloise Hart",
+    "Celeste Monroe",
     "Yara Haddad",
     "Oskar Nyberg",
     "Nina Petrova",
-    "Leo Brandt",
-    "Felix Moreau",
+    "Leo Hartley",
+    "Remy Moreau",
 ];
 
 /// A few frames, for what comes after the first (anchored layers, a
@@ -127,7 +127,7 @@ fn the_calendars_menu_blurs_each_calendars_name_and_its_owners() {
     frames(&mut rt);
     let menu = format!("{}/", element(&rt, "calendars-menu").path);
     let drawn: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&menu)).collect();
-    for name in ["Calendar", "Alex Brandt", "Engineering", "Holidays"] {
+    for name in ["Calendar", "Theo Hartley", "Engineering", "Holidays"] {
         let words = scramble(name);
         let e = drawn.iter().find(|e| e.text.as_deref() == Some(words.as_str())).unwrap_or_else(|| panic!("{name} isn't drawn scrambled in the menu"));
         assert!(e.blur > 0.0, "{name} blurred: {e:?}");
@@ -145,7 +145,7 @@ fn the_typing_line_draws_first_names_as_names() {
     let path = element(&rt, "typing").path;
     let pieces: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&path) && e.text.is_some()).collect();
     let line: String = pieces.iter().filter_map(|e| e.text.clone()).collect();
-    assert_eq!(line, format!("{} is typing…", scramble("Sam")));
+    assert_eq!(line, format!("{} is typing…", scramble("Felix")));
     assert!(pieces.first().is_some_and(|e| e.blur > 0.0), "the name blurred: {:?}", pieces.first());
 }
 
@@ -153,14 +153,14 @@ fn the_typing_line_draws_first_names_as_names() {
 fn turning_it_on_redraws_what_was_drawn() {
     let mut rt = runtime(showcase());
     frames(&mut rt);
-    assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "the sidebar names Mira");
+    assert!(words(&rt).iter().any(|(_, w)| w == "Sloane Avery"), "the sidebar names Sloane");
     rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
     frames(&mut rt);
     assert_eq!(named(&rt), Vec::<String>::new());
-    assert!(words(&rt).iter().any(|(_, w)| *w == scramble("Mira Okafor")), "her row scrambled");
+    assert!(words(&rt).iter().any(|(_, w)| *w == scramble("Sloane Avery")), "her row scrambled");
     rt.update(|s, _| s.m.write().prefs.streamer_mode = false);
     frames(&mut rt);
-    assert!(words(&rt).iter().any(|(_, w)| w == "Mira Okafor"), "and back");
+    assert!(words(&rt).iter().any(|(_, w)| w == "Sloane Avery"), "and back");
 }
 
 #[test]
@@ -182,8 +182,8 @@ fn a_copy_of_the_transcript_holds_only_scrambled_names() {
     assert!(leaked.is_empty(), "{leaked:?} in {text}");
     // Headed by the scrambled names, the quote's author and the mention
     // scrambled too.
-    assert!(text.contains(&scramble("Lena Hoffmann")), "{text}");
-    assert!(text.contains(&format!("> ↩ Replying to **{}**", scramble("Sam Adeyemi"))), "{text}");
+    assert!(text.contains(&scramble("Clara Whitmore")), "{text}");
+    assert!(text.contains(&format!("> ↩ Replying to **{}**", scramble("Felix Calder"))), "{text}");
     // Copy message, from its menu, likewise.
     let messages: Vec<teams_model::MessageVm> = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages().to_vec()).unwrap_or_default();
     for m in &messages {
@@ -201,7 +201,7 @@ fn a_mention_is_its_scrambled_name_blurred_in_its_paragraphs_flow() {
     let mut rt = runtime(s);
     testing::settle(&mut rt);
     let row: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains(&format!("m-{mention}/"))).collect();
-    let name = row.iter().find(|e| e.text.as_deref() == Some(scramble("Lena Hoffmann").as_str())).unwrap_or_else(|| panic!("no scrambled mention in {row:?}"));
+    let name = row.iter().find(|e| e.text.as_deref() == Some(scramble("Clara Whitmore").as_str())).unwrap_or_else(|| panic!("no scrambled mention in {row:?}"));
     assert!(name.blur > 0.0, "blurred: {name:?}");
     let thanks = row.iter().find(|e| e.text.as_deref() == Some("Thanks ")).unwrap_or_else(|| panic!("no word before it"));
     assert!(thanks.key.as_deref().is_some_and(|k| k.contains('~')), "the words keyed after their paragraph: {thanks:?}");

@@ -99,7 +99,7 @@ fn tapping_a_row_opens_its_chat_with_its_messages() {
     let newest = element(&rt, &newest_key(&rt));
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&newest.path)).filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "I'll update the spacing tokens tonight."), "its text, from the HTML: {texts:?}");
-    assert!(texts.iter().any(|t| t == "Lena Hoffmann"), "its sender: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Clara Whitmore"), "its sender: {texts:?}");
     assert!(newest_in_view(&rt), "and it shows");
 }
 

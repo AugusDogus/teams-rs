@@ -132,7 +132,7 @@ pub fn chat_id(i: usize) -> String {
 
 /// The signed-in user the fixtures' messages and pushes are told from.
 pub fn fixture_me() -> Me {
-    Me { id: "fx-me".to_owned(), name: "Alex Brandt".to_owned() }
+    Me { id: "fx-me".to_owned(), name: "Theo Hartley".to_owned() }
 }
 
 /// A click in the middle of the element keyed `key`, and the frame after
@@ -250,7 +250,7 @@ pub fn as_observer(state: Teams) -> (Teams, tokio::runtime::Runtime) {
 /// runtime returned is never driven, so nothing goes at all.
 pub fn online_as(state: Teams, role: crate::services::Role) -> (Teams, tokio::runtime::Runtime) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap_or_else(|e| panic!("a runtime for the observer: {e}"));
-    let session = teams_core::auth::Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Alex Brandt".into()) };
+    let session = teams_core::auth::Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Theo Hartley".into()) };
     let client = teams_core::api::TeamsClient::new_observer(std::sync::Arc::new(teams_core::auth::TokenManager::ephemeral(session)));
     let app = rune::App::new(crate::spec()).handle();
     let online = crate::services::Online::new(app, runtime.handle().clone(), std::sync::Arc::new(client), role);

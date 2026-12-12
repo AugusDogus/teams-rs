@@ -33,7 +33,7 @@ fn composing(chat: &str) -> Runtime<Teams> {
     let mut s = fixtures();
     s.svc.offline_mode = Mode::Live;
     s.m.write().me = fixture_me();
-    for (id, name) in [("fx-lena", "Lena Hoffmann"), ("fx-sam", "Sam Adeyemi"), ("fx-mira", "Mira Okafor")] {
+    for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-sam", "Felix Calder"), ("fx-mira", "Sloane Avery")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
     s.open(Pane::Main, chat, None);
@@ -114,7 +114,7 @@ fn enter_sends_shift_enter_breaks_the_line_and_the_send_shows_a_pending_row() {
 fn pushed_mine(id: i64, html: &str) -> TrouterEvent {
     let message = PushMessage {
         id: id.to_string(),
-        sender_name: "Alex Brandt".to_owned(),
+        sender_name: "Theo Hartley".to_owned(),
         sender_mri: "8:orgid:fx-me".to_owned(),
         content: html.to_owned(),
         message_type: "RichText/Html".to_owned(),
@@ -131,7 +131,7 @@ fn page_of_mine(ids: &[(i64, &str)]) -> MessagesPage {
         .map(|(id, html)| {
             serde_json::json!({
                 "id": id.to_string(), "type": "Message", "messagetype": "RichText/Html",
-                "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Alex Brandt",
+                "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Theo Hartley",
                 "content": html, "composetime": "2026-10-30T10:00:00.000Z"
             })
         })
@@ -283,14 +283,14 @@ fn a_draft_and_its_staged_picture_stay_with_their_chat_across_switches() {
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(MIRA));
     assert_eq!(text(&rt), "", "the other chat's box is its own");
     assert!(rt.state.composer(Pane::Main).staged.is_empty());
-    typed(&mut rt, "for Mira");
+    typed(&mut rt, "for Sloane");
     tap(&mut rt, &format!("c-{DESIGN_REVIEW}"));
     settle(&mut rt);
     assert_eq!(text(&rt), "half a thought[image 1]", "the draft is back");
     assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1, "and its picture");
     tap(&mut rt, &format!("c-{MIRA}"));
     settle(&mut rt);
-    assert_eq!(text(&rt), "for Mira");
+    assert_eq!(text(&rt), "for Sloane");
 }
 
 #[test]
@@ -336,41 +336,41 @@ fn up_in_an_empty_box_edits_our_last_message() {
 #[test]
 fn a_picked_person_is_a_chip_that_backspace_trims_then_takes_out() {
     let mut rt = composing(DESIGN_REVIEW);
-    typed(&mut rt, "hi @le");
+    typed(&mut rt, "hi @cl");
     let picker = rt.state.composer(Pane::Main).picker.clone().unwrap_or_else(|| panic!("the picker opens"));
-    assert_eq!(picker.items, vec![PickerItem::Person { id: "fx-lena".into(), name: "Lena Hoffmann".into() }]);
+    assert_eq!(picker.items, vec![PickerItem::Person { id: "fx-lena".into(), name: "Clara Whitmore".into() }]);
     assert!(rt.find(&format!("{}-option-fx-lena", teams_rune::composer::mentions_key(Pane::Main))).is_some(), "and is drawn");
     press(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(text(&rt), "hi @Lena Hoffmann ", "Enter puts her in");
+    assert_eq!(text(&rt), "hi @Clara Whitmore ", "Enter puts her in");
     assert!(rt.state.composer(Pane::Main).picker.is_none());
     let pills: Vec<_> = rt.state.composer(Pane::Main).edit.pills().map(|(r, id)| (r, id.to_owned())).collect();
-    assert_eq!(pills, vec![(3..17, "mention:8:orgid:fx-lena".to_owned())], "drawn as a chip");
+    assert_eq!(pills, vec![(3..18, "mention:8:orgid:fx-lena".to_owned())], "drawn as a chip");
     press(&mut rt, Key::Backspace, Mods::default());
-    assert_eq!(text(&rt), "hi @Lena Hoffmann", "the space first");
+    assert_eq!(text(&rt), "hi @Clara Whitmore", "the space first");
     press(&mut rt, Key::Backspace, Mods::default());
-    assert_eq!(text(&rt), "hi @Lena", "then the name to its first word");
+    assert_eq!(text(&rt), "hi @Clara", "then the name to its first word");
     let pills: Vec<_> = rt.state.composer(Pane::Main).edit.pills().map(|(r, _)| r).collect();
-    assert_eq!(pills, vec![3..8], "still a chip, for her");
+    assert_eq!(pills, vec![3..9], "still a chip, for her");
     press(&mut rt, Key::Backspace, Mods::default());
     assert_eq!(text(&rt), "hi ", "then the chip");
     // Sent, a chip is a mention.
-    typed(&mut rt, "@sa");
+    typed(&mut rt, "@fe");
     press(&mut rt, Key::Tab, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
-    assert!(row.html.contains("Sam Adeyemi"), "{}", row.html);
+    assert!(row.html.contains("Felix Calder"), "{}", row.html);
 }
 
 #[test]
 fn the_plain_box_draws_no_chips_and_the_rich_one_does() {
     let mut rt = composing(DESIGN_REVIEW);
-    typed(&mut rt, "@mi");
+    typed(&mut rt, "@sl");
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 1);
     rt.update(|s, _| s.set_composer_rich_text(false));
     settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0, "plain: no chips");
-    assert_eq!(text(&rt), "@Mira Okafor ", "the text as it was");
+    assert_eq!(text(&rt), "@Sloane Avery ", "the text as it was");
     typed(&mut rt, "**bold**");
     assert_eq!(rt.state.composer(Pane::Main).edit.pills().count(), 0);
     rt.update(|s, _| s.set_composer_rich_text(true));
@@ -380,7 +380,7 @@ fn the_plain_box_draws_no_chips_and_the_rich_one_does() {
     rt.update(|s, _| s.set_composer_rich_text(false));
     press(&mut rt, Key::Enter, Mods::default());
     let row = messages(&rt).into_iter().find(|m| m.pending).unwrap_or_else(|| panic!("sent"));
-    assert!(row.html.contains("Mira Okafor") && row.html.contains("<strong>bold</strong>"), "{}", row.html);
+    assert!(row.html.contains("Sloane Avery") && row.html.contains("<strong>bold</strong>"), "{}", row.html);
 }
 
 #[test]
@@ -491,15 +491,15 @@ fn a_picker_the_caret_has_left_puts_nothing_in() {
     for _ in 0..6 {
         press(&mut rt, Key::Left, Mods::default());
     }
-    typed(&mut rt, "@le");
-    assert_eq!(text(&rt), "hi @le world");
-    assert!(rt.state.composer(Pane::Main).picker.is_some(), "the picker for @le");
+    typed(&mut rt, "@cl");
+    assert_eq!(text(&rt), "hi @cl world");
+    assert!(rt.state.composer(Pane::Main).picker.is_some(), "the picker for @cl");
     // The caret goes to the end, no text changing, and Enter is the box's.
     press(&mut rt, Key::End, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     assert!(rt.state.composer(Pane::Main).picker.is_none(), "it closed");
     let row = pending(&rt).and_then(|id| messages(&rt).into_iter().find(|m| m.id == id)).unwrap_or_else(|| panic!("Enter was the box's: it sent"));
-    assert!(row.html.contains("hi @le world") && !row.html.contains("Lena"), "nobody put in, nothing lost: {}", row.html);
+    assert!(row.html.contains("hi @cl world") && !row.html.contains("Clara"), "nobody put in, nothing lost: {}", row.html);
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn a_failed_send_is_kept_until_retried_or_given_up() {
     let page = MessagesPage {
         messages: serde_json::from_value(serde_json::json!([{
             "id": newer.to_string(), "type": "Message", "messagetype": "RichText/Html",
-            "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Alex Brandt",
+            "from": "https://x/v1/users/ME/contacts/8:orgid:fx-me", "imdisplayname": "Theo Hartley",
             "content": "<p>from my phone</p>", "composetime": "2026-10-30T10:00:00.000Z"
         }]))
         .unwrap_or_else(|e| panic!("{e}")),

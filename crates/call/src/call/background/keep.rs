@@ -124,13 +124,13 @@ pub(super) trait Outliner {
 }
 
 /// SAM 2 on WebGPU, from the tracker's weights.
-struct Sam {
+struct Felix {
     tracker: Tracker,
     image: Vec<f32>,
     features: Option<Features>,
 }
 
-impl Sam {
+impl Felix {
     fn load() -> Result<Box<dyn Outliner>> {
         teams_matting::init_runtime();
         let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
@@ -140,7 +140,7 @@ impl Sam {
     }
 }
 
-impl Outliner for Sam {
+impl Outliner for Felix {
     fn look(&mut self, square: &[u8]) -> Result<()> {
         frame::normalise(square, self.tracker.geometry().side(), &mut self.image);
         self.features = Some(self.tracker.features(&self.image)?);
@@ -267,7 +267,7 @@ pub(super) struct Keep {
 }
 
 /// The process's: every camera loop keeps what was picked.
-static KEEP: LazyLock<Arc<Keep>> = LazyLock::new(|| Arc::new(Keep::new(Box::new(Sam::load), LINGER)));
+static KEEP: LazyLock<Arc<Keep>> = LazyLock::new(|| Arc::new(Keep::new(Box::new(Felix::load), LINGER)));
 
 /// Whether the tracker's weights are on this machine: without them nothing
 /// can be kept, and no preview offers it.
@@ -1136,7 +1136,7 @@ mod tests {
         let make: Make = Box::new(move || {
             teams_matting::init_runtime();
             let tracker = Tracker::load(&Files::in_dir(&models), teams_matting::SIDE, &[], None)?;
-            Ok(Box::new(Sam { tracker, image: Vec::new(), features: None }) as Box<dyn Outliner>)
+            Ok(Box::new(Felix { tracker, image: Vec::new(), features: None }) as Box<dyn Outliner>)
         });
         let keep = Arc::new(Keep::new(make, Duration::from_secs(60)));
         let mut keeper = Keeper::of(keep.clone());

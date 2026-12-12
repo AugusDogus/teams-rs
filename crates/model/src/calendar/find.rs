@@ -56,7 +56,7 @@ fn length_at(words: &[&str]) -> Option<(i64, usize)> {
     (5. ..=24. * 60.).contains(&minutes).then(|| (minutes.round() as i64, used))
 }
 
-/// A new event written as a line ("lunch with Sam tomorrow 1pm",
+/// A new event written as a line ("lunch with Felix tomorrow 1pm",
 /// "standup fri 9:30 for 15m"): its title, start and end. It must give a
 /// time of day and leave words for a title; its day is today unless it
 /// names one (as `parse_day` reads them), and it runs thirty minutes
