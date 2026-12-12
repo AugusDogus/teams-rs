@@ -197,8 +197,8 @@ body { transition: background-color .4s ease, color .4s ease; }
 
   <section class="pane stage" id="stage" aria-label="The app">
     <a class="shot" id="shotlink" href="shots/chat-opencode-light.webp" target="_blank" rel="noopener">
-      <picture id="first"><source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark.webp"><img id="shotA" src="shots/chat-opencode-light.webp" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800"></picture>
-      <img id="shotB" class="out" alt="" aria-hidden="true" width="1280" height="800">
+      <picture id="first"><source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark-sm.webp 1280w, shots/chat-opencode-dark.webp 2560w" sizes="(max-width: 1100px) 92vw, 64vw"><img id="shotA" src="shots/chat-opencode-light.webp" srcset="shots/chat-opencode-light-sm.webp 1280w, shots/chat-opencode-light.webp 2560w" sizes="(max-width: 1100px) 92vw, 64vw" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800"></picture>
+      <img id="shotB" class="out" alt="" aria-hidden="true" sizes="(max-width: 1100px) 92vw, 64vw" width="1280" height="800">
     </a>
   </section>
 
@@ -211,9 +211,10 @@ body { transition: background-color .4s ease, color .4s ease; }
 
 <section class="split flip" aria-labelledby="draft-h">
   <div class="pane words">
-    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed puts a suggested message over its chat's box. Tab or Insert takes it in, you change what you like, and nothing goes out until you press Enter.</p></div>
+    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed lists suggested messages over their chat's box, in the order to send them. Insert takes one in, and nothing goes out until you press Enter.</p></div>
+    <p class="small">Chats with drafts waiting head the sidebar. A draft the agent rewrites follows into the box unless you've changed it, and the agent hears what you sent or dismissed, with a note if you leave one.</p>
   </div>
-  <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-draft" alt="A suggested draft waiting over a chat's message box, with Insert and the Tab hint" width="1280" height="800" loading="lazy"></a></div>
+  <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-several" alt="Three suggested drafts over a chat's message box in the order to send them, each with Insert, and the chat listed under Drafts in the sidebar" width="1280" height="800" loading="lazy"></a></div>
 </section>
 
 <section class="pair">
@@ -277,7 +278,7 @@ body { transition: background-color .4s ease, color .4s ease; }
   <div class="words" style="padding:0">
     <div class="lede"><h2 id="get-h">Build it from source.</h2> <p>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</p></div>
     <p class="small">The pictures on this page are the app itself, drawn from its test data. On Linux these steps build that app. On a Mac they build the earlier GPUI version, while the new one is tested there.</p>
-    <p class="small" id="req">Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.</p>
+    <p class="small" id="req">Needs rustup, a C and C++ toolchain with Clang, the WebKitGTK and GTK 3, ALSA, PipeWire, Opus, Vulkan and FFmpeg development libraries, plus CMake, pkg-config, Meson, Ninja and NASM. The full list, as Arch packages, is in scripts/remote-build.Dockerfile.</p>
   </div>
   <div>
     <div class="tabs" role="tablist" aria-label="Platform">
@@ -288,7 +289,8 @@ body { transition: background-color .4s ease, color .4s ease; }
 <pre id="cmd-linux" role="tabpanel" aria-labelledby="tab-linux" tabindex="0">git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 cargo build --release --manifest-path ui-rune/Cargo.toml
-scripts/install-desktop.sh --rune   <span class="c"># launcher and msteams: links</span>
+<span class="c"># the launcher entry and msteams: links</span>
+scripts/install-desktop.sh --rune
 TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune</pre>
 <pre id="cmd-mac" role="tabpanel" aria-labelledby="tab-mac" tabindex="0" hidden>brew install cmake pkg-config meson ninja
 cargo install cargo-bundle --version 0.11.0 --locked
@@ -331,6 +333,8 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
   let mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   let front = $('#shotA'), back = $('#shotB');
   const src = (t, m) => `shots/chat-${t.id}-${m}.webp`;
+  // Both layers carry the 1280 px picture for phones; `src` stays the full one.
+  const put = (img, full) => { img.srcset = `${full.replace(/\.webp$/, '-sm.webp')} 1280w, ${full} 2560w`; img.src = full; };
 
   for (const t of THEMES) {
     const b = document.createElement('button');
@@ -340,12 +344,16 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
     b.addEventListener('click', () => { theme = t; show(); });
     $('#orbs').appendChild(b);
     // Fetched when the pointer comes near, so a press swaps at once.
-    b.addEventListener('pointerenter', () => { const i = new Image(); i.src = src(t, mode); }, { passive: true });
+    b.addEventListener('pointerenter', () => { const i = new Image(); i.sizes = front.sizes; put(i, src(t, mode)); }, { passive: true });
   }
 
   const SUN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4"/></svg>';
   const MOON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M16.5 12.3A7 7 0 017.7 3.5a7 7 0 108.8 8.8z"/></svg>';
-  $('#mode').addEventListener('click', () => { mode = mode === 'dark' ? 'light' : 'dark'; show(); });
+  // The system's appearance is followed until the button is pressed.
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let chosen = false;
+  dark.addEventListener('change', (e) => { if (!chosen) { mode = e.matches ? 'dark' : 'light'; show(); } });
+  $('#mode').addEventListener('click', () => { chosen = true; mode = mode === 'dark' ? 'light' : 'dark'; show(); });
 
   let want = '';
   function show() {
@@ -354,7 +362,7 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
     // The browser picked the first picture by the system's appearance; from
     // here the script chooses, so the <source> goes.
     const first = $('#first source');
-    if (first) { if (front.currentSrc.endsWith(next)) front.src = next; first.remove(); }
+    if (first) { if (front.currentSrc.includes(next.replace(/\.webp$/, ''))) put(front, next); first.remove(); }
     if (front.getAttribute('src') === next) $('#shotlink').href = next;
     if (front.getAttribute('src') !== next) {
       back.onload = () => {
@@ -366,7 +374,7 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
         [front, back] = [back, front];
         $('#shotlink').href = want;
       };
-      back.src = next;
+      put(back, next);
     }
     const r = document.documentElement.style;
     if (mode === 'dark') {
@@ -397,7 +405,7 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
   show();
 
   const REQ = {
-    linux: 'Needs rustup, the WebKitGTK and GTK 3, ALSA and PipeWire development libraries, plus CMake, pkg-config, Meson and Ninja.',
+    linux: 'Needs rustup, a C and C++ toolchain with Clang, the WebKitGTK and GTK 3, ALSA, PipeWire, Opus, Vulkan and FFmpeg development libraries, plus CMake, pkg-config, Meson, Ninja and NASM. The full list, as Arch packages, is in scripts/remote-build.Dockerfile.',
     mac: 'Needs rustup, macOS 14 or later, Xcode with its command line tools, and Homebrew. Builds natively on Apple silicon and Intel.',
   };
   const osTabs = [...document.querySelectorAll('[data-os]')];
