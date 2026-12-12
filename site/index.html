@@ -20,8 +20,8 @@
    itself on its theme's light, and the theme picker the app has. Type is
    the app's own: Inter and IBM Plex Mono. */
 :root {
-  --ground: #e9e8e5;
-  --pane: #f5f4f1;
+  --ground: #fafafa;
+  --pane: #ffffff;
   --ink: #161616;
   --ink-2: #5d5c58;
   --ink-3: #6f6d68;
@@ -34,14 +34,10 @@
   --gap: 12px;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ground: #0b0b0b; --pane: #151515; --ink: #ececec; --ink-2: #a3a3a3; --ink-3: #8f8f8f;
+  :root {
+    --ground: #080808; --pane: #161616; --ink: #ececec; --ink-2: #a3a3a3; --ink-3: #8f8f8f;
     --line: rgba(255, 255, 255, 0.08); --btn: #ececec; --on-btn: #111; color-scheme: dark;
   }
-}
-:root[data-theme="dark"] {
-  --ground: #0b0b0b; --pane: #151515; --ink: #ececec; --ink-2: #a3a3a3; --ink-3: #8f8f8f;
-  --line: rgba(255, 255, 255, 0.08); --btn: #ececec; --on-btn: #111; color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -135,7 +131,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 .agents { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 56px); padding: clamp(28px, 4vw, 60px); align-items: center; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
 .list li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink-2); display: flex; gap: 12px; }
-.list li::before { content: "›"; color: var(--ink-3); }
+.list li::before { content: "›" / ""; color: var(--ink-3); }
 .term { background: #070708; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; min-width: 0; }
 .term pre { margin: 0; padding: 22px; overflow-x: auto; font: 400 13px/1.75 var(--f-mono); color: #d4d4d4; }
 .term .c { color: #7d7d7d; }
@@ -145,7 +141,7 @@ body { transition: background-color .4s ease, color .4s ease; }
 .get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(24px, 4vw, 56px); padding: clamp(28px, 4vw, 60px); align-items: start; }
 .code { background: var(--line); border-radius: 12px; min-width: 0; }
 .code pre { margin: 0; padding: 20px 22px; overflow-x: auto; font: 400 13px/1.75 var(--f-mono); }
-.code .c { color: var(--ink-3); }
+.code .c { color: var(--ink-2); }
 .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
 .tabs button { all: unset; cursor: pointer; padding: 7px 14px; border-radius: 999px; font-size: 14px; color: var(--ink-2); }
 .tabs button[aria-selected="true"] { background: var(--line); color: var(--ink); }
@@ -170,6 +166,7 @@ body { transition: background-color .4s ease, color .4s ease; }
   .orb { width: 42px; height: 42px; }
 }
 @media (max-width: 1100px) {
+  .agents, .get { grid-template-columns: minmax(0, 1fr); }
   .hero { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; }
   .intro { padding: 28px 24px; gap: 20px; }
   .stage { height: min(78vh, 66vw); }
@@ -298,7 +295,8 @@ git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 scripts/vendor-zed.sh
 scripts/vendor-gpui-component.sh
-scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in target/release</span></pre>
+<span class="c"># the .app and DMG land in target/release</span>
+scripts/bundle-macos.sh release</pre>
     </div>
   </div>
 </section>
@@ -362,7 +360,8 @@ scripts/bundle-macos.sh release   <span class="c"># the .app and DMG land in tar
     // The browser picked the first picture by the system's appearance; from
     // here the script chooses, so the <source> goes.
     const first = $('#first source');
-    if (first) { if (front.currentSrc.includes(next.replace(/\.webp$/, ''))) put(front, next); first.remove(); }
+    // mode was read from the same query, so `next` is the picture it chose.
+    if (first) { put(front, next); first.remove(); }
     if (front.getAttribute('src') === next) $('#shotlink').href = next;
     if (front.getAttribute('src') !== next) {
       back.onload = () => {
