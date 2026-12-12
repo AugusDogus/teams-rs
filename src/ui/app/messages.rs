@@ -1607,6 +1607,11 @@ impl AppRoot {
         // The day at the top, from where the rows were painted last frame;
         // this frame's rows note themselves afresh.
         let top_day = self.top_day_label(pane);
+        // Shown only while the list scrolls, held and faded with its
+        // scrollbar, so at rest the line under it is whole (Augie,
+        // 2026-12-12).
+        let day_shown = chat!(self).transcript_bar.shown(std::time::Instant::now());
+        let day_pinned = top_day.is_some();
         chat!(self).row_spans.borrow_mut().clear();
         // The thread panel slides open like the sidebar; frames keep coming
         // through `frame_expected` while the tween is live. In a window too
@@ -1809,14 +1814,14 @@ impl AppRoot {
                     // The day of what is at the top, once its divider has
                     // scrolled away: a heading gives the time alone, and
                     // this says of which day.
-                    .children(top_day.clone().map(|day| {
+                    .children(top_day.clone().filter(|_| day_shown > 0.0).map(|day| {
                         // A pill by itself, with no band or rule of its
                         // own under the header's: the messages scroll
                         // behind it.
                         // (On the glass the message box and the menus
                         // are made of: what is behind it shows through,
                         // blurred.)
-                        div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().child(
+                        div().absolute().top(px(6.)).left_0().right_0().flex().justify_center().opacity(day_shown).child(
                             t.glass_chip(div())
                                 .h(px(22.))
                                 .px(px(10.))
@@ -1851,6 +1856,28 @@ impl AppRoot {
                         .size_0()
                     })
                     .child(crate::ui::scrollbar::vertical(&target, &chat!(self).transcript_bar))
+                    // After the bar has seen this frame's scroll: where the
+                    // day's pill should now show otherwise than it was drawn,
+                    // one more frame (a scroll repaints the list alone).
+                    .when(day_pinned, |d| {
+                        let app = cx.entity().downgrade();
+                        let bar = chat!(self).transcript_bar.clone();
+                        d.child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                move |_, _, window, _| {
+                                    if (bar.shown(std::time::Instant::now()) - day_shown).abs() > 0.01 {
+                                        let app = app.clone();
+                                        window.on_next_frame(move |_, cx| {
+                                            app.update(cx, |_, cx| cx.notify()).ok();
+                                        });
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .size_0(),
+                        )
+                    })
                     // Under the lightbox the toast is drawn by the lightbox
                     // itself, above its backdrop.
                     .children(if self.lightbox.is_none() { self.render_toast(composer_h, cx) } else { None })

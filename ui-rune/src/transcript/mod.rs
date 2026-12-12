@@ -225,10 +225,17 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             // The day of what is at the top, once its divider has
             // scrolled away: a heading gives the time alone, and this
             // says of which day. A pill by itself, on what floats, with
-            // no band of its own: the messages scroll behind it.
+            // no band of its own: the messages scroll behind it. Shown
+            // only while they do, held and faded with the scrollbar, so
+            // at rest the line under it is whole (Augie, 2026-12-12).
             if let Some(day) = &s.ui.transcript.top_day[pane.ix()] {
-                let pill = crate::chrome::floating(&t, parts::day_pill(day, &t).key("top-day"));
-                area = area.child(hrow().pin(Some(0.0), Some(6.0), Some(0.0), None).justify_center().child(pill).inert());
+                let mut pill = crate::chrome::floating(&t, parts::day_pill(day, &t).key("top-day"));
+                if let Some(bar) = s.ui.scrollbars.get(surface) {
+                    pill = pill.live_opacity(&bar.opacity);
+                }
+                // Keyed: the jump button coming in before it would
+                // otherwise make it anew, faded in from nothing.
+                area = area.child(hrow().key("top-day-row").pin(Some(0.0), Some(6.0), Some(0.0), None).justify_center().child(pill).inert());
             }
             // Out of the list's clip: who reacted, over their chip.
             area.children(crate::reactions::chips::people_list(s, pane, &t))

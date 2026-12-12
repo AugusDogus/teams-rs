@@ -64,6 +64,14 @@ impl ScrollbarState {
         Rc::new(Self { always_shown: true, ..Self::default() })
     }
 
+    /// How much of the bar shows at `now`, 0 to 1, from the last paint's
+    /// scroll: what else comes and goes with scrolling follows it (the
+    /// transcript's day pill).
+    pub fn shown(&self, now: Instant) -> f32 {
+        let since = self.last_scroll.get().map(|last| now.saturating_duration_since(last));
+        opacity(since, self.hovered.get(), self.grab_offset.get().is_some())
+    }
+
     /// Note the current scroll offset and range, starting the reveal timer
     /// when the offset moved while the range stayed put (a scroll). The first
     /// observation only seeds the baseline, so a transcript that opens
@@ -348,6 +356,18 @@ mod tests {
         assert_eq!(opacity(Some(HOLD + FADE * 10), true, false), 1.0);
         assert_eq!(opacity(Some(HOLD + FADE * 10), false, true), 1.0);
         assert_eq!(opacity(None, false, true), 1.0);
+    }
+
+    #[test]
+    fn what_comes_with_scrolling_is_shown_as_the_bar_is() {
+        let state = ScrollbarState::default();
+        let start = Instant::now();
+        assert_eq!(state.shown(start), 0.0, "at rest");
+        state.observe(px(4_000.0), px(5_600.0), start);
+        state.observe(px(3_880.0), px(5_600.0), start);
+        assert_eq!(state.shown(start), 1.0, "as it scrolls");
+        assert_eq!(state.shown(start + HOLD - Duration::from_millis(1)), 1.0, "held");
+        assert_eq!(state.shown(start + HOLD + FADE), 0.0, "faded");
     }
 
     #[test]

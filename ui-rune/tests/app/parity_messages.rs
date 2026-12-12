@@ -502,6 +502,38 @@ fn a_days_label_is_a_pill_on_its_rule_and_stays_at_the_top_once_the_rule_has_scr
     assert!((label.rect[0] + label.rect[2] / 2.0 - (divider.rect[0] + divider.rect[2] / 2.0)).abs() < 1.0, "in the rule's middle");
 }
 
+/// `secs` of frames, sixty a second.
+fn frames(rt: &mut Runtime<Teams>, secs: f64) {
+    for _ in 0..(secs * 60.0).round() as usize {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_days_pill_shows_only_while_the_transcript_scrolls_and_fades_with_its_scrollbar() {
+    use teams_rune::scrollbar::{FADE, HOLD};
+    let mut rt = scene("showcase");
+    frames(&mut rt, 0.1);
+    // At rest the line under it is whole (Augie, 2026-12-12: the pill sat
+    // over the top message of every still).
+    assert_eq!(element(&rt, "top-day").opacity, 0.0, "hidden at rest");
+    let (x, y) = rt.find("pane-main").unwrap_or_default();
+    rt.pointer_move(x, y);
+    rt.wheel(x, y, 120.0);
+    frames(&mut rt, 2.0 / 60.0);
+    // One element throughout: the jump button coming in before it doesn't
+    // make it anew, faded in from nothing.
+    assert_eq!(element(&rt, "top-day").opacity, 1.0, "shown as the scroll starts");
+    frames(&mut rt, 0.1);
+    let pill = element(&rt, "top-day");
+    assert_eq!(words(&rt, &pill), "Oct 28, 2025");
+    assert_eq!(pill.opacity, 1.0, "shown while scrolled");
+    frames(&mut rt, HOLD - 0.15);
+    assert_eq!(element(&rt, "top-day").opacity, 1.0, "held");
+    frames(&mut rt, 0.15 + FADE + 0.05);
+    assert_eq!(element(&rt, "top-day").opacity, 0.0, "faded with the scrollbar");
+}
+
 /// Scene `name` in a window `size`, settled.
 fn scene_sized(name: &str, size: (f32, f32)) -> Runtime<Teams> {
     let make = testing::scenes().iter().find(|(n, _)| *n == name).map(|(_, f)| *f).unwrap_or_else(|| panic!("no {name} scene"));
