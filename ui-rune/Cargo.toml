@@ -95,6 +95,10 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["net", "io-util", "macros"] }
 tokio-tungstenite = "0.24"
 
+# tear's host helper (examples/tear.rs: the window driven through seeded
+# orders of actions; scripts/tear.sh runs it).
+tear-host = { git = "https://github.com/anomalyco/tear", rev = "0261c0888f33ab2eee27bf56910f56ae65d57de7" }
+
 # A stand-in FileChooser portal served over a socket pair, for the
 # picker's test (never the desktop's portal).
 [target.'cfg(target_os = "linux")'.dev-dependencies]

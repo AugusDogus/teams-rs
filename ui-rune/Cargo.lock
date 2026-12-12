@@ -7188,6 +7188,7 @@ dependencies = [
  "teams-desktop",
  "teams-mcp",
  "teams-model",
+ "tear-host",
  "tokio",
  "tokio-tungstenite",
  "uuid",
@@ -7207,6 +7208,26 @@ dependencies = [
  "log",
  "wasmtime",
  "wide 1.7.1",
+]
+
+[[package]]
+name = "tear-host"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0261c0888f33ab2eee27bf56910f56ae65d57de7#0261c0888f33ab2eee27bf56910f56ae65d57de7"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tear-protocol",
+]
+
+[[package]]
+name = "tear-protocol"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0261c0888f33ab2eee27bf56910f56ae65d57de7#0261c0888f33ab2eee27bf56910f56ae65d57de7"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

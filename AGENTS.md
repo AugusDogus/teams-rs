@@ -22,6 +22,15 @@ Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
   test group. See [the Rune guide](ui-rune/docs/app.md#guarded-live-check).
 - For calls and meetings, start with `scripts/callharness/README.md`. The
   harness uses dedicated test accounts.
+- `scripts/tear.sh` runs the window under tear
+  (github.com/anomalyco/tear): its host, `ui-rune/examples/tear.rs`, lets
+  tear pick what a reader does next in seeded orders against the headless
+  window, check what must hold after every step, and cut a failure down to
+  a few steps with a token that runs it again
+  (`scripts/tear.sh --replay <token>`). A bug that needs an order of
+  events or a window size is its to find: add the actions and the rule to
+  the host before writing one more test at one size. See
+  [the Rune guide](ui-rune/docs/app.md#tear).
 
 ## What this is
 
@@ -573,7 +582,12 @@ after it ("guard empty visible clip band in paint_text_field", #3573),
 and the pin is now that commit, 73e878f, with spelling back on.
 `a_restored_drafts_pictures_come_into_a_narrow_window_of_any_height_and_it_draws_on`
 in `draft_feed.rs` is the afternoon's crash, and failed with its panic
-at the old pin.
+at the old pin. The sweep by hand understated it: tear's first test
+(`ui-rune/examples/tear.rs`, the same evening), built against the old
+pin, went down in eleven seeds of eleven within a few dozen trials each,
+at 720 by 562 and 560 by 547 too, at the step where the staged pictures
+go (start, insert the draft, restart), with no files coming from the
+feed at all.
 
 The address and token are in Settings, Agents, kept as `draft-feed.url`
 and `draft-feed.token` (0600) beside `session.json`;

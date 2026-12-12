@@ -224,6 +224,16 @@ Retired after the 07c369b bump, rune's own now:
 
 Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayland file drop, the quit crash on the video-completion thread) are in `plan.md` §1.2 and the parity reports. Inline images in message text are ours since rune's `inline_icon` (the emoji row above), the composer's emoji pictures since `composer::art` (its row), and the Wayland file drop and the quit's video since `file_drop` and `quit` (their rows).
 
+## tear
+
+`scripts/tear.sh` runs the window under [tear](https://github.com/anomalyco/tear) on the build machine. tear picks a sequence of actions from a seed, sends each to a host, checks the test's rules after every step, shrinks a failing sequence and prints a replay token. `scripts/tear.sh --replay <token>` runs one failure again, `--runs N`, `--seed N` and `--time 10m` are tear's own, and the exit code is tear's (0 pass, 1 a failure found).
+
+The host is `examples/tear.rs`, built with `cargo build --example tear`. It wraps one headless `Runtime<Teams>` on a thread of its own, since tear wants an app it can send between threads. A panic ends that thread and becomes the failure `assert:no-panic` with the panic's words and place. `tear-host` is a dev-dependency pinned to a revision, and the script installs the `tear` command at the same revision into the build cache's volume.
+
+The first test, `draft-box`, is a draft with five pictures and its box. Its actions are a start at a drawn window size (five widths, heights 300 to 700), a resize, the draft inserted, a restart (the box keeps its words and loses its pictures), the feed's files arriving, a paste and the caret to either end. Its rules are no panic, the box inside its pane, and no picture token without a picture unless the box is owed its files or has asked the reader. Built against rune `fac59e4` it found the crash of 2026-12-11 in eleven seeds of eleven, each shrunk to three or four steps.
+
+To add ground, add actions to `Action`, offer them in `choices`, and state the rule in `check` from what `Snap` shows. Keep drawn ranges small. A test that has never failed proves nothing: break the code or pin the old revision once and see the rule fire. tear's fake services (a stand-in HTTP server per service, each request answered by the test) are not used yet; the draft feed is the first one to move to them. tear cannot order Tokio's tasks, so races inside the client are outside it.
+
 ## Rune bumps
 
 ### 73e878f, 2026-12-11
