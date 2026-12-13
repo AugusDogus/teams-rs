@@ -283,11 +283,11 @@ Earlier rune gaps (client-drawn frame, secondary press-down, inline images, Wayl
 
 ## tear
 
-`scripts/tear.sh` runs the window under [tear](https://github.com/anomalyco/tear) on the build machine. tear picks a sequence of actions from a seed, sends each to a host, checks the test's rules after every step, shrinks a failing sequence and prints a replay token. `scripts/tear.sh --replay <token>` runs one failure again, `--runs N`, `--seed N` and `--time 10m` are tear's own, and the exit code is tear's (0 pass, 1 a failure found).
+`scripts/tear.sh` runs the window under [tear](https://github.com/anomalyco/tear) on the build machine. tear picks a sequence of actions from a seed, sends each to a host, checks the test's rules after every step, shrinks a failing sequence and prints a replay token. Run `scripts/tear.sh --test NAME --replay TOKEN` to reproduce a failure. The script forwards `--runs N`, `--seed N` and `--time 10m` and returns tear's exit code (0 for success, 1 for a failure).
 
 The host is `examples/tear.rs`, built with `cargo build --example tear`. It wraps one headless `Runtime<Teams>` on a thread of its own, since tear wants an app it can send between threads. A panic ends that thread and becomes the failure `assert:no-panic` with the panic's words and place. `tear-host` is a dev-dependency pinned to a revision, and the script installs the `tear` command at the same revision into the build cache's volume.
 
-Choose a test with `--test NAME`. Use the same name with `--replay TOKEN`. The following negative controls intentionally fail. Replay with the same `--bug-name`, then replace that flag and its value with `--fixed` to check the same sequence without the fault.
+The following negative controls intentionally fail. Replay with the same `--bug-name`, then replace that flag and its value with `--fixed` to check the same sequence without the fault.
 
 | Test | What it checks | Fault to inject with `--bug-name` |
 |---|---|---|
@@ -306,8 +306,10 @@ Normal quit queues drafts changed since the last three-second save before draini
 ## Offline inspection and service tests
 
 - Run `scripts/rune-inspect.py` after a release build. It opens an offline fixture with a private stdin inspect socket and a virtual clock. It checks quote paste and undo, mentions, stash navigation, draft switching, settings search and one wheel notch across chat switches. Use `--scene compose` for one check or `--snap-dir NEW_DIR` for the final frames. The app accepts inspection only on headless fixture launches. Use a private compositor for native clipboard and platform checks.
+- Check single-notch travel with the virtual clock. With a wall-clock inspection session, the first frame after an idle interval can include the entire glide. In a private Xvfb window the glide shows intermediate frames, but one synthetic XTEST wheel click can move 240 points. Rune `314b793`'s [X11 input handler](https://github.com/anomalyco/rune/blob/314b7938eebae0e3aaa25ac389c5fc439790e7c0/vendor/winit/src/platform_impl/linux/x11/event_processor.rs#L1187-L1236) converts both the press and release of an unflagged wheel button into a scroll. Physical scroll axes have their own path. Do not halve native wheel distances based on this synthetic click.
 - Run `scripts/rune-snap-all.sh --smoke` for a small layout check and `scripts/rune-snap-all.sh --sweep` for every fixture in both themes at three sizes and scales. Append scene names for a focused run. The sweep checks the element tree, including viewport bounds of active menus, dialogs, toolbars and composer fields. Follow its snapshot command to inspect a failure. Pixel appearance still needs visual review.
 - Run `scripts/remote-build.sh --rune test --locked teams_stub` for message pages and deltas, first-chat creation, observer refusal and forwarding with partial failure and retry. The dev-only `test-service` constructor uses an invented identity and a loopback HTTP proxy with redirects disabled. It reads no real session. Keep the separate Trouter client off. Neither these tests nor tear control Tokio scheduling.
+- Run `scripts/remote-build.sh --rune test --locked quitting_during_an_http_send` to check interrupted delivery. A local server reads the complete message request and withholds its response. The app quits, drains its writer and reopens the private cache in a second process. The message must be present once as a draft with no automatic retry.
 
 ## Desktop updates
 

@@ -145,6 +145,88 @@ mod tests {
     }
 
     #[test]
+    fn quitting_during_an_http_send_restores_one_draft_without_retrying() {
+        draft_profile(|| {
+            let network = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("test runtime");
+            network.block_on(restart_during_send());
+        });
+    }
+
+    async fn restart_during_send() {
+        use teams_core::api::{Mode, TeamsClient};
+
+        const WORDS: &str = "awaiting confirmation";
+        let pane = Pane::Main;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback listener");
+        let client = TeamsClient::test_service(listener.local_addr().unwrap().port(), Mode::Live).expect("synthetic client");
+        let state = if store::persists() {
+            std::fs::create_dir(store::cache_root()).expect("save only to a fresh cache");
+            let mut state = testing::fixtures();
+            state.open(pane, testing::DESIGN_REVIEW, None);
+            state.composer_mut(pane).set_text(WORDS);
+            state.composer_changed(pane);
+            state.svc.cache = Cache::Disk(store::cache_root());
+            state
+        } else {
+            Teams::from_cache(Cache::Disk(store::cache_root()), None)
+        };
+        let network = tokio::runtime::Handle::current();
+        let state = testing::online_with(state, client, Role::Live, network.clone());
+        // Drive the actual Send button without starting any background sync.
+        let mut rt = testing::runtime_of(state, |s, cx| {
+            let look = crate::look::Look::install(&s.m.read().prefs, cx.system_dark());
+            crate::composer::view(s, Pane::Main, None, &look, &mut Vec::new())
+        });
+        assert_eq!(rt.state.open_id(pane).as_deref(), Some(testing::DESIGN_REVIEW));
+        assert_eq!(rt.state.composer(pane).text(), WORDS);
+        if !store::persists() {
+            assert!(rt.state.composer(pane).sending.is_none());
+            assert_eq!(network.metrics().num_alive_tasks(), 0, "a restored draft must not send itself");
+            let model = rt.state.m.read();
+            assert!(model.compose.message_stash.entries.is_empty());
+            let messages = model.panes[pane.ix()].conv.as_ref().unwrap().messages();
+            assert!(!messages.is_empty());
+            assert!(messages.iter().all(|m| !m.pending && !m.html.contains(WORDS)));
+            return;
+        }
+
+        let Backend::Online(online) = &mut rt.state.svc.backend else { panic!("missing fixture client") };
+        let (writer, thread) = Writer::start().expect("start the storage thread");
+        online.writer = Some(writer.clone());
+        testing::tap(&mut rt, "composer-send");
+        let (post, _unanswered) = tokio::time::timeout(std::time::Duration::from_secs(5), hold_message(&listener)).await.expect("message POST");
+        assert_eq!(post["conversationid"], testing::DESIGN_REVIEW);
+        assert_eq!(post["content"], format!("<p>{WORDS}</p>"));
+        assert_eq!(rt.state.composer(pane).text(), "");
+        assert!(rt.state.composer(pane).sending.is_some());
+        rt.state.persist_sidebar();
+        rt.state.persist_messages(pane);
+        rt.state.persist_drafts();
+        rt.update(crate::quit::on_quit);
+        writer.finish(thread).expect("drain the storage thread");
+    }
+
+    /// Read the whole POST, keeping the connection open without a reply.
+    async fn hold_message(listener: &tokio::net::TcpListener) -> (serde_json::Value, tokio::net::TcpStream) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut lines = BufReader::new(&mut socket).lines();
+        let path = "/api/chatsvc/amer/v1/users/ME/conversations/19%3Afx-design-review%40thread.v2/messages";
+        assert_eq!(lines.next_line().await.unwrap().unwrap(), format!("POST http://{}{path} HTTP/1.1", listener.local_addr().unwrap()));
+        let mut length = None;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.is_empty() { break; }
+            if let Some((name, value)) = line.split_once(':') && name.eq_ignore_ascii_case("content-length") {
+                length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; length.expect("message length")];
+        lines.into_inner().read_exact(&mut body).await.unwrap();
+        (serde_json::from_slice(&body).expect("message JSON"), socket)
+    }
+
+    #[test]
     fn pending_messages_survive_process_restart() {
         draft_profile(|| {
             if !store::persists() {
