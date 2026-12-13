@@ -9,7 +9,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, SegmentedMetrics};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, SegmentedMetrics};
 use teams_model::calendar::{self as cal, CalView, WEEKDAY_LETTERS};
 
 use crate::icons;
@@ -98,20 +98,19 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
     let said = if conflicts == 1 { "1 conflict".to_owned() } else { format!("{conflicts} conflicts") };
     let roomy = width >= 860.0;
     let conflict = (conflicts > 0 && roomy).then(|| {
-        k.interactive(row().h(26.0).px(9.0).gap(5.0).items_center().radius(7.0))
-            .key("cal-conflicts")
-            .role("button")
-            .label(said.clone())
+        let warning = t.warning;
+        Button::new(if width >= 1040.0 { said.clone() } else { conflicts.to_string() })
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Regular)
+            .icon(&icons::INFO)
+            .skin_with(move |skin| skin.ink(warning))
             .help("Meetings that share a time: see them in the agenda")
-            .child(rune::icon(&icons::INFO, 13.0).color(t.warning))
-            // (In words where the bar has the room; the number alone
-            // before that, so the space that moves the window stays.)
-            .child(rune::text(if width >= 1040.0 { said.clone() } else { conflicts.to_string() }).font(k.ty.small).color(t.warning))
             .on_press(|s: &mut Teams| {
                 if !s.m.read().prefs.calendar_agenda_open.unwrap_or(false) {
                     s.toggle_calendar_agenda();
                 }
             })
+            .build(k).key("cal-conflicts").label(said.clone())
     });
     let agenda_tip = match (open, conflicts) {
         (true, _) => "Hide agenda (A)".to_owned(),
@@ -125,7 +124,7 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .expanded(open)
         .on_press(|s: &mut Teams| s.toggle_calendar_agenda()).build(k).key("cal-agenda-toggle").label("Calendar agenda");
     let agenda = row().items_center().gap(4.0).child(agenda)
-        .children((!roomy && conflicts > 0).then(|| rune::text(said).key("cal-agenda-conflicts").font(k.ty.small).color(t.warning)));
+        .children((!roomy && conflicts > 0).then(|| Badge::new(said).variant(BadgeVariant::Warning).build(k).key("cal-agenda-conflicts")));
     let list = {
         let button = IconButton::new(&icons::SLIDERS)
             .variant(IconButtonVariant::GhostMuted)

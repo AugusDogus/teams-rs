@@ -6,7 +6,7 @@
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
 use rune::{Cursor, El, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Keybind, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use super::card::shown_subject;
@@ -283,24 +283,16 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                     let when = when_words(&event, more, nested, now);
                     let open = series.is_some() && find.expanded == series;
                     let unfold = series.filter(|_| more > 0).map(|series| {
-                        row()
-                            .key(format!("calendar-series-{index}"))
-                            .role("button")
-                            .label(format!("{more} more"))
-                            .h(22.0)
-                            .px(7.0)
-                            .gap(4.0)
-                            .items_center()
-                            .radius(6.0)
-                            .border(1.0, t.border_strong)
-                            .hover(t.overlay_strong)
-                            .cursor(Cursor::Pointer)
-                            .child(text(format!("{more} more")).font(rune::TextStyle::new(11.5, 400.0)).color(t.secondary))
-                            .child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(t.tertiary))
+                        Button::new(format!("{more} more"))
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .expanded(open)
+                            .trailing_with(move |ink| icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(ink))
                             .on_press(move |s: &mut Teams| {
                                 let expanded = &mut s.ui.cal.find.expanded;
                                 *expanded = (expanded.as_ref() != Some(&series)).then(|| series.clone());
                             })
+                            .build(k).key(format!("calendar-series-{index}"))
                     });
                     // (An occurrence under its series is its day and time alone.)
                     let title = (!nested).then(|| {

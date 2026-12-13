@@ -13,6 +13,7 @@
 
 use chrono::NaiveDateTime;
 use rune::{Color, Cursor, Drag, El, Phase, PointerPress, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, CalDrag, CardTint, Released, Room};
 
@@ -197,13 +198,12 @@ fn answer_mark(e: &EventVm, past: bool, t: &Look) -> El {
 /// sheet's Join opens. On one you declined it stands back, outlined.
 fn join_pill(e: &EventVm, url: String, declined: bool, t: &Look) -> El {
     let subject = e.subject.clone();
-    let pill = row().key(format!("evj-{}", e.id)).role("button").label("Join").h(18.0).px(7.0).items_center().radius(5.0).cursor(Cursor::Pointer);
-    let pill = if declined {
-        pill.border(1.0, t.border_strong).hover(t.overlay).child(text("Join").font(ts(11.0, 600.0)).color(t.secondary))
-    } else {
-        pill.fill(t.accent).hover(t.on_accent.alpha(0.12)).child(text("Join").font(ts(11.0, 600.0)).color(t.on_accent))
-    };
-    pill.on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
+    Button::new("Join")
+        .variant(if declined { ButtonVariant::Outline } else { ButtonVariant::Submit })
+        .control_size(ControlSize::Mini)
+        .on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
+        .build(&t.kit)
+        .key(format!("evj-{}", e.id))
 }
 
 /// An event's card at `at` in day column `day_col` (`colw` points wide) of

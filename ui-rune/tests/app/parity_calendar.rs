@@ -794,7 +794,8 @@ fn k17_the_top_bar_counts_the_conflicts_in_the_days_shown_and_opens_the_agenda()
     assert!(conflicts > 0, "the fixture week has meetings that share a time");
     let said = if conflicts == 1 { "1 conflict".to_owned() } else { format!("{conflicts} conflicts") };
     assert!(narrow.find("cal-conflicts").is_none());
-    assert_eq!(text_of(&narrow, "cal-agenda-conflicts"), said);
+    assert_eq!(label_of(&narrow, "cal-agenda-conflicts"), said);
+    assert_eq!(element(&narrow, "cal-agenda-conflicts").role, "status");
     // With room, a count of its own beside the way to the agenda.
     let mut rt = testing::runtime_sized(fx::shown(CalView::WorkWeek), (1280.0, 800.0));
     settle(&mut rt);
