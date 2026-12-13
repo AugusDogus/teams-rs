@@ -1,9 +1,12 @@
 //! The GPUI-style Linux caption buttons and compositor resize handles.
 
-use rune::{Color, Cx, El, ResizeEdge, Shadow, TiledEdges, Tx, el, row};
+use rune::{Cx, El, Tx, el, row};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{Color, ResizeEdge, Shadow, TiledEdges};
 
 use crate::{icons::component, look::Look, sidebar::icon_button, state::Teams};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
     if cfg!(target_os = "linux") {
         app.window_options(rune::WindowOptions::default().borderless(true).transparent(true))
@@ -13,6 +16,10 @@ pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
 }
 
 pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
+    // The site positions its fullscreen toggle in the caption area.
+    if cfg!(target_arch = "wasm32") {
+        return Some(el().size(48.0, 26.0));
+    }
     if !cfg!(target_os = "linux") || cx.is_full_screen() {
         return None;
     }
@@ -33,6 +40,12 @@ pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
         .children((actions.close != Some(false)).then(|| button("wc-close", "Close", &component::WINDOW_CLOSE, Tx::close_window))))
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn wrap(_: &Teams, _: &Cx<Teams>, _: &Look, content: El) -> El {
+    content
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
     if !cfg!(target_os = "linux") || !crate::native_window::has_native_window(s.m.win()) || cx.is_maximized() || cx.is_full_screen() {
         return content;
@@ -54,6 +67,7 @@ pub fn wrap(s: &Teams, cx: &Cx<Teams>, t: &Look, content: El) -> El {
         .child(resize_edges(tiled))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn resize_edges(TiledEdges { top, right, bottom, left, .. }: TiledEdges) -> El {
     let edge = |key: &str, direction, [l, t, r, b]: [Option<f32>; 4]| {
         el().key(key).pin(l, t, r, b).window_resize(direction).a11y_hidden()

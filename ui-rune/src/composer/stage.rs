@@ -111,24 +111,30 @@ impl Teams {
     /// files each to their strip. Those that can't be read, or are over
     /// 250 MB, are named in a passing toast (the GPUI app's status).
     pub fn stage_files(&mut self, pane: Pane, paths: &[PathBuf]) {
-        let first = self.composer(pane).staged.images.len();
         let mut skipped: Vec<String> = Vec::new();
-        for path in paths {
+        self.stage_selected(pane, paths.iter().filter_map(|path| {
             let name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned).unwrap_or_else(|| "file".into());
             let too_big = std::fs::metadata(path).map(|m| m.len() > MAX_FILE).unwrap_or(false);
             let Some(bytes) = (!too_big).then(|| std::fs::read(path).ok()).flatten() else {
                 skipped.push(name);
-                continue;
+                return None;
             };
-            if is_picture(path) {
+            Some((name, bytes))
+        }));
+        if !skipped.is_empty() {
+            self.show_toast(pane, format!("Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.", skipped.join(", ")));
+        }
+    }
+
+    pub(crate) fn stage_selected(&mut self, pane: Pane, files: impl Iterator<Item = (String, Vec<u8>)>) {
+        let first = self.composer(pane).staged.images.len();
+        for (name, bytes) in files {
+            if is_picture(Path::new(&name)) {
                 self.stage_image(pane, bytes, name);
             } else {
                 let anonymise = self.m.read().prefs.anonymise_file_names;
                 self.composer_mut(pane).staged.files.push(StagedFile { bytes: bytes.into(), name: StagedName::new(name, anonymise) });
             }
-        }
-        if !skipped.is_empty() {
-            self.show_toast(pane, format!("Couldn't stage {}: unreadable, or over 250 MB (the limit here for now). Nothing else changed.", skipped.join(", ")));
         }
         self.insert_image_tokens(pane, first);
         self.show_staged(pane);
@@ -367,6 +373,10 @@ impl Teams {
     pub fn attach(&mut self, pane: Pane, tx: &mut Tx) {
         if self.open_id(pane).is_none() {
             return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(chat) = self.open_id(pane) {
+            return crate::web::Pick::Attach(pane, chat).open(self);
         }
         self.pick_files("Attach", tx, move |s: &mut Teams, picked, _| s.on_attach_files_picked(pane, picked));
     }

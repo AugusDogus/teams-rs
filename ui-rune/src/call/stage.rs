@@ -126,7 +126,12 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     let Tile { name, id, user_id, is_me, muted, ring, video } = tile;
     let k = &t.kit;
     // Over a picture the name is white on its dark wash, whatever the theme.
-    let (ink, quiet) = if video.is_some() { (k.c.white, k.c.white.alpha(0.75)) } else { (t.text, t.secondary) };
+    let sending = is_me && s.m.read().call.call.as_ref().is_some_and(|c| c.camera);
+    let screen = || el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(k.radius.xl - 2.0);
+    let picture = video.map(|v| screen().native_surface(&v.surface, SurfaceFit::Fill));
+    #[cfg(target_arch = "wasm32")]
+    let picture = if sending { s.camera_frame().map(|frame| screen().child(frame)) } else { picture };
+    let (ink, quiet) = if picture.is_some() { (k.c.white, k.c.white.alpha(0.75)) } else { (t.text, t.secondary) };
     // Kept inside the tile: a long name is cut short with an ellipsis,
     // "(You)" and the microphone's mark stay (each row gives its width to
     // what can't shrink first, the name taking what is left).
@@ -145,10 +150,8 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
     }
     let label = row().max_w(layout.w - 20.0).min_w(0.0).px(6.0).gap(6.0).items_center().child(label).children(muted.then(|| icon(&icons::MIC_OFF, 13.0).key(format!("call-tile-muted-{id}")).color(k.c.danger.icon)));
     let base = el().key(format!("call-tile-{id}")).size(layout.w, layout.h()).radius(k.radius.xl).fill(k.c.bg_deep).border(2.0, t.border).clip_rounded(k.radius.xl);
-    let body = match video {
-        Some(v) => base
-            // Inside the tile's border, carrying its inner radius.
-            .child(el().key(format!("call-tile-video-{id}")).pin(Some(2.0), Some(2.0), Some(2.0), Some(2.0)).radius(k.radius.xl - 2.0).native_surface(&v.surface, SurfaceFit::Fill))
+    let body = match picture {
+        Some(frame) => base.child(frame)
             .child(row().pin(Some(10.0), None, None, Some(8.0)).py(3.0).radius(k.radius.sm).fill(Color::BLACK.alpha(0.55)).child(label)),
         None => {
             let picture = user_id.as_ref().and_then(|u| s.m.read().media.picture(&Pic::Avatar(u.clone())));
@@ -158,7 +161,6 @@ pub fn tile_el(s: &Teams, tile: Tile, layout: &TileLayout, t: &Look) -> El {
         }
     };
     // Our camera's background's state, while the camera is on.
-    let sending = is_me && s.m.read().call.call.as_ref().is_some_and(|c| c.camera);
     let body = body.children(sending.then(|| crate::call::prejoin::background_pill(s, &s.camera_background(), true, t)).flatten());
     // The ring over the hairline, lit while they talk.
     let lit = el().key(format!("call-tile-ring-{id}")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(k.radius.xl).border(2.0, t.accent).inert();

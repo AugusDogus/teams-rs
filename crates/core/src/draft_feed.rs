@@ -10,6 +10,7 @@
 //! address and nowhere else.
 
 use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 /// Where a feed is and what lets this app read it.
@@ -171,6 +172,12 @@ impl Source {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn request(&self, _: reqwest::Method, _: reqwest::Url) -> Result<reqwest::RequestBuilder, Failure> {
+        Err(Failure::Unreachable("Draft feeds require the desktop app".into()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn request(&self, method: reqwest::Method, url: reqwest::Url) -> Result<reqwest::RequestBuilder, Failure> {
         let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| Failure::Unreachable(e.to_string()))?;
         let request = client.request(method, url);

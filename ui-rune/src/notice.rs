@@ -15,7 +15,6 @@
 //! level) and Settings' own controls apply in the window and are kept as
 //! `Teams::prefs_keep` says.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use rune::{El, Tx, col, row, text};
@@ -132,6 +131,9 @@ impl Held {
     /// this reason: that it didn't happen, why, and where to make it.
     pub fn notice(self, what: &str) -> String {
         match self {
+            #[cfg(target_arch = "wasm32")]
+            Held::Offline => format!("{what} requires a connected account. Open the desktop app to do this."),
+            #[cfg(not(target_arch = "wasm32"))]
             Held::Offline => format!("{what} wasn't sent: this window is offline, showing teams-client's cache, so nothing changed."),
             Held::Observer => {
                 format!("{what} wasn't sent: this copy is read-only beside teams-client, so nothing changed. Make the change in teams-client.")
@@ -205,7 +207,7 @@ impl Teams {
         done: impl FnOnce(&mut Teams, anyhow::Result<T>, &mut Tx) -> bool + Send + 'static,
     ) -> bool
     where
-        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+        F: crate::services::Request<Output = anyhow::Result<T>> + 'static,
         T: Send + 'static,
     {
         if let Some(why) = self.held(change) {

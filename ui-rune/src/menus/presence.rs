@@ -30,7 +30,11 @@ pub struct SignOut {
 
 impl Default for SignOut {
     fn default() -> SignOut {
-        SignOut { delete: Box::new(teams_core::auth::Session::delete), relaunch: Default::default() }
+        #[cfg(not(target_arch = "wasm32"))]
+        let delete = teams_core::auth::Session::delete;
+        #[cfg(target_arch = "wasm32")]
+        let delete = || anyhow::bail!("This demo uses sample data and has no session.");
+        SignOut { delete: Box::new(delete), relaunch: Default::default() }
     }
 }
 
@@ -89,17 +93,20 @@ impl PresenceDuration {
 
     /// When it lapses, RFC 3339 UTC, or `None` for "until reset".
     pub fn expires_at(self) -> Option<String> {
-        let at = match self {
-            PresenceDuration::UntilReset => return None,
-            PresenceDuration::Minutes(m) => chrono::Utc::now() + chrono::Duration::minutes(m as i64),
-            PresenceDuration::Today => end_of_local_date(chrono::Local::now().date_naive()),
+        self.deadline().map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+    }
+
+    fn deadline(self) -> Option<chrono::DateTime<chrono::Utc>> {
+        match self {
+            PresenceDuration::UntilReset => None,
+            PresenceDuration::Minutes(m) => Some(chrono::Utc::now() + chrono::Duration::minutes(m as i64)),
+            PresenceDuration::Today => Some(end_of_local_date(chrono::Local::now().date_naive())),
             PresenceDuration::ThisWeek => {
                 use chrono::Datelike as _;
                 let today = chrono::Local::now().date_naive();
-                end_of_local_date(today + chrono::Duration::days(i64::from(6 - today.weekday().num_days_from_monday())))
+                Some(end_of_local_date(today + chrono::Duration::days(i64::from(6 - today.weekday().num_days_from_monday()))))
             }
-        };
-        Some(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        }
     }
 }
 
@@ -135,12 +142,22 @@ impl Teams {
     pub fn set_my_availability(&mut self, availability: &'static str, duration: PresenceDuration) {
         self.ui.layers.presence_menu = None;
         self.ui.layers.duration_dialog = None;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().people.mine = Some(availability.into());
+            self.ui.web.availability_until = duration.deadline();
+            return;
+        }
         let expires = duration.expires_at();
         self.presence_write("Setting your status", move |client| async move { client.set_availability(availability, expires.as_deref()).await });
     }
 
     pub fn reset_my_availability(&mut self) {
         self.ui.layers.presence_menu = None;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.set_my_availability("Available", PresenceDuration::UntilReset);
+        }
         self.presence_write("Resetting your status", |client| async move { client.reset_availability().await });
     }
 
@@ -150,16 +167,32 @@ impl Teams {
         if let Some(m) = self.presence_menu_mut() {
             m.editing = false;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().people.my_note = (!note.is_empty()).then_some(note);
+            return;
+        }
         self.presence_write("Setting your status message", move |client| async move { client.publish_note(&note, None).await });
     }
 
     pub fn clear_status_message(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().people.my_note = None;
+            return;
+        }
         self.presence_write("Clearing your status message", |client| async move { client.publish_note("", None).await });
     }
 
     /// 1 is the office, 2 remote, 0 neither; a place set lapses at the end
     /// of the day.
     pub fn set_my_work_location(&mut self, location: u8) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.m.write().people.my_location = LOCATIONS.iter().find(|(code, _)| *code == location).map(|(_, label)| (*label).to_owned());
+            self.ui.web.location_until = if location == 0 { None } else { PresenceDuration::Today.deadline() };
+            return;
+        }
         let expires = (location != 0).then(|| end_of_local_date(chrono::Local::now().date_naive()).to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         self.presence_write("Setting your work location", move |client| async move { client.set_work_location(location, expires.as_deref()).await });
     }
@@ -191,7 +224,7 @@ impl Teams {
 
     fn presence_write<F>(&mut self, what: &'static str, request: impl FnOnce(std::sync::Arc<teams_core::api::TeamsClient>) -> F)
     where
-        F: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+        F: crate::services::Request<Output = anyhow::Result<()>> + 'static,
     {
         self.write(what, Change::Other, request, |s: &mut Teams, _, _| {
             s.refresh_presence();
@@ -397,10 +430,12 @@ fn status_submenu(t: &Look, rows: Rows, availability: Option<&str>) -> El {
         .child(rows.item(t, "presence-reset", "Reset status").on_press(|s: &mut Teams| s.reset_my_availability()))
 }
 
+const LOCATIONS: [(u8, &str); 2] = [(1, "Office"), (2, "Remote")];
+
 /// The office or remote, the current one ticked; and clearing it.
 fn location_submenu(t: &Look, rows: Rows, location: Option<&str>) -> El {
     let mut sub = chrome::menu(t).w(180.0);
-    for (code, words) in [(1u8, "Office"), (2u8, "Remote")] {
+    for (code, words) in LOCATIONS {
         let row = chrome::menu_choice(t, rows.item(t, format!("presence-location-{code}"), words), location == Some(words));
         sub = sub.child(row.on_press(move |s: &mut Teams| s.set_my_work_location(code)));
     }

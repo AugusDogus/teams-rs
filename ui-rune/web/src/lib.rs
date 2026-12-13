@@ -1,0 +1,314 @@
+//! The site mounts the desktop client's window. Only the backend changes:
+//! all conversations, calendars, calls and edits live in the fixture cache.
+mod camera;
+mod files;
+mod workspace;
+pub(crate) use files::Pick;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use crate::{History, Pane, Teams, cal_scenes, call, panel_scenes, scenes};
+use rune::{App, AppHandle};
+use teams_model::{AppView, calendar::CalView, theme::ThemePreference};
+use wasm_bindgen::prelude::*;
+
+pub(crate) struct Browser {
+    pub width: f32,
+    app: Option<AppHandle<Teams>>,
+    portraits_ready: bool,
+    camera: rune::Pixels,
+    pub backgrounds: HashMap<PathBuf, Vec<u8>>,
+    emoji: Option<Vec<u8>>,
+    pub availability_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub location_until: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        Self {
+            width: 1280.0,
+            app: None,
+            portraits_ready: false,
+            camera: rune::Pixels::from_rgba(1, 1, vec![0; 4]),
+            backgrounds: HashMap::new(),
+            emoji: None,
+            availability_until: None,
+            location_until: None,
+        }
+    }
+}
+
+pub fn compact(width: f32) -> bool {
+    width < 640.0
+}
+
+// Match the native preview's point size until there's room for a full window.
+pub fn scale(width: f32) -> f32 {
+    (width / if compact(width) { 432.0 } else { 1280.0 }).clamp(0.76, 1.0)
+}
+
+pub fn boot() -> Teams {
+    let mut s = cal_scenes::shown(CalView::Week);
+    // As in the app's call fixtures, permit local changes. The backend
+    // remains Offline and has no client, account, runtime or disk cache.
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    workspace::seed(&mut s);
+    // Load examples once. Dock navigation never replaces a visitor's changes.
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(include_str!("feed.json")).expect("demo draft feed"));
+    s.m.write().compose.message_stash.entries = serde_json::from_str(include_str!("../../tests/fixtures/drafts/stash.json")).expect("stash fixture");
+    let mut devices = call::scenes::fixture_devices();
+    devices.cameras = vec![call::link::Device { id: "default".into(), name: "Browser camera".into() }];
+    let mut roster = call::scenes::roster(&s, 6);
+    for person in &mut roster {
+        if let Some(id) = person.id.strip_prefix("8:orgid:")
+            && let Some(name) = s.m.read().sidebar.names.get(id)
+        {
+            person.name.clone_from(name);
+        }
+    }
+    let dialer = call::link::FakeDialer { devices, roster, ..Default::default() };
+    s.m.write().call.dialer = Some(Box::new(std::sync::Arc::new(dialer)));
+    s.m.write().prefs.own_bubbles = Some(false);
+    s.m.write().prefs.teams_in_sidebar = Some(false);
+    // Keep the composer readable over scrolled messages without backdrop blur.
+    s.m.write().prefs.glass_opacity = 100;
+    s.show_view(AppView::Chat);
+    s.open(Pane::Main, scenes::DESIGN_REVIEW, None);
+    s
+}
+
+impl Teams {
+    fn publish_pictures(&mut self) -> bool {
+        let changed = self.take_decoded_pictures();
+        if !self.ui.web.portraits_ready {
+            let model = self.m.read();
+            if !workspace::avatars().any(|(pic, _)| model.media.pending(&pic)) {
+                self.ui.web.portraits_ready = true;
+                return true;
+            }
+        }
+        changed
+    }
+
+    // In the browser there is no presence service to push the reset.
+    pub(crate) fn poll_sample_presence(&mut self, tx: &mut rune::Tx) -> bool {
+        let web = &mut self.ui.web;
+        if web.availability_until.is_none() && web.location_until.is_none() {
+            return false;
+        }
+        let now = chrono::Utc::now();
+        let mut changed = false;
+        if web.availability_until.take_if(|at| *at <= now).is_some() {
+            self.m.write().people.mine = Some("Available".into());
+            changed = true;
+        }
+        if web.location_until.take_if(|at| *at <= now).is_some() {
+            self.m.write().people.my_location = None;
+            changed = true;
+        }
+        if let Some(next) = web.availability_until.into_iter().chain(web.location_until).min() {
+            tx.wake_after((next - now).to_std().unwrap_or_default());
+        }
+        changed
+    }
+
+    fn resize_demo(&mut self, width: f32) {
+        if compact(width) != compact(self.ui.web.width) {
+            self.ui.shell.pane.set_open(!compact(width));
+            self.m.write().prefs.teams_in_sidebar = Some(compact(width));
+            self.refresh_sidebar();
+        }
+        self.ui.web.width = width;
+    }
+
+    fn appearance(&mut self, theme: &str, dark: bool) {
+        let prefs = &mut self.m.write().prefs;
+        prefs.theme = if dark { ThemePreference::Dark } else { ThemePreference::Light };
+        prefs.light_theme = Some(format!("builtin:{theme}:light"));
+        prefs.dark_theme = Some(format!("builtin:{theme}:dark"));
+    }
+
+    fn navigate(&mut self, page: &str) {
+        if compact(self.ui.web.width) {
+            self.ui.shell.pane.set_open(false);
+        }
+        if self.search_open() {
+            self.close_search();
+        }
+        if self.call_shown() {
+            self.end_call();
+        }
+        self.dismiss_top_layer();
+        self.composer_mut(Pane::Main).stash_selection = None;
+        // Chat, Stash and Suggested edit share one conversation. A previous
+        // jump must not reselect Suggested edit after switching examples.
+        self.ui.transcript.jumps[Pane::Main.ix()] = None;
+        self.ui.transcript.flash[Pane::Main.ix()] = None;
+        if page == "calendar-week" {
+            self.show_view(AppView::Calendar);
+            return;
+        }
+        self.show_view(AppView::Chat);
+        match page {
+            "call-6" => {
+                self.start_call(call::scenes::MEETING_URL, Some("Stand-up".into()));
+                self.join_from_prejoin();
+                self.tick_call();
+            }
+            "search-query" => crate::overlay_scenes::show_query(self),
+            "thread" => {
+                self.open(Pane::Main, panel_scenes::INCIDENTS, None);
+                self.open_thread(panel_scenes::INCIDENT_POST);
+            }
+            _ => {
+                self.close_thread();
+                let chat = if page == "suggested-several" { workspace::STANDUP } else { scenes::DESIGN_REVIEW };
+                if self.open_id(Pane::Main).as_deref() != Some(chat) {
+                    self.open(Pane::Main, chat, None);
+                }
+                match page {
+                    "suggested-several" => self.composer_mut(Pane::Main).suggestions_folded = false,
+                    "suggested-edit" => {
+                        let target = self.m.read().compose.suggested.feed.as_ref().and_then(|feed| feed.edits.first()).map(|e| e.message.clone());
+                        if let Some(id) = target {
+                            self.jump_to_message(Pane::Main, &id);
+                        }
+                    }
+                    "stash-open" => self.composer_mut(Pane::Main).stash_selection = Some(0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn current_scene(&self) -> &'static str {
+        if self.call_drawn_here() {
+            return "call-6";
+        }
+        if self.search_open() {
+            return "search-query";
+        }
+        if self.ui.shell.view == AppView::Calendar {
+            return "calendar-week";
+        }
+        if self.thread_open() {
+            return "thread";
+        }
+        if self.composer(Pane::Main).stash_selection.is_some() {
+            return "stash-open";
+        }
+        let m = self.m.read();
+        if m.open_id(Pane::Main) == Some(workspace::STANDUP) {
+            return "suggested-several";
+        }
+        if m.open_id(Pane::Main) == Some(scenes::DESIGN_REVIEW)
+            && let Some(edit) = m.compose.suggested.feed.as_ref().and_then(|feed| feed.edits.first())
+            && (self.jumping(Pane::Main) || self.flash_of(Pane::Main, &edit.message).is_some())
+        {
+            return "suggested-edit";
+        }
+        "chat"
+    }
+
+    pub(crate) fn send_sample(&mut self, pane: Pane, pending: &str, conv: String) {
+        let id = chrono::Utc::now().timestamp_millis().to_string();
+        if let Some(chat) = self.m.write().conv_mut(pane)
+            && let History::Known(rows) = &mut chat.history
+            && let Some(row) = rows.iter_mut().find(|row| row.id == pending)
+        {
+            row.id = id.clone();
+            row.pending = false;
+            if teams_model::is_channel(&conv) {
+                row.thread_root = Some(id.clone());
+            }
+        }
+        self.persist_sample(pane, &id);
+        self.refresh_chat_preview(pane, &conv);
+        self.suggested_sent(pane, &conv, Some(id));
+        self.on_sent(pane, pending, Ok(conv));
+    }
+
+    pub(crate) fn edit_sample(&mut self, pane: Pane, id: &str, body: String) {
+        if let Some(chat) = self.m.write().conv_mut(pane)
+            && let History::Known(rows) = &mut chat.history
+            && let Some(row) = rows.iter_mut().find(|row| row.id == id)
+        {
+            row.html = body;
+        }
+        self.m.write().panes[pane.ix()].rev += 1;
+        self.persist_sample(pane, id);
+        if let Some(conv) = self.open_id(pane) {
+            self.refresh_chat_preview(pane, &conv);
+        }
+    }
+}
+
+#[wasm_bindgen]
+pub struct Demo(AppHandle<Teams>, camera::Camera);
+
+#[wasm_bindgen]
+impl Demo {
+    pub fn navigate(&self, page: String) {
+        self.0.update(move |s, tx| {
+            tx.blur();
+            s.navigate(&page);
+        });
+    }
+    pub fn appearance(&self, theme: String, dark: bool) {
+        self.0.update(move |s, _| s.appearance(&theme, dark));
+    }
+    pub fn resize(&self, width: f32) {
+        self.0.update(move |s, _| s.resize_demo(width));
+    }
+    pub fn close(&self) {
+        self.1.stop();
+        self.0.quit();
+    }
+}
+
+#[wasm_bindgen]
+pub fn mount(present: js_sys::Function, page: String, theme: String, dark: bool, width: f32) -> Result<Demo, JsValue> {
+    let mut spec = crate::spec();
+    spec.min_size = None;
+    // An offscreen portrait can finish last. Rune skips identical frames,
+    // so draw the window only when its first frame can clear the overlay.
+    spec.view = |s, cx| if s.ui.web.portraits_ready { crate::view::root(s, cx) } else { rune::el() };
+    let mut shown = None;
+    let mut last_camera = None;
+    let app = crate::with_field_menu(App::new(spec));
+    let handle = app.handle();
+    let camera_pixels = rune::Pixels::from_rgba(1, 1, vec![0; 4]);
+    let camera = camera::connect(handle.clone(), camera_pixels.clone());
+    let demo = Demo(handle.clone(), camera.clone());
+    let app = app
+        .canvas_id("demo")
+        .init(move || {
+            let mut s = boot();
+            s.ui.web.app = Some(handle.clone());
+            s.ui.web.camera = camera_pixels;
+            let wake = std::sync::Arc::new(move || handle.update_if(|s, _| s.publish_pictures()));
+            s.m.write().media = crate::media::Media::new(wake, None, crate::media::Limits::DEFAULT);
+            // Image::wait cannot block on the web.
+            for (pic, bytes) in crate::reactions::bundled_art().chain(workspace::avatars()) {
+                s.on_picture(&pic, Ok(Some(bytes.to_vec())));
+            }
+            s.resize_demo(width);
+            s.appearance(&theme, dark);
+            s.navigate(&page);
+            s
+        })
+        .on_frame_drawn(move |runtime| {
+            camera::sync(&runtime.state, &camera, &mut last_camera);
+            if !runtime.state.ui.web.portraits_ready {
+                return;
+            }
+            let scene = runtime.state.current_scene();
+            if shown != Some(scene) {
+                shown = Some(scene);
+                present.call1(&JsValue::NULL, &scene.into()).expect("demo presentation callback");
+            }
+        });
+    app.try_run()?;
+    Ok(demo)
+}

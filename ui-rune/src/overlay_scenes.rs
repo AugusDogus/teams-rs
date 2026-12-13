@@ -153,6 +153,10 @@ pub fn palette(s: &mut Teams) {
 /// The palette on a query, with people and a message found.
 pub fn palette_query(s: &mut Teams) {
     *s = base();
+    show_query(s);
+}
+
+pub(crate) fn show_query(s: &mut Teams) {
     s.open_search();
     s.ui.palette.field = rune::TextEdit::new("re");
     s.ui.palette.field.focused = true;

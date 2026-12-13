@@ -67,6 +67,8 @@ impl Teams {
                 return;
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        self.ui.web.backgrounds.remove(picture);
         self.m.write().prefs.camera_pictures.retain(|entry| *entry != path);
         if self.svc.live() && teams_core::store::persists() && picture.parent() == Some(pictures_dir().as_path()) {
             if let Err(error) = std::fs::remove_file(picture)

@@ -57,6 +57,9 @@ impl Teams {
         if self.open_id(pane).is_none() {
             return;
         }
+        if cfg!(target_arch = "wasm32") {
+            return self.notify("Open the desktop app to search the live GIF library.");
+        }
         let search = &mut self.ui.gifs.search;
         *search = TextEdit::new("");
         search.focused = true;

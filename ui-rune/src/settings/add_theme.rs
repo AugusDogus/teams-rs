@@ -67,6 +67,10 @@ impl Teams {
         }
         d.importing = true;
         d.message = None;
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return crate::web::Pick::Themes.open(self);
+        }
         self.pick_files("Import", tx, |s: &mut Teams, picked, _| s.on_theme_files_picked(picked));
     }
 

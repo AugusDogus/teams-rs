@@ -8,12 +8,14 @@
 
 use std::sync::Arc;
 
-use rune::{Color, El, Live, SurfaceFit, col, el, icon, row, text};
+use rune::{Color, El, Live, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Switch};
 use teams_model::call::Background;
 
 use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, MicLook, Preview, Warmed};
-use crate::call::video::{self, LOCAL_PREVIEW};
+use crate::call::video;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::call::video::LOCAL_PREVIEW;
 use crate::icons;
 use crate::look::{self, Look};
 use crate::media::Pic;
@@ -351,10 +353,16 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
 /// The camera's picture while it is on, ringed while the microphone hears
 /// speech; `None` with the camera off or no frame yet.
 fn s_camera(s: &Teams, pre: &PreJoin, t: &Look) -> Option<El> {
-    let board = pre.video.as_ref()?.snapshot();
-    let slot = board.slots.get(&LOCAL_PREVIEW)?;
+    #[cfg(target_arch = "wasm32")]
+    let surface = s.camera_frame().filter(|_| pre.camera_on)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let surface = {
+        let board = pre.video.as_ref()?.snapshot();
+        let slot = board.slots.get(&LOCAL_PREVIEW)?;
+        el().w_full().h_full().native_surface(&slot.surface, rune::SurfaceFit::Fill)
+    };
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(2.0, t.accent).live_opacity(&pre.ring);
-    let picture = el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(el().w_full().h_full().native_surface(&slot.surface, SurfaceFit::Fill));
+    let picture = el().key("prejoin-camera-picture").size(232.0, 130.0).radius(10.0).clip_rounded(10.0).child(surface);
     Some(picture.children(background_pill(s, &pre.background, false, t)).child(ring))
 }
 

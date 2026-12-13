@@ -13,12 +13,13 @@
 //! (over the camera's button) with its preview, the reactions 40 before
 //! the share pill; the reactions carry Tailwind's shadow-lg.
 
-use rune::{Align, Color, El, Side, SurfaceFit, col, row, text};
+use rune::{Align, Color, El, Side, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::{CallPopover, VideoPanel};
 use crate::call::link::{Device, Devices};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::call::video::LOCAL_PREVIEW;
 use crate::call::{ActiveCall, DevicePicker};
 use crate::chrome;
@@ -111,16 +112,22 @@ fn camera_menu(s: &Teams, call: &ActiveCall, panel: Option<&VideoPanel>, t: &Loo
 
 /// The camera's picture at the top of its menu: what the call sends, or
 /// the private look; the camera's switch under it.
-fn video_panel(s: &Teams, call: &ActiveCall, panel: &VideoPanel, t: &Look) -> El {
+fn video_panel(s: &Teams, call: &ActiveCall, _panel: &VideoPanel, t: &Look) -> El {
     let k = &t.kit;
     let sending = call.camera;
-    let surface = match panel {
+    #[cfg(target_arch = "wasm32")]
+    let surface = s.camera_frame();
+    #[cfg(not(target_arch = "wasm32"))]
+    let surface = match _panel {
         VideoPanel::Sending => s.m.read().call.ui.video.slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone()),
         VideoPanel::Private(look) => look.as_ref().and_then(|(_, feed)| feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone())),
     };
     let mut picture = col().key("call-video-picture").w_full().h(195.0).radius(k.radius.md).fill(k.c.bg_deep).clip_rounded(k.radius.md).center();
     picture = match surface {
-        Some(surface) => picture.child(rune::el().key("call-video-surface").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, SurfaceFit::Fill)),
+        #[cfg(target_arch = "wasm32")]
+        Some(frame) => picture.child(frame.key("call-video-surface")),
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(surface) => picture.child(rune::el().key("call-video-surface").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, rune::SurfaceFit::Fill)),
         None => picture.child(text("Starting the camera…").key("call-video-starting").font(look::SMALL).color(t.tertiary)),
     };
     picture = picture.children(crate::call::prejoin::background_pill(s, &s.camera_background(), false, t));

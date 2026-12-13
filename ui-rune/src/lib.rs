@@ -23,7 +23,12 @@ pub mod chrome;
 pub mod clipboard_image;
 pub mod composer;
 mod delete_confirm;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
+#[cfg(target_arch = "wasm32")]
+#[path = "../web/src/desktop.rs"]
+pub mod desktop;
+#[cfg(not(target_arch = "wasm32"))]
 mod downloads;
 mod escape;
 pub mod file_drop;
@@ -43,10 +48,16 @@ pub mod icons;
 pub mod layers;
 pub mod look;
 pub mod media;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
+#[cfg(target_arch = "wasm32")]
+#[path = "../web/src/mcp.rs"]
 pub mod mcp;
 pub mod menus;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mode;
 pub mod motion;
+#[cfg(not(target_arch = "wasm32"))]
 mod native_window;
 pub mod new_event;
 mod notice;
@@ -92,11 +103,18 @@ pub mod viewers;
 mod window_frame;
 pub mod windows;
 pub mod zoom;
+#[cfg(target_arch = "wasm32")]
+#[path = "../web/src/lib.rs"]
+mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::api::TeamsClient;
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::auth::{Session, TokenManager};
 
 pub use activity::{ActivityModel, ActivityUi, Asked};
@@ -114,6 +132,7 @@ pub use menus::{
     AddMemberDialog, DurationDraft, HistoryShare, LinkMenu, MembersMenu, MenuTarget, MsgMenu, NewSectionDialog, PresenceDuration, PresenceMenu, PresenceSub,
     RenameDialog, SidebarMenu, SubMenu,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use mode::Mode;
 pub use new_event::{NewEventForm, NewEventUi, Suggestions};
 pub use notice::{Held, Notice};
@@ -142,6 +161,7 @@ pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "te
 /// The window's first state offline: the GPUI app's cache, read only, with
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
 /// replaces it with fixtures, so for one the cache isn't read at all.
+#[cfg(not(target_arch = "wasm32"))]
 fn boot() -> Teams {
     if rune::tooling::Args::parse().scene.is_some() {
         return scenes::no_cache();
@@ -158,6 +178,7 @@ fn boot() -> Teams {
 }
 
 /// The chat `TEAMS_OPEN` names.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_at_start() -> Option<String> {
     std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty())
 }
@@ -195,9 +216,13 @@ impl Teams {
 }
 
 /// The start hooks this process's environment sets.
+#[cfg(not(target_arch = "wasm32"))]
 fn start_hooks() -> StartHooks {
     StartHooks::read(|name| std::env::var(name).ok())
 }
+
+#[cfg(target_arch = "wasm32")]
+use web::boot;
 
 /// The window's spec in the default fonts (tests, which read no prefs).
 fn spec() -> rune::AppSpec<Teams> {
@@ -206,6 +231,7 @@ fn spec() -> rune::AppSpec<Teams> {
 
 /// The fonts chosen in the GPUI app's prefs.json, read for them alone (a
 /// scene reads nothing: the defaults).
+#[cfg(not(target_arch = "wasm32"))]
 fn chosen_fonts() -> fonts::Chosen {
     if rune::tooling::Args::parse().scene.is_some() {
         fonts::Chosen::default()
@@ -216,6 +242,7 @@ fn chosen_fonts() -> fonts::Chosen {
 
 fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
     rune::AppSpec {
+        #[cfg(not(target_arch = "wasm32"))]
         scenes: scenes::SCENES,
         fonts: rune_theme_opencode::FONTS,
         families: fonts::launch_families(chosen),
@@ -272,6 +299,10 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     // A notice whose time runs out leaves the way it came, as by its close.
     let mut changed = s.fire_timers(now);
     changed |= s.poll_copy_buttons(tx.clock());
+    #[cfg(target_arch = "wasm32")]
+    {
+        changed |= s.poll_sample_presence(tx);
+    }
     changed |= s.take_decoded_pictures();
     changed |= s.sync_transcript_animations();
     s.play_media(tx);
@@ -317,6 +348,7 @@ fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
 /// The app: the main window, which keeps the app running while a call is
 /// up after it is closed (`windows::main_closed`), and the meeting's,
 /// made when a call first opens in it.
+#[cfg(not(target_arch = "wasm32"))]
 fn app() -> rune::App<Teams> {
     // Each window's native side as rune makes it (its file picker's parent,
     // its Wayland file drop), and the quit's stop of every video surface.
@@ -342,6 +374,7 @@ fn app() -> rune::App<Teams> {
 /// Opens the window and returns when it closes, or renders headless for
 /// rune's tooling arguments (`--snap`, `--tree`, ...). An error is why it
 /// couldn't start, such as no display to open the window on.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(mode: Mode) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     rune::set_app_id(desktop::desktop_id());
@@ -382,6 +415,7 @@ pub fn run(mode: Mode) -> Result<(), String> {
 }
 
 /// Who `session` signed in.
+#[cfg(not(target_arch = "wasm32"))]
 fn me_of(session: &Session) -> Me {
     Me { id: session.user_id.clone(), name: session.display_name.clone().unwrap_or_default() }
 }
@@ -390,6 +424,7 @@ fn me_of(session: &Session) -> Me {
 /// (`release`), and then, when it signed out (`signed_out`), it starts
 /// again (`relaunch`), the new copy finding the lock free and no session,
 /// so signing in.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: impl FnOnce()) {
     release();
     if signed_out.load(Ordering::SeqCst) {
@@ -399,6 +434,7 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
 
 /// Start this binary again with its arguments, for sign-in (the GPUI
 /// app's relaunch after signing out).
+#[cfg(not(target_arch = "wasm32"))]
 fn relaunch_for_sign_in() {
     #[cfg(windows)]
     rune::release_instance();
@@ -411,6 +447,7 @@ fn relaunch_for_sign_in() {
 /// The window online as `role`, signed in as `me` in its tenant: the cache
 /// on its first frame, then the service through `client`, from the first
 /// frame drawn on. The live copy's sign-out sets `signed_out`.
+#[cfg(not(target_arch = "wasm32"))]
 fn run_online(
     app: rune::App<Teams>,
     wake: rune::Waker,

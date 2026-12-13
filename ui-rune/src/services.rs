@@ -17,6 +17,15 @@ use teams_core::store;
 
 use crate::state::Teams;
 
+/// Native requests move onto Tokio. The offline web target never starts
+/// them, and the browser's fetch futures are local to its JS thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait Request: Future + Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<F: Future + Send> Request for F {}
+#[cfg(target_arch = "wasm32")]
+pub use std::future::Future as Request;
+
 /// The window's services, beside its model and UI state.
 pub struct Services {
     pub backend: Backend,
@@ -105,6 +114,15 @@ impl Services {
     /// Run `request` with the client on the runtime and hand its result to
     /// `done` on the UI thread, which returns whether the view changed.
     /// Offline nothing runs; the return says whether `request` went out.
+    #[cfg(target_arch = "wasm32")]
+    pub fn spawn<T, F>(&self, _: impl FnOnce(Arc<TeamsClient>) -> F, _: impl FnOnce(&mut Teams, T, &mut Tx) -> bool) -> bool
+    where
+        F: Future<Output = T>,
+    {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn<T, F>(&self, request: impl FnOnce(Arc<TeamsClient>) -> F, done: impl FnOnce(&mut Teams, T, &mut Tx) -> bool + Send + 'static) -> bool
     where
         F: Future<Output = T> + Send + 'static,

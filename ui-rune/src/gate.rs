@@ -3,7 +3,7 @@
 //! observer only messages in the notes chat. A change refused here is
 //! never asked of the service, and the toast says why.
 
-use teams_core::api::gate::{Change, Mode};
+use teams_core::api::gate::Change;
 
 use crate::services::Backend;
 use crate::state::Teams;
@@ -20,12 +20,15 @@ pub enum MessageWrite {
 impl Teams {
     /// Whether this window may change a message in `conv`, as its client's
     /// gate judges it. Offline (scenes, tests) it is judged as an
-    /// observer, and nothing goes out either way.
+    /// observer on desktop. The website edits its own in-memory copy.
     pub fn message_write(&self, conv: &str) -> MessageWrite {
         let change = Change::Message(conv);
         let allowed = match &self.svc.backend {
             Backend::Online(online) => online.client.mode().permits(change),
-            Backend::Offline => Mode::Observer.permits(change),
+            #[cfg(not(target_arch = "wasm32"))]
+            Backend::Offline => teams_core::api::Mode::Observer.permits(change),
+            #[cfg(target_arch = "wasm32")]
+            Backend::Offline => self.svc.permits(change),
         };
         if allowed { MessageWrite::Goes } else { MessageWrite::ReadOnly }
     }

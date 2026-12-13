@@ -210,6 +210,11 @@ impl Teams {
         if q.chars().count() < 2 {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.search_samples(&q);
+            return;
+        }
         let (asked, query) = (q.clone(), q.clone());
         // The picker's own search, whose results are accounts a chat can
         // take; an address it doesn't know is looked up as one.

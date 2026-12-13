@@ -9,7 +9,7 @@
 use rune::{Key, Mods, Runtime};
 use teams_core::api::Change;
 use teams_rune::composer::{Context, Note};
-use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, channel, element, keys, settle, tap, thread};
+use teams_rune::testing::{self, DESIGN_REVIEW, INCIDENT_POST, INCIDENTS, QUIET_POST, channel, element, keys, settle, tap, thread};
 use teams_rune::{Escape, History, Pane, Teams};
 
 /// The Incidents thread's own conversation.
@@ -65,6 +65,34 @@ fn the_replies_pill_opens_the_posts_thread_beside_the_channel() {
     // A followed thread opened from its pill: an observer leaves its
     // replies unread on the service, and here.
     assert_eq!(rt.state.m.read().follows.get(INCIDENT_POST).map(|f| f.read_until), Some(0));
+}
+
+#[test]
+fn offline_threads_without_a_separate_transcript_show_the_post_and_its_replies() {
+    let mut rt = shown(channel());
+    for expected in [&["1761747200000", "1761747500000"][..], &[QUIET_POST]] {
+        let root = expected[0];
+        tap(&mut rt, &format!("th-{root}"));
+        settle(&mut rt);
+        assert_eq!(rt.state.thread_root().as_deref(), Some(root));
+        assert!(!under(&rt, "pane-thread", "transcript-note"));
+        let model = rt.state.m.read();
+        let rows = model.panes[Pane::Thread.ix()].conv.as_ref().expect("open thread").messages();
+        assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), expected);
+        assert!(rows.iter().all(|row| row.thread_root.is_none()), "no nested reply buttons");
+    }
+}
+
+#[test]
+fn a_missing_threads_notice_fits_inside_the_panel() {
+    let mut s = channel();
+    s.open_thread("missing");
+    let rt = shown(s);
+    let note = element(&rt, "transcript-note");
+    let [left, _, width, _] = element(&rt, "pane-thread").rect;
+    let words = rt.elements().into_iter().find(|e| e.path.starts_with(&note.path) && e.text.is_some()).expect("cache notice");
+    let [x, _, w, _] = words.rect;
+    assert!(x >= left && x + w <= left + width, "notice {:?} outside panel {left} + {width}", words.rect);
 }
 
 #[test]

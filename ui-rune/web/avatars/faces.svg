@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 500 300" width="1000" height="600" stroke-linejoin="round" stroke-linecap="round">
+  <!-- Mix the top, eyes and mouth in each 100-unit portrait. Rune crops the square to a disc.
+       Run ./render.sh to export the portraits in row order. -->
+  <defs>
+    <clipPath id="disc"><circle cx="50" cy="50" r="50"/></clipPath>
+    <radialGradient id="light" cx=".38" cy=".24" r=".77">
+      <stop stop-color="#fff" stop-opacity=".18"/>
+      <stop offset=".68" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2e075f" stop-opacity=".18"/>
+    </radialGradient>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <circle r="1.6" cx="3" cy="3" fill="#221230" opacity=".56"/>
+    </pattern>
+    <g id="rim" fill="none">
+      <circle cx="50" cy="50" r="48" stroke="#181026" stroke-width="4"/>
+      <circle cx="50" cy="50" r="49.2" stroke="#fff" opacity=".76" stroke-width="1.6"/>
+    </g>
+    <g id="head">
+      <path fill="currentColor" d="M0 0H100V100H0Z"/>
+      <path fill="url(#light)" d="M0 0H100V100H0Z"/>
+      <path fill="#391151" opacity=".13" d="M0 67Q51 112 100 66V100H0Z"/>
+    </g>
+    <g id="fringe" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M-5 40Q12 32 20 22Q30 37 46 25Q59 38 74 22Q81 33 106 39V-8H-5Z"/>
+      <path fill="none" d="M21 22L23 15M46 25L43 16M74 22L71 14"/>
+    </g>
+    <g id="bolt" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M-4-6H107V19L73 12L44 32L50 17L-5 31Z"/>
+      <path fill="#fff" stroke="none" opacity=".4" d="M23 18L64 4L54 13L60 5Z"/>
+    </g>
+    <g id="cap" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M-5-6H105V35Q57 18-5 25Z"/>
+      <path fill="url(#dots)" stroke="none" d="M53 0Q75 7 74 27L100 32V0Z"/>
+      <path fill="currentColor" d="M-6 22Q30 16 69 23Q35 35-6 30Z"/>
+      <path fill="none" stroke-width="3" d="M53 0Q70 11 69 23"/>
+    </g>
+    <g id="band" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M-3 13Q48 1 103 14V37Q56 24-3 35Z"/>
+      <path fill="none" stroke="white" stroke-width="5" d="M2 23Q53 13 98 25"/>
+    </g>
+    <g id="tuft" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M22-3Q0 25 28 36L30 23Q53 34 72 18L81 30Q89 17 69-3Z"/>
+      <path fill="none" d="M31 23Q25 19 27 13M72 18L65 12"/>
+    </g>
+    <g id="sprout" stroke="#160e29" stroke-width="3.5">
+      <path fill="currentColor" d="M49 30Q22 30 21 9Q42 4 49 24Q53 3 79 6Q77 31 49 30Z"/>
+      <path fill="none" stroke-width="2.5" d="M37 19L49 29L66 15"/>
+    </g>
+    <g id="wide">
+      <g fill="white"><ellipse cx="36" cy="50" rx="15" ry="16"/><ellipse cx="64" cy="50" rx="15" ry="16"/></g>
+      <circle cx="40" cy="50" r="9"/><circle cx="68" cy="50" r="9"/>
+      <path stroke="#fff" stroke-width="5" d="M42 46h.1M70 46h.1"/>
+    </g>
+    <g id="wink">
+      <ellipse fill="white" cx="35" cy="50" rx="15" ry="16"/>
+      <circle cx="38" cy="51" r="9.5"/>
+      <path stroke="white" stroke-width="5" d="M41 47h.1"/>
+      <path fill="none" stroke="#160e29" stroke-width="7" d="M73 40L57 51L74 55"/>
+    </g>
+    <g id="chill">
+      <path fill="white" d="M18 44Q20 76 49 57L49 44ZM52 44V57Q81 75 82 44Z"/>
+      <path d="M28 43a9 10 0 0 0 18 0M57 43a9 10 0 0 0 18 0"/>
+      <path fill="none" stroke="#160e29" stroke-width="4.5" d="M18 42H48M53 42H82"/>
+    </g>
+    <g id="shades">
+      <path d="M4 39Q49 34 96 39V45L87 47C84 70 60 70 54 51Q50 45 46 51C40 70 16 70 13 47L4 45Z"/>
+      <path fill="#655fcb" d="M17 43L40 42L22 56ZM57 42L81 43L63 56Z"/>
+      <path stroke="white" stroke-width="4" d="M23 47L29 46M63 47L69 46"/>
+    </g>
+    <g id="specs">
+      <path stroke="#160e29" stroke-width="5" d="M0 46L98 47"/>
+      <g fill="white" stroke="#160e29" stroke-width="5"><circle cx="32" cy="49" r="16"/><circle cx="68" cy="49" r="16"/></g>
+      <circle cx="36" cy="49" r="7"/><circle cx="64" cy="49" r="7"/>
+    </g>
+    <g id="focus">
+      <path fill="white" d="M17 36C17 76 49 66 49 50ZM83 36C83 76 51 66 51 50Z"/>
+      <path d="M30 42A10 10 0 0 0 48 50ZM70 42A10 10 0 0 1 52 50Z"/>
+      <path stroke="#160e29" stroke-width="5" d="M17 35L47 48M83 35L53 48"/>
+    </g>
+    <g id="mono">
+      <ellipse fill="white" cx="50" cy="48" rx="21" ry="19"/>
+      <circle cx="55" cy="49" r="12"/>
+      <path stroke="#fff" stroke-width="6" d="M58 44h.1"/>
+    </g>
+    <path id="laugh" fill="none" stroke="#160e29" stroke-width="7" d="M22 54Q31 35 41 54M59 54Q69 35 78 54"/>
+    <path id="cross" fill="none" stroke="#160e29" stroke-width="6.5" d="M23 40L40 57M40 40L23 57M60 40L77 57M77 40L60 57"/>
+    <path id="smile" fill="none" stroke="#160e29" stroke-width="5.5" d="M35 71Q50 87 65 71"/>
+    <path id="smirk" fill="none" stroke="#160e29" stroke-width="5.5" d="M39 75Q60 81 67 68"/>
+    <g id="grin" fill="white" stroke="#160e29" stroke-width="4">
+      <path d="M29 68Q49 73 71 67C66 90 35 90 29 68Z"/>
+      <path stroke-width="2.5" d="M46 73v5M55 73v5"/>
+    </g>
+    <g id="tongue">
+      <path fill="#ff447d" stroke="#160e29" stroke-width="4" d="M44 70V78C44 91 61 91 61 78V70Z"/>
+      <path fill="none" stroke="#160e29" stroke-width="5" d="M32 67Q50 77 68 67"/>
+    </g>
+    <g id="joy">
+      <path d="M30 65Q48 69 70 65C68 94 32 94 30 65Z"/>
+      <path fill="#ff477e" d="M39 79Q48 71 61 79Q50 89 39 79Z"/>
+    </g>
+    <path id="stache" d="M50 71C35 56 32 82 20 69Q26 93 50 78Q74 93 80 69C68 82 65 56 50 71Z"/>
+    <ellipse id="ooh" cx="50" cy="75" rx="8" ry="9"/>
+    <g id="blush" fill="#f73767" opacity=".58">
+      <ellipse cx="19" cy="63" rx="8" ry="4"/><ellipse cx="81" cy="63" rx="8" ry="4"/>
+    </g>
+  </defs>
+
+  <g id="fx-me" transform="translate(0 0)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#4fcdff"/>
+    <g transform="rotate(-6 50 50)">
+      <use xlink:href="#bolt" color="#313a99"/>
+      <use xlink:href="#shades"/>
+      <use xlink:href="#grin"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-lena" transform="translate(100 0)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#c297ff"/>
+    <g transform="rotate(-8 50 50)">
+      <use xlink:href="#fringe" color="#ff528e"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#wink"/>
+      <use xlink:href="#joy"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-sam" transform="translate(200 0)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#ffb633"/>
+    <g transform="rotate(7 50 50)">
+      <use xlink:href="#cap" color="#7446dc"/>
+      <use xlink:href="#chill"/>
+      <use xlink:href="#smirk"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-mira" transform="translate(300 0)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#50e6ba"/>
+    <g transform="rotate(5 50 50)">
+      <use xlink:href="#sprout" color="#d2fa42"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#wide"/>
+      <use xlink:href="#smile"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-tomas" transform="translate(400 0)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#ff675a"/>
+    <g transform="rotate(-6 50 50)">
+      <use xlink:href="#band" color="#f9d943"/>
+      <use xlink:href="#focus"/>
+      <use xlink:href="#grin"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-priya" transform="translate(0 100)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#ff9dd0"/>
+    <g transform="rotate(6 50 50)">
+      <use xlink:href="#tuft" color="#27c5e5"/>
+      <use xlink:href="#specs"/>
+      <use xlink:href="#smile"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-jonah" transform="translate(100 100)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#8f98ff"/>
+    <g transform="rotate(-8 50 50)">
+      <use xlink:href="#cap" color="#ff7966"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#mono"/>
+      <use xlink:href="#ooh"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-kenji" transform="translate(200 100)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#ffe75b"/>
+    <g transform="rotate(8 50 50)">
+      <use xlink:href="#band" color="#ed4a75"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#laugh"/>
+      <use xlink:href="#tongue"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-ada" transform="translate(300 100)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#5bcfff"/>
+    <g transform="rotate(-5 50 50)">
+      <use xlink:href="#fringe" color="#285ee8"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#wide"/>
+      <use xlink:href="#ooh"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-ruth" transform="translate(400 100)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#ff9463"/>
+    <g transform="rotate(3 50 50)">
+      <use xlink:href="#tuft" color="#fff5d6"/>
+      <use xlink:href="#chill"/>
+      <use xlink:href="#smile"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-oskar" transform="translate(0 200)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#6aed8c"/>
+    <g transform="rotate(-6 50 50)">
+      <use xlink:href="#bolt" color="#126550"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#wide"/>
+      <use xlink:href="#stache"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-yara" transform="translate(100 200)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#f578ac"/>
+    <g transform="rotate(-8 50 50)">
+      <use xlink:href="#band" color="#5059f3"/>
+      <use xlink:href="#shades"/>
+      <use xlink:href="#tongue"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-felix" transform="translate(200 200)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#4edfe0"/>
+    <g transform="rotate(5 50 50)">
+      <use xlink:href="#cap" color="#f9416c"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#cross"/>
+      <use xlink:href="#joy"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-nina" transform="translate(300 200)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#e9ff70"/>
+    <g transform="rotate(6 50 50)">
+      <use xlink:href="#tuft" color="#45bb92"/>
+      <use xlink:href="#blush"/>
+      <use xlink:href="#wink"/>
+      <use xlink:href="#smirk"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+
+  <g id="fx-theo" transform="translate(400 200)" clip-path="url(#disc)" fill="#160e29">
+    <use xlink:href="#head" color="#b889ff"/>
+    <g transform="rotate(-5 50 50)">
+      <use xlink:href="#cap" color="#38dfdd"/>
+      <use xlink:href="#specs"/>
+      <use xlink:href="#grin"/>
+    </g>
+    <use xlink:href="#rim"/>
+  </g>
+</svg>

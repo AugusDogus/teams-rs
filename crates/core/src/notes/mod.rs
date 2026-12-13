@@ -10,6 +10,7 @@
 pub mod compact;
 pub mod edit;
 pub mod mergetree;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod socket;
 
 use anyhow::{Context, Result};

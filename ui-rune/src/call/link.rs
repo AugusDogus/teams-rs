@@ -515,6 +515,13 @@ impl Dialer for FakeDialer {
             h.push(held);
         }
         let call = FakeCall::new(CallStatus::Connecting, self.roster.clone(), choice.thread.clone());
+        #[cfg(target_arch = "wasm32")]
+        call.with(|state| {
+            state.status = Some(CallStatus::Connected);
+            if let JoinTarget::Link(url) | JoinTarget::Running { url, .. } = target {
+                state.thread = teams_model::vm::thread_from_meetup_link(url);
+            }
+        });
         if let Ok(mut j) = self.joined.lock() {
             j.push((target.clone(), choice.clone(), call.clone()));
         }

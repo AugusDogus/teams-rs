@@ -31,7 +31,10 @@ pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Lo
     cx.press_cursor(Cursor::Pointer);
     let model = s.m.read();
     let prefs = &model.prefs;
-    cx.zoom(f32::from(prefs.interface_zoom()) / 100.0);
+    let zoom = f32::from(prefs.interface_zoom()) / 100.0;
+    #[cfg(target_arch = "wasm32")]
+    let zoom = zoom * crate::web::scale(s.ui.web.width);
+    cx.zoom(zoom);
     if prefs.reduce_motion || s.ui.shell.reduced_motion {
         cx.reduced_motion(true);
     }
@@ -59,7 +62,12 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         None => (None, Vec::new()),
     };
     // The main pane sits flush against the sidebar and the window edges.
-    let shown = shell.pane.shown_width();
+    // Keep the transcript at its full width under a phone's sidebar.
+    #[cfg(target_arch = "wasm32")]
+    let drawer = crate::web::compact(s.ui.web.width);
+    #[cfg(not(target_arch = "wasm32"))]
+    let drawer = false;
+    let shown = if drawer { 0.0 } else { shell.pane.shown_width() };
     let show_spaces = !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
     let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
     let main_w = width - shown - rail;
@@ -117,9 +125,14 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // the search starts at the top instead. Keep the band on macOS where
     // the search would overlap native traffic lights.
     let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
-    let side = col().child(sidebar::view(s, &t).pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
-    let split = SplitView::new(main)
-        .sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
+    let split = SplitView::new(main);
+    let split = if drawer {
+        split
+    } else {
+        let side = col().child(sidebar::view(s, &t).pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
+        split.sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
+    };
+    let split = split
         .toolbar(topbar::view(s, &t, main_w, cx, &mut bar_floating))
         .toolbar_in_panel()
         .flat_main(true)
@@ -127,6 +140,16 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .titlebar_inset(inset)
         .reduced_motion(cx.is_reduced_motion())
         .build(&t.kit);
+    let split = if drawer && !shell.collapsed() {
+        let close = el().grow(1.0).h_full().fill(rune::Color::BLACK.alpha(0.5))
+            .role("button").label("Hide sidebar")
+            .on_press(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx));
+        let panel = sidebar::view(s, &t).w((cx.window_size().0 - 54.0).clamp(240.0, 350.0)).h_full();
+        col().w_full().h_full().child(split.inert())
+            .child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(panel).child(close))
+    } else {
+        split
+    };
     let under = covered || settings.is_some();
     let split = if under { split.inert() } else { split };
     if !under {

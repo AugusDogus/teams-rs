@@ -226,7 +226,8 @@ impl Teams {
             self.keep_json("reaction-usage.json", &self.m.read().emoji.usage);
             self.note_recent_reaction(key);
         }
-        let p = &mut self.m.write().panes[pane.ix()];
+        let mut model = self.m.write();
+        let p = &mut model.panes[pane.ix()];
         let Some(conv) = p.conv.as_mut() else { return };
         let History::Known(messages) = &mut conv.history else { return };
         let Some(m) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
@@ -245,6 +246,9 @@ impl Teams {
         }
         m.reactions.retain(|(_, count, _)| *count > 0);
         p.rev += 1;
+        drop(model);
+        #[cfg(target_arch = "wasm32")]
+        self.persist_sample(pane, msg_id);
         let (msg, key) = (msg_id.to_owned(), key.to_owned());
         self.svc.spawn(
             move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await },

@@ -132,6 +132,12 @@ impl Teams {
     }
 
     /// Save the recording's video to Downloads (the live copy only).
+    #[cfg(target_arch = "wasm32")]
+    fn download_recording(&mut self, _: &RecordingCard) {
+        self.notify("Open the desktop app to download a recording.");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn download_recording(&mut self, card: &RecordingCard) {
         let href = card.href.clone();
         let name = card.file_name.clone().unwrap_or_else(|| format!("{}.mp4", card.title.replace('/', "-")));
@@ -143,6 +149,12 @@ impl Teams {
     }
 
     /// Save the transcript to Downloads as WebVTT (the live copy only).
+    #[cfg(target_arch = "wasm32")]
+    fn download_transcript(&mut self, _: &RecordingCard) {
+        self.notify("Open the desktop app to download a transcript.".to_owned());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn download_transcript(&mut self, card: &RecordingCard) {
         let Some(host) = host(card) else { return };
         let href = card.href.clone();

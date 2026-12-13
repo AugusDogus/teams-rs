@@ -129,6 +129,14 @@ impl Teams {
             self.notify("The message already has a reaction or reply. Its suggested edit was dismissed.");
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            let (body, _) = teams_core::util::compose_html_mentions(&edit.text, &[]);
+            self.edit_sample(pane, message_id, body);
+            self.m.write().compose.suggested.settled.insert(edit.id);
+            self.refresh_sidebar();
+            return;
+        }
         // This gates the call before the edit is built or any work is queued.
         let change = Change::Message(&conversation);
         if let Some(why) = self.held(change) {

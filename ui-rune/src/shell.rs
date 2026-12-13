@@ -99,6 +99,10 @@ impl Shell {
 impl Teams {
     /// A view's sidebar button selects that page.
     pub fn view_button(&mut self, view: AppView) {
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::compact(self.ui.web.width) {
+            self.ui.shell.pane.set_open(false);
+        }
         self.leave_settings();
         if self.ui.shell.view != view {
             self.ui.shell.view = view;
@@ -199,6 +203,10 @@ impl Teams {
     /// Enter, Alt+Up/Down): the chat view shows it.
     pub fn open_from_sidebar(&mut self, id: &str, tx: &mut Tx) {
         self.show_chat_titled(id, None, tx);
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::compact(self.ui.web.width) {
+            self.set_sidebar_collapsed(true, tx);
+        }
     }
 
     /// The filter's text changed: the list shows its matches, the keyboard

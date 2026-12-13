@@ -122,6 +122,7 @@ enum NotesAt {
     Service,
     /// A stub on this machine's loopback at this port, over plain HTTP
     /// and WebSocket (tests, which never reach the service).
+    #[cfg(not(target_arch = "wasm32"))]
     Loopback(u16),
 }
 
@@ -215,6 +216,17 @@ impl LoopFile {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl TeamsClient {
+    pub async fn fetch_download(&self, _: &str, _: &str, _: u64, _: u64) -> Result<Vec<u8>> {
+        bail!("File downloads require the desktop app")
+    }
+
+    pub async fn download_to_file(&self, _: &str, _: &std::path::Path) -> Result<u64> {
+        bail!("File downloads require the desktop app")
+    }
+}
+
 impl TeamsClient {
     /// The client of the app the user works in: every write goes.
     pub fn new(tokens: Arc<TokenManager>) -> Self {
@@ -286,6 +298,7 @@ impl TeamsClient {
     /// never reach the service. Every other request the client makes goes
     /// to the stub as its proxy, which refuses it, so nothing the client
     /// asks leaves this machine.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_notes_stub(mut self, port: u16) -> Result<Self> {
         let stub = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).context("the notes stub as the client's proxy")?.no_proxy(reqwest::NoProxy::from_string("127.0.0.1"));
         self.http = reqwest::Client::builder().proxy(stub).build().context("building the client for the notes stub")?;
@@ -324,6 +337,7 @@ impl TeamsClient {
     fn collab_base(&self) -> String {
         match self.notes_at {
             NotesAt::Service => consts::API_BASE.to_string(),
+            #[cfg(not(target_arch = "wasm32"))]
             NotesAt::Loopback(port) => format!("http://127.0.0.1:{port}"),
         }
     }
@@ -332,6 +346,7 @@ impl TeamsClient {
     fn op_stream_base(&self, host: &str) -> String {
         match self.notes_at {
             NotesAt::Service => format!("https://{host}"),
+            #[cfg(not(target_arch = "wasm32"))]
             NotesAt::Loopback(port) => format!("http://127.0.0.1:{port}"),
         }
     }
@@ -340,6 +355,7 @@ impl TeamsClient {
     fn notes_socket_url(&self, host: &str) -> String {
         match self.notes_at {
             NotesAt::Service => format!("wss://{host}/socket.io/?EIO=4&transport=websocket"),
+            #[cfg(not(target_arch = "wasm32"))]
             NotesAt::Loopback(port) => format!("ws://127.0.0.1:{port}/socket.io/?EIO=4&transport=websocket"),
         }
     }
@@ -2445,6 +2461,7 @@ impl TeamsClient {
     /// the file in errors, which never carry the link: a request's error
     /// is stripped of its URL, and a refusal names the file and the
     /// status.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn fetch_download(&self, url: &str, name: &str, size: u64, cap: u64) -> Result<Vec<u8>> {
         trace_request("GET", url);
         let mut resp = self.http.get(url).send().await.map_err(reqwest::Error::without_url).with_context(|| format!("downloading {name}"))?;
@@ -2537,6 +2554,7 @@ impl TeamsClient {
     /// Download a pre-authorised URL to `path`, streaming; returns bytes
     /// written. Its errors never carry the URL, which is a credential
     /// while it lasts.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn download_to_file(&self, url: &str, path: &std::path::Path) -> Result<u64> {
         use tokio::io::AsyncWriteExt as _;
         trace_request("GET", url);

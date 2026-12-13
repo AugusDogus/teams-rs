@@ -85,6 +85,11 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
     floating.extend(popovers::view(s, call, t));
     let main = col().key("call-main").w_full().h_full().child(middle);
     let mut toolbar = Toolbar::new().leading(title).leading(clock);
+    // A phone has room for the panel buttons beside the title, above the stage.
+    let compact = cfg!(target_arch = "wasm32") && size[0] < 560.0;
+    if compact {
+        toolbar = toolbar.trailing(switches(s, call, t));
+    }
     if let Some(controls) = crate::window_frame::buttons(cx, t) {
         toolbar = toolbar.trailing(controls);
     }
@@ -105,7 +110,7 @@ fn surface(s: &Teams, call: &ActiveCall, size: [f32; 2], t: &Look, cx: &Cx<Teams
         // panel, as the GPUI app's: under the stage alone, a panel dragged
         // wide left it less room than its buttons take, and they ran out
         // over the panel and the window's edge (Augie, 2026-12-09).
-        .child(col().key("call-rows").w_full().h_full().child(el().key("call-shell").w_full().grow(1.0).min_h(0.0).child(shell)).child(bar(s, call, t)))
+        .child(col().key("call-rows").w_full().h_full().child(el().key("call-shell").w_full().grow(1.0).min_h(0.0).child(shell)).child(bar(s, call, t, compact)))
         .children(side::edge(s))
 }
 
@@ -147,7 +152,7 @@ fn chevron(k: &Kit, key: &str, tip: &str, open: bool, danger: bool, press: fn(&m
 
 /// The control bar: the controls centred between two equal halves, the
 /// side panels' switches riding the right one.
-fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
+fn bar(s: &Teams, call: &ActiveCall, t: &Look, compact: bool) -> El {
     use teams_model::keymap::Command;
     let k = &t.kit;
     let open = |kind: &str| s.m.read().call.ui.popover.as_ref().is_some_and(|p| p.kind() == kind);
@@ -203,7 +208,7 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .child(el().key("call-bar-edge").pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).fill(t.kit.c.border_muted).inert())
         .child(el().grow(1.0))
         .child(controls)
-        .child(row().grow(1.0).justify_end().child(switches(s, call, t)))
+        .child(row().grow(1.0).justify_end().children((!compact).then(|| switches(s, call, t))))
 }
 
 /// The side panels' switches: the people (with the count), a meeting's

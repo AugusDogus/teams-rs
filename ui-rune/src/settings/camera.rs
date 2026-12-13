@@ -9,13 +9,15 @@
 
 use std::sync::Arc;
 
-use rune::{El, SurfaceFit, col, el, text};
+use rune::{El, col, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use super::SettingsPage;
 use super::view::{section, setting_row};
 use crate::call::link::Preview;
-use crate::call::video::{self, LOCAL_PREVIEW};
+use crate::call::video;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::call::video::LOCAL_PREVIEW;
 use crate::look::{self, Look};
 use crate::notice::Held;
 use crate::state::Teams;
@@ -161,12 +163,18 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
 
 /// The preview's picture, 480 by 270 at most: the camera's, or a word
 /// while it starts, the background's state over it.
-fn picture(s: &Teams, camera: &SettingsCamera, background: &teams_model::call::Background, t: &Look) -> El {
+fn picture(s: &Teams, _camera: &SettingsCamera, background: &teams_model::call::Background, t: &Look) -> El {
     let k = &t.kit;
-    let surface = camera.feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let surface = _camera.feed.snapshot().slots.get(&LOCAL_PREVIEW).map(|v| v.surface.clone());
     let mut frame = col().key("settings-camera-picture").w_full().max_w(480.0).h(270.0).radius(10.0).fill(k.c.bg_deep).clip_rounded(10.0).center();
+    #[cfg(target_arch = "wasm32")]
+    let surface = s.camera_frame();
     frame = match surface {
-        Some(surface) => frame.child(el().key("settings-camera-video").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, SurfaceFit::Fill)),
+        #[cfg(target_arch = "wasm32")]
+        Some(video) => frame.child(video.key("settings-camera-video")),
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(surface) => frame.child(rune::el().key("settings-camera-video").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&surface, rune::SurfaceFit::Fill)),
         None => frame.child(text("Starting the camera…").key("settings-camera-starting").font(look::SMALL).color(t.tertiary)),
     };
     frame = frame.children(crate::call::prejoin::background_pill(s, background, false, t));

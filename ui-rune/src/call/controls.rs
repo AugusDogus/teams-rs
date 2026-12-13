@@ -247,6 +247,10 @@ impl Teams {
         if id.as_deref() != Some("pick") {
             return self.set_background_entry(id);
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return crate::web::Pick::Background.open(self);
+        }
         let mut options = FileDialogOptions::new().filter("PNG or JPEG pictures", &["png", "jpg", "jpeg"]);
         options.title = "Choose a background picture".into();
         tx.open_file(options, |s: &mut Teams, result, _| s.on_background_picked(result));

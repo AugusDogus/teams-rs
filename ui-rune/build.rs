@@ -36,10 +36,12 @@ const GROUP: [&str; 11] =
 const GEOMETRY: [&str; 15] = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points"];
 
 fn main() {
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let manifest = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") { manifest.join("..") } else { manifest };
     // With calls, teams-call's camera matting links ONNX Runtime, whose
     // WebGPU provider loads Dawn as a shared object: staged beside the
     // binary, as the GPUI app's build script stages it.
-    println!("cargo:rerun-if-changed=../build/ort_dylibs.rs");
+    println!("cargo:rerun-if-changed={}", manifest.join("../build/ort_dylibs.rs").display());
     println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
     if std::env::var_os("CARGO_FEATURE_CALLS").is_some() {
         match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
@@ -49,7 +51,6 @@ fn main() {
             _ => ort_dylibs::stage(&["libwebgpu_dawn.so"], &[]),
         }
     }
-    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let ours = manifest.join("../assets/icons");
     let component = manifest.join("assets/icons");
     println!("cargo:rerun-if-changed={}", ours.display());

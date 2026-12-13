@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
 use teams_model::{MessageVm, SidebarSnapshot};
@@ -27,6 +28,7 @@ pub(crate) struct Writer {
     pending: Arc<Mutex<HashMap<String, Arc<Snapshot>>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Writer {
     pub fn start() -> std::io::Result<(Self, JoinHandle<()>)> {
         // Bound the memory held by large transcripts if the disk stalls.
@@ -43,7 +45,9 @@ impl Writer {
         let _ = self.queue.send(None);
         thread.join().map_err(|_| "The storage thread stopped early. Recent changes may not have been saved.".to_owned())
     }
+}
 
+impl Writer {
     pub fn submit(&self, write: impl FnOnce() + Send + 'static) {
         if let Err(mpsc::SendError(Some(write))) = self.queue.send(Some(Box::new(write))) {
             log::error!("storage thread stopped, writing synchronously");
@@ -79,7 +83,7 @@ impl Writer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::{Backend, Pane, Role, Teams, testing};

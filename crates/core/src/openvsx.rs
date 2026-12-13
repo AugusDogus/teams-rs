@@ -16,6 +16,12 @@ pub struct Extension {
 const SEARCH_LIMIT: usize = 512 * 1024;
 const EXTENSION_LIMIT: usize = 20 * 1024 * 1024;
 
+#[cfg(target_arch = "wasm32")]
+fn http() -> Result<reqwest::Client> {
+    bail!("Installing themes requires the desktop app")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn http() -> Result<reqwest::Client> {
     reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().context("building the Open VSX client")
 }

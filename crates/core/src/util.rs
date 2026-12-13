@@ -890,21 +890,13 @@ pub fn file_property_entry(file: &crate::api::models::UploadedFile, site: &str, 
 /// each other (as Vencord's AnonymiseFileNames plugin does), so the name
 /// the file had on this machine never leaves it.
 pub fn anonymised_file_name(original: &str) -> String {
-    use std::hash::{BuildHasher, Hasher};
     const ALPHABET: &[u8] = b"0123456789bdfhjkmnpqrstvwxz";
     let ext = original
         .rfind(".tar.")
         .map(|i| &original[i..])
         .or_else(|| original.rfind('.').filter(|i| *i > 0).map(|i| &original[i..]))
         .unwrap_or("");
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    hasher.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0),
-    );
-    let mut bits = hasher.finish();
+    let mut bits = rand::random::<u64>();
     let mut name = String::with_capacity(7 + ext.len());
     for _ in 0..7 {
         name.push(ALPHABET[(bits % ALPHABET.len() as u64) as usize] as char);

@@ -908,7 +908,7 @@ impl Teams {
         }
     }
 
-    pub(super) fn suggested_sent(&mut self, pane: Pane, conversation: &str, message: Option<String>) {
+    pub(crate) fn suggested_sent(&mut self, pane: Pane, conversation: &str, message: Option<String>) {
         self.m.write().compose.suggested.staged_files.remove(conversation);
         let Some(id) = self.m.write().compose.suggested.in_box.remove(conversation) else {
             return;

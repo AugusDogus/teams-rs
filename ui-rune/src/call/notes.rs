@@ -22,20 +22,26 @@
 //! only, and the panel says so. The editor takes no typing while the
 //! connection can't write (the GPUI app's `disabled(!writable)`).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 
+#[cfg(not(target_arch = "wasm32"))]
 use futures::StreamExt as _;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, text, text_input};
 use rune_kit::{ButtonVariant, ControlSize, CopyButton};
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::api::TeamsClient;
 use teams_core::api::client::LoopFile;
 use teams_core::notes::edit::Attribution;
+#[cfg(not(target_arch = "wasm32"))]
 use teams_core::notes::socket::NotesEvent;
 use teams_core::notes::{Doc, LoopText};
 
 use crate::look::{self, Look};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::services::Backend;
 use crate::state::Teams;
 
@@ -57,11 +63,15 @@ pub struct CallNotes {
     id: u64,
     rev: u64,
     /// A snapshot read in flight (a refresh waits for it).
+    #[cfg(not(target_arch = "wasm32"))]
     busy: bool,
     /// What the network tells the window, and its sender for the tasks.
+    #[cfg(not(target_arch = "wasm32"))]
     inbox: mpsc::Receiver<Heard>,
+    #[cfg(not(target_arch = "wasm32"))]
     tell: Tell,
     /// The op stream, once opened: dropping it closes the socket.
+    #[cfg(not(target_arch = "wasm32"))]
     stream: Option<Stream>,
     /// Whether the connection may write (the service's word, as it
     /// connected), and who it says we are.
@@ -73,6 +83,7 @@ pub struct CallNotes {
     /// Why the page couldn't be followed live, if it couldn't.
     pub unfollowed: Option<String>,
     /// The socket went down since it last connected.
+    #[cfg(not(target_arch = "wasm32"))]
     was_down: bool,
 }
 
@@ -92,6 +103,7 @@ pub struct Page {
 }
 
 /// The open op stream.
+#[cfg(not(target_arch = "wasm32"))]
 struct Stream {
     /// Dropping it closes the socket.
     _stop: tokio::sync::watch::Sender<bool>,
@@ -100,6 +112,7 @@ struct Stream {
 }
 
 /// What the network tells the window.
+#[cfg(not(target_arch = "wasm32"))]
 enum Heard {
     /// The page as read (none when the meeting has no notes), with its op
     /// stream's epoch.
@@ -113,12 +126,14 @@ enum Heard {
 }
 
 /// The inbox's sender, waking the window the call is drawn in.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct Tell {
     tx: mpsc::Sender<Heard>,
     wake: Option<rune::Waker>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Tell {
     /// Whether the window still listens.
     fn send(&self, heard: Heard) -> bool {
@@ -145,20 +160,26 @@ static NEXT_NOTES: AtomicU64 = AtomicU64::new(1);
 
 impl CallNotes {
     fn new(thread: String, state: NotesState) -> CallNotes {
+        #[cfg(not(target_arch = "wasm32"))]
         let (tx, inbox) = mpsc::channel();
         CallNotes {
             thread,
             state,
             id: NEXT_NOTES.fetch_add(1, Ordering::Relaxed),
             rev: 0,
+            #[cfg(not(target_arch = "wasm32"))]
             busy: false,
+            #[cfg(not(target_arch = "wasm32"))]
             inbox,
+            #[cfg(not(target_arch = "wasm32"))]
             tell: Tell { tx, wake: None },
+            #[cfg(not(target_arch = "wasm32"))]
             stream: None,
             writable: false,
             who: None,
             refused: false,
             unfollowed: None,
+            #[cfg(not(target_arch = "wasm32"))]
             was_down: false,
         }
     }
@@ -188,9 +209,11 @@ impl CallNotes {
     /// characters in: the difference goes out as ops, applied to the page
     /// here first, unless the connection may not write.
     fn edit(&mut self, shown: &str, value: &str, caret: usize) -> Edited {
-        use teams_core::notes::edit::{Change, change, display, display_edit_at, display_to_doc, doc_to_display, wrap_op};
+        use teams_core::notes::edit::{Change, change, display, display_edit_at, display_to_doc, doc_to_display};
         let NotesState::Ready(page) = &mut self.state else { return Edited::NotSent };
-        let (Some(who), Some(stream), true) = (self.who.as_ref(), self.stream.as_ref(), self.writable) else { return Edited::NotSent };
+        let (Some(who), true) = (self.who.as_ref(), self.writable) else { return Edited::NotSent };
+        #[cfg(not(target_arch = "wasm32"))]
+        let Some(stream) = &self.stream else { return Edited::NotSent };
         let doc = &mut page.text.doc;
         // What changed, placed by the caret (a line break typed at a
         // bullet's end splits that bullet, keeping its list), and where in
@@ -199,10 +222,12 @@ impl CallNotes {
         let (_, lines) = display(doc);
         let (from, to) = (display_to_doc(&lines, prefix), display_to_doc(&lines, prefix + removed));
         let before = doc.char_len();
-        if let Some(op) = display_edit_at(doc, shown, value, Some(caret), who) {
-            if stream.out.send(wrap_op(&page.text.store, op)).is_err() {
-                log::warn!("notes: the op stream has closed; the edit shows here but wasn't sent");
-            }
+        let op = display_edit_at(doc, shown, value, Some(caret), who);
+        #[cfg(target_arch = "wasm32")]
+        drop(op);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(op) = op && stream.out.send(teams_core::notes::edit::wrap_op(&page.text.store, op)).is_err() {
+            log::warn!("notes: the op stream has closed; the edit shows here but wasn't sent");
         }
         self.rev += 1;
         // A caret at the end of what was typed stays at its end in the
@@ -244,6 +269,7 @@ pub fn carry_caret(shown: &str, page: &str, cursor: usize) -> usize {
 
 /// Read the meeting's notes page: its link from the collab service, the
 /// container, its latest snapshot and the text in it.
+#[cfg(not(target_arch = "wasm32"))]
 async fn read_page(client: &TeamsClient, thread: &str, ical: &str, organizer: &str) -> anyhow::Result<Option<(LoopFile, LoopText, Option<String>)>> {
     let Some(link) = client.find_meeting_notes_link(thread, ical, organizer).await? else { return Ok(None) };
     let file = client.loop_file(&link).await?;
@@ -252,6 +278,20 @@ async fn read_page(client: &TeamsClient, thread: &str, ical: &str, organizer: &s
     Ok(Some((file, text, snapshot.epoch)))
 }
 
+#[cfg(target_arch = "wasm32")]
+impl Teams {
+    pub fn load_call_notes(&mut self) {
+        let Some(thread) = self.call_chat_conv() else { return };
+        if self.m.read().call.ui.notes.as_ref().is_none_or(|notes| notes.thread != thread) {
+            self.show_call_notes(CallNotes::shown(thread, crate::call::scenes::fixture_notes_doc(), Some(crate::call::scenes::fixture_writer())));
+        }
+    }
+    pub fn call_notes_poll(&mut self) -> bool {
+        self.sync_notes_editor()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Teams {
     /// The network the notes go through: the runtime and the client.
     fn notes_net(&self) -> Option<(tokio::runtime::Handle, Arc<TeamsClient>)> {
@@ -425,7 +465,9 @@ impl Teams {
             self.refresh_call_notes();
         }
     }
+}
 
+impl Teams {
     /// This window's editor brought to the page when the page changed
     /// since it last came to it (others' ops, a snapshot, a lead typed
     /// becoming a bullet), the caret carried; a new page fills it with the

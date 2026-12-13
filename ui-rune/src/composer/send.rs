@@ -191,6 +191,12 @@ impl Teams {
                     || teams_core::util::edit_properties(&Default::default(), None, &body, mentions.clone()),
                     |message| teams_core::util::edit_properties(&message.kept_properties, message.links_raw.as_deref(), &body, mentions.clone()),
                 );
+                #[cfg(target_arch = "wasm32")]
+                if !self.svc.online() {
+                    self.edit_sample(pane, &id, body);
+                    self.on_edited(pane, &id, Ok(()));
+                    return false;
+                }
                 let (conv_id, edit_id) = (conv.clone(), id.clone());
                 self.svc.spawn(
                     move |client| async move { deliver_edit(&client, &conv_id, &edit_id, body, properties, kept, images).await },
@@ -212,6 +218,11 @@ impl Teams {
             model.compose.note_reply(&conv, None);
         }
         self.restyle_composer(pane);
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.send_sample(pane, &outgoing.pending_id, conv);
+            return true;
+        }
         self.deliver(pane, outgoing);
         true
     }
@@ -628,7 +639,9 @@ impl Teams {
             messages.retain(|m| m.id != id);
         }
         self.m.write().panes[pane.ix()].rev += 1;
-        self.sidebar_row_after_delete(pane, &conv);
+        self.refresh_chat_preview(pane, &conv);
+        #[cfg(target_arch = "wasm32")]
+        self.persist_sample(pane, &id);
         let (conv_id, msg) = (conv.clone(), id.clone());
         self.svc.spawn(
             move |client| async move { client.delete_message(&conv_id, &msg).await },
@@ -638,7 +651,7 @@ impl Teams {
 
     /// The sidebar row of `conv` shows the transcript's newest message
     /// left, or nothing.
-    fn sidebar_row_after_delete(&mut self, pane: Pane, conv: &str) {
+    pub(crate) fn refresh_chat_preview(&mut self, pane: Pane, conv: &str) {
         let newest = self.m.read().panes[pane.ix()].conv.as_ref().and_then(|c| c.messages().last()).map(|m| (crate::sync::preview_of_message(m), m.id.clone(), m.iso.clone()));
         for c in self.m.write().sidebar.rows_of_mut(conv) {
             match &newest {

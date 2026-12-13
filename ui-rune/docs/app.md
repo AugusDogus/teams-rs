@@ -11,6 +11,27 @@ calendar help uses the same shortcut labels as the rest of the window.
 The Microsoft sign-in browser and system screen picker use native APIs
 because they require the platform's browser profile and sharing consent.
 
+## Offline site demo
+
+`ui-rune/web` builds the same window with fixture data and its own lockfile.
+Keep its Rune revision aligned with `ui-rune/Cargo.toml`. Rune's `media`
+feature supplies the surface types used by the shared views. The browser
+camera preview uses local pixels. The demo has no sign-in or disk writer.
+
+On the build host, install the pinned toolchain's `wasm32-unknown-unknown`
+target and `wasm-bindgen-cli` 0.2.129. Run `ui-rune/web/build.sh target/web`
+from the repository root. Copy the entire `ui-rune/web/target/web` directory
+back, including the generated snippets. Run `bun ui-rune/web/package.js
+ui-rune/web/target/web` to rebuild `site/teams-demo.js`. The separate
+`site/camera-effects.js` bundle changes only with the effect or its runtime.
+
+Open `site/index.html` offline in a headless browser. Check that the demo
+canvas stays mounted once `#sandbox` clears `aria-busy`, then exercise the
+examples, theme switcher and fullscreen controls. Switch from Suggested edit
+to Stash and back to Chat before the highlight fades. Chat should stay selected.
+The fallback images in `site/shots` use the same canvas at 1280 × 800 and
+432 × 504, both at 2×, encoded with Pillow as WebP at quality 89, method 6.
+
 ## Guarded live check
 
 Use Rune's headless tests and `--script`, `--tree`, and `--snap` for UI
@@ -52,6 +73,7 @@ Start with the styled Rune-kit component. Let the kit choose the layout, spacing
 
 | Screen | Now |
 |---|---|
+| teams.rs demo | The web build loads illustrated portraits by fixture ID through Rune's picture cache. Edit `web/avatars/faces.svg` and run `web/avatars/render.sh` before rebuilding. The loading overlay stays up until the faces decode. If the canvas fails, the page shows static previews. Each thread opens from the channel's posts and replies. Changes to messages, follows and profile status last for the demo session. On narrow screens, search fits inside the window and the call toolbar holds People, Notes and Chat. Messages fade out above the composer as they scroll under it. |
 | Window shell | Rune-kit SplitView keeps the sidebar resizing and folding. The chat surface sits flush beside the 56 pt spaces rail and sidebar. The outlined search field and compose button sit at the top. The footer holds the profile, Activity, Calendar, Recordings and Settings. Observer status still sits below the content. |
 | Sidebar rows, sections, drag | Rename in the sidebar uses `SidebarRow::renaming` with Save and Cancel. Enter saves, Escape or leaving the row cancels. The members menu keeps a dialog because the group may be hidden in the sidebar. The virtual list uses spaced uppercase section heads with trailing chevrons; scrolled, the heading of the section scrolled past stays pinned over it, a hairline ends the rows cut above and a shade stands at its foot while rows go on. A chat drafted for is the chat's own row (its face; a channel's `#` on a tile, the notebook's tile only for a chat not listed) with a reply or edit glyph beside the preview. Chat and channel rows keep presence, previews and drag targets, as the GPUI app's: a read chat a step greyer than an unread one, the open channel and its team firm, names in one column, a cut name whole under the pointer, a long unnamed group as its first names, a running call's mark in its age's place, a thread on a plate under a line from its channel. A team's name and "CHANNELS" head that team's list alone; beside the feed the list is captioned "UNREAD". The calendar's agenda (its title and days, "Now", answers' marks, overlaps grouped, Join) takes the list's place in your own space. The scrollbar sits clear of the split grip. Team and channel rows share a 32 pt plate. Filtering hides draft rows. A running call can be marked in a closed chat from existing previews, prefetches, updates or pushes. End events take precedence over stale starts. No extra call connection is opened. |
 | Top bar | A Kit Toolbar over the main pane. The sidebar toggle leads, followed by the chat avatar and name or a channel’s team and name. Calendar navigation and view controls share the bar. Linux caption buttons sit at its right edge. A chat's header is the GPUI app's (`topbar::beside_title`): what it says by the name (a person's presence; a meeting's "Next: today, 3:00 PM" or "On now"; "Live · 17 min" with a green dot while its call runs) and its actions at the bar's right edge, labelled kit ghost `Button`s: a person's Call and Add people, a channel's Files, a group's Call, a meeting's Join (kit `Submit`, from ten minutes before it starts, or the running call's) and Meeting details (its event's dialog), and the members' count ("4 members"; the faces of who is in a running call and "3 in call" in its place). Under 640 pt of main card (820 for a meeting's chat) the actions are their glyphs alone, their labels their tooltips, so nothing runs over the title or off the bar (ours: the GPUI app's stay labelled). |
@@ -267,7 +289,7 @@ At Rune `fac59e4`, `draft-box` found the December 11 panic in all eleven seeds t
 
 Switching back to the previous direct chat can reuse a single settled page of at most 50 messages while the client requests fresh history. An update invalidates that page. Pending messages, failed requests and older pages stay out of this cache. The disk cache still follows the session's write policy.
 
-Normal quit queues drafts changed since the last three-second save before draining the writer. Read-only sessions leave the profile alone.
+Normal quit queues drafts changed since the last three-second save before draining the writer. Read-only sessions leave the profile alone. Unconfirmed sends and failed retries go back to their conversations at quit. Messages that include files or would displace newer text go to the stash. Recovering an upload can temporarily exceed the twenty-entry limit so no saved file is evicted. Restore or remove the extra items before stashing another message. Stashed messages retain files and mentions but lose their reply target. Nothing is resent automatically.
 
 ## Offline inspection and service tests
 

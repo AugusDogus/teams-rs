@@ -116,6 +116,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Replace a credential file atomically, with owner-only permissions on Unix.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_atomic_with_mode(path, bytes, true)
 }

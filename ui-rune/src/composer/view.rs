@@ -65,6 +65,12 @@ fn typing_line(line: &TypingLine, t: &Look) -> El {
 pub fn view(s: &Teams, pane: Pane, typing: Option<TypingLine>, t: &Look, floating: &mut Vec<El>) -> El {
     let c = s.composer(pane);
     let mut column = col().key("composer").w_full();
+    // WebGL can show the scrolled transcript through the gaps around the
+    // avatar and text field. Fade it out just above the floating tabs.
+    #[cfg(target_arch = "wasm32")]
+    if !s.ui.at_bottom[pane.ix()] {
+        column = column.fill(t.canvas).child(el().pin(Some(0.0), Some(-TAB_H), Some(0.0), None).h(TAB_H).gradient(t.canvas.alpha(0.0), t.canvas).inert());
+    }
     // A tab on the box's own surface, as the GPUI app's: bare words here
     // sat on whatever message had scrolled under them.
     let typing = typing.map(|line| {

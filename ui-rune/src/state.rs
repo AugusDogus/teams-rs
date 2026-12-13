@@ -96,6 +96,8 @@ impl Me {
 
 /// The UI's own state, which Teams doesn't hold.
 pub struct WinUi {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web: crate::web::Browser,
     /// How many of Recent's chats the sidebar lists before "Show more".
     pub recent_shown: usize,
     /// Whether the window has the keyboard focus: a message arriving in the
@@ -418,7 +420,11 @@ impl Teams {
         let pending = |name: &str| self.svc.writer().and_then(|writer| writer.pending(name));
         let history = match pending(&messages).as_deref() {
             Some(Snapshot::Messages(page)) => History::Known(page.clone()),
-            _ => recent.or_else(|| self.svc.cache.load(&messages)).map_or(History::NotCached, History::Known),
+            _ => match recent.or_else(|| self.svc.cache.load(&messages)) {
+                Some(page) => History::Known(page),
+                None if pane == Pane::Thread && !self.svc.online() => self.offline_thread_history(id),
+                None => History::NotCached,
+            },
         };
         let threads = match pending(&replies).as_deref() {
             Some(Snapshot::Threads(threads)) => threads.clone(),
@@ -544,6 +550,8 @@ impl WinUi {
             at_bottom: [true; Pane::COUNT],
             shell: crate::shell::Shell::new(prefs),
             transcript: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            web: Default::default(),
             clock: crate::timers::Clock::frames(),
             timers: Default::default(),
             layers: Default::default(),

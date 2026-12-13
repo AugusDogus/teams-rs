@@ -7,6 +7,7 @@
 
 mod live;
 mod messages;
+#[cfg(not(target_arch = "wasm32"))]
 mod net;
 mod persist;
 mod presence;
@@ -20,6 +21,7 @@ use std::time::Instant;
 pub use live::HEARTBEAT_TICKS;
 pub use messages::OLDER_WITHIN;
 pub(crate) use messages::preview_of_message;
+#[cfg(not(target_arch = "wasm32"))]
 pub use net::start;
 pub(crate) use persist::READ_HORIZONS;
 
@@ -155,6 +157,7 @@ pub enum Older {
 /// How often the poll ticks, and so the GPUI app's schedule: the open chat
 /// every 5 ticks (15 s), the sidebar every 10 (30 s), presence every 20
 /// (60 s).
+#[cfg(not(target_arch = "wasm32"))]
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long a load may take before anything shows for it, in seconds.

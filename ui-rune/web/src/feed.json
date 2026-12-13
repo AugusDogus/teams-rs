@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "source": "Larkspur",
+  "drafts": [
+    {
+      "id": "spacing",
+      "conversation": "19:fx-design-review@thread.v2",
+      "reply_to": "1793185380031",
+      "title": "Reply to Clara about spacing",
+      "text": "Thanks, Clara. I’ll check the new spacing on mobile tomorrow morning."
+    },
+    {
+      "id": "deploy",
+      "conversation": "19:fx-ops-standup@thread.v2",
+      "title": "Confirm the deploy window",
+      "text": "Let’s ship at 11. I’ll keep an eye on the error rate for the first half hour."
+    },
+    {
+      "id": "coverage",
+      "conversation": "19:fx-ops-standup@thread.v2",
+      "title": "Arrange coverage",
+      "text": "Felix, could you take the next shift while I’m in design review?"
+    }
+  ],
+  "edits": [
+    {
+      "id": "contrast",
+      "conversation": "19:fx-design-review@thread.v2",
+      "message_id": "1793184720027",
+      "text": "Let's keep it and revisit the timestamp contrast with the theme work.",
+      "reason": "Clarify what to revisit"
+    }
+  ]
+}

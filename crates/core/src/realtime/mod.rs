@@ -1,3 +1,7 @@
+mod events;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod trouter;
 
-pub use trouter::{mentioned_mris, run_trouter, ActivityReporting, Command, PushKind, PushMessage, TrouterEvent, PushPresence};
+pub use events::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use trouter::{run_trouter, ActivityReporting};

@@ -17,7 +17,8 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use rune::{El, col, icon, row, text};
-use teams_mcp::{AppQuery, ApprovalRequest, DEFAULT_PORT, Place};
+pub(crate) use teams_mcp::DEFAULT_PORT;
+use teams_mcp::{AppQuery, ApprovalRequest, Place};
 
 use crate::chrome::{self, Tone};
 use crate::look::Look;

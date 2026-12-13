@@ -27,7 +27,7 @@ use teams_model::resize::SidePanel;
 
 use crate::chrome;
 use crate::look::Look;
-use crate::state::{Pane, Teams};
+use crate::state::{History, Pane, Teams};
 use crate::transcript;
 
 /// The narrowest the channel's transcript is drawn beside the thread
@@ -100,6 +100,21 @@ impl Teams {
         }
         self.open(Pane::Thread, &conv, Some("Thread".to_owned()));
         self.load_messages(Pane::Thread, false);
+    }
+
+    // The channel can have the post and replies even if this thread was
+    // never opened on its own. The panel shows them as ordinary messages.
+    pub(crate) fn offline_thread_history(&self, id: &str) -> History {
+        let model = self.m.read();
+        let Some(channel) = &model.panes[Pane::Main.ix()].conv else { return History::NotCached };
+        let Some(root) = id.strip_prefix(&channel.id).and_then(|suffix| suffix.strip_prefix(";messageid=")) else { return History::NotCached };
+        let Some(post) = channel.messages().iter().find(|row| row.id == root) else { return History::NotCached };
+        let replies = channel.threads.get(root).into_iter().flatten();
+        let mut rows: Vec<_> = std::iter::once(post).chain(replies).cloned().collect();
+        for row in &mut rows {
+            row.thread_root = None;
+        }
+        History::Known(rows)
     }
 
     /// The "N replies" pill under post `root`: its thread opens, landing
@@ -194,6 +209,10 @@ impl Teams {
     pub fn toggle_thread_follow(&mut self) {
         let (Some(channel), Some(root)) = (self.open_id(Pane::Main), self.thread_root()) else { return };
         let following = self.thread_followed();
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.set_follow(&root, !following);
+        }
         let what = if following { "Unfollowing a thread" } else { "Following a thread" };
         let (asked, back) = (root.clone(), root.clone());
         let went = self.write(

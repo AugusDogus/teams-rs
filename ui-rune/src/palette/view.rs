@@ -120,7 +120,11 @@ pub fn view(s: &Teams) -> Option<El> {
         .children((p.mode != SearchMode::All).then(|| kbd(&["⌫"], "Back")))
         .child(kbd(&["Esc"], "Close"));
 
-    let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).mb(16.0).w(560.0).max_h(460.0).shrink().min_h(0.0).radius(12.0))
+    let top = 90.0;
+    #[cfg(target_arch = "wasm32")]
+    let top = if crate::web::compact(s.ui.web.width) { 12.0 } else { top };
+    let panel = col().key("palette").role("dialog").label("Search").mt(top).mb(16.0).w_full().max_w(560.0).max_h(460.0).shrink().min_h(0.0).radius(12.0);
+    let panel = chrome::overlay(&t, panel)
         .outline(1.0, -1.0, t.border)
         .clip_rounded(12.0)
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
@@ -135,6 +139,8 @@ pub fn view(s: &Teams) -> Option<El> {
     let backdrop = col()
         .key("palette-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .px(12.0)
+        .pb(12.0)
         .items_center()
         .fill(t.scrim)
         .transition(chrome::instant())

@@ -3,10 +3,15 @@
 //! store. Nothing here draws; the app and the call crate build on it.
 
 pub mod api;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod auth;
+#[cfg(target_arch = "wasm32")]
+#[path = "auth/offline.rs"]
 pub mod auth;
 pub mod draft_feed;
 #[cfg(unix)]
 pub mod link_handoff;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod logging;
 pub mod notes;
 pub mod openvsx;

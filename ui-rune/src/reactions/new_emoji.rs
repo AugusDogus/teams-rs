@@ -75,6 +75,10 @@ impl Teams {
             self.hold(WHAT, self.held(Change::Other).unwrap_or(Held::Observer));
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return crate::web::Pick::Emoji.open(self);
+        }
         let options = FileDialogOptions { title: "Choose".into(), ..Default::default() };
         tx.open_file(options, |s: &mut Teams, result, _| s.on_emoji_picture_picked(result));
     }
@@ -107,6 +111,10 @@ impl Teams {
         if let Some(why) = name_problem(&name) {
             new.error = Some(why.to_owned());
             return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            return self.save_demo_emoji(name);
         }
         let bytes = match picture_bytes(std::fs::read(&new.path)) {
             Ok(bytes) => bytes,
@@ -197,7 +205,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .pb(16.0)
         .gap(12.0)
         .child(row().gap(14.0).items_center().child(picture).child(name))
-        .child(text("Everyone in the organization gets it, in their picker and reactions.").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
+        .child(text(if cfg!(target_arch = "wasm32") { "Available in this demo until you exit." } else { "Everyone in the organization gets it, in their picker and reactions." }).font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full())
         .children(new.error.as_ref().map(|e| text(e).key("new-emoji-error").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full()))
         .child(row().w_full().justify_end().gap(8.0).child(cancel.key("new-emoji-cancel")).child(add.key("new-emoji-add")));
     Some(chrome::Dialog::new("new-emoji", "New custom emoji", Teams::cancel_new_custom_emoji).width(360.0).child(body).build(&t))

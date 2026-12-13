@@ -230,7 +230,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             (in_channel, &call, repliers),
         ),
     );
-    memo(key, version, || {
+    // The same post can appear in both panes. Memo IDs are window-wide,
+    // while scrolling and selection look up the row key within its pane.
+    memo(format!("{}-{key}", pane.key()), version, || {
         let author = if m.from_me { "You".into() } else { t.shown(&m.sender).into_owned() };
         let body = teams_core::util::html_to_text(&m.html);
         let spoken = if t.streamer { crate::streamer::scramble_names(&body, &known) } else { body };
@@ -244,7 +246,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
         c.child(col().w_full().max_w(MAX_W)
             .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), &known, &t, run, followed, edit, pane_w, call.clone())))
-    })
+    }).key(key)
 }
 
 /// The message itself, its bubble under a jump's `flash` (lit or fading)

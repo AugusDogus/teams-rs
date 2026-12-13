@@ -102,9 +102,8 @@ impl Teams {
     }
 }
 
-/// The font families fontconfig lists, sorted without regard to case, for
-/// the settings' typography pickers (the GPUI app's `installed_fonts`);
-/// none without fontconfig.
+/// Installed families for the typography pickers, sorted without regard
+/// to case. The web demo offers only the bundled defaults.
 pub fn installed_families() -> Vec<String> {
     #[cfg(any(windows, target_os = "macos"))]
     let mut names: Vec<_> = fontique::Collection::new(Default::default()).family_names().map(str::to_owned).collect();
@@ -116,6 +115,8 @@ pub fn installed_families() -> Vec<String> {
     // A line names a family and, after commas, its other names.
     #[cfg(target_os = "linux")]
     let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split(',').next()).map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()).collect();
+    #[cfg(target_arch = "wasm32")]
+    let mut names: Vec<String> = Vec::new();
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names

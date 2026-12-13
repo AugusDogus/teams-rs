@@ -241,6 +241,7 @@ pub fn min_size() -> Option<(f32, f32)> {
 /// `state` online as an observer beside teams-client, as `run` makes one,
 /// with a session of invented ids: nothing here starts the network (the
 /// runtime returned is the client's, kept alive with it).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn as_observer(state: Teams) -> (Teams, tokio::runtime::Runtime) {
     online_as(state, crate::services::Role::Observer { live_refused: None })
 }
@@ -248,6 +249,7 @@ pub fn as_observer(state: Teams) -> (Teams, tokio::runtime::Runtime) {
 /// [`as_observer`] as `role` (the live copy's window too), its client an
 /// observer's all the same, so nothing it asks for could write; and the
 /// runtime returned is never driven, so nothing goes at all.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn online_as(state: Teams, role: crate::services::Role) -> (Teams, tokio::runtime::Runtime) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap_or_else(|e| panic!("a runtime for the observer: {e}"));
     let session = teams_core::auth::Session { refresh_token: "fx-not-a-token".into(), tenant_id: "fx-tenant".into(), user_id: "fx-me".into(), display_name: Some("Theo Hartley".into()) };
@@ -260,6 +262,7 @@ pub fn online_as(state: Teams, role: crate::services::Role) -> (Teams, tokio::ru
 /// `state` online as `role` through `client` on `rt` (a runtime the test
 /// drives), signed in as the fixtures' user: for tests whose client
 /// reaches only a stub on this machine (`TeamsClient::with_notes_stub`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn online_with(state: Teams, client: teams_core::api::TeamsClient, role: crate::services::Role, rt: tokio::runtime::Handle) -> Teams {
     let app = rune::App::new(crate::spec()).handle();
     state.online(fixture_me(), crate::services::Online::new(app, rt, std::sync::Arc::new(client), role))

@@ -282,9 +282,9 @@ pub fn message_animations(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
 /// key in the tenant's `custom` emoji.
 pub fn message_pictures(m: &MessageVm, custom: &[Emoticon]) -> Vec<Pic> {
     let mut pics = Vec::new();
-    if !m.from_me
-        && let Some(id) = &m.sender_id
-    {
+    // Our own rows show a face too when bubbles are off. Include it in
+    // the row version so late decodes replace the initials.
+    if let Some(id) = &m.sender_id {
         pics.push(Pic::Avatar(id.clone()));
     }
     pics.extend(m.images.iter().filter_map(Pic::of_image));

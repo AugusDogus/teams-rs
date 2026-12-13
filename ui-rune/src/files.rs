@@ -68,6 +68,11 @@ impl Teams {
             entries: Vec::new(),
             listing: Listing::Loading,
         });
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            self.on_channel_folder(&channel, Ok(("fx-drive".into(), "fx-root".into(), crate::panel_scenes::fixture_drive())));
+            return;
+        }
         let conv = channel.clone();
         let went = self.svc.spawn(
             move |client| async move {
@@ -119,6 +124,16 @@ impl Teams {
         let Some(item) = panel.path.last().map(|f| f.item.clone()) else { return };
         panel.listing = Listing::Loading;
         let (conv, listed) = (panel.channel_id.clone(), item.clone());
+        #[cfg(target_arch = "wasm32")]
+        if !self.svc.online() {
+            let rows = match item.as_str() {
+                "fx-root" => crate::panel_scenes::fixture_drive(),
+                "fx-folder-postmortems" => crate::panel_scenes::fixture_postmortems(),
+                _ => Vec::new(),
+            };
+            self.on_folder_listed(&conv, &item, Ok(rows));
+            return;
+        }
         let went = self.svc.spawn(
             move |client| async move { client.drive_children(&drive, &item).await },
             move |s: &mut Teams, result, _| s.on_folder_listed(&conv, &listed, result),

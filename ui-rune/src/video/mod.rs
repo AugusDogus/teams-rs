@@ -463,6 +463,12 @@ pub fn cache_name(url: &str, ext: &str) -> String {
 /// shares API; `keep` (the live copy) keeps it there for the next time, as
 /// the GPUI app does, and an observer reads it into one buffer of its
 /// size. No error carries the download link.
+#[cfg(target_arch = "wasm32")]
+async fn fetch(_: &TeamsClient, _: &str, _: &str, _: bool) -> anyhow::Result<Vec<u8>> {
+    anyhow::bail!(OFFLINE)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn fetch(client: &TeamsClient, url: &str, name: &str, keep: bool) -> anyhow::Result<Vec<u8>> {
     let cached = teams_core::store::cache_root().join("video").join(name);
     if let Ok(bytes) = tokio::fs::read(&cached).await

@@ -19,6 +19,8 @@ const FIXTURES: &[(&str, &str)] = &[
     ("msg-19_fx_emoji_thread_v2.json", include_str!("../tests/fixtures/msg-19_fx_emoji_thread_v2.json")),
     ("msg-19_fx_eng_incidents_thread_tacv2.json", include_str!("../tests/fixtures/msg-19_fx_eng_incidents_thread_tacv2.json")),
     ("threads-19_fx_eng_incidents_thread_tacv2.json", include_str!("../tests/fixtures/threads-19_fx_eng_incidents_thread_tacv2.json")),
+    // The web demo keeps all replies in the channel, including the visitor's.
+    #[cfg(not(target_arch = "wasm32"))]
     (
         "msg-19_fx_eng_incidents_thread_tacv2_messageid_1761740000000.json",
         include_str!("../tests/fixtures/msg-19_fx_eng_incidents_thread_tacv2_messageid_1761740000000.json"),
@@ -460,6 +462,27 @@ fn design_draft() -> teams_model::suggested::Feed {
         .unwrap_or_else(|error| panic!("draft fixture: {error}"))
 }
 
+pub(crate) fn review_drafts() -> teams_model::suggested::Feed {
+    let feed = r#"{"version": 1, "source": "Design Assistant", "drafts": [
+        {"id": "to-mira", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184840028", "title": "Confirm the contrast check", "text": "Yes: the time labels pass at 4.6:1 on both themes."},
+        {"id": "to-lena", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184540026", "title": "Thank Clara for the reference build", "text": "Thanks, that matches what I see too."},
+        {"id": "to-all", "conversation": "19:fx-design-review@thread.v2", "title": "Share the comparison", "text": "Here is the updated comparison for Thursday.",
+            "attachments": [{"name": "comparison.pdf", "url": "files/comparison.pdf"}]}
+    ]}"#;
+    teams_model::suggested::Feed::parse(feed).unwrap_or_else(|error| panic!("draft fixture: {error}"))
+}
+
+pub(crate) fn review_edit() -> teams_model::suggested::Feed {
+    let mut feed = design_draft();
+    feed.drafts.clear();
+    feed.edits.push(teams_model::suggested::SuggestedEdit {
+        id: "design-review-clarify".into(), conversation: DESIGN_REVIEW.into(), message: "1793184720027".into(), thread: None,
+        text: "I’ll share the mobile layouts on Thursday with the keyboard walkthrough and updated spacing.".into(),
+        reason: Some("Clarify what will be ready for review".into()), title: None,
+    });
+    feed
+}
+
 fn draft_scene() -> Teams {
     let mut s = signed_in();
     s.open(Pane::Main, DESIGN_REVIEW, None);
@@ -499,13 +522,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     // writer of one just dismissed.
     ("suggested-several", |s| {
         *s = draft_scene();
-        let feed = r#"{"version": 1, "source": "Design Assistant", "drafts": [
-            {"id": "to-mira", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184840028", "title": "Confirm the contrast check", "text": "Yes: the time labels pass at 4.6:1 on both themes."},
-            {"id": "to-lena", "conversation": "19:fx-design-review@thread.v2", "reply_to": "1793184540026", "title": "Thank Clara for the reference build", "text": "Thanks, that matches what I see too."},
-            {"id": "to-all", "conversation": "19:fx-design-review@thread.v2", "title": "Share the comparison", "text": "Here is the updated comparison for Thursday.",
-                "attachments": [{"name": "comparison.pdf", "url": "files/comparison.pdf"}]}
-        ]}"#;
-        s.receive_draft_feed(teams_model::suggested::Feed::parse(feed).unwrap_or_else(|error| panic!("draft fixture: {error}")));
+        s.receive_draft_feed(review_drafts());
     }),
     ("draft-feedback", |s| {
         *s = draft_scene();
@@ -523,14 +540,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     }),
     ("suggested-edit", |s| {
         *s = draft_scene();
-        let mut feed = design_draft();
-        feed.drafts.clear();
-        feed.edits.push(teams_model::suggested::SuggestedEdit {
-            id: "design-review-clarify".into(), conversation: DESIGN_REVIEW.into(), message: "1793184720027".into(), thread: None,
-            text: "I’ll share the mobile layouts on Thursday with the keyboard walkthrough and updated spacing.".into(),
-            reason: Some("Clarify what will be ready for review".into()), title: None,
-        });
-        s.receive_draft_feed(feed);
+        s.receive_draft_feed(review_edit());
     }),
     ("suggested-withdrawn", |s| {
         *s = draft_scene();

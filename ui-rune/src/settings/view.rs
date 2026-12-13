@@ -404,7 +404,7 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
 /// The address an agent is given: where this copy's server listens (the
 /// GPUI app's `mcp::port`: `TEAMS_MCP_PORT`, else the default).
 fn mcp_address() -> String {
-    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(teams_mcp::DEFAULT_PORT);
+    let port = std::env::var("TEAMS_MCP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(crate::mcp::DEFAULT_PORT);
     format!("http://127.0.0.1:{port}/mcp")
 }
 
