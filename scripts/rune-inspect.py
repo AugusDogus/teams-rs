@@ -90,7 +90,40 @@ def settings(ui):
         raise AssertionError("Search did not scroll the monospace font setting into view")
 
 
-CHECKS = {"compose": compose, "stash": stash, "suggested-several": drafts, "chat": settings}
+def switch_chats(ui):
+    short = "c-19:fx-release-train@thread.v2"
+    ui.input("tap", key=short)
+    ui.expect("chat-title", text="Release train")
+    ui.expect("m-1793263080003")
+    ui.input("tap", key="composer-input")
+    ui.input("type", text="release only")
+
+    ui.input("tap", key="c-19:fx-design-review@thread.v2")
+    ui.expect("chat-title", text="Design review")
+    ui.expect("m-1793185380031")
+    ui.expect("composer-input", text="")
+    ui.call("clock", advance=0.35)
+    # Track one visible message. Rune's scripted wheel has no tick count,
+    # so a 40-point delta requests one notch (120 points of motion).
+    anchor = "m-1793184720027"
+    start = ui.expect(anchor)["rect"][1]
+    ui.input("wheel", key="transcript", dy=40, precise=False, notch=True)
+    ui.call("clock", advance=1 / 60)
+    first = ui.expect(anchor)["rect"][1] - start
+    ui.call("clock", advance=0.25)
+    total = ui.expect(anchor)["rect"][1] - start
+    if not (0 < first < total and abs(total - 120) < 0.5):
+        raise AssertionError(f"One notch should glide 120 points, moved {first:g} after 1/60 s and {total:g} overall")
+
+    ui.input("tap", key=short)
+    ui.expect("chat-title", text="Release train")
+    ui.expect("m-1793263080003")
+    ui.expect("composer-input", text="release only")
+    if ui.call("find", key=anchor)["matched"]:
+        raise AssertionError("A Design review message remained in Release train")
+
+
+CHECKS = {"compose": compose, "stash": stash, "suggested-several": drafts, "chat": settings, "default": switch_chats}
 
 
 def run(binary, scene, snap_dir):
