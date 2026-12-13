@@ -1,0 +1,129 @@
+name: Build Teams Rune
+
+on:
+  push:
+    branches: [main, ci/desktop-builds]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x64, runner: ubuntu-24.04}
+          - {target: macos-arm64, runner: macos-15}
+          - {target: macos-x64, runner: macos-15-intel}
+          - {target: windows-x64, runner: windows-2025}
+          - {target: web, runner: ubuntu-24.04}
+    runs-on: ${{ matrix.runner }}
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_INCREMENTAL: "0"
+      RUSTUP_PROFILE: minimal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the current Arch Linux package
+        if: matrix.target == 'linux-x64'
+        run: |
+          docker build -t teams-build -f scripts/remote-build.Dockerfile scripts
+          docker run --rm -v "$PWD:/work" teams-build bash -euc '
+            cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
+            mkdir -p dist teams-rune/bin
+            cp ui-rune/target/release/{teams-rune,libwebgpu_dawn.so} teams-rune/bin/
+            cp LICENSE teams-rune/
+            printf "%s\n" "{\"schema\":1,\"channel\":\"beta\",\"installed_at\":0,\"xdg_registered\":false}" > teams-rune/install.json
+            tar --zstd -cf dist/teams-rune-linux-x64.tar.zst teams-rune
+            cd dist
+            sha256sum *.tar.zst > SHA256SUMS
+          '
+
+      - name: Verify dav1d 1.5.4 source
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 https://codeload.github.com/videolan/dav1d/tar.gz/54706fc6bc0cdecab7e9593974a4039cc038fca7 -o dav1d.tar.gz
+          echo '9edb11a2108b375cc58370354e705feebc93430bb780130363815c1e1ac0c250  dav1d.tar.gz' > dav1d.sha256
+          if command -v sha256sum; then sha256sum -c dav1d.sha256; else shasum -a 256 -c dav1d.sha256; fi
+          mkdir dav1d
+          tar xzf dav1d.tar.gz -C dav1d --strip-components=1
+
+      - name: Build and verify the native Mac app and disk image
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install meson ninja nasm pkgconf
+          meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Denable_tests=false -Denable_tools=false
+          ninja -C dav-build install
+          export PKG_CONFIG_PATH="$PWD/deps/lib/pkgconfig"
+          scripts/bundle-macos.sh release
+          mkdir dist
+          cd ui-rune/target/release
+          shasum -a 256 -c *.dmg.sha256
+          mv *.dmg *.dmg.sha256 ../../../dist/
+          ditto -c -k --keepParent 'Teams Rune.app' ../../../dist/app.zip
+
+      - name: Set up Windows x64 build tools
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm pkgconfiglite --yes --no-progress
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+          python -m pip install meson
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - name: Build and verify the native Windows package
+        if: runner.os == 'Windows'
+        env:
+          CC: cl
+          CXX: cl
+          DAV1D_STATIC: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP\target"
+          meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Ddefault_library=static -Denable_tests=false -Denable_tools=false
+          ninja -C dav-build install
+          $env:PKG_CONFIG_PATH = "$PWD/deps/lib/pkgconfig"
+          python scripts/bundle-windows.py release
+          New-Item -ItemType Directory dist
+          Copy-Item "$env:CARGO_TARGET_DIR\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip*" dist
+          python -m unittest discover -s windows/tests
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.target == 'web'
+        with:
+          bun-version: 1.4.4
+      - name: Compile and bundle the offline WebAssembly demo
+        if: matrix.target == 'web'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl --fail --location --retry 3 https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz -o bindgen.tar.gz
+          echo '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  bindgen.tar.gz' | sha256sum -c -
+          tar xzf bindgen.tar.gz --strip-components=1 --wildcards '*/wasm-bindgen'
+          rm site/teams-demo.js
+          PATH="$PWD:$PATH" ui-rune/web/build.sh
+          test -s site/teams-demo.js
+          mkdir dist
+          cp site/teams-demo.js dist/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teams-rune-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
