@@ -42,7 +42,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     };
     let mut list = col().key("call-people").w_full().py(6.0);
     // Bring someone in (a direct call: it moves onto a group chat).
-    if !call.is_meeting {
+    if call.chat_direct.is_some() {
         let add = Button::new("Add people").icon(&icons::CIRCLE_PLUS)
             .variant(ButtonVariant::Ghost).control_size(ControlSize::Large)
             .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall))
@@ -66,15 +66,16 @@ impl Teams {
     /// for everyone in it (made now for a 1:1 call, or the one the call
     /// already moved onto) and the add on the call itself.
     pub fn add_to_call(&mut self, person: Person) {
-        // A 1:1 call's chat is the pair's; a group thread carries the call
-        // once it has more people.
-        let group = self.call_chat_conv().filter(|c| c.ends_with("@thread.v2"));
+        // The picker can outlive the original call. Only a call that
+        // started as a 1:1 can create or extend its own group.
         let m = self.m.read();
         let Some(call) = m.call.call.as_ref() else { return };
+        let Some(chat) = call.chat_direct.as_deref() else { return };
+        let group = chat.ends_with("@thread.v2").then(|| chat.to_owned());
         let me = m.me.mri();
         let mut members: Vec<String> = call.roster.iter().filter(|p| p.active && p.id != me).map(|p| p.id.trim_start_matches("8:orgid:").to_owned()).collect();
         if members.is_empty()
-            && let Some(other) = call.chat_direct.as_deref().and_then(|c| c.strip_prefix("19:")).and_then(|c| c.split('@').next())
+            && let Some(other) = chat.strip_prefix("19:").and_then(|c| c.split('@').next())
         {
             members.extend(teams_model::call::pair_ids(other).into_iter().filter(|id| *id != m.me.id));
         }
@@ -117,7 +118,7 @@ impl Teams {
     pub fn added_to_call(&mut self, mri: String, name: &str, adding: &str, result: anyhow::Result<String>) {
         match result {
             Ok(thread) => {
-                if let Some(call) = self.m.write().call.call.as_mut() {
+                if let Some(call) = self.m.write().call.call.as_mut().filter(|c| c.chat_direct.is_some()) {
                     call.link.add_participant(mri, thread.clone());
                     call.chat_direct = Some(thread);
                 }

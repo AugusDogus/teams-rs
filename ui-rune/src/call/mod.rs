@@ -177,8 +177,9 @@ pub struct ActiveCall {
     /// A meeting rather than a direct call: it has notes, and its join and
     /// leave sound as a meeting's.
     pub is_meeting: bool,
-    /// A direct call's 1:1 conversation (or the group chat it moved onto
-    /// when people were added); a meeting's chat is the call's thread.
+    /// A direct call's 1:1 conversation or the group it created by adding
+    /// people. Meetings and incoming groups use the link's thread instead
+    /// and cannot change that chat's membership from the call.
     pub chat_direct: Option<String>,
     pub muted: bool,
     pub camera: bool,
@@ -569,20 +570,27 @@ impl Teams {
         }
         let Some(ring) = self.m.write().call.incoming.take() else { return };
         ring.link.accept();
-        // A missing group thread must never redirect the chat to the caller.
-        let chat = (!ring.is_multi_party && ring.link.thread_id().is_none()).then(|| {
-            teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"))
-        });
+        // The call title also names the attachment target while its chat
+        // is absent from the sidebar. Never name a group as just its caller.
+        let thread = ring.link.thread_id();
+        let (title, chat_direct) = if ring.is_multi_party || thread.is_some() {
+            let m = self.m.read();
+            let title = thread.as_deref().and_then(|id| m.sidebar.title_of(id)).filter(|name| !name.trim().is_empty());
+            (title.unwrap_or("Group chat").to_owned(), None)
+        } else {
+            let chat = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
+            (ring.caller_name, Some(chat))
+        };
         // On the devices the last call used, which the live copy attached
         // it with (`live::on_live_incoming`), its camera when turned on.
         let (mic, speaker, camera_device) = {
             let m = self.m.read();
             (m.call.mic_device.clone(), m.call.speaker_device.clone(), m.call.camera_device.clone())
         };
-        let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.record_calls };
+        let choice = JoinChoice { title: title.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.record_calls };
         // Answered, it opens where a joined call does.
         self.place_call();
-        self.install_call(ring.link, ring.caller_name, false, chat, &choice);
+        self.install_call(ring.link, title, false, chat_direct, &choice);
     }
 
     /// Decline the ringing call.

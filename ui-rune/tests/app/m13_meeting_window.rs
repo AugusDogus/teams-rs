@@ -303,17 +303,41 @@ fn answer_ring(evt: u16, offer: &str, thread: Option<&str>) -> Runtime<Teams> {
 #[test]
 fn offline_group_ring_opens_the_groups_chat_in_the_meeting_window() {
     let offer = include_str!("../../../tests/fixtures/server-ring-offer.sdp");
-    let mt = answer_ring(109, offer, Some(testing::DESIGN_REVIEW));
+    let mut mt = answer_ring(109, offer, Some(testing::DESIGN_REVIEW));
     assert_eq!(mt.state.open_id(Pane::Meeting).as_deref(), Some(testing::DESIGN_REVIEW));
+    assert_eq!(testing::element(&mt, "call-title").text.as_deref(), Some("Design review"));
+    tap(&mut mt, "call-people-count");
+    settle(&mut mt);
+    assert!(mt.find("call-people-count-line").is_some());
+    assert!(mt.find("call-add-people").is_none());
+    assert!(mt.find("call-notes").is_none(), "a group call is not a scheduled meeting");
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn an_unlisted_group_ring_names_the_group_on_the_attachment_target() {
+    let mut mt = answer_ring(109, include_str!("../../../tests/fixtures/server-ring-offer.sdp"), Some("19:fx-unlisted@thread.v2"));
+    assert_eq!(mt.state.open_id(Pane::Meeting).as_deref(), Some("19:fx-unlisted@thread.v2"));
+    assert_eq!(testing::element(&mt, "call-title").text.as_deref(), Some("Group chat"));
+    mt.update(|s, _| s.light_drop_zone(Pane::Meeting, true));
+    settle(&mut mt);
+    let zone = testing::element(&mt, "drop-zone-card").path;
+    let words: Vec<_> = mt.elements().into_iter().filter(|e| e.path.starts_with(&zone)).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|s| s == "Group chat"), "{words:?}");
+    assert!(!words.iter().any(|s| s.contains("Sloane")), "{words:?}");
 }
 
 #[cfg(feature = "calls")]
 #[test]
 fn offline_group_ring_without_a_thread_never_opens_a_private_chat() {
-    let mt = answer_ring(109, include_str!("../../../tests/fixtures/server-ring-offer.sdp"), None);
+    let mut mt = answer_ring(109, include_str!("../../../tests/fixtures/server-ring-offer.sdp"), None);
     assert!(testing::element(&mt, "call-chat").disabled);
     assert!(!mt.state.call_chat_open());
     assert_eq!(mt.state.open_id(Pane::Meeting), None);
+    tap(&mut mt, "call-people-count");
+    settle(&mut mt);
+    assert!(mt.find("call-people-count-line").is_some());
+    assert!(mt.find("call-add-people").is_none());
 }
 
 #[cfg(feature = "calls")]
@@ -323,8 +347,12 @@ fn offline_desktop_ring_opens_the_callers_chat_in_the_meeting_window() {
     let offer = "v=0\r\na=group:BUNDLE 0 1\r\nm=audio 1 RTP/SAVP 111\r\na=mid:0\r\n\
                  a=candidate:4 1 UDP 1258289663 198.51.100.84 3480 typ relay raddr 203.0.113.1 rport 50002 MTURNID 42\r\n\
                  m=video 1 RTP/SAVP 100\r\na=mid:1\r\na=candidate:2 1 UDP 2130705919 192.0.2.1 50030 typ host\r\n";
-    let mt = answer_ring(107, offer, None);
+    let mut mt = answer_ring(107, offer, None);
     assert_eq!(mt.state.open_id(Pane::Meeting).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+    assert_eq!(testing::element(&mt, "call-title").text.as_deref(), Some("Sloane Avery"));
+    tap(&mut mt, "call-people-count");
+    settle(&mut mt);
+    assert!(mt.find("call-add-people").is_some());
 }
 
 #[test]

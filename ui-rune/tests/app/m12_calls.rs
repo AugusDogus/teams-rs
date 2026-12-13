@@ -477,6 +477,24 @@ fn a_timer_left_by_a_ring_that_stopped_doesnt_ring_the_next_call() {
 }
 
 #[test]
+fn a_stale_add_to_call_action_cannot_add_members_to_an_incoming_group() {
+    use teams_core::api::models::Person;
+    use teams_rune::call::link::FakeCall;
+
+    for thread in [Some(testing::DESIGN_REVIEW), None] {
+        let (mut s, _) = calls::calling(3);
+        let call = FakeCall::new(CallStatus::Ringing, calls::roster(&s, 3), thread.map(str::to_owned));
+        s.on_incoming_call("fx-ring".into(), "8:orgid:fx-mira".into(), "Sloane Avery".into(), true, call.clone());
+        s.accept_incoming();
+        s.add_to_call(Person { object_id: "fx-ada".into(), display_name: "Maeve Kerr".into(), email: None });
+        assert_eq!(s.notice_text(), None, "the stale action must not reach the write gate");
+        s.added_to_call("8:orgid:fx-ada".into(), "Maeve Kerr", "Adding Maeve Kerr to the call…", Ok("19:fx-other@thread.v2".into()));
+        assert_eq!(call.asked(), [Asked::Accept], "a late answer must not invite anyone");
+        assert_eq!(s.call_chat_conv().as_deref(), thread);
+    }
+}
+
+#[test]
 fn a_call_placed_to_us_is_answered_on_the_devices_the_last_call_used() {
     let (mut s, dialer) = calls::calling(2);
     s.start_call(MEETING_URL, None);
