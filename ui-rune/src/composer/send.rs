@@ -24,7 +24,7 @@ use teams_model::composer::{ReplyTo, image_tokens_to_slots, pictures_in_their_ow
 use teams_model::html::{custom_emoji_to_teams_markup, mark_emoticons, emoji_to_teams_markup, lift_pictures};
 use teams_model::send::{Outgoing, OutgoingImage, deliver, deliver_edit, draft_members, pending_id, pending_image_id, pending_message};
 
-use super::{Context, Editing, Note, Staged, TOAST_FOR, Toast, Unsent};
+use super::{Context, Editing, FailedSend, Note, Staged, TOAST_FOR, Toast, Unsent};
 use crate::media::Pic;
 use crate::state::{History, Pane, Teams};
 use crate::timers::Timer;
@@ -32,9 +32,8 @@ use crate::timers::Timer;
 /// A send, edit or delete on its way from a composer.
 #[derive(Clone)]
 pub enum Sending {
-    /// A message: what went (kept for Retry), and what the box held, for
-    /// a refusal to put back (none on a Retry).
-    Message { outgoing: Outgoing, unsent: Option<Unsent> },
+    /// What went, and what the box held in case we quit before confirmation.
+    Message { outgoing: Outgoing, unsent: Unsent },
     /// An edit of our message `id` in `conv`, and what the box held.
     Edit { conv: String, id: String, unsent: Unsent },
 }
@@ -59,6 +58,14 @@ pub fn read_only_note() -> String {
 }
 
 impl super::Composer {
+    pub(super) fn unsent(&self) -> Unsent {
+        let staged = match self.context {
+            Context::Edit(_) => Staged { images: self.staged.images.clone(), files: Vec::new() },
+            _ => self.staged.clone(),
+        };
+        Unsent { text: self.edit.text.clone(), mentions: self.mentions.clone(), staged, context: self.context.clone() }
+    }
+
     /// The failed send is retried or given up: the line saying to do so
     /// first goes.
     fn clear_wait_note(&mut self) {
@@ -153,8 +160,7 @@ impl Teams {
         let model = self.m.read();
         let custom = &model.compose.emoji.custom;
         let c = &mut self.ui.composer[pane.ix()];
-        let staged = if editing { Staged { images: c.staged.images.clone(), files: Vec::new() } } else { c.staged.clone() };
-        let unsent = Unsent { text: c.edit.text.clone(), mentions: c.mentions.clone(), staged, context: c.context.clone() };
+        let unsent = c.unsent();
         // Sending ends this typing spell; the next keystroke tells again.
         c.typing_sent = None;
         // A picture's token becomes a slot: an edit's kept pictures first,
@@ -199,7 +205,7 @@ impl Teams {
         let files: Vec<(Vec<u8>, String)> = std::mem::take(&mut c.staged.files).iter().map(|f| (f.bytes.to_vec(), f.name.upload().to_owned())).collect();
         let pending = self.show_pending(pane, &html, &images, &files);
         let outgoing = Outgoing { conv_id: conv.clone(), html, images, files, mentions, pending_id: pending };
-        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: Some(unsent) });
+        self.composer_mut(pane).sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent });
         {
             let mut model = self.m.write();
             model.compose.drafts.forget(&conv);
@@ -298,11 +304,11 @@ impl Teams {
                 }
                 self.load_messages(pane, false);
             }
-            Err(e) if e.downcast_ref::<Refused>().is_some() => {
+            // A newer draft can occupy the box during a retry. In that
+            // case keep this send available for Retry like any failure.
+            Err(e) if e.downcast_ref::<Refused>().is_some() && self.m.read().compose.drafts.get(&outgoing.conv_id).is_none() => {
                 self.drop_pending(pane, pending);
-                if let Some(unsent) = unsent {
-                    self.put_back(pane, &outgoing.conv_id, unsent);
-                }
+                self.put_back(pane, &outgoing.conv_id, unsent);
                 let refused = e.downcast_ref::<Refused>().cloned();
                 if let Some(refused) = refused {
                     self.say_refused(pane, &refused);
@@ -312,7 +318,7 @@ impl Teams {
                 log::warn!("send to {} failed: {e:#}", outgoing.conv_id);
                 let text = format!("Send failed: {}", crate::status::whole(&e));
                 let c = self.composer_mut(pane);
-                c.failed = Some(outgoing);
+                c.failed = Some(FailedSend { outgoing, unsent });
                 self.show_toast(pane, text);
             }
         }
@@ -368,10 +374,10 @@ impl Teams {
         if c.sending.is_some() {
             return;
         }
-        let Some(outgoing) = c.failed.take() else { return };
+        let Some(FailedSend { outgoing, unsent }) = c.failed.take() else { return };
         c.toast = None;
         c.clear_wait_note();
-        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent: None });
+        c.sending = Some(Sending::Message { outgoing: outgoing.clone(), unsent });
         // Its copy is a message of ours later than any the service has
         // given by now (one sent from elsewhere since it failed is not it).
         if let Some(conv) = self.m.write().conv_mut(pane)
@@ -392,7 +398,7 @@ impl Teams {
         c.toast = None;
         if let Some(failed) = c.failed.take() {
             c.clear_wait_note();
-            self.drop_pending(pane, &failed.pending_id);
+            self.drop_pending(pane, &failed.outgoing.pending_id);
         }
     }
 
@@ -400,7 +406,7 @@ impl Teams {
     /// that failed, which the service doesn't have (a message of ours it
     /// gives meanwhile is one sent after it, from elsewhere).
     pub(crate) fn failed_row(&self, pane: Pane) -> Option<&str> {
-        self.composer(pane).failed.as_ref().map(|f| f.pending_id.as_str())
+        self.composer(pane).failed.as_ref().map(|f| f.outgoing.pending_id.as_str())
     }
 
     /// Show `text` in `pane`'s toast for a while: [`TOAST_FOR`], or
@@ -431,20 +437,56 @@ impl Teams {
         self.m.write().panes[pane.ix()].rev += 1;
     }
 
+    /// A poll may already have saved the emptied box. Return unconfirmed
+    /// messages to their original chats at shutdown, without sending them.
+    /// A newer draft keeps its box and reply. The stash can keep files too.
+    pub(crate) fn recover_unsent_messages(&mut self) {
+        if !self.svc.live() || !teams_core::store::persists() {
+            return;
+        }
+        for pane in Pane::ALL {
+            let c = self.composer_mut(pane);
+            let (outgoing, unsent) = match c.sending.take_if(|s| matches!(s, Sending::Message { .. })) {
+                Some(Sending::Message { outgoing, unsent }) => (outgoing, unsent),
+                _ => {
+                    let Some(FailedSend { outgoing, unsent }) = c.failed.take() else { continue };
+                    (outgoing, unsent)
+                }
+            };
+            let conv = outgoing.conv_id;
+            let newer = self.m.read().compose.drafts.get(&conv).map(str::to_owned);
+            if newer.is_some() || !unsent.staged.is_empty() {
+                match self.stash_unsent(&unsent, super::stash::StashRequest::Recovery) {
+                    Ok(_) => continue,
+                    Err(error) => log::warn!("unconfirmed message could not be stashed, only text can be recovered: {error}"),
+                }
+            }
+            if let Some(newer) = newer {
+                let both = teams_model::stash::Stash::restored_text(&newer, &unsent.text, 0);
+                self.m.write().compose.drafts.note(&conv, &both);
+            } else {
+                self.restore_draft(&conv, &unsent);
+            }
+        }
+    }
+
+    fn restore_draft(&mut self, conv: &str, unsent: &Unsent) {
+        let reply = match &unsent.context {
+            Context::Reply(reply) => Some(reply.clone()),
+            Context::New => None,
+            Context::Edit(_) => return,
+        };
+        let mut model = self.m.write();
+        model.compose.drafts.note(conv, &unsent.text);
+        model.compose.note_reply(conv, reply);
+    }
+
     /// What the box held before a send the client refused, or an edit
     /// that failed, back in it (when the box is still on that conversation
     /// and holds nothing new), and in the drafts. What was staged since
     /// stays, after what comes back.
     fn put_back(&mut self, pane: Pane, conv: &str, unsent: Unsent) {
-        if !matches!(unsent.context, Context::Edit(_)) {
-            let reply = match &unsent.context {
-                Context::Reply(reply) => Some(reply.clone()),
-                _ => None,
-            };
-            let mut model = self.m.write();
-            model.compose.drafts.note(conv, &unsent.text);
-            model.compose.note_reply(conv, reply);
-        }
+        self.restore_draft(conv, &unsent);
         if self.open_id(pane).as_deref() != Some(conv) || !self.composer(pane).edit.text.trim().is_empty() {
             return;
         }

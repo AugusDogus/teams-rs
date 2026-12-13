@@ -106,8 +106,7 @@ mod tests {
     /// Run the model and its writer to completion, then boot a fresh
     /// headless window with only the saved files in common. Each child
     /// sets its own store roots before constructing a client or window.
-    #[test]
-    fn picture_draft_survives_process_restart() {
+    fn draft_profile(run: impl FnOnce()) {
         const PROFILE: &str = "TEAMS_TEST_DRAFT_PROFILE";
         let Some(profile) = std::env::var_os(PROFILE) else {
             let mut directory = tempfile::Builder::new();
@@ -117,7 +116,7 @@ mod tests {
             let profile = directory.tempdir().expect("private draft profile");
             for phase in ["save", "restore"] {
                 let mut test = std::process::Command::new(std::env::current_exe().expect("test executable"));
-                test.args(["--exact", "services::writer::tests::picture_draft_survives_process_restart"])
+                test.args(["--exact", std::thread::current().name().expect("test name")])
                     .env(PROFILE, profile.path())
                     .env("TEAMS_OFFLINE", "1")
                     .env("TEAMS_OBSERVER", "1")
@@ -138,6 +137,106 @@ mod tests {
 
         let profile = std::path::PathBuf::from(profile);
         store::set_dirs(profile.join("cache"), profile.join("data")).expect("isolated draft profile");
+        run();
+    }
+
+    #[test]
+    fn pending_messages_survive_process_restart() {
+        draft_profile(|| {
+            if !store::persists() {
+                let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+                state.open(Pane::Main, testing::DESIGN_REVIEW, None);
+                assert_eq!(state.composer(Pane::Main).text(), "reply in progress");
+                assert!(matches!(&state.composer(Pane::Main).context, crate::composer::Context::Reply(reply) if reply.id == "1793184720027"));
+                let model = state.m.read();
+                let drafts = &model.compose.drafts;
+                assert_eq!(drafts.get(testing::NOTES), Some("next message"));
+                assert_eq!(drafts.get(testing::EMOJI_CHAT), Some("failed message"));
+                assert_eq!(drafts.get("delivered"), None);
+                let stash = model.compose.message_stash.entries.entries();
+                assert_eq!(stash.len(), 1);
+                assert_eq!(stash[0].text, "retry in progress");
+                return;
+            }
+            std::fs::create_dir(store::cache_root()).expect("save only to a fresh cache");
+            let mut state = testing::fixtures();
+            state.svc.offline_mode = teams_core::api::Mode::Live;
+
+            let send = |state: &mut Teams, pane, words: &str| {
+                state.composer_mut(pane).set_text(words);
+                state.composer_changed(pane);
+                assert!(state.send_now(pane));
+                let Some(crate::Sending::Message { outgoing, .. }) = &state.composer(pane).sending else { panic!("missing send") };
+                outgoing.pending_id.clone()
+            };
+            state.open(Pane::Main, "delivered", None);
+            let id = send(&mut state, Pane::Main, "already sent");
+            assert!(state.on_sent(Pane::Main, &id, Ok("delivered".into())));
+
+            state.open(Pane::Main, testing::DESIGN_REVIEW, None);
+            state.start_reply(Pane::Main, "1793184720027");
+            send(&mut state, Pane::Main, "reply in progress");
+            state.open(Pane::Main, "another chat", None);
+
+            state.open(Pane::Meeting, testing::EMOJI_CHAT, None);
+            let id = send(&mut state, Pane::Meeting, "failed message");
+            assert!(state.on_sent(Pane::Meeting, &id, Err(anyhow::anyhow!("503"))));
+
+            let pane = Pane::Thread;
+            state.open(pane, testing::NOTES, None);
+            let id = send(&mut state, pane, "retry in progress");
+            assert!(state.on_sent(pane, &id, Err(anyhow::anyhow!("503"))));
+            state.composer_mut(pane).set_text("next message");
+            state.composer_changed(pane);
+            state.retry_failed_send(pane);
+            let refused = teams_core::api::Refused { what: "sending a message", conv: Some(testing::NOTES.to_owned()), canary: false };
+            assert!(state.on_sent(pane, &id, Err(refused.into())));
+            assert_eq!(state.m.read().compose.drafts.get(testing::NOTES), Some("next message"));
+            state.retry_failed_send(pane);
+            assert!(state.composer(pane).sending.is_some());
+
+            state.svc.cache = Cache::Disk(store::cache_root());
+            let (mut state, _network) = testing::online_as(state, Role::Live);
+            state.persist_drafts(); // Simulate a poll during a send.
+            crate::quit::on_quit(&mut state, &mut rune::Tx::default());
+        });
+    }
+
+    #[test]
+    fn file_only_upload_survives_process_restart_in_the_stash() {
+        draft_profile(|| {
+            let pane = Pane::Main;
+            if !store::persists() {
+                let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+                state.open(pane, testing::DESIGN_REVIEW, None);
+                state.stash_shortcut(pane);
+                let files = &state.composer(pane).staged.files;
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].name.own, "upload.txt");
+                assert_eq!(files[0].bytes.as_ref(), b"fixture");
+                return;
+            }
+            std::fs::create_dir(store::cache_root()).expect("save only to a fresh cache");
+            let path = store::cache_root().join("upload.txt");
+            std::fs::write(&path, "fixture").unwrap();
+            let mut state = testing::fixtures();
+            state.svc.offline_mode = teams_core::api::Mode::Live;
+            state.open(pane, testing::DESIGN_REVIEW, None);
+            state.stage_files(pane, &[path]);
+            assert!(state.send_now(pane));
+            assert!(!state.composer(pane).uploads.is_empty());
+            state.svc.cache = Cache::Disk(store::cache_root());
+            let (mut state, _network) = testing::online_as(state, Role::Live);
+            crate::quit::on_quit(&mut state, &mut rune::Tx::default());
+        });
+    }
+
+    #[test]
+    fn picture_draft_survives_process_restart() {
+        draft_profile(restart_with_picture_draft);
+    }
+
+    fn restart_with_picture_draft() {
         let feed = Feed::parse(include_str!("../../tests/fixtures/drafts/five-pictures.json")).expect("picture draft");
         let pictures: Vec<_> = (0..5).map(|n| testing::art::landscape(&format!("fx-wide-shot-{n}"), 256, 160)).collect();
         if store::persists() {

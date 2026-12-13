@@ -231,7 +231,7 @@ impl Teams {
         // A pending row whose send failed and isn't being retried, whether
         // or not the chat has receipts.
         let c = self.composer(pane);
-        if m.pending && c.sending.is_none() && c.failed.as_ref().is_some_and(|f| f.pending_id == m.id) {
+        if m.pending && c.sending.is_none() && self.failed_row(pane) == Some(m.id.as_str()) {
             receipt = Some(Receipt::Failed);
         }
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };

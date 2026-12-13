@@ -231,7 +231,7 @@ fn the_send_gives_the_emoji_and_the_emoticon_picked_for_it() {
     let row = rt.state.m.read().panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.messages().iter().find(|m| m.pending).cloned()).unwrap_or_else(|| panic!("no pending row"));
     assert!(row.html.contains("❤\u{fe0f}") && row.html.contains("😆"), "the characters go: {}", row.html);
     match &rt.state.composer(Pane::Main).sending {
-        Some(teams_rune::Sending::Message { unsent: Some(u), .. }) => {
+        Some(teams_rune::Sending::Message { unsent: u, .. }) => {
             assert!(u.text.chars().any(teams_model::html::is_emoticon_mark), "the alternate emoticon travels with its glyph");
         }
         other => panic!("not sending: {}", other.is_some()),

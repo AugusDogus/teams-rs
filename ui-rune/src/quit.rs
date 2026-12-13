@@ -49,6 +49,7 @@ fn let_go() -> MutexGuard<'static, Vec<NativeSurface>> {
 /// device let go while winit's display is open.
 pub fn on_quit(s: &mut Teams, _: &mut Tx) {
     // Queue changes since the last poll before run_online drains the writer.
+    s.recover_unsent_messages();
     s.persist_drafts();
     let surfaces = s.let_go_of_video();
     if !surfaces.is_empty() {

@@ -82,7 +82,7 @@ pub struct Composer {
     /// typing meanwhile): it has it back when the send lands.
     pub refocus: bool,
     /// The last send that failed (not one refused), kept for Retry.
-    pub failed: Option<Outgoing>,
+    pub failed: Option<FailedSend>,
     /// What the line under the box says instead of its hint.
     pub note: Option<Note>,
     /// The conversation we last said we were typing in, and when (the
@@ -133,6 +133,12 @@ pub struct Unsent {
     pub mentions: Vec<Mention>,
     pub staged: Staged,
     pub context: Context,
+}
+
+/// Keep the original Markdown with the wire payload through every retry.
+pub struct FailedSend {
+    outgoing: Outgoing,
+    unsent: Unsent,
 }
 
 /// The line under the box, when it says more than its hint.

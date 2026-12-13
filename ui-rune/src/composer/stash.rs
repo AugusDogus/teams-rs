@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use teams_core::util::Mention;
 use teams_model::stash::{Stash, StashEntry, StashedFile, StashedMention};
 
-use super::{Context, Staged, StagedName};
+use super::{Context, Staged, StagedName, Unsent};
 use crate::chrome::keeps_focus;
 use crate::icons;
 use crate::look::Look;
@@ -17,6 +17,11 @@ use crate::services::Cache;
 use crate::state::{Pane, Teams};
 
 const FILE: &str = "stash.json";
+
+pub(super) enum StashRequest {
+    Manual,
+    Recovery,
+}
 
 #[derive(Default)]
 pub struct MessageStash {
@@ -95,14 +100,14 @@ impl Teams {
         true
     }
 
-    fn stash_message(&mut self, pane: Pane) {
-        let composer = self.composer(pane);
+    /// Whether an older entry made way for this one.
+    pub(super) fn stash_unsent(&mut self, unsent: &Unsent, request: StashRequest) -> io::Result<bool> {
         let id = uuid::Uuid::new_v4().to_string();
         let entry = StashEntry {
             id: id.clone(),
             created_ms: chrono::Utc::now().timestamp_millis(),
-            text: composer.edit.text.clone(),
-            mentions: composer
+            text: unsent.text.clone(),
+            mentions: unsent
                 .mentions
                 .iter()
                 .map(|m| StashedMention {
@@ -111,22 +116,26 @@ impl Teams {
                     kind: m.kind.clone(),
                 })
                 .collect(),
-            pictures: composer.staged.images.iter().map(|image| metadata(&image.name)).collect(),
-            files: composer.staged.files.iter().map(|file| metadata(&file.name)).collect(),
+            pictures: unsent.staged.images.iter().map(|image| metadata(&image.name)).collect(),
+            files: unsent.staged.files.iter().map(|file| metadata(&file.name)).collect(),
         };
-        let staged = composer.staged.clone();
         let mut next = self.m.read().compose.message_stash.entries.clone();
-        let evicted = next.push(entry);
+        let evicted = match request {
+            StashRequest::Manual if next.len() <= Stash::MAX_ENTRIES => next.push(entry),
+            StashRequest::Recovery => {
+                if !next.try_recover(entry) {
+                    return Err(io::Error::other("stash full"));
+                }
+                None
+            }
+            StashRequest::Manual => return Err(io::Error::other("restore or remove a recovered message first")),
+        };
         let root = self.stash_root();
         if let Some(root) = &root {
-            let written = write_files(root, &id, &staged).and_then(|()| self.save_stash(&next));
+            let written = write_files(root, &id, &unsent.staged).and_then(|()| self.save_stash(&next));
             if let Err(error) = written {
                 remove_files(root, &id);
-                self.show_toast(
-                    pane,
-                    format!("Could not stash the message ({error}). Its text and attachments are still in the composer."),
-                );
-                return;
+                return Err(error);
             }
         }
         {
@@ -134,16 +143,32 @@ impl Teams {
             let stash = &mut model.compose.message_stash;
             stash.entries = next;
             if root.is_none() {
-                stash.attachments.insert(id, staged);
+                stash.attachments.insert(id, unsent.staged.clone());
             }
             if let Some(entry) = &evicted {
                 stash.attachments.remove(&entry.id);
             }
         }
-        if let Some(entry) = evicted {
+        if let Some(entry) = &evicted {
             if let Some(root) = &root {
                 remove_files(root, &entry.id);
             }
+        }
+        Ok(evicted.is_some())
+    }
+
+    fn stash_message(&mut self, pane: Pane) {
+        let evicted = match self.stash_unsent(&self.composer(pane).unsent(), StashRequest::Manual) {
+            Ok(evicted) => evicted,
+            Err(error) => {
+                self.show_toast(
+                    pane,
+                    format!("Could not stash the message ({error}). Its text and attachments are still in the composer."),
+                );
+                return;
+            }
+        };
+        if evicted {
             self.show_toast(
                 pane,
                 format!(
