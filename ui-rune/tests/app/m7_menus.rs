@@ -433,7 +433,7 @@ fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
 fn sidebar_rename_stays_in_the_group_row_and_only_writes_on_confirmation() {
     let mut rt = shown(chat());
     let row = format!("c-{DESIGN_REVIEW}");
-    for save in [false, true] {
+    for action in ["escape", "sidebar-filter", "rename-cancel", "rename-save"] {
         secondary_on(&mut rt, &row);
         tap(&mut rt, "sidebar-menu-rename");
         settle(&mut rt);
@@ -444,12 +444,15 @@ fn sidebar_rename_stays_in_the_group_row_and_only_writes_on_confirmation() {
         settle(&mut rt);
         assert_eq!(rt.state.ui.menus.rename.text, "New title");
         assert!(rt.find("notice-text").is_none());
-        if save {
-            tap(&mut rt, "rename-save");
+        if action == "escape" {
+            escape(&mut rt);
+        } else {
+            tap(&mut rt, action);
             settle(&mut rt);
+        }
+        if action == "rename-save" {
             assert_eq!(element(&rt, "notice-text").text.unwrap_or_default(), Held::Offline.notice("Naming a group"));
         } else {
-            escape(&mut rt);
             assert!(rt.find("notice-text").is_none());
         }
         assert!(rt.state.ui.layers.rename_dialog.is_none());
