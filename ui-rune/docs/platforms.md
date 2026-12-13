@@ -12,6 +12,11 @@ An observer can read the service. Use the offline scene commands below for
 testing. Headless runs and scenes never claim the live instance. A guarded
 canary still needs the [explicit live settings](app.md#guarded-live-check).
 
+Cancelling interactive sign-in leaves the saved account intact. Windows
+verifies the candidate in memory. WebKit on macOS and Linux writes to a
+private temporary directory. Silent renewal requires the same user and
+tenant as the active session.
+
 ## macOS
 
 Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,

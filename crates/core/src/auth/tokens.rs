@@ -149,7 +149,7 @@ impl TokenManager {
         // login. Falls through to the original error if silent auth can't run
         // (no cookies yet, or the session cookie itself lapsed).
         if body.error.as_deref() == Some("invalid_grant") {
-            match self.silent_reauth(&tenant, &scope).await {
+            match self.silent_reauth(&inner.session, &scope).await {
                 Ok(fresh) => body = fresh,
                 Err(e) => log::warn!("silent re-auth unavailable, need interactive login: {e:#}"),
             }
@@ -192,8 +192,9 @@ impl TokenManager {
 
     /// Silent SSO renewal: mint a fresh token set from the persisted login
     /// cookies (mirrors the web SPA's hidden-iframe refresh).
-    async fn silent_reauth(&self, tenant: &str, scope: &str) -> Result<TokenResponse> {
-        let (redeemed, renewal) = cookie_authorize(&self.http, tenant, scope).await?;
+    async fn silent_reauth(&self, session: &Session, scope: &str) -> Result<TokenResponse> {
+        let (redeemed, renewal) = cookie_authorize(&self.http, &session.tenant_id, scope, None).await?;
+        check_renewal_identity(session, redeemed.id_token.as_deref())?;
         if self.persists_rotation() {
             renewal.persist();
         }
@@ -202,24 +203,39 @@ impl TokenManager {
     }
 }
 
+/// A browser can have several signed-in accounts. Never change the
+/// identity of a running client, even when silent sign-in succeeds.
+fn check_renewal_identity(session: &Session, id_token: Option<&str>) -> Result<()> {
+    let claims = id_token.and_then(decode_id_token_claims)
+        .context("silent sign-in did not identify the account. Sign in again")?;
+    let matches = |key: &str, expected: &str| {
+        claims.get(key).and_then(|v| v.as_str())
+            .is_some_and(|id| !id.is_empty() && id.eq_ignore_ascii_case(expected))
+    };
+    if !matches("oid", &session.user_id) || !matches("tid", &session.tenant_id) {
+        bail!("silent sign-in did not match the current account and organization. Sign in again");
+    }
+    Ok(())
+}
+
 /// Bootstrap a full [`Session`] from the login cookies alone — no scraped
 /// refresh token needed. Runs the silent authorize/redeem, then reads the
 /// user's object id, tenant, and name out of the returned `id_token`. This is
 /// what login uses: capture cookies, mint a session, then close the login window.
 pub async fn bootstrap_session() -> Result<Session> {
-    let (session, renewal) = bootstrap_from_cookies().await?;
+    let (session, renewal) = bootstrap_from_cookies(None).await?;
     renewal.persist();
     Ok(session)
 }
 
-/// The interactive browser is still writing the jar. Its caller applies
-/// the renewal only after it has closed the browser.
-pub(super) async fn bootstrap_from_cookies() -> Result<(Session, Renewal)> {
+/// Keep an interactive attempt's exact snapshot separate until the
+/// browser accepts the result. A cancelled attempt drops the renewal.
+pub(super) async fn bootstrap_from_cookies(candidate: Option<String>) -> Result<(Session, Renewal)> {
     let http = reqwest::Client::new();
     // `common` matches the web client's authorize; the id_token then carries the
     // real tenant (tid) and object id (oid).
     let scope = format!("{} openid profile offline_access", consts::RES_MT);
-    let (resp, renewal) = cookie_authorize(&http, "common", &scope)
+    let (resp, renewal) = cookie_authorize(&http, "common", &scope, candidate)
         .await
         .context("bootstrapping session from login cookies")?;
     let refresh_token = resp
@@ -259,10 +275,11 @@ async fn cookie_authorize(
     http: &reqwest::Client,
     tenant: &str,
     scope: &str,
+    candidate: Option<String>,
 ) -> Result<(TokenResponse, Renewal)> {
     let path = Session::cookie_path().context("no persisted login cookie path")?;
     let authorize = reqwest::Url::parse(&format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"))?;
-    let cookies = cookies::request_header(&path, &authorize)?;
+    let cookies = cookies::request_header(&path, &authorize, candidate.as_deref())?;
     if cookies.is_empty() {
         bail!("login cookie jar is empty");
     }
@@ -312,7 +329,7 @@ async fn cookie_authorize(
     let code = params
         .get("code")
         .context("silent authorize returned neither code nor error")?;
-    let renewal = Renewal::new(path, authorize, resp.headers());
+    let renewal = Renewal::new(path, authorize, resp.headers(), candidate);
 
     let redeemed: TokenResponse = http
         .post(format!(
@@ -409,5 +426,20 @@ mod tests {
     fn only_an_ephemeral_manager_keeps_rotated_tokens_to_itself() {
         assert!(TokenManager::new(session()).persists_rotation());
         assert!(!TokenManager::ephemeral(session()).persists_rotation());
+    }
+
+    #[test]
+    fn silent_renewal_requires_the_same_account_and_tenant() {
+        let check = |claims: &str| {
+            let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims);
+            check_renewal_identity(&session(), Some(&format!("fixture.{payload}.")))
+        };
+        assert!(check(r#"{"oid":"U","tid":"T"}"#).is_ok());
+        assert!(check(r#"{"oid":"other","tid":"t"}"#).is_err());
+        assert!(check(r#"{"oid":"u","tid":"other"}"#).is_err());
+        assert!(check(r#"{"oid":"u"}"#).is_err());
+        assert!(check(r#"{"tid":"t"}"#).is_err());
+        assert!(check_renewal_identity(&session(), None).is_err());
+        assert!(check_renewal_identity(&session(), Some("invalid")).is_err());
     }
 }

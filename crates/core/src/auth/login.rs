@@ -28,6 +28,8 @@ const VERIFY_EVERY: Duration = Duration::from_secs(5);
 /// Show the sign-in window and block until the captured login cookies mint a
 /// session (returned), or the user closes the window first (an error).
 pub fn interactive_login() -> Result<Session> {
+    let scratch = super::cookies::login_scratch()?;
+    let cookie_path = scratch.path().join("cookies.txt");
     // WebKitGTK's DMABUF renderer crashes on some (nested/virtualized) Wayland
     // compositors with "Error 71 (Protocol error)". Forcing it off makes the
     // login window render reliably everywhere; it only costs a little GPU
@@ -48,10 +50,6 @@ pub fn interactive_login() -> Result<Session> {
     if let Some(dir) = &profile {
         let _ = std::fs::remove_dir_all(dir);
     }
-    // Cookies that got us here couldn't mint a session; start clean.
-    if let Some(path) = Session::cookie_path() {
-        let _ = std::fs::remove_file(path);
-    }
     let mut manager = WebsiteDataManager::builder();
     if let Some(dir) = &profile {
         manager = manager
@@ -62,20 +60,11 @@ pub fn interactive_login() -> Result<Session> {
     let context = WebContext::with_website_data_manager(&manager);
     let webview = WebView::builder().web_context(&context).build();
 
-    // Persist the auth cookies (ESTSAUTHPERSISTENT et al.) to a Netscape-format
-    // file as they land. They are HttpOnly, so the cookie store is the only way
-    // to them.
-    if let Some(cookie_path) = Session::cookie_path() {
-        if let Some(parent) = cookie_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Some(cm) = manager.cookie_manager() {
-            cm.set_persistent_storage(
-                &cookie_path.to_string_lossy(),
-                CookiePersistentStorage::Text,
-            );
-        }
-    }
+    // The browser writes only to the pending sign-in's private directory.
+    // Closing it before verification must leave the saved account intact.
+    let cm = manager.cookie_manager().context("opening the sign-in cookie store")?;
+    cm.set_persistent_storage(&cookie_path.to_string_lossy(), CookiePersistentStorage::Text);
+    drop(cm);
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_title("Sign in to Microsoft Teams");
@@ -116,14 +105,18 @@ pub fn interactive_login() -> Result<Session> {
             }
             let back_on_teams = webview.uri().is_some_and(|u| u.starts_with(LOGIN_URL));
             let due = last_try.get().is_none_or(|t| t.elapsed() >= VERIFY_EVERY);
-            if !verifying.get() && due && back_on_teams && cookie_jar_has_auth() {
+            if !verifying.get() && due && back_on_teams {
+                let Ok(jar) = std::fs::read_to_string(&cookie_path) else { return glib::ControlFlow::Continue };
+                if !jar.contains("ESTSAUTHPERSISTENT") {
+                    return glib::ControlFlow::Continue;
+                }
                 verifying.set(true);
                 last_try.set(Some(Instant::now()));
                 let tx = tx.clone();
                 std::thread::spawn(move || {
                     let result = tokio::runtime::Runtime::new()
                         .context("tokio runtime for the cookie bootstrap")
-                        .and_then(|rt| rt.block_on(bootstrap_from_cookies()));
+                        .and_then(|rt| rt.block_on(bootstrap_from_cookies(Some(jar))));
                     let _ = tx.send(result);
                 });
             }
@@ -160,17 +153,9 @@ pub fn interactive_login() -> Result<Session> {
     let minted = session.borrow_mut().take();
     match minted {
         Some((session, renewal)) => {
-            renewal.persist();
+            renewal.save()?;
             Ok(session)
         }
         None => bail!("login window was closed before sign-in completed"),
     }
-}
-
-/// True once the persisted cookie jar holds the long-lived auth cookie.
-fn cookie_jar_has_auth() -> bool {
-    Session::cookie_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|t| t.contains("ESTSAUTHPERSISTENT"))
-        .unwrap_or(false)
 }

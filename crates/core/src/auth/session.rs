@@ -106,7 +106,7 @@ impl Session {
     }
 
     /// Persist the session, creating the config directory if needed: whole
-    /// or not at all (`store::write_atomic`), so a crash or a reader at the
+    /// or not at all (`store::write_private_atomic`), so a crash or a reader at the
     /// wrong moment never finds a torn file, which `load` would refuse.
     /// Refused in a process that writes nothing it shares
     /// (`store::persists`), which would write its copy over the session of
@@ -127,7 +127,7 @@ impl Session {
                 .with_context(|| format!("creating config dir {}", parent.display()))?;
         }
         let json = serde_json::to_vec_pretty(self)?;
-        crate::store::write_atomic(path, &json).with_context(|| format!("writing {}", path.display()))?;
+        crate::store::write_private_atomic(path, &json).with_context(|| format!("writing {}", path.display()))?;
         Ok(())
     }
 }
@@ -165,6 +165,11 @@ mod tests {
         session("rotated").write_to(&path).expect("second save");
         let back: Session = serde_json::from_slice(&std::fs::read(&path).expect("read back")).expect("parses");
         assert_eq!(back.refresh_token, "rotated");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let names: Vec<String> = std::fs::read_dir(path.parent().expect("parent")).expect("list").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["session.json"]);
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,5 +1,6 @@
 //! Read and update the browser's Netscape cookie jar for silent Microsoft sign-in.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -142,8 +143,23 @@ fn unix_seconds(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map_or(-1, |elapsed| elapsed.as_secs() as i64)
 }
 
-pub(super) fn request_header(path: &Path, request: &reqwest::Url) -> Result<String> {
-    let jar = std::fs::read_to_string(path).context("reading the saved login cookies")?;
+#[cfg(unix)]
+pub(super) fn login_scratch() -> Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt as _;
+    anyhow::ensure!(crate::store::persists(), "sign-in requires the live copy");
+    tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir().context("creating a private directory for sign-in")
+}
+
+fn read_jar<'a>(path: &Path, candidate: Option<&'a str>) -> Result<Cow<'a, str>> {
+    match candidate {
+        Some(jar) => Ok(Cow::Borrowed(jar)),
+        None => std::fs::read_to_string(path).map(Cow::Owned).context("reading the saved login cookies"),
+    }
+}
+
+pub(super) fn request_header(path: &Path, request: &reqwest::Url, candidate: Option<&str>) -> Result<String> {
+    let jar = read_jar(path, candidate)?;
     Ok(matching_cookies(&jar, request, unix_seconds(SystemTime::now())))
 }
 
@@ -158,18 +174,19 @@ fn matching_cookies(jar: &str, request: &reqwest::Url, now: i64) -> String {
     cookies.iter().map(|cookie| format!("{}={}", cookie.key.name, cookie.value)).collect::<Vec<_>>().join("; ")
 }
 
-/// Cookies from a successful authorize response. Apply after an interactive
-/// login's browser closes, since that browser also writes this file.
+/// Only a completed interactive sign-in can replace the whole account.
+/// A silent renewal updates cookies in the saved account instead.
 pub(super) struct Renewal {
     path: PathBuf,
     request: reqwest::Url,
     headers: Vec<HeaderValue>,
     received: i64,
+    candidate: Option<String>,
 }
 
 impl Renewal {
-    pub(super) fn new(path: PathBuf, request: reqwest::Url, headers: &HeaderMap) -> Self {
-        Self { path, request, headers: headers.get_all(SET_COOKIE).iter().cloned().collect(), received: unix_seconds(SystemTime::now()) }
+    pub(super) fn new(path: PathBuf, request: reqwest::Url, headers: &HeaderMap, candidate: Option<String>) -> Self {
+        Self { path, request, headers: headers.get_all(SET_COOKIE).iter().cloned().collect(), received: unix_seconds(SystemTime::now()), candidate }
     }
 
     pub(super) fn persist(self) {
@@ -178,11 +195,11 @@ impl Renewal {
         }
     }
 
-    fn save(&self) -> Result<()> {
-        if self.headers.is_empty() || !crate::store::persists() {
+    pub(super) fn save(&self) -> Result<()> {
+        if (self.headers.is_empty() && self.candidate.is_none()) || !crate::store::persists() {
             return Ok(());
         }
-        let jar = std::fs::read_to_string(&self.path).context("reading the login cookie jar before renewal")?;
+        let jar = read_jar(&self.path, self.candidate.as_deref())?;
         let mut rows: Vec<_> = jar.lines().map(str::to_owned).collect();
         for header in &self.headers {
             let Some(cookie) = header.to_str().ok().and_then(|header| Cookie::from_header(header, &self.request, self.received)) else { continue };
@@ -200,7 +217,10 @@ impl Renewal {
             }
         }
         let updated = format!("{}\n", rows.join("\n"));
-        if updated != jar {
+        if self.candidate.is_some() || updated != jar {
+            if let Some(parent) = self.path.parent() {
+                std::fs::create_dir_all(parent).context("creating the sign-in directory")?;
+            }
             crate::store::write_private_atomic(&self.path, updated.as_bytes()).context("replacing the login cookie jar")?;
         }
         Ok(())
@@ -235,9 +255,25 @@ mod tests {
         ] {
             headers.append(SET_COOKIE, HeaderValue::from_static(header));
         }
-        let mut renewal = Renewal::new(path, authorize(), &headers);
+        let mut renewal = Renewal::new(path, authorize(), &headers, None);
         renewal.received = 1_900_000_000;
         renewal
+    }
+
+    #[test]
+    fn cancelled_sign_in_keeps_the_saved_account_and_success_replaces_it_whole() {
+        let _exclusive = crate::store::READ_ONLY_TESTS.lock().unwrap();
+        let path = crate::store::test_dirs().join("cache/auth-cancel-test.txt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, JAR).unwrap();
+        let candidate = "login.microsoftonline.com\tFALSE\t/\tTRUE\t0\tNEW\tfixture\n";
+        let attempt = || Renewal::new(path.clone(), authorize(), &HeaderMap::new(), Some(candidate.into()));
+        assert_eq!(request_header(&path, &authorize(), Some(candidate)).unwrap(), "NEW=fixture");
+        drop(attempt());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), JAR);
+        attempt().save().unwrap();
+        let expected = if crate::store::persists() { candidate } else { JAR };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
     }
 
     #[test]

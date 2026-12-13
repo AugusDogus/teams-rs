@@ -11,13 +11,17 @@ use tokio::{
 use super::Session;
 
 pub fn interactive_login() -> Result<Session> {
-    let path = Session::cookie_path().context("could not determine the login cookie path")?;
+    let scratch = super::cookies::login_scratch()?;
+    let path = scratch.path().join("cookies.txt");
     let mut command = Command::from(crate::macos::helper());
-    command.arg("login").arg(path);
+    command.arg("login").arg(&path);
     let runtime =
         tokio::runtime::Runtime::new().context("creating the runtime for macOS cookie sign-in")?;
-    let (session, renewal) = runtime.block_on(login_with_helper(command, super::tokens::bootstrap_from_cookies))?;
-    renewal.persist();
+    let (session, renewal) = runtime.block_on(login_with_helper(command, || async {
+        let jar = std::fs::read_to_string(&path).context("reading the pending sign-in")?;
+        super::tokens::bootstrap_from_cookies(Some(jar)).await
+    }))?;
+    renewal.save()?;
     Ok(session)
 }
 

@@ -34,6 +34,10 @@ hound.workspace = true
 spellbook.workspace = true
 unicode-segmentation.workspace = true
 
+# Keep an unverified WebKit login separate from the saved account.
+[target.'cfg(unix)'.dependencies]
+tempfile = "3"
+
 # The embedded WebKit sign-in.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk.workspace = true

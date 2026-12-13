@@ -18,14 +18,12 @@ use super::{cookies::Renewal, tokens::bootstrap_from_cookies, Session};
 enum Verification {
     Ready(Session, Renewal),
     Retry,
-    Failed(anyhow::Error),
 }
 
 pub fn interactive_login() -> Result<Session> {
     if !crate::store::persists() {
         bail!("sign-in requires the live copy");
     }
-    let path = Session::cookie_path().context("could not locate the login directory")?;
     let profile = Session::login_browser_dir().context("could not locate the sign-in browser profile")?;
     std::fs::create_dir_all(&profile).context("creating the private WebView2 profile")?;
     let runtime = tokio::runtime::Runtime::new().context("starting sign-in verification")?;
@@ -57,10 +55,6 @@ pub fn interactive_login() -> Result<Session> {
                 result = Some(Ok((session, renewal)));
                 *flow = ControlFlow::Exit;
             }
-            Event::UserEvent(Verification::Failed(error)) => {
-                result = Some(Err(error));
-                *flow = ControlFlow::Exit;
-            }
             Event::UserEvent(Verification::Retry) => {
                 *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(5));
             }
@@ -81,14 +75,10 @@ pub fn interactive_login() -> Result<Session> {
                 let Some(jar) = jar else { return };
                 *flow = ControlFlow::Wait;
                 let proxy = proxy.clone();
-                let path = path.clone();
                 runtime.spawn(async move {
-                    let verification = match crate::store::write_private_atomic(&path, jar.as_bytes()) {
-                        Err(error) => Verification::Failed(anyhow::Error::new(error).context("saving the sign-in session")),
-                        Ok(()) => match bootstrap_from_cookies().await {
-                            Ok((session, renewal)) => Verification::Ready(session, renewal),
-                            Err(_) => Verification::Retry,
-                        },
+                    let verification = match bootstrap_from_cookies(Some(jar)).await {
+                        Ok((session, renewal)) => Verification::Ready(session, renewal),
+                        Err(_) => Verification::Retry,
                     };
                     let _ = proxy.send_event(verification);
                 });
@@ -98,7 +88,7 @@ pub fn interactive_login() -> Result<Session> {
     });
     drop(browser);
     let (session, renewal) = result.context("sign-in closed before verification finished. Reopen Teams to try again")??;
-    renewal.persist();
+    renewal.save()?;
     Ok(session)
 }
 
