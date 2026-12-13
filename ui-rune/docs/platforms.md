@@ -1,11 +1,11 @@
-# Rune on macOS and Windows
+# Rune desktop packages
 
 Use the repository's pinned nightly Rust toolchain and the lockfile in
 `ui-rune`. Run the commands below from the repository root on a build host.
 The packaging commands write local files in Cargo's target directory.
 They do not install the app or change the default Teams link handler.
 
-Both packages enable `desktop-launch` so a normal Finder or Explorer launch
+Release packages enable `desktop-launch` so a normal desktop launch
 can sign in. They take the same exclusive live lock as other builds.
 An explicit `TEAMS_RUNE_LIVE=0` or `TEAMS_OBSERVER=1` requests an observer.
 An observer can read the service. Use the offline scene commands below for
@@ -204,3 +204,27 @@ notification clicks, hardware calls and capture consent remain unverified.
 Before distribution, test these with dedicated accounts. Check first frame
 time, minimize and restore, monitor DPI changes, idle GPU use and resource
 cleanup after repeated calls on the intended hardware.
+
+## Beta releases
+
+For Linux x64 use `scripts/remote-build.sh --rune --release --locked --features desktop-launch`. The Arch build requires glibc 2.44+, GTK 3, WebKitGTK 4.1, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`. Extract the whole archive under a writable parent that you own and run `teams-rune/bin/teams-rune`. Keep `install.json` and the Dawn library in place.
+
+On macOS copy the app from its disk image to a writable Applications folder. On Windows extract the entire `Teams Rune` folder including its inventory file. Updates replace the entire installation directory. Keep unrelated files outside it. Set `TEAMS_NO_UPDATE=1` before launch to turn off [background updates](app.md#desktop-updates).
+
+### Packaging a new release
+
+1. Bump the numeric version in `ui-rune/Cargo.toml`, regenerate its lockfile on the build host and run the locked tests. Build all four packages from the same source. Check each package offline. The version probe must print `teams-rune VERSION (beta)`.
+2. Keep each DMG beside its matching signed `Teams Rune.app` in a separate directory. Use the full Windows release ZIP. Choose a sequence higher than the published [manifest](../../site/updates/beta.json). Once a sequence has shipped, never reuse it, even if a build needs replacing.
+3. Use Python 3.11+, `cryptography` 40+ and `zstd` on the signing machine. Keep the Ed25519 PEM private, outside the checkout and release directory. Its public key must match [beta.pub](../src/updates/beta.pub). Back up the private key securely. To rotate it, first distribute a build trusting both keys, signed with the existing key.
+
+```sh
+python3 -B -m unittest discover scripts/tests
+python3 -B scripts/package-prerelease.py \
+  --linux ui-rune/target/release --arm "$ARM_DMG" --intel "$INTEL_DMG" \
+  --windows "$WINDOWS_ZIP" --key "$BETA_KEY" --sequence "$SEQUENCE" \
+  --output "$RELEASE_DIR"
+(cd "$RELEASE_DIR" && sha256sum -c SHA256SUMS)
+```
+
+4. Check the signed feed and a quit-time update against disposable installs. The Linux download wraps the app in `teams-rune/`. Its update archive starts at `bin/` and Rune carries the installation receipt forward. macOS and Windows take separate Zstandard archives of the signed app and the portable directory.
+5. Upload only the ten generated files to a GitHub draft prerelease tagged `vVERSION`. Compare asset digests before publishing. Update the download links in the README and site. Publish the exact generated `beta.json` at `site/updates/beta.json` once those assets are publicly accessible. Deploy only the site and recheck the public feed and downloads.

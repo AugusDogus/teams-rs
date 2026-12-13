@@ -313,7 +313,9 @@ Normal quit queues drafts changed since the last three-second save before draini
 
 ## Desktop updates
 
-The `314b793` pin predates Rune’s updater. Upstream [`e5292d8`](https://github.com/anomalyco/rune/tree/e5292d86df53754b1d1a909c151d3be1082d3605/crates/rune-update) has a Linux updater, but the desktop launcher points to a loose Cargo binary. Updating in place requires a writable AppImage or an application-owned installation with a matching channel receipt. Before enabling it, configure a signed feed, trusted keys and sequence checks. Handle startup handoff before acquiring the live lock and request consent before quitting. Exclude fixtures, observers and canary sessions.
+Desktop packages use [Rune’s updater at `72e6f3b`](https://github.com/anomalyco/rune/tree/72e6f3b00517db33e1c33fc4e48b82baf374429c/crates/rune-update). The UI remains on `314b793`. The live window checks the [beta feed](https://teams.rs/updates/beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+
+Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and canary sessions skip update checks. The helper runs before sign-in and live-lock acquisition. A loose Linux development binary lacks the install receipt. See [desktop packages](platforms.md#beta-releases) for supported layouts and signing.
 
 ## Rune bumps
 
