@@ -14,7 +14,7 @@ use teams_core::api::models::Message;
 use teams_model::sync::{PAGE, backfill_wanted, prefetch_candidates, preview_source, stale_chats, take_preview};
 use teams_model::vm::build_message_list;
 
-use crate::services::Cache;
+use crate::services::{Cache, Snapshot};
 use crate::state::Teams;
 
 impl Teams {
@@ -64,6 +64,18 @@ impl Teams {
         changed
     }
 
+    fn note_cached_times(&mut self, times: Vec<(String, Option<String>)>) {
+        let sync = &mut self.m.write().sync;
+        sync.cache_indexing = false;
+        for (id, last) in times {
+            sync.cache_checked.insert(id.clone());
+            if let Some(last) = last {
+                // A live page that landed during the read wins.
+                sync.cache_last.entry(id).or_insert(last);
+            }
+        }
+    }
+
     /// The live copy fetches ahead the stale chats teams-model's
     /// `stale_chats` picks, six at a time, writing each one's cache.
     pub fn prefetch_stale_chats(&mut self) {
@@ -75,18 +87,32 @@ impl Teams {
             let m = self.m.read();
             prefetch_candidates(&m.sidebar.folders, &m.sidebar.recent, &|id| open.as_deref() == Some(id))
         };
-        let stale = {
-            let (sync, cache) = (&mut self.m.write().sync, &self.svc.cache);
-            stale_chats(candidates, |id| {
-                // What each chat's cache holds, read from disk once a session.
-                if sync.cache_checked.insert(id.to_owned())
-                    && let Some(newest) = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(id)).and_then(|m| m.last().map(|m| m.time.clone()))
-                {
-                    sync.cache_last.insert(id.to_owned(), newest);
-                }
-                sync.cache_last.get(id).cloned()
-            })
+        let missing = {
+            let sync = &self.m.read().sync;
+            if sync.cache_indexing {
+                return;
+            }
+            candidates.iter().map(|(id, _)| id).filter(|id| !sync.cache_checked.contains(*id)).cloned().collect::<Vec<_>>()
         };
+        if !missing.is_empty() {
+            if let crate::services::Backend::Online(online) = &self.svc.backend && matches!(self.svc.cache, Cache::Disk(_)) {
+                self.m.write().sync.cache_indexing = true;
+                let cache = self.svc.cache.clone();
+                let app = online.app.clone();
+                online.rt.spawn_blocking(move || {
+                    let times = cached_times(&cache, missing);
+                    app.update_if(move |s, _| {
+                        s.note_cached_times(times);
+                        // The sidebar or open chat may have changed during the read.
+                        s.prefetch_stale_chats();
+                        false
+                    });
+                });
+                return;
+            }
+            self.note_cached_times(cached_times(&self.svc.cache, missing));
+        }
+        let stale = stale_chats(candidates, |id| self.m.read().sync.cache_last.get(id).cloned());
         for (chat, expected) in stale {
             let fetch = chat.clone();
             self.svc.spawn(move |client| async move { client.get_messages(&fetch, PAGE).await }, move |s: &mut Teams, result, _| {
@@ -127,6 +153,13 @@ impl Teams {
         if let Some(newest) = messages.last() {
             self.m.write().sync.cache_last.insert(chat.to_owned(), newest.time.clone());
         }
-        self.save_cache(&Cache::messages_file(chat), messages);
+        self.save_cache(&Cache::messages_file(chat), Snapshot::Messages(messages.to_vec()));
     }
+}
+
+fn cached_times(cache: &Cache, ids: Vec<String>) -> Vec<(String, Option<String>)> {
+    ids.into_iter().map(|id| {
+        let last = cache.load::<Vec<teams_model::MessageVm>>(&Cache::messages_file(&id)).and_then(|mut m| m.pop().map(|m| m.time));
+        (id, last)
+    }).collect()
 }

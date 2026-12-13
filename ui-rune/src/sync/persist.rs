@@ -8,10 +8,9 @@
 //! the GPUI app beside it, which would find its own copies overwritten.
 //! Each is written whole or not at all (`Cache::save`).
 
-use serde::Serialize;
 use teams_model::{MessageVm, SidebarSnapshot};
 
-use crate::services::{Cache, SaveError};
+use crate::services::{Cache, SaveError, Snapshot};
 use crate::state::{Pane, Teams};
 
 /// The read horizons' cache file.
@@ -27,11 +26,15 @@ impl Teams {
 
     /// Save `value` as `name` when this copy writes the caches; a failure
     /// is logged (the cache is a convenience: the service has it all).
-    pub(super) fn save_cache<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) {
+    pub(super) fn save_cache(&mut self, name: &str, value: Snapshot) {
         if !self.writes_caches() {
             return;
         }
-        match self.svc.cache.save(name, value) {
+        if let Some(writer) = self.svc.writer() {
+            writer.save(self.svc.cache.clone(), name.to_owned(), value);
+            return;
+        }
+        match self.svc.cache.save(name, &value) {
             Ok(()) => {}
             Err(SaveError::NotPersisting) => log::debug!("cache: {name} not saved: this process doesn't persist"),
             Err(e) => log::warn!("cache: {name} not saved: {e}"),
@@ -58,7 +61,7 @@ impl Teams {
                 selected_title: main.map(|c| c.title.clone()).unwrap_or_default(),
             }
         };
-        self.save_cache("sidebar.json", &snapshot);
+        self.save_cache("sidebar.json", Snapshot::Sidebar(snapshot));
     }
 
     /// `pane`'s conversation's messages as the service settled them (ours
@@ -77,9 +80,9 @@ impl Teams {
             let newest = settled.last().map(|m| m.time.clone());
             (settled, threads, conv.id.clone(), newest)
         };
-        self.save_cache(&Cache::messages_file(&id), &settled);
+        self.save_cache(&Cache::messages_file(&id), Snapshot::Messages(settled));
         if let Some(threads) = threads {
-            self.save_cache(&Cache::threads_file(&id), &threads);
+            self.save_cache(&Cache::threads_file(&id), Snapshot::Threads(threads));
         }
         if let Some(newest) = newest {
             self.m.write().sync.cache_last.insert(id, newest);
@@ -93,6 +96,6 @@ impl Teams {
             return;
         }
         let horizons = self.m.read().read_horizons.clone();
-        self.save_cache(READ_HORIZONS, &horizons);
+        self.save_cache(READ_HORIZONS, Snapshot::Horizons(horizons));
     }
 }

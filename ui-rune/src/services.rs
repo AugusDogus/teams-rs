@@ -2,6 +2,9 @@
 //! client on the network, an observer's or the live copy's) and the cache
 //! conversations are first read from.
 
+mod writer;
+pub(crate) use writer::{Snapshot, Writer};
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
@@ -49,6 +52,7 @@ pub enum Backend {
 
 /// The network side of an online window.
 pub struct Online {
+    pub(crate) writer: Option<Writer>,
     /// Results come back to the window through it.
     pub app: AppHandle<Teams>,
     pub rt: tokio::runtime::Handle,
@@ -75,7 +79,7 @@ pub struct Online {
 impl Online {
     /// An online window's network before it starts.
     pub fn new(app: AppHandle<Teams>, rt: tokio::runtime::Handle, client: Arc<TeamsClient>, role: Role) -> Online {
-        Online { app, rt, client, role, started: false, push_commands: None, push_endpoint: None, activity_reported: None }
+        Online { writer: None, app, rt, client, role, started: false, push_commands: None, push_endpoint: None, activity_reported: None }
     }
 }
 
@@ -91,6 +95,13 @@ pub enum Role {
 }
 
 impl Services {
+    pub(crate) fn writer(&self) -> Option<&Writer> {
+        match &self.backend {
+            Backend::Online(online) => online.writer.as_ref(),
+            Backend::Offline => None,
+        }
+    }
+
     /// Run `request` with the client on the runtime and hand its result to
     /// `done` on the UI thread, which returns whether the view changed.
     /// Offline nothing runs; the return says whether `request` went out.
@@ -150,6 +161,7 @@ impl Services {
             Backend::Offline => Backend::Offline,
             Backend::Online(online) => {
                 let mut sibling = Online::new(app, online.rt.clone(), online.client.clone(), online.role.clone());
+                sibling.writer = online.writer.clone();
                 sibling.started = true;
                 sibling.push_endpoint = online.push_endpoint.clone();
                 Backend::Online(sibling)

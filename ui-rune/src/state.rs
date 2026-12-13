@@ -9,7 +9,7 @@ use rune::Tx;
 use teams_model::sidebar::SidebarTree;
 use teams_model::{ChatVm, FolderVm, MessageVm, SideRow, TeamVm};
 
-use crate::services::{Backend, Cache, Role, Services, Writes};
+use crate::services::{Backend, Cache, Role, Services, Snapshot, Writes};
 use crate::status::{Link, Status};
 use crate::sync::{ConvNet, SyncState};
 
@@ -411,11 +411,17 @@ impl Teams {
         self.stash_composer(pane);
         let sidebar_title = self.m.read().sidebar.title_of(id).map(str::to_owned);
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
-        let history = match self.svc.cache.load::<Vec<MessageVm>>(&Cache::messages_file(id)) {
-            Some(messages) => History::Known(messages),
-            None => History::NotCached,
+        let messages = Cache::messages_file(id);
+        let replies = Cache::threads_file(id);
+        let pending = |name: &str| self.svc.writer().and_then(|writer| writer.pending(name));
+        let history = match pending(&messages).as_deref() {
+            Some(Snapshot::Messages(page)) => History::Known(page.clone()),
+            _ => self.svc.cache.load(&messages).map_or(History::NotCached, History::Known),
         };
-        let threads = self.svc.cache.load(&Cache::threads_file(id)).unwrap_or_default();
+        let threads = match pending(&replies).as_deref() {
+            Some(Snapshot::Threads(threads)) => threads.clone(),
+            _ => self.svc.cache.load(&replies).unwrap_or_default(),
+        };
         // Opened unread: where it was read to, for the "New messages" line.
         let unread_after = self.m.read().sidebar.find(id).filter(|c| c.unread).and_then(|c| c.read_until);
         let reads = crate::transcript::Reads { until: self.m.read().read_horizons.get(id).copied(), ..Default::default() };

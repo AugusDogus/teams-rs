@@ -424,7 +424,14 @@ fn run_online(
         .build()
         .map_err(|e| format!("couldn't start the network's runtime: {e}; nothing was changed"))?;
     let handle = app.handle();
-    let online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
+    let mut online = Online::new(handle.clone(), rt.handle().clone(), Arc::new(client), role);
+    let storage = if online.role == Role::Live {
+        let (writer, thread) = services::Writer::start().map_err(|e| format!("Couldn't start the storage thread ({e}). Restart Teams to try again."))?;
+        online.writer = Some(writer.clone());
+        Some((writer, thread))
+    } else {
+        None
+    };
     let result = app
         .init(move || {
             let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start()).online(me, online).windowed(wake);
@@ -457,6 +464,9 @@ fn run_online(
     #[cfg(feature = "calls")]
     call::live::stop_matting();
     rt.shutdown_background();
+    if let Some((writer, thread)) = storage {
+        writer.finish(thread)?;
+    }
     result
 }
 

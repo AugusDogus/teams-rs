@@ -392,7 +392,18 @@ impl Teams {
             ui.camera = None;
         }
         match page {
-            SettingsPage::Appearance if ui.fonts.is_none() => ui.fonts = Some(crate::fonts::installed_families()),
+            SettingsPage::Appearance if ui.fonts.is_none() => {
+                if let crate::services::Backend::Online(online) = &self.svc.backend {
+                    ui.fonts = Some(Vec::new());
+                    let app = online.app.clone();
+                    online.rt.spawn_blocking(move || {
+                        let fonts = crate::fonts::installed_families();
+                        app.update(move |s, _| s.ui.settings.fonts = Some(fonts));
+                    });
+                } else {
+                    ui.fonts = Some(crate::fonts::installed_families());
+                }
+            }
             SettingsPage::Agents => {
                 ui.agents = agents::read(&self.svc.cache);
                 self.fill_draft_feed_settings();
@@ -481,10 +492,27 @@ impl Teams {
         if self.prefs_keep() != Keep::Saved {
             return;
         }
+        if let crate::services::Backend::Online(online) = &self.svc.backend && let Some(writer) = &online.writer {
+            let app = online.app.clone();
+            let mut cache = self.svc.cache.clone();
+            let (file, prefs) = {
+                let m = self.m.read();
+                (m.prefs_file.clone(), m.prefs.clone())
+            };
+            writer.submit(move || {
+                let written = crate::prefs::write(&mut cache, &file, &prefs);
+                app.update(move |s, _| s.prefs_saved(written));
+            });
+            return;
+        }
         let written = {
             let m = self.m.read();
             crate::prefs::write(&mut self.svc.cache, &m.prefs_file, &m.prefs)
         };
+        self.prefs_saved(written);
+    }
+
+    fn prefs_saved(&mut self, written: Result<(), crate::prefs::WriteError>) {
         match written {
             Ok(()) => self.m.write().prefs_file = PrefsFile::Read,
             Err(e) => {

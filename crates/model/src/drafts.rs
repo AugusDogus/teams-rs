@@ -66,6 +66,12 @@ impl Drafts {
         !self.changes.is_empty()
     }
 
+    /// Hand just the pending changes to an ordered writer. The UI keeps
+    /// its current texts and immediately starts a new batch of changes.
+    pub fn take_changes(&mut self) -> Self {
+        Self { texts: HashMap::new(), changes: std::mem::take(&mut self.changes) }
+    }
+
     /// This instance's changes laid over `on_disk`, what the file holds
     /// now: what to write. The drafts become that, and the changes are
     /// spent. None when nothing changed (nothing to write).
@@ -161,6 +167,22 @@ mod tests {
         d.forget("b");
         assert_eq!(d.get("b"), None);
         assert!(d.is_dirty());
+    }
+
+    #[test]
+    fn ordered_background_saves_do_not_restore_a_sent_draft() {
+        let mut drafts = Drafts::default();
+        drafts.note("chat", "first");
+        let mut first = drafts.take_changes();
+        assert_eq!(drafts.get("chat"), Some("first"));
+        assert!(!drafts.is_dirty());
+        drafts.forget("chat");
+        let mut second = drafts.take_changes();
+        let mut disk = HashMap::from([("other".to_owned(), "untouched".to_owned())]);
+        for batch in [&mut first, &mut second] {
+            disk = batch.merge(disk).expect("a pending change");
+        }
+        assert_eq!(disk, HashMap::from([("other".to_owned(), "untouched".to_owned())]));
     }
 
     #[test]

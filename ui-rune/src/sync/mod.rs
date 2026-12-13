@@ -49,6 +49,7 @@ pub struct SyncState {
     /// file has been read for it this session.
     pub cache_last: HashMap<String, String>,
     pub cache_checked: HashSet<String>,
+    pub cache_indexing: bool,
 }
 
 #[derive(Default)]

@@ -34,6 +34,22 @@ use crate::prefs::Prefs;
 use crate::services::{Backend, Role};
 use crate::state::{Pane, Teams};
 
+async fn load_sound(client: Arc<teams_core::api::TeamsClient>, file: String, url: &'static str) -> anyhow::Result<Sound> {
+    let key = file.clone();
+    let cached = tokio::task::spawn_blocking(move || store::load_image(&key)).await?;
+    let bytes = match cached {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = client.fetch_public(url).await?;
+            tokio::task::spawn_blocking(move || {
+                store::save_image(&file, &bytes);
+                bytes
+            }).await?
+        }
+    };
+    tokio::task::spawn_blocking(move || Sound::from_mp3(bytes)).await?
+}
+
 /// How long without input before the user counts as away: the official
 /// client's `appIdleTimeoutInMs`.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -381,54 +397,30 @@ impl Teams {
         }
     }
 
-    /// Read Teams' notification sound from the cache, else fetch it once
-    /// (and keep it there), and decode it. Only the live copy.
+    /// Only the live copy loads sounds. File access and MP3 decoding stay
+    /// off the event loop even on a warm start.
     fn load_notification_sound(&mut self) {
-        if let Some(bytes) = store::load_image("notification-sound.mp3") {
-            return self.decoded_sound(bytes);
-        }
         self.svc.spawn(
-            |client| async move { client.fetch_public(teams_desktop::sound::SOUND_URL).await },
+            |client| load_sound(client, "notification-sound.mp3".into(), teams_desktop::sound::SOUND_URL),
             |s: &mut Teams, result, _| {
                 match result {
-                    Ok(bytes) => {
-                        store::save_image("notification-sound.mp3", &bytes);
-                        s.decoded_sound(bytes);
-                    }
-                    Err(e) => log::warn!("notification sound not fetched ({e:#}); notifications come without it"),
+                    Ok(sound) => s.svc.desktop.sound = Some(Arc::new(sound)),
+                    Err(e) => log::warn!("notification sound unavailable ({e:#}); notifications come without it"),
                 }
                 false
             },
         );
     }
 
-    fn decoded_sound(&mut self, bytes: Vec<u8>) {
-        match Sound::from_mp3(bytes) {
-            Ok(sound) => self.svc.desktop.sound = Some(Arc::new(sound)),
-            Err(e) => log::warn!("notification sound unreadable ({e:#}); notifications come without it"),
-        }
-    }
-
-    /// Teams' call sounds (the GPUI app's `load_call_sounds`): each read
-    /// from the cache, else fetched once and kept there, then handed to
-    /// the call's player. Only the live copy starts this.
     fn load_call_sounds(&mut self) {
         for (name, url) in teams_desktop::sound::CALL_SOUNDS {
             let Some(sound) = CALL_SOUND_KINDS.into_iter().find(|s| s.name() == name) else { continue };
-            let file = format!("sound-{name}.mp3");
-            if let Some(bytes) = store::load_image(&file) {
-                self.call_sound_read(sound, bytes);
-                continue;
-            }
             self.svc.spawn(
-                move |client| async move { client.fetch_public(url).await },
+                move |client| load_sound(client, format!("sound-{name}.mp3"), url),
                 move |s: &mut Teams, result, _| {
                     match result {
-                        Ok(bytes) => {
-                            store::save_image(&file, &bytes);
-                            s.call_sound_read(sound, bytes);
-                        }
-                        Err(e) => log::warn!("call sound {name} not fetched ({e:#}); calls go without it"),
+                        Ok(decoded) => s.call_sound_read(sound, decoded),
+                        Err(e) => log::warn!("call sound {name} unavailable ({e:#}); calls go without it"),
                     }
                     false
                 },
@@ -436,13 +428,8 @@ impl Teams {
         }
     }
 
-    /// A call sound read: decoded, its length kept (the ring's times its
-    /// repeat), and the call's player made again over every sound read.
-    fn call_sound_read(&mut self, sound: CallSound, bytes: Vec<u8>) {
-        let decoded = match Sound::from_mp3(bytes) {
-            Ok(decoded) => decoded,
-            Err(e) => return log::warn!("call sound {} unreadable ({e:#}); calls go without it", sound.name()),
-        };
+    /// Keep the ring duration and rebuild the player with the new sound.
+    fn call_sound_read(&mut self, sound: CallSound, decoded: Sound) {
         self.m.write().call.sounds.lengths.insert(sound, decoded.duration().as_secs_f64());
         self.svc.desktop.call_sounds.insert(sound, Arc::new(decoded));
         let sounds = self.svc.desktop.call_sounds.clone();

@@ -425,20 +425,32 @@ impl Teams {
         if !self.svc.live() {
             return;
         }
-        use teams_model::drafts::FILE;
-        let mut model = self.m.write();
-        let compose = &mut model.compose;
-        compose.drafts.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
-        if !compose.reply_changes.is_empty() {
-            let file = "draft_replies.json";
-            let mut replies: HashMap<String, ReplyTo> = teams_core::store::load(file).unwrap_or_default();
-            for (conversation, reply) in std::mem::take(&mut compose.reply_changes) {
-                match reply {
-                    Some(reply) => replies.insert(conversation, reply),
-                    None => replies.remove(&conversation),
-                };
+        let (mut changes, replies) = {
+            let mut model = self.m.write();
+            let compose = &mut model.compose;
+            if !compose.drafts.is_dirty() && compose.reply_changes.is_empty() {
+                return;
             }
-            teams_core::store::save(file, &replies);
+            (compose.drafts.take_changes(), std::mem::take(&mut compose.reply_changes))
+        };
+        let save = move || {
+            use teams_model::drafts::FILE;
+            changes.persist(|| teams_core::store::load(FILE), |merged| teams_core::store::save(FILE, merged));
+            if !replies.is_empty() {
+                let file = "draft_replies.json";
+                let mut saved: HashMap<String, ReplyTo> = teams_core::store::load(file).unwrap_or_default();
+                for (conversation, reply) in replies {
+                    match reply {
+                        Some(reply) => saved.insert(conversation, reply),
+                        None => saved.remove(&conversation),
+                    };
+                }
+                teams_core::store::save(file, &saved);
+            }
+        };
+        match self.svc.writer() {
+            Some(writer) => writer.submit(save),
+            None => save(),
         }
     }
 
