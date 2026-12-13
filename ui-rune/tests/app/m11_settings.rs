@@ -145,7 +145,7 @@ fn changing_a_shortcut_replaces_its_default_in_the_composer() {
     assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("F6"));
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
-    assert!(rt.find("edit-shortcut-dialog").is_none());
+    assert!(rt.find("shortcut-capture").is_none());
     tap(&mut rt, "settings-back");
     settle(&mut rt);
     press(&mut rt, Key::Command('k'), CTRL);
@@ -155,7 +155,7 @@ fn changing_a_shortcut_replaces_its_default_in_the_composer() {
 }
 
 #[test]
-fn shortcut_dialog_previews_keys_and_only_saves_on_confirmation() {
+fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     use teams_model::keymap::Command;
 
     let mut rt = review(fixtures());
@@ -165,29 +165,60 @@ fn shortcut_dialog_previews_keys_and_only_saves_on_confirmation() {
     let row = format!("keybind-{}-0", command as usize);
     tap(&mut rt, &format!("{row}-change"));
     settle(&mut rt);
-    assert_eq!(texts(&rt, "dialog-title"), ["Change keyboard shortcut"]);
-    let dialog_says = |rt: &Runtime<Teams>, words: &str| {
-        rt.elements().iter().any(|e| e.path.contains("edit-shortcut-dialog/") && e.text.as_deref() == Some(words))
-    };
-    assert!(dialog_says(&rt, command.title()));
-    assert!(dialog_says(&rt, "Press the keys you want to use."));
+    assert!(rt.find("edit-shortcut-dialog").is_none());
+    let capture = element(&rt, "shortcut-capture");
+    let path = element(&rt, &row).path;
+    assert!(capture.focused && capture.path.starts_with(&path));
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&capture.path) && e.text.as_deref() == Some("Press shortcut")));
     press(&mut rt, Key::Command('k'), CTRL);
     assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("Ctrl K"));
-    assert!(dialog_says(&rt, "Also assigned to Search people and messages"));
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&path) && e.text.as_deref() == Some("Also assigned to Search people and messages")));
     tap(&mut rt, "cancel-shortcut");
     settle(&mut rt);
-    assert!(rt.find("edit-shortcut-dialog").is_none());
+    assert!(rt.find("shortcut-capture").is_none());
     assert!(!rt.state.m.read().prefs.keybindings.is_custom(command));
 
     tap(&mut rt, &format!("{row}-add"));
     settle(&mut rt);
-    assert_eq!(texts(&rt, "dialog-title"), ["Add keyboard shortcut"]);
+    assert!(element(&rt, "shortcut-capture").focused);
     assert!(rt.find("captured-shortcut").is_none());
     press(&mut rt, Key::Function(6), Mods::default());
     tap(&mut rt, "save-shortcut");
     settle(&mut rt);
     let bindings = rt.state.m.read().prefs.keybindings.bindings(command);
     assert_eq!(bindings.iter().map(|key| key.label()).collect::<Vec<_>>(), ["Ctrl+/", "F6"]);
+
+    let second = format!("keybind-{}-1-change", command as usize);
+    tap(&mut rt, &second);
+    settle(&mut rt);
+    rt.key_with(rune::KeyEvent { key: Key::Command('z'), mods: CTRL }, rune::PhysicalKeyCode::KeyY, Some('z'));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("Ctrl Z"));
+    press(&mut rt, Key::Tab, Mods::default());
+    settle(&mut rt);
+    assert!(element(&rt, "cancel-shortcut").focused);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(element(&rt, &second).focused);
+    assert_eq!(rt.state.m.read().prefs.keybindings.bindings(command)[1].label(), "F6");
+}
+
+#[test]
+fn leaving_the_shortcut_row_stops_recording() {
+    use teams_model::keymap::Command;
+
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Keybindings));
+    settle(&mut rt);
+    tap(&mut rt, &format!("keybind-{}-0-change", Command::SidebarSearch as usize));
+    settle(&mut rt);
+    press(&mut rt, Key::Function(7), Mods::default());
+    tap(&mut rt, "settings-search");
+    settle(&mut rt);
+    assert!(rt.find("shortcut-capture").is_none());
+    press(&mut rt, Key::Text("calls".into()), Mods::default());
+    assert_eq!(rt.state.ui.settings.search.text, "calls");
+    assert!(!rt.state.m.read().prefs.keybindings.is_custom(Command::SidebarSearch));
 }
 
 /// The fixtures with the design review open, in a runtime.

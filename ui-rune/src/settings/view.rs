@@ -41,7 +41,6 @@ pub fn page(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> (El, Vec<El>
         SettingsPage::Calls => calls(s, t, &mut floating),
         SettingsPage::Agents => agents_page(s, t),
     };
-    floating.extend(super::keybindings::editor(s, t));
     let page_row = row()
         .key("settings")
         .fill(t.canvas)
