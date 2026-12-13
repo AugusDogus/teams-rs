@@ -258,6 +258,12 @@ impl Teams {
         }
         self.notify_missed(chats, &arrived);
         for c in chats {
+            if let Some(last) = &c.last_message
+                && last.message_type.as_deref() == Some("Event/Call")
+                && let Some(body) = &last.content
+            {
+                self.m.write().call.note_chat_call(&c.id, &teams_model::parse_call_event(body));
+            }
             if let Some(id) = c.last_message.as_ref().and_then(|m| m.id.as_deref()).and_then(|i| i.parse::<i64>().ok()) {
                 let mut m = self.m.write();
                 let seen = m.sync.newest_seen.entry(c.id.clone()).or_default();

@@ -51,7 +51,8 @@ impl Teams {
         if self.panes_showing(chat).is_empty() {
             self.keep_fetched(chat, &messages);
         }
-        let Some(newest) = preview_source(&messages) else { return false };
+        let marked = self.m.write().call.note_page_calls(chat, &messages);
+        let Some(newest) = preview_source(&messages) else { return marked };
         let mut changed = false;
         for c in self.m.write().sidebar.rows_of_mut(chat) {
             take_preview(c, newest);
@@ -61,7 +62,7 @@ impl Teams {
             self.refresh_sidebar();
             self.persist_sidebar();
         }
-        changed
+        changed || marked
     }
 
     fn note_cached_times(&mut self, times: Vec<(String, Option<String>)>) {
@@ -142,7 +143,7 @@ impl Teams {
         let messages = build_message_list(&self.m.read().me.id, messages);
         self.keep_fetched(chat, &messages);
         log::info!("{chat}: fetched ahead ({} messages)", messages.len());
-        false
+        self.m.write().call.note_page_calls(chat, &messages)
     }
 
     /// The live copy keeps `messages` as `chat`'s cache, its newest noted.

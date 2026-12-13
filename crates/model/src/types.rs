@@ -238,7 +238,6 @@ pub struct CallEvent {
     pub conversation_url: Option<String>,
 }
 
-/// Read an `Event/Call` message's XML-ish body.
 /// A membership change posted into a chat (see `vm::parse_member_event`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct MemberEvent {
@@ -253,7 +252,8 @@ pub struct MemberEvent {
     pub history: Option<i64>,
 }
 
-pub(crate) fn parse_call_event(content: &str) -> CallEvent {
+/// Read an `Event/Call` message's XML-ish body.
+pub fn parse_call_event(content: &str) -> CallEvent {
     let between = |open: &str, close: &str| {
         let start = content.find(open)? + open.len();
         let end = content[start..].find(close)? + start;

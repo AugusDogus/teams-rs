@@ -141,6 +141,9 @@ impl Teams {
     /// chat while the window has the focus) come from the push, and Recent
     /// is sorted again, so the chat moves to its top. Whether a row changed.
     fn note_pushed_message(&mut self, conv: &str, msg: &PushMessage, open: bool) -> bool {
+        if msg.message_type == "Event/Call" {
+            return self.m.write().call.note_chat_call(conv, &teams_model::parse_call_event(&msg.content));
+        }
         if !shown_kind(msg) {
             return false;
         }

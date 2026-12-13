@@ -459,9 +459,7 @@ impl ConvLine {
             // (The GPUI app's estimate, from the sidebar's width.)
             room: ((s.ui.shell.sidebar_w() - 109.0) / 6.4).max(0.0) as usize,
             listed: model.sidebar.shown_team(&model.prefs).is_none(),
-            // The call known to be running: the open chat's (the GPUI
-            // app's `open_chat_is_live`).
-            live: model.call.live_meeting.is_some() && model.open_id(Pane::Main) == Some(chat.id.as_str()),
+            live: model.call.chat_is_live(&chat.id),
             waiting: if teams_model::is_channel(&chat.id) { model.waiting_in(&chat.id) } else { 0 },
             look,
             section: None,

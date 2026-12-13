@@ -603,6 +603,75 @@ fn a_synthetic_source_feeds_every_tile_its_own_surface() {
 }
 
 #[test]
+fn a_closed_chats_call_mark_follows_its_events_without_attaching_to_the_call() {
+    use teams_core::api::models::Message;
+    use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
+    use testing::DESIGN_REVIEW;
+
+    let (mut s, dialer) = calls::calling(2);
+    s.open(Pane::Main, testing::NOTES, None);
+    let mut rt = shown(s);
+    let row = element(&rt, &format!("c-{DESIGN_REVIEW}")).path;
+    let start = Message {
+        id: "100".into(),
+        messagetype: Some("Event/Call".into()),
+        content: Some("<callId>first</callId><started/>".into()),
+        ..Default::default()
+    };
+    // No ordinary message to fill a preview. The mark alone needs a redraw.
+    rt.update_if(|s, _| s.on_backfill(DESIGN_REVIEW, Ok(vec![start.clone()])));
+    settle(&mut rt);
+    assert!(element(&rt, "row-live").path.starts_with(&format!("{row}/")));
+    assert!(rt.find("meeting-clock").is_none());
+    assert!(dialer.peeks.lock().expect("peeks").is_empty());
+
+    let event = |id: &str, content: &str| TrouterEvent {
+        conversation_id: DESIGN_REVIEW.into(),
+        kind: PushKind::Message(PushMessage {
+            id: id.into(), message_type: "Event/Call".into(), content: content.into(),
+            sender_name: String::new(), sender_mri: String::new(), mentions: Vec::new(), reply_to: None,
+        }),
+    };
+    rt.update_if(|s, _| s.on_pushes(vec![event("101", "<callId>second</callId><started/>"), event("102", "<callId>first</callId><ended/>")]));
+    settle(&mut rt);
+    assert!(rt.find("row-live").is_some(), "the second call is still running");
+    rt.update_if(|s, _| s.on_pushes(vec![event("103", "<callId>second</callId><ended/>")]));
+    settle(&mut rt);
+    assert!(rt.find("row-live").is_none());
+    rt.update_if(|s, _| s.on_prefetched(DESIGN_REVIEW, "earlier".into(), Ok(vec![start])));
+    settle(&mut rt);
+    assert!(rt.find("row-live").is_none(), "a late answer cannot revive an ended call");
+}
+
+#[test]
+fn a_closed_chats_call_mark_can_arrive_by_poll_and_end_in_a_prefetch() {
+    use teams_core::api::models::Message;
+    use testing::DESIGN_REVIEW;
+
+    let mut s = fixtures();
+    s.open(Pane::Main, testing::NOTES, None);
+    let mut rt = shown(s);
+    let updates = serde_json::from_value(serde_json::json!({
+        "chats": [{"id": DESIGN_REVIEW, "lastMessage": {
+            "id": "100", "composeTime": "2026-10-29T10:00:00.000Z",
+            "messageType": "Event/Call", "content": "<callId>first</callId><started/>"
+        }}]
+    })).expect("sidebar update");
+    rt.update_if(|s, _| s.on_updates(false, Ok(updates)));
+    settle(&mut rt);
+    assert!(rt.find("row-live").is_some());
+    let end = Message {
+        id: "101".into(),
+        messagetype: Some("Event/Call".into()),
+        content: Some("<callId>first</callId><ended/>".into()),
+        ..Default::default()
+    };
+    rt.update_if(|s, _| s.on_prefetched(DESIGN_REVIEW, "later".into(), Ok(vec![end])));
+    settle(&mut rt);
+    assert!(rt.find("row-live").is_none());
+}
+
+#[test]
 fn a_running_meetings_chat_shows_its_clock_and_join_held_offline() {
     let mut s = fixtures();
     s.m.write().me = testing::fixture_me();
@@ -669,6 +738,7 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
     run_for(&mut rt, 0.1);
     assert_eq!(dialer.peeks.lock().map(|p| p.last().cloned()).unwrap_or_default(), Some(None));
     assert!(rt.state.m.read().call.meeting_roster.is_empty() && rt.state.m.read().call.peeking.is_none());
+    assert!(rt.find("row-live").is_some(), "the call keeps running in its own chat");
 }
 
 #[test]

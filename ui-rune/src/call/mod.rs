@@ -99,6 +99,8 @@ pub struct CallModel {
     pub ui: controls::CallUi,
     /// Sounds the tick found due, played once it lets the call go.
     sounds_due: Vec<CallSound>,
+    /// Call events seen this session, including chats without an open pane.
+    chat_calls: HashMap<String, meeting::ChatCalls>,
     /// The main pane's running meeting, as of its rev, and the clock
     /// beside its chat's title.
     pub live_meeting: Option<teams_model::call::LiveMeeting>,
@@ -145,6 +147,7 @@ impl Default for CallModel {
             home: crate::host::Win::Main,
             ui: Default::default(),
             sounds_due: Vec::new(),
+            chat_calls: HashMap::new(),
             live_meeting: None,
             live_meeting_rev: None,
             meeting_clock: LiveText::new(""),

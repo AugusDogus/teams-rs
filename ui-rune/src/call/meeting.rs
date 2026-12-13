@@ -6,11 +6,53 @@
 //! joined, none) for who is in it and for the context its Join joins
 //! with, at the call's own conversation.
 
-use teams_model::call::live_call;
+use std::collections::HashSet;
 
-use super::{JoinTarget, Participant, PeekAt};
+use teams_model::call::live_call;
+use teams_model::{CallEvent, MessageVm};
+
+use super::{CallModel, JoinTarget, Participant, PeekAt};
 use crate::state::{Pane, Teams};
 use crate::timers::Timer;
+
+/// A chat can host overlapping calls. Keep ended IDs for this session so
+/// an older page or a repeated push cannot bring back a finished call.
+#[derive(Default)]
+pub(super) struct ChatCalls {
+    running: HashSet<String>,
+    ended: HashSet<String>,
+}
+
+impl CallModel {
+    pub(crate) fn chat_is_live(&self, chat: &str) -> bool {
+        self.chat_calls.get(chat).is_some_and(|calls| !calls.running.is_empty())
+    }
+
+    /// Whether the sidebar mark changed. Only the open meeting attaches
+    /// to the call service, independently of these events.
+    pub(crate) fn note_chat_call(&mut self, chat: &str, event: &CallEvent) -> bool {
+        if event.call_id.is_empty() {
+            return false;
+        }
+        let calls = self.chat_calls.entry(chat.to_owned()).or_default();
+        let was_empty = calls.running.is_empty();
+        if event.ended {
+            calls.running.remove(&event.call_id);
+            calls.ended.insert(event.call_id.clone());
+        } else if !calls.ended.contains(&event.call_id) {
+            calls.running.insert(event.call_id.clone());
+        }
+        was_empty != calls.running.is_empty()
+    }
+
+    pub(crate) fn note_page_calls(&mut self, chat: &str, messages: &[MessageVm]) -> bool {
+        let was_live = self.chat_is_live(chat);
+        for event in messages.iter().filter_map(|m| m.call_event.as_ref()) {
+            self.note_chat_call(chat, event);
+        }
+        was_live != self.chat_is_live(chat)
+    }
+}
 
 impl Teams {
     /// The Join beside a meeting chat's title, its call running (the GPUI
@@ -55,9 +97,10 @@ impl Teams {
             let mut g = self.m.write();
             let m = &mut *g;
             m.call.live_meeting_rev = Some(rev);
-            let messages = m.panes[Pane::Main.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or_default();
-            let live = live_call(messages.iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e))));
-            let changed = live != m.call.live_meeting;
+            let conv = m.panes[Pane::Main.ix()].conv.as_ref();
+            let marked = conv.is_some_and(|c| m.call.note_page_calls(&c.id, c.messages()));
+            let live = conv.and_then(|c| live_call(c.messages().iter().filter_map(|m| m.call_event.as_ref().map(|e| (m.id.as_str(), e)))));
+            let changed = marked || live != m.call.live_meeting;
             m.call.live_meeting = live;
             changed
         };
