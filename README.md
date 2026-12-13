@@ -36,7 +36,7 @@ crates/core/         Sign-in, token renewal, Teams and Graph APIs, push, and sto
 crates/model/        Shared view models for messages, chat, and calendar
 crates/call/         Call signaling, media, recordings, and transcripts
 crates/desktop/      Notifications and desktop integration
-crates/mcp/          Local read-only MCP server
+crates/mcp/          Local MCP server, including mail drafts, filing and inbox rules
 crates/probes/       Headless API and media tools
 ```
 
@@ -98,7 +98,7 @@ Studio developer shell for a portable ZIP. Extract the entire ZIP before use.
 These packages start the live client when opened. The Linux instructions
 above and ordinary Cargo builds keep the existing opt-in launch behavior.
 
-Offline fixtures ran on Apple silicon and under Wine with the cross-built
+Offline fixtures ran on Apple silicon and Intel Macs and under Wine with the cross-built
 Windows x64 ZIP. Native Windows runtime checks are still outstanding.
 
 ### GPUI fallback on Linux
@@ -200,13 +200,14 @@ cargo run --bin probe -- <refresh_token_file> <tenant_file> <user_object_id>
 
 ## MCP server
 
-While the app runs it serves MCP over Streamable HTTP on loopback, so an
-agent can read the signed-in account through the app itself: the chats and
-teams, a conversation's messages, message search, a picture from a message,
-the calendar, and the mailbox (folders, a folder's messages, search, one
-message with its body as text, an attachment). Reads only, by design: the
-Graph token has no Mail.Send and no send tool exists. Nothing answers when
-the app is closed.
+The desktop app serves MCP over Streamable HTTP on loopback while it runs.
+An approved agent can read chats, channels, calendar events, email,
+attachments and files. It can also list local recordings, read their
+transcripts and retrieve frames from recorded screen shares.
+
+Agents can create and edit email drafts, mark mail read or unread, move
+messages between folders (including Deleted Items) and manage inbox rules.
+The server has no tool to send email or Teams messages.
 
 An agent signs in once, the way MCP clients sign in to any HTTP server
 (OAuth with PKCE, the app being its own authorization server): add the URL
