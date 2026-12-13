@@ -88,16 +88,18 @@ jobs:
       - name: Build and verify the native Windows package
         if: runner.os == 'Windows'
         env:
-          CC: cl
-          CXX: cl
           DAV1D_STATIC: "1"
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP\target"
+          # dav1d uses __has_include_next, which the MSVC preprocessor rejects.
+          $env:CC = "clang-cl"
           meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Ddefault_library=static -Denable_tests=false -Denable_tools=false
           ninja -C dav-build install
+          Remove-Item Env:CC
           $env:PKG_CONFIG_PATH = "$PWD/deps/lib/pkgconfig"
+          pkg-config --modversion dav1d
           python scripts/bundle-windows.py release
           New-Item -ItemType Directory dist
           Copy-Item "$env:CARGO_TARGET_DIR\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip*" dist
