@@ -193,7 +193,7 @@ async fn serve(mut stream: TcpStream, seen: Arc<Mutex<Seen>>, sequence: Arc<Atom
 }
 
 /// A request's line, headers and body (by its Content-Length).
-async fn read_request(stream: &mut TcpStream) -> Option<Asked> {
+pub(super) async fn read_request(stream: &mut TcpStream) -> Option<Asked> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
     let end = loop {

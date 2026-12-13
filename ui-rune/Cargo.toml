@@ -98,6 +98,7 @@ desktop-launch = []
 # The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
 # already, so the lockfile gains nothing).
 [dev-dependencies]
+teams-core = { path = "../crates/core", features = ["test-service"] }
 base64 = "0.22"
 sha2 = "0.10"
 # The meeting notes' stub (tests/app/notes_stub.rs): its HTTP and its

@@ -5,6 +5,10 @@ edition = "2021"
 license = "GPL-3.0-only"
 description = "The Teams client's backend: sign-in, the Teams and Graph APIs, the push channel, meeting notes and the on-disk store"
 
+[features]
+# Rune's integration tests use a synthetic client confined to loopback.
+test-service = []
+
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true

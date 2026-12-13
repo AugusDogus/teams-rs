@@ -110,6 +110,8 @@ pub struct TeamsClient {
     mode: Mode,
     /// Where the meeting notes' services are.
     notes_at: NotesAt,
+    #[cfg(feature = "test-service")]
+    test_service: Option<Arc<str>>,
 }
 
 /// Where a client reaches the meeting notes' services: the collab
@@ -236,7 +238,46 @@ impl TeamsClient {
             owa_session: uuid::Uuid::new_v4(),
             mode,
             notes_at: NotesAt::Service,
+            #[cfg(feature = "test-service")]
+            test_service: None,
         }
+    }
+
+    /// A synthetic identity on a test's loopback HTTP server. The same
+    /// listener doubles as a mandatory proxy so absolute links and other
+    /// hosts cannot escape the fixture. No session or cache is loaded.
+    #[cfg(all(feature = "test-service", not(target_arch = "wasm32")))]
+    pub fn test_service(port: u16, mode: Mode) -> Result<Self> {
+        let base = format!("http://127.0.0.1:{port}");
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(&base)?)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .context("building the loopback Teams client")?;
+        let session = crate::auth::Session {
+            refresh_token: String::new(),
+            tenant_id: "fx-tenant".into(),
+            user_id: "fx-me".into(),
+            display_name: Some("Theo Hartley".into()),
+        };
+        Ok(Self {
+            http,
+            tokens: Arc::new(TokenManager::fixed(session, "fx-token")),
+            classic_channels: Default::default(),
+            owa_session: uuid::Uuid::new_v4(),
+            mode,
+            notes_at: NotesAt::Loopback(port),
+            test_service: Some(base.into()),
+        })
+    }
+
+    fn api_base(&self) -> &str {
+        #[cfg(feature = "test-service")]
+        if let Some(base) = &self.test_service {
+            return base;
+        }
+        consts::API_BASE
     }
 
     /// This client with the meeting notes' services (the collab service's
@@ -329,7 +370,7 @@ impl TeamsClient {
         let sync = base64::engine::general_purpose::STANDARD.encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
         let url = format!(
             "{}/api/csa/{}/api/v3/teams/users/me/updates?isPrefetch=false&enableMembershipSummary=true&supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true&enableEngageCommunities=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         let resp = self
@@ -365,7 +406,7 @@ impl TeamsClient {
              ?isPrefetch=false&enableMembershipSummary=true\
              &supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true\
              &enableEngageCommunities=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("GET", &url);
@@ -399,7 +440,7 @@ impl TeamsClient {
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages\
              ?view=msnp24Equivalent|supportsMessageProperties&pageSize={}&startTime=1",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             page_size
@@ -513,7 +554,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/threads/{}/consumptionhorizons",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
         );
@@ -550,7 +591,7 @@ impl TeamsClient {
     /// body. See docs/native-calling.md.
     pub async fn authorize_calling(&self) -> Result<crate::api::models::CallingAuth> {
         let token = self.tokens.token(consts::RES_MT).await?;
-        let url = format!("{}/api/authsvc/v1.0/authz", consts::API_BASE);
+        let url = format!("{}/api/authsvc/v1.0/authz", self.api_base());
         trace_request("POST", &url);
         let resp = self
             .http
@@ -592,7 +633,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name=consumptionhorizon",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id)
         );
@@ -638,7 +679,7 @@ impl TeamsClient {
         }
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             message_id
@@ -699,7 +740,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             message_id
@@ -734,7 +775,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name={name}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             message_id
@@ -790,7 +831,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}/properties?name=emotions",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             message_id
@@ -819,7 +860,7 @@ impl TeamsClient {
     async fn ups_put(&self, path: &str, body: Option<serde_json::Value>) -> Result<()> {
         self.write_guard("changing your presence", Change::Other)?;
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
-        let url = format!("{}/ups/noam/v1/{}", consts::API_BASE, path);
+        let url = format!("{}/ups/noam/v1/{}", self.api_base(), path);
         trace_request("PUT", &url);
         let mut req = self.http.put(&url).bearer_auth(token);
         req = match body {
@@ -845,7 +886,7 @@ impl TeamsClient {
     pub async fn register_presence_endpoint(&self, endpoint_id: &str, availability: &str, activity: &str) -> Result<()> {
         self.write_guard("registering this copy as a presence endpoint", Change::Other)?;
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
-        let url = format!("{}/ups/noam/v1/me/endpoints/", consts::API_BASE);
+        let url = format!("{}/ups/noam/v1/me/endpoints/", self.api_base());
         let body = serde_json::json!({
             "id": endpoint_id,
             "availability": availability,
@@ -881,7 +922,7 @@ impl TeamsClient {
             return Ok(());
         }
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
-        let url = format!("{}/ups/noam/v1/pubsub/subscriptions/{endpoint_id}", consts::API_BASE);
+        let url = format!("{}/ups/noam/v1/pubsub/subscriptions/{endpoint_id}", self.api_base());
         let body = json!({
             "trouterUri": format!("{}/unifiedPresenceService", trouter_surl.trim_end_matches('/')),
             "shouldPurgePreviousSubscriptions": purge,
@@ -915,7 +956,7 @@ impl TeamsClient {
 
     pub async fn get_presence(&self, mris: &[String]) -> Result<Vec<crate::api::models::PresenceEntry>> {
         let token = self.tokens.token(consts::RES_PRESENCE).await?;
-        let url = format!("{}/ups/noam/v1/presence/getpresence/", consts::API_BASE);
+        let url = format!("{}/ups/noam/v1/presence/getpresence/", self.api_base());
         trace_request("POST", &url);
         let body: Vec<serde_json::Value> = mris.iter().map(|m| serde_json::json!({ "mri": m })).collect();
         let resp = self
@@ -985,7 +1026,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("GET", &url);
@@ -1021,7 +1062,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("POST", &url);
@@ -1042,7 +1083,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/properties?name={}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             name
@@ -1104,7 +1145,7 @@ impl TeamsClient {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/forward",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(source_conv)
         );
@@ -1159,7 +1200,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages/{}?behavior=softDelete",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
             message_id
@@ -1187,7 +1228,7 @@ impl TeamsClient {
     /// client's most-recently-used reaction keys, newest first).
     pub async fn get_user_properties(&self) -> Result<serde_json::Value> {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties", self.api_base(), consts::REGION);
         trace_request("GET", &url);
         let resp = self
             .http
@@ -1208,7 +1249,7 @@ impl TeamsClient {
     pub async fn set_recent_reactions(&self, keys: &[String]) -> Result<()> {
         self.write_guard("saving the recent reactions", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties?name=recentReactions", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/chatsvc/{}/v1/users/ME/properties?name=recentReactions", self.api_base(), consts::REGION);
         let body = serde_json::json!({ "recentReactions": serde_json::to_string(keys)? });
         trace_request("PUT", &url);
         let resp = self
@@ -1237,7 +1278,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let mut url = format!(
             "{}/api/chatsvc/{}/v1/threads/{}/members?view=msnp24Equivalent&selectMemberRoles=User|Admin|Guest&pageSize={page_size}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id)
         );
@@ -1924,7 +1965,7 @@ impl TeamsClient {
             "{}/api/mt/{}/beta/users/fetch\
              ?isMailAddress=false&enableGuest=true&skypeTeamsInfo=true\
              &canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("POST", &url);
@@ -1986,7 +2027,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!(
             "{}/api/mt/{}/beta/users/searchV2?includeDLs=false&enableGuest=true&includeBots=true&searchRoom=true&searchExternalContacts=true&includeMTOUsers=true&skypeTeamsInfo=true&source=addToCall",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("POST", &url);
@@ -2011,7 +2052,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!(
             "{}/api/mt/{}/beta/users/fetchShortProfile?isMailAddress=true&enableGuest=true&skypeTeamsInfo=true&canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("POST", &url);
@@ -2050,7 +2091,7 @@ impl TeamsClient {
             return Ok(Vec::new());
         }
         let token = self.tokens.token(consts::RES_MT).await?;
-        let url = format!("{}/api/mt/{}/beta/users/fetchFederatedByEmails?includeDisabledAccounts=true", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/mt/{}/beta/users/fetchFederatedByEmails?includeDisabledAccounts=true", self.api_base(), consts::REGION);
         trace_request("POST", &url);
         let resp = self.http.post(&url).bearer_auth(token).json(&emails).send().await.context("federated address lookup request failed")?;
         let status = resp.status();
@@ -2082,7 +2123,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_MT).await?;
         let url = format!(
             "{}/api/mt/{}/beta/users/fetchFederated?edEnabled=false&includeDisabledAccounts=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("POST", &url);
@@ -2125,7 +2166,7 @@ impl TeamsClient {
         let tenant = self.tokens.tenant_id().await;
         let url = format!(
             "{}/api/nss/{}/v1/me/notificationSettings/team/{team_id}/channel/{channel_id}?threadTenantId={tenant}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         trace_request("GET", &url);
@@ -2320,7 +2361,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize=40&teamId={}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(channel_id),
             query,
@@ -2340,7 +2381,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CSA).await?;
         let url = format!(
             "{}/api/csa/{}/api/v1/containers/{}/posts?{}&pageSize={page_size}&teamId={}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(channel_id),
             query,
@@ -2567,7 +2608,7 @@ impl TeamsClient {
     /// artwork.
     pub async fn custom_emoji(&self) -> Result<EmojiCatalog> {
         let token = self.tokens.token(consts::RES_CSA).await?;
-        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", self.api_base(), consts::REGION);
         trace_request("GET", &url);
         let resp = self
             .http
@@ -2642,7 +2683,7 @@ impl TeamsClient {
             bail!("emoji picture upload returned {status}: {}", truncate(&text));
         }
         let csa = self.tokens.token(consts::RES_CSA).await?;
-        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/csa/{}/api/v1/customemoji/metadata", self.api_base(), consts::REGION);
         trace_request("POST", &url);
         let resp = self
             .http
@@ -2731,7 +2772,7 @@ impl TeamsClient {
         let me = self.tokens.user_id().await;
         let url = format!(
             "{}/api/mt/{}/beta/users/{}/profilepicturev2/8:orgid:{}?displayname=&size=HR64x64",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             me,
             user_id,
@@ -2774,7 +2815,7 @@ impl TeamsClient {
     /// returning the status and body without interpreting either.
     pub async fn mt_get_raw(&self, path: &str) -> Result<(u16, String)> {
         let token = self.tokens.token(consts::RES_MT).await?;
-        let url = format!("{}/api/mt/{}/v2.0/{}", consts::API_BASE, consts::REGION, path);
+        let url = format!("{}/api/mt/{}/v2.0/{}", self.api_base(), consts::REGION, path);
         trace_request("GET", &url);
         let resp = self
             .http
@@ -2795,7 +2836,7 @@ impl TeamsClient {
     pub async fn mt_post_raw(&self, path: &str, body: &serde_json::Value) -> Result<(u16, String)> {
         self.write_guard("a raw middle-tier POST", Change::Other)?;
         let token = self.tokens.token(consts::RES_MT).await?;
-        let url = format!("{}/api/mt/{}/{}", consts::API_BASE, consts::REGION, path);
+        let url = format!("{}/api/mt/{}/{}", self.api_base(), consts::REGION, path);
         trace_request("POST", &url);
         let resp = self
             .http
@@ -2818,7 +2859,7 @@ impl TeamsClient {
         let url = format!(
             "{}/api/mt/{}/v2.0/me/calendars/default/calendarView\
              ?StartDate={}&EndDate={}&shouldDecryptData=true",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             urlencode(start),
             urlencode(end),
@@ -2855,7 +2896,7 @@ impl TeamsClient {
         let me = self.tokens.user_id().await;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/8:orgid:{me}/conversations/{}/rcmetadata/{root_id}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(channel_id)
         );
@@ -2882,7 +2923,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/rcmetadata/{root_id}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(channel_id)
         );
@@ -2920,7 +2961,7 @@ impl TeamsClient {
     pub async fn add_members(&self, conv_id: &str, object_ids: &[String], share_history_time: i64) -> Result<()> {
         self.write_guard("adding people to a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/members", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
+        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/members", self.api_base(), consts::REGION, encode_conv_id(conv_id));
         let members: Vec<serde_json::Value> = object_ids
             .iter()
             .map(|id| json!({ "id": format!("8:orgid:{id}"), "role": "Admin", "shareHistoryTime": share_history_time }))
@@ -3142,7 +3183,7 @@ impl TeamsClient {
     pub async fn create_group_chat(&self, object_ids: &[String]) -> Result<String> {
         self.write_guard("making a group chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/threads", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/chatsvc/{}/v1/threads", self.api_base(), consts::REGION);
         let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
         let body = json!({"members": members, "properties": {"threadType": "chat"}});
         trace_request("POST", &url);
@@ -3174,7 +3215,7 @@ impl TeamsClient {
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
         let url = format!(
             "{}/api/chatsvc/{}/v1/threads/{}/members/8:orgid:{object_id}",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id)
         );
@@ -3193,7 +3234,7 @@ impl TeamsClient {
     pub async fn set_topic(&self, conv_id: &str, topic: &str) -> Result<()> {
         self.write_guard("naming a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/properties?name=topic", consts::API_BASE, consts::REGION, encode_conv_id(conv_id));
+        let url = format!("{}/api/chatsvc/{}/v1/threads/{}/properties?name=topic", self.api_base(), consts::REGION, encode_conv_id(conv_id));
         trace_request("PUT", &url);
         let resp = self.http.put(&url).bearer_auth(token).json(&json!({ "topic": topic })).send().await.context("topic request failed")?;
         let status = resp.status();
@@ -3211,7 +3252,7 @@ impl TeamsClient {
         let skype_token = self.authorize_calling().await?.skype_token;
         let url = format!(
             "{}/api/mt/{}/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION
         );
         let body = json!([
@@ -3303,7 +3344,7 @@ impl TeamsClient {
         let body = json!({ "content": "", "contenttype": "Application/Message", "messagetype": "Control/Typing" });
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
         );
@@ -3437,7 +3478,7 @@ impl TeamsClient {
 
         let url = format!(
             "{}/api/chatsvc/{}/v1/users/ME/conversations/{}/messages",
-            consts::API_BASE,
+            self.api_base(),
             consts::REGION,
             encode_conv_id(conv_id),
         );
@@ -3480,7 +3521,7 @@ impl TeamsClient {
     async fn create_one_on_one(&self, object_ids: &[String; 2]) -> Result<Option<String>> {
         self.write_guard("making a chat", Change::Other)?;
         let token = self.tokens.token(consts::RES_CHATSVC).await?;
-        let url = format!("{}/api/chatsvc/{}/v1/threads", consts::API_BASE, consts::REGION);
+        let url = format!("{}/api/chatsvc/{}/v1/threads", self.api_base(), consts::REGION);
         let members: Vec<serde_json::Value> = object_ids.iter().map(|id| json!({"id": format!("8:orgid:{id}"), "role": "Admin"})).collect();
         let body = json!({"members": members, "properties": {"threadType": "chat", "fixedRoster": true, "uniquerosterthread": true}});
         trace_request("POST", &url);

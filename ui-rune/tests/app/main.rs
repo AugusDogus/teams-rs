@@ -55,6 +55,7 @@ mod quotes;
 mod menu_keys;
 mod parity_menus;
 mod notes_stub;
+mod teams_stub;
 mod motion_shell;
 mod overlays_conversation;
 mod p1_gaps;
