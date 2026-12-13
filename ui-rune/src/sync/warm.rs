@@ -15,7 +15,37 @@ use teams_model::sync::{PAGE, backfill_wanted, prefetch_candidates, preview_sour
 use teams_model::vm::build_message_list;
 
 use crate::services::{Cache, Snapshot};
-use crate::state::Teams;
+use crate::state::{History, Model, OpenConv, Teams};
+
+impl super::SyncState {
+    pub(crate) fn take_previous_direct(&mut self, chat: &str) -> Option<Vec<teams_model::MessageVm>> {
+        self.previous_direct.take_if(|(id, _)| id == chat).map(|(_, rows)| rows)
+    }
+}
+
+impl Model {
+    /// Going straight back to a direct chat can reuse its page while a
+    /// fresh one loads, even when this window may not write the disk cache.
+    /// Move the rows rather than cloning them. Larger histories, channel
+    /// replies and meetings still use the normal cache path.
+    pub(crate) fn keep_previous_direct(&mut self, old: Option<OpenConv>, rev: u64) {
+        self.sync.previous_direct = None;
+        if self.sync.main_page_rev.take() != Some(rev) {
+            return;
+        }
+        let Some(OpenConv { id, history: History::Known(rows), net, .. }) = old else { return };
+        if net.failed.is_none()
+            && net.fetch == super::Fetch::Idle
+            && !rows.is_empty()
+            && rows.len() <= PAGE as usize
+            && !rows.iter().any(|row| row.pending)
+            && !self.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.id == id))
+            && self.sidebar.find(&id).is_some_and(|chat| chat.user_id.is_some())
+        {
+            self.sync.previous_direct = Some((id, rows));
+        }
+    }
+}
 
 impl Teams {
     /// Read the newest page of each chat whose preview is empty, once per
@@ -148,6 +178,7 @@ impl Teams {
 
     /// The live copy keeps `messages` as `chat`'s cache, its newest noted.
     fn keep_fetched(&mut self, chat: &str, messages: &[teams_model::MessageVm]) {
+        self.m.write().sync.take_previous_direct(chat);
         if !self.writes_caches() {
             return;
         }

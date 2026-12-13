@@ -127,6 +127,9 @@ impl Teams {
                     log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
                 }
                 g.panes[pane.ix()].rev += 1;
+                if pane == Pane::Main {
+                    g.sync.main_page_rev = Some(g.panes[pane.ix()].rev);
+                }
                 drop(g);
                 self.after_messages(pane);
                 self.receipts_after_page(pane, delta, newer);

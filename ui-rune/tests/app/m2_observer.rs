@@ -87,6 +87,63 @@ fn below_bottom(rt: &Runtime<Teams>) -> f32 {
 }
 
 #[test]
+fn revisiting_a_direct_chat_draws_its_page_before_the_refresh() {
+    for role in [teams_rune::Role::Observer { live_refused: None }, teams_rune::Role::Live] {
+        // Keep the requests queued. No response can reach the window until
+        // this test supplies it.
+        let (state, _net) = testing::online_as(fixtures(), role);
+        let mut rt = testing::runtime(state);
+        tap(&mut rt, &format!("c-{TOMAS}"));
+        let first = page(vec![message_json(NEW_ID, "fx-tomas", "Already loaded")]);
+        rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(first)));
+        settle(&mut rt);
+        tap(&mut rt, &format!("c-{MIRA}"));
+        assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(MIRA));
+        // The observer never wrote a file. Evict the live fixture's copy
+        // to prove it doesn't need to read one either.
+        if let teams_rune::Cache::Fixtures(files) = &mut rt.state.svc.cache {
+            assert_eq!(files.remove(&teams_rune::Cache::messages_file(TOMAS)).is_some(), rt.state.writes_caches());
+        }
+        tap(&mut rt, &format!("c-{TOMAS}"));
+        let key = format!("m-{NEW_ID}");
+        assert!(rt.elements().iter().any(|e| e.path.contains(&key) && e.text.as_deref() == Some("Already loaded")), "message visible in the click frame");
+        assert!(rt.state.m.read().panes[0].conv.as_ref().is_some_and(|c| c.net.fetch == Fetch::Busy));
+        let updated = page(vec![message_json(NEW_ID, "fx-tomas", "The edit")]);
+        rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(updated)));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.elements().iter().any(|e| e.path.contains(&key) && e.text.as_deref() == Some("The edit")));
+    }
+}
+
+#[test]
+fn a_push_for_an_edit_or_delete_invalidates_the_previous_chat() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{TOMAS}"));
+    let first = page(vec![message_json(NEW_ID, "fx-tomas", "Old words")]);
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(first)));
+    settle(&mut rt);
+    tap(&mut rt, &format!("c-{MIRA}"));
+    rt.update_if(|s, _| s.on_pushes(vec![TrouterEvent { conversation_id: TOMAS.into(), kind: PushKind::Update }]));
+    tap(&mut rt, &format!("c-{TOMAS}"));
+    assert!(rt.find(&format!("m-{NEW_ID}")).is_none());
+}
+
+#[test]
+fn a_push_appended_since_the_last_page_is_not_cached_as_a_settled_page() {
+    let mut rt = window();
+    tap(&mut rt, &format!("c-{TOMAS}"));
+    let first = page(vec![message_json(NEW_ID, "fx-tomas", "Old words")]);
+    rt.update_if(|s, _| s.on_page(Pane::Main, TOMAS, false, Ok(first)));
+    settle(&mut rt);
+    rt.update_if(|s, _| s.on_pushes(vec![push(TOMAS, NEW_ID + 1, "fx-tomas", "<p>Still waiting for the refresh</p>")]));
+    let count = |rt: &Runtime<Teams>| rt.state.m.read().panes[0].conv.as_ref().map_or(0, |c| c.messages().len());
+    assert_eq!(count(&rt), 2);
+    tap(&mut rt, &format!("c-{MIRA}"));
+    tap(&mut rt, &format!("c-{TOMAS}"));
+    assert_eq!(count(&rt), 0);
+}
+
+#[test]
 fn a_new_message_moves_its_chat_to_the_top_as_unread() {
     let mut rt = window();
     assert_ne!(recent_rows(&rt).first().map(String::as_str), Some(TOMAS));

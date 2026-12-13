@@ -413,13 +413,16 @@ impl Teams {
         let title = [sidebar_title, title].into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_else(|| id.to_owned());
         let messages = Cache::messages_file(id);
         let replies = Cache::threads_file(id);
+        let recent = self.m.write().sync.take_previous_direct(id);
+        let direct = recent.is_some();
         let pending = |name: &str| self.svc.writer().and_then(|writer| writer.pending(name));
         let history = match pending(&messages).as_deref() {
             Some(Snapshot::Messages(page)) => History::Known(page.clone()),
-            _ => self.svc.cache.load(&messages).map_or(History::NotCached, History::Known),
+            _ => recent.or_else(|| self.svc.cache.load(&messages)).map_or(History::NotCached, History::Known),
         };
         let threads = match pending(&replies).as_deref() {
             Some(Snapshot::Threads(threads)) => threads.clone(),
+            _ if direct => HashMap::new(),
             _ => self.svc.cache.load(&replies).unwrap_or_default(),
         };
         // Opened unread: where it was read to, for the "New messages" line.
@@ -428,8 +431,12 @@ impl Teams {
         {
             let mut m = self.m.write();
             let p = &mut m.panes[pane.ix()];
-            p.conv = Some(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
+            let old = p.conv.replace(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
+            let rev = p.rev;
             p.rev += 1;
+            if pane == Pane::Main {
+                m.keep_previous_direct(old, rev);
+            }
         }
         self.ui.at_bottom[pane.ix()] = true;
         // A jump into the conversation left goes with it, and its flash,

@@ -50,6 +50,10 @@ pub struct SyncState {
     pub cache_last: HashMap<String, String>,
     pub cache_checked: HashSet<String>,
     pub cache_indexing: bool,
+    /// Main transcript revision at the last successful page load.
+    main_page_rev: Option<u64>,
+    /// One settled page for an immediate return to the last direct chat.
+    previous_direct: Option<(String, Vec<teams_model::MessageVm>)>,
 }
 
 #[derive(Default)]
