@@ -8,7 +8,7 @@
 //! first of each appearance is taken for it, so System can use both.
 
 use rune::{El, FileDialogResult, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
 use teams_model::theme::vscode::{themes_from_file, themes_from_vsix};
@@ -303,7 +303,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .child(text("Community themes").font(k.ty.ui_medium).color(c.text_base))
         .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(k.ty.caption()).color(c.text_muted).wrap().w_full())
         .child(row().w_full().gap(8.0).items_center().child(field).child(search))
-        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Themes), col().key("vsx-results").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results)));
+        .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Themes), col().key("vsx-results").role("list").label("Community themes").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results)));
     let body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(files).children(message).child(community);
     Dialog::new("add-theme", "Add theme", Teams::dismiss_top_layer).description(saved).width(560.0).child(body).build(&t)
 }
@@ -311,17 +311,14 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
 /// One of Open VSX's extensions, with its Add.
 fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
     let k = &t.kit;
-    let c = &k.c;
     let key = format!("{}/{}", ext.namespace, ext.name);
     let busy = d.installing.as_deref() == Some(key.as_str());
     let title = if ext.display_name.is_empty() { ext.name.clone() } else { ext.display_name.clone() };
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(1.0)
-        .child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate().w_full())
-        .child(text(format!("{key} · {} downloads", ext.downloads)).font(k.ty.small.features("'tnum' 1")).color(c.text_faint).truncate().w_full())
-        .children((!ext.description.is_empty()).then(|| text(ext.description.clone()).font(k.ty.caption()).color(c.text_muted).truncate().w_full()));
+    let mut details = format!("{key} · {} downloads", ext.downloads);
+    if !ext.description.is_empty() {
+        details.push('\n');
+        details.push_str(&ext.description);
+    }
     let pick = ext.clone();
     let add = Button::new(if busy { "Adding…" } else { "Add" })
         .icon(&icons::PLUS)
@@ -331,5 +328,5 @@ fn extension_row(t: &Look, d: &AddThemeDialog, ext: &Extension) -> El {
         .on_press(move |s: &mut Teams| s.install_extension(pick.clone()))
         .build(k)
         .key(format!("vsx-add-{key}"));
-    row().key(format!("vsx-{key}")).w_full().px(10.0).py(8.0).gap(12.0).items_center().radius(k.radius.lg).border(1.0, c.border_muted).child(words).child(add)
+    ListRow::new(title).key(format!("vsx-{key}")).description(details).trailing(add).build(k)
 }

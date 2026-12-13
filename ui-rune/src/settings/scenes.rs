@@ -80,12 +80,12 @@ pub fn add_theme(s: &mut Teams) {
     s.open_add_theme();
     s.ui.settings.theme_search = rune::TextEdit::new("night");
     let ext = |name: &str, display: &str, downloads: u64| teams_core::openvsx::Extension {
-        namespace: "fixture".into(),
+        namespace: "northstar".into(),
         name: name.into(),
         display_name: display.into(),
-        description: format!("{display}, an invented colour theme."),
+        description: format!("{display} for light and dark workspaces."),
         downloads,
         download_url: format!("https://open-vsx.example.com/fixture/{name}.vsix"),
     };
-    s.ui.settings.vsx = ThemeSearch::Ready(vec![ext("night-owl", "Fixture Night Owl", 1200), ext("dusk", "Fixture Dusk", 87)]);
+    s.ui.settings.vsx = ThemeSearch::Ready(vec![ext("night-owl", "Night Owl", 1200), ext("dusk", "Dusk", 87)]);
 }

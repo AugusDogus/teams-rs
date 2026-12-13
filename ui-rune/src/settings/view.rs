@@ -68,17 +68,17 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
         .on_change(|s: &mut Teams, tx| {
             s.ui.settings.search_index = 0;
             tx.scroll_into_view("settings-hit-0");
-        })
-        .on_key(Teams::settings_search_key);
+        });
     // `/` goes to the field (`Teams::settings_key`), and says so while it
     // hasn't the keyboard, as the GPUI app's and T3 Code's settings do.
     if !ui.search.focused && ui.search.text.is_empty() {
         search = search.trailing(Keybind::new(&["/"]).build(k).key("settings-search-key"));
     }
-    let search = search.build(k).key("settings-search");
+    let search = search.build(k).key("settings-search").on_key_preview(Teams::settings_search_key);
     let mut pages = Sidebar::new().label("Settings").header(search).header_padding(8.0, 12.0);
     let results = super::search::hits(s, &query);
-    if results.is_empty() && visible_pages(&query).next().is_none() {
+    let has_results = !results.is_empty();
+    if !has_results && visible_pages(&query).next().is_none() {
         pages = pages.child(text("No matching settings").font(k.ty.small).color(t.secondary).padding(8.0));
     }
     for (index, hit) in results.into_iter().enumerate() {
@@ -93,7 +93,7 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
     for (p, label) in visible_pages(&query) {
         let row = SidebarRow::new(label)
             .icon(p.icon())
-            .selected(p == page)
+            .selected(!has_results && p == page)
             .on_select(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.show_settings_page(p);

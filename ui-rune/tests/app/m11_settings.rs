@@ -774,7 +774,8 @@ fn search_reveals_settings_and_filters_live_shortcuts() {
     assert!(y >= top && y + h <= top + height + 1.0, "{y} {h} in {top} {height}");
     assert!(rt.state.ui.settings.search.text.is_empty());
     tap(&mut rt, "settings-search");
-    press(&mut rt, Key::Text("ctrl+k".into()), Mods::default());
+    let keys = rt.state.m.read().prefs.keybindings.bindings(Command::SearchOpen)[0].label();
+    press(&mut rt, Key::Text(keys), Mods::default());
     settle(&mut rt);
     tap(&mut rt, "settings-hit-0");
     settle(&mut rt);
@@ -793,4 +794,23 @@ fn search_reveals_settings_and_filters_live_shortcuts() {
     press(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
     assert!(rt.find(&format!("keybind-{}-0-change", Command::SidebarSearch as usize)).is_some());
+}
+
+#[test]
+fn settings_search_walks_results_without_changing_the_setting() {
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Appearance));
+    settle(&mut rt);
+    let original = rt.state.m.read().prefs.notification_sound;
+    tap(&mut rt, "settings-search");
+    press(&mut rt, Key::Text("notification".into()), Mods::default());
+    settle(&mut rt);
+    assert_eq!(element(&rt, "settings-hit-1").label.as_deref(), Some("Notification sound, General"));
+    press(&mut rt, Key::Down, Mods::default());
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::General));
+    assert_eq!(rt.state.m.read().prefs.notification_sound, original);
+    assert!(element(&rt, Toggle::NotificationSound.key()).focused);
 }
