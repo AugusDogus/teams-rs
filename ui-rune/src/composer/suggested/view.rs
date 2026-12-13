@@ -187,7 +187,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         .min_w(0.0)
         .child(text(summary.clone()).font(t.kit.ty.text_xsmall_medium).color(t.text).truncate())
         .child(text(answers.clone()).key(format!("suggestion-answers-{}", draft.id)).font(t.kit.ty.text_xsmall).color(t.secondary).truncate());
-    let title = row().key(format!("suggestion-{}", draft.id)).grow(1.0).shrink().min_w(0.0)
+    let title = row().key(format!("suggestion-{}", draft.id))
         .gap(6.0).items_center().child(words).children(files_mark(draft, t));
     let act = if in_box {
         Badge::new("In the box").variant(BadgeVariant::Accent).build(&t.kit)
@@ -199,7 +199,7 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         .control_size(ControlSize::ExtraLarge)
         .arrow_always().arrow_end()
         .leading(text((n + 1).to_string()).font(t.kit.ty.text_xsmall_medium).color(t.secondary))
-        .title_with(move |_, _| title.shrink().min_w(0.0))
+        .title_with(move |_, _| title.w_full().shrink().min_w(0.0))
         .trailing(act)
         .trailing(dismiss_button(pane, draft, source, t))
         .on_toggle(move |s: &mut Teams| {
@@ -263,7 +263,7 @@ fn draft_preview(s: &Teams, pane: Pane, draft: &SuggestedDraft, label: String, t
     let mut item = Collapsible::new(label, open)
         .control_size(ControlSize::Regular)
         .arrow_always().arrow_end()
-        .title_with(move |_, _| title.shrink().min_w(0.0))
+        .title_with(move |_, _| title.w_full().shrink().min_w(0.0))
         .trailing(action)
         .trailing(dismiss)
         .on_toggle(move |s: &mut Teams| {
@@ -302,7 +302,6 @@ fn change_row(s: &Teams, pane: Pane, change: &Change, t: &Look) -> El {
         .pl(6.0)
         .gap(4.0)
         .items_center()
-        .grow(1.0)
         .min_w(0.0)
         .radius(k.radius.md)
         .child(icon(&icons::NOTEBOOK_PEN, 14.0).color(t.secondary))
@@ -310,7 +309,7 @@ fn change_row(s: &Teams, pane: Pane, change: &Change, t: &Look) -> El {
         .child(text("Your message is unchanged.").font(k.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0));
     let panel = match change {
         Change::Updated(draft) => draft_preview(s, pane, draft, "Draft updated since you edited it. Show the updated draft".into(), line, act, keep, t),
-        Change::Withdrawn { .. } => row().gap(4.0).items_center().child(line).child(act).child(keep),
+        Change::Withdrawn { .. } => row().gap(4.0).items_center().child(line.grow(1.0)).child(act).child(keep),
     };
     panel.w_full().key("suggested-change")
 }

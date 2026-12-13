@@ -774,6 +774,6 @@ fn narrow_draft_previews_leave_room_for_their_actions() {
         settle(&mut rt);
         let [x, _, width, _] = element(&rt, id).rect;
         let [left, _, _, _] = element(&rt, action).rect;
-        assert!(width > 0.0 && x + width <= left, "{scene}: {x} + {width} must fit before {left}");
+        assert!(width > 150.0 && x + width <= left, "{scene}: {x} + {width} must use the space before {left}");
     }
 }
