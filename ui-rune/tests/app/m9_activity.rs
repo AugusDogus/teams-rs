@@ -62,6 +62,24 @@ fn the_feed_lists_its_rows_newest_first_worded_by_where_each_happened() {
 }
 
 #[test]
+fn wrapping_a_preview_keeps_the_unread_dot_and_avatar_at_the_top() {
+    let position = |rt: &Runtime<Teams>| {
+        let item = element(rt, &format!("activity-{LENA_MENTION}"));
+        let y = |key: &str| rt.elements().into_iter()
+            .find(|e| e.path.starts_with(&item.path) && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}")).rect[1] - item.rect[1];
+        (item.rect[3], y("activity-unread-dot"), y("activity-badge"))
+    };
+    let short = position(&shown(activity()));
+    let mut s = activity();
+    s.m.write().activity.rows.iter_mut().find(|a| a.id == LENA_MENTION)
+        .expect("the mention").preview = "A long preview ".repeat(24);
+    let tall = position(&shown(s));
+    assert!(tall.0 > short.0 + 8.0, "{tall:?} should wrap beyond {short:?}");
+    assert!((tall.1 - short.1).abs() < 1.0 && (tall.2 - short.2).abs() < 1.0, "{tall:?} vs {short:?}");
+}
+
+#[test]
 fn a_reaction_row_draws_teams_own_art_as_its_message_s_chip_does() {
     let mut rt = shown(activity());
     // The row in view asks for its reaction's art (the classic heart is

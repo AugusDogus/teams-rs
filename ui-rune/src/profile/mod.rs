@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, Skeleton};
+use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, Skeleton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -392,32 +392,21 @@ fn reply(s: &Teams, c: &PeopleCard, note: &str, t: &Look) -> El {
     } else {
         text(note.split_whitespace().collect::<Vec<_>>().join(" ")).key("profile-reply-text").font(LINE).color(t.text).max_lines(2).w_full()
     };
-    let more = long.then(|| text(if open { "See less" } else { "See more" }).key("profile-reply-more").font(LINE).color(t.accent_text));
-    let block = row()
-        .key("profile-reply")
-        .mx(14.0)
-        .mt(10.0)
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .fill(t.inset)
-        .child(el().w(3.0).self_stretch().shrink_by(0.0).fill(mark))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .px(10.0)
-                .py(8.0)
-                .gap(2.0)
-                .child(text("Out of office").font(look::XSMALL_MEDIUM).color(mark))
-                .child(words)
-                .children(more),
-        );
-    if !long {
-        return block;
+    let mut card = Card::new().accent(mark).title("Out of office", Some(&crate::icons::CLOCK)).child(words);
+    if long {
+        card = card.child(text(if open { "See less" } else { "See more" }).key("profile-reply-more").font(LINE).color(t.accent_text));
     }
-    let who = c.email.clone();
-    block.role("button").label(if open { "See less of the reply" } else { "See more of the reply" }).on_press(move |s: &mut Teams| {
-        let cards = &mut s.m.write().cards;
-        cards.reply_open = if cards.reply_open.as_deref() == Some(who.as_str()) { None } else { Some(who.clone()) };
-    })
+    let mut block = card.build(&t.kit).key("profile-reply");
+    if long {
+        // Collapsible has a fixed-height trigger. Here the entire reply
+        // remains the trigger, including its paragraphs when expanded.
+        let who = c.email.clone();
+        block = t.kit.focus_ring(t.kit.interactive(block), 2.0, -2.0)
+            .role("button").expanded(open).focusable(true).press_on_return()
+            .label(if open { "See less of the reply" } else { "See more of the reply" })
+            .on_press(move |s: &mut Teams| {
+                s.m.write().cards.reply_open = (!open).then(|| who.clone());
+            });
+    }
+    col().px(14.0).pt(10.0).child(block)
 }

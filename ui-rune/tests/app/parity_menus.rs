@@ -173,6 +173,9 @@ fn m6_a_card_shows_the_automatic_reply_in_two_lines_and_the_rest_on_a_press() {
     settle(&mut rt);
     assert_eq!(element(&rt, "profile-reply-more").text.as_deref(), Some("See more"));
     assert!(rt.state.ui.layers.profile_card.is_some(), "the card stays");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(element(&rt, "profile-reply-more").text.as_deref(), Some("See less"));
 }
 
 #[test]

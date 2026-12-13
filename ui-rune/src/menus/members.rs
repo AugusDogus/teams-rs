@@ -179,7 +179,7 @@ impl Teams {
     }
 }
 
-/// The members, under the member count.
+/// The members, under the panel's menu button or the header count.
 pub fn view(s: &Teams, m: &MembersMenu) -> El {
     let model = s.m.read();
     let t = Look::current();
@@ -284,6 +284,10 @@ pub fn view(s: &Teams, m: &MembersMenu) -> El {
                 }
             }));
     }
-    let place = Place::By { key: "members-count".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 16.0 };
+    let place = if m.pane == Pane::Main && s.members_panel_shown() {
+        Place::By { key: "members-panel-menu".to_owned(), placement: rune_kit::Placement::BottomEnd, gap: 4.0 }
+    } else {
+        Place::By { key: "members-count".to_owned(), placement: rune_kit::Placement::BottomStart, gap: 16.0 }
+    };
     super::popover("members-menu", place, panel, None, Teams::dismiss_top_layer)
 }

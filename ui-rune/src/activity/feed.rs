@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, col, el, icon, memo, row, text};
+use rune_kit::ListRow;
 use teams_model::activity::{ActivityKind, ActivityVm};
 use teams_model::reactions::reaction_key;
 use teams_model::vm::rel_time;
@@ -309,13 +310,17 @@ fn badge(a: &ActivityVm, t: &Look) -> Option<El> {
 /// `press`, the dot in its gutter, the picture's column and the words
 /// beside it, the face beside the row's first line whatever lines follow.
 fn shell(key: String, said: String, unread: bool, picture: El, words: El, t: &Look, press: impl Fn(&mut Teams, &mut rune::Tx) + 'static) -> El {
-    let plate = t
-        .kit
-        .interactive(row().key("activity-press").role("button").label(said).w_full().pl(6.0).pr(10.0).py(6.0).gap(10.0).items_start().radius(t.kit.radius.lg))
+    // Keep the unread dot and picture in the title. The leading slot
+    // would centre them against the full height of a wrapped preview.
+    let content = row().w_full().gap(10.0).items_start()
         .child(dot(unread, t))
         .child(el().w(AVATAR_W).h(AVATAR_W).shrink_by(0.0).child(picture))
-        .child(words)
-        .on_press(press);
+        .child(words);
+    let plate = ListRow::new(said)
+        .key("activity-press")
+        .title_with(move |_, _| content)
+        .on_press(press)
+        .build(&t.kit);
     col().key(key).w_full().min_h(ROW_H).px(8.0).py(2.0).child(plate)
 }
 
@@ -363,11 +368,14 @@ fn activity_row(s: &Teams, ix: usize, key: String, t: &Look) -> El {
         // words said to you have a second line where the two need one. A
         // message that was a picture alone comes as the bare word
         // "image": said as what it was, with its glyph.
+        // ListRow's custom title is decorative to assistive technology,
+        // so include the same scrubbed preview in its accessible name.
+        let preview = if line.picture { "A picture".to_owned() } else { format!("{}{}", line.lead, t.scrubbed(&known, &line.words)) };
+        let said = format!("{}{} {}. {preview}", if unread { "Unread. " } else { "" }, t.shown(&a.actor), line.verb);
         let second = if line.picture {
-            row().key("activity-words").gap(6.0).items_center().child(icon(&icons::IMAGE, 13.0).color(t.secondary)).child(text("A picture").font(WORDS).color(t.secondary))
+            row().key("activity-words").gap(6.0).items_center().child(icon(&icons::IMAGE, 13.0).color(t.secondary)).child(text(preview).font(WORDS).color(t.secondary))
         } else {
-            let said = t.scrubbed(&known, &line.words);
-            let whole = text(format!("{}{said}", line.lead)).key("activity-words").font(WORDS).color(if line.asks { t.text } else { t.secondary });
+            let whole = text(preview).key("activity-words").font(WORDS).color(if line.asks { t.text } else { t.secondary });
             // (Where it was is a step under what was said.)
             let whole = if line.lead.is_empty() { whole } else { whole.spans(vec![Span::new(0, line.lead.len()).color(t.tertiary)]) };
             if line.to_you { whole.max_lines(2) } else { whole.truncate() }
@@ -378,7 +386,6 @@ fn activity_row(s: &Teams, ix: usize, key: String, t: &Look) -> El {
         let picture = el().size(AVATAR_W, AVATAR_W).child(face).children(badge(a, t));
         let words = col().grow(1.0).min_w(0.0).gap(1.0).child(first).child(second);
         let id = a.id.clone();
-        let said = format!("{}{} {}", if unread { "Unread. " } else { "" }, t.shown(&a.actor), line.verb);
         shell(key.clone(), said, unread, picture, words, t, move |s: &mut Teams, tx| s.open_activity(&id, tx))
     })
 }
@@ -414,7 +421,7 @@ fn run_row(s: &Teams, rows: &[usize], key: String, t: &Look) -> El {
     let words = col().grow(1.0).min_w(0.0).gap(1.0).child(line).child(second);
     let picture = el().size(AVATAR_W, AVATAR_W).child(avatar::person(&first.actor, &actor_id, picture.as_ref(), AVATAR_W));
     let run = first.id.clone();
-    let said = format!("{}{} reacted {} times", if unread { "Unread. " } else { "" }, t.shown(&first.actor), acts.len());
+    let said = format!("{}{} reacted {} times. {lead}{latest}", if unread { "Unread. " } else { "" }, t.shown(&first.actor), acts.len());
     shell(key, said, unread, picture, words, t, move |s: &mut Teams, tx| {
         // The hand's change: the rows are there at once.
         tx.instant();

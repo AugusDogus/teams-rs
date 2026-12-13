@@ -163,7 +163,8 @@ pub fn panel(s: &Teams, t: &Look) -> Option<El> {
             .child(words);
         col().px(8.0).py(1.0).child(line)
     };
-    let mut list = col().key("members-panel-list").role("list").label("Members").w_full().grow(1.0).min_h(0.0).pb(16.0).scroll(ScrollSpec { stick_bottom: false });
+    let surface = crate::scrollbar::Surface::MembersPanel;
+    let mut list = col().key(surface.key()).role("list").label("Members").w_full().grow(1.0).min_h(0.0).pb(16.0).scroll(ScrollSpec { stick_bottom: false });
     if !here.is_empty() {
         list = list.child(heading("Online", here.len())).children(here.iter().map(&person));
     }
@@ -176,6 +177,8 @@ pub fn panel(s: &Teams, t: &Look) -> Option<El> {
         .build(&t.kit)
         .key("members-panel-menu")
         .pin(None, Some(8.0), Some(12.0), None);
+    let frame = col().grow(1.0).min_w(0.0).h_full().fill(t.sidebar);
+    let panel = crate::scrollbar::framed(s, surface, frame, crate::autoscroll::on_middle(s, surface, list));
     Some(
         row()
             .key("members-panel")
@@ -183,7 +186,7 @@ pub fn panel(s: &Teams, t: &Look) -> Option<El> {
             .shrink_by(0.0)
             .h_full()
             .child(el().w(1.0).h_full().fill(t.border))
-            .child(col().grow(1.0).min_w(0.0).h_full().fill(t.sidebar).child(list).child(crate::chrome::keeps_focus(manage))),
+            .child(panel.child(crate::chrome::keeps_focus(manage))),
     )
 }
 

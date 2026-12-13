@@ -5,11 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, State};
 use teams_core::util::Mention;
 use teams_model::stash::{Stash, StashEntry, StashedFile, StashedMention};
 
 use super::{Context, Staged, StagedName};
+use crate::chrome::keeps_focus;
 use crate::icons;
 use crate::look::Look;
 use crate::services::Cache;
@@ -334,12 +335,16 @@ pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
     let anchor = format!("{}-stash-tab", pane.key());
     if let Some(selected) = s.composer(pane).stash_selection {
         let now = chrono::Utc::now().timestamp_millis();
-        let head = t.kit.interactive(row().key("stash-head").h(24.0).px(6.0).gap(6.0).items_center())
-            .role("button").label("Close stash").on_press(close)
-            .child(icon(&icons::BOOKMARK, 14.0).color(t.secondary))
-            .child(text("Stash").font(t.kit.ty.text_xsmall).color(t.secondary).grow(1.0))
-            .child(text(stash.len().to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
-            .child(icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
+        let head = Button::new("Close stash")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .icon(&icons::BOOKMARK)
+            .label_with(|font, ink| text("Stash").font(font).color(ink).grow(1.0))
+            .trailing(row().gap(6.0).items_center()
+                .child(text(stash.len().to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
+                .child(icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary)))
+            .on_press(close)
+            .build(&t.kit).key("stash-head").w_full();
         let rows = col().key("stash-rows").max_h(208.0).gap(1.0).scroll(ScrollSpec { stick_bottom: false })
             .children(stash.entries().iter().enumerate().map(|(ix, entry)| menu_row(entry, pane, t, now, ix, selected == ix)))
             .children(stash.is_empty().then(|| {
@@ -351,7 +356,7 @@ pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
                 text(how).font(t.kit.ty.text_xsmall).color(t.secondary).px(26.0).py(4.0).wrap()
             }));
         let list = super::view::attached_banner(t, col().key("stash-menu").w_full().px(4.0).pt(5.0).pb(6.0).gap(2.0))
-            .role("list").label("Stashed messages").child(head).child(rows)
+            .role("list").label("Stashed messages").child(keeps_focus(head)).child(rows)
             .on_any_press(|s: &mut Teams, _, p, _| {
                 if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h { close(s); }
             });
@@ -363,13 +368,15 @@ pub fn dock(s: &Teams, pane: Pane, t: &Look) -> (Option<El>, Option<El>) {
     let help = s.shortcut_label(teams_model::keymap::Command::ComposerStash)
         .map_or_else(|| "Stashed messages".to_owned(), |key| format!("Stashed messages ({key})"));
     let count = stash.len();
-    let button = super::view::attached_banner(t, row().key(anchor).h(26.0).px(10.0).gap(6.0).items_center())
-        .role("button").label(format!("Stashed messages: {count}. Open stash.")).help(help)
-        .child(icon(&icons::BOOKMARK, 14.0).color(t.secondary))
-        .child(text("Stash").font(t.kit.ty.text_xsmall).color(t.secondary))
-        .child(text(count.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
-        .on_press(move |s: &mut Teams| s.toggle_stash(pane));
-    (None, Some(crate::chrome::keeps_focus(t.kit.interactive(button))))
+    let button = Button::new("Stash")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .icon(&icons::BOOKMARK)
+        .trailing(text(count.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))
+        .help(help)
+        .on_press(move |s: &mut Teams| s.toggle_stash(pane))
+        .build(&t.kit).key(anchor).h(26.0).label(format!("Stashed messages: {count}. Open stash."));
+    (None, Some(keeps_focus(super::view::attached_banner(t, button))))
 }
 
 fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selected: bool) -> El {
@@ -387,17 +394,20 @@ fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selec
         60..=1439 => format!("{}h", minutes / 60),
         _ => format!("{}d", minutes / 1440),
     };
-    let restore = row().key(format!("restore-{id}")).role("button").h(24.0).px(6.0).gap(6.0).items_center()
-        .grow(1.0)
-        .min_w(0.0)
-        .label(format!("Restore stashed message: {snippet}"))
-        .child(icon(&icons::FILE, 14.0).color(t.tertiary))
-        .child(text(snippet).font(t.kit.ty.text_xsmall).color(t.text).truncate().grow(1.0).min_w(0.0))
+    let details = row().gap(6.0).items_center()
         .children(show_held.then(|| row().gap(3.0).items_center()
             .child(icon(&icons::PAPERCLIP, 12.0).color(t.tertiary))
             .child(text(held.to_string()).font(t.kit.ty.text_xsmall).color(t.tertiary))))
-        .child(text(age).font(t.kit.ty.text_xsmall).color(t.tertiary))
-        .on_press(move |s: &mut Teams| s.restore_stashed(pane, &id));
+        .child(text(age).font(t.kit.ty.text_xsmall).color(t.tertiary));
+    let restore = Button::new(format!("Restore stashed message: {snippet}"))
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .icon(&icons::FILE)
+        .label_with(move |font, ink| text(snippet).font(font).color(ink).truncate().grow(1.0).min_w(0.0))
+        .trailing(details)
+        .state(if selected { State::Hover } else { State::Rest })
+        .on_press(move |s: &mut Teams| s.restore_stashed(pane, &id))
+        .build(&t.kit).key(format!("restore-{}", entry.id)).grow(1.0).shrink().min_w(0.0);
     let id = entry.id.clone();
     let delete = IconButton::new(&icons::X)
         .variant(IconButtonVariant::GhostMuted)
@@ -406,12 +416,12 @@ fn menu_row(entry: &StashEntry, pane: Pane, t: &Look, now: i64, ix: usize, selec
         .help("Delete stashed message")
         .on_press(move |s: &mut Teams| s.delete_stashed(pane, &id))
         .build(&t.kit).size(20.0, 20.0);
-    row().items_center().radius(6.0).fill(if selected { t.overlay } else { rune::Color::TRANSPARENT })
+    row().items_center()
         .on_pointer_move_local(move |s: &mut Teams, p, _| {
             if 0.0 <= p.x && p.x <= p.w && 0.0 <= p.y && p.y <= p.h && s.composer(pane).stash_selection.is_some() {
                 s.composer_mut(pane).stash_selection = Some(ix);
             }
         })
-        .child(crate::chrome::keeps_focus(restore))
-        .child(crate::chrome::keeps_focus(delete))
+        .child(keeps_focus(restore))
+        .child(keeps_focus(delete))
 }

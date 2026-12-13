@@ -134,6 +134,11 @@ fn calendar_find_expands_recurring_results_without_opening_the_meeting() {
     settle(&mut rt);
     assert!(rt.find("calendar-hit-1").is_some());
     assert!(rt.state.ui.layers.event_modal.is_none());
+    testing::press(&mut rt, rune::Key::Down, rune::Mods::default());
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert!(rt.state.ui.layers.event_modal.is_some());
+    assert_eq!(rt.state.ui.cal.anchor.to_string(), "2026-11-04");
 }
 
 #[test]

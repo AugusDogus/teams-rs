@@ -67,6 +67,40 @@ fn members_menu(rt: &mut Runtime<Teams>) {
 }
 
 #[test]
+fn the_members_menu_opens_below_the_button_in_the_panel() {
+    let mut rt = shown();
+    members_menu(&mut rt);
+    settle(&mut rt);
+    let [x, y, w, h] = element(&rt, "members-panel-menu").rect;
+    let [left, top, width, _] = element(&rt, "members-menu").rect;
+    assert!((top - (y + h)).abs() <= 6.0 && (left + width - (x + w)).abs() <= 1.0,
+        "menu at {left} {top} width {width} should hang from {x} {y} {w} {h}");
+}
+
+#[test]
+fn the_members_panel_has_its_own_scrollbar() {
+    let mut rt = shown();
+    rt.update(|s, _| {
+        let sidebar = &mut s.m.write().sidebar;
+        let group = sidebar.recent.iter_mut().chain(sidebar.folders.iter_mut().flat_map(|f| f.chats.iter_mut()))
+            .find(|c| c.id == DESIGN_REVIEW).expect("the group");
+        group.member_ids.extend((0..60).map(|i| format!("fx-member-{i}")));
+    });
+    tap(&mut rt, "members-count");
+    settle(&mut rt);
+    let track = rt.elements().into_iter().find(|e| e.path.ends_with("/members-panel-list-scroll-area/scroll-bar"))
+        .expect("the members panel's track");
+    let [x, y, w, h] = track.rect;
+    assert!(h > 0.0);
+    let initial = element(&rt, "person-anchor-panel-fx-me").rect[1];
+    rt.pointer_move(x + w / 2.0, y + h * 0.8);
+    rt.pointer_down(x + w / 2.0, y + h * 0.8);
+    rt.pointer_up(x + w / 2.0, y + h * 0.8);
+    settle(&mut rt);
+    assert!(element(&rt, "person-anchor-panel-fx-me").rect[1] < initial - 500.0);
+}
+
+#[test]
 fn the_member_count_lists_the_group_and_its_changes_are_held() {
     let mut rt = shown();
     members_menu(&mut rt);

@@ -201,6 +201,34 @@ fn stash_one(rt: &mut Runtime<Teams>) {
 }
 
 #[test]
+fn stash_actions_keep_the_keyboard_in_the_composer() {
+    let mut rt = chat();
+    stash_one(&mut rt);
+    tap(&mut rt, "pane-main-stash-tab");
+    settle(&mut rt);
+    tap(&mut rt, "stash-head");
+    settle(&mut rt);
+    assert!(rt.find("stash-menu").is_none());
+    assert!(rt.state.composer(Pane::Main).edit.focused);
+
+    tap(&mut rt, "pane-main-stash-tab");
+    settle(&mut rt);
+    teams_rune::testing::tap_label(&mut rt, "button", "Restore stashed message: Set aside for later.");
+    settle(&mut rt);
+    assert_eq!(rt.state.composer(Pane::Main).text(), "Set aside for later.");
+    assert!(rt.state.composer(Pane::Main).edit.focused);
+
+    stash_one(&mut rt);
+    tap(&mut rt, "pane-main-stash-tab");
+    settle(&mut rt);
+    teams_rune::testing::tap_label(&mut rt, "button", "Delete stashed message");
+    settle(&mut rt);
+    assert!(rt.state.m.read().compose.message_stash.entries.is_empty());
+    assert!(rt.state.composer(Pane::Main).text().is_empty());
+    assert!(rt.state.composer(Pane::Main).edit.focused);
+}
+
+#[test]
 fn the_replys_bar_is_square_under_a_drafts_banner_and_round_alone() {
     let mut rt = chat();
     reply_to_first(&mut rt);

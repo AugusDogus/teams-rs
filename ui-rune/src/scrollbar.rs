@@ -26,6 +26,7 @@ const MIN_THUMB: f32 = 24.0;
 pub enum Surface {
     Sidebar,
     Activity,
+    MembersPanel,
     Transcript(Pane),
     TextViewer,
     SheetViewer,
@@ -101,9 +102,10 @@ impl Plain {
 }
 
 impl Surface {
-    const ALL: [Surface; 15] = [
+    const ALL: [Surface; 16] = [
         Surface::Sidebar,
         Surface::Activity,
+        Surface::MembersPanel,
         Surface::Transcript(Pane::Main),
         Surface::Transcript(Pane::Thread),
         Surface::Transcript(Pane::Meeting),
@@ -124,6 +126,7 @@ impl Surface {
         match self {
             Surface::Sidebar => "sidebar".into(),
             Surface::Activity => "activity".into(),
+            Surface::MembersPanel => "members-panel-list".into(),
             Surface::Transcript(pane) => pane.transcript_key(),
             Surface::TextViewer => "text-viewer-lines".into(),
             Surface::SheetViewer => "sheet-rows".into(),

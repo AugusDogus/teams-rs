@@ -5,8 +5,8 @@
 //! it until asked for; and what was looked through, always said.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
-use rune::{Cursor, El, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
+use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, ListRow, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use super::card::shown_subject;
@@ -260,7 +260,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         let len = second.len();
         let second = text(second).font(k.ty.text_xsmall).color(second_ink).truncate().min_w(0.0);
         let second = if struck { second.strike(0, len, None) } else { second };
-        col().grow(1.0).shrink().min_w(0.0).children(first).child(second)
+        col().w_full().children(first).child(second)
     };
     let results = col().key("calendar-find-results").w_full().max_h(380.0).gap(1.0)
         .scroll(ScrollSpec { stick_bottom: false })
@@ -270,7 +270,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
             let (label, lead, body, unfold, nested) = match hit {
                 Hit::Date(day) => {
                     let words = format!("Go to {}", day.format("%A, %B %-d, %Y"));
-                    (words.clone(), Some(icon(&icons::CALENDAR, 15.0).color(t.secondary)), col().grow(1.0).shrink().min_w(0.0).child(first_line(text(words))), None, false)
+                    (words.clone(), Some(icon(&icons::CALENDAR, 15.0).color(t.secondary)), first_line(text(words)), None, false)
                 }
                 Hit::Create(name, start, end) => {
                     let words = format!("Create \u{201c}{}\u{201d}", t.shown(&name));
@@ -289,8 +289,9 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                             .expanded(open)
                             .trailing_with(move |ink| icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 12.0).color(ink))
                             .on_press(move |s: &mut Teams| {
-                                let expanded = &mut s.ui.cal.find.expanded;
-                                *expanded = (expanded.as_ref() != Some(&series)).then(|| series.clone());
+                                let find = &mut s.ui.cal.find;
+                                find.expanded = (find.expanded.as_ref() != Some(&series)).then(|| series.clone());
+                                find.edit.focused = true;
                             })
                             .build(k).key(format!("calendar-series-{index}"))
                     });
@@ -304,29 +305,23 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                     (format!("{} · {when}", t.shown(name)), dot, two_lines(title, when, ink, nested && event.cancelled), unfold, nested)
                 }
             };
-            let mut line = row()
+            let mut line = ListRow::new(label)
                 .key(format!("calendar-hit-{index}"))
-                .role("button")
-                .label(label)
-                .w_full()
-                .min_h(if nested { 26.0 } else { 40.0 })
-                .pl(if nested { 28.0 } else { 10.0 })
-                .pr(10.0)
-                .py(4.0)
-                .gap(10.0)
-                .items_center()
-                .radius(7.0)
-                .hover(t.overlay_strong)
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut Teams| s.take_calendar_hit(index))
-                .children(lead)
-                .child(body)
-                .children(unfold);
-            // (The lit one is the one Enter takes.)
-            if lit {
-                line = line.fill(t.overlay).child(Keybind::new(&["Enter"]).build(k));
+                .control_size(if nested { ControlSize::Mini } else { ControlSize::Regular })
+                .title_with(move |_, _| body)
+                .selected(lit)
+                .on_press(move |s: &mut Teams| s.take_calendar_hit(index));
+            if let Some(lead) = lead {
+                line = line.leading(lead);
             }
-            line
+            if lit {
+                line = line.trailing_accessory(Keybind::new(&["Enter"]).build(k));
+            }
+            // Keep the field in charge of selection. The series button is
+            // a separate Tab stop, outside the row's press target.
+            let hit = crate::chrome::keeps_focus(line.build(k));
+            row().w_full().items_center().pl(if nested { 22.0 } else { 0.0 })
+                .child(hit.min_w(0.0).shrink()).children(unfold)
         }));
     let note = |key: &str, words: &str| text(words.to_owned()).key(key).font(k.ty.small).color(t.tertiary).wrap().w_full();
     let mut body = col().gap(8.0).w_full().px(16.0).pb(16.0).child(field);
