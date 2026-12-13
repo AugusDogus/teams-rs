@@ -238,6 +238,7 @@ impl Pump {
             let seen = &self.seen;
             frames.into_iter().filter(|(slot, frame)| seen.get(slot) != Some(&frame.seq)).map(|(slot, frame)| (slot, frame, board.slots.get(&slot).cloned())).collect()
         };
+        let before = self.pushed;
         let mut came: Vec<(usize, SlotVideo)> = Vec::new();
         for (slot, frame, shown) in fresh {
             // Nobody sees it: neither converted nor pushed (nor taken as
@@ -254,20 +255,12 @@ impl Pump {
                 continue;
             };
             let size = (bytes.width, bytes.height);
-            let surface = match &shown {
-                Some(shown) => shown.surface.clone(),
-                None => {
-                    let surface = NativeSurface::new();
-                    if let Some(wake) = &self.wake {
-                        surface.set_waker(wake.clone());
-                    }
-                    surface
-                }
-            };
+            let surface = shown.as_ref().map_or_else(NativeSurface::new, |s| s.surface.clone());
             // A new slot's surface has its first frame before the board
             // has it, so no tile is drawn empty.
             if let Err(e) = surface.push_bytes(bytes, frame.seq) {
                 log::warn!("video slot {slot}: the surface refused a {}x{} frame: {e}", size.0, size.1);
+                continue;
             }
             self.spent += started.elapsed();
             self.pushed += 1;
@@ -292,6 +285,13 @@ impl Pump {
             board.rev += 1;
             changed = true;
         }
+        // A surface waker would fire inside each push_bytes, before new
+        // slots are visible. Wake once with the whole batch ready instead.
+        if (changed || self.pushed != before)
+            && let Some(wake) = &self.wake
+        {
+            wake();
+        }
         changed
     }
 
@@ -303,11 +303,7 @@ impl Pump {
                 let Some(feed) = feed.upgrade() else { break };
                 let frames = feed.frames();
                 drop(feed);
-                if self.step(frames)
-                    && let Some(wake) = &self.wake
-                {
-                    wake();
-                }
+                self.step(frames);
                 std::thread::sleep(Duration::from_millis(4));
             }
         });
@@ -363,11 +359,6 @@ impl Feed {
     pub fn go_threaded(&mut self, wake: rune::Waker) {
         let Running::ByHand(pump) = &mut self.run else { return };
         let mut pump = std::mem::replace(pump, Pump::new(None));
-        if let Ok(board) = pump.board.lock() {
-            for slot in board.slots.values() {
-                slot.surface.set_waker(wake.clone());
-            }
-        }
         pump.wake = Some(wake);
         let stop = Arc::new(AtomicBool::new(false));
         if let Some(thread) = pump.spawn(Arc::downgrade(&self.source), stop.clone()) {
@@ -535,6 +526,28 @@ mod tests {
         assert!(surface.and_then(|s| s.last_error()).is_none());
         assert!(pump.step(Vec::new()), "the source went");
         assert!(pump.board().lock().map(|b| b.slots.is_empty()).unwrap_or(false));
+    }
+
+    #[test]
+    fn a_video_batch_wakes_once_for_all_its_frames_and_board_changes() {
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let mut pump = Pump::new(Some(Arc::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        })));
+        let batch = |seq, width| [1, 2].into_iter().map(|slot| {
+            (slot, Frame { width, height: 36, seq, pixels: TestPattern::draw(slot, seq, width, 36) })
+        }).collect();
+        assert!(pump.step(batch(1, 64)));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert!(!pump.step(batch(1, 64)), "the same frames need no wake");
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert!(!pump.step(batch(2, 64)), "fresh frames redraw without a layout change");
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+        assert!(pump.step(batch(3, 128)));
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+        assert!(pump.step(Vec::new()));
+        assert_eq!(wakes.load(Ordering::Relaxed), 4);
     }
 
     #[test]
