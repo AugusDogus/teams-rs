@@ -1,6 +1,6 @@
 //! Settings, as the GPUI app's page (`src/ui/settings.rs`): the window's
 //! content gives way to a sidebar (search, the pages, Back) and a column
-//! of cards, on four pages: General, Appearance, Calls and Agents. Each
+//! of cards for General, Appearance, Keybindings, Calls and Agents. Each
 //! control changes the preference the GPUI app's does, with the effect it
 //! has there where this copy has it; a theme changes at once (the look's
 //! rev moves, and every row is drawn again in it).
@@ -20,6 +20,7 @@ mod audio;
 mod appearance;
 mod camera;
 mod keybindings;
+mod search;
 pub mod scenes;
 mod view;
 
@@ -88,6 +89,8 @@ pub struct SettingsUi {
     pub page: Option<SettingsPage>,
     /// The sidebar's search field.
     pub search: TextEdit,
+    search_index: usize,
+    shortcut_filter: TextEdit,
     /// The typography pickers.
     pub ui_font: ComboboxState,
     pub mono_font: ComboboxState,
@@ -157,6 +160,28 @@ impl Toggle {
         Toggle::RecordCalls,
         Toggle::McpServer,
     ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Toggle::Notifications => "Desktop notifications",
+            Toggle::NotificationSound => "Notification sound",
+            Toggle::AlwaysActive => "Keep Teams active on this computer",
+            Toggle::ReadReceipts => "Read receipts",
+            Toggle::RichText => "Rich text composer",
+            Toggle::Spellcheck => "Check spelling",
+            Toggle::ConfirmDelete => "Confirm before deleting a message",
+            Toggle::MeetingReminders => "Meeting reminders",
+            Toggle::MeetingWindow => "Open meetings in a separate window",
+            Toggle::AnonymiseFiles => "Anonymize file names",
+            Toggle::StreamerMode => "Streamer mode",
+            Toggle::RecordCalls => "Record calls on this computer",
+            Toggle::MessageBubbles => "Message bubbles",
+            Toggle::TeamsInSidebar => "Teams in the sidebar",
+            Toggle::ReduceMotion => "Reduce motion",
+            Toggle::AnimateMedia => "Animated emoji and GIFs",
+            Toggle::McpServer => "MCP server",
+        }
+    }
 
     /// The switch's key.
     pub fn key(self) -> &'static str {
@@ -357,6 +382,7 @@ impl Teams {
     pub fn show_settings_page(&mut self, page: SettingsPage) {
         let ui = &mut self.ui.settings;
         ui.page = Some(page);
+        ui.shortcut_filter = TextEdit::default();
         ui.key_edit = None;
         ui.ui_font.close();
         ui.mono_font.close();
@@ -391,6 +417,7 @@ impl Teams {
     pub fn leave_settings(&mut self) {
         let ui = &mut self.ui.settings;
         ui.page = None;
+        ui.shortcut_filter = TextEdit::default();
         ui.key_edit = None;
         ui.search.focused = false;
         ui.theme_search.focused = false;

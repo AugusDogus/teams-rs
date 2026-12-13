@@ -186,16 +186,16 @@ fn layout(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     section(t, "Layout", vec![
         setting_row(t, "row-interface-zoom", "Interface zoom", "Resize text, icons, and controls together.", zoom),
         setting_row(t, "row-message-spacing", "Message spacing", "Adjust the space between messages in chats and threads.", spacing),
-        toggle(s, Toggle::MessageBubbles, t, "Message bubbles", "Draw messages in bubbles, with your messages on the right."),
-        toggle(s, Toggle::TeamsInSidebar, t, "Teams in the sidebar", "List teams and channels below your chats instead of in the team rail."),
+        toggle(s, Toggle::MessageBubbles, t, "Draw messages in bubbles, with your messages on the right."),
+        toggle(s, Toggle::TeamsInSidebar, t, "List teams and channels below your chats instead of in the team rail."),
     ])
 }
 
 fn motion(s: &Teams, t: &Look) -> El {
     section(t, "Motion", vec![
-        toggle(s, Toggle::ReduceMotion, t, "Reduce motion", "Replace sliding and scaling with quieter transitions. Also follows your system preference."),
+        toggle(s, Toggle::ReduceMotion, t, "Replace sliding and scaling with quieter transitions. Also follows your system preference."),
         setting_row(t, "row-panel-animation", "Panel animation", "Set how quickly side panels move. Off skips the slide.", slider(s, Dial::PanelAnimation, t)),
-        toggle(s, Toggle::AnimateMedia, t, "Animated emoji and GIFs", "Play animated images while Teams is active."),
+        toggle(s, Toggle::AnimateMedia, t, "Play animated images while Teams is active."),
     ])
 }
 

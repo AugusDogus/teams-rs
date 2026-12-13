@@ -756,3 +756,41 @@ fn the_windows_shortcuts_dont_reach_past_the_page() {
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.settings_open(), "Escape doesn't leave it either, as in the GPUI app");
 }
+
+#[test]
+fn search_reveals_settings_and_filters_live_shortcuts() {
+    use teams_model::keymap::Command;
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::General));
+    settle(&mut rt);
+    tap(&mut rt, "settings-search");
+    press(&mut rt, Key::Text("monospace".into()), Mods::default());
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::Appearance));
+    let [_, y, _, h] = element(&rt, "row-mono-font").rect;
+    let [_, top, _, height] = element(&rt, "settings-scroll").rect;
+    assert!(y >= top && y + h <= top + height + 1.0, "{y} {h} in {top} {height}");
+    assert!(rt.state.ui.settings.search.text.is_empty());
+    tap(&mut rt, "settings-search");
+    press(&mut rt, Key::Text("ctrl+k".into()), Mods::default());
+    settle(&mut rt);
+    tap(&mut rt, "settings-hit-0");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.settings.page, Some(SettingsPage::Keybindings));
+    let change = format!("keybind-{}-0-change", Command::SearchOpen as usize);
+    tap_shown(&mut rt, &change);
+    settle(&mut rt);
+    press(&mut rt, Key::Function(6), Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt);
+    tap_shown(&mut rt, "shortcut-filter");
+    press(&mut rt, Key::Text("f6".into()), Mods::default());
+    settle(&mut rt);
+    assert!(rt.find(&change).is_some());
+    assert!(rt.find(&format!("keybind-{}-0-change", Command::SidebarSearch as usize)).is_none());
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    assert!(rt.find(&format!("keybind-{}-0-change", Command::SidebarSearch as usize)).is_some());
+}

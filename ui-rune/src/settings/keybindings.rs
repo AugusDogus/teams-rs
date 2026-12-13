@@ -1,5 +1,5 @@
-use rune::{El, Key, KeyEvent, Tx, col, icon, row};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind};
+use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind, TextInput};
 use teams_model::keymap::{Command, Group, Keymap, Shortcut};
 
 use super::view::{section, setting_row_marked};
@@ -57,11 +57,25 @@ impl Teams {
 pub(super) fn view(s: &Teams, t: &Look) -> El {
     let model = s.m.read();
     let keymap = &model.prefs.keybindings;
-    col().w_full().gap(20.0).children(Group::ALL.into_iter().map(|group| {
+    let filter = &s.ui.settings.shortcut_filter;
+    let query = filter.text.trim().to_lowercase();
+    let search = TextInput::new(filter).leading_icon(t.kit.glyph.search).width(None)
+        .label("Search keybindings").placeholder("Search by command or shortcut")
+        .on_edit(|s: &mut Teams| &mut s.ui.settings.shortcut_filter)
+        .on_key(|s: &mut Teams, ev, _| {
+            if ev.key != Key::Escape || s.ui.settings.shortcut_filter.text.is_empty() { return false; }
+            s.ui.settings.shortcut_filter = rune::TextEdit::default();
+            s.ui.settings.shortcut_filter.focused = true;
+            true
+        }).build(&t.kit).key("shortcut-filter");
+    let mut page = col().w_full().gap(20.0).child(search);
+    let mut empty = true;
+    for group in Group::ALL {
         let mut rows = Vec::new();
         for command in Command::ALL.into_iter().filter(|command| command.group() == group) {
             let keys = keymap.bindings(command);
             for (i, key) in keys.iter().enumerate() {
+                if !super::search::matches_shortcut(&query, command, key) { continue; }
                 let id = format!("keybind-{}-{i}", command as usize);
                 let custom = keymap.is_custom(command).then(|| Badge::new("Custom").variant(BadgeVariant::Subtle).build(&t.kit).key(format!("{id}-custom")));
                 if let Some(edit) = s.ui.settings.key_edit.as_ref().filter(|edit| edit.command == command && edit.slot.unwrap_or(0) == i) {
@@ -96,8 +110,15 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
                 rows.push(setting_row_marked(t, &id, command.title(), custom, command.description(), controls));
             }
         }
-        section(t, group.title(), rows)
-    }))
+        if !rows.is_empty() {
+            empty = false;
+            page = page.child(section(t, group.title(), rows));
+        }
+    }
+    if empty {
+        page = page.child(text("No matching shortcuts").font(t.kit.ty.ui).color(t.secondary));
+    }
+    page
 }
 
 fn action(label: &str) -> Button {

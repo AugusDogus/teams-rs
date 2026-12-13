@@ -64,7 +64,12 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
         .label("Search settings")
         .placeholder(if width < 160.0 { "Search" } else { "Search settings" })
         .width(None)
-        .on_edit(|s: &mut Teams| &mut s.ui.settings.search);
+        .on_edit(|s: &mut Teams| &mut s.ui.settings.search)
+        .on_change(|s: &mut Teams, tx| {
+            s.ui.settings.search_index = 0;
+            tx.scroll_into_view("settings-hit-0");
+        })
+        .on_key(Teams::settings_search_key);
     // `/` goes to the field (`Teams::settings_key`), and says so while it
     // hasn't the keyboard, as the GPUI app's and T3 Code's settings do.
     if !ui.search.focused && ui.search.text.is_empty() {
@@ -72,6 +77,19 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
     }
     let search = search.build(k).key("settings-search");
     let mut pages = Sidebar::new().label("Settings").header(search).header_padding(8.0, 12.0);
+    let results = super::search::hits(s, &query);
+    if results.is_empty() && visible_pages(&query).next().is_none() {
+        pages = pages.child(text("No matching settings").font(k.ty.small).color(t.secondary).padding(8.0));
+    }
+    for (index, hit) in results.into_iter().enumerate() {
+        let mut result = SidebarRow::new(hit.label).subtitle(hit.page.label()).select_only()
+            .selected(index == ui.search_index)
+            .on_select(move |s: &mut Teams, tx| s.jump_to_setting(hit.page, &hit.key, tx));
+        if let Some(key) = hit.shortcut {
+            result = result.trailing(Keybind::new(&key.caps()).build(k));
+        }
+        pages = pages.child(result.build(k).key(format!("settings-hit-{index}")).help(hit.label));
+    }
     for (p, label) in visible_pages(&query) {
         let row = SidebarRow::new(label)
             .icon(p.icon())
@@ -223,9 +241,9 @@ pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, descri
 }
 
 /// `toggle`'s row.
-pub(super) fn toggle(s: &Teams, toggle: Toggle, t: &Look, title: &str, description: &str) -> El {
+pub(super) fn toggle(s: &Teams, toggle: Toggle, t: &Look, description: &str) -> El {
     let on = toggle.get(&s.m.read().prefs);
-    toggle_row(t, &format!("row-{}", toggle.key()), toggle.key(), title, description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
+    toggle_row(t, &format!("row-{}", toggle.key()), toggle.key(), toggle.title(), description, on, move |s: &mut Teams, tx: &mut Tx| s.flip(toggle, tx))
 }
 
 /// `dial`'s slider with its value beside it and, once it has left its
@@ -292,19 +310,18 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
 /// fits): notifications, messages, meetings, privacy.
 fn general(s: &Teams, t: &Look) -> El {
     let notifications = vec![
-        toggle(s, Toggle::Notifications, t, "Desktop notifications", "For new messages outside the open chat. Muted chats stay quiet."),
-        toggle(s, Toggle::NotificationSound, t, "Notification sound", "Play a sound with each notification."),
-        toggle(s, Toggle::AlwaysActive, t, "Keep Teams active on this computer", "You stay active while the computer is idle, so notifications keep coming here."),
+        toggle(s, Toggle::Notifications, t, "For new messages outside the open chat. Muted chats stay quiet."),
+        toggle(s, Toggle::NotificationSound, t, "Play a sound with each notification."),
+        toggle(s, Toggle::AlwaysActive, t, "You stay active while the computer is idle, so notifications keep coming here."),
     ];
     let messages = vec![
-        toggle(s, Toggle::ReadReceipts, t, "Read receipts", "Tell people when you've read their messages, and keep your other Teams apps in step."),
-        toggle(s, Toggle::RichText, t, "Rich text composer", "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U)."),
-        toggle(s, Toggle::Spellcheck, t, "Check spelling", "Underline misspelled words as you type. Right-click one for suggestions."),
+        toggle(s, Toggle::ReadReceipts, t, "Tell people when you've read their messages, and keep your other Teams apps in step."),
+        toggle(s, Toggle::RichText, t, "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U)."),
+        toggle(s, Toggle::Spellcheck, t, "Underline misspelled words as you type. Right-click one for suggestions."),
         toggle(
             s,
             Toggle::ConfirmDelete,
             t,
-            "Confirm before deleting a message",
             "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
         ),
     ];
@@ -317,14 +334,13 @@ fn general(s: &Teams, t: &Look) -> El {
             s,
             Toggle::MeetingReminders,
             t,
-            "Meeting reminders",
             "A card in the sidebar's stack when a meeting's reminder comes due, with Snooze, Join (to the pre-join screen) and Dismiss. No desktop notification is shown.",
         ),
-        toggle(s, Toggle::MeetingWindow, t, "Open meetings in a separate window", "Meetings and calls get their own window."),
+        toggle(s, Toggle::MeetingWindow, t, "Meetings and calls get their own window."),
     ];
     let privacy = vec![
-        toggle(s, Toggle::AnonymiseFiles, t, "Anonymize file names", "Send attachments under a made-up name. Your own file keeps its name."),
-        toggle(s, Toggle::StreamerMode, t, "Streamer mode", "Blur names and pictures while you stream or record."),
+        toggle(s, Toggle::AnonymiseFiles, t, "Send attachments under a made-up name. Your own file keeps its name."),
+        toggle(s, Toggle::StreamerMode, t, "Blur names and pictures while you stream or record."),
     ];
     col()
         .w_full()
@@ -369,7 +385,6 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
         s,
         Toggle::RecordCalls,
         t,
-        "Record calls on this computer",
         "Saves each call's audio, shared screen and speakers, and transcribes it when the call ends. Other participants are not notified.",
     );
     let camera = super::camera::view(s, t);
@@ -416,7 +431,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
     let not_running = (here && serving && !running).then(|| state_mark(t, "mcp-not-running", t.danger, "Not running"));
     let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
-    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), "MCP server", status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
+    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), Toggle::McpServer.title(), status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
     let mut server_rows = vec![server];
     if here && serving {
         // The address an agent is given, with a button to copy it, and
@@ -490,7 +505,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         .w_full()
         .gap(20.0)
         .child(section(t, "Server", server_rows))
-        .child(col().w_full().gap(8.0).child(heading(t, "Connected agents")).child(connected))
+        .child(col().w_full().gap(8.0).child(heading(t, "Connected agents").key("connected-agents")).child(connected))
         .child(section(t, "Draft feed", {
             let feed = crate::composer::suggested::settings(s, t);
             vec![
