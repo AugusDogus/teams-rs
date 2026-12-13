@@ -2,12 +2,13 @@
   {"t": 0.2, "type": "tap", "key": "composer-input"},
   {"t": 0.4, "type": "type", "text": "Typed by the script"},
   {"t": 1.4, "type": "key", "name": "Enter", "shift": true},
-  {"t": 1.5, "type": "type", "text": "**second** line @le"},
+  {"t": 1.5, "type": "type", "text": "**second** line @cl"},
   {"t": 2.4, "type": "key", "name": "Enter"},
   {"t": 2.6, "type": "paste", "png": "ui-rune/tests/fixtures/paste.png"},
-  {"t": 3.0, "type": "key", "name": "Enter"},
-  {"t": 3.4, "type": "type", "text": "a draft"},
+  {"t": 3.0, "type": "type", "text": "a draft"},
   {"t": 3.8, "type": "tap", "key": "composer-attach"},
   {"t": 4.0, "type": "file-dialog", "path": "ui-rune/tests/fixtures/threads-19_fx_showcase_thread_v2.json"},
-  {"t": 4.6, "type": "mark", "name": "end"}
+  {"t": 4.6, "type": "mark", "name": "draft"},
+  {"t": 4.8, "type": "key", "name": "Enter"},
+  {"t": 5.6, "type": "mark", "name": "end"}
 ]

@@ -29,7 +29,10 @@ impl Teams {
     /// `accept`; `done` runs in this window with what was picked.
     pub fn pick_files(&self, accept: &str, tx: &mut Tx, done: impl FnOnce(&mut Teams, Picked, &mut Tx) + Send + 'static) {
         #[cfg(target_os = "linux")]
-        if let Some(app) = self.m.read().windows.handle(self.m.win()).cloned() {
+        // Scripted windows have an AppHandle too, but no native parent.
+        if crate::native_window::has_native_window(self.m.win())
+            && let Some(app) = self.m.read().windows.handle(self.m.win()).cloned()
+        {
             let parent = crate::native_window::portal_parent(self.m.win());
             portal::open(portal::Request::files(accept, parent), move |picked| app.update(move |s, tx| done(s, picked, tx)));
             return;
