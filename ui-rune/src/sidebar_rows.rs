@@ -16,6 +16,7 @@
 use std::borrow::Cow;
 
 use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
+use rune_kit::{Button, ButtonVariant};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, DraftRowVm, SideRow, ThreadRowVm};
 
@@ -275,14 +276,13 @@ fn build_row(s: &Teams, i: usize) -> El {
         SideRow::ShowMore { remaining } => {
             let next = (*remaining).min(RECENT_PAGE);
             memo(key, (next, t.rev), || {
-                let more = t
-                    .kit
-                    .interactive(row().w_full().h(32.0).pl(40.0).pr(8.0).items_center().radius(t.kit.radius.md))
-                    .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent_text))
+                let more = Button::new(format!("Show {next} more"))
+                    .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut Teams, tx: &mut Tx| {
                         s.show_more_recent();
                         tx.instant();
-                    });
+                    })
+                    .build(&t.kit).w_full();
                 slot(34.0, more)
             })
         }

@@ -570,6 +570,12 @@ fn waiting_on_you_lists_what_asks_something_of_you_over_your_own_chats() {
     let (section, search, list) = (testing::element(&rt, "waiting-on-you").rect, testing::element(&rt, "sidebar-search-row").rect, testing::element(&rt, "sidebar").rect);
     assert!(section[1] >= search[1] + search[3] && section[1] + section[3] <= list[1] + 0.5, "between Search and the list");
     assert_eq!(testing::element(&rt, "waiting-count").fill, Look::current().accent);
+    for waiting in &rows {
+        let key = format!("waiting-{}", waiting.id);
+        let item = testing::element(&rt, &key);
+        let preview = part(&rt, &key, "content");
+        assert!(preview.rect[3] > 0.0 && preview.rect[1] + preview.rect[3] <= item.rect[1] + item.rect[3], "both lines fit inside {key}");
+    }
     // An invitation has the calendar's tile, the others a face.
     let invite = rows.iter().find(|w| w.meeting).map(|w| format!("waiting-{}", w.id)).expect("the invitation");
     assert!(rt.elements().iter().all(|e| !(e.path.starts_with(&testing::element(&rt, &invite).path) && e.role == "image")), "no face on an invitation");

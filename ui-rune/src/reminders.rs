@@ -15,7 +15,7 @@
 //! `activity::stack`'s.
 
 use rune::{El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
 use teams_model::activity::{ActivityCard, CardKind};
@@ -23,7 +23,7 @@ use teams_model::reminders::{self as rm, Alerts, MeetingAlert, Snooze};
 
 use crate::icons;
 use crate::layers::Layer;
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::menus::Place;
 use crate::state::Teams;
 use crate::timers::Timer;
@@ -403,18 +403,14 @@ fn dismiss(event_id: &str, t: &Look) -> El {
 fn alert_row<const N: usize>(a: &MeetingAlert, ringing: bool, line: String, buttons: [El; N], t: &Look) -> El {
     let (glyph, mark_fill, mark_color) = if ringing { (&icons::CALENDAR, t.accent.alpha(0.18), t.accent) } else { (&icons::CLOCK, t.raised, t.tertiary) };
     let mark = col().size(36.0, 36.0).radius(18.0).fill(mark_fill).center().child(icon(glyph, 16.0).color(mark_color));
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(t.name(a.title()).font(t.kit.ty.ui_medium).color(if ringing { t.text } else { t.secondary }).truncate())
-        .child(text(line).font(look::SMALL).color(t.tertiary).truncate());
+    let subject = t.name(a.title());
     let id = a.event_id.clone();
-    // The kit's washes under the pointer and while pressed.
-    t.kit
-        .interactive(row().key(format!("alert-{}", a.event_id)).w_full().px(10.0).py(8.0).gap(10.0).items_center().radius(t.kit.radius.lg))
-        .child(mark)
-        .child(words)
-        .child(row().gap(4.0).children(buttons))
+    ListRow::new(t.shown(a.title()).into_owned())
+        .key(format!("alert-{}", a.event_id))
+        .leading(mark)
+        .title_with(move |font, ink| subject.font(font).color(ink).truncate().w_full())
+        .description(line)
+        .trailing(row().gap(4.0).children(buttons))
         .on_press(move |s: &mut Teams| s.open_meeting_alert(&id))
+        .build(&t.kit)
 }

@@ -92,9 +92,8 @@ fn tile(key: &str, label: &str, lit: bool, unread: bool, t: &Look, face: El) -> 
 /// the accent, ringed in the rail's ground so it reads as its own thing
 /// over the tile's edge (the GPUI app's).
 fn count_pill(count: usize, ground: Color, t: &Look) -> El {
-    el().key("space-count").min_w(18.0).h(18.0).px(4.0).center().radius(9.0).fill(t.accent).border(2.0, ground)
+    crate::activity::waiting_count(count, t).key("space-count").h(18.0).border(2.0, ground)
         .pin(None, None, Some(-5.0), Some(-5.0))
-        .child(text(if count > 99 { "99+".into() } else { count.to_string() }).font(rune::TextStyle::new(10.0, 700.0)).color(t.kit.c.submit_fg))
 }
 
 /// The letters on each team's tile, in the teams' order, in capitals: its

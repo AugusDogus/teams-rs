@@ -249,16 +249,16 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
         if folded > 3 {
             faces = faces.child(col().ml(-6.0).size(26.0, 26.0).radius(13.0).fill(t.overlay_strong).border(2.0, t.inset).center().child(text(format!("+{}", folded - 3)).font(TextStyle::new(10.0, 400.0)).color(t.secondary)));
         }
-        let more = t
-            .kit
-            .interactive(row().key("org-chain-more").px(10.0).py(6.0).gap(10.0).items_center().radius(t.kit.radius.lg).border(1.0, t.border).fill(t.inset))
-            .child(faces)
-            .child(text(format!("Show {folded} more")).font(t.kit.ty.ui_compact).color(t.text))
+        let more = Button::new(format!("Show {folded} more"))
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Large)
+            .leading(faces)
             .on_press(|s: &mut Teams| {
                 if let Some(m) = s.org_mut() {
                     m.chain_expanded = true;
                 }
-            });
+            })
+            .build(&t.kit).key("org-chain-more");
         column = column.child(more).child(connector());
     }
     for (i, p) in org.chain[folded..].iter().enumerate() {

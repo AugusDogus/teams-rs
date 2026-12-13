@@ -8,6 +8,7 @@
 //! only while the list beside it isn't saying it.
 
 use rune::{El, TextStyle, col, el, icon, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, ListRow};
 use teams_model::AppView;
 use teams_model::TeamVm;
 use teams_model::activity::{ActivityKind, ActivityVm};
@@ -129,8 +130,8 @@ impl Teams {
 /// A count in the accent: what waits, on the section's head and on a
 /// channel's row.
 pub fn count_pill(count: usize, t: &Look) -> El {
-    el().min_w(16.0).h(16.0).px(4.0).center().radius(8.0).fill(t.accent).shrink_by(0.0)
-        .child(text(if count > 99 { "99+".into() } else { count.to_string() }).font(TextStyle::new(10.0, 700.0)).color(t.on_accent))
+    let label = if count > 99 { "99+".into() } else { count.to_string() };
+    Badge::new(label).variant(BadgeVariant::Accent).build(&t.kit).shrink_by(0.0)
 }
 
 /// The section, while something waits and the list under it is your own.
@@ -167,30 +168,37 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         let title = t.name(&w.title).font(look::LABEL_STRONG).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
         let title = if t.streamer { title } else { title.help_when_truncated(w.title.as_str()) };
         // Who said what, its time at the end of its line, as a chat row's is.
-        let line = text(t.scrubbed(&known, &w.line).into_owned()).font(look::ROW_PREVIEW).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
+        let preview = t.scrubbed(&known, &w.line);
+        let label = format!("{}: {}, {preview}", w.kind, t.shown(&w.title));
+        let line = text(preview.into_owned()).font(look::ROW_PREVIEW).color(t.sidebar_text).truncate().grow(1.0).min_w(0.0);
         let when = w.when.as_ref().map(|when| text(when).font(look::AGE).color(t.tertiary).shrink_by(0.0));
         let words = col()
-            .grow(1.0)
+            .w_full()
             .min_w(0.0)
             .child(row().min_w(0.0).gap(5.0).items_center().child(kind).child(title))
             .child(row().min_w(0.0).gap(6.0).items_center().child(line).children(when));
         let id = w.id.clone();
         section = section.child(
-            k.interactive(row().key(format!("waiting-{}", w.id)).role("button").label(format!("{}: {}", w.kind, t.shown(&w.title))).w_full().h(44.0).px(8.0).gap(10.0).items_center().radius(k.radius.md))
-                .child(picture)
-                .child(words)
-                .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_activity(&id, tx)),
+            ListRow::new(label)
+                .key(format!("waiting-{}", w.id))
+                .control_size(ControlSize::Small)
+                .leading(picture)
+                .title_with(move |_, _| words)
+                .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_activity(&id, tx))
+                .build(k),
         );
     }
     if more > 0 {
         // The rest are in Activity, with everything that has happened.
         section = section.child(
-            k.interactive(row().key("waiting-more").role("button").label(format!("{more} more waiting on you")).hover_group().w_full().h(24.0).pl(50.0).items_center().radius(k.radius.md))
-                .child(text(format!("{more} more")).font(look::XSMALL).color(t.tertiary).group_color(t.text))
+            Button::new(format!("{more} more"))
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
                 .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
                     tx.instant();
                     s.view_button(AppView::Activity);
-                }),
+                })
+                .build(k).key("waiting-more").label(format!("{more} more waiting on you")).w_full(),
         );
     }
     Some(section)

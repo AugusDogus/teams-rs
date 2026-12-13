@@ -10,7 +10,7 @@
 //! something of you is listed over the chats (`waiting.rs`).
 
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::ControlSize;
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::activity::{ActivityCard, CardKind};
 
 use crate::icons;
@@ -88,19 +88,12 @@ pub fn stack(s: &Teams, t: &Look) -> Option<El> {
         stack = stack.child(card_el(s, card, open, t).pin(Some(inset), None, Some(inset), Some(bottom)));
     }
     if open && more > 0 {
-        // (Its words brighten under the pointer, as the GPUI app's.)
-        let line = text(format!("{more} more in Activity")).font(t.kit.ty.small).color(t.tertiary).group_color(t.text);
         stack = stack.child(
-            row()
-                .key("activity-stack-more")
-                .role("button")
-                .label(format!("{more} more in Activity"))
-                .hover_group()
-                .h(18.0)
-                .justify_center()
-                .items_center()
-                .child(line)
+            Button::new(format!("{more} more in Activity"))
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
                 .on_press(|s: &mut Teams| s.show_view(teams_model::AppView::Activity))
+                .build(&t.kit).key("activity-stack-more")
                 .pin(Some(0.0), Some(0.0), Some(0.0), None),
         );
     }
