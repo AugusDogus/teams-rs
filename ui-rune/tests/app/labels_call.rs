@@ -70,6 +70,63 @@ fn every_bar_control_has_its_label_and_tooltip_and_none_takes_the_keyboard() {
 }
 
 #[test]
+fn offline_prejoin_uses_the_saved_camera_by_name_after_the_device_order_changes() {
+    use std::sync::Arc;
+    use teams_rune::call::link::{Device, FakeDialer};
+
+    let (mut s, _) = calls::calling(2);
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    rt.update(|_, tx| tx.scroll_into_view("row-camera"));
+    settle(&mut rt);
+    tap(&mut rt, "camera-select-trigger");
+    settle(&mut rt);
+    tap_label(&mut rt, "option", "Fixture Camera");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.camera_device.as_deref(), Some("Fixture Camera"));
+
+    // After a restart a different camera has the old index.
+    let mut devices = calls::fixture_devices();
+    devices.cameras[0].id = "1".into();
+    devices.cameras.insert(0, Device { id: "0".into(), name: "Fixture Laptop Camera".into() });
+    let dialer = Arc::new(FakeDialer { devices, ..Default::default() });
+    rt.update(|s, _| {
+        s.close_settings();
+        s.m.write().call.dialer = Some(Box::new(dialer.clone()));
+        s.start_call(calls::MEETING_URL, None);
+    });
+    settle(&mut rt);
+    assert!(dialer.previews().is_empty(), "a default does not turn on the camera");
+    tap(&mut rt, "prejoin-camera");
+    assert_eq!(dialer.camera_previews.lock().expect("previews")[0].device.as_deref(), Some("1"));
+    tap(&mut rt, "prejoin-join");
+    assert_eq!(dialer.choices()[0].1.camera_device.as_deref(), Some("1"));
+}
+
+#[test]
+fn offline_prejoin_meter_tracks_noise_speech_and_mute() {
+    let (s, dialer) = calls::prejoin();
+    let mut rt = shown(s);
+    tap(&mut rt, "prejoin-mic");
+    let mic = dialer.mic_previews.lock().expect("microphone previews")[0].clone();
+    let t = Look::current();
+    let check = |rt: &mut Runtime<Teams>, lit: usize, ink| {
+        testing::at_rest(rt, 0.15);
+        let meter = format!("{}/", element(rt, "prejoin-meter").path);
+        let cells: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&meter)).map(|e| e.fill).collect();
+        assert_eq!(cells.len(), 24);
+        assert_eq!(cells[..lit], vec![ink; lit]);
+        assert_eq!(cells[lit..], vec![t.overlay_strong; 24 - lit]);
+    };
+    *mic.level.lock().expect("level") = (0.25, false);
+    check(&mut rt, 6, t.tertiary);
+    *mic.level.lock().expect("level") = (0.75, true);
+    check(&mut rt, 18, t.accent);
+    tap(&mut rt, "prejoin-mic");
+    check(&mut rt, 0, t.accent);
+}
+
+#[test]
 fn space_after_a_click_on_mute_leaves_the_microphone_as_the_click_left_it() {
     let (s, call) = calls::call_of(2);
     let mut rt = shown(s);

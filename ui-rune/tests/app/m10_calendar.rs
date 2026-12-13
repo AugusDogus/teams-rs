@@ -621,6 +621,52 @@ fn a_meeting_s_join_and_chat_are_offered_in_its_sheet() {
 }
 
 #[test]
+#[cfg(feature = "calls")]
+fn offline_meeting_line_opens_the_recording_for_that_thread_and_time() -> std::io::Result<()> {
+    use teams_core::api::models::{Message, MessagesPage};
+    use teams_rune::Pane;
+
+    const CHAT: &str = "19:meeting_fx-customer@thread.v2";
+    // Every recording has the same title. The newest two belong to another
+    // occurrence and another chat. A transcript alone opens no audio device.
+    let root = tempfile::tempdir()?;
+    for (id, thread, started) in [
+        ("later", CHAT, "2026-10-29T13:00:00Z"),
+        ("other", testing::DESIGN_REVIEW, "2026-10-28T13:03:00Z"),
+        ("match", CHAT, "2026-10-28T13:01:00Z"),
+    ] {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir)?;
+        let meta = serde_json::json!({"title": "Customer call", "thread": thread, "started": started, "me": "Theo Hartley"});
+        std::fs::write(dir.join("meta.json"), meta.to_string())?;
+    }
+    std::fs::write(root.path().join("match/transcript.vtt"), "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Theo Hartley>Review the rollout.\n\n")?;
+
+    let mut s = testing::fixtures();
+    fx::event_modal(&mut s);
+    s.ui.recordings.root = root.path().to_owned();
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    tap(&mut rt, "ev-dlg-chat");
+    let ended = Message {
+        id: "1793196000000".into(),
+        messagetype: Some("Event/Call".into()),
+        composetime: Some("2026-10-28T14:00:00Z".into()),
+        content: Some("<callId>fx-customer</callId><ended/><duration>3600</duration>".into()),
+        ..Default::default()
+    };
+    rt.update_if(|s, _| s.on_page(Pane::Main, CHAT, false, Ok(MessagesPage { messages: vec![ended], sync_state: None, backward_link: None })));
+    settle(&mut rt);
+    tap(&mut rt, "call-recording");
+    settle(&mut rt);
+    assert!(rt.state.ui.shell.view == AppView::Recordings);
+    assert_eq!(rt.state.ui.recordings.open.as_deref(), Some("match"));
+    assert!(rt.find("rec-cue-0").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Review the rollout.")));
+    Ok(())
+}
+
+#[test]
 fn todays_weekday_is_written_in_the_accents_ink_not_its_fill() {
     // OpenCode's accent fill is a deep blue that reads at 3:1 on its dark
     // ground; its ink (`text_accent`) is the lighter blue.
