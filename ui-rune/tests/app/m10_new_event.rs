@@ -87,8 +87,10 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
     tap(&mut rt, "ev-send");
     settle(&mut rt);
     assert_eq!(rt.state.notice_text(), Some("Give the event a title."));
+    assert!(!testing::element(&rt, "notice-close").inert, "validation must be above the modal");
+    tap(&mut rt, "notice-close");
+    assert_eq!(rt.state.notice_text(), None);
     rt.update(|s, _| s.ui.new_event.title = TextEdit::new("Kickoff"));
-    rt.update(|s, _| s.ui.menus.notice = None);
     tap(&mut rt, "ev-send");
     settle(&mut rt);
     // Offline here; an observer's says it is read-only. Either way the

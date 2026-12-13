@@ -68,6 +68,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // the call (the GPUI app's call has a window of its own, the main
     // window's toast in sight beside it).
     let covered = s.call_drawn_here();
+    // The new-event form stays open on a validation or save error. Keep
+    // its notice above the modal and within reach, as for a call.
+    let notice_over_window = covered || s.ui.layers.new_event_form.is_some();
     // The other views are drawn over the chat, which stays laid out
     // under them, unseen and out of reach, so its transcript is where the
     // reader left it on the way back (the GPUI app's list keeps its place;
@@ -107,7 +110,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .h_full()
         .child(el().w_full().h(1.0).fill(t.border))
         .child(body)
-        .children((s.ui.layers.lightbox.is_none() && !covered).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
+        .children((s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();
     let inset = (cx.chrome_insets().leading - rail).max(0.0);
     // The kit reserves a drag band above the sidebar's content. On Linux
@@ -181,7 +184,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(floating);
     let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
     let content = col().w_full().h_full().child(interaction)
-        .children((covered && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
+        .children((notice_over_window && s.ui.layers.lightbox.is_none()).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten())
         .children(crate::call::view::ringing(s))
         .children(crate::mcp::approval_card(s))
         .children(crate::sidebar_drag::ghost(s, cx))
