@@ -50,17 +50,31 @@ pub fn wait_for_leaves(rt: &tokio::runtime::Runtime) {
         if over(&state.borrow()) {
             continue;
         }
-        let left = rt.block_on(tokio::time::timeout(Duration::from_secs(5), async move {
+        let leave = async move {
             while !over(&state.borrow()) {
                 if state.changed().await.is_err() {
                     break;
                 }
             }
-        }));
+        };
+        // Quit runs on the UI thread, outside Tokio. Create the timer
+        // after entering the runtime or closing during a call panics.
+        let left = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), leave).await });
         if left.is_err() {
             log::warn!("quitting: a call wasn't confirmed left within five seconds");
         }
     }
+}
+
+#[test]
+fn quit_can_wait_for_a_call_from_outside_tokio() -> std::io::Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
+    let (sender, state) = tokio::sync::watch::channel(CallState::Connected);
+    JOINED.lock().expect("call states").push(state);
+    rt.spawn(async move { sender.send_replace(CallState::Ended); });
+    wait_for_leaves(&rt);
+    assert!(JOINED.lock().expect("call states").is_empty());
+    Ok(())
 }
 
 /// The live copy's dialer: what joining needs, the warm session, and the
