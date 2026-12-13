@@ -33,7 +33,7 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
         .icon(k.glyph.copy)
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
             tx.copy(copied.clone());
             s.notify("Copied");
         })
@@ -77,7 +77,7 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
     }
     let actions = actions
         .child(el().grow(1.0))
-        .child(button("Open in browser", &icons::VIDEO).on_press_tx(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("text-viewer-open"))
+        .child(button("Open in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("text-viewer-open"))
         .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("text-viewer-dl"));
     let (w, h) = (900.0f32.min(size[0] - 48.0), 700.0f32.min(size[1] - 48.0));
     let content = col().key("text-viewer").w_full().h(h - DIALOG_HEADER).px(16.0).pb(16.0).gap(12.0).child(actions).child(body);

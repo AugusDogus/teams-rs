@@ -207,7 +207,7 @@ fn pack_row(pack: &PackOffer, t: &Look) -> El {
         .hover_group()
         .child(text("Read the licence").font(k.ty.small).color(t.accent_text))
         .child(el().w_full().h(1.0).fill(t.accent_text).group_opacity(0.0, 1.0))
-        .on_press_tx(move |_: &mut Teams, tx: &mut Tx| {
+        .on_press(move |_: &mut Teams, tx: &mut Tx| {
             if let Err(e) = tx.open_url(url) {
                 log::warn!("a licence's link didn't open: {e}");
             }

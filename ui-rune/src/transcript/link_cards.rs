@@ -45,7 +45,7 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
         .cursor(Cursor::Pointer)
         .hover_group()
         .hover(t.overlay)
-        .on_press_tx(move |_: &mut Teams, tx: &mut Tx| {
+        .on_press(move |_: &mut Teams, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::info!("a link preview wasn't opened: {e}");
             }
@@ -80,7 +80,7 @@ fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, 
         // picture or the title's end (`chrome::chip`): always there and a
         // wash, it sat on the title's first line with the words showing
         // through.
-        let cross = crate::chrome::chip(t, t.kit.glyph.close, 22.0, "Remove preview").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        let cross = crate::chrome::chip(t, t.kit.glyph.close, 22.0, "Remove preview").on_press(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.remove_link_preview(pane, &msg, &url);
         });

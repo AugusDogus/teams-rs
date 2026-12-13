@@ -107,7 +107,7 @@ pub fn menu(t: &Look) -> El {
 }
 
 /// A menu row's shape, unlit.
-fn menu_row_shape(key: impl Into<String>) -> El {
+fn menu_row_shape(key: impl rune::memo::IntoMemoKey) -> El {
     row().key(key).role("menuitem").h(28.0).pl(12.0).pr(6.0).gap(8.0).radius(4.0).center_y()
 }
 
@@ -117,14 +117,14 @@ fn menu_row_shape(key: impl Into<String>) -> El {
 /// the pointer and the keyboard alike (`El::focus_highlight`: the pointer
 /// over it gives it the focus, unless a text field has it). Handlers go
 /// on it.
-pub fn menu_row(t: &Look, key: impl Into<String>) -> El {
+pub fn menu_row(t: &Look, key: impl rune::memo::IntoMemoKey) -> El {
     menu_row_shape(key).focusable(true).focus_highlight(t.kit.c.hover)
 }
 
 /// A menu row that does nothing (a member who can't be removed): the
 /// row's shape and role, never lit and no stop of the keyboard's, as the
 /// GPUI app's rows without a press have no hover.
-pub fn menu_row_still(key: impl Into<String>) -> El {
+pub fn menu_row_still(key: impl rune::memo::IntoMemoKey) -> El {
     menu_row_shape(key)
 }
 
@@ -136,7 +136,7 @@ pub fn menu_row_held(t: &Look, row: El) -> El {
 
 /// A menu row with its label (and an icon before it), as a kit
 /// `MenuItem`: the label in the kit's compact type.
-pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
+pub fn menu_item(t: &Look, key: impl rune::memo::IntoMemoKey, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
     labelled(t, menu_row(t, key), glyph, label.into())
 }
 
@@ -145,14 +145,14 @@ pub fn menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>,
 /// while pressed as the kit's rows are, whatever has the keyboard (a
 /// highlight row gives way to a focused field), and focusable, with the
 /// Kit's focus ring inside its edge when the keyboard reaches it.
-pub fn bar_menu_item(t: &Look, key: impl Into<String>, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
+pub fn bar_menu_item(t: &Look, key: impl rune::memo::IntoMemoKey, glyph: Option<&'static Icon>, label: impl Into<String>) -> El {
     labelled(t, bar_menu_row(t, key), glyph, label.into())
 }
 
 /// [`bar_menu_item`]'s row with nothing in it yet, also for a menu whose
 /// own text field has the keyboard (presence's while its status message
 /// is typed). Handlers go on it.
-pub fn bar_menu_row(t: &Look, key: impl Into<String>) -> El {
+pub fn bar_menu_row(t: &Look, key: impl rune::memo::IntoMemoKey) -> El {
     t.kit.interactive(menu_row_shape(key)).focusable(true).focus_ring(1.0, -1.0, t.kit.c.border_focus)
 }
 
@@ -337,10 +337,9 @@ pub fn rise() -> Transition {
 }
 
 /// deadbolt's status pill (a stand-in for rune_kit::Toast: G15): `pill`
-/// keyed `key`, role status, centred in its row, padded and 8 round on
-/// [`floating`], rising in.
-pub fn notice_pill(t: &Look, key: impl Into<String>, pill: El) -> El {
-    floating(t, pill.key(key).role("status").self_center().px(14.0).py(10.0).radius(t.kit.radius.lg)).transition(rise())
+/// keyed `key`, centred on [`floating`]. The containing row supplies the transition.
+pub fn notice_pill(t: &Look, key: impl rune::memo::IntoMemoKey, pill: El) -> El {
+    floating(t, pill.key(key).role("status").self_center().px(14.0).py(10.0).radius(t.kit.radius.lg))
 }
 
 /// A kit button built (`Button::build`, `IconButton::build`) that must

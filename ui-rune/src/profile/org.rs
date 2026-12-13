@@ -150,7 +150,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
     let availability = model.people.of(&uid);
     let subtitle = card.map(|c| [c.title.as_str(), c.department.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" • ")).filter(|x| !x.is_empty());
     let (chat_id, chat_name) = (uid.clone(), uname.clone());
-    let chat = Button::new("Chat").icon(&crate::icons::REPLY).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press_tx(move |s: &mut Teams, tx| s.message_person(&chat_id, &chat_name, tx)).build(k).key("org-modal-chat");
+    let chat = Button::new("Chat").icon(&crate::icons::REPLY).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.message_person(&chat_id, &chat_name, tx)).build(k).key("org-modal-chat");
     let org = Button::new("Organization").icon(&crate::icons::USERS).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Regular).on_press(|s: &mut Teams| set_tab(s, OrgTab::Organization)).build(k).key("org-modal-org");
     let header = row()
         .w_full()

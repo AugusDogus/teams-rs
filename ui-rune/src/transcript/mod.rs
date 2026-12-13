@@ -275,7 +275,7 @@ fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
     let button = crate::chrome::chip(t, k.glyph.chevron_down, 36.0, "Jump to the newest message")
         .radius(18.0)
         .border(1.0, k.c.border_muted)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
     let button = k.elevate(button, &k.elevation.floating).key("jump-to-latest");
     hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
 }

@@ -42,7 +42,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .fill(t.sidebar.mix(t.text, if active && current.is_none() { 0.2 } else { 0.12 }))
             .child(icon(&icons::MESSAGE_SQUARE, 18.0).color(t.text))
             .children((waiting > 0).then(|| count_pill(waiting, ground, t))))
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.show_space(None, tx));
+        .on_press(|s: &mut Teams, tx: &mut Tx| s.show_space(None, tx));
     let mut ids: Vec<_> = model.sidebar.teams.iter().map(|team| team.id.as_str()).collect();
     ids.sort_unstable();
     // (No two teams show the same letters: `team_tile_labels`.)
@@ -64,7 +64,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
             .child(text(label).font(t.kit.ty.ui_medium).color(crate::chrome::ink_on(&t.kit, fill)))
             .children((count > 0).then(|| count_pill(count, ground, t)));
         tile(&format!("space-{id}"), &shown, lit, unread, t, face)
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
+            .on_press(move |s: &mut Teams, tx: &mut Tx| s.show_space(Some(id.clone()), tx))
             .on_secondary_press(move |s: &mut Teams, p, tx| {
                 s.open_sidebar_menu(&menu_id, MenuTarget::Team, unread, (p.x, p.y));
                 tx.instant();

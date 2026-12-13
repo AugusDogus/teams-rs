@@ -236,6 +236,12 @@ To add ground, add actions to `Action`, offer them in `choices`, and state the r
 
 ## Rune bumps
 
+### 314b793, 2026-12-12
+
+Rune, rune-kit, rune-theme-opencode and the five workspace patches use upstream dev `314b7938eebae0e3aaa25ac389c5fc439790e7c0`, 2,053 commits after `73e878f`. Rune now supplies its four AccessKit adapters directly. The app uses the unified press handlers, memo keys, window options builders and built-in syntax highlighter. Video frames declare their sRGB gamut.
+
+Rune captures hover during a drag. Sidebar rows carry typed drop targets and the drag picks the row at the pointer on both move and release. Notices and composer toasts apply the rise once, on the containing row. The media store checks for decoded dimensions or a decode error because `Image::wait` can finish ahead of GPU readiness in a headless runtime.
+
 ### 73e878f, 2026-12-11
 
 Rune, rune-kit, rune-theme-opencode and the nine dependency patches use upstream dev `73e878f6ece6173df09d15dc11bf75ef01ca93fa`, 35 commits after `fac59e4` and of the same day. It is the commit that guards the field painter's spelling pass (#3573): at `fac59e4` a multi-line field with spelling on, some text and no paragraph in the part of it on screen panicked slicing its text (`field.rs:206`, "byte range starts at 788 but ends at 0"), which took the app down twice on 2026-12-11 with a draft's five pictures over the box. The composer is the only field with spelling on. `draft_feed.rs` holds the crash as a test, which failed at the old pin.

@@ -154,6 +154,6 @@ fn card_el(s: &Teams, card: &ActivityCard, open: bool, t: &Look) -> El {
                 s.ui.activity.hovered_card = None;
             }
         })
-        .on_press_tx(move |s: &mut Teams, tx| s.open_activity_card(&opened, tx))
+        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_activity_card(&opened, tx))
         .child(body)
 }

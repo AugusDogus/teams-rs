@@ -176,7 +176,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         }
     };
     let button = |glyph: &'static rune::Icon, label: &str, key: String, press: Box<dyn Fn(&mut Teams, &mut Tx)>| {
-        let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(label).on_press_tx(move |s: &mut Teams, tx: &mut Tx| press(s, tx)).build(k);
+        let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(label).on_press(move |s: &mut Teams, tx: &mut Tx| press(s, tx)).build(k);
         chrome::keeps_focus(b.key(key))
     };
     let id = msg.to_owned();
@@ -200,7 +200,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
         let cell = col().key(format!("bar-rx{i}")).role("button").label(key.clone()).size(BUTTON, BUTTON).radius(k.radius.md).center();
         let cell = if *mine { cell.fill(k.c.pressed) } else { cell };
-        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media)).on_press_tx(move |s: &mut Teams, tx| {
+        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media)).on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
             tx.instant();
             s.toggle_reaction(pane, &m, &kk, !on_now);
         }));

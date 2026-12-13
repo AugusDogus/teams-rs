@@ -114,7 +114,7 @@ pub fn list_headed(key: &str, hang: Hang, label: &str, heading: Option<String>, 
             })
             // Assistive technology's press; a pointer's has picked already
             // and closed the list, so it does nothing.
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| press(s, &id, tx));
+            .on_press(move |s: &mut Teams, tx: &mut Tx| press(s, &id, tx));
         rows = rows.child(line);
     }
     let viewport = col()

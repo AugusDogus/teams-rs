@@ -23,7 +23,7 @@ use crate::avatar::{self, Face};
 use crate::icons;
 use crate::look::{self, Look};
 use crate::menus::MenuTarget;
-use crate::sidebar_drag::{DropMark, Dragged, marked, user_section};
+use crate::sidebar_drag::{Dragged, DropMark, DropRow, marked, user_section};
 use crate::state::{Pane, RECENT_PAGE, Teams};
 
 /// The list's estimate for a row not yet built (a chat's height).
@@ -170,7 +170,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                 let (dragged, row_key, label) = (Dragged::Section { key: section.clone() }, key.clone(), label.clone());
                 // Sections are open unless closed.
                 let mut slot = slot(34.0, marked(header, mark, &t)).role("button").label(label.clone()).expanded(expanded)
-                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    .on_press(move |s: &mut Teams, tx: &mut Tx| {
                     s.toggle(&section, true);
                     tx.instant();
                 });
@@ -178,10 +178,10 @@ fn build_row(s: &Teams, i: usize) -> El {
                 // and Recent take a chat.
                 if user {
                     let row_key = row_key.clone();
-                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d));
+                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d, tx));
                 }
                 if user || recent {
-                    slot = slot.on_hover_change(move |s: &mut Teams, inside, tx| s.side_row_hovered(&row_key, inside, tx));
+                    slot = slot.data(DropRow(row_key));
                 }
                 slot
             })
@@ -213,7 +213,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .children(muted.then(|| icon(&icons::BELL_OFF, 12.0).color(t.ghost)))
                     .children(unread.then(|| dot(&t)))
                     // Teams are closed unless opened.
-                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+                    .on_press(move |s: &mut Teams, tx: &mut Tx| {
                         s.toggle(&id, false);
                         tx.instant();
                     });
@@ -227,18 +227,18 @@ fn build_row(s: &Teams, i: usize) -> El {
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
             memo(key.clone(), &line, || {
                 let mut slot = slot(52.0, marked(conv_row(&t, &line), line.mark, &t))
-                    .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
+                    .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx))
                     .on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Chat, unread, p, tx));
                 let section = line.section.as_deref();
                 // A chat in one of the user's sections drags; it drops onto
                 // another such chat, or onto Recent's.
                 if section.is_some_and(user_section) {
                     let (dragged, row_key, label) = (Dragged::Chat { id: chat.id.clone() }, key.clone(), line.title.clone());
-                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d));
+                    slot = slot.on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_side_row(&dragged, &row_key, &label, d, tx));
                 }
                 if section.is_some_and(|k| user_section(k) || k == "__recent") {
                     let row_key = key.clone();
-                    slot = slot.on_hover_change(move |s: &mut Teams, inside, tx| s.side_row_hovered(&row_key, inside, tx));
+                    slot = slot.data(DropRow(row_key));
                 }
                 slot
             })
@@ -247,7 +247,7 @@ fn build_row(s: &Teams, i: usize) -> El {
             let line = ConvLine::of(s, chat, t.rev);
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
             memo(key, &line, || {
-                let channel = channel_row(&t, &line).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
+                let channel = channel_row(&t, &line).on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
                 slot(32.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
             })
         }
@@ -257,7 +257,7 @@ fn build_row(s: &Teams, i: usize) -> El {
             let face = draft.chat.as_ref().filter(|chat| !teams_model::is_channel(&chat.id)).map(|chat| Face::of(chat, &model.media));
             let said = format!("{} for {}", if draft.reply { "Reply drafted" } else { "Draft" }, t.shown(title));
             slot(ROW_H, draft_row(&t, draft, title, face)).key(key).role("button").label(said)
-                .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
+                .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_draft_chat(&id, tx))
         }
         SideRow::Thread(thread) => {
             let listed = model.sidebar.shown_team(&model.prefs).is_none();
@@ -274,7 +274,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                     .kit
                     .interactive(row().w_full().h(32.0).pl(40.0).pr(8.0).items_center().radius(t.kit.radius.md))
                     .child(text(format!("Show {next} more")).font(look::LABEL).color(t.accent_text))
-                    .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+                    .on_press(|s: &mut Teams, tx: &mut Tx| {
                         s.show_more_recent();
                         tx.instant();
                     });
@@ -338,7 +338,7 @@ fn thread_row(t: &Look, thread: &ThreadRowVm, listed: bool, open: bool) -> El {
         .children(lit.then(|| dot(t)));
     let (channel, root) = (thread.channel_id.clone(), thread.root_id.clone());
     let said = if lit { format!("{}, unread", t.shown(&thread.title)) } else { t.shown(&thread.title).into_owned() };
-    let plate = self::lit(t, plate, open).role("button").label(said).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    let plate = self::lit(t, plate, open).role("button").label(said).on_press(move |s: &mut Teams, tx: &mut Tx| {
         s.open_from_sidebar(&channel, tx);
         s.open_thread_from_pill(&root, tx);
         s.jump_to_message(Pane::Main, &root);

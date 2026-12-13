@@ -268,7 +268,7 @@ pub(crate) fn overlay(s: &Teams, preview: Preview, t: &Look) -> Option<El> {
                 tx.live_only();
             }
         })
-        .on_press_tx(|s: &mut Teams, tx| {
+        .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
             if let Some(event) = tx.press_point() {
                 s.keep_pointer(event, true);
             }

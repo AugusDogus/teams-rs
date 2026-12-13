@@ -579,7 +579,7 @@ was is not known). So no layout of ours keeps that line from
 being reached. For two hours the box ran no spelling pass at all
 (43bb9bb1). rune had guarded the slice the day of our pin, 35 commits
 after it ("guard empty visible clip band in paint_text_field", #3573),
-and the pin is now that commit, 73e878f, with spelling back on.
+and the app moved to 73e878f with spelling back on.
 `a_restored_drafts_pictures_come_into_a_narrow_window_of_any_height_and_it_draws_on`
 in `draft_feed.rs` is the afternoon's crash, and failed with its panic
 at the old pin. The sweep by hand understated it: tear's first test

@@ -268,7 +268,7 @@ pub fn view(s: &Teams, m: &PresenceMenu) -> El {
     panel = panel.child(sub_row(&t, m, PresenceSub::Location, place)).child(chrome::menu_separator(&t));
     // A row to be careful with in the danger ink, as a kit danger item.
     let sign_out = rows.row(&t, "presence-sign-out").label("Sign out").child(text("Sign out").font(k.ty.ui_compact).color(k.c.danger.fg));
-    panel = panel.child(plain(sign_out).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
+    panel = panel.child(plain(sign_out).on_press(|s: &mut Teams, tx: &mut Tx| s.sign_out(tx)));
 
     let sub = m.sub.map(|which| {
         let (row, panel) = match which {
@@ -312,7 +312,7 @@ impl Rows {
     }
 
     /// A row keyed `key` with nothing in it yet.
-    fn row(self, t: &Look, key: impl Into<String>) -> El {
+    fn row(self, t: &Look, key: impl rune::memo::IntoMemoKey) -> El {
         match self {
             Rows::Highlight => chrome::menu_row(t, key),
             Rows::Typing => chrome::bar_menu_row(t, key),
@@ -320,7 +320,7 @@ impl Rows {
     }
 
     /// A row with its words.
-    fn item(self, t: &Look, key: impl Into<String>, words: &str) -> El {
+    fn item(self, t: &Look, key: impl rune::memo::IntoMemoKey, words: &str) -> El {
         match self {
             Rows::Highlight => chrome::menu_item(t, key, None, words),
             Rows::Typing => chrome::bar_menu_item(t, key, None, words),

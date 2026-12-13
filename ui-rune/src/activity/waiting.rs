@@ -179,7 +179,7 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
             k.interactive(row().key(format!("waiting-{}", w.id)).role("button").label(format!("{}: {}", w.kind, t.shown(&w.title))).w_full().h(44.0).px(8.0).gap(10.0).items_center().radius(k.radius.md))
                 .child(picture)
                 .child(words)
-                .on_press_tx(move |s: &mut Teams, tx| s.open_activity(&id, tx)),
+                .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_activity(&id, tx)),
         );
     }
     if more > 0 {
@@ -187,7 +187,7 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
         section = section.child(
             k.interactive(row().key("waiting-more").role("button").label(format!("{more} more waiting on you")).hover_group().w_full().h(24.0).pl(50.0).items_center().radius(k.radius.md))
                 .child(text(format!("{more} more")).font(look::XSMALL).color(t.tertiary).group_color(t.text))
-                .on_press_tx(|s: &mut Teams, tx: &mut rune::Tx| {
+                .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
                     tx.instant();
                     s.view_button(AppView::Activity);
                 }),

@@ -268,7 +268,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .role("button").label("Send").help("Send (Enter) · Shift+Enter for a new line")
         .child(icon(&icons::SEND, 15.0).color(if can_send { t.on_accent } else { t.tertiary }));
     let send = if can_send {
-        k.interactive(send.fill(t.accent)).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
+        k.interactive(send.fill(t.accent)).on_press(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
     } else {
         send.fill(t.overlay_strong).border(1.0, t.border).disabled(true)
     };
@@ -281,7 +281,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()));
     let emoji_open = s.ui.layers.reaction_picker.as_ref().is_some_and(|p| p.pane == pane && p.target == PickerFor::Composer);
     let emoji = tool(&icons::SMILE_PLUS, "Emoji", emoji_open).on_press(move |s: &mut Teams| s.open_composer_emoji(pane)).build(k);
-    let attach = tool(&icons::PAPERCLIP, "Attach files", false).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx)).build(k);
+    let attach = tool(&icons::PAPERCLIP, "Attach files", false).on_press(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx)).build(k);
     let tools = row()
         .gap(4.0)
         .grow(1.0)
@@ -670,7 +670,7 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     // A failure, or words too long for a glance: a button copies them
     // whole.
     if crate::notice::long(&toast.text) {
-        let copy = crate::notice::copy_button("toast-copy", toast.copied.is_some(), t).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_toast(pane, tx));
+        let copy = crate::notice::copy_button("toast-copy", toast.copied.is_some(), t).on_press(move |s: &mut Teams, tx: &mut Tx| s.copy_toast(pane, tx));
         body = body.child(chrome::keeps_focus(copy));
     }
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label("Dismiss").help("Dismiss").on_press(move |s: &mut Teams| s.close_toast(pane)).build(k);

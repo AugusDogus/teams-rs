@@ -188,7 +188,7 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
         .child(leading(s, &item.leading, t))
         .child(col().grow(1.0).min_w(0.0).child(title).children(subtitle))
         .children(trailing)
-        .on_press_tx(move |s: &mut Teams, tx| s.run_palette_action(action.clone(), tx));
+        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.run_palette_action(action.clone(), tx));
     // The lit row as deadbolt's palette lights it; the others under the
     // pointer.
     if selected { r.fill(t.sidebar_item) } else { k.interactive(r) }

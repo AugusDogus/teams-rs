@@ -241,7 +241,7 @@ fn grid_row(s: &Teams, i: usize) -> El {
                 let kk = key.clone();
                 let cell = col().key(format!("emoji-{key}")).size(CELL, CELL).radius(k.radius.md).center();
                 let cell = if on { cell.fill(k.c.pressed) } else { cell };
-                r = r.child(k.interactive(cell).child(inner).on_press_tx(move |s: &mut Teams, tx| {
+                r = r.child(k.interactive(cell).child(inner).on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                     tx.instant();
                     s.pick_emoji(&kk, on, tx);
                 }));

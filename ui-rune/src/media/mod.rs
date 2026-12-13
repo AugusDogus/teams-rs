@@ -316,6 +316,13 @@ pub enum Want {
     Fetch,
 }
 
+/// The store needs the CPU decode, including failures. Rune's `is_ready`
+/// tracks GPU availability and can still be false after `Image::wait` in
+/// a headless runtime with no uploader.
+fn decoded(image: &Image) -> bool {
+    image.size().is_some() || image.error().is_some()
+}
+
 impl Media {
     /// Pictures from the GPUI app's image cache at `dir` (when there is
     /// one) and the service, decoded by a worker that calls `wake` after
@@ -496,7 +503,7 @@ impl Media {
     /// decoded, or the worker's work done.
     pub fn has_decoded(&self) -> bool {
         self.worker.has_done()
-            || self.decoding.iter().any(|pic| matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Decoding { image, .. }) if image.is_ready()))
+            || self.decoding.iter().any(|pic| matches!(self.entries.get(pic).map(|e| &e.slot), Some(Slot::Decoding { image, .. }) if decoded(image)))
     }
 
     /// Take what the decoder finished: whether what is drawn changed, and
@@ -509,7 +516,7 @@ impl Media {
         for pic in decoding {
             let Some(entry) = self.entries.get_mut(&pic) else { continue };
             let Slot::Decoding { image, .. } = &entry.slot else { continue };
-            if !image.is_ready() {
+            if !decoded(image) {
                 self.decoding.push(pic);
                 continue;
             }

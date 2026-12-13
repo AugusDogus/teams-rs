@@ -85,7 +85,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
         let mut chip = kit
             .interactive(chip)
             .child(col().h(FACE_LINE).center().child(face(key, 15.0, book, media)))
-            .on_press_tx(move |s: &mut Teams, tx| {
+            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                 tx.instant();
                 s.toggle_reaction(pane, &msg, &k, !was_mine);
             });

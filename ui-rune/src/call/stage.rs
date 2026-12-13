@@ -214,7 +214,7 @@ fn share(s: &Teams, call: &ActiveCall, slot: usize, strip_w: f32, size: [f32; 2]
             s.share_drag(d);
             tx.instant();
         })
-        .on_double_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .on_double_press(move |s: &mut Teams, tx: &mut Tx| {
             let at = s.m.read().call.ui.share_pressed_at;
             s.m.write_here().call.ui.share_view.toggle(at, origin, boxed);
             tx.instant();

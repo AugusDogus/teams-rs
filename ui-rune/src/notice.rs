@@ -279,7 +279,7 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     });
     // A failure, or words too long for a glance: a button copies them
     // whole (the service's answer, for whoever looks into it).
-    let copy = long(&notice.text).then(|| copy_button("notice-copy", notice.copied.is_some(), &t).on_press_tx(|s: &mut Teams, tx: &mut Tx| s.copy_notice(tx)));
+    let copy = long(&notice.text).then(|| copy_button("notice-copy", notice.copied.is_some(), &t).on_press(|s: &mut Teams, tx: &mut Tx| s.copy_notice(tx)));
     let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).children(copy).child(close));
     Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }

@@ -298,7 +298,7 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
             chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
         }
     };
-    let highlights = rune_kit::syntax::highlight(lang.as_deref(), code);
+    let highlights = rune_kit::syntax::Highlighter::builtin().highlight(lang.as_deref(), code);
     // The theme's own colours for the code (rune-kit's `from_kit`).
     let spans = rune_kit::syntax::SyntaxTheme::from_kit(&look.kit).spans(&highlights, 0);
     let copied = code.to_owned();
@@ -307,7 +307,7 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
         .icon(look.kit.glyph.copy)
         .variant(rune_kit::ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press_tx(move |s: &mut Teams, tx: &mut rune::Tx| {
+        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
             tx.copy(copied.clone());
             s.notify("Code copied.");
         })

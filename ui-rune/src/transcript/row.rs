@@ -378,7 +378,7 @@ fn thread_pill(s: &Teams, m: &MessageVm, replies: &[MessageVm], t: &Look) -> El 
         .map(|(name, id)| crate::avatar::person(&name, &id, model.media.picture(&Pic::Avatar(id.clone())).as_ref(), 18.0))
         .collect();
     // Lit under the pointer and pressed in as the kit's rows.
-    let pill = t.kit.interactive(parts::thread_pill(replies, faces, open, t).key(format!("th-{}", m.id))).on_press_tx(move |s: &mut Teams, tx| s.open_thread_from_pill(&id, tx));
+    let pill = t.kit.interactive(parts::thread_pill(replies, faces, open, t).key(format!("th-{}", m.id))).on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_thread_from_pill(&id, tx));
     parts::thread_footer(pill, t)
 }
 

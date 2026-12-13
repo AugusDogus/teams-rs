@@ -172,14 +172,14 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     panel = panel.child(quick.child(picker)).child(chrome::menu_separator(&t));
 
     if let Some(selection) = m.selection.clone() {
-        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy", None, "Copy").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy", None, "Copy").on_press(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             s.note_copied_from_message(&selection);
             tx.copy(selection.clone());
         }));
     }
     let id = m.msg_id.clone();
-    panel = panel.child(chrome::menu_item(&t, "msg-menu-reply", None, "Reply").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    panel = panel.child(chrome::menu_item(&t, "msg-menu-reply", None, "Reply").on_press(move |s: &mut Teams, tx: &mut Tx| {
         s.close_layer(Layer::MsgMenu);
         // A channel post's thread opens, sliding open.
         let was_open = s.thread_open();
@@ -195,7 +195,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         let id = m.msg_id.clone();
         // In the danger ink, as the GPUI app's and a kit danger item's.
         let delete = chrome::menu_row(&t, "msg-menu-delete").label("Delete message").child(text("Delete message").font(k.ty.ui_compact).color(k.c.danger.fg).truncate().grow(1.0).shrink());
-        panel = panel.child(delete.on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(delete.on_press(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             s.request_message_delete(pane, &id, tx.mods().shift);
         }));
@@ -208,7 +208,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     panel = panel.child(chrome::menu_separator(&t));
     if let Some(msg) = msg {
         let copy = s.message_copy_text(msg);
-        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-message", None, "Copy message").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-message", None, "Copy message").on_press(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             s.note_copied_from_message(&copy);
             tx.copy(copy.clone());
@@ -217,12 +217,12 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         // link gives; the link pressed on, if it was one, has its own row
         // (a link anywhere else in the message is no answer to either).
         let url = s.message_link_for(pane, msg);
-        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link", None, "Copy link").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link", None, "Copy link").on_press(move |s: &mut Teams, tx: &mut Tx| {
             s.close_layer(Layer::MsgMenu);
             tx.copy(url.clone());
         }));
         if let Some(url) = m.link.clone() {
-            panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link-address", None, "Copy link address").on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            panel = panel.child(chrome::menu_item(&t, "msg-menu-copy-link-address", None, "Copy link address").on_press(move |s: &mut Teams, tx: &mut Tx| {
                 s.close_layer(Layer::MsgMenu);
                 tx.copy(url.clone());
             }));

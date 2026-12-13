@@ -62,7 +62,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
     let label = if collapsed { "Show sidebar" } else { "Hide sidebar" };
     let shortcut = if cfg!(target_os = "macos") { "⇧⌘B" } else { "Ctrl+Shift+B" };
     let toggle = icon_button(&icons::component::PANEL_LEFT, label, Some(shortcut.to_owned()), false)
-        .on_press_tx(move |s: &mut Teams, tx| s.set_sidebar_collapsed(!collapsed, tx))
+        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.set_sidebar_collapsed(!collapsed, tx))
         .build(&t.kit).key("sidebar-toggle").size(26.0, 26.0);
     let bar = Toolbar::new().leading(toggle);
     let bar = match shell.view {

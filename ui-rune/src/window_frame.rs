@@ -6,7 +6,7 @@ use crate::{icons::component, look::Look, sidebar::icon_button, state::Teams};
 
 pub fn configure(app: rune::App<Teams>) -> rune::App<Teams> {
     if cfg!(target_os = "linux") {
-        app.window_options(rune::WindowOptions { borderless: true, transparent: true, ..Default::default() })
+        app.window_options(rune::WindowOptions::default().borderless(true).transparent(true))
     } else {
         app
     }
@@ -24,7 +24,7 @@ pub fn buttons(cx: &Cx<Teams>, t: &Look) -> Option<El> {
     };
     let button = |key: &str, label: &str, glyph, act: fn(&mut Tx)| {
         icon_button(glyph, label, None, false)
-            .on_press_tx(move |_: &mut Teams, tx| act(tx))
+            .on_press(move |_: &mut Teams, tx: &mut rune::Tx| act(tx))
             .build(&t.kit).key(key).size(26.0, 26.0).radius(13.0)
     };
     Some(row().key("window-controls").gap(8.0).items_center()

@@ -91,7 +91,7 @@ pub fn card(s: &Teams, pane: Pane, file: &FileCard, n: usize, msg: &str, room: f
     )
     .child(header)
     .children(shown)
-    .on_press_tx(move |s: &mut Teams, tx| s.open_file_card(&opened, tx))
+    .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_file_card(&opened, tx))
 }
 
 /// A picture's box, no wider than `room`, in proportion.

@@ -117,5 +117,5 @@ pub(crate) fn gallery(s: &Teams, prefix: &'static str, width: f32, t: &Look) -> 
         }));
     }
     gallery.child(tile(format!("{prefix}-pick"), "Add picture".into(), false, symbol(&icons::PLUS, "Add"))
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx)))
+        .on_press(|s: &mut Teams, tx: &mut Tx| s.choose_background_entry(Some("pick".into()), tx)))
 }

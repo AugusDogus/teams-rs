@@ -105,7 +105,7 @@ fn accent(s: &Teams, t: &Look) -> El {
         .key("accent-customize");
     let reset = custom.map(|_| Button::new("Reset")
         .variant(ButtonVariant::GhostMuted)
-        .on_press_tx(|s: &mut Teams, tx| {
+        .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
             tx.instant();
             s.m.write().prefs.accent_color = None;
             s.ui.settings.accent_edit = None;
@@ -126,7 +126,7 @@ fn accent_picker(s: &Teams, t: &Look) -> Option<El> {
     let apply = Button::new("Apply accent")
         .variant(ButtonVariant::Submit)
         .disabled(Hsv::from_hex(&s.ui.settings.accent_hex.text).is_none())
-        .on_press_tx(|s: &mut Teams, tx| {
+        .on_press(|s: &mut Teams, tx: &mut rune::Tx| {
             if let Some(hsv) = s.ui.settings.accent_edit.take() {
                 tx.instant();
                 s.m.write().prefs.accent_color = Some(hsv.hex());
@@ -289,11 +289,11 @@ fn name(t: &Look, name: &str, on: bool) -> El {
 /// with a press (saved as `light_id` and `dark_id`), whether each is the
 /// one in force, and the theme's name.
 fn palette_tile(t: &Look, id: &str, label: &str, (light, dark): (Theme, Theme), (light_id, dark_id): (Option<String>, Option<String>), (light_on, dark_on): (bool, bool)) -> El {
-    let light_orb = orb(t, &format!("orb-{id}-light"), label, &light, false, light_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    let light_orb = orb(t, &format!("orb-{id}-light"), label, &light, false, light_on).on_press(move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.choose_palette(false, light_id.clone());
     });
-    let dark_orb = orb(t, &format!("orb-{id}-dark"), label, &dark, true, dark_on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    let dark_orb = orb(t, &format!("orb-{id}-dark"), label, &dark, true, dark_on).on_press(move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.choose_palette(true, dark_id.clone());
     });
@@ -311,7 +311,7 @@ fn imported_tile(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
     let (id, dark) = (theme.id.clone(), theme.dark);
     let pick = id.clone();
     let remove = id.clone();
-    let orb = orb(t, &format!("orb-{id}"), &theme.name, &Theme::from_palette(&theme.colors, dark), dark, on).on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+    let orb = orb(t, &format!("orb-{id}"), &theme.name, &Theme::from_palette(&theme.colors, dark), dark, on).on_press(move |s: &mut Teams, tx: &mut Tx| {
         tx.instant();
         s.choose_palette(dark, Some(pick.clone()));
     });
@@ -320,7 +320,7 @@ fn imported_tile(t: &Look, theme: &model::ImportedTheme, on: bool) -> El {
         .control_size(ControlSize::Small)
         .label(format!("Remove {}", theme.name))
         .help(format!("Remove {}", theme.name))
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.remove_imported_theme(&remove);
         })

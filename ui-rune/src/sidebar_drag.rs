@@ -25,6 +25,9 @@ const RECENT: &str = "__recent";
 /// How far a press may wander, in points, before it is a drag.
 const SLOP: f32 = 4.0;
 
+/// Attached to each eligible row so picking a child also finds its drop target.
+pub(super) struct DropRow(pub String);
+
 /// A sidebar row being dragged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideDrag {
@@ -89,7 +92,7 @@ impl Teams {
     /// The gesture on a row that drags (`what`, keyed `key`, named
     /// `label`): a press notes it, a move past a click's slop drags it,
     /// and a release over a row that takes it drops it there.
-    pub fn drag_side_row(&mut self, what: &Dragged, key: &str, label: &str, d: &Drag) {
+    pub(super) fn drag_side_row(&mut self, what: &Dragged, key: &str, label: &str, d: &Drag, tx: &mut Tx) {
         match d.phase {
             Phase::Down => {
                 self.ui.side_drag = Some(SideDrag { what: what.clone(), key: key.to_owned(), label: label.to_owned(), moved: (0.0, 0.0), dragging: false, over: None });
@@ -98,34 +101,35 @@ impl Teams {
                 let Some(drag) = self.ui.side_drag.as_mut() else { return };
                 drag.moved = (d.dx, d.dy);
                 drag.dragging |= d.dx * d.dx + d.dy * d.dy > SLOP * SLOP;
+                if drag.dragging {
+                    // Rune captures hover on the source. Pick the presented row
+                    // under the pointer even when the list has been scrolled.
+                    let [x, y] = d.window_point();
+                    tx.element_at_in("sidebar-rows", x, y, |s: &mut Teams, hit, _| {
+                        if let Some(drag) = &mut s.ui.side_drag {
+                            drag.over = hit.and_then(|p| p.data::<DropRow>().map(|row| row.0.clone()));
+                        }
+                    });
+                }
             }
             Phase::Up => {
                 let Some(drag) = self.ui.side_drag.take() else { return };
                 if d.cancelled() || !drag.dragging {
                     return;
                 }
-                let Some((drop, _)) = drag.over.as_deref().and_then(|over| self.side_drop_on(&drag, over)) else { return };
-                match (drop, &drag.what) {
-                    (SideDrop::Chat(drop), Dragged::Chat { id }) => self.drop_chat(id, drop),
-                    (SideDrop::Section { key, onto }, _) => self.drop_section(&key, &onto),
-                    (SideDrop::Chat(_), Dragged::Section { .. }) => {}
-                }
+                // The release can be over a different row from the last move.
+                let [x, y] = d.window_point();
+                tx.element_at_in("sidebar-rows", x, y, move |s: &mut Teams, hit, _| {
+                    let Some(hit) = hit else { return };
+                    let Some(row) = hit.data::<DropRow>() else { return };
+                    let Some((drop, _)) = s.side_drop_on(&drag, &row.0) else { return };
+                    match (drop, &drag.what) {
+                        (SideDrop::Chat(drop), Dragged::Chat { id }) => s.drop_chat(id, drop),
+                        (SideDrop::Section { key, onto }, _) => s.drop_section(&key, &onto),
+                        (SideDrop::Chat(_), Dragged::Section { .. }) => {}
+                    }
+                });
             }
-        }
-    }
-
-    /// The pointer came onto (or left) row `key` that takes drops: while a
-    /// row is held (from its press, so a flick that leaves its row as it
-    /// starts to drag still counts), it is what the drag is over.
-    /// Otherwise nothing changes, and the view isn't run again for it.
-    pub fn side_row_hovered(&mut self, key: &str, inside: bool, tx: &mut Tx) {
-        let Some(drag) = self.ui.side_drag.as_mut() else { return tx.live_only() };
-        if inside {
-            drag.over = Some(key.to_owned());
-        } else if drag.over.as_deref() == Some(key) {
-            drag.over = None;
-        } else {
-            tx.live_only();
         }
     }
 

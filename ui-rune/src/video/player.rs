@@ -94,7 +94,7 @@ fn sink(surface: NativeSurface, pictured: Handed) -> Nv12Sink {
             width: frame.width,
             height: frame.height,
             format: Format::Nv12Video,
-            color: ColorInfo { matrix: Matrix::Bt601, transfer: Transfer::Srgb },
+            color: ColorInfo { matrix: Matrix::Bt601, transfer: Transfer::Srgb, gamut: rune::image::ColorGamut::Srgb },
             planes: [frame.y, frame.uv],
         };
         match surface.push_bytes(bytes, seq) {

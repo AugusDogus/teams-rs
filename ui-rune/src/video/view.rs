@@ -244,7 +244,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         let button = |label: &str, glyph: &'static rune::Icon| Button::new(label).icon(glyph).variant(ButtonVariant::Neutral);
         // Kept from the keyboard, as the player's own buttons: Space plays
         // and pauses whatever was pressed last.
-        let open = button("Open in browser", &icons::VIDEO).on_press_tx(move |_: &mut Teams, tx| {
+        let open = button("Open in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&open) {
                 log::warn!("a video's link didn't open: {e}");
             }

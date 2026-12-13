@@ -152,7 +152,7 @@ fn field_kit(t: &Look) -> rune_kit::Kit {
 
 fn nav_button(s: &Teams, t: &Look, key: &str, glyph: &'static rune::Icon, name: &str, command: Command, view: AppView) -> El {
     icon_button(glyph, name, s.shortcut_label(command), s.ui.shell.view == view)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+        .on_press(move |s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.view_button(view);
         })
@@ -189,13 +189,13 @@ fn footer(s: &Teams, t: &Look) -> El {
         }));
     let calendar = nav_button(s, t, "act-calendar", &icons::component::CALENDAR, "Calendar", Command::ViewCalendar, AppView::Calendar);
     let recordings = icon_button(&icons::VIDEO, "Recordings", None, s.ui.shell.view == AppView::Recordings)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+        .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.view_button(AppView::Recordings);
         })
         .build(&t.kit).key("act-recordings").size(26.0, 26.0);
     let settings = icon_button(&icons::component::SETTINGS, "Settings", s.shortcut_label(Command::SettingsOpen), false)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+        .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.open_settings();
         })

@@ -100,7 +100,7 @@ pub fn forwarded(fwd: &ForwardContext, names: &HashMap<String, String>, media: &
         (Some(conv), target) => line
             .hover_group()
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut Teams, tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx)),
+            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_message(&conv, target.as_deref(), Some(title.clone()), tx)),
         (None, _) => line,
     }
 }
@@ -176,7 +176,7 @@ pub fn file_chip(file: &FileCard, room: f32, look: &Look) -> El {
         );
     if !file.url.is_empty() {
         let url = file.url.clone();
-        chip = look.kit.interactive(chip).on_press_tx(move |_: &mut Teams, tx| {
+        chip = look.kit.interactive(chip).on_press(move |_: &mut Teams, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::warn!("a file's link didn't open: {e}");
             }

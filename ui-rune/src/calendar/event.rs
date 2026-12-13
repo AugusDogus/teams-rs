@@ -677,10 +677,10 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     let has_secondary = e.chat_id.is_some() || e.join_url.is_some();
     if e.chat_id.is_some() {
         let ev = e.clone();
-        secondary = secondary.child(quiet("Open chat", &icons::MESSAGE_SQUARE).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(k).key("ev-dlg-chat"));
+        secondary = secondary.child(quiet("Open chat", &icons::MESSAGE_SQUARE).on_press(move |s: &mut Teams, tx: &mut Tx| s.open_event_chat(&ev, tx)).build(k).key("ev-dlg-chat"));
     }
     if let Some(url) = e.join_url.clone() {
-        secondary = secondary.child(quiet("Copy link", &icons::LINK).on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(url.clone())).build(k).key("ev-dlg-copy"));
+        secondary = secondary.child(quiet("Copy link", &icons::LINK).on_press(move |_: &mut Teams, tx: &mut Tx| tx.copy(url.clone())).build(k).key("ev-dlg-copy"));
     }
 
     let rule = || el().w_full().h(1.0).fill(t.border);

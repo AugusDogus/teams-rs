@@ -245,7 +245,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
     }
     let badge = col().size(72.0, 72.0).radius(36.0).center().fill(k.c.black.alpha(0.6)).border(2.0, k.c.white.alpha(0.9)).child(icon(&icons::PLAY, 28.0).color(k.c.white));
-    let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge)).on_press_tx(open_in_browser.clone());
+    let player = player.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().child(badge)).on_press(open_in_browser.clone());
     let (c_here, c_video, c_vtt) = (card.clone(), card.clone(), card.clone());
     let note = match &card.duration {
         Some(d) => format!("Recorded {} · {d} · Playback runs in your browser.", r.when),
@@ -262,7 +262,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
             row()
                 .gap(8.0)
                 .child(button("Play here", &icons::PLAY, ButtonVariant::Submit).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(k).key("recap-play"))
-                .child(button("Watch in browser", &icons::VIDEO, ButtonVariant::Neutral).on_press_tx(open_in_browser).build(k).key("recap-watch"))
+                .child(button("Watch in browser", &icons::VIDEO, ButtonVariant::Neutral).on_press(open_in_browser).build(k).key("recap-watch"))
                 .child(button("Download video", &icons::DOWNLOAD, ButtonVariant::Neutral).on_press(move |s: &mut Teams| s.download_recording(&c_video)).build(k).key("recap-dl-video")),
         )
         .child(text(note).font(look::META).color(t.tertiary).wrap().w_full());

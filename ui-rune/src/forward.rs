@@ -400,14 +400,14 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 .child(t.name(title).font(k.ty.small_medium).color(t.text).shrink_by(0.0))
                 .child(text(why.clone()).font(k.ty.small).color(t.secondary).wrap().grow(1.0).min_w(0.0).selectable(true).selection_color(t.selection))
         });
-        let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press_tx(|s: &mut Teams, tx: &mut Tx| s.copy_forward_problem(tx)).build(k).key("forward-problem-copy");
+        let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press(|s: &mut Teams, tx: &mut Tx| s.copy_forward_problem(tx)).build(k).key("forward-problem-copy");
         col().key("forward-problem").px(20.0).pt(10.0).gap(4.0).items_start().child(text(head).font(k.ty.small).color(t.danger).wrap()).children(lines).child(copy)
     });
 
     let submit = Button::new(if state.sending { "Forwarding…" } else { "Forward" })
         .variant(ButtonVariant::Submit)
         .disabled(state.sending || !ready)
-        .on_press_tx(|s: &mut Teams, tx| s.submit_forward(tx))
+        .on_press(|s: &mut Teams, tx: &mut rune::Tx| s.submit_forward(tx))
         .build(k)
         .key("forward-send");
     let cancel = Button::new("Cancel")

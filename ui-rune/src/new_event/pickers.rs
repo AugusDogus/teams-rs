@@ -63,6 +63,7 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
                 MenuEntry::Item(i) => menu.item(*i),
                 MenuEntry::Separator => menu.separator(),
                 MenuEntry::Label(l) => menu.group_label(l),
+                MenuEntry::Custom(row) => menu.custom(row),
             })
         })
     };

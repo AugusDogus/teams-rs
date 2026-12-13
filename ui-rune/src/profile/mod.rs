@@ -212,7 +212,7 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
                 .children(department.map(|x| text(x).font(LINE).color(t.tertiary).truncate())),
         );
     let (chat_id, chat_name, org_id, org_name) = (p.user_id.clone(), name.clone(), p.user_id.clone(), name.clone());
-    let chat = action("Chat", &crate::icons::REPLY).on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)).build(&t.kit).key("profile-chat");
+    let chat = action("Chat", &crate::icons::REPLY).on_press(move |s: &mut Teams, tx: &mut Tx| s.message_person(&chat_id, &chat_name, tx)).build(&t.kit).key("profile-chat");
     let org = action("Org", &crate::icons::USERS).on_press(move |s: &mut Teams| s.open_org_modal(&org_id, &org_name, OrgTab::Organization)).build(&t.kit).key("profile-org");
     let actions = row().px(10.0).pt(8.0).gap(4.0).child(chat).child(org);
     let body = match card {
@@ -331,7 +331,7 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
             .control_size(ControlSize::Small)
             .label("Copy email address")
             .help("Copy email address")
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx))
+            .on_press(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx))
             .build(&t.kit)
             .key("profile-copy-email");
         // Scrambled in streamer mode, as the name it spells; the button

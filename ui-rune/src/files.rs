@@ -197,7 +197,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         // selectable, with a button that copies it.
         Listing::Failed(why) => {
             let said = why.clone();
-            let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(said.clone())).build(k).key("files-note-copy");
+            let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press(move |_: &mut Teams, tx: &mut Tx| tx.copy(said.clone())).build(k).key("files-note-copy");
             let words = text(why).key("files-note-text").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full().selectable(true).selection_color(t.selection);
             list = list.child(col().key("files-note").px(10.0).py(12.0).gap(8.0).items_start().child(words).child(copy));
         }
@@ -237,7 +237,7 @@ fn entry_row(entry: &DriveEntry, t: &Look) -> El {
         .child(text(&entry.name).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink().min_w(0.0))
         .child(col().w(90.0).child(text(size).font(meta).color(k.c.text_muted)))
         .child(col().w(130.0).child(text(when).font(meta).color(k.c.text_faint)))
-        .on_press_tx(move |s: &mut Teams, tx| s.open_entry(&pressed, tx))
+        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_entry(&pressed, tx))
 }
 
 /// A size as people read it: "512 B", "1.5 KB", "2.0 MB".

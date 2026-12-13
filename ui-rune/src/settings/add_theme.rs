@@ -244,7 +244,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         Keep::ThisWindow(_) => "Import a VS Code theme or find one on Open VSX. Themes added here last as long as this window: it doesn't save preferences.",
     };
     let import = button(&icons::UPLOAD, if d.importing { "Importing…" } else { "Import VS Code theme" }, d.importing)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
+        .on_press(|s: &mut Teams, tx: &mut Tx| s.import_theme_file(tx))
         .build(k)
         .key("import-theme");
     let files = row()

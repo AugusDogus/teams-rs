@@ -93,6 +93,7 @@ pub fn bgra_to_nv12(width: u32, height: u32, bgra: &[u8], matrix: Matrix) -> Opt
     let (kr, kb) = match matrix {
         Matrix::Bt601 => (0.299f32, 0.114f32),
         Matrix::Bt709 => (0.2126, 0.0722),
+        Matrix::Bt2020 => (0.2627, 0.0593),
     };
     let kg = 1. - kr - kb;
     let fx = |x: f32| (x * 65536.).round() as i32;
@@ -154,7 +155,7 @@ pub fn to_byte_frame(frame: &Frame) -> Option<ByteFrame> {
         }
     };
     let transfer = if matrix == Matrix::Bt709 { Transfer::Bt709 } else { Transfer::Srgb };
-    Some(ByteFrame { width: w, height: h, format: Format::Nv12Video, color: ColorInfo { matrix, transfer }, planes })
+    Some(ByteFrame { width: w, height: h, format: Format::Nv12Video, color: ColorInfo { matrix, transfer, gamut: rune::image::ColorGamut::Srgb }, planes })
 }
 
 /// One source on screen: its surface and the size of its last frame.
@@ -502,6 +503,9 @@ mod tests {
         let [y, uv] = bgra_to_nv12(2, 2, &red, Matrix::Bt601).unwrap_or_default();
         assert_eq!(y, [81; 4], "BT.601 red's luma");
         assert!(uv[1] > 230 && uv[0] < 110, "red is high Cr, low Cb: {uv:?}");
+        let [y, uv] = bgra_to_nv12(2, 2, &red, Matrix::Bt2020).unwrap_or_default();
+        assert_eq!(y, [74; 4], "BT.2020 red's luma");
+        assert_eq!(uv, [97, 240]);
     }
 
     #[test]

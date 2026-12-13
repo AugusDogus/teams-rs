@@ -315,7 +315,7 @@ fn shell(key: String, said: String, unread: bool, picture: El, words: El, t: &Lo
         .child(dot(unread, t))
         .child(el().w(AVATAR_W).h(AVATAR_W).shrink_by(0.0).child(picture))
         .child(words)
-        .on_press_tx(press);
+        .on_press(press);
     col().key(key).w_full().min_h(ROW_H).px(8.0).py(2.0).child(plate)
 }
 

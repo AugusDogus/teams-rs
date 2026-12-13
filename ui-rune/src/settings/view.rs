@@ -89,7 +89,7 @@ fn sidebar(s: &Teams, page: SettingsPage, width: f32, t: &Look) -> El {
         .icon(&icons::ARROW_LEFT)
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+        .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_settings();
         })
@@ -233,7 +233,7 @@ pub(super) fn toggle_row(t: &Look, row_key: &str, key: &str, title: &str, descri
     setting_row(t, row_key, title, description, kit_switch(t, key, title, on, flip))
         .radius(8.0)
         .hover(t.kit.c.hover)
-        .on_press_tx(move |s: &mut Teams, tx: &mut Tx| f(s, tx))
+        .on_press(move |s: &mut Teams, tx: &mut Tx| f(s, tx))
 }
 
 /// `toggle`'s row.
@@ -265,7 +265,7 @@ pub(super) fn slider_held(s: &Teams, dial: Dial, t: &Look, held: bool) -> El {
             .control_size(ControlSize::Regular)
             .label("Reset")
             .help("Reset to the default")
-            .on_press_tx(move |s: &mut Teams, tx: &mut Tx| {
+            .on_press(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.reset_dial(dial);
             })
@@ -430,7 +430,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     let flip = |s: &mut Teams, tx: &mut Tx| s.flip(Toggle::McpServer, tx);
     let not_running = (here && serving && !running).then(|| state_mark(t, "mcp-not-running", t.danger, "Not running"));
     let switch = row().gap(12.0).items_center().children(not_running).child(kit_switch(t, Toggle::McpServer.key(), "MCP server", serving, flip));
-    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), "MCP server", status, switch).radius(8.0).hover(k.c.hover).on_press_tx(flip);
+    let server = setting_row(t, &format!("row-{}", Toggle::McpServer.key()), "MCP server", status, switch).radius(8.0).hover(k.c.hover).on_press(flip);
     let mut server_rows = vec![server];
     if here && serving {
         // The address an agent is given, with a button to copy it, and
@@ -442,7 +442,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Regular)
             .help("Copy the address")
-            .on_press_tx(move |_: &mut Teams, tx: &mut Tx| tx.copy(copied.clone()))
+            .on_press(move |_: &mut Teams, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key("mcp-address-copy");
         let listening = if running { state_mark(t, "mcp-listening", t.success, "Listening") } else { state_mark(t, "mcp-listening", t.danger, "Not listening") };

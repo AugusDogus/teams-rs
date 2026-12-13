@@ -26,7 +26,7 @@ fn view(_: &Teams, _: &mut rune::Cx<Teams>) -> El {
             .size(400.0, 200.0)
             .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
             .on_drag(|_: &mut Teams, d: &mut Drag, _| heard(format!("drag {:?}", d.phase)))
-            .on_press_tx(|_: &mut Teams, tx| heard(format!("press {:?}", tx.button())))
+            .on_press(|_: &mut Teams, tx: &mut rune::Tx| heard(format!("press {:?}", tx.button())))
             .on_secondary_press(|_: &mut Teams, _, _| heard("secondary press"))
             .on_hover_change(|_: &mut Teams, inside, _| heard(format!("hover {inside}")))
             .on_pointer_move_any(|_, _| heard("move")),

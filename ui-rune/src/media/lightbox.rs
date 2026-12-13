@@ -276,7 +276,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         // rune hands Escape to the active modal: the topmost layer closes,
         // which is this one unless one is open over it.
         .modal(false, Teams::dismiss_top_layer)
-        .on_press_tx(|s: &mut Teams, tx: &mut Tx| {
+        .on_press(|s: &mut Teams, tx: &mut Tx| {
             tx.instant();
             s.close_layer(Layer::Lightbox);
         })
@@ -316,7 +316,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
                 s.lightbox_drag(d, (left, top));
                 tx.instant();
             })
-            .on_press_tx(move |s: &mut Teams, tx| {
+            .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
                 s.lightbox_click(size);
                 tx.instant();
             })

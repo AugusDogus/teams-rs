@@ -233,7 +233,7 @@ fn tile_row(s: &Teams, i: usize) -> El {
             tile = tile.role("image").label(gif.title.clone()).pixels_fit(still.pixels(), SurfaceFit::Fill);
         }
         let pick = gif.clone();
-        r = r.child(tile.on_press_tx(move |s: &mut Teams, tx| {
+        r = r.child(tile.on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
             tx.instant();
             s.send_gif(pick.clone());
         }));
