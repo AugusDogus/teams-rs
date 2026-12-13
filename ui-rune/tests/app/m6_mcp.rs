@@ -47,13 +47,15 @@ fn the_card_asks_of_the_first_agent_waiting_and_its_buttons_answer() {
     });
     settle(&mut rt);
     let words = texts_in(&rt, "mcp-approval");
-    assert_eq!(words[..2], ["An agent wants in · 1 more waiting".to_owned(), "Let Fixture Agent read your Teams, calendar and mail?".to_owned()]);
-    assert!(words.iter().any(|w| w.contains("nothing is sent")), "{words:?}");
+    assert_eq!(words[..2], ["An agent wants in · 1 more waiting".to_owned(), "Allow Fixture Agent to access your account?".to_owned()]);
+    for capability in ["files and recordings", "write drafts", "move or delete mail", "manage inbox rules", "cannot send messages"] {
+        assert!(words.iter().any(|w| w.contains(capability)), "{words:?}");
+    }
 
     tap(&mut rt, "mcp-allow");
     settle(&mut rt);
     assert_eq!(first_answer.try_recv(), Ok(true));
-    assert_eq!(texts_in(&rt, "mcp-approval")[..2], ["An agent wants in".to_owned(), "Let Second Fixture Agent read your Teams, calendar and mail?".to_owned()]);
+    assert_eq!(texts_in(&rt, "mcp-approval")[..2], ["An agent wants in".to_owned(), "Allow Second Fixture Agent to access your account?".to_owned()]);
 
     // Over the settings page, as over the window.
     rt.update(|s, _| s.open_settings());

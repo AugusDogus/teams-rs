@@ -426,7 +426,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     let status = if !here {
         "Not serving: this copy runs beside teams-client. Agents connect to the copy that serves."
     } else if running {
-        "Agents can read your Teams, calendar, mail, files and recorded calls. They can save mail drafts, file mail and manage inbox rules. Never sends."
+        "Approved agents can read chats, calendar, mail, files and recordings. They can write drafts, move or delete mail and manage inbox rules. They cannot send messages."
     } else {
         "Off: nothing listens. Turn it on to serve your chats, channels, calendar and mail to agents."
     };

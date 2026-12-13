@@ -218,11 +218,8 @@ pub fn approval_card(s: &Teams) -> Option<El> {
         .gap(2.0)
         .max_w(420.0)
         .child(text(kicker).key("mcp-approval-kicker").font(k.ty.small).color(k.c.text_faint))
-        .child(text(format!("Let {} read your Teams, calendar and mail?", request.client_name)).key("mcp-approval-title").font(k.ty.ui_medium).color(k.c.text_base).wrap())
-        // Not the GPUI card's "Read-only": the server writes drafts, filing
-        // and rules now (the plan's stale copy, left unported), as
-        // Settings' MCP page says.
-        .child(text("It reads, and writes mail drafts, filing and inbox rules, through this app while it runs; nothing is sent. You can remove it in Settings.").font(k.ty.caption()).color(k.c.text_muted).wrap());
+        .child(text(format!("Allow {} to access your account?", request.client_name)).key("mcp-approval-title").font(k.ty.ui_medium).color(k.c.text_base).wrap())
+        .child(text("It can read chats, calendar, mail, files and recordings, write drafts, move or delete mail and manage inbox rules. It cannot send messages. Revoke access in Settings.").font(k.ty.caption()).color(k.c.text_muted).wrap());
     let deny = chrome::filled(k, "Deny", Some(&crate::icons::X), Tone::Danger).key("mcp-deny").on_press(|s: &mut Teams| s.decide_mcp_approval(false));
     let allow = chrome::filled(k, "Allow", Some(&crate::icons::CHECK), Tone::Success).key("mcp-allow").on_press(|s: &mut Teams| s.decide_mcp_approval(true));
     let buttons = row().ml(8.0).gap(8.0).child(deny).child(allow);
