@@ -225,11 +225,9 @@ fn several_drafts_are_listed_in_the_order_of_the_messages_they_answer_and_swap_i
 
 /// A feed with one draft for the design review that comes with five
 /// pictures, its words the shape of the one Augie's app went down on
-/// (2026-12-11): paragraphs, two links, a list, 788 bytes with its tokens.
+/// (2026-12-11): paragraphs, two links and a list.
 fn with_pictures() -> Feed {
-    let files: Vec<String> = (1..=5).map(|n| format!(r#"{{"id":"f{n}","name":"shot-{n}.png","content_type":"image/png","size":4641,"url":"https://feed.example/api/feed/d-pics/files/f{n}"}}"#)).collect();
-    let text = "Next round on the photo labels is up on the new design with the tagged photos and their matched originals, as asked.\\n\\nOverview - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/overview-of-the-thing\\nMedia gallery - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/media-gallery-of-the-thing\\n\\n- Everything rendered full-width under the photo, with nothing cut on the phone layouts now.\\n- Gallery tiles keep their before-and-after in a wide lightbox, and the labels sit over each one cleanly.\\n- Downloading 3x works where it did not before.\\n\\nAttached are desktop and phone screenshots plus mockups for the download page and the original photo page as well.";
-    Feed::parse(&format!(r#"{{"version":1,"source":"Fixture feed","drafts":[{{"id":"d-pics","conversation":"{DESIGN_REVIEW}","text":"{text}","attachments":[{}]}}]}}"#, files.join(","))).unwrap_or_else(|error| panic!("draft fixture: {error}"))
+    Feed::parse(include_str!("../fixtures/drafts/five-pictures.json")).unwrap_or_else(|error| panic!("draft fixture: {error}"))
 }
 
 fn five_pictures() -> Vec<Vec<u8>> {

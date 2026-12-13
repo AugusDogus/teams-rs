@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "source": "Fixture feed",
+  "drafts": [
+    {
+      "id": "d-pics",
+      "conversation": "19:fx-design-review@thread.v2",
+      "text": "Next round on the photo labels is up on the new design with the tagged photos and their matched originals, as asked.\n\nOverview - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/overview-of-the-thing\nMedia gallery - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/media-gallery-of-the-thing\n\n- Everything rendered full-width under the photo, with nothing cut on the phone layouts now.\n- Gallery tiles keep their before-and-after in a wide lightbox, and the labels sit over each one cleanly.\n- Downloading 3x works where it did not before.\n\nAttached are desktop and phone screenshots plus mockups for the download page and the original photo page as well.",
+      "attachments": [
+        {
+          "id": "f1",
+          "name": "shot-1.png",
+          "content_type": "image/png",
+          "size": 4641,
+          "url": "https://feed.example/api/feed/d-pics/files/f1"
+        },
+        {
+          "id": "f2",
+          "name": "shot-2.png",
+          "content_type": "image/png",
+          "size": 4641,
+          "url": "https://feed.example/api/feed/d-pics/files/f2"
+        },
+        {
+          "id": "f3",
+          "name": "shot-3.png",
+          "content_type": "image/png",
+          "size": 4641,
+          "url": "https://feed.example/api/feed/d-pics/files/f3"
+        },
+        {
+          "id": "f4",
+          "name": "shot-4.png",
+          "content_type": "image/png",
+          "size": 4641,
+          "url": "https://feed.example/api/feed/d-pics/files/f4"
+        },
+        {
+          "id": "f5",
+          "name": "shot-5.png",
+          "content_type": "image/png",
+          "size": 4641,
+          "url": "https://feed.example/api/feed/d-pics/files/f5"
+        }
+      ]
+    }
+  ]
+}
