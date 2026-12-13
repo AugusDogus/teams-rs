@@ -1,12 +1,13 @@
-use rune::{El, Span, TextStyle, col, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune::{El, Span, TextStyle, col, row, text};
+use rune_kit::{IconButton, IconButtonVariant};
 use teams_core::api::Change;
 use teams_core::draft_feed::{Outcome, Told};
 use teams_model::MessageVm;
 use teams_model::suggested::{SuggestedEdit, added_ranges};
 
-use crate::look::Look;
+use crate::chrome;
 use crate::icons;
+use crate::look::Look;
 use crate::state::{Pane, Teams};
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -196,21 +197,22 @@ impl Teams {
 pub fn view(pane: Pane, message: &MessageVm, proposal: &Proposal, t: &Look) -> El {
     let id = proposal.id.clone();
     let message_id = message.id.clone();
-    let apply = row().size(26.0, 26.0).center().radius(8.0).fill(t.success).hover(t.success.alpha(0.85))
-        .role("button").label("Apply the suggested edit to your message")
+    let k = &t.kit;
+    let apply = IconButton::new(&icons::CHECK).side(26.0)
+        .skin(chrome::filled_skin(k, t.success))
+        .label("Apply the suggested edit to your message")
         .help("Change your message to this now. Everyone in the chat sees the change.")
-        .child(icon(&icons::CHECK, 15.0).color(crate::chrome::ink_on(&t.kit, t.success)))
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.apply_edit_proposal(pane, &message_id, &id))
-        .key("apply-edit");
-    let apply = if proposal.applying { apply.opacity(0.5) } else { apply };
+        .build(k).key("apply-edit");
+    let apply = chrome::keeps_focus(apply);
     let id = proposal.id.clone();
     let dismiss = IconButton::new(&icons::X).variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular).label("Dismiss the suggested edit for good")
+        .side(26.0).label("Dismiss the suggested edit for good")
         .help("Dismiss this suggestion for good. Your message stays as it is.")
         .disabled(proposal.applying)
         .on_press(move |s: &mut Teams| s.dismiss_edit_proposal(pane, id.clone()))
-        .build(&t.kit).size(26.0, 26.0).key("dismiss-edit");
+        .build(k).key("dismiss-edit");
     let font = t.message_font(TextStyle::new(15.0, 400.0).lh(22.0));
     // None of its words while the screen is being shown to others, as
     // the GPUI app's.

@@ -15,6 +15,7 @@
 use std::hash::{Hash, Hasher};
 
 use rune::{Color, El, TextStyle, col, el, icon, memo, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::MessageVm;
 use teams_model::vm::day_label;
 
@@ -556,10 +557,10 @@ fn forced_color_note(pane: Pane, message: &MessageVm, t: &Look) -> Option<El> {
     };
     let id = message.id.clone();
     let remove = (message.from_me && !message.pending).then(|| {
-        let link = row().key("forced-colors-remove").role("button").label("Remove forced colours").px(5.0).radius(5.0)
-            .child(text("Remove").font(crate::look::CAPTION).color(t.accent_text))
-            .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id));
-        crate::chrome::keeps_focus(t.kit.interactive(link))
+        let remove = Button::new("Remove").variant(ButtonVariant::Ghost).control_size(ControlSize::Small)
+            .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id))
+            .build(&t.kit).key("forced-colors-remove").label("Remove forced colours");
+        crate::chrome::keeps_focus(remove)
     });
     // (In a narrow pane it breaks between its pieces.)
     Some(row().key("forced-colors").mt(UNDER_WORDS).gap(5.0).flex_wrap().items_center().help(about)

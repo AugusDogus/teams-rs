@@ -304,11 +304,31 @@ fn forward_opens_the_destination_picker_and_original_message() {
     assert_eq!(rt.state.ui.forward_query.text, "no matching destination");
 }
 
+#[test]
+fn the_composer_controls_block_the_menu_of_a_message_behind_them() {
+    let mut rt = shown(showcase());
+    reveal(&mut rt, TWO_LINKS);
+    let key = format!("m-{TWO_LINKS}");
+    let body = message_text(&rt, TWO_LINKS, "b0.0").rect;
+    let offset = body[1] + body[3] / 2.0 - element(&rt, &key).rect[1];
+    let (_, y) = rt.find("composer-send").unwrap();
+    let top = element(&rt, "transcript").rect[1];
+    rt.update(|_, tx| tx.scroll_key_to(key, y - top - offset));
+    settle(&mut rt);
+    let line = message_text(&rt, TWO_LINKS, "b0.0").rect;
+    assert!((line[1]..line[1] + line[3]).contains(&y));
+    secondary(&mut rt, line[0] + 2.0, y);
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+}
+
 /// Secondary presses along the middle of message `id`'s first line, left
 /// to right: the menu each opens (its link, if any), closed after each.
 fn menus_along(rt: &mut Runtime<Teams>, id: &str) -> Vec<Option<String>> {
-    reveal(rt, id);
+    // The viewport extends behind the composer. Centre the row to click visible text.
+    rt.update(|_, tx| tx.scroll_center(format!("m-{id}")));
+    settle(rt);
     let body = message_text(rt, id, "b0.0").rect;
+    assert!(body[1] + body[3] <= element(rt, "composer").rect[1]);
     let y = body[1] + body[3] / 2.0;
     let mut links = Vec::new();
     let mut x = body[0] + 2.0;

@@ -88,7 +88,12 @@ fn hover(rt: &mut Runtime<Teams>, id: &str) {
 #[test]
 fn the_boxs_buttons_leave_it_typing() {
     let mut rt = review();
+    assert!(element(&rt, "composer-send").disabled);
+    tap(&mut rt, "composer-send");
+    assert!(rt.state.composer(Pane::Main).sending.is_none());
+    assert!(box_has_keyboard(&rt), "disabled Send leaves the box typing");
     typed(&mut rt, "hello");
+    assert!(!element(&rt, "composer-send").disabled);
     for (key, label) in [("composer-send", "Send"), ("composer-gif", "GIF"), ("composer-emoji", "Emoji"), ("composer-attach", "Attach files")] {
         kit_button(&rt, key, label);
     }
@@ -102,16 +107,20 @@ fn the_boxs_buttons_leave_it_typing() {
     settle(&mut rt);
     assert!(no_button_focused(&rt), "Send took no keyboard");
     assert!(rt.state.composer(Pane::Main).sending.is_some(), "it went");
+    assert!(element(&rt, "composer-send").disabled);
     // The GIF and emoji pickers take the keyboard into their search, as
     // the GPUI app's do; their buttons never hold it.
     for key in ["composer-gif", "composer-emoji"] {
         let mut rt = review();
+        assert_eq!(element(&rt, key).expanded, Some(false));
         tap(&mut rt, key);
         settle(&mut rt);
+        assert_eq!(element(&rt, key).expanded, Some(true));
         assert!(no_button_focused(&rt), "{key}: no button took the keyboard");
         assert!(!box_has_keyboard(&rt), "{key}: its picker's search has it");
         press(&mut rt, Key::Escape, Mods::default());
         settle(&mut rt);
+        assert_eq!(element(&rt, key).expanded, Some(false));
     }
 }
 

@@ -31,7 +31,7 @@
 //! last children of the full-window El the layer returns.
 
 use rune::{Align, Color, El, Icon, KeyEvent, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonSkin, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::theme::Glass;
 
 use crate::look::{self, Look};
@@ -352,17 +352,16 @@ pub fn keeps_focus(e: El) -> El {
     e.focusable(false).preserve_focus_on_press(true)
 }
 
-/// A small icon button that floats over content it does not own (a card's
-/// dismiss, a link preview's cross, the jump to the latest): `side` points
-/// square, opaque on the Kit's first layer, lit as a sidebar row is under
-/// the pointer, out of the Tab order. The GPUI app's such buttons are
-/// opaque chips; the kit's neutral and ghost buttons are washes, right
-/// beside words and wrong over them: the words show through (the activity
-/// card's dismiss, Augie, 2026-12-10). Its key and press are the caller's.
+/// A kit icon button over text or a picture. Give the ghost button an
+/// opaque base so the content under it cannot show through.
 pub fn chip(t: &Look, glyph: &'static Icon, side: f32, label: &str) -> El {
     let k = &t.kit;
-    let face = row().role("button").label(label).help(label).size(side, side).radius(6.0).center().fill(k.c.layer_01).hover(k.on(t.sidebar_item, k.c.layer_01));
-    keeps_focus(face.child(icon(glyph, (side / 2.0).round()).color(t.secondary)))
+    let fill = k.c.layer_01;
+    let button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).side(side)
+        .label(label).help(label)
+        .skin_with(move |skin| skin.fill(fill))
+        .build(k);
+    keeps_focus(button)
 }
 
 /// A solid button's tone.
@@ -389,17 +388,19 @@ pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, t
         Tone::Danger => k.c.danger.fg,
         Tone::Success => k.c.success.fg,
     };
-    let ink = ink_on(k, fill);
-    let hover = k.on(k.c.contrast_hover, fill);
-    let pressed = k.on(k.c.contrast_pressed, fill);
-    let mut button = Button::new(label)
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Large)
-        .skin_with(move |skin| skin.fill(fill).ink(ink).icon(ink).hover(hover).pressed(pressed));
+    let mut button = Button::new(label).control_size(ControlSize::Large).skin(filled_skin(k, fill));
     if let Some(glyph) = glyph {
         button = button.icon(glyph);
     }
     keeps_focus(button.build(k))
+}
+
+/// A solid state colour for both text and icon actions.
+pub(crate) fn filled_skin(k: &Kit, fill: Color) -> ButtonSkin {
+    let ink = ink_on(k, fill);
+    ButtonSkin::for_variant(k, ButtonVariant::Ghost)
+        .fill(fill).ink(ink).icon(ink)
+        .hover(k.on(k.c.contrast_hover, fill)).pressed(k.on(k.c.contrast_pressed, fill))
 }
 
 /// The Kit's white or black, whichever contrasts more with `fill` (WCAG's

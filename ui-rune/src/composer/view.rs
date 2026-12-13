@@ -264,21 +264,21 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let can_send = c.sending.is_none() && c.has_content();
     // The kit's buttons, kept from the keyboard: a press on one leaves the
     // box typing (`chrome::keeps_focus`).
-    let send = el().size(32.0, 32.0).shrink_by(0.0).radius(16.0).center()
-        .role("button").label("Send").help("Send (Enter) · Shift+Enter for a new line")
-        .child(icon(&icons::SEND, 15.0).color(if can_send { t.on_accent } else { t.tertiary }));
-    let send = if can_send {
-        k.interactive(send.fill(t.accent)).on_press(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
-    } else {
-        send.fill(t.overlay_strong).border(1.0, t.border).disabled(true)
-    };
+    let send = IconButton::new(&icons::SEND).variant(IconButtonVariant::Submit).control_size(ControlSize::Large).side(32.0)
+        .label("Send").help("Send (Enter) · Shift+Enter for a new line")
+        .disabled(!can_send)
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.send(pane, tx))
+        .build(k);
     let send = chrome::keeps_focus(send.key("composer-send"));
     let gif_open = s.ui.layers.gif_picker.as_ref().is_some_and(|g| g.pane == pane);
-    let gif = k.interactive(el().size(32.0, 32.0).center().radius(7.0))
-        .role("button").label("GIF").help("GIFs").expanded(gif_open)
-        .child(el().h(15.0).px(3.5).center().radius(4.0).border(1.0, t.secondary)
-            .child(text("GIF").font(TextStyle::new(9.0, 600.0)).color(t.secondary)))
-        .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()));
+    let gif = IconButton::from_el_with(|ink| {
+        el().h(15.0).px(3.5).center().radius(4.0).border(1.0, ink)
+            .child(text("GIF").font(TextStyle::new(9.0, 600.0)).color(ink))
+    })
+    .variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Large).side(32.0)
+    .label("GIF").help("GIFs").expanded(gif_open)
+    .on_press(move |s: &mut Teams| s.open_gif_picker(pane, "composer-gif".to_owned()))
+    .build(k);
     let emoji_open = s.ui.layers.reaction_picker.as_ref().is_some_and(|p| p.pane == pane && p.target == PickerFor::Composer);
     let emoji = tool(&icons::SMILE_PLUS, "Emoji", emoji_open).on_press(move |s: &mut Teams| s.open_composer_emoji(pane)).build(k);
     let attach = tool(&icons::PAPERCLIP, "Attach files", false).on_press(move |s: &mut Teams, tx: &mut Tx| s.attach(pane, tx)).build(k);
@@ -295,7 +295,10 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     // emoji at the right, as the official client's has, beside where its
     // picker opens.)
     let tools = if forward { tools.justify_end().mr(-6.0) } else { tools.ml(-6.0) };
-    let controls = row().w_full().items_center().child(tools).children((!forward).then_some(send.mr(-4.0)));
+    // Disabled Send ignores the press. Let the row keep the box typing.
+    let controls = row().w_full().items_center().preserve_focus_on_press(true)
+        .on_background_press(move |s: &mut Teams| s.focus_composer(pane))
+        .child(tools).children((!forward).then_some(send.mr(-4.0)));
     if forward {
         // The Forward dialog's box is bare (the GPUI app's `bare`): the
         // dialog's own field is its frame, so no surface, edge, shadow or
