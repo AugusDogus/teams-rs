@@ -207,7 +207,7 @@ fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Co
     };
     let surface = match place {
         Place::At(..) => surface,
-        Place::By { key: anchor, placement, gap } => rune_kit::headless::FloatingPlacement::new(placement).gap(gap).apply(surface, &anchor),
+        Place::By { key: anchor, placement, gap } => rune_kit::popover::anchored(&t.kit, surface, &anchor, placement, gap),
     };
     backdrop(&format!("{key}-menu"), close).children(layer).child(crate::chrome::kit_menu_surface(&t, surface))
 }

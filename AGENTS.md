@@ -7,6 +7,10 @@ Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
 
 - Read `ui-rune/docs/app.md` for UI conventions, Rune-kit components and the
   upstream pin log. Shared code lives in `crates/`.
+- Prefer styled Rune-kit controls and their default design. Use a headless
+  primitive or custom control only for a specific requirement the styled
+  component cannot meet. Document that gap in `ui-rune/docs/app.md` and
+  revisit it when updating Rune.
 - Build and test on the build machine with `scripts/remote-build.sh --rune`
   and `scripts/remote-build.sh --rune test`. The Rune workspace has its own
   lockfile and `ui-rune/target/`.
