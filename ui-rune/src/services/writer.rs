@@ -82,6 +82,9 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Backend, Pane, Role, Teams, testing};
+    use teams_core::store;
+    use teams_model::suggested::Feed;
 
     #[test]
     fn latest_snapshot_is_readable_during_a_write_and_drained_before_exit() -> Result<(), String> {
@@ -98,5 +101,101 @@ mod tests {
         writer.finish(thread)?;
         assert!(sibling.pending("test").is_none());
         Ok(())
+    }
+
+    /// Run the model and its writer to completion, then boot a fresh
+    /// headless window with only the saved files in common. Each child
+    /// sets its own store roots before constructing a client or window.
+    #[test]
+    fn picture_draft_survives_process_restart() {
+        const PROFILE: &str = "TEAMS_TEST_DRAFT_PROFILE";
+        let Some(profile) = std::env::var_os(PROFILE) else {
+            let mut directory = tempfile::Builder::new();
+            directory.prefix("teams-draft-");
+            #[cfg(unix)]
+            directory.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+            let profile = directory.tempdir().expect("private draft profile");
+            for phase in ["save", "restore"] {
+                let mut test = std::process::Command::new(std::env::current_exe().expect("test executable"));
+                test.args(["--exact", "services::writer::tests::picture_draft_survives_process_restart"])
+                    .env(PROFILE, profile.path())
+                    .env("TEAMS_OFFLINE", "1")
+                    .env("TEAMS_OBSERVER", "1")
+                    .env("TEAMS_DRAFT_FEED_URL", "")
+                    .env("TEAMS_DRAFT_FEED_TOKEN", "")
+                    .env_remove("TEAMS_SCENE_PREFS");
+                if phase == "save" {
+                    test.env_remove("TEAMS_NO_PERSIST");
+                } else {
+                    test.env("TEAMS_NO_PERSIST", "1");
+                }
+                let result = test.output().expect("run draft profile test");
+                let stdout = String::from_utf8_lossy(&result.stdout);
+                assert!(result.status.success() && stdout.contains("1 passed"), "{phase}: {stdout}{}", String::from_utf8_lossy(&result.stderr));
+            }
+            return;
+        };
+
+        let profile = std::path::PathBuf::from(profile);
+        store::set_dirs(profile.join("cache"), profile.join("data")).expect("isolated draft profile");
+        let feed = Feed::parse(include_str!("../../tests/fixtures/drafts/five-pictures.json")).expect("picture draft");
+        let pictures: Vec<_> = (0..5).map(|n| testing::art::landscape(&format!("fx-wide-shot-{n}"), 256, 160)).collect();
+        if store::persists() {
+            quit_with_picture_draft(feed, pictures);
+            return;
+        }
+
+        let pane = Pane::Main;
+        let mut state = Teams::from_cache(Cache::Disk(store::cache_root()), None);
+        assert_eq!(state.open_id(pane).as_deref(), Some(testing::DESIGN_REVIEW));
+        let draft = feed.drafts[0].clone();
+        let words = format!("{}\n[image 1]\n[image 2]\n[image 3]\n[image 4]\n[image 5]", draft.text);
+        assert_eq!(state.composer(pane).text(), words);
+        assert!(state.composer(pane).staged.images.is_empty());
+        state.focus_composer(pane);
+        let mut rt = testing::runtime_sized(state, (640.0, 547.0));
+        rt.update(|s, _| s.receive_draft_feed(feed));
+        testing::settle(&mut rt);
+        assert_eq!(rt.state.suggestion_files_owed(pane).as_ref(), Some(&draft));
+        rt.update(|s, _| s.give_suggestion_files(pane, pictures.clone()));
+        testing::settle(&mut rt);
+        let composer = rt.state.composer(pane);
+        assert_eq!(composer.text(), words);
+        assert_eq!(composer.staged.images.len(), 5);
+        for ((image, file), bytes) in composer.staged.images.iter().zip(draft.attachments).zip(pictures) {
+            assert_eq!(image.name.upload(), file.name);
+            assert!(image.bytes.as_ref() == bytes, "wrong picture for {}", file.name);
+        }
+        assert!(rt.state.suggestion_files_owed(pane).is_none());
+
+        // Quitting a read-only window must leave its edits local.
+        testing::press(&mut rt, rune::Key::Text("!".into()), rune::Mods::default());
+        assert_ne!(rt.state.composer(pane).text(), words);
+        rt.update(crate::quit::on_quit);
+        assert!(rt.state.m.read().compose.drafts.is_dirty());
+        let saved: HashMap<String, String> = store::load(teams_model::drafts::FILE).expect("saved draft");
+        assert_eq!(saved[testing::DESIGN_REVIEW], words);
+    }
+
+    fn quit_with_picture_draft(feed: Feed, pictures: Vec<Vec<u8>>) {
+        let pane = Pane::Main;
+        std::fs::create_dir(store::cache_root()).expect("save only to a fresh cache");
+        let mut state = testing::fixtures();
+        state.open(pane, testing::DESIGN_REVIEW, None);
+        state.svc.cache = Cache::Disk(store::cache_root());
+        // Enable the live copy's saves. The synthetic observer's
+        // single-threaded network runtime is never driven.
+        let (mut state, _network) = testing::online_as(state, Role::Live);
+        let Backend::Online(online) = &mut state.svc.backend else { panic!("missing fixture client") };
+        let (writer, thread) = Writer::start().expect("start the storage thread");
+        online.writer = Some(writer.clone());
+        state.persist_sidebar();
+        state.persist_messages(pane);
+        state.receive_draft_feed(feed);
+        state.insert_suggestion_with_files(pane, "d-pics", pictures);
+        assert_eq!(state.composer(pane).staged.images.len(), 5);
+        // Quit before the next three-second draft save.
+        crate::quit::on_quit(&mut state, &mut rune::Tx::default());
+        writer.finish(thread).expect("drain the storage thread");
     }
 }

@@ -48,6 +48,8 @@ fn let_go() -> MutexGuard<'static, Vec<NativeSurface>> {
 /// and let go, the surfaces kept for [`settle`]; the Wayland file drop's
 /// device let go while winit's display is open.
 pub fn on_quit(s: &mut Teams, _: &mut Tx) {
+    // Queue changes since the last poll before run_online drains the writer.
+    s.persist_drafts();
     let surfaces = s.let_go_of_video();
     if !surfaces.is_empty() {
         log::info!("quitting: {} video surfaces let go", surfaces.len());
