@@ -311,8 +311,9 @@ fn offline_group_ring_opens_the_groups_chat_in_the_meeting_window() {
 #[test]
 fn offline_group_ring_without_a_thread_never_opens_a_private_chat() {
     let mt = answer_ring(109, include_str!("../../../tests/fixtures/server-ring-offer.sdp"), None);
+    assert!(testing::element(&mt, "call-chat").disabled);
+    assert!(!mt.state.call_chat_open());
     assert_eq!(mt.state.open_id(Pane::Meeting), None);
-    assert!(mt.find("call-chat-none").is_some());
 }
 
 #[cfg(feature = "calls")]
