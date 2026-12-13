@@ -6,6 +6,10 @@ fn x11_asked(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
 }
 
+fn inspect_fixture(args: &rune::tooling::Args) -> bool {
+    args.headless() && args.scene.as_deref().is_some_and(|scene| !scene.is_empty())
+}
+
 fn startup_error(error: impl std::fmt::Display) -> ! {
     log::error!("teams-rune: {error}");
     teams_core::logging::flush();
@@ -44,6 +48,14 @@ fn main() {
             std::env::remove_var("WAYLAND_DISPLAY");
             std::env::remove_var("WAYLAND_SOCKET");
         }
+    }
+    // Rune's tooling feature also enables input on a live window. Its
+    // socket option is private, so check both ways Rune can request it.
+    if (std::env::args_os().skip(1).any(|arg| arg == "--inspect-socket")
+        || std::env::var_os("RUNE_INSPECT_SOCKET").is_some_and(|path| !path.is_empty()))
+        && !inspect_fixture(&rune::tooling::Args::parse())
+    {
+        startup_error("Rune inspection requires a headless fixture. Use --scene NAME --realtime or scripts/rune-inspect.py.");
     }
     // First, before anything else runs: this copy shares the GPUI app's
     // cache, drafts and session, and writes none of them unless it becomes
@@ -96,6 +108,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+
+    #[test]
+    fn inspection_requires_a_fixture_and_an_offscreen_host() {
+        let allowed = |extra: &[&str]| {
+            let argv = ["--inspect-socket", "stdin"].into_iter().chain(extra.iter().copied()).map(str::to_owned).collect();
+            super::inspect_fixture(&rune::tooling::Args::parse_from(argv))
+        };
+        assert!(!allowed(&[]));
+        assert!(!allowed(&["--realtime"]));
+        assert!(!allowed(&["--scene", "chat"]));
+        assert!(!allowed(&["--scene", "", "--realtime"]));
+        assert!(allowed(&["--scene", "chat", "--realtime"]));
+        assert!(allowed(&["--scene", "compose", "--max-duration", "5"]));
+    }
 
     #[test]
     fn only_teams_rune_x11_set_to_one_asks_for_x11() {
