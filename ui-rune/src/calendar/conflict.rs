@@ -136,10 +136,10 @@ impl Block {
     /// The block's ground in day column `day_col` (`colw` wide): one
     /// surface under its meetings, its edge in the conflict's tone and its
     /// first line saying what it is.
-    pub fn view(&self, day_col: usize, n: usize, colw: f32, hour_h: f32, t: &Look) -> El {
+    pub fn view(&self, day_col: usize, n: usize, left: f32, colw: f32, hour_h: f32, t: &Look) -> El {
         col()
             .key(format!("cal-conflict-{day_col}-{n}"))
-            .pin(Some(day_col as f32 * colw + 1.0), Some(self.from * hour_h - 2.0), None, None)
+            .pin(Some(left + 1.0), Some(self.from * hour_h - 2.0), None, None)
             .size((colw - 2.0).max(0.0), (self.to - self.from) * hour_h + 4.0)
             .radius(6.0)
             .clip_rounded(6.0)

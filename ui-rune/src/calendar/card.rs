@@ -17,7 +17,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::EventVm;
 use teams_model::calendar::{self as cal, CalDrag, CardTint, Released, Room};
 
-use super::{Press, ts};
+use super::{Press, grid::Columns, ts};
 use crate::avatar;
 use crate::icons;
 use crate::look::Look;
@@ -206,9 +206,20 @@ fn join_pill(e: &EventVm, url: String, declined: bool, t: &Look) -> El {
         .key(format!("evj-{}", e.id))
 }
 
-/// An event's card at `at` in day column `day_col` (`colw` points wide) of
-/// the columns' row; `active` while it is carried or stretched.
-pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active: bool, t: &Look) -> El {
+/// The ghost of an event in the slot it is leaving.
+pub(super) fn origin(e: &EventVm, left: f32, top: f32, width: f32, height: f32, t: &Look) -> El {
+    let color = hue(e, t);
+    col().key("cal-drag-origin")
+        .pin(Some(left + 3.0), Some(top + 1.5), None, None)
+        .size((width - 6.0).max(0.0), (height - 3.0).max(20.0))
+        .radius(5.0).clip_rounded(5.0)
+        .opacity(0.4).fill(color.alpha(0.18)).border(1.0, color).border_dash(3.0, 3.0)
+        .px(7.0).py(2.0).inert()
+        .child(title_text(e, ts(12.0, 500.0), t).truncate())
+}
+
+/// An event's card at `at` in day column `day_col`, active while it is carried or stretched.
+pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Columns, active: bool, t: &Look) -> El {
     let key = format!("evb-{}", e.id);
     let Spot { top, height, lane, lanes, room, width, conflict, picked, shares_time } = at;
     let in_conflict = conflict.is_some();
@@ -526,12 +537,11 @@ pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active
     }
     // Where the card sits in the columns' row: its lane's box, the card
     // inset in it so neighbours never touch (3 clear of its day's edges).
-    let lanes_f = lanes.max(1) as f32;
-    let (left, top) = (colw * (day_col as f32 + lane as f32 / lanes_f), top + 1.5);
+    let (left, top) = (layout.left(day_col as i64) + lane as f32 * width, top + 1.5);
     let height = (height - 3.0).max(20.0);
     let ev = e.clone();
     card = card
-        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 3.0, top, colw)), d, tx.mods().alt))
+        .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_event(&ev, ours.then_some((left + 3.0, top)), layout, d, tx.mods().alt))
         .on_press({
             let (ev, key) = (e.clone(), key.clone());
             move |s: &mut Teams| s.event_pressed(&ev, &key)
@@ -562,7 +572,7 @@ pub fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, colw: f32, active
             card = card.child(grip);
         }
     }
-    let mut lane_box = row().pin(Some(left), Some(top), None, None).size(colw / lanes_f, height).px(3.0).child(card);
+    let mut lane_box = row().pin(Some(left), Some(top), None, None).size(width, height).px(3.0).child(card);
     // The one the keyboard is on, or whose sheet is open: a ring in the
     // accent, a point clear of the card, on a band of the canvas so that
     // where it crosses the now line the two don't read as one shape.
@@ -708,10 +718,10 @@ fn pressable(s: &Teams, chip: El, e: &EventVm, key: &str) -> El {
 impl Teams {
     /// A gesture on an event's card: the press is noted for its flyout;
     /// one of the user's own (`grab`: the card's corner in the columns'
-    /// row, and a column's width) is picked up to carry, and moves once
+    /// row) is picked up to carry, and moves once
     /// the pointer has, to the day and quarter hour under it (five
     /// minutes with Alt held, `fine`).
-    fn drag_on_event(&mut self, e: &EventVm, grab: Option<(f32, f32, f32)>, d: &mut Drag, fine: bool) {
+    fn drag_on_event(&mut self, e: &EventVm, grab: Option<(f32, f32)>, layout: Columns, d: &mut Drag, fine: bool) {
         let step = if fine { cal::DRAG_STEP_FINE } else { cal::DRAG_STEP };
         match d.phase {
             Phase::Down => {
@@ -721,25 +731,20 @@ impl Teams {
                 let [x, y] = d.window_point();
                 self.ui.cal.press = Some(Press { key: format!("evb-{}", e.id), x, y });
                 self.ui.cal.grab = None;
-                if let Some((left, top, colw)) = grab
+                if let Some((left, top)) = grab
                     && d.clicks == 1
                 {
-                    self.ui.cal.grab = Some((left + d.x, top + d.y, colw));
+                    self.ui.cal.grab = Some((left + d.x, top + d.y));
                     self.ui.cal.drag = CalDrag::carry(e, cal::minute_at_h(top + d.y, self.hour_h()));
                 }
             }
             Phase::Move => {
-                let Some((x, y, colw)) = self.ui.cal.grab else { return };
+                let Some((x, y)) = self.ui.cal.grab else { return };
                 let (start, _) = self.ui.cal.range();
-                let days = self.ui.cal.view.columns();
-                let (px, py) = (x + d.dx, y + d.dy);
+                let Some(col) = layout.at(x + d.dx) else { return };
                 let hour_h = self.hour_h();
-                if colw <= 0.0 || px < 0.0 || px >= colw * days as f32 {
-                    return;
-                }
-                let col = ((px / colw).floor() as i64).clamp(0, days - 1) as usize;
                 if let Some(drag) = self.ui.cal.drag.as_mut() {
-                    drag.follow_by(start, col, cal::minute_at_step(py, hour_h, step), step);
+                    drag.follow_by(start, col, cal::minute_at_step(y + d.dy, hour_h, step), step);
                 }
             }
             Phase::Up => {

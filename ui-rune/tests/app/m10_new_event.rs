@@ -64,6 +64,24 @@ fn new_opens_the_form_on_the_next_half_hour_its_title_taking_keys() {
 }
 
 #[test]
+fn the_full_form_saves_from_its_title_only_with_the_primary_modifier() {
+    let mut rt = opened();
+    testing::press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.notice_text(), None);
+    testing::press(&mut rt, Key::Enter, super::PRIMARY);
+    assert_eq!(rt.state.notice_text(), Some("Give the event a title."));
+    rt.update(|s, _| s.ui.menus.notice = None);
+    testing::press(&mut rt, Key::Text("Kickoff".into()), Mods::default());
+    testing::press(&mut rt, Key::Enter, super::PRIMARY);
+    assert_eq!(rt.state.notice_text(), Some(Held::Offline.notice("Saving an event").as_str()));
+    assert_eq!(rt.state.ui.new_event.title.text, "Kickoff");
+    rt.update(|s, _| s.ui.menus.notice = None);
+    tap(&mut rt, "ev-location");
+    testing::press(&mut rt, Key::Enter, super::PRIMARY);
+    assert_eq!(rt.state.notice_text(), None);
+}
+
+#[test]
 fn save_needs_a_title_then_is_held_and_sends_nothing() {
     let mut rt = opened();
     tap(&mut rt, "ev-send");

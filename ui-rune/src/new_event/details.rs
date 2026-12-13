@@ -333,9 +333,22 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .child(col().w(20.0).items_center().child(el().size(10.0, 10.0).radius(5.0).fill(t.accent)))
         .child(menu_button(s, "ev-calendar", None, Some(calendar_name), "Calendar", EventPicker::Calendar, t));
 
+    // A focused Rune text field takes its keys before the dialog. Keep
+    // this shortcut on the title so attendee and description edits are safe.
+    let title_input = field(&s.ui.new_event.title, "Add title", |s| &mut s.ui.new_event.title, t)
+        .large()
+        .on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Enter && ev.mods.cmd && !ev.mods.alt && !ev.mods.shift {
+                s.send_new_event();
+                return true;
+            }
+            ev.key == Key::Escape && s.escape(tx)
+        })
+        .build(k)
+        .key("ev-title");
     let title = line(
         &icons::PENCIL,
-        field(&s.ui.new_event.title, "Add title", |s| &mut s.ui.new_event.title, t).large().build(k).key("ev-title"),
+        title_input,
         Some(menu_button(s, "ev-sens", Some(&icons::SHIELD), Some(if draft.private { "Private" } else { "Sensitivity" }.to_owned()), "Sensitivity", EventPicker::Sensitivity, t)),
     );
 

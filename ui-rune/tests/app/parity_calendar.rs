@@ -305,6 +305,78 @@ fn a_months_row_is_its_mark_its_name_and_its_start_and_says_the_rest_under_the_p
 }
 
 #[test]
+fn a_week_narrows_only_empty_weekends_and_keeps_every_row_aligned() {
+    let busy = shown_with(CalView::Week, |own| own.retain(|e| e.id != "fx-ev-offsite"));
+    // The conference begins the week before and still covers Sunday.
+    assert!((rect(&busy, "cal-day-6")[2] - rect(&busy, "cal-day-1")[2]).abs() < 1.0);
+
+    let rt = shown_with(CalView::Week, |own| own.retain(|e| !e.all_day));
+    let weekday = rect(&rt, "cal-day-1")[2];
+    for key in ["cal-day-0", "cal-day-6"] {
+        assert!((rect(&rt, key)[2] - 0.45 * weekday).abs() < 1.0, "{key}");
+    }
+    for (day, key, inset) in [
+        ("cal-day-0", "cal-off-0-0", 0.0),
+        ("cal-day-1", "evb-fx-ev-lunch", 3.0),
+        ("cal-day-3", "cal-now", 0.0),
+        ("cal-day-3", "cal-conflict-3-0", 1.0),
+        ("cal-day-5", "eva-fx-ev-holiday-5", 2.0),
+    ] {
+        let [x, _, w, _] = rect(&rt, day);
+        let [left, _, width, _] = rect(&rt, key);
+        assert!((left - x - inset).abs() < 1.0 && (width - w + 2.0 * inset).abs() < 1.0, "{key}: {left} {width} in {x} {w}");
+    }
+}
+
+#[test]
+fn drawing_near_the_edge_of_a_wide_friday_marks_both_times_and_opens_friday() {
+    let mut rt = shown_with(CalView::Week, |own| own.retain(|e| !e.all_day));
+    let [left, _, width, _] = rect(&rt, "cal-day-5");
+    let x = left + width - 6.0;
+    let y = rect(&rt, "cal-cols")[1] + 11.0 * HOUR_H + 2.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y + HOUR_H);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(text_of(&rt, "cal-drag-time-0"), "11:00");
+    assert_eq!(text_of(&rt, "cal-drag-time-1"), "12:00");
+    assert!((rect(&rt, "cal-blocking")[0] - left - 2.0).abs() < 1.0);
+    rt.pointer_up(x, y + HOUR_H);
+    settle(&mut rt);
+    assert_eq!(rt.state.new_event_draft().expect("the new event").start.date(), fx::today() + chrono::Duration::days(2));
+    assert!((rect(&rt, "cal-draft-slot")[0] - left - 2.0).abs() < 1.0);
+    assert!(keys(&rt, "cal-drag-time-").is_empty());
+}
+
+#[test]
+fn a_carry_and_a_stretch_leave_the_old_slot_and_say_the_changing_time() {
+    let mut rt = shown_with(CalView::Week, |own| own.retain(|e| !e.all_day));
+    let card = "evb-fx-ev-pairing";
+    let [old_x, old_y, _, old_h] = rect(&rt, card);
+    let [left, _, width, _] = rect(&rt, "cal-day-5");
+    let friday = left + width - 6.0;
+    for (key, time) in [(card, "11:00"), ("evg-b-fx-ev-pairing", "11:45")] {
+        let (x, y) = rt.find(key).expect("card or grip");
+        let target = if key == card { friday } else { x };
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(target, y + HOUR_H);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(text_of(&rt, "cal-drag-time-0"), time);
+        let [gx, gy, _, gh] = rect(&rt, "cal-drag-origin");
+        assert!((gx - old_x).abs() <= 1.0 && (gy - old_y).abs() < 1.0 && (gh - old_h).abs() < 1.0);
+        if key == card {
+            assert!((rect(&rt, card)[0] - left - 3.0).abs() < 1.0, "the pointer is still over Friday");
+        }
+        rt.pointer_up(target, y + HOUR_H);
+        settle(&mut rt);
+        assert!(rt.find("cal-drag-origin").is_none() && keys(&rt, "cal-drag-time-").is_empty());
+    }
+}
+
+#[test]
 fn a_month_with_nothing_on_its_weekends_gives_their_width_to_the_working_days() {
     let all = rect(&shown(CalView::Month), "cal-cell-2026-10-03");
     let weekday = rect(&shown(CalView::Month), "cal-cell-2026-10-07");

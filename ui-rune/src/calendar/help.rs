@@ -42,7 +42,7 @@ const EVENTS: [(&str, &[&str]); 12] = [
     ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑↓"]),
     ("New event at the next hour", &["C"]),
     ("New event, the whole dialog", &["N"]),
-    ("Save it, from its title", &["Enter"]),
+    ("Save from title, sheet or dialog", &["Enter", if MAC { "⌘Enter" } else { "Ctrl+Enter" }]),
     ("Delete or cancel it (asks again)", &["Del"]),
     ("Make another like it", &[PRIMARY, "D"]),
     ("Undo, redo a move", if MAC { &["⌘Z", "⇧⌘Z"] } else { &["Ctrl+Z", "Ctrl+Shift+Z"] }),

@@ -201,9 +201,8 @@ pub struct CalUi {
     pub just_dragged: bool,
     /// The last press on an event.
     pub press: Option<Press>,
-    /// Where one of the user's events was picked up, in the columns' row,
-    /// and a column's width: the carry follows the pointer from there.
-    pub grab: Option<(f32, f32, f32)>,
+    /// Where one of the user's events was picked up in the columns' row.
+    pub grab: Option<(f32, f32)>,
     /// The time grid opens on its working day at the next poll, and it
     /// did so before its height was known (the poll that knows it scrolls
     /// again).

@@ -14,7 +14,7 @@
 use chrono::{Duration, NaiveDate};
 use rune::{Cx, Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
-use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, GUTTER_W};
+use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, CalDrag, GUTTER_W};
 
 use super::card::Spot;
 use super::{BODY, COLS, conflict, ts};
@@ -24,19 +24,54 @@ use crate::state::Teams;
 
 pub(crate) const DRAFT_SLOT: &str = "cal-draft-slot";
 
+/// One set of column edges for the header, all-day band, events and
+/// pointer. A Week runs Sunday to Saturday. Only when both ends are
+/// empty do they each take 45% of a weekday's width.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    days: i64,
+    width: f32,
+    narrow_weekend: bool,
+}
+
+impl Columns {
+    fn fraction(self, edge: i64) -> f32 {
+        const WEEKEND: f32 = 0.45;
+        if self.narrow_weekend && (1..7).contains(&edge) {
+            (WEEKEND + (edge - 1) as f32) / (5.0 + 2.0 * WEEKEND)
+        } else {
+            edge as f32 / self.days as f32
+        }
+    }
+
+    fn share(self, day: i64) -> f32 {
+        self.fraction(day + 1) - self.fraction(day)
+    }
+
+    pub(super) fn left(self, day: i64) -> f32 {
+        self.width * self.fraction(day)
+    }
+
+    pub(super) fn at(self, x: f32) -> Option<usize> {
+        (0..self.days).find(|&i| x >= self.left(i) && x < self.left(i + 1)).map(|i| i as usize)
+    }
+}
+
 /// The time grid of `days` columns from `start`.
 pub fn view(s: &Teams, start: NaiveDate, days: i64, cx: &mut Cx<Teams>) -> El {
     let t = Look::current();
     let today = s.ui.cal.today();
-    let cols_w = cx.layout_size(COLS).map_or(0.0, |[w, _]| w);
+    let width = cx.layout_size(COLS).map_or(0.0, |[w, _]| w);
+    let narrow_weekend = days == 7 && [start, start + Duration::days(6)].into_iter().all(|day| cal::events_on(&s.m.read().calendar.events, day).is_empty());
+    let layout = Columns { days, width, narrow_weekend };
     let body = col().key(BODY).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(
-        row().key("cal-grid").w_full().items_start().child(gutter(s, start, days, &t)).child(columns(s, start, days, cols_w, &t)),
+        row().key("cal-grid").w_full().items_start().child(gutter(s, start, days, &t)).child(columns(s, start, layout, &t)),
     );
     // Middle-click autoscroll, as the other long lists have it (no
     // scrollbar, as the GPUI app's grid has none: its offset is watched).
     let surface = crate::scrollbar::Surface::CalendarGrid;
     let body = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, body));
-    col().key("calendar").w_full().grow(1.0).min_h(0.0).child(header(start, days, today, &t)).children(all_day(s, start, days, &t)).child(body)
+    col().key("calendar").w_full().grow(1.0).min_h(0.0).child(header(start, layout, today, &t)).children(all_day(s, start, layout, &t)).child(body)
 }
 
 /// A hairline `w` × `h` at `(left, top)`.
@@ -46,9 +81,9 @@ fn line(left: f32, top: f32, w: f32, h: f32, color: rune::Color) -> El {
 
 /// The days' names and dates: today's name in the accent and its date a
 /// filled circle; the dates of days gone by dimmed.
-fn header(start: NaiveDate, days: i64, today: NaiveDate, t: &Look) -> El {
-    let mut header = row().key("cal-days").w_full().child(el().w(GUTTER_W));
-    for i in 0..days {
+fn header(start: NaiveDate, layout: Columns, today: NaiveDate, t: &Look) -> El {
+    let mut cells = row().grow(1.0).min_w(0.0);
+    for i in 0..layout.days {
         let day = start + Duration::days(i);
         let is_today = day == today;
         let name = text(day.format("%a").to_string()).font(ts(11.0, if is_today { 600.0 } else { 400.0 })).color(if is_today { t.accent_text } else { t.tertiary });
@@ -62,14 +97,16 @@ fn header(start: NaiveDate, days: i64, today: NaiveDate, t: &Look) -> El {
         let date = col().key(format!("cal-date-{i}")).size(30.0, 30.0).radius(15.0).center().child(text(day.format("%-d").to_string()).font(ts(16.0, 600.0)).color(ink));
         // Today is its date's filled circle (and the now line), no tint or
         // bar besides: the events keep the colour.
-        let cell = col().key(format!("cal-day-{i}")).grow(1.0).min_w(0.0).items_center().py(8.0).gap(1.0).child(name).child(if is_today { date.fill(t.accent) } else { date });
-        header = header.child(cell);
+        let cell = col().key(format!("cal-day-{i}")).w_frac(layout.share(i)).min_w(0.0).items_center().py(8.0).gap(1.0).child(name).child(if is_today { date.fill(t.accent) } else { date });
+        cells = cells.child(cell);
     }
+    let header = row().key("cal-days").w_full().child(el().w(GUTTER_W)).child(cells);
     col().w_full().child(header).child(el().w_full().h(1.0).fill(t.border))
 }
 
 /// The all-day band, when any all-day event falls in the days shown.
-fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
+fn all_day(s: &Teams, start: NaiveDate, layout: Columns, t: &Look) -> Option<El> {
+    let days = layout.days;
     let m = s.m.read();
     let (bars, lanes) = cal::all_day_bars(&m.calendar.events, start, days);
     if bars.is_empty() {
@@ -81,27 +118,28 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
     let mut band = col().key("allday-band").grow(1.0).min_w(0.0).h(cal::all_day_band_h(lanes, folded));
     // The columns' dividers, under the bars.
     let mut dividers = row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert();
-    for _ in 0..days {
-        let strip = row().grow(1.0).h_full().justify_end().child(el().w(1.0).h_full().fill(t.border));
+    for i in 0..days {
+        let strip = row().w_frac(layout.share(i)).h_full().justify_end().child(el().w(1.0).h_full().fill(t.border));
         dividers = dividers.child(strip);
     }
     band = band.child(dividers);
     for bar in bars.iter().filter(|b| !folded || b.lane < ALLDAY_MAX_LANES) {
-        let span = (bar.last - bar.first + 1) as f32 / days as f32;
+        let left = layout.fraction(bar.first);
+        let span = layout.fraction(bar.last + 1) - left;
         let key = format!("eva-{}-{}", bar.event.id, bar.first);
         let chip = super::card::all_day_chip(s, bar.event, bar.before, bar.after, &key, t);
         band = band.child(
             row()
                 .pin(Some(0.0), Some(2.0 + bar.lane as f32 * ALLDAY_ROW_H), Some(0.0), None)
                 .h(ALLDAY_ROW_H - 2.0)
-                .child(el().w_frac(bar.first as f32 / days as f32))
+                .child(el().w_frac(left))
                 .child(col().w_frac(span).h_full().px(2.0).child(chip)),
         );
     }
     if folded {
         let mut more = row().pin(Some(0.0), Some(2.0 + ALLDAY_MAX_LANES as f32 * ALLDAY_ROW_H), Some(0.0), None).h(ALLDAY_ROW_H - 2.0);
         for (i, n) in hidden.iter().enumerate() {
-            let cell = col().key(format!("allday-more-{i}")).grow(1.0).min_w(0.0).h_full().px(2.0);
+            let cell = col().key(format!("allday-more-{i}")).w_frac(layout.share(i as i64)).min_w(0.0).h_full().px(2.0);
             more = more.child(if *n > 0 {
                 cell.child(
                     Button::new(format!("+{n}"))
@@ -131,32 +169,43 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
     Some(col().w_full().child(row().w_full().items_start().child(label).child(band)).child(el().w_full().h(1.0).fill(t.border)))
 }
 
-/// The hour labels down the left, each on its line (midnight's goes
-/// without), and the time now as a pill where the now line crosses.
+/// The minute being moved, or both ends when drawing a new event.
+fn drag_times(drag: &CalDrag) -> Vec<i64> {
+    match drag {
+        CalDrag::Move { moved: true, start, .. } | CalDrag::Resize { top: true, start, .. } => vec![cal::minutes_into(start.date(), *start)],
+        CalDrag::Resize { top: false, start, end, .. } => vec![cal::minutes_into(start.date(), *end)],
+        CalDrag::Create { anchor_min, cur_min, .. } if anchor_min != cur_min => {
+            drag.blocked_out().map(|(_, a, b)| vec![a, b]).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The hour labels down the left give way to the current time and the
+/// times being dragged. The drag wins where those would overlap.
 fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
     let hour_h = s.hour_h();
     let mut gutter = col().key("cal-gutter").w(GUTTER_W).h(24.0 * hour_h);
     let now = s.ui.cal.now;
-    let now_shown = (0..days).any(|i| start + Duration::days(i) == now.date());
-    let frac = cal::hour_of(now.time());
-    // (An hour's label gives way to the time-now pill where they would meet.)
-    for h in (1..24u32).filter(|h| !(now_shown && (*h as f32 - frac).abs() < 0.25)) {
+    let times = s.ui.cal.drag.as_ref().map(drag_times).unwrap_or_default();
+    let at = |minute: i64| (minute as f32 / 60.0 * hour_h).clamp(9.0, 24.0 * hour_h - 9.0);
+    let near_drag = |y: f32| times.iter().any(|m| (at(*m) - y).abs() < 18.0);
+    let now_y = cal::hour_of(now.time()) * hour_h;
+    let now_shown = (0..days).contains(&(now.date() - start).num_days()) && !near_drag(now_y);
+    for h in 1..24u32 {
+        let y = h as f32 * hour_h;
+        if near_drag(y) || (now_shown && (y - now_y).abs() < 0.25 * hour_h) {
+            continue;
+        }
         gutter = gutter.child(text(cal::format_hour(h)).font(ts(10.0, 400.0)).color(t.tertiary).pin(None, Some(h as f32 * hour_h - 7.0), Some(8.0), None));
     }
-    // The time now, as a pill on the axis where the line crosses, filled
-    // in the line's own colour.
+    let pill = |y: f32| row().pin(None, Some(y - 9.0), Some(4.0), None).px(5.0).h(18.0).radius(4.0).items_center();
     if now_shown {
-        gutter = gutter.child(
-            row()
-                .key("cal-now-pill")
-                .pin(None, Some(frac * hour_h - 9.0), Some(4.0), None)
-                .px(5.0)
-                .h(18.0)
-                .radius(4.0)
-                .fill(t.accent)
-                .items_center()
-                .child(text(now.format("%-I:%M").to_string()).font(ts(10.0, 600.0)).color(t.on_accent)),
-        );
+        gutter = gutter.child(pill(now_y).key("cal-now-pill").fill(t.accent).child(text(now.format("%-I:%M").to_string()).font(ts(10.0, 600.0)).color(t.on_accent)));
+    }
+    for (i, minute) in times.into_iter().enumerate() {
+        let label = cal::at_minute(start, minute).format("%-I:%M").to_string();
+        gutter = gutter.child(pill(at(minute)).fill(t.text).child(text(label).key(format!("cal-drag-time-{i}")).font(ts(10.0, 600.0)).color(t.canvas)));
     }
     gutter
 }
@@ -164,19 +213,20 @@ fn gutter(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> El {
 /// The day columns: the hatching, the hour lines, the events, the window
 /// being blocked out and the now line. A press on empty time begins
 /// blocking out a window.
-fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El {
+fn columns(s: &Teams, start: NaiveDate, layout: Columns, t: &Look) -> El {
     let hour_h = s.hour_h();
     let m = s.m.read();
-    let colw = if days > 0 { cols_w / days as f32 } else { 0.0 };
-    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * hour_h).on_drag(|s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_empty_time(d, tx.mods().alt));
+    let days = layout.days;
+    let cols_w = layout.width;
+    let mut cols = row().key(COLS).grow(1.0).min_w(0.0).h(24.0 * hour_h).on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.drag_on_empty_time(layout, d, tx.mods().alt));
     // (Today is its date's circle and the now line: no tint down the column.)
     // Outside the working week, hatched.
-    if let Some(work) = &s.m.read().calendar.work {
+    if let Some(work) = &m.calendar.work {
         for i in 0..days {
             let day = start + Duration::days(i);
             for (n, (from, to)) in cal::off_hours(work, day).into_iter().enumerate() {
                 let top = from as f32 / 60.0 * hour_h;
-                cols = cols.child(super::hatch::stretch(t, format!("cal-off-{i}-{n}"), i as f32 * colw, top, colw, (to - from) as f32 / 60.0 * hour_h));
+                cols = cols.child(super::hatch::stretch(t, format!("cal-off-{i}-{n}"), layout.left(i), top, layout.share(i) * cols_w, (to - from) as f32 / 60.0 * hour_h));
             }
         }
     }
@@ -186,7 +236,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
         cols = cols.child(line(0.0, h as f32 * hour_h + hour_h / 2.0, cols_w, 1.0, t.border.alpha(t.border.a * 0.4)));
     }
     for i in 1..=days {
-        cols = cols.child(line(i as f32 * colw - 1.0, 0.0, 1.0, 24.0 * hour_h, t.border));
+        cols = cols.child(line(layout.left(i) - 1.0, 0.0, 1.0, 24.0 * hour_h, t.border));
     }
     // The now line, across today alone and under its cards: a card it
     // crosses draws it again over its own ground and under its words, so
@@ -196,16 +246,28 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
     let today = (0..days).find(|i| start + Duration::days(*i) == now.date());
     let now_y = cal::hour_of(now.time()) * hour_h;
     if let Some(i) = today {
-        cols = cols.child(el().key("cal-now").pin(Some(i as f32 * colw), Some(now_y), None, None).size(colw, 2.0).fill(t.accent).inert());
+        cols = cols.child(el().key("cal-now").pin(Some(layout.left(i)), Some(now_y), None, None).size(layout.share(i) * cols_w, 2.0).fill(t.accent).inert());
     }
-    // An event being stretched or carried shows where it is going.
-    let in_flight = s.ui.cal.drag.as_ref().and_then(|d| d.in_flight()).map(|(id, a, b)| (id.to_owned(), a, b));
+    // Leave the original slot visible behind the event being dragged.
+    let in_flight = s.ui.cal.drag.as_ref().and_then(CalDrag::in_flight);
+    if let Some(CalDrag::Resize { original: (from, to), .. } | CalDrag::Move { original: (from, to), .. }) = &s.ui.cal.drag
+        && let Some((id, ..)) = in_flight
+        && let Some(event) = m.calendar.events.iter().find(|e| e.id == id)
+    {
+        let i = (from.date() - start).num_days();
+        if (0..days).contains(&i) {
+            let top = cal::hour_of(from.time()) * hour_h;
+            let height = ((*to - *from).num_minutes() as f32 / 60.0 * hour_h).max(cal::CARD_MIN_H);
+            cols = cols.child(super::card::origin(event, layout.left(i), top, layout.share(i) * cols_w, height, t));
+        }
+    }
     for i in 0..days {
         let day = start + Duration::days(i);
+        let colw = layout.share(i) * cols_w;
         let mut on_day = cal::events_on(&m.calendar.events, day);
-        let moving = in_flight.as_ref().and_then(|(id, a, b)| {
-            on_day.retain(|e| e.id != *id);
-            (a.date() == day).then(|| m.calendar.events.iter().find(|e| e.id == *id)).flatten().map(|e| teams_model::EventVm {
+        let moving = in_flight.and_then(|(id, a, b)| {
+            on_day.retain(|e| e.id != id);
+            (a.date() == day).then(|| m.calendar.events.iter().find(|e| e.id == id)).flatten().map(|e| teams_model::EventVm {
                 start: a.and_local_timezone(chrono::Local).single(),
                 end: b.and_local_timezone(chrono::Local).single(),
                 ..e.clone()
@@ -223,14 +285,14 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
         let drawing = s.ui.cal.drag.as_ref().and_then(|d| d.blocked_out()).is_some_and(|(c, ..)| c == i as usize);
         let blocks = if !drawing && conflict::stacks(&laid, colw) { conflict::blocks(&laid) } else { Vec::new() };
         for (n, block) in blocks.iter().enumerate() {
-            cols = cols.child(block.view(i as usize, n, colw, hour_h, t));
+            cols = cols.child(block.view(i as usize, n, layout.left(i), colw, hour_h, t));
         }
         // (The card the keyboard is on, or whose sheet is open, is drawn
         // last: its ring stands over its neighbours.)
         let mut on_top: Vec<El> = Vec::new();
         let mut stacked = vec![0usize; blocks.len()];
         for &(lane, lanes, (sf, ef, e)) in &laid {
-            let active = in_flight.as_ref().is_some_and(|(id, ..)| *id == e.id);
+            let active = in_flight.is_some_and(|(id, ..)| id == e.id);
             let room = match (days >= 7, lanes) {
                 // Side by side with room to read: a card as any other.
                 (_, 2..) if colw / (lanes as f32) >= conflict::SIDE_BY_SIDE_MIN_W => cal::Room::Narrow,
@@ -251,7 +313,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
                 }
                 None => Spot { top: sf * hour_h, height: ((ef - sf) * hour_h).max(cal::CARD_MIN_H), lane, lanes, room, width: colw / lanes.max(1) as f32, conflict: None, picked, shares_time },
             };
-            let card = super::card::timed(s, e, at, i as usize, colw, active, t);
+            let card = super::card::timed(s, e, at, i as usize, layout, active, t);
             if picked {
                 on_top.push(card);
             } else {
@@ -267,7 +329,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             cols = cols.child(
                 col()
                     .key("cal-blocking")
-                    .pin(Some(i as f32 * colw + 2.0), Some(a as f32 / 60.0 * hour_h), None, None)
+                    .pin(Some(layout.left(i) + 2.0), Some(a as f32 / 60.0 * hour_h), None, None)
                     .size((colw - 4.0).max(0.0), (b - a) as f32 / 60.0 * hour_h)
                     .radius(5.0)
                     .fill(t.accent.alpha(0.22))
@@ -275,7 +337,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
                     .px(4.0)
                     .py(1.0)
                     .inert()
-                    .child(text(label).font(ts(11.0, 600.0)).color(t.text)),
+                    .child(text(label).font(ts(11.0, 600.0)).color(t.text).truncate()),
             );
         }
     }
@@ -289,8 +351,8 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
             let label = format!("{} – {}", from.format("%-I:%M %p"), to.format("%-I:%M %p"));
             cols = cols.child(
                 col().key(DRAFT_SLOT)
-                    .pin(Some(column as f32 * colw + 2.0), Some(top), None, None)
-                    .size((colw - 4.0).max(0.0), height)
+                    .pin(Some(layout.left(column) + 2.0), Some(top), None, None)
+                    .size((layout.share(column) * cols_w - 4.0).max(0.0), height)
                     .radius(5.0).fill(t.accent.alpha(0.22)).border(1.0, t.accent).px(4.0).py(1.0).inert()
                     .child(text(label).font(ts(11.0, 600.0)).color(t.text).truncate()),
             );
@@ -298,7 +360,7 @@ fn columns(s: &Teams, start: NaiveDate, days: i64, cols_w: f32, t: &Look) -> El 
     }
     // The now line's dot marks today's column, over its cards.
     if let Some(i) = today {
-        cols = cols.child(el().key("cal-now-dot").pin(Some(i as f32 * colw - 3.0), Some(now_y - 3.0), None, None).size(8.0, 8.0).radius(4.0).fill(t.accent).inert());
+        cols = cols.child(el().key("cal-now-dot").pin(Some(layout.left(i) - 3.0), Some(now_y - 3.0), None, None).size(8.0, 8.0).radius(4.0).fill(t.accent).inert());
     }
     cols
 }
@@ -309,20 +371,15 @@ impl Teams {
     /// stretches it, and the release opens the new event's form for it
     /// (half an hour at least). A second click opens the default half hour
     /// on release, so the opening click cannot dismiss the form.
-    fn drag_on_empty_time(&mut self, d: &mut Drag, fine: bool) {
+    fn drag_on_empty_time(&mut self, layout: Columns, d: &mut Drag, fine: bool) {
         let step = if fine { cal::DRAG_STEP_FINE } else { cal::DRAG_STEP };
         let (start, _) = self.ui.cal.range();
-        let days = self.ui.cal.view.columns();
-        if days <= 0 || d.w <= 0.0 {
-            return;
-        }
-        let colw = d.w / days as f32;
         let hour_h = self.hour_h();
         match d.phase {
             Phase::Down if d.clicks <= 2 => {
-                let col = ((d.x / colw).floor().max(0.0) as i64).min(days - 1);
-                let day = start + Duration::days(col);
-                self.ui.cal.drag = Some(cal::CalDrag::create(col as usize, day, cal::minute_at_h(d.y, hour_h)));
+                let Some(col) = layout.at(d.x) else { return };
+                let day = start + Duration::days(col as i64);
+                self.ui.cal.drag = Some(cal::CalDrag::create(col, day, cal::minute_at_h(d.y, hour_h)));
             }
             Phase::Down => {}
             Phase::Move => {
