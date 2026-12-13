@@ -144,6 +144,75 @@ fn a_push_appended_since_the_last_page_is_not_cached_as_a_settled_page() {
 }
 
 #[test]
+fn a_direct_chat_preview_cannot_outlive_an_authoritative_refresh() {
+    for replacement in [vec![], vec![message_json(NEW_ID + 1, "fx-tomas", "Only this remains")]] {
+        let mut s = fixtures();
+        s.open(Pane::Main, TOMAS, None);
+        s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID, "fx-tomas", "Removed")])));
+        s.open(Pane::Main, MIRA, None);
+        s.open(Pane::Main, TOMAS, None);
+        let ids = |s: &Teams| s.m.read().panes[0].conv.as_ref().expect("open").messages().iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&s), [NEW_ID.to_string()]);
+        let expected = replacement.iter().map(|m| m["id"].as_str().expect("message id").to_owned()).collect::<Vec<_>>();
+        let mut latest = page(replacement);
+        latest.backward_link = None;
+        s.on_page(Pane::Main, TOMAS, false, Ok(latest));
+        assert_eq!(ids(&s), expected, "the previous page is just a preview");
+    }
+}
+
+#[test]
+fn a_direct_chat_refresh_keeps_new_pushes_and_pending_sends_but_drops_the_preview() {
+    let mut s = fixtures();
+    s.m.write().me = fixture_me();
+    s.open(Pane::Main, TOMAS, None);
+    s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID, "fx-tomas", "Removed")])));
+    s.composer_mut(Pane::Main).set_text("My draft");
+    s.open(Pane::Main, MIRA, None);
+    s.open(Pane::Main, TOMAS, None);
+    assert_eq!(s.composer(Pane::Main).text(), "My draft");
+    s.svc.offline_mode = teams_core::api::Mode::Live;
+    assert!(s.send_now(Pane::Main));
+    s.on_pushes(vec![push(TOMAS, NEW_ID + 1, "fx-tomas", "<p>Unedited</p>"), push(TOMAS, NEW_ID + 2, "fx-tomas", "<p>Pushed</p>")]);
+    s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID + 1, "fx-tomas", "Edited")])));
+    let m = s.m.read();
+    let rows = m.panes[0].conv.as_ref().expect("open").messages();
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].html.contains("Edited"));
+    assert!(rows[1].html.contains("Pushed"));
+    assert!(rows[2].pending && rows[2].html.contains("My draft"));
+}
+
+#[test]
+fn a_direct_chat_refresh_missing_a_new_push_is_not_itself_a_settled_page() {
+    let mut s = fixtures();
+    s.open(Pane::Main, TOMAS, None);
+    s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID, "fx-tomas", "Removed")])));
+    s.open(Pane::Main, MIRA, None);
+    s.open(Pane::Main, TOMAS, None);
+    s.on_pushes(vec![push(TOMAS, NEW_ID + 2, "fx-tomas", "<p>New push</p>")]);
+    s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID + 1, "fx-tomas", "Older response")])));
+    assert_eq!(s.m.read().panes[0].conv.as_ref().expect("open").messages().len(), 2);
+    s.open(Pane::Main, MIRA, None);
+    s.open(Pane::Main, TOMAS, None);
+    assert!(s.m.read().panes[0].conv.as_ref().expect("open").messages().is_empty());
+}
+
+#[test]
+fn a_direct_chat_changed_while_open_cannot_be_reused_after_an_empty_delta() {
+    let mut s = fixtures();
+    s.m.write().me = fixture_me();
+    s.open(Pane::Main, TOMAS, None);
+    s.on_page(Pane::Main, TOMAS, false, Ok(page(vec![message_json(NEW_ID, "fx-tomas", "Stale")])));
+    let changed = chat_json(TOMAS, "fx-tomas", "Tobias Lindgren", NEW_ID + 1, false);
+    s.on_updates(false, Ok(updates(json!({"chats": [changed], "teams": [], "metadata": {"syncToken": "t2"}}))));
+    s.on_page(Pane::Main, TOMAS, true, Ok(page(vec![])));
+    s.open(Pane::Main, MIRA, None);
+    s.open(Pane::Main, TOMAS, None);
+    assert!(s.m.read().panes[0].conv.as_ref().expect("open").messages().is_empty());
+}
+
+#[test]
 fn a_new_message_moves_its_chat_to_the_top_as_unread() {
     let mut rt = window();
     assert_ne!(recent_rows(&rt).first().map(String::as_str), Some(TOMAS));

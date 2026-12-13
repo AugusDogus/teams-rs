@@ -49,6 +49,7 @@ impl Teams {
             return;
         }
         let delta = if silent { conv.net.sync.clone() } else { None };
+        let opened_at = conv.net.opened_at;
         drop(g);
         let is_delta = delta.is_some();
         let conv_id = id.clone();
@@ -59,7 +60,7 @@ impl Teams {
                     None => client.get_messages_page(&id, PAGE).await,
                 }
             },
-            move |s: &mut Teams, result, _| s.on_page(pane, &conv_id, is_delta, result),
+            move |s: &mut Teams, result, _| s.same_visit(pane, opened_at) && s.on_page(pane, &conv_id, is_delta, result),
         );
         if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.fetch = Fetch::Busy;
@@ -67,6 +68,10 @@ impl Teams {
         if sent && !silent {
             self.begin_loading_conv(pane);
         }
+    }
+
+    fn same_visit(&self, pane: Pane, opened_at: u64) -> bool {
+        self.m.read().panes[pane.ix()].conv.as_ref().is_some_and(|c| c.net.opened_at == opened_at)
     }
 
     /// A page of `conv_id`'s messages for `pane` (`delta`: only what
@@ -123,12 +128,17 @@ impl Teams {
                     }
                 }
                 let newer = newest(conv) != before;
+                let shown = conv.messages().len();
                 if !delta {
-                    log::info!("{conv_id}: newest page loaded ({count} messages from the service, {} shown)", conv.messages().len());
+                    log::info!("{conv_id}: newest page loaded ({count} messages from the service, {shown} shown)");
                 }
+                // A delta updates only the rows it names. It cannot make
+                // an invalidated or locally edited page safe to reuse.
+                let rev = g.panes[pane.ix()].rev;
                 g.panes[pane.ix()].rev += 1;
                 if pane == Pane::Main {
-                    g.sync.main_page_rev = Some(g.panes[pane.ix()].rev);
+                    let settled = if delta { g.sync.main_page_rev == Some(rev) } else { shown == count };
+                    g.sync.main_page_rev = settled.then_some(rev + 1);
                 }
                 drop(g);
                 self.after_messages(pane);
@@ -161,17 +171,17 @@ impl Teams {
     /// The reader is near the top of what is loaded: ask for the page of
     /// history before it.
     pub fn load_older(&mut self, pane: Pane) {
-        let (url, conv_id) = {
+        let (url, conv_id, opened_at) = {
             let mut g = self.m.write();
             let Some(conv) = g.conv_mut(pane) else { return };
             // Nothing before it, or already on its way.
             let Older::Next(url) = conv.net.older.clone() else { return };
-            (url, conv.id.clone())
+            (url, conv.id.clone(), conv.net.opened_at)
         };
         let link = url.clone();
         let sent = self.svc.spawn(
             move |client| async move { client.get_messages_delta(&url).await },
-            move |s: &mut Teams, result, _| s.on_older(pane, &conv_id, link, result),
+            move |s: &mut Teams, result, _| s.same_visit(pane, opened_at) && s.on_older(pane, &conv_id, link, result),
         );
         if let Some(conv) = self.m.write().conv_mut(pane).filter(|_| sent) {
             conv.net.older = Older::Loading;
@@ -413,6 +423,15 @@ fn merge_page(conv: &mut OpenConv, delta: bool, mut fresh: Vec<MessageVm>) {
     };
     if delta {
         fresh = merge_message_delta(std::mem::take(&mut existing), fresh);
+    } else if let Some(pushes) = conv.net.preview_pushes.take() {
+        // Replace the preview even when the service now has no messages.
+        // Keep only in-flight sends and pushes absent from this response.
+        for row in existing.drain(..) {
+            if row.pending || (pushes.contains(&row.id) && !fresh.iter().any(|m| m.id == row.id)) {
+                fresh.push(row);
+            }
+        }
+        fresh.sort_by_key(|m| m.id.parse::<i64>().unwrap_or(i64::MAX));
     }
     let merged = if existing.is_empty() {
         fresh

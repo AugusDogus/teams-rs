@@ -84,9 +84,9 @@ impl Teams {
     /// populated sidebar.
     fn apply_updates(&mut self, cold: bool, updates: UpdatesResponse) -> bool {
         {
-            let sync = &mut self.m.write().sync;
-            sync.previous_direct.take_if(|(id, _)| cold || updates.chats.iter().any(|chat| chat.id == *id));
-            let u = &mut sync.updates;
+            let mut model = self.m.write();
+            model.invalidate_direct(|id| cold || updates.chats.iter().any(|chat| chat.id == id));
+            let u = &mut model.sync.updates;
             if let Some(token) = updates.metadata.sync_token.clone() {
                 u.token = Some(token);
             }

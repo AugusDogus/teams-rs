@@ -121,6 +121,39 @@ async fn wait_for(rt: &mut rune::Runtime<Teams>, what: &str, done: impl Fn(&rune
 }
 
 #[tokio::test]
+async fn a_direct_chat_page_for_a_previous_visit_cannot_replace_the_current_one() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let size = (640.0, 480.0);
+    let app = rune::App::new(rune::AppSpec::new("Chat", size, testing::fixtures, |_, _| rune::el()));
+    let handle = tokio::runtime::Handle::current();
+    let online = Online::new(app.handle(), handle.clone(), client.into(), Role::Observer { live_refused: None });
+    let state = testing::fixtures().online(testing::fixture_me(), online);
+    let mut rt = app.init(move || state).headless_runtime(size, rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let chat = "19:fx-me_fx-tomas@unq.gbl.spaces";
+    rt.update(|s, _| {
+        s.open(Pane::Main, chat, None);
+        s.load_messages(Pane::Main, false);
+        s.open(Pane::Main, DESIGN_REVIEW, None);
+        s.open(Pane::Main, chat, None);
+    });
+    let path = "/api/chatsvc/amer/v1/users/ME/conversations/19%3Afx-me_fx-tomas%40unq.gbl.spaces/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=50&startTime=1";
+    service.answer("GET", path, "200 OK", r#"{"messages":[{"id":"2","type":"Message","messagetype":"Text","content":"Stale"}]}"#).await;
+    // This runtime drives only the outstanding request. Wait until its
+    // reply has been posted to Rune, then drain the frame queue.
+    timeout(WAIT, async {
+        while handle.metrics().num_alive_tasks() > 0 {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("the old request completed");
+    rt.frame(1.0 / 60.0);
+    let m = rt.state.m.read();
+    let conv = m.panes[0].conv.as_ref().expect("open");
+    assert_eq!(conv.id, chat);
+    assert!(conv.messages().is_empty(), "a previous visit's result was applied");
+}
+
+#[tokio::test]
 async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     let (service, client) = Service::start(Mode::Live).await;
     let mut state = testing::fixtures();

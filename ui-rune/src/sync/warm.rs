@@ -15,7 +15,7 @@ use teams_model::sync::{PAGE, backfill_wanted, prefetch_candidates, preview_sour
 use teams_model::vm::build_message_list;
 
 use crate::services::{Cache, Snapshot};
-use crate::state::{History, Model, OpenConv, Teams};
+use crate::state::{History, Model, OpenConv, Pane, Teams};
 
 impl super::SyncState {
     pub(crate) fn take_previous_direct(&mut self, chat: &str) -> Option<Vec<teams_model::MessageVm>> {
@@ -24,6 +24,15 @@ impl super::SyncState {
 }
 
 impl Model {
+    /// Activity can arrive before we leave a chat or after it enters the
+    /// cache. Invalidate either copy before it can be reused.
+    pub(super) fn invalidate_direct(&mut self, changed: impl Fn(&str) -> bool) {
+        self.sync.previous_direct.take_if(|(id, _)| changed(id));
+        if self.open_id(Pane::Main).is_some_and(changed) {
+            self.sync.main_page_rev = None;
+        }
+    }
+
     /// Going straight back to a direct chat can reuse its page while a
     /// fresh one loads, even when this window may not write the disk cache.
     /// Move the rows rather than cloning them. Larger histories, channel
@@ -38,6 +47,7 @@ impl Model {
             && net.fetch == super::Fetch::Idle
             && !rows.is_empty()
             && rows.len() <= PAGE as usize
+            && !id.starts_with("48:")
             && !rows.iter().any(|row| row.pending)
             && !self.panes.iter().any(|p| p.conv.as_ref().is_some_and(|c| c.id == id))
             && self.sidebar.find(&id).is_some_and(|chat| chat.user_id.is_some())

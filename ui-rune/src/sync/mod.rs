@@ -116,6 +116,12 @@ impl Fetch {
 /// An open conversation's loads from the service.
 #[derive(Default)]
 pub struct ConvNet {
+    /// Opening revision of this visit. A reply to an earlier visit to
+    /// the same chat must not settle the current request.
+    pub(crate) opened_at: u64,
+    /// While showing a temporary direct-chat page, keep track of pushes
+    /// that landed after it opened. They may be newer than the refresh.
+    pub(crate) preview_pushes: Option<HashSet<String>>,
     /// The newest page, a delta, or a channel's posts.
     pub fetch: Fetch,
     /// The last page's `syncState`: a silent refresh asks only for what

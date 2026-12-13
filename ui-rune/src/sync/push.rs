@@ -68,7 +68,7 @@ impl Teams {
     fn on_push(&mut self, ev: TrouterEvent, burst: &mut Burst) {
         let conv = ev.conversation_id;
         if matches!(ev.kind, PushKind::Message(_) | PushKind::Update) {
-            self.m.write().sync.take_previous_direct(&conv);
+            self.m.write_here().invalidate_direct(|id| id == conv);
         }
         // The activity feed is a conversation of its own: a push on it is a
         // new activity (or one read elsewhere), which the sidebar's stack
@@ -120,7 +120,7 @@ impl Teams {
                 burst.rows |= self.note_read_elsewhere(&conv, last_read_id);
             }
             PushKind::Connected { surl } => {
-                self.m.write().sync.previous_direct = None;
+                self.m.write_here().invalidate_direct(|_| true);
                 // Whatever was sent while the channel was down is only to be
                 // had by asking; presence is subscribed to afresh.
                 log::info!("push channel connected: asking what changed meanwhile");
@@ -211,6 +211,9 @@ impl Teams {
         };
         if list.iter().any(|m| m.id == vm.id) {
             return;
+        }
+        if let Some(pushes) = &mut conv.net.preview_pushes {
+            pushes.insert(vm.id.clone());
         }
         // Ours, sent from this box: the copy takes its pending row's place
         // (the page that settles it is still on its way, and both drawn

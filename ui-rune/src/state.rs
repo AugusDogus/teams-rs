@@ -414,7 +414,7 @@ impl Teams {
         let messages = Cache::messages_file(id);
         let replies = Cache::threads_file(id);
         let recent = self.m.write().sync.take_previous_direct(id);
-        let direct = recent.is_some();
+        let preview_pushes = recent.as_ref().map(|_| Default::default());
         let pending = |name: &str| self.svc.writer().and_then(|writer| writer.pending(name));
         let history = match pending(&messages).as_deref() {
             Some(Snapshot::Messages(page)) => History::Known(page.clone()),
@@ -422,7 +422,7 @@ impl Teams {
         };
         let threads = match pending(&replies).as_deref() {
             Some(Snapshot::Threads(threads)) => threads.clone(),
-            _ if direct => HashMap::new(),
+            _ if preview_pushes.is_some() => HashMap::new(),
             _ => self.svc.cache.load(&replies).unwrap_or_default(),
         };
         // Opened unread: where it was read to, for the "New messages" line.
@@ -431,7 +431,8 @@ impl Teams {
         {
             let mut m = self.m.write();
             let p = &mut m.panes[pane.ix()];
-            let old = p.conv.replace(OpenConv { id: id.to_owned(), title, history, threads, net: ConvNet::default(), unread_after, reads });
+            let net = ConvNet { opened_at: p.rev + 1, preview_pushes, ..Default::default() };
+            let old = p.conv.replace(OpenConv { id: id.to_owned(), title, history, threads, net, unread_after, reads });
             let rev = p.rev;
             p.rev += 1;
             if pane == Pane::Main {
