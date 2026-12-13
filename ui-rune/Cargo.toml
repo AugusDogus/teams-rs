@@ -137,8 +137,10 @@ opt-level = 1
 opt-level = 2
 debug = false
 
+# The pinned nightly sometimes reuses an invalid Send obligation for the
+# video pump on incremental builds. Keep dependency caches enabled.
 [profile.release.package.teams-rune]
-incremental = true
+incremental = false
 codegen-units = 256
 rustflags = ["-Clto=off"]
 
@@ -163,6 +165,7 @@ codegen-units = 256
 rustflags = ["-Clto=off"]
 
 [profile.dev.package.teams-rune]
+incremental = false
 opt-level = 0
 debug = "line-tables-only"
 
