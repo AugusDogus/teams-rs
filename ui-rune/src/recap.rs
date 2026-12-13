@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, El, Key, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use teams_core::util::{FileCard, RecordingCard, VttCue, parse_vtt};
 use teams_model::MessageVm;
 
@@ -232,6 +232,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let t = Look::current();
     let k = &t.kit;
     let card = &r.card;
+    let width = (size[0] - 48.0).clamp(320.0, 1140.0);
     let href = card.href.clone();
     let open_in_browser = move |_: &mut Teams, tx: &mut Tx| {
         if let Err(e) = tx.open_url(&href) {
@@ -239,7 +240,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         }
     };
     // The thumbnail under a play badge: a press plays it in the browser.
-    let mut player = col().key("recap-player").role("button").label("Watch in browser").w_full().h(420.0).radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
+    let mut player = col().key("recap-player").role("button").label("Watch in browser").w_full().grow(1.0).min_h(0.0).max_h(420.0).radius(k.radius.lg).clip_rounded(k.radius.lg).fill(k.c.black).center();
     match card.thumbnail_id.as_ref().and_then(|id| s.m.read().media.picture(&Pic::RecordingThumb(id.clone()))) {
         Some(p) => player = player.child(el().role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p.pixels(), SurfaceFit::Fit)),
         None => player = player.child(icon(&icons::VIDEO, 40.0).color(t.ghost)),
@@ -253,13 +254,14 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     };
     let button = |label: &str, glyph: &'static rune::Icon, variant: ButtonVariant| Button::new(label).icon(glyph).variant(variant).control_size(ControlSize::Large);
     let video_side = col()
+        .h_full()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .gap(14.0)
         .child(player)
         .child(
-            row()
+            row().w_full().flex_wrap()
                 .gap(8.0)
                 .child(button("Play here", &icons::PLAY, ButtonVariant::Submit).on_press(move |s: &mut Teams| s.play_recap_here(&c_here)).build(k).key("recap-play"))
                 .child(button("Watch in browser", &icons::VIDEO, ButtonVariant::Neutral).on_press(open_in_browser).build(k).key("recap-watch"))
@@ -285,6 +287,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     }
     let search = TextInput::new(&s.ui.recaps.search)
         .leading_icon(k.glyph.search)
+        .width(None)
         .placeholder("Search transcript")
         .on_edit(|s: &mut Teams| &mut s.ui.recaps.search)
         .on_key(|s: &mut Teams, ev: &rune::KeyEvent, tx: &mut Tx| ev.key == Key::Escape && s.escape(tx))
@@ -306,7 +309,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         )
         .child(search);
     let transcript_side = col()
-        .w(400.0)
+        .w((width * 0.42).clamp(240.0, 400.0))
         .h_full()
         .radius(k.radius.lg)
         .clip_rounded(k.radius.lg)
@@ -319,35 +322,17 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     // within the window.
     let height = 700.0_f32.min(size[1] - 48.0).max(200.0) - 72.0;
     let body = row().key("recap-body").w_full().h(height).px(16.0).pb(16.0).gap(18.0).items_start().child(video_side).child(transcript_side);
-    // The panel as `chrome::Dialog` draws one, but for its title: the
-    // recording's, the names in it drawn as names (blurred in streamer
-    // mode, as the card's), where `chrome::Dialog` takes only words.
-    let title_font = TextStyle { size: 15.0, tracking: -0.13, ..k.ty.ui_medium }.lh(20.0);
-    let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::Ghost).control_size(ControlSize::Regular).label("Close").help("Close").on_press(Teams::dismiss_top_layer).build(k);
-    let header = row()
-        .key("header")
-        .w_full()
-        .padding(16.0)
-        .items_start()
-        .child(col().grow(1.0).min_w(0.0).gap(4.0).child(header_title(s, &card.title, title_font, &t)).child(text(&r.when).font(k.ty.ui.lh(20.0)).color(k.c.text_muted)))
-        .child(close.key("close").size(20.0, 20.0).mt(-2.0).mr(-2.0));
-    let width = 1140.0_f32.min(size[0] - 48.0).max(320.0);
-    let panel = crate::chrome::overlay(&t, col().key("recap").role("dialog").label(t.shown(&card.title).into_owned()).w_full().max_w(width).radius(6.0))
-        .child(header)
+    let title = card.title.clone();
+    let known = t.streamer.then(|| s.known_names(Pane::Main));
+    Some(crate::chrome::Dialog::new("recap", t.shown(&title).into_owned(), Teams::dismiss_top_layer)
+        .width(width)
+        .description(r.when.clone())
+        .title_with(move |font, ink| match known {
+            Some(names) => Look::current().with_names(&names, &title, font, ink, None).shrink(),
+            None => text(title).font(font).color(ink).truncate().shrink(),
+        })
         .child(body)
-        .modal(true, Teams::dismiss_top_layer);
-    let scrim = el().key("recap-scrim").absolute(0.0, 0.0).w_full().h_full().fill(t.scrim);
-    let scrim = if t.glass { scrim.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { scrim };
-    Some(
-        el().key("recap-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .transition(rune::Transition::opacity())
-            .motion(k.motion.overlay)
-            .child(scrim)
-            .child(el().absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel)),
-    )
+        .build(&t))
 }
 
 /// Whether a cue shows for `query` (lower case): its words or speaker
@@ -400,14 +385,4 @@ mod tests {
         assert!(matches(&cue, "harper"));
         assert!(!matches(&cue, "monday"));
     }
-}
-
-/// The recap's title in its header: on one line; in streamer mode with
-/// the known names cut out and drawn as names, blurred, as the card's
-/// title (the GPUI app's `text_with_names`).
-fn header_title(s: &Teams, title: &str, font: TextStyle, t: &Look) -> El {
-    if t.streamer {
-        return t.with_names(&s.known_names(Pane::Main), title, font, t.text, None).shrink();
-    }
-    text(title).font(font).color(t.text).truncate().shrink()
 }

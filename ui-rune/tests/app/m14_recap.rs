@@ -87,3 +87,15 @@ fn downloads_are_held_where_this_copy_writes_no_files() {
     let notice = rt.state.notice_text().unwrap_or_default().to_owned();
     assert!(notice.contains("Sync.vtt wasn't saved"), "{notice}");
 }
+
+#[test]
+fn recap_keeps_video_actions_beside_the_transcript_in_a_small_window() {
+    let mut rt = testing::runtime_sized(recap(), (720.0, 480.0));
+    settle(&mut rt);
+    let [_, top, _, height] = element(&rt, "recap-body").rect;
+    let [transcript, ..] = element(&rt, "recap-search").rect;
+    for key in ["recap-player", "recap-play", "recap-watch", "recap-dl-video"] {
+        let [x, y, w, h] = element(&rt, key).rect;
+        assert!(h > 0.0 && x + w <= transcript && y + h <= top + height, "{key}: {x},{y} {w}x{h}");
+    }
+}

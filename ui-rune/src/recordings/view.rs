@@ -3,7 +3,7 @@
 //! recording's stage, controls and transcript.
 
 use rune::{Color, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Progress as Bar, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, Progress as Bar, SegmentedControl};
 use chrono::Datelike;
 use teams_call::call::record::Entry;
 use teams_call::transcribe::Progress;
@@ -126,20 +126,27 @@ fn list_row(s: &Teams, entry: &Entry, (date, time): (String, String), t: &Look) 
     let details = format!("{} · {with}", short_duration(entry.seconds));
     let label = if t.streamer { teams_model::streamer::scramble(&entry.title) } else { entry.title.clone() };
     let id = entry.id.clone();
-    t.kit.interactive(row().key(card_key(&id)).role("button").label(label).w_full().h(52.0).px(10.0).gap(14.0).items_center().radius(8.0))
-        .child(thumb)
-        .child(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))
-        .child(col().min_w(0.0).grow(1.0).child(t.name(&entry.title).font(crate::look::LABEL_STRONG).color(t.text).truncate()).child(text(details).font(CARD_LINE).color(t.secondary).truncate()))
-        .children(transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate()))
+    let title = t.name(&entry.title);
+    let status = transcript_status(s, entry, t).map(|status| status.max_w(220.0).truncate());
+    let mut item = ListRow::new(label).key(card_key(&id))
+        .leading(thumb)
+        .leading(col().w(92.0).child(text(date).font(crate::look::LABEL).color(t.text)).child(text(time).font(CARD_LINE).color(t.tertiary)))
+        .title_with(move |font, ink| title.font(font).color(ink).truncate().w_full())
+        .description(details);
+    if let Some(status) = status {
+        item = item.trailing_accessory(status);
+    }
+    item
         // The faces overlapped, each ringed in the canvas, as the GPUI
         // app stacks them; a count's width kept where there is none, so
         // the faces line up down the list.
-        .child(row().key("rec-faces").items_center()
+        .trailing_accessory(row().key("rec-faces").items_center()
             .children(people.iter().take(4).enumerate().map(|(n, name)| {
                 el().key(format!("rec-face-{n}")).padding(2.0).radius(14.0).fill(t.canvas).ml(if n > 0 { -7.0 } else { 0.0 }).child(face(name, 24.0))
             }))
             .child(text(if count > 4 { format!("+{}", count - 4) } else { String::new() }).w(22.0).ml(5.0).font(CARD_LINE).color(t.tertiary)))
         .on_press(move |s: &mut Teams| s.open_recording(&id))
+        .build(&t.kit)
 }
 
 /// A recording's card's key: its id hashed. The id is its directory's

@@ -306,7 +306,7 @@ fn in_streamer_mode_a_recaps_title_blurs_the_names_in_it() {
         s.m.write().prefs.streamer_mode = true;
     });
     settle(&mut rt);
-    let panel = element(&rt, "recap").path;
+    let panel = element(&rt, "recap-dialog").path;
     let texts: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{panel}/")) && e.text.is_some()).collect();
     assert!(texts.iter().all(|e| !e.text.as_deref().unwrap_or_default().contains("Clara Whitmore")), "the name never in the clear");
     assert!(texts.iter().any(|e| e.blur > 0.0 && e.text.as_deref().is_some_and(|t| t.split(' ').count() == 2)), "drawn as a name, blurred");
