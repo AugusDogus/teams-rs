@@ -64,6 +64,8 @@ pub mod people;
 mod prefs;
 pub mod profile;
 pub mod quit;
+#[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+pub mod updates;
 pub mod reactions;
 pub mod rec_scenes;
 pub mod recap;
@@ -395,11 +397,17 @@ pub fn run(mode: Mode) -> Result<(), String> {
             // A rotated refresh token is saved to session.json.
             #[cfg(any(windows, target_os = "macos"))]
             let app = if canary.is_none() { desktop::native_app(app) } else { app };
+            #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+            let updater = if canary.is_none() { updates::Updates::start() } else { None };
             let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
             let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
             log::info!("live: write policy {:?}, rotated tokens saved", client.mode());
             let signed_out = Arc::new(AtomicBool::new(false));
             let result = run_online(app, wake, (me, tenant), client, Role::Live, Some(signed_out.clone()));
+            #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+            if let Some(updater) = updater {
+                updater.finish(result.is_ok() && !signed_out.load(Ordering::SeqCst));
+            }
             // Held until the window has closed; signed out, this copy
             // starts again for sign-in once it is let go.
             after_window(&signed_out, move || drop(lock), relaunch_for_sign_in);

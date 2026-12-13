@@ -24,13 +24,36 @@ def check_package(archive: Path, output: Path, scratch: Path):
     fixtures = Path("ui-rune/tests/fixtures")
     shutil.copytree(Path(__file__).resolve().parents[1] / fixtures, app / fixtures)
     env = dict(os.environ, TEAMS_OFFLINE="1", TEAMS_NO_PERSIST="1", TEAMS_OBSERVER="1")
-    command = [str(app / "teams-rune.exe")]
+    runner = []
     if os.name != "nt":
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             env.pop(key, None)
         env.update(WINEPREFIX=str(scratch / "wine"), WINEDLLOVERRIDES="mscoree,mshtml=", WINEDEBUG="-all")
         # Keep Xvfb alive until Wine's background processes have exited.
-        command = ["xvfb-run", "-a", "sh", "-c", 'wine "$@" && wineserver -w', "wine", *command]
+        runner = ["xvfb-run", "-a", "sh", "-c", 'wine "$@"; status=$?; wineserver -w; exit "$status"', "wine"]
+
+    command = [*runner, str(app / "teams-rune.exe")]
+    receipt = app / "teams-rune-beta.json"
+    if receipt.exists():
+        # The helper runs outside the install folder and must load before
+        # the old version exits. Keep its working directory separate too.
+        updates = scratch / "updates"
+        updates.mkdir()
+        helper = updates / "rune-update-helper-1.exe"
+        shutil.copyfile(app / "teams-rune.exe", helper)
+        for name in json.loads(receipt.read_bytes()):
+            if name.endswith(".dll"):
+                shutil.copyfile(app / name, updates / name)
+        version = subprocess.check_output([*runner, str(helper), "--version"], cwd=updates, env=env, timeout=120)
+        if not version.strip().startswith(b"teams-rune ") or not version.strip().endswith(b" (beta)"):
+            raise SystemExit(f"Unexpected update helper banner: {version!r}")
+        result = subprocess.run(
+            [*runner, str(helper), "--apply-update", "--root", "wrong", "--staged", "wrong", "--exe", "teams-rune.exe"],
+            cwd=updates, env=env, timeout=120,
+        )
+        if result.returncode != 2:
+            raise SystemExit(f"Unexpected status for an invalid update handoff: {result.returncode}")
+        print("Passed portable helper startup and invalid handoff rejection.")
 
     output.mkdir(parents=True, exist_ok=False)
 

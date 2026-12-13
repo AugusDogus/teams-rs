@@ -34,6 +34,10 @@ fn main() {
             startup_error(std::io::Error::last_os_error());
         }
     }
+    #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
+    if teams_rune::updates::early() {
+        return;
+    }
     // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland
     // desktop), where winit 0.30 delivers files dragged onto it, rather
     // than on Wayland, where it delivers none (plan §1.1, blocker B3).

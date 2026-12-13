@@ -20,6 +20,19 @@ MANIFEST = ["--manifest-path", "ui-rune/Cargo.toml", "--locked"]
 DXC = ("dxcompiler.dll", "dxil.dll")
 
 
+def write_package(archive: Path, files: list[Path], *, updates: bool) -> None:
+    """Only a complete release may opt its dedicated folder into whole-folder updates."""
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+        inventory = {}
+        for file in [*files, ROOT / "LICENSE"]:
+            package.write(file, f"Teams Rune/{file.name}")
+            if updates:
+                with file.open("rb") as source:
+                    inventory[file.name] = hashlib.file_digest(source, "sha256").hexdigest()
+        if updates:
+            package.writestr("Teams Rune/teams-rune-beta.json", json.dumps(inventory, sort_keys=True))
+
+
 def resources(stage: Path, target: str, version: str) -> Path:
     """Build an ICO from the same PNGs as the Linux launcher."""
     sizes = (16, 32, 48, 64, 128, 256)
@@ -158,9 +171,7 @@ def package(args):
         files = build(args, stage, version, packages)
         suffix = "-no-calls" if args.no_calls else ""
         archive = stage / f"Teams-Rune-{version}-windows-x64-{args.profile}{suffix}.zip"
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
-            for file in [*files, ROOT / "LICENSE"]:
-                package.write(file, f"Teams Rune/{file.name}")
+        write_package(archive, files, updates=args.profile == "release" and not args.no_calls)
         with zipfile.ZipFile(archive) as package:
             bad = package.testzip()
             if bad:

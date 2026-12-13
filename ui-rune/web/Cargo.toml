@@ -35,7 +35,7 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "File"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("calls", "canary"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("calls", "canary", "desktop-launch"))'] }
 
 [profile.release]
 opt-level = "s"

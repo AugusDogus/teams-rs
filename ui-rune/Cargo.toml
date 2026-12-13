@@ -16,6 +16,7 @@ autotests = false
 [dependencies]
 # Keep the app's snapshot and scene flags available in release builds.
 rune = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0", features = ["native-file-dialog", "tooling"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "72e6f3b00517db33e1c33fc4e48b82baf374429c", optional = true }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0", features = ["markdown"] }
 # OpenCode's design language as a Kit (the default theme, and the type,
 # radii, glyphs and motion every other theme keeps), with its Inter and
@@ -92,7 +93,7 @@ calls = ["dep:teams-call"]
 # A supervised test build can only start Live with a validated allowlist.
 canary = []
 # Finder and Explorer launches have no shell setting TEAMS_RUNE_LIVE.
-desktop-launch = []
+desktop-launch = ["dep:rune-update"]
 
 # The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
 # already, so the lockfile gains nothing).

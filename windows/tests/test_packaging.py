@@ -1,10 +1,13 @@
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import struct
 import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("packaging", ROOT / "scripts/bundle-windows.py")
@@ -13,6 +16,27 @@ spec.loader.exec_module(packaging)
 
 
 class WindowsPackaging(unittest.TestCase):
+    def test_only_a_full_release_gets_the_portable_update_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            exe = directory / "teams-rune.exe"
+            dll = directory / "WebView2Loader.dll"
+            exe.write_bytes(b"app")
+            dll.write_bytes(b"runtime")
+            archive = directory / "portable.zip"
+            receipt = "Teams Rune/teams-rune-beta.json"
+            packaging.write_package(archive, [exe, dll], updates=False)
+            with zipfile.ZipFile(archive) as package:
+                self.assertNotIn(receipt, package.namelist())
+            packaging.write_package(archive, [exe, dll], updates=True)
+            with zipfile.ZipFile(archive) as package:
+                self.assertEqual(set(package.namelist()), {receipt, "Teams Rune/teams-rune.exe", "Teams Rune/WebView2Loader.dll", "Teams Rune/LICENSE"})
+                expected = {
+                    name.removeprefix("Teams Rune/"): hashlib.sha256(package.read(name)).hexdigest()
+                    for name in package.namelist() if name != receipt
+                }
+                self.assertEqual(json.loads(package.read(receipt)), expected)
+
     def test_package_requires_x64_gui_binary(self):
         with tempfile.TemporaryDirectory() as temp:
             exe = Path(temp) / "app.exe"
