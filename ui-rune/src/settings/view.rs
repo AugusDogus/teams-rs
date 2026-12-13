@@ -316,7 +316,11 @@ fn general(s: &Teams, t: &Look) -> El {
     ];
     let messages = vec![
         toggle(s, Toggle::ReadReceipts, t, "Tell people when you've read their messages, and keep your other Teams apps in step."),
-        toggle(s, Toggle::RichText, t, "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U)."),
+        toggle(s, Toggle::RichText, t, if cfg!(target_os = "macos") {
+            "Formatting shows as you type (⌘B, ⌘I, ⌘U)."
+        } else {
+            "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U)."
+        }),
         toggle(s, Toggle::Spellcheck, t, "Underline misspelled words as you type. Right-click one for suggestions."),
         toggle(
             s,

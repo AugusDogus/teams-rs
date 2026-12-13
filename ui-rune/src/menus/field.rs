@@ -216,7 +216,8 @@ pub fn view(s: &Teams) -> Option<El> {
         if let Field::Composer(pane) = field {
             let label = if s.selection_is_quoted(pane) { "Remove Quote" } else { "Quote" };
             let has_words = !s.composer(pane).edit.text.trim().is_empty();
-            menu = menu.separator().item(MenuItem::new(label).disabled(!has_words).shortcut("Ctrl+Shift+9").on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
+            let shortcut = if cfg!(target_os = "macos") { "⇧⌘9" } else { "Ctrl+Shift+9" };
+            menu = menu.separator().item(MenuItem::new(label).disabled(!has_words).shortcut(shortcut).on_select_tx(move |s: &mut Teams, tx: &mut Tx| {
                 tx.instant();
                 s.close_field_menu();
                 tx.resolve_field_menu(None);

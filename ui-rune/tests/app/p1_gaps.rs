@@ -322,7 +322,7 @@ fn a_text_fields_menu_cuts_copies_pastes_and_selects_all() {
     let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("field-menu")).filter_map(|e| e.text).collect();
     assert_eq!(labels[..4], ["Cut", "Copy", "Paste", "Select All"], "gpui-component's menu, a separator before Select All");
     // And ours under it, in a message's box: Quote, with its keys.
-    assert_eq!(labels[4..], ["Quote", "Ctrl+Shift+9"], "{labels:?}");
+    assert_eq!(labels[4..], ["Quote", super::shortcut("Ctrl+Shift+9", "⇧⌘9")], "{labels:?}");
     tap_label(&mut rt, "menuitem", "Copy");
     assert!(rt.find("field-menu").is_none(), "closed at once");
     // The row's key reaches the field once the menu has gone.

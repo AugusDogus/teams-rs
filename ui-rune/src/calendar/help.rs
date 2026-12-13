@@ -14,13 +14,18 @@ use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
+const MAC: bool = cfg!(target_os = "macos");
+const PRIMARY: &str = if MAC { "⌘" } else { "Ctrl" };
+const OPTION: &str = if MAC { "⌥" } else { "Alt" };
+const SHIFT: &str = if MAC { "⇧" } else { "Shift" };
+
 /// Where the calendar goes, and by which keys.
 const GO: [(&str, &[&str]); 9] = [
     ("Today", &["T"]),
     ("Find a meeting or go to a date", &["G", "/"]),
     ("Day, 3 days", &["D", "3"]),
     ("Work week, week, month", &["X", "W", "M"]),
-    ("Hour height, 0 resets", &["Ctrl", "Shift", ",", ".", "0"]),
+    ("Hour height, 0 resets", &[PRIMARY, SHIFT, ",", ".", "0"]),
     ("Previous / next period", &["PgUp", "PgDn"]),
     ("The same, with no event focused", &["←", "→"]),
     ("Show / hide agenda", &["A"]),
@@ -32,15 +37,15 @@ const EVENTS: [(&str, &[&str]); 12] = [
     ("Walk between events", &["↑", "↓", "←", "→"]),
     ("Open the focused event", &["Enter"]),
     ("Clear event focus", &["Esc"]),
-    ("Move it 15 minutes, or a day", &["Alt", "arrows"]),
-    ("Change its end", &["Alt", "Shift", "↑↓"]),
-    ("Change its start", &["Alt", "Shift", "Ctrl", "↑↓"]),
+    ("Move it 15 minutes, or a day", &[OPTION, "arrows"]),
+    ("Change its end", &[OPTION, SHIFT, "↑↓"]),
+    ("Change its start", &[OPTION, SHIFT, if MAC { "⌃" } else { "Ctrl" }, "↑↓"]),
     ("New event at the next hour", &["C"]),
     ("New event, the whole dialog", &["N"]),
     ("Save it, from its title", &["Enter"]),
     ("Delete or cancel it (asks again)", &["Del"]),
-    ("Make another like it", &["Ctrl", "D"]),
-    ("Undo, redo a move", &["Ctrl+Z", "Ctrl+Shift+Z"]),
+    ("Make another like it", &[PRIMARY, "D"]),
+    ("Undo, redo a move", if MAC { &["⌘Z", "⇧⌘Z"] } else { &["Ctrl+Z", "Ctrl+Shift+Z"] }),
 ];
 
 /// What the pointer does.
@@ -50,7 +55,7 @@ const POINTER: [(&str, &[&str]); 8] = [
     ("Draw a new event", &["drag"]),
     ("Move an event of yours", &["drag"]),
     ("Change its start or end", &["drag an edge"]),
-    ("Five-minute steps", &["Alt"]),
+    ("Five-minute steps", &[OPTION]),
     ("Cancel drag", &["Esc"]),
     ("Open, cancel or delete", &["right-click"]),
 ];

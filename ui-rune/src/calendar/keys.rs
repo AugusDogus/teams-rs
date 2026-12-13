@@ -128,7 +128,8 @@ impl Teams {
 
     fn nudge_calendar_event(&mut self, meeting: EventVm, event: &KeyEvent) -> bool {
         let model = self.m.read();
-        if meeting.all_day || event.mods.cmd || !event_is_ours(&meeting, &model.calendar.calendars, &model.me.name) {
+        // Physical Control adjusts the start. Rune also sets cmd for it on Windows and Linux.
+        if meeting.all_day || event.mods.logo || !event_is_ours(&meeting, &model.calendar.calendars, &model.me.name) {
             return false;
         }
         drop(model);

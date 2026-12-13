@@ -381,6 +381,15 @@ fn find_says_what_it_looked_through_only_when_it_searched() {
 }
 
 #[test]
+fn physical_control_can_move_the_start_with_alt_shift() {
+    let mut rt = shown(CalView::WorkWeek);
+    rt.update(|s, _| s.ui.cal.focus = Some("fx-ev-pairing".to_owned()));
+    testing::press(&mut rt, Key::Down, Mods { ctrl: true, cmd: !cfg!(target_os = "macos"), alt: true, shift: true, logo: false });
+    let held = teams_rune::Held::Offline.notice("Changing an event's time");
+    assert_eq!(rt.state.notice_text(), Some(held.as_str()));
+}
+
+#[test]
 fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
     let mut rt = shown(CalView::WorkWeek);
     let texts = |rt: &Runtime<Teams>| rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>();
@@ -394,6 +403,7 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
         "Show / hide agenda",
         "This sheet",
         "Change its start",
+        super::shortcut("Ctrl+Shift+Z", "⇧⌘Z"),
         "Delete or cancel it (asks again)",
         "Five-minute steps",
         "Open, cancel or delete",

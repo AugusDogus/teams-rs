@@ -290,7 +290,7 @@ fn m23_general_is_grouped_and_worded_as_the_gpui_apps_page() {
     for words in [
         "For new messages outside the open chat. Muted chats stay quiet.",
         "Play a sound with each notification.",
-        "Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).",
+        super::shortcut("Formatting shows as you type (Ctrl+B, Ctrl+I, Ctrl+U).", "Formatting shows as you type (⌘B, ⌘I, ⌘U)."),
         "Ask before a message is deleted. Hold Shift while clicking Delete message to skip the question.",
         "Meetings and calls get their own window.",
         "Blur names and pictures while you stream or record.",
