@@ -4,7 +4,7 @@
 
 Rune is the desktop client. References to GPUI and its old root `src/`
 paths below record behavior carried over from that implementation. For
-the original source, use `git show 8a56aee2:src/ui/app.rs`.
+the original source, use `git show 5c42e3d5:src/ui/app.rs`.
 
 ## Native desktop builds
 
