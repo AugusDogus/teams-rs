@@ -124,7 +124,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .max_h((window_h - 48.0 - 50.0 - 72.0).max(160.0))
         .scroll(ScrollSpec { stick_bottom: false })
         .child(row().w_full().items_start().gap(32.0).px(20.0).pt(4.0).pb(14.0).child(left).child(right));
-    let opens = s.shortcut_caps(Command::ViewCalendar).join("+");
+    let opens = s.shortcut_label(Command::ViewCalendar).unwrap_or_default();
     let note = text(format!(
         "The keys work while the calendar has the keyboard: it has it when opened ({opens} from anywhere), and after a click on the grid or an event. Only meetings you organize, or on a calendar you can edit, can be moved."
     ))

@@ -22,7 +22,7 @@ fn shown() -> Runtime<Teams> {
 }
 
 fn ctrl(rt: &mut Runtime<Teams>, c: char) {
-    press(rt, Key::Command(c), Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false });
+    press(rt, Key::Command(c), super::PRIMARY);
     settle(rt);
 }
 
@@ -67,7 +67,7 @@ fn ctrl_k_opens_the_palette_on_actions_and_recent_chats() {
     assert_eq!(lit(&rt), "pal-act-new");
     // Its shortcuts beside the actions.
     let new_chat = rt.state.palette_groups().remove(0).items.remove(0);
-    assert_eq!(new_chat.trailing.as_deref(), Some("Ctrl+N"));
+    assert_eq!(new_chat.trailing.as_deref(), Some(super::shortcut("Ctrl+N", "⌘N")));
     // What is under it takes no input.
     assert!(testing::element(&rt, &format!("c-{DESIGN_REVIEW}")).inert);
 }

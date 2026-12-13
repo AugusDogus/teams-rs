@@ -112,7 +112,7 @@ fn scrim_shown(rt: &Runtime<Teams>) -> bool {
 
 #[test]
 fn the_mention_list_goes_with_the_chat_and_never_takes_a_press_meant_for_a_ringing_call() {
-    const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    const CTRL: Mods = super::PRIMARY;
     // Another view over the chat: the list and its scrim go with it.
     let mut rt = review();
     typed(&mut rt, "@fe");

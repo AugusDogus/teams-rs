@@ -146,7 +146,8 @@ fn a_runs_later_message_shows_its_time_under_the_pointer_only() {
         rt.pointer_move(5.0, 5.0);
         settle(&mut rt);
         let time = part_of(&rt, RUN_LATER, "run-time");
-        assert_eq!(time.text.as_deref(), Some("11:30"), "{layout}");
+        let local = "2026-10-28T11:30:00Z".parse::<chrono::DateTime<chrono::Local>>().expect("fixture timestamp");
+        assert_eq!(time.text, Some(local.format("%-I:%M").to_string()), "{layout}");
         assert!(time.opacity < 0.01, "{layout}: unseen at rest, {}", time.opacity);
         let body = part_of(&rt, RUN_LATER, "b0.0");
         hover(&mut rt, &body);

@@ -10,7 +10,7 @@ use teams_rune::look::Look;
 use teams_rune::testing::{self, press, settle};
 use teams_rune::{Pane, Teams};
 
-const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+const CTRL: Mods = super::PRIMARY;
 const CTRL_SHIFT: Mods = Mods { shift: true, ..CTRL };
 
 /// Scene `name`'s window, settled.

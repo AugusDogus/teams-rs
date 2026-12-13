@@ -38,13 +38,13 @@ fn every_bar_control_has_its_label_and_tooltip_and_none_takes_the_keyboard() {
     let mut rt = shown(s);
     // Joined muted, as the pre-join screen starts the microphone.
     let tips = [
-        ("Unmute", "Unmute  Ctrl+Shift+M"),
+        ("Unmute", super::shortcut("Unmute  Ctrl+Shift+M", "Unmute  ⇧⌘M")),
         ("Audio devices", "Audio devices"),
-        ("Turn camera on", "Turn camera on  Ctrl+Shift+O"),
+        ("Turn camera on", super::shortcut("Turn camera on  Ctrl+Shift+O", "Turn camera on  ⇧⌘O")),
         ("Camera options", "Camera options"),
         ("Share your screen", "Share your screen"),
         ("React", "React"),
-        ("Leave", "Leave  Ctrl+Shift+H"),
+        ("Leave", super::shortcut("Leave  Ctrl+Shift+H", "Leave  ⇧⌘H")),
         ("People", "People"),
         ("Notes", "Notes"),
         ("Chat", "Chat"),
@@ -65,7 +65,7 @@ fn every_bar_control_has_its_label_and_tooltip_and_none_takes_the_keyboard() {
     // Unmuted, it is a plain ghost button that says Mute.
     tap_label(&mut rt, "button", "Unmute");
     settle(&mut rt);
-    assert_eq!(tooltip(&mut rt, "Mute"), "Mute  Ctrl+Shift+M");
+    assert_eq!(tooltip(&mut rt, "Mute"), super::shortcut("Mute  Ctrl+Shift+M", "Mute  ⇧⌘M"));
     assert_ne!(element(&rt, "call-mic").fill, k.c.danger.bg, "no red once unmuted");
 }
 

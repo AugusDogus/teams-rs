@@ -17,7 +17,7 @@ const MIRA: &str = "19:fx-me_fx-mira@unq.gbl.spaces";
 const RELEASE: &str = "19:fx-release-train@thread.v2";
 const BUILDS: &str = "19:fx-eng-builds@thread.tacv2";
 
-const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+const CTRL: Mods = super::PRIMARY;
 const ALT: Mods = Mods { shift: false, cmd: false, alt: true, ctrl: false, logo: false };
 
 fn typed(rt: &mut Runtime<Teams>, text: &str) {

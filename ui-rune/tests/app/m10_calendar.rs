@@ -73,7 +73,7 @@ fn ctrl_4_opens_the_calendar_on_the_morning() {
     s.m.write().me = testing::fixture_me();
     let mut rt = testing::runtime(s);
     settle(&mut rt);
-    let mods = Mods { ctrl: true, ..Mods::default() };
+    let mods = super::PRIMARY;
     testing::press(&mut rt, Key::Command('4'), mods);
     settle(&mut rt);
     assert!(rt.state.ui.shell.view == AppView::Calendar);

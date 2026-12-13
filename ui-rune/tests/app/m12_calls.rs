@@ -15,7 +15,7 @@ use teams_rune::testing::calls::{self, MEETING_URL};
 use teams_rune::testing::{self, element, fixtures, keys, settle, tap};
 use teams_rune::{Held, Pane, Teams};
 
-const CTRL_SHIFT: Mods = Mods { shift: true, cmd: true, alt: false, ctrl: true, logo: false };
+const CTRL_SHIFT: Mods = Mods { shift: true, ..super::PRIMARY };
 
 fn shown(s: Teams) -> Runtime<Teams> {
     let mut rt = testing::runtime(s);

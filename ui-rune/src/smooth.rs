@@ -661,7 +661,13 @@ mod tests {
             }
         }
         let lift = WheelEvent::new(0.0, 0.0).precise(true).phase(GesturePhase::Ended);
-        assert_eq!(s.on_wheel(&lift, view, at(80), 760.0), Wheel::Took);
+        if cfg!(target_os = "macos") {
+            assert_eq!(s.on_wheel(&lift, view, at(80), 760.0), Wheel::Pass);
+            let final_delta = WheelEvent::new(0.0, -5.0).precise(true).phase(GesturePhase::Ended);
+            assert_eq!(s.on_wheel(&final_delta, view, at(81), 760.0), Wheel::Jump(55.0));
+        } else {
+            assert_eq!(s.on_wheel(&lift, view, at(80), 760.0), Wheel::Took);
+        }
         assert_eq!(s.running(), !cfg!(target_os = "macos"));
         let mut ms = 96;
         while s.running() {

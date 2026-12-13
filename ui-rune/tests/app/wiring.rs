@@ -288,7 +288,7 @@ fn the_notice_sits_over_the_composer_and_over_its_toast() {
 
 #[test]
 fn the_windows_shortcuts_reach_it_while_the_composer_has_the_keyboard() {
-    let ctrl = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    let ctrl = super::PRIMARY;
     let mut rt = review();
     assert!(rt.state.composer(Pane::Main).edit.focused, "opening a chat gives the composer the keyboard");
     testing::press(&mut rt, Key::Command('k'), ctrl);

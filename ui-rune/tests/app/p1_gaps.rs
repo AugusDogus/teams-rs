@@ -406,7 +406,7 @@ fn a_field_menus_choice_leaves_the_keyboard_in_its_field() {
 /// opens from the keyboard.
 #[test]
 fn shift_f10_and_the_menu_key_open_the_focused_fields_menu() {
-    const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    const CTRL: Mods = super::PRIMARY;
     let shift = Mods { shift: true, ..Mods::default() };
     let menu = |rt: &Runtime<Teams>| rt.state.ui.menus.field_menu.map(|m| m.field);
     let mut rt = testing::runtime_with_field_menu(chat(DESIGN_REVIEW));

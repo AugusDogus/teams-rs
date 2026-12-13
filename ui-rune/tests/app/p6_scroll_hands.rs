@@ -67,6 +67,13 @@ fn over(rt: &mut Runtime<Teams>, key: &str) -> (f32, f32) {
 /// A quick swipe at `at`, `dy` points a finger frame for four frames, the
 /// fingers lifting after: the list coasts on.
 fn flick(rt: &mut Runtime<Teams>, (x, y): (f32, f32), dy: f32) {
+    // macOS supplies momentum itself. Use a wheel glide for the same
+    // competing-motion test so frames continue after the input stops.
+    if cfg!(target_os = "macos") {
+        rt.wheel_event(WheelEvent::new(0.0, dy * 4.0).at(x, y));
+        frames(rt, 5);
+        return;
+    }
     for i in 0..4 {
         let phase = if i == 0 { GesturePhase::Began } else { GesturePhase::Moved };
         rt.wheel_event(WheelEvent::new(0.0, dy).at(x, y).precise(true).phase(phase));

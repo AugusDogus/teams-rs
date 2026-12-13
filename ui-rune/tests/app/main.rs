@@ -92,3 +92,16 @@ mod wiring_calls;
 mod wiring_motion;
 mod wiring;
 mod wiring_windows;
+
+/// Rune reports both the platform primary modifier and its physical key.
+const PRIMARY: rune::Mods = rune::Mods {
+    cmd: true,
+    ctrl: !cfg!(target_os = "macos"),
+    logo: cfg!(target_os = "macos"),
+    shift: false,
+    alt: false,
+};
+
+fn shortcut(other: &'static str, mac: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { other }
+}

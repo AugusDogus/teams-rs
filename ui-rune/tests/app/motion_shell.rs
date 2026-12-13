@@ -9,7 +9,7 @@ use teams_model::AppView;
 use teams_rune::Teams;
 use teams_rune::testing::{self, element, fixtures, press, settle, tap};
 
-const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+const CTRL: Mods = super::PRIMARY;
 
 /// The view keyed `key` is drawn whole, and nothing is on its way out.
 fn presented_whole(rt: &Runtime<Teams>, key: &str) -> bool {

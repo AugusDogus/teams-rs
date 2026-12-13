@@ -13,7 +13,7 @@ use teams_model::theme::{self as model, Rgba, ThemePreference};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, find_label, fixtures, keys, press, settle, tap, tap_label};
 use teams_rune::{Cache, Keep, Layer, Pane, PrefsFile, SettingsPage, Teams, Toggle, Unsaved};
 
-const CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+const CTRL: Mods = super::PRIMARY;
 /// The design review's last message, from Clara.
 const LENA_LAST: &str = "1793185380031";
 
@@ -171,7 +171,7 @@ fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     assert!(capture.focused && capture.path.starts_with(&path));
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&capture.path) && e.text.as_deref() == Some("Press shortcut")));
     press(&mut rt, Key::Command('k'), CTRL);
-    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("Ctrl K"));
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl K", "⌘ K")));
     assert!(rt.elements().iter().any(|e| e.path.starts_with(&path) && e.text.as_deref() == Some("Also assigned to Search people and messages")));
     tap(&mut rt, "cancel-shortcut");
     settle(&mut rt);
@@ -186,14 +186,14 @@ fn shortcuts_are_previewed_and_confirmed_in_the_command_row() {
     tap(&mut rt, "save-shortcut");
     settle(&mut rt);
     let bindings = rt.state.m.read().prefs.keybindings.bindings(command);
-    assert_eq!(bindings.iter().map(|key| key.label()).collect::<Vec<_>>(), ["Ctrl+/", "F6"]);
+    assert_eq!(bindings.iter().map(|key| key.label()).collect::<Vec<_>>(), [super::shortcut("Ctrl+/", "⌘/"), "F6"]);
 
     let second = format!("keybind-{}-1-change", command as usize);
     tap(&mut rt, &second);
     settle(&mut rt);
     rt.key_with(rune::KeyEvent { key: Key::Command('z'), mods: CTRL }, rune::PhysicalKeyCode::KeyY, Some('z'));
     settle(&mut rt);
-    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("Ctrl Z"));
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some(super::shortcut("Ctrl Z", "⌘ Z")));
     press(&mut rt, Key::Tab, Mods::default());
     settle(&mut rt);
     assert!(element(&rt, "cancel-shortcut").focused);

@@ -89,7 +89,7 @@ fn an_inline_video_isnt_a_layer_and_closes_after_the_layers() {
 fn escape_in_the_sidebar_filter_stays_the_filters() {
     let mut rt = shown();
     rt.update(|s, _| s.ui.layers.reaction_picker = Some(picker()));
-    press(&mut rt, Key::Command('e'), Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false });
+    press(&mut rt, Key::Command('e'), super::PRIMARY);
     press(&mut rt, Key::Text("re".to_owned()), Mods::default());
     assert_eq!(rt.state.ui.shell.filter.text, "re");
     escape(&mut rt);

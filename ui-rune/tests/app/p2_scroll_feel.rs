@@ -147,6 +147,10 @@ fn a_swipe_moves_with_the_fingers_and_coasts_on_chromiums_fling_after_they_lift(
     let at = over(&mut rt, "sidebar");
     let seen = swipe(&mut rt, at, -10.0, 5, 40);
     assert_eq!(&seen[..5], &[10.0, 20.0, 30.0, 40.0, 50.0], "one to one under the fingers");
+    if cfg!(target_os = "macos") {
+        assert!(seen[5..].iter().all(|&y| y == 50.0), "only native momentum events move the list on macOS");
+        return;
+    }
     // 10 points a frame: 600 points a second at the lift, which coasts
     // v²/2a = 68 points further (a = 96 × 2.7559e-5 points a ms²) over
     // 600 / 2300 = 0.26 s, decelerating, less the steps of 0.1 or under
@@ -169,6 +173,10 @@ fn a_second_quick_swipe_boosts_the_fling() {
     let two = swipe(&mut rt, at, -10.0, 5, 60);
     let mid = one.last().copied().unwrap_or_default();
     let coast = two.last().copied().unwrap_or_default() - two[4];
+    if cfg!(target_os = "macos") {
+        assert_eq!((mid, two[4], coast), (lift, lift + 50.0, 0.0), "no synthetic boost over native momentum");
+        return;
+    }
     assert!(mid > lift, "it was coasting");
     // Boosted: 1200 points a second, 272 points of coast (four times the
     // single swipe's 68).

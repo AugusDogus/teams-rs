@@ -35,11 +35,7 @@ fn tab_inserts_a_suggestion_and_undo_restores_the_hint() {
     press(
         &mut rt,
         Key::Command('z'),
-        Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
+        super::PRIMARY,
     );
     assert!(rt.state.composer(Pane::Main).text().is_empty());
     settle(&mut rt);
@@ -109,11 +105,7 @@ fn stashing_restores_words_in_another_chat() {
     press(
         &mut rt,
         Key::Command('s'),
-        Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
+        super::PRIMARY,
     );
     assert!(rt.state.composer(Pane::Main).text().is_empty());
     assert_eq!(rt.state.m.read().compose.message_stash.entries.len(), 1);
@@ -124,11 +116,7 @@ fn stashing_restores_words_in_another_chat() {
     press(
         &mut rt,
         Key::Command('s'),
-        Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
+        super::PRIMARY,
     );
     assert_eq!(rt.state.composer(Pane::Main).text(), "Design notes for Monday.");
     assert!(rt.state.m.read().compose.message_stash.entries.is_empty());

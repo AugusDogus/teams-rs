@@ -411,7 +411,7 @@ fn a_question_mark_opens_the_sheet_of_keys_and_what_a_cards_look_means() {
     for title in ["GO", "EVENTS", "WITH THE POINTER", "ON A CARD"] {
         assert!(said.iter().any(|t| t == title), "a group titled {title}");
     }
-    assert!(text_of(&rt, "cal-help-note").starts_with("The keys work while the calendar has the keyboard: it has it when opened (Ctrl+4 from anywhere)"), "{}", text_of(&rt, "cal-help-note"));
+    assert!(text_of(&rt, "cal-help-note").starts_with(&format!("The keys work while the calendar has the keyboard: it has it when opened ({} from anywhere)", super::shortcut("Ctrl+4", "⌘4"))), "{}", text_of(&rt, "cal-help-note"));
     // While it is open the calendar's keys are its own: M doesn't change the view.
     testing::press(&mut rt, Key::Text("m".to_owned()), Mods::default());
     settle(&mut rt);
