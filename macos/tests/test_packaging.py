@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,21 @@ class PackagingTests(unittest.TestCase):
             process.wait.return_value = 0
             with patch.object(packaging.subprocess, "Popen", return_value=process):
                 self.assertEqual(packaging.build("release", "app", "core"), (executable, helper))
+
+    def test_rune_bundle_declares_the_executable_links_and_privacy_usage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "teams-rune"
+            binary.write_bytes(b"fixture")
+            app = root / "Teams Rune.app"
+            packaging.rune_bundle(app, binary, "0.1.0")
+            packaging.complete_plist(app)
+            info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleIdentifier"], "gg.augie.teams-rune")
+            self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["msteams"])
+            self.assertTrue(info["NSCameraUsageDescription"])
+            self.assertTrue(info["NSMicrophoneUsageDescription"])
+            self.assertEqual((app / "Contents/MacOS" / info["CFBundleExecutable"]).read_bytes(), b"fixture")
 
     def test_source_archive_has_unknown_revision(self):
         with tempfile.TemporaryDirectory() as directory:

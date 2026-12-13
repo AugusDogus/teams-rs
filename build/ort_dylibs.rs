@@ -20,9 +20,16 @@ pub fn stage(names: &[&str], avoid: &[&str]) {
     if target_os == "macos" && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
         return; // No ONNX Runtime on Intel Macs: the app segments with Apple Vision.
     }
-    let origin = if target_os == "macos" { "@executable_path" } else { "$ORIGIN" };
-    // The binary's own directory and its parent: examples and tests sit one below.
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{origin}:{origin}/..");
+    if target_os == "macos" {
+        // dyld takes one directory per LC_RPATH. Nightly puts test binaries
+        // under build/<package>/<hash>/out, four levels below the profile.
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
+        if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("teams-rune") {
+            println!("cargo:rustc-link-arg-tests=-Wl,-rpath,@executable_path/../../../..");
+        }
+    } else if target_os == "linux" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/..");
+    }
     let Some(profile_dir) = profile_dir() else {
         println!("cargo:warning=ort dylibs: the profile directory wasn't found from OUT_DIR; copy them beside the binary yourself");
         return;
@@ -57,9 +64,24 @@ fn bundle_dir(names: &[&str], avoid: &[&str]) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("TEAMS_ORT_LIBS") {
         return Some(PathBuf::from(dir));
     }
-    let home = std::env::var_os("HOME")?;
+    println!("cargo:rerun-if-env-changed=ORT_CACHE_DIR");
     let target = std::env::var("TARGET").ok()?;
-    let root = PathBuf::from(home).join(".cache/ort.pyke.io/dfbin").join(target);
+    let cache = std::env::var_os("ORT_CACHE_DIR").map(PathBuf::from).or_else(|| {
+        if cfg!(windows) {
+            return Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("ort.pyke.io"));
+        }
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if cfg!(target_os = "macos") {
+            return Some(home.join("Library/Caches/ort.pyke.io"));
+        }
+        Some(std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".cache/ort.pyke.io")))
+    })?;
+    let root = cache.join("dfbin").join(target);
+    // A clean parallel build can run this script before ort-sys extracts
+    // the library. Look again on the next build if the cache was absent.
+    if !root.is_dir() {
+        println!("cargo:rerun-if-changed={}", root.display());
+    }
     let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(root)
         .ok()?
         .filter_map(|e| e.ok())

@@ -14,7 +14,7 @@ def dependencies(binary: Path) -> list[Path]:
             for line in output.splitlines()[1:]]
 
 
-def bundle(app: Path) -> None:
+def bundle(app: Path, profile: Path) -> None:
     frameworks = app / "Contents/Frameworks"
     frameworks.mkdir(exist_ok=True)
     pending = [(binary, binary) for binary in (app / "Contents/MacOS").iterdir()]
@@ -27,6 +27,8 @@ def bundle(app: Path) -> None:
                 # Homebrew dylibs refer to sibling libraries through @rpath.
                 # Resolve against the original library before copying it.
                 dependency = original.parent / reference.split("/", 1)[1]
+                if reference == "@rpath/libwebgpu_dawn.dylib" and binary.parent == app / "Contents/MacOS":
+                    dependency = profile / "libwebgpu_dawn.dylib"
                 if not dependency.exists():
                     if reference.startswith("@rpath/libswift"):
                         continue  # Supplied by macOS's Swift runtime.
@@ -83,11 +85,11 @@ def verify(app: Path, arch: str, minimum_os: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit("Usage: bundle-macos-libs.py <app-bundle> <architecture> <minimum-macos>")
+    if len(sys.argv) != 5:
+        sys.exit("Usage: bundle-macos-libs.py <app-bundle> <architecture> <minimum-macos> <cargo-profile-dir>")
     app = Path(sys.argv[1])
     try:
-        bundle(app)
+        bundle(app, Path(sys.argv[4]))
         verify(app, sys.argv[2], sys.argv[3])
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"macOS library packaging failed: {error}")
