@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use rune::{Color, El, Live, SurfaceFit, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Select, SelectAppearance, Switch};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Switch};
 use teams_model::call::Background;
 
 use crate::call::link::{BackgroundStatus, Device, Devices, JoinTarget, MicLook, Preview, Warmed};
@@ -379,23 +379,18 @@ pub fn background_pill(s: &Teams, background: &Background, top: bool, t: &Look) 
 /// A device's (or the background's) row: its icon and label, and a kit
 /// Select of its choices keyed `prejoin-dev-LABEL` (its trigger
 /// `prejoin-dev-LABEL-trigger`), open while it is the screen's picker.
-/// rune-kit's Select chooses by label (G19): a name two devices share is
-/// told apart by a " (2)" after the second.
 fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Look, floating: &mut Vec<El>) -> El {
     let k = &t.kit;
-    let choices = picker_choices(pre, which, bg_entries);
-    let names: Vec<&str> = choices.iter().map(|(_, n)| n.as_str()).collect();
-    let selected = match which {
-        DevicePicker::Mic => pre.mic_device.clone(),
-        DevicePicker::Speaker => pre.speaker_device.clone(),
-        DevicePicker::Camera => pre.camera_device.clone(),
-        DevicePicker::Background => pre.background.entry_id(),
+    let (default, list, selected): (String, &[Device], _) = match which {
+        DevicePicker::Mic => (super::devices::DEVICE_DEFAULT.into(), &pre.devices.inputs, pre.mic_device.clone()),
+        DevicePicker::Speaker => (super::devices::DEVICE_DEFAULT.into(), &pre.devices.outputs, pre.speaker_device.clone()),
+        DevicePicker::Camera => (pre.camera_default(), &pre.devices.cameras, pre.camera_device.clone()),
+        DevicePicker::Background => ("None".into(), bg_entries, pre.background.entry_id()),
     };
-    // A device chosen and no longer listed, as unknown.
-    let current = choices.iter().find(|(id, _)| *id == selected).map(|(_, n)| n.clone()).unwrap_or_else(|| "Unknown device".to_owned());
-    let select = Select::new(format!("prejoin-dev-{}", which.label()), &names)
-        .current(Some(&current))
-        .appearance(SelectAppearance::Field)
+    let select = super::devices::device_picker(&format!("prejoin-dev-{}", which.label()), &default, list, selected.as_deref(), move |s, id, tx| {
+        s.prejoin_choose(which, id.map(str::to_owned), tx);
+    })
+        .label(which.label())
         .width(340.0)
         .open(pre.picker == Some(which))
         .on_toggle(move |s: &mut Teams| s.prejoin_toggle_picker(which))
@@ -404,7 +399,6 @@ fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Loo
                 p.picker = None;
             }
         })
-        .on_choose(move |s: &mut Teams, name: &str, tx: &mut rune::Tx| s.prejoin_choose(which, name, tx))
         .build(k, floating);
     row()
         .h(36.0)
@@ -415,50 +409,11 @@ fn device_row(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device], t: &Loo
         .child(select)
 }
 
-/// A picker's choices, (id, name), the default first (`None`), names a
-/// second device shares told apart.
-fn picker_choices(pre: &PreJoin, which: DevicePicker, bg_entries: &[Device]) -> Vec<(Option<String>, String)> {
-    let (default, list): (String, &[Device]) = match which {
-        DevicePicker::Mic => ("System default".into(), &pre.devices.inputs),
-        DevicePicker::Speaker => ("System default".into(), &pre.devices.outputs),
-        DevicePicker::Camera => (pre.camera_default(), &pre.devices.cameras),
-        DevicePicker::Background => ("None".into(), bg_entries),
-    };
-    told_apart(default, list)
-}
-
-/// A kit Select's choices, (id, name): `default` first (`None`), then
-/// `list`'s, a name already in the list told apart as "Name (2)", so each
-/// label, which the Select chooses by (G19), names one entry.
-pub fn told_apart(default: String, list: &[Device]) -> Vec<(Option<String>, String)> {
-    let mut out: Vec<(Option<String>, String)> = vec![(None, default)];
-    for d in list {
-        let mut name = d.name.clone();
-        let mut n = 2;
-        while out.iter().any(|(_, o)| *o == name) {
-            name = format!("{} ({n})", d.name);
-            n += 1;
-        }
-        out.push((Some(d.id.clone()), name));
-    }
-    out
-}
-
 impl Teams {
-    /// `name` chosen from the pre-join screen's `which` list: its id by
-    /// the list's names (the default's none); "Choose a picture…" asks the
-    /// desktop's file picker.
-    pub fn prejoin_choose(&mut self, which: DevicePicker, name: &str, tx: &mut rune::Tx) {
-        let id = {
-            let m = self.m.read();
-            let Some(pre) = m.call.prejoin.as_ref() else { return };
-            let entries = self.background_entries();
-            let found = picker_choices(pre, which, &entries).into_iter().find(|(_, n)| n == name);
-            match found {
-                Some((id, _)) => id,
-                None => return,
-            }
-        };
+    fn prejoin_choose(&mut self, which: DevicePicker, id: Option<String>, tx: &mut rune::Tx) {
+        if self.m.read().call.prejoin.is_none() {
+            return;
+        }
         match which {
             DevicePicker::Background => {
                 if let Some(p) = self.m.write().call.prejoin.as_mut() {

@@ -10,7 +10,7 @@
 //! unchangeable.
 
 use rune::El;
-use rune_kit::{Select, SelectAppearance};
+use rune_kit::{Select, SelectAppearance, SelectOption};
 
 use crate::call::link::Device;
 use crate::look::Look;
@@ -20,6 +20,34 @@ use crate::state::Teams;
 /// The first choice of each list.
 pub const DEVICE_DEFAULT: &str = "System default";
 const AWAY: &str = " (not connected)";
+
+/// Keep the system choice separate from backend IDs, including a device
+/// literally named "System default". Suffixes distinguish duplicate names
+/// for the reader only. They never reach the backend or preferences.
+pub(super) fn device_picker(
+    key: &str,
+    default: &str,
+    list: &[Device],
+    selected: Option<&str>,
+    choose: impl Fn(&mut Teams, Option<&str>, &mut rune::Tx) + Clone + 'static,
+) -> Select {
+    let mut options = vec![SelectOption::new("default", default)];
+    for d in list {
+        let mut label = d.name.clone();
+        let mut n = 2;
+        while options.iter().any(|opt| opt.label() == label) {
+            label = format!("{} ({n})", d.name);
+            n += 1;
+        }
+        options.push(SelectOption::new(format!("device:{}", d.id), label));
+    }
+    let current = selected.map(|id| format!("device:{id}"));
+    Select::options(key, options)
+        .current(Some(current.as_deref().unwrap_or("default")))
+        .placeholder("Unknown device")
+        .on_choose(move |s: &mut Teams, id, tx| choose(s, id.strip_prefix("device:"), tx))
+        .appearance(SelectAppearance::Field)
+}
 
 impl Teams {
     /// Whether the Calls page can change the devices: where calls are
@@ -120,14 +148,17 @@ impl Teams {
         choices
     }
 
-    /// `name` picked from the microphone's list (`mic`) or the speaker's:
-    /// kept as the preferred one (the default's none).
-    pub fn choose_preferred_device(&mut self, mic: bool, name: &str) {
+    /// Keep a disconnected preference intact if its entry is selected again.
+    fn choose_preferred_device(&mut self, mic: bool, id: Option<&str>) {
         self.m.write().call.device_select = None;
-        let chosen = (name != DEVICE_DEFAULT)
-            .then(|| self.device_choices(mic).into_iter().find(|d| d.name == name))
-            .flatten()
-            .map(|d| PreferredDevice { id: d.id, name: d.name.trim_end_matches(AWAY).to_owned() });
+        let chosen = if let Some(id) = id {
+            let m = self.m.read();
+            let listed = if mic { &m.call.listed.inputs } else { &m.call.listed.outputs };
+            let Some(d) = listed.iter().find(|d| d.id == id) else { return };
+            Some(PreferredDevice { id: d.id.clone(), name: d.name.clone() })
+        } else {
+            None
+        };
         {
             let mut m = self.m.write();
             let slot = if mic { &mut m.prefs.mic_device } else { &mut m.prefs.speaker_device };
@@ -154,13 +185,14 @@ pub fn camera_select(s: &Teams, key: &str, t: &Look, floating: &mut Vec<El>) -> 
     let preferred = s.m.read().prefs.camera_device.clone();
     let current = preferred.as_deref().unwrap_or(DEVICE_DEFAULT);
     if !s.devices_choosable() {
-        return Select::new(key, &[current]).current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
+        return Select::new(key, &[current]).label("Camera").current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
     }
     let choices = s.camera_choices();
     let names: Vec<&str> = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(String::as_str)).collect();
     // The preferred one as its list names it (away, with the mark).
     let shown = preferred.as_deref().and_then(|p| choices.iter().find(|c| c.trim_end_matches(AWAY) == p)).map_or(current, String::as_str);
     Select::new(key, &names)
+        .label("Camera")
         .current(Some(shown))
         .appearance(SelectAppearance::Field)
         .width(260.0)
@@ -177,19 +209,14 @@ pub fn select(s: &Teams, key: &str, mic: bool, t: &Look, floating: &mut Vec<El>)
     let preferred = if mic { m.prefs.mic_device.as_ref() } else { m.prefs.speaker_device.as_ref() };
     let current = preferred.map_or(DEVICE_DEFAULT, |d| d.name.as_str());
     if !s.devices_choosable() {
-        return Select::new(key, &[current]).current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
+        return Select::new(key, &[current]).label(if mic { "Microphone" } else { "Speaker" }).current(Some(current)).appearance(SelectAppearance::Field).width(260.0).disabled(true).build(&t.kit, floating);
     }
     let choices = s.device_choices(mic);
-    let names: Vec<&str> = std::iter::once(DEVICE_DEFAULT).chain(choices.iter().map(|d| d.name.as_str())).collect();
-    // The preferred one as its list names it (away, with the mark).
-    let shown = preferred.and_then(|p| choices.iter().find(|d| d.id == p.id)).map_or(current, |d| d.name.as_str());
-    Select::new(key, &names)
-        .current(Some(shown))
-        .appearance(SelectAppearance::Field)
+    device_picker(key, DEVICE_DEFAULT, &choices, preferred.map(|d| d.id.as_str()), move |s, id, _| s.choose_preferred_device(mic, id))
+        .label(if mic { "Microphone" } else { "Speaker" })
         .width(260.0)
         .open(s.m.read().call.device_select == Some(mic))
         .on_toggle(move |s: &mut Teams| s.toggle_device_select(mic))
         .on_close(|s: &mut Teams| s.m.write().call.device_select = None)
-        .on_choose(move |s: &mut Teams, name: &str, _| s.choose_preferred_device(mic, name))
         .build(&t.kit, floating)
 }

@@ -672,6 +672,25 @@ fn a_running_meetings_chat_peeks_at_its_call_and_join_joins_it_where_it_is() {
 }
 
 #[test]
+fn same_named_microphones_keep_distinct_ids_in_settings() {
+    let (mut s, _) = calls::calling(2);
+    s.open_settings_at(teams_rune::SettingsPage::Calls);
+    let mut rt = shown(s);
+    tap(&mut rt, "mic-select-trigger");
+    rt.update(|s, _| {
+        let inputs = &mut s.m.write().call.listed.inputs;
+        inputs[0].name = inputs[1].name.clone();
+    });
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "Fixture Headset (2)");
+    settle(&mut rt);
+    let m = rt.state.m.read();
+    let selected = m.prefs.mic_device.as_ref().expect("the second microphone");
+    assert_eq!(selected.id, "fx-headset-mic");
+    assert_eq!(selected.name, "Fixture Headset", "the display suffix stays out of preferences");
+}
+
+#[test]
 fn the_calls_page_chooses_devices_only_where_calls_are_joined() {
     // Offline, the choice teams-client saved shows, unchangeable, and why.
     let mut s = fixtures();
@@ -692,16 +711,22 @@ fn the_calls_page_chooses_devices_only_where_calls_are_joined() {
     assert_eq!(rt.state.m.read().call.device_select, Some(true));
     let names: Vec<String> = rt.state.device_choices(true).into_iter().map(|d| d.name).collect();
     assert_eq!(names, ["Fixture USB Microphone", "Fixture Headset"]);
-    rt.update(|s, _| s.choose_preferred_device(true, "Fixture Headset"));
+    testing::tap_label(&mut rt, "option", "Fixture Headset");
+    settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.mic_device.as_ref().map(|d| d.id.as_str()), Some("fx-headset-mic"));
     assert_eq!(rt.state.m.read().call.device_select, None, "the list closed");
     // A preferred speaker that is away stays listed, marked, and kept.
     rt.update(|s, _| s.toggle_device_select(false));
     let names: Vec<String> = rt.state.device_choices(false).into_iter().map(|d| d.name).collect();
     assert_eq!(names.last().map(String::as_str), Some("Fixture Old Speaker (not connected)"));
-    rt.update(|s, _| s.choose_preferred_device(false, "Fixture Old Speaker (not connected)"));
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "Fixture Old Speaker (not connected)");
+    settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.speaker_device.as_ref().map(|d| (d.id.as_str(), d.name.as_str())), Some(("fx-old-speaker", "Fixture Old Speaker")));
-    rt.update(|s, _| s.choose_preferred_device(true, teams_rune::call::devices::DEVICE_DEFAULT));
+    tap(&mut rt, "mic-select-trigger");
+    settle(&mut rt);
+    testing::tap_label(&mut rt, "option", "System default");
+    settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.mic_device, None, "the system's default");
 }
 
