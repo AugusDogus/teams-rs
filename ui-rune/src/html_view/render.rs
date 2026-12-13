@@ -177,8 +177,10 @@ fn block(b: &Block, depth: usize, cx: &mut Ctx) -> El {
                 list = list.child(
                     row()
                         .items_start()
-                        .child(row().w(marker_width).child(text(marker).font(marker_style).color(cx.color)))
-                        .child(blocks_at(item, depth + 1, cx).grow(1.0).shrink()),
+                        .child(row().w(marker_width).shrink_by(0.0).child(text(marker).font(marker_style).color(cx.color)))
+                        // Keep the item's intrinsic width. A zero flex basis
+                        // makes a short list need an explicit bubble width.
+                        .child(blocks_at(item, depth + 1, cx).min_w(0.0).shrink()),
                 );
             }
             list

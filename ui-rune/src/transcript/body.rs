@@ -189,10 +189,9 @@ pub fn image_only(m: &MessageVm) -> bool {
 pub const PICTURE_W: f32 = 560.0;
 const PICTURE_H: f32 = 420.0;
 
-/// A picture: its declared size (else, once it has come, its own) fitted
-/// into `max_w` by 420, or `max_w` by 240 when neither is known, as the
-/// GPUI app reserves its place before the bytes arrive, so its coming
-/// moves nothing that declared a size. Until then the box is blank; what
+/// A picture: its declared size (its own for a screenshot or a picture
+/// with no size in the markup) fitted into `max_w` by 420, or `max_w` by
+/// 240 when neither is known. Until then the box is blank; what
 /// the picture copies as is in it unseen, for a selection, before and
 /// after. Once it is there a hairline runs round it, so a dark picture
 /// doesn't run into a dark page. A message's own picture opens in the
@@ -210,11 +209,17 @@ fn picture(im: &MsgImage, k: usize, count: usize, media: &Media, look: &Look, li
     };
     let declared = im.w.zip(im.h).filter(|(w, h)| *w > 0.0 && *h > 0.0);
     let own = loaded.as_ref().map(|p| p.size()).filter(|(w, h)| *w > 0.0 && *h > 0.0);
-    let (w, h) = declared.or(own).map(fit).unwrap_or((max_w, 240.0));
+    let ground = loaded.as_ref().and_then(|p| p.page_ground);
+    let (w, h) = own.filter(|_| ground.is_some()).or(declared).or(own).map(fit).unwrap_or((max_w, 240.0));
     let key = format!("i{k}");
     let on = lit.contains(&key);
     let label = text(image_placeholder(k, count)).key(key).font(SMALL).selectable(true).selection_color(super::stand_in::band(on, look));
     let frame = col().key(format!("pic{k}")).w(w).h(h).mt(4.0).radius(8.0).fill(look.sidebar_item).center();
+    // A few rows of a table need a little space against the frame.
+    let frame = match ground {
+        Some([r, g, b]) if h < 110.0 => frame.h(h + 14.0).fill(Color::srgb_u8(r, g, b)),
+        _ => frame,
+    };
     let edged = |frame: El| frame.clip_rounded(8.0).border(1.0, look.border_strong);
     let frames = pic.as_ref().and_then(|p| media.animation(p));
     let piece = match (loaded, pic) {

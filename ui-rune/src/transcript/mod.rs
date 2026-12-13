@@ -79,9 +79,8 @@ pub struct TranscriptUi {
     /// The conversation whose members' presence and faces the members
     /// panel last asked for.
     members_asked: Option<String>,
-    /// By [`Pane`]: the day of what is at its transcript's top, once that
-    /// day's divider is above it (`Teams::note_top_day`).
-    pub top_day: [Option<String>; Pane::COUNT],
+    /// By [`Pane`]: the day of the first row below the transcript's fade.
+    top_day: [Option<TopDay>; Pane::COUNT],
     /// The words last copied out of a message here (a selection's copy,
     /// the menu's Copy and Copy message): pasted into a box, they are
     /// being quoted (`Teams::paste_into_composer`).
@@ -157,6 +156,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
     // The composer's height, a frame behind (settled in the same commit),
     // kept clear below the last message.
     let composer_h = rune::memo::layout_size(&crate::composer::key_path(pane)).map_or(0.0, |[_, h]| h);
+    let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     let body = match &conv.history {
         History::NotCached => {
             let note = match (&conv.net.failed, s.svc.online()) {
@@ -174,11 +174,13 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             // very top moves what they read (rune re-anchors on the new row
             // whose bottom shows in that padding, by its estimated height).
             // Each row keeps its own room above.
+            let tab = typing.is_some() || !s.m.read().compose.message_stash.entries.is_empty();
+            let gap = row::composer_gap(messages.last(), s.m.read().prefs.own_bubbles.unwrap_or(false), tab);
             let rows = col()
                 .key("messages")
                 .w_full()
                 .px(crate::composer::SIDE_PAD)
-                .pb(composer_h + 24.0)
+                .pb(composer_h + gap)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     messages.len(),
@@ -187,7 +189,11 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                     move |s: &Teams, i| row::build(s, pane, i),
                 )
                 .virtual_rows_version(p.rev)
-                .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows));
+                .on_visible_rows(move |s: &mut Teams, rows| s.on_transcript_rows(pane, rows))
+                // Only the date ignores the strip covered by the pill.
+                // Keep asking for pictures even for partially visible rows.
+                .visible_rows_inset(30.0, 0.0)
+                .on_visible_rows_detail(move |s: &mut Teams, rows| s.note_top_day(pane, rows.overlapping));
             let rows = crate::autoscroll::text_column(rows);
             let book = s.copy_book(pane);
             let lit = s.ui.transcript.stand_ins[pane.ix()].clone();
@@ -229,21 +235,22 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             // no band of its own: the messages scroll behind it. Shown
             // only while they do, held and faded with the scrollbar, so
             // at rest the line under it is whole (Augie, 2026-12-12).
-            if let Some(day) = &s.ui.transcript.top_day[pane.ix()] {
-                let mut pill = crate::chrome::floating(&t, parts::day_pill(day, &t).key("top-day"));
-                if let Some(bar) = s.ui.scrollbars.get(surface) {
-                    let fade = rune::Anim::new(rune::Curve::Spring(rune::Spring::new(0.28, 0.0)));
-                    pill = pill.live_opacity(bar.day.smooth_with(rune::Anim::INSTANT).rest_with(fade));
-                }
-                // Keyed: the jump button coming in before it would
-                // otherwise make it anew, faded in from nothing.
-                area = area.child(hrow().key("top-day-row").pin(Some(0.0), Some(6.0), Some(0.0), None).justify_center().child(pill).inert());
+            // Keep the pulse bound even with the divider in view. The
+            // scroll that hides the divider lands before the pill mounts.
+            let mut date = hrow().key("top-day-row").pin(Some(0.0), Some(6.0), Some(0.0), None).justify_center().inert();
+            if let Some(bar) = s.ui.scrollbars.get(surface) {
+                let fade = rune::Anim::new(rune::Curve::Spring(rune::Spring::new(0.28, 0.0)));
+                date = date.live_opacity(bar.day.smooth_with(rune::Anim::INSTANT).rest_with(fade));
             }
+            if let Some(day) = s.ui.transcript.top_day[pane.ix()].as_ref().and_then(|day| day.pinned(pane)) {
+                let pill = parts::day_pill(day, &t).key("top-day").transition(crate::chrome::instant());
+                date = date.child(crate::chrome::floating(&t, pill));
+            }
+            area = area.child(date);
             // Out of the list's clip: who reacted, over their chip.
             area.children(crate::reactions::chips::people_list(s, pane, &t))
         }
     };
-    let typing = s.m.read().typing.line(&conv.id, s.ui.clock.now());
     // Pinned to the pane's foot and no taller than the pane (its height a
     // frame behind): the banners over its box scroll where they are too
     // many, the box staying in view (`composer::view`).
@@ -364,25 +371,19 @@ impl Teams {
         if pane == Pane::Main {
             self.ask_for_panel_members();
         }
-        // What the view draws of them: the day at the top, and a
-        // meeting's recordings, once read.
-        let day = self.note_top_day(pane, rows.start);
-        self.list_recordings_for_calls(pane, rows) || day
+        self.list_recordings_for_calls(pane, rows)
     }
 
-    /// The day of the first message in view (row `top`) of `pane`'s
-    /// transcript, kept for its top's pill when that day's divider is
-    /// above the view: the message isn't the first of its day. (The GPUI
-    /// app also shows it once the first message's own divider has left
-    /// the top with the message still in view; rune tells the rows in
-    /// view, not where they are, so here it comes a message later.)
-    /// Whether it changed.
-    fn note_top_day(&mut self, pane: Pane, top: usize) -> bool {
-        let day = {
+    fn note_top_day(&mut self, pane: Pane, mut rows: std::ops::Range<usize>) -> bool {
+        let day = rows.next().and_then(|top| {
             let model = self.m.read();
-            let messages = model.panes[pane.ix()].conv.as_ref().map(|c| c.messages()).unwrap_or_default();
-            top_day(messages, top)
-        };
+            let messages = model.panes[pane.ix()].conv.as_ref()?.messages();
+            let first = messages.get(top)?;
+            let label = teams_model::vm::day_label(&first.iso)?;
+            let previous = top.checked_sub(1).and_then(|i| teams_model::vm::day_label(&messages[i].iso));
+            let divider = (previous.as_ref() != Some(&label)).then(|| format!("m-{}", first.id));
+            Some(TopDay { label, divider })
+        });
         let kept = &mut self.ui.transcript.top_day[pane.ix()];
         let changed = *kept != day;
         *kept = day;
@@ -390,12 +391,23 @@ impl Teams {
     }
 }
 
-/// The day to pin over a transcript whose first message in view is
-/// `messages[top]`: its day, unless it is the first of that day (its
-/// divider is over it).
-pub fn top_day(messages: &[teams_model::MessageVm], top: usize) -> Option<String> {
-    let day = teams_model::vm::day_label(&messages.get(top)?.iso)?;
-    let heads_day = top.checked_sub(1).and_then(|above| messages.get(above)).is_none_or(|above| teams_model::vm::day_label(&above.iso).as_ref() != Some(&day));
-    (!heads_day).then_some(day)
+#[derive(PartialEq)]
+struct TopDay {
+    label: String,
+    /// Key of the row carrying the day's divider, if it is still first.
+    divider: Option<String>,
+}
+
+impl TopDay {
+    fn pinned(&self, pane: Pane) -> Option<&str> {
+        if let Some(key) = &self.divider {
+            // Observe only the crossing, not every pixel of a long message.
+            let top = rune::memo::window_layout_with(pane.key(), |r| r[1])?;
+            if !rune::memo::window_layout_in_with(pane.key(), key, move |r| r[1] < top - 4.0)? {
+                return None;
+            }
+        }
+        Some(&self.label)
+    }
 }
 

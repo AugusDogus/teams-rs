@@ -28,8 +28,7 @@ use crate::media::{Media, Pic, message_pictures};
 use crate::reactions::{Bar, chips, toolbar};
 use crate::state::{Pane, Teams};
 
-/// The widest a bubble is drawn, and the width of one holding a list, a
-/// table or a code block.
+/// The widest a bubble is drawn, and the width of a table or code block.
 const BUBBLE_W: f32 = 560.0;
 /// The time beside a name: its line as much taller than its text as
 /// lines up its baseline with the name's.
@@ -44,8 +43,22 @@ const UNDER_WORDS: f32 = 3.0;
 /// under it, past its column's gap: under it, at its edge, never over its
 /// foot (the GPUI app's `UNDER_BUBBLE`).
 const UNDER_BUBBLE: f32 = 1.0;
+const OWN_GAP: f32 = 2.0;
+const COLUMN_GAP: f32 = 3.0;
+const REACTIONS_H: f32 = 26.0;
 /// A message that is one emoji, drawn large without a bubble.
 const BIG_EMOJI: TextStyle = TextStyle::new(32.0, 400.0).lh(40.0);
+
+/// Reserve a reaction row above the composer so the first reaction on
+/// the last message doesn't move its words. Tabs need that space too.
+pub(super) fn composer_gap(last: Option<&MessageVm>, bubbles: bool, tab: bool) -> f32 {
+    const AIR: f32 = 38.0;
+    let Some(last) = last else { return AIR };
+    if tab || last.reactions.is_empty() || last.thread_root.as_deref() == Some(last.id.as_str()) {
+        return AIR;
+    }
+    AIR - REACTIONS_H - UNDER_BUBBLE - if bubbles && last.from_me { OWN_GAP } else { COLUMN_GAP }
+}
 
 /// The room a pane has for a message's pictures and cards (the GPUI app's
 /// `picture_w` and `card_room`): the reading width, or in a narrow pane (a
@@ -254,7 +267,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     let mut content = col().gap(6.0);
     content = if own { content.items_end() } else { content.items_start() };
     let media = &s.m.read().media;
-    // A bubble the width of the column (a list, a table, code): the
+    // A bubble the width of the column (a table, code): the
     // column and what holds the bubble are given widths, so it takes 560
     // pt, or the column's width when that is narrower.
     let mut wide = false;
@@ -288,24 +301,24 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // on the bubble's wrapper: not the avatar, the name, the time, the
     // chips or the room beside them.
     let content = with_menu(toolbar::wrap(content, pane, &m.id, bar, &s.m.read().emoji, media, t), pane, &m.id);
-    let reactions = (!m.reactions.is_empty()).then(|| chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t));
+    let reactions = (!m.reactions.is_empty()).then(|| {
+        let chips = chips::view(pane, m, &s.m.read().me.id, &s.m.read().emoji, media, s.people_list_instant(), t);
+        row().h(REACTIONS_H).mt(UNDER_BUBBLE).items_center().child(chips)
+    });
     let forwarded = m.forwarded.as_ref().filter(|_| !boxed).map(|f| parts::forwarded(f, names, media, t));
     if own {
         // Narrower than the bubble's cap in a narrow transcript, as the
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
-        let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(2.0);
+        let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(OWN_GAP);
         if wide || edit.is_some() {
             c = c.w(BUBBLE_W);
         }
         if let Some(f) = forwarded {
             c = c.child(f);
         }
-        c = c.child(content).children(forced_color_note(pane, m, t)).children(edit);
-        if let Some(r) = reactions {
-            c = c.child(col().mt(UNDER_BUBBLE).child(r));
-        }
-        if !followed || receipt.receipt.is_some() {
+        c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
+        if !followed || receipt.receipt.is_some() || receipt.held {
             let time = if followed { el() } else { timestamp(m, t).key("hdr").font(TIME) };
             c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
         }
@@ -337,16 +350,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         (Run::Later, true) => 8.0,
         (Run::Later, false) => 15.0,
     });
-    let mut c = col().pt(top).items_start().gap(3.0).grow(1.0).shrink()
+    let mut c = col().pt(top).items_start().gap(COLUMN_GAP).grow(1.0).shrink()
         .children((run == Run::Starts).then(|| header(author, m, t)));
     if let Some(f) = forwarded {
         c = c.child(f);
     }
-    c = c.child(content).children(forced_color_note(pane, m, t)).children(edit);
-    if let Some(r) = reactions {
-        c = c.child(col().mt(UNDER_BUBBLE).child(r));
-    }
-    if m.from_me && receipt.receipt.is_some() {
+    c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
+    if m.from_me && (receipt.receipt.is_some() || receipt.held) {
         c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
     }
     let gutter = match run {

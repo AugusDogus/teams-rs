@@ -171,6 +171,72 @@ fn reactions_sit_under_the_message_not_over_its_foot() {
 }
 
 #[test]
+fn a_reaction_on_the_last_message_uses_the_space_above_the_composer() {
+    const LAST: &str = "1761665700000";
+    for bubbles in [false, true] {
+        let mut rt = scene_with("showcase", |s| {
+            s.note_typing(testing::SHOWCASE, "8:orgid:fx-sam", "Felix Calder", false);
+            s.m.write().prefs.own_bubbles = Some(bubbles);
+            if let Some(teams_rune::History::Known(messages)) = s.m.write().panes[0].conv.as_mut().map(|c| &mut c.history) {
+                messages.last_mut().expect("last message").reactions.clear();
+            }
+        });
+        let body = part_of(&rt, LAST, "b0.0").rect;
+        rt.update(|s, _| {
+            let mut m = s.m.write();
+            if let Some(teams_rune::History::Known(messages)) = m.panes[0].conv.as_mut().map(|c| &mut c.history) {
+                messages.last_mut().expect("last message").reactions.push(("laugh".into(), 1, false));
+            }
+            m.panes[0].rev += 1;
+        });
+        settle(&mut rt);
+        let chip = part_of(&rt, LAST, &format!("rx-{LAST}-laugh")).rect;
+        assert_eq!(part_of(&rt, LAST, "b0.0").rect, body, "bubbles {bubbles}: the words stay put");
+        assert!(chip[1] + chip[3] < element(&rt, "composer").rect[1], "the reaction stays clear of the box");
+        rt.update(|s, _| { s.note_typing(testing::SHOWCASE, "fx-mira", "Sloane Avery", true); });
+        settle(&mut rt);
+        let chip = part_of(&rt, LAST, &format!("rx-{LAST}-laugh")).rect;
+        assert!(chip[1] + chip[3] <= element(&rt, "typing-tab").rect[1], "the typing tab still fits");
+    }
+}
+
+#[test]
+fn seen_moving_to_a_newer_message_keeps_the_previous_line_until_another_message_arrives() {
+    const NEWER: &str = "1793187660000";
+    for layout in LAYOUTS {
+        let mut rt = scene_with(layout, |s| {
+            let mut model = s.m.write();
+            let conv = model.panes[0].conv.as_mut().expect("design review");
+            conv.reads.until = FORCED.parse().ok();
+            if let teams_rune::History::Known(messages) = &mut conv.history {
+                let last = messages.last_mut().expect("our second message");
+                last.pending = false;
+                last.id = NEWER.to_owned();
+            }
+        });
+        let row = format!("m-{FORCED}");
+        let before = element(&rt, &row).rect[3];
+        assert_eq!(words(&rt, &part_of(&rt, FORCED, "receipt")), "Seen");
+        rt.update_if(|s, _| s.on_receipts(Pane::Main, testing::DESIGN_REVIEW, Ok(vec![("fx-mira".into(), 1_793_187_660_000)])));
+        settle(&mut rt);
+        assert!(part(&rt, FORCED, "receipt").is_none());
+        assert!(words(&rt, &part_of(&rt, NEWER, "receipt")).starts_with("Seen"));
+        assert_eq!(element(&rt, &row).rect[3], before, "{layout}: nothing moves");
+        rt.update(|s, _| {
+            let mut model = s.m.write();
+            if let Some(teams_rune::History::Known(messages)) = model.panes[0].conv.as_mut().map(|c| &mut c.history) {
+                let mut next = messages.last().expect("last message").clone();
+                next.id = "1793187720000".into();
+                messages.push(next);
+            }
+            model.panes[0].rev += 1;
+        });
+        settle(&mut rt);
+        assert!(element(&rt, &row).rect[3] < before - 10.0, "{layout}: the old line closes");
+    }
+}
+
+#[test]
 fn a_long_bare_address_is_drawn_short_shown_whole_under_the_pointer_and_copied_whole() {
     for layout in LAYOUTS {
         let mut rt = scene(layout);
@@ -251,6 +317,29 @@ fn a_picture_keeps_to_a_narrow_pane() {
     let frame = part_of(&rt, PICTURE, "pic0");
     assert!(frame.rect[0] + frame.rect[2] <= pane[0] + pane[2] - 20.0, "inside the pane's gutter: {:?} in {pane:?}", frame.rect);
     assert!((frame.rect[2] / frame.rect[3] - 2.0).abs() < 0.02, "in proportion: {:?}", frame.rect);
+}
+
+#[test]
+fn a_screenshot_uses_its_own_size_but_a_photograph_keeps_its_declared_size() {
+    const ID: &str = "1761664800000";
+    let mut rt = scene("showcase");
+    let frame = |rt: &Runtime<Teams>| part_of(rt, ID, "pic0").rect;
+    let size = |rt: &Runtime<Teams>| [frame(rt)[2], frame(rt)[3]];
+    assert_eq!(size(&rt), [240.0, 160.0], "space reserved while it loads");
+    for (page, height, expected) in [(false, 320, [240.0, 160.0]), (true, 320, [480.0, 320.0]), (true, 70, [480.0, 84.0])] {
+        let image = image::RgbImage::from_fn(480, height, |x, y| {
+            if page && y % 20 > 2 { image::Rgb([245, 245, 245]) } else { image::Rgb([x as u8, y as u8, (x + y) as u8]) }
+        });
+        let mut bytes = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).expect("fixture PNG");
+        rt.update_if(move |s, _| s.on_picture(&teams_rune::Pic::Message("fx-img-2".into()), Ok(Some(bytes))));
+        // The decoder supplies the image, then the worker samples it.
+        for _ in 0..2 {
+            rt.state.m.read().media.wait_decoding();
+            settle(&mut rt);
+        }
+        assert_eq!(size(&rt), expected, "page {page}, height {height}");
+    }
 }
 
 #[test]
@@ -503,6 +592,39 @@ fn a_days_label_is_a_pill_on_its_rule_and_stays_at_the_top_once_the_rule_has_scr
     assert!((label.rect[0] + label.rect[2] / 2.0 - (divider.rect[0] + divider.rect[2] / 2.0)).abs() < 1.0, "in the rule's middle");
 }
 
+#[test]
+fn the_day_pins_as_its_divider_scrolls_off_with_the_first_message_still_in_view() {
+    const FIRST: &str = "1761577200000";
+    let mut rt = scene("showcase-top");
+    let [x, y, w, h] = element(&rt, "transcript").rect;
+    let at = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(at.0, at.1);
+    frames(&mut rt, 0.1);
+    assert!(rt.find("top-day").is_none());
+    for delta in [-45.0, 45.0] {
+        rt.wheel_event(rune::WheelEvent::new(0.0, delta).at(at.0, at.1).precise(true));
+        frames(&mut rt, 0.1);
+        let row = element(&rt, &format!("m-{FIRST}")).rect;
+        assert!(row[1] + row[3] > y + 30.0, "still reading the first message");
+        let divider = part_of(&rt, FIRST, "day").rect;
+        if delta < 0.0 {
+            assert!(divider[1] + divider[3] < y, "the divider {divider:?} has left the viewport starting at {y}");
+            let day = element(&rt, "top-day");
+            assert_eq!(words(&rt, &day), "Oct 27, 2025");
+            assert_eq!(day.opacity, 1.0, "visible on the very first wheel event");
+        } else {
+            assert!((divider[1] - y).abs() < 0.5, "divider {divider:?} at the viewport starting at {y}");
+            assert!(rt.find("top-day").is_none(), "row {row:?} at the viewport top {y} needs no pill");
+        }
+    }
+    // A programmatic jump back to the beginning also removes the pill.
+    for offset in [45.0, 0.0] {
+        rt.update(|_, tx| tx.scroll_to_instant(Pane::Main.transcript_key(), 0.0, offset));
+        settle(&mut rt);
+        assert_eq!(rt.find("top-day").is_some(), offset > 0.0, "jump to {offset}");
+    }
+}
+
 /// `secs` of frames, sixty a second.
 fn frames(rt: &mut Runtime<Teams>, secs: f64) {
     for _ in 0..(secs * 60.0).round() as usize {
@@ -726,4 +848,43 @@ fn a_message_with_a_list_keeps_its_hover_bar_at_its_bubble() {
     // At the bubble's corner (560 wide at most), not the column's far edge.
     assert!(bar.rect[0] + bar.rect[2] <= body.rect[0] - 12.0 + 560.0 + 24.0, "{:?} by the bubble from {:?}", bar.rect, body.rect);
     assert!(bar.rect[0] + bar.rect[2] < column[0] + column[2] - 60.0, "{:?} short of the column's edge {column:?}", bar.rect);
+}
+
+#[test]
+fn a_short_list_in_the_flat_column_has_its_hover_bar_by_its_words() {
+    const LIST: &str = "1761577200000";
+    let mut rt = scene_with("showcase-top", |s| {
+        let mut model = s.m.write();
+        model.prefs.own_bubbles = Some(false);
+        if let Some(teams_rune::History::Known(messages)) = model.panes[0].conv.as_mut().map(|c| &mut c.history) {
+            messages[0].html = "<ul><li>One short line</li><li>Two</li></ul>".into();
+        }
+    });
+    reveal(&mut rt, LIST);
+    let body = part_of(&rt, LIST, "b0.0");
+    assert!(body.rect[3] < 30.0, "the item fits on one line");
+    hover(&mut rt, &body);
+    let bar = element(&rt, &format!("bar-{LIST}"));
+    assert!((bar.rect[0] - body.rect[0]).abs() < 24.0, "bar {:?} over the list {:?}", bar.rect, body.rect);
+}
+
+#[test]
+fn nested_list_items_wrap_inside_the_narrowest_transcript() {
+    const LIST: &str = "1761577200000";
+    for bubbles in [false, true] {
+        let mut s = testing::showcase();
+        s.ui.shell.pane.set_width(338.0);
+        s.m.write().prefs.own_bubbles = Some(bubbles);
+        if let Some(teams_rune::History::Known(messages)) = s.m.write().panes[0].conv.as_mut().map(|c| &mut c.history) {
+            messages[0].html = "<ol><li>One<ul><li>The second item is long enough for a whole paragraph with several lines of text.</li></ul></li></ol>".into();
+        }
+        let mut rt = testing::runtime_sized(s, testing::min_size().unwrap_or((720.0, 480.0)));
+        settle(&mut rt);
+        reveal(&mut rt, LIST);
+        let view = element(&rt, "transcript").rect;
+        let first = part_of(&rt, LIST, "b0.0").rect;
+        let nested = part_of(&rt, LIST, "b0.1").rect;
+        assert!(nested[0] > first[0] && nested[3] > first[3], "nested, wrapped item {nested:?} after {first:?}");
+        assert!(nested[0] + nested[2] <= view[0] + view[2], "list item {nested:?} inside {view:?}");
+    }
 }

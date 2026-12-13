@@ -37,6 +37,20 @@ pub struct Reads {
     pub by: HashMap<String, i64>,
     /// When they were last asked for, on the poll clock.
     pub asked_at: Option<f64>,
+    /// Previous Seen lines that still take space while the tail is unchanged.
+    pub(crate) held: HeldLines,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HeldLines {
+    tail: String,
+    messages: Vec<String>,
+}
+
+impl HeldLines {
+    fn contains(&self, messages: &[MessageVm], id: &str) -> bool {
+        messages.last().is_some_and(|m| m.id == self.tail) && self.messages.iter().any(|held| held == id)
+    }
 }
 
 /// What shows under one of our messages.
@@ -136,6 +150,20 @@ impl Teams {
             (a, b) => a.or(b),
         };
         if merged != conv.reads.until {
+            // When Seen moves up to a newer message, dropping its old line
+            // would shift the history under the reader. Keep the line's
+            // height until a new message moves the transcript anyway.
+            if let Some(until) = conv.reads.until
+                && let Some(last) = conv.messages().last()
+                && let Some(i) = conv.messages().iter().rposition(|m| m.from_me && !m.pending && m.id.parse::<i64>().is_ok_and(|id| id <= until))
+                && receipt(conv.messages(), i, merged).is_none()
+            {
+                let id = conv.messages()[i].id.clone();
+                if conv.reads.held.tail != last.id {
+                    conv.reads.held = HeldLines { tail: last.id.clone(), messages: Vec::new() };
+                }
+                conv.reads.held.messages.push(id);
+            }
             conv.reads.until = merged;
             changed = true;
         }
@@ -172,6 +200,7 @@ impl Teams {
 #[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub struct Shown {
     pub receipt: Option<Receipt>,
+    pub held: bool,
     /// In a group, who has read it (id and name), when it is Seen.
     pub seen_by: Vec<(String, String)>,
     /// The pointer rested on the label: the list shows.
@@ -208,7 +237,8 @@ impl Teams {
         let seen_by = if receipt == Some(Receipt::Seen) { self.seen_by(pane, m) } else { Vec::new() };
         let open = !seen_by.is_empty() && self.ui.transcript.seen_by[pane.ix()].as_ref().is_some_and(|h| h.msg == m.id);
         let instant = !seen_by.is_empty() && crate::profile::in_instant_window(self.ui.transcript.seen_closed[pane.ix()], self.ui.clock.now());
-        Shown { receipt, seen_by, open, instant }
+        let held = receipt.is_none() && conv.reads.held.contains(messages, &m.id);
+        Shown { receipt, held, seen_by, open, instant }
     }
 
     /// The pointer has rested on message `msg`'s Seen (`inside`), or has
@@ -249,7 +279,9 @@ impl Teams {
 /// of who has read it while the pointer is on the label.
 pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &Look) -> El {
     let foot = row().gap(6.0).items_center().child(time);
-    let Some(receipt) = shown.receipt else { return foot };
+    let Some(receipt) = shown.receipt else {
+        return if shown.held { foot.min_h(LABEL.line_height) } else { foot };
+    };
     let color = match receipt {
         Receipt::Seen => t.accent_text,
         Receipt::Failed => t.danger,

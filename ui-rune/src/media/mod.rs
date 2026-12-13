@@ -164,25 +164,28 @@ impl Pic {
     }
 }
 
-/// A decoded picture, ready to draw. Equal (and hashed) by its content, so
-/// a memo whose version holds it redraws when the picture changes.
+/// A decoded picture, ready to draw. Include the page colour in row
+/// versions so a screenshot can resize after the worker identifies it.
 #[derive(Clone)]
-pub struct Picture(Image);
+pub struct Picture {
+    image: Image,
+    pub(crate) page_ground: Option<[u8; 3]>,
+}
 
 impl Picture {
     pub fn pixels(&self) -> &Pixels {
-        self.0.pixels()
+        self.image.pixels()
     }
 
     /// Its size in pixels.
     pub fn size(&self) -> (f32, f32) {
-        self.0.size().map_or((0.0, 0.0), |[w, h]| (w as f32, h as f32))
+        self.image.size().map_or((0.0, 0.0), |[w, h]| (w as f32, h as f32))
     }
 }
 
 impl PartialEq for Picture {
     fn eq(&self, other: &Picture) -> bool {
-        self.0.id() == other.0.id()
+        self.image.id() == other.image.id() && self.page_ground == other.page_ground
     }
 }
 
@@ -190,13 +193,14 @@ impl Eq for Picture {}
 
 impl Hash for Picture {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        self.0.id().hash(h);
+        self.image.id().hash(h);
+        self.page_ground.hash(h);
     }
 }
 
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Picture({:?})", self.0.size())
+        write!(f, "Picture({:?})", self.image.size())
     }
 }
 
@@ -358,7 +362,7 @@ impl Media {
                 log::warn!("bundled picture {pic:?} didn't decode: {e}");
                 continue;
             }
-            let shown = Shown { bytes: decoded_bytes(&image), picture: Picture(image) };
+            let shown = Shown { bytes: decoded_bytes(&image), picture: Picture { image, page_ground: None } };
             self.bytes += shown.bytes;
             self.bundled.insert(pic.clone());
             self.entries.insert(pic, Entry { slot: Slot::Ready(shown), used: 0 });
@@ -523,7 +527,12 @@ impl Media {
             let error = image.error().map(|e| e.to_string());
             entry.slot = match (error, from) {
                 (None, from) => {
-                    let shown = Shown { bytes: decoded_bytes(&image), picture: Picture(image) };
+                    if !cfg!(target_arch = "wasm32") && matches!(pic, Pic::Message(_)) && !image.is_animated()
+                        && image.size().is_some_and(|[w, h]| w >= 200 && h >= 40)
+                    {
+                        self.worker.run(worker::Job::Page { pic: pic.clone(), image: image.clone() });
+                    }
+                    let shown = Shown { bytes: decoded_bytes(&image), picture: Picture { image, page_ground: None } };
                     self.bytes += shown.bytes;
                     if let Some(old) = &stale {
                         self.bytes = self.bytes.saturating_sub(old.bytes);
@@ -616,6 +625,16 @@ impl Media {
         for done in self.worker.take_done() {
             match done {
                 worker::Done::Animation { pic, result } => changed |= self.anims.decoded(&pic, result),
+                worker::Done::Page { pic, id, ground } => {
+                    // A newer decode can replace the picture during sampling.
+                    if let Some(ground) = ground
+                        && let Some(Entry { slot: Slot::Ready(shown), .. }) = self.entries.get_mut(&pic)
+                        && shown.picture.image.id() == id
+                    {
+                        shown.picture.page_ground = Some(ground);
+                        changed = true;
+                    }
+                }
                 worker::Done::Png { oid, full, result } => self.copies.push(Copied { oid, full, result }),
             }
         }

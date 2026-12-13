@@ -18,9 +18,8 @@ pub fn piece(html: &str, cx: &mut Ctx) -> rune::El {
     blocks(&parse(html), cx)
 }
 
-/// Whether `html` holds something laid out across the whole bubble (a
-/// list, a table, a code block): such a bubble takes its full width, as
-/// content sized only by its words would wrap at every one.
+/// Tables share the available width between columns and code blocks
+/// scroll within it. Other bodies size themselves to their words.
 pub fn wide(html: &str) -> bool {
-    ["<li", "<table", "<pre"].iter().any(|tag| html.contains(tag))
+    html.contains("<table") || html.contains("<pre")
 }

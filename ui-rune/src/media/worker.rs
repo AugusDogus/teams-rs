@@ -1,6 +1,6 @@
-//! The pictures' own worker thread, beside rune's decoder: it decodes an
-//! animation's every frame and turns a picture into PNG for the clipboard,
-//! work too long for the UI thread. Results wait in a queue the poll takes
+//! The pictures' own worker thread, beside rune's decoder. It decodes an
+//! animation's every frame, samples screenshots and turns a picture into
+//! PNG for the clipboard. Results wait in a queue the poll takes
 //! (`Media::take_done`), and each wakes the window. The thread starts with
 //! the first job and ends with the window's media.
 
@@ -8,6 +8,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use rune::Waker;
+use rune::image::{CopyPixels, Image, ImageId};
 
 use super::Pic;
 use super::anim::{self, Decoded, Source};
@@ -17,6 +18,8 @@ pub enum Job {
     /// Every frame of an animation, at most `limit` bytes decoded, each
     /// fitted to `frame_box` pixels (`anim::frame_box`).
     Animation { pic: Pic, source: Source, limit: usize, frame_box: u32 },
+    /// Sample a decoded message picture for the background of a page.
+    Page { pic: Pic, image: Image },
     /// A picture's bytes as PNG, for Copy image (`full`: its full size).
     Png { oid: String, full: bool, bytes: Vec<u8> },
 }
@@ -24,6 +27,7 @@ pub enum Job {
 /// What came of a job.
 pub enum Done {
     Animation { pic: Pic, result: Result<Decoded, anim::Still> },
+    Page { pic: Pic, id: ImageId, ground: Option<[u8; 3]> },
     Png { oid: String, full: bool, result: Result<Vec<u8>, String> },
 }
 
@@ -64,6 +68,7 @@ impl Worker {
             let why = "the pictures' worker thread isn't running".to_owned();
             self.shared.finish(match job {
                 Job::Animation { pic, .. } => Done::Animation { pic, result: Err(anim::Still::Failed(why)) },
+                Job::Page { pic, image } => Done::Page { pic, id: image.id(), ground: None },
                 Job::Png { oid, full, .. } => Done::Png { oid, full, result: Err(why) },
             });
         }
@@ -121,8 +126,41 @@ impl Shared {
 fn work(job: Job) -> Done {
     match job {
         Job::Animation { pic, source, limit, frame_box } => Done::Animation { pic, result: anim::decode_source(&source, limit, frame_box) },
+        Job::Page { pic, image } => {
+            let ground = image.pixels().with_copy_pixels(page_ground).flatten();
+            Done::Page { pic, id: image.id(), ground }
+        }
         Job::Png { oid, full, bytes } => Done::Png { oid, full, result: to_png(&bytes) },
     }
+}
+
+/// Screenshots and documents usually have a flat background across at
+/// least half the image. Sample the decoded pixels, allowing two
+/// colour bins for JPEG noise. Opaque pixels are the same in both forms.
+fn page_ground(pixels: CopyPixels<'_>) -> Option<[u8; 3]> {
+    let (w, h, bytes) = match &pixels {
+        CopyPixels::Straight { width, height, bytes } => (*width, *height, bytes.as_ref()),
+        CopyPixels::PremulMip0 { width, height, bytes } => (*width, *height, *bytes),
+    };
+    let mut bins = std::collections::HashMap::<[u8; 3], (u32, [u32; 3])>::new();
+    let mut total = 0;
+    let rgba = bytes.as_chunks::<4>().0;
+    for y in (0..h).step_by((h / 48).max(1) as usize) {
+        for x in (0..w).step_by((w / 64).max(1) as usize) {
+            total += 1;
+            let [r, g, b, 255] = rgba[(y * w + x) as usize] else { continue };
+            let (count, sum) = bins.entry([r >> 4, g >> 4, b >> 4]).or_default();
+            *count += 1;
+            for (sum, part) in sum.iter_mut().zip([r, g, b]) {
+                *sum += u32::from(part);
+            }
+        }
+    }
+    let mut fullest: Vec<_> = bins.into_values().collect();
+    fullest.sort_unstable_by(|a, b| b.cmp(a));
+    let (count, sum) = *fullest.first()?;
+    let flat = fullest.iter().take(2).map(|(count, _)| count).sum::<u32>() * 2 >= total;
+    flat.then(|| sum.map(|part| (part / count) as u8))
 }
 
 /// `bytes` (a PNG, JPEG, GIF or WebP; a GIF's first frame) as PNG.
