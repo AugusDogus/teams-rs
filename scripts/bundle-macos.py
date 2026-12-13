@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import platform
 import plistlib
 import shutil
 import subprocess
@@ -28,6 +27,14 @@ def source_revision() -> str:
         return run("git", "describe", "--always", "--dirty", cwd=ROOT, capture_output=True, text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def binary_architecture(binary: Path) -> str:
+    """CARGO_BUILD_TARGET can select a different architecture from the build host."""
+    arch = run("lipo", "-archs", str(binary), capture_output=True, text=True).stdout.strip()
+    if arch not in ("arm64", "x86_64"):
+        raise RuntimeError(f"Expected one arm64 or x86_64 slice in {binary}, got {arch!r}")
+    return arch
 
 
 def build(profile: str, package_id: str, core_package_id: str, env: dict[str, str] | None = None, *, rune: bool = False) -> tuple[Path, Path]:
@@ -143,10 +150,8 @@ def package(profile: str, dmg: bool, rune: bool = False) -> None:
         settings = package["metadata"]["bundle"]["bin"]["teams"]
         core = next(p for p in metadata["packages"] if Path(p["manifest_path"]) == ROOT / "crates/core/Cargo.toml")
         core_id = core["id"]
-    arch = platform.machine()
-    if arch not in ("arm64", "x86_64"):
-        raise RuntimeError(f"Unsupported macOS architecture: {arch}")
     binary, helper = build(profile, package["id"], core_id, rune=rune)
+    arch = binary_architecture(binary)
     output = binary.parent
     app_name = settings["name"] + ".app"
 

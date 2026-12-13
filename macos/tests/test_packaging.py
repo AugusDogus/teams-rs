@@ -27,6 +27,20 @@ libraries = load_script("bundle-macos-libs")
 
 
 class PackagingTests(unittest.TestCase):
+    def test_package_architecture_comes_from_the_compiled_binary(self):
+        binary = Path("target/x86_64-apple-darwin/release/teams-rune")
+        for architecture in ("x86_64", "arm64"):
+            with self.subTest(architecture=architecture), patch.object(packaging, "run") as inspect:
+                inspect.return_value.stdout = architecture + "\n"
+                self.assertEqual(packaging.binary_architecture(binary), architecture)
+                inspect.assert_called_once_with("lipo", "-archs", str(binary), capture_output=True, text=True)
+
+    def test_multiple_slices_cannot_be_labelled_as_one_architecture(self):
+        with patch.object(packaging, "run") as inspect:
+            inspect.return_value.stdout = "x86_64 arm64\n"
+            with self.assertRaisesRegex(RuntimeError, "x86_64 arm64"):
+                packaging.binary_architecture(Path("teams-rune"))
+
     def test_build_takes_helper_from_core_and_executable_from_app(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

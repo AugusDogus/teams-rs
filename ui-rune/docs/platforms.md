@@ -15,7 +15,7 @@ canary still needs the [explicit live settings](app.md#guarded-live-check).
 ## macOS
 
 Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,
-pkg-config, Meson, Ninja, and dav1d. Build on each target architecture.
+pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run
 
 ```sh
 brew install cmake pkg-config meson ninja dav1d
@@ -48,6 +48,22 @@ the system camera and microphone permissions and ScreenCaptureKit's source
 picker. Apple silicon uses Metal for transcription. The Intel path uses CPU
 transcription and Vision segmentation. The session and cache are shared with
 the macOS GPUI build.
+
+### Intel DMG on Apple silicon
+
+Use a native Apple silicon toolchain with NASM, the Intel Rust target and
+a verified dav1d source tree. The cross-build compiles dav1d and WebRTC
+audio processing for Intel without running Intel executables on the host.
+
+```sh
+rustup target add x86_64-apple-darwin
+scripts/bundle-macos-intel.sh /path/to/dav1d-1.5.4
+```
+
+The DMG and checksum are under `ui-rune/target/x86_64-apple-darwin/release`.
+The packager reads the architecture from the compiled executable and
+verifies the Swift helper and bundled libraries against it. Run the offline
+checks below on an Intel Mac with the app from that DMG.
 
 ## Windows x64
 
@@ -169,14 +185,16 @@ the composer should show Clara Whitmore, a picture and a JSON file. At
 "$app" --scene compose --script ui-rune/tests/fixtures/scripts/composer.json --at mark:draft --size 1100x760 --fps 10 --snap draft.png
 ```
 
-The Apple silicon app ran these scenes on macOS. The Windows GNU ZIP ran
-them in an isolated Wine container. The Windows tests used one test thread
-per process, with the integration suite split across processes. A parallel
+The Apple silicon app ran these scenes on macOS 27.2.1. The Intel app
+ran them directly from the read-only DMG on an Intel Mac with macOS 15.8.1.
+The Windows GNU ZIP ran them in an isolated Wine container. The Windows
+tests used one test thread per process, with the integration suite split
+across processes. A parallel
 run in one process aborted in `windows-core` under Wine. The cause is
 unconfirmed. The Wine filesystem exercised refusal of unmarked downloads.
 Verify successful zone tagging on NTFS on Windows.
 
-Native Windows and MSVC builds, Intel Mac runs, live authentication,
+Native Windows and MSVC builds, live authentication,
 notification clicks, hardware calls and capture consent remain unverified.
 Before distribution, test these with dedicated accounts. Check first frame
 time, minimize and restore, monitor DPI changes, idle GPU use and resource
