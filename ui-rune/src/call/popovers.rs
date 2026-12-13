@@ -14,7 +14,7 @@
 //! the share pill; the reactions carry Tailwind's shadow-lg.
 
 use rune::{Align, Color, El, Side, SurfaceFit, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Placement};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement};
 use teams_model::call::CALL_REACTIONS;
 
 use crate::call::controls::{CallPopover, VideoPanel};
@@ -143,9 +143,11 @@ fn video_panel(s: &Teams, call: &ActiveCall, panel: &VideoPanel, t: &Look) -> El
 fn reactions(s: &Teams, t: &Look) -> El {
     let k = &t.kit;
     let faces = CALL_REACTIONS.iter().map(|&name| {
-        k.interactive(col().key(format!("call-react-{name}")).role("button").label(name).size(40.0, 40.0).radius(k.radius.md).center())
-            .child(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE))
+        let button = IconButton::from_el(crate::call::faces::face(s, name, crate::call::faces::PICKER_FACE))
+            .variant(IconButtonVariant::Ghost).side(40.0).label(name)
             .on_press(move |s: &mut Teams| s.react_on_call(name))
+            .build(k);
+        chrome::keeps_focus(button.key(format!("call-react-{name}")))
     });
     crate::reactions::popup::surface(t, row().key("call-reactions").padding(6.0).gap(4.0), k.radius.xl).children(faces)
 }

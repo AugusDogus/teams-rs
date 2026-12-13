@@ -406,12 +406,9 @@ pub(crate) fn with_pictures(mut s: Teams, pictures: Vec<(crate::media::Pic, Vec<
     s
 }
 
-/// The classic six reactions' bundled art, come.
+/// The same stills the app loads at startup.
 pub(crate) fn reaction_art() -> Vec<(crate::media::Pic, Vec<u8>)> {
-    ["like", "heart", "laugh", "surprised", "sad", "angry"]
-        .into_iter()
-        .filter_map(|k| Some((crate::media::Pic::Reaction(k.to_owned()), crate::reactions::bundled(k)?.to_vec())))
-        .collect()
+    crate::reactions::bundled_art().map(|(pic, bytes)| (pic, bytes.to_vec())).collect()
 }
 
 /// [`notes`] with its pictures come: the GIF playing, the lone emoji's
@@ -879,6 +876,7 @@ pub const SCENES: &[(&str, fn(&mut Teams))] = &[
     ("call-share", crate::call::scenes::call_share),
     ("call-share-9", crate::call::scenes::call_share_9),
     ("call-people", crate::call::scenes::call_people),
+    ("call-direct-people", |s| *s = crate::call::scenes::direct_call_people()),
     ("call-chat", crate::call::scenes::call_chat),
     ("call-notes", crate::call::scenes::call_notes),
     ("call-notes-observer", crate::call::scenes::call_notes_observer),

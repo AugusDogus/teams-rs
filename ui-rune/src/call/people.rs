@@ -7,6 +7,7 @@
 //! carrying the call), through the write gate, then the add on the call.
 
 use rune::{El, col, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_core::api::{Change, Refused};
 use teams_core::api::models::Person;
 
@@ -42,15 +43,11 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let mut list = col().key("call-people").w_full().py(6.0);
     // Bring someone in (a direct call: it moves onto a group chat).
     if !call.is_meeting {
-        let k = &t.kit;
-        // A row as the kit lights its rows under the pointer and pressed.
-        let add = row().key("call-add-people").role("button").label("Add people").mx(8.0).px(6.0).py(6.0).gap(10.0).items_center().radius(k.radius.md);
-        list = list.child(
-            k.interactive(add)
-                .child(col().size(32.0, 32.0).radius(16.0).fill(k.c.layer_02).center().child(icon(&icons::CIRCLE_PLUS, 16.0).color(k.c.icon_muted)))
-                .child(text("Add people").font(look::LABEL).color(t.text))
-                .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall)),
-        );
+        let add = Button::new("Add people").icon(&icons::CIRCLE_PLUS)
+            .variant(ButtonVariant::Ghost).control_size(ControlSize::Large)
+            .on_press(|s: &mut Teams| s.open_palette(crate::palette::SearchMode::AddToCall))
+            .build(&t.kit).key("call-add-people");
+        list = list.child(col().px(8.0).child(add.w_full()));
     }
     list = list.child(col().px(14.0).py(6.0).child(text(format!("In this meeting ({count})")).key("call-people-count-line").font(look::SECTION).color(t.tertiary)));
     if !in_roster {

@@ -13,8 +13,8 @@
 //! (`crate::reactions`); Forward opens the palette on the chats to forward
 //! to.
 
-use rune::{El, Tx, col, icon, row};
-use rune_kit::MenuItem;
+use rune::{El, Tx, row};
+use rune_kit::{IconButton, IconButtonVariant, MenuItem};
 use teams_model::MessageVm;
 use teams_model::vm::{ChannelPlace, message_link};
 
@@ -141,7 +141,6 @@ impl Teams {
 /// Rune-kit menu with the reaction strip as its first custom row.
 pub fn view(s: &Teams, m: &MsgMenu) -> El {
     let t = Look::current();
-    let k = &t.kit;
     let found = s.message_in(m.pane, &m.msg_id);
     let msg = found.as_ref();
     let from_me = msg.is_some_and(|x| x.from_me);
@@ -150,8 +149,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
     for key in s.m.read().emoji.top() {
         let mine = msg.is_some_and(|x| x.reactions.iter().any(|(k, _, mine)| *k == key && *mine));
         let face = crate::reactions::chips::face(&key, 18.0, &s.m.read().emoji, &s.m.read().media);
-        let cell = cell(&t, format!("msg-menu-react-{key}"), &key, face);
-        let cell = if mine { cell.fill(k.c.pressed) } else { cell };
+        let cell = cell(&t, format!("msg-menu-react-{key}"), &key, IconButton::from_el(face).pressed(mine));
         let id = m.msg_id.clone();
         quick = quick.child(cell.on_press(move |s: &mut Teams| {
             s.close_layer(Layer::MsgMenu);
@@ -159,7 +157,7 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
         }));
     }
     let (id, place) = (m.msg_id.clone(), m.place.clone());
-    let picker = cell(&t, "msg-menu-picker".to_owned(), "More reactions", icon(&crate::icons::SMILE_PLUS, 15.0).color(k.c.icon_muted)).on_press(move |s: &mut Teams| {
+    let picker = cell(&t, "msg-menu-picker".to_owned(), "More reactions", IconButton::new(&crate::icons::SMILE_PLUS)).on_press(move |s: &mut Teams| {
         s.close_layer(Layer::MsgMenu);
         // Where the menu was, the menu being gone (the GPUI app's `ppos`).
         s.open_reaction_picker_at(pane, PickerFor::Message(id.clone()), &place);
@@ -230,8 +228,9 @@ pub fn view(s: &Teams, m: &MsgMenu) -> El {
 /// A 28 pt cell of the reactions row, labelled `label`, lit and reached
 /// as the menu's rows are: an item of the menu's focus group, so Down
 /// from the menu's top walks the faces and then the rows.
-fn cell(t: &Look, key: String, label: &str, face: El) -> El {
-    col().key(key).role("menuitem").label(label.to_owned()).size(28.0, 28.0).radius(4.0).center().focusable(true).focus_highlight(t.kit.c.hover).child(face)
+fn cell(t: &Look, key: String, label: &str, button: IconButton) -> El {
+    button.variant(IconButtonVariant::Ghost).side(28.0).label(label).build(&t.kit)
+        .key(key).role("menuitem").focus_highlight(t.kit.c.hover)
 }
 
 /// A link's menu, at the press that opened it: rune_kit's Menu

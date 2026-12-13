@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use rune::{El, Tx, col, el, row};
+use rune::{El, Tx, el, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_model::MessageVm;
 
@@ -198,12 +198,14 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     r = if bar.from_right { r.pin(None, Some(-22.0), Some(0.0), None) } else { r.pin(Some(0.0), Some(-22.0), None, None) };
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);
-        let cell = col().key(format!("bar-rx{i}")).role("button").label(key.clone()).size(BUTTON, BUTTON).radius(k.radius.md).center();
-        let cell = if *mine { cell.fill(k.c.pressed) } else { cell };
-        r = r.child(k.interactive(cell).preserve_focus_on_press(true).child(face(key, 16.0, book, media)).on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
-            tx.instant();
-            s.toggle_reaction(pane, &m, &kk, !on_now);
-        }));
+        let cell = IconButton::from_el(face(key, 16.0, book, media))
+            .variant(IconButtonVariant::Ghost).label(key.clone()).pressed(*mine)
+            .on_press(move |s: &mut Teams, tx: &mut Tx| {
+                tx.instant();
+                s.toggle_reaction(pane, &m, &kk, !on_now);
+            })
+            .build(k);
+        r = r.child(chrome::keeps_focus(cell.key(format!("bar-rx{i}"))));
     }
     r = r.child(button(&icons::SMILE_PLUS, "React", react_key(msg), Box::new(on(msg, Teams::react_from_bar))));
     r = r.child(el().w(1.0).h(16.0).self_center().fill(k.c.border_base));

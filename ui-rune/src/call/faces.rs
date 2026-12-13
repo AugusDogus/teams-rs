@@ -44,10 +44,8 @@ pub fn face(s: &Teams, name: &str, size: f32) -> El {
 }
 
 impl Teams {
-    /// The React picker opened: every reaction's strips are wanted, for
-    /// its faces and for the float, once each, and the still face each is
-    /// until its strip plays (the classic six's bundled, as the GPUI app's
-    /// `reaction_face` has them from the start).
+    /// Load each reaction's picker and floating animations once. Every
+    /// call reaction has a bundled still until its animation starts.
     pub fn want_call_reaction_faces(&mut self) {
         for name in CALL_REACTIONS {
             self.want_picture(&crate::reactions::reaction_pic(name));

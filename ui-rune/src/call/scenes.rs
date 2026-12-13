@@ -212,6 +212,19 @@ pub fn call_share_9(s: &mut Teams) {
     *s = t;
 }
 
+/// A connected direct call with Add people available.
+pub fn direct_call_people() -> Teams {
+    let (mut s, dialer) = calling(2);
+    let (id, name) = PEOPLE[0];
+    s.start_direct_call(id, Some(name.to_owned()));
+    s.join_from_prejoin();
+    let call = dialer.calls().pop().expect("the fixture joined the direct call");
+    call.with(|c| c.status = Some(CallStatus::Connected));
+    s.tick_call();
+    s.toggle_call_side(CallSide::People);
+    s
+}
+
 pub fn call_people(s: &mut Teams) {
     let (mut t, _) = call_of(5);
     t.toggle_call_side(CallSide::People);

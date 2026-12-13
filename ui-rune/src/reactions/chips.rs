@@ -43,8 +43,8 @@ pub struct PeopleHover {
     pub last_closed: Option<f64>,
 }
 
-/// Reaction `key`'s face at `size`: its art once it has come, the
-/// classic six's bundled; until then an empty place the same size, as the
+/// Draw the bundled or downloaded art for `key` at `size`. While waiting
+/// for the image, reserve the same space as the
 /// GPUI app's `reaction_face` (never the emoji font, whose pictures aren't
 /// Teams', nor a custom emoji's key). A Fluent reaction's character (the
 /// catalog's, `book`) stays in it, unseen, as what the face says.

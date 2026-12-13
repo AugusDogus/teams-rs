@@ -92,6 +92,11 @@ fn a_reaction_toggles_in_the_notes_chat_from_its_chip_and_the_hover_bar() {
     assert_eq!(reactions(&rt, PLAIN), vec![(first.clone(), 1, true)], "the bar's first reaction is ours");
     assert_eq!(rt.state.m.read().emoji.recent.first(), Some(&first), "and first among the recent");
     assert!(rt.find(&format!("rx-{PLAIN}-{first}")).is_some(), "its chip is drawn");
+    rt.update(|s, _| s.open_msg_menu(Pane::Main, PLAIN, (320.0, 300.0), None));
+    settle(&mut rt);
+    tap(&mut rt, &format!("msg-menu-react-{first}"));
+    assert!(rt.state.ui.layers.msg_menu.is_none());
+    assert!(reactions(&rt, PLAIN).is_empty(), "the same reaction in the menu takes it back");
 }
 
 #[test]

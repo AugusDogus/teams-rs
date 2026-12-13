@@ -216,6 +216,8 @@ fn the_react_pickers_faces_are_wanted_as_it_opens_and_play_once_their_strips_are
         assert!(!rt.state.m.write().media.anims.want_strip(&faces::pic("applause", size)), "already wanted at {size}");
     }
     let still = element(&rt, "call-react-applause");
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&still.path) && e.role == "image" && e.label.as_deref() == Some("applause")),
+        "applause has a still image before its strip arrives");
     // Its 50 pixel strip in: the picker's face plays it.
     rt.update(|s, _| {
         s.m.write().media.strip_fetched(&faces::pic("applause", PICKER_FACE), Ok(testing::art::emoji_strip(50, 8)));
@@ -338,22 +340,21 @@ fn a_recordings_buttons_dim_while_held() {
 }
 
 /// In a direct call with Sloane, connected.
-fn direct_call() -> Teams {
-    let (mut s, dialer) = calls::calling(2);
-    s.start_direct_call("fx-mira", Some("Sloane Avery".to_owned()));
-    s.join_from_prejoin();
-    if let Some(call) = dialer.calls().pop() {
-        call.with(|c| c.status = Some(teams_rune::call::link::CallStatus::Connected));
-    }
-    s.tick_call();
-    s
+#[test]
+fn add_people_opens_the_call_picker_only_in_a_direct_call() {
+    let mut rt = shown(calls::direct_call_people());
+    tap(&mut rt, "call-add-people");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.palette.mode, teams_rune::SearchMode::AddToCall);
+
+    let (mut meeting, _) = calls::call_of(2);
+    meeting.toggle_call_side(teams_rune::call::controls::CallSide::People);
+    assert!(shown(meeting).find("call-add-people").is_none());
 }
 
 #[test]
 fn adding_someone_says_so_then_clears_or_says_why_not() {
-    let mut rt = shown(direct_call());
-    rt.update(|s, _| s.toggle_call_side(teams_rune::call::controls::CallSide::People));
-    settle(&mut rt);
+    let mut rt = shown(calls::direct_call_people());
     shows_press(&mut rt, "call-add-people");
     let adding = "Adding Maeve Kerr to the call…";
     rt.update(|s, _| {

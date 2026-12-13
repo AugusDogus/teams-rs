@@ -171,25 +171,27 @@ fn past_its_bounds_the_store_lets_the_pictures_used_longest_ago_go_but_not_those
 }
 
 #[test]
-fn past_its_bounds_the_store_keeps_the_classic_six_bundled_faces_drawn() {
+fn past_its_bounds_the_store_keeps_the_bundled_faces_drawn() {
     // The GPUI app holds the bundled faces for its whole life
     // (`load_reaction_images`), so a face of one is never blank: none may
     // go, however long ago it was last drawn.
     let mut s = signed_in(no_cache());
-    let six: Vec<Pic> = teams_rune::reactions::bundled_art().map(|(pic, _)| pic).collect();
-    assert_eq!(six.len(), 6);
-    s.m.write().media = Media::quiet(None, Limits { entries: six.len() + 2, bytes: usize::MAX }).with_bundled(teams_rune::reactions::bundled_art());
+    let bundled: Vec<Pic> = teams_rune::reactions::bundled_art().map(|(pic, _)| pic).collect();
+    for key in ["like", "heart", "laugh", "surprised", "sad", "angry", "applause"] {
+        assert!(bundled.contains(&Pic::Reaction(key.to_owned())), "missing bundled {key}");
+    }
+    s.m.write().media = Media::quiet(None, Limits { entries: bundled.len() + 2, bytes: usize::MAX }).with_bundled(teams_rune::reactions::bundled_art());
     let mut rt = shown(s);
     let avatar = |n: usize| Pic::Avatar(format!("fx-gone-{n}"));
     for n in 0..5 {
         arrives(&mut rt, avatar(n), art::portrait(&format!("fx-gone-{n}"), 64));
     }
     let media = &rt.state.m.read().media;
-    for pic in &six {
+    for pic in &bundled {
         assert!(media.picture(pic).is_some(), "{pic:?} drawn, never asked for again");
         assert!(!media.pending(pic));
     }
-    assert_eq!(media.len(), six.len() + 2, "still bounded");
+    assert_eq!(media.len(), bundled.len() + 2, "still bounded");
     assert!(media.holds(&avatar(3)) && media.holds(&avatar(4)) && !media.holds(&avatar(0)), "the oldest of the rest went");
 }
 

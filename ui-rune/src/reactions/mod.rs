@@ -1,7 +1,7 @@
 //! Reactions and emoji, as the GPUI app has them (`src/ui/app/reactions.rs`):
 //! the emoji the window knows (the Fluent catalog, the tenant's custom
 //! emoji, the recent reactions and how often each was used here), each
-//! reaction's art (the bundled six, the CDN's frame, a custom emoji's
+//! reaction's art (a bundled still, the CDN's frame, a custom emoji's
 //! picture), and a reaction toggled on a message. The chips under a
 //! message are `chips.rs`, its hover bar `toolbar.rs`, the emoji grid
 //! `picker.rs`.
@@ -38,14 +38,15 @@ pub use chips::PeopleHover;
 pub use picker::PickerUi;
 pub use toolbar::{Bar, MsgHover};
 
-/// The GPUI app's bundled pictures of the classic six reactions.
-const BUNDLED: [(&str, &[u8]); 6] = [
+/// The classic six and the call picker's applause, ready before the network.
+const BUNDLED: [(&str, &[u8]); 7] = [
     ("like", include_bytes!("../../../assets/emoji/like.png")),
     ("heart", include_bytes!("../../../assets/emoji/heart.png")),
     ("laugh", include_bytes!("../../../assets/emoji/laugh.png")),
     ("surprised", include_bytes!("../../../assets/emoji/surprised.png")),
     ("sad", include_bytes!("../../../assets/emoji/sad.png")),
     ("angry", include_bytes!("../../../assets/emoji/angry.png")),
+    ("applause", include_bytes!("../../../assets/emoji/applause.png")),
 ];
 
 /// Teams' emoji table, the picker's emoji until a catalog is had.
@@ -55,12 +56,12 @@ const SHORTCUTS: &str = include_str!("../../../assets/emoji/shortcuts.tsv");
 /// (the GPUI app's week).
 const CATALOG_FRESH: Duration = Duration::from_secs(7 * 86_400);
 
-/// The bundled picture of reaction `key`, for the classic six.
+/// The bundled picture of reaction `key`.
 pub fn bundled(key: &str) -> Option<&'static [u8]> {
     BUNDLED.iter().find(|(k, _)| *k == key).map(|(_, png)| *png)
 }
 
-/// The classic six's bundled art, by their pictures.
+/// The bundled art, by its picture keys.
 pub fn bundled_art() -> impl Iterator<Item = (Pic, &'static [u8])> {
     BUNDLED.iter().map(|(key, png)| (Pic::Reaction((*key).to_owned()), *png))
 }

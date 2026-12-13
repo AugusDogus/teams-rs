@@ -23,7 +23,6 @@ impl Teams {
     pub fn want_picture(&mut self, pic: &Pic) {
         let now = self.ui.clock.now();
         if self.m.write().media.want(pic, now) == Want::Fetch {
-            // The classic six reactions' art is the GPUI app's bundled own.
             let bundled = match pic {
                 Pic::Reaction(key) => crate::reactions::bundled(key),
                 _ => None,

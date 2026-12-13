@@ -69,7 +69,7 @@ pub enum Pic {
     CustomEmoji(String),
     /// A Fluent reaction's art (the CDN's still 40 px frame of the
     /// emoticon it is drawn with, `teams_model::emoji::emoticon_art_url`;
-    /// the bundled picture for the classic six), by its reaction key.
+    /// the bundled picture for the classic six and applause), by its reaction key.
     Reaction(String),
     /// A link preview's picture, through the service's thumbnail rendition,
     /// by the picture's URL.
@@ -349,10 +349,8 @@ impl Media {
     }
 
     /// `pictures` in hand from the start, decoded now and kept whatever
-    /// the bounds: the classic six reactions' bundled art, which the GPUI
-    /// app has from its start for its whole life (`load_reaction_images`),
-    /// so a face of one is never blank. One that doesn't decode is asked
-    /// for as any other.
+    /// the bounds so a bundled reaction stays visible even after eviction
+    /// of other images. One that fails to decode is fetched as usual.
     pub fn with_bundled(mut self, pictures: impl IntoIterator<Item = (Pic, &'static [u8])>) -> Media {
         for (pic, bytes) in pictures {
             let image = self.cache.load(bytes);
