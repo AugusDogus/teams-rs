@@ -26,11 +26,8 @@ pub struct Forward {
     source: String,
     message: MessageVm,
     targets: Vec<(String, String)>,
-    /// Which of the To field's matches the arrow keys are on, and what
-    /// the field held when they moved there: other words start at the
-    /// first again.
+    /// The arrow keys' selection. Editing the To field starts at the first match.
     ix: usize,
-    ix_query: String,
     sending: bool,
     /// The chats the last try did not reach, by title, with why.
     problem: Vec<(String, String)>,
@@ -47,9 +44,8 @@ impl Forward {
         &self.message.id
     }
 
-    /// The row the arrow keys are on, of `count` listed for `query`.
-    fn highlighted(&self, query: &str, count: usize) -> usize {
-        if self.ix_query == query { self.ix.min(count.saturating_sub(1)) } else { 0 }
+    fn highlighted(&self, count: usize) -> usize {
+        self.ix.min(count.saturating_sub(1))
     }
 }
 
@@ -57,7 +53,7 @@ impl Teams {
     pub fn start_forward(&mut self, pane: Pane, id: &str) {
         let Some(source) = self.open_id(pane) else { return };
         let Some(message) = self.message_in(pane, id) else { return };
-        self.ui.forward = Some(Forward { source, message, targets: Vec::new(), ix: 0, ix_query: String::new(), sending: false, problem: Vec::new() });
+        self.ui.forward = Some(Forward { source, message, targets: Vec::new(), ix: 0, sending: false, problem: Vec::new() });
         self.ui.forward_query = TextEdit::new("");
         self.ui.forward_query.focused = true;
         self.ui.composer[Pane::Forward.ix()] = Default::default();
@@ -126,8 +122,7 @@ impl Teams {
     fn forward_enter(&mut self) {
         let Some(forward) = self.ui.forward.as_ref() else { return };
         let matches = self.forward_matches(forward);
-        let query = self.ui.forward_query.text.clone();
-        match matches.get(forward.highlighted(&query, matches.len())) {
+        match matches.get(forward.highlighted(matches.len())) {
             Some(chat) => self.forward_pick(&chat.id, &chat.title),
             None if !forward.targets.is_empty() => {
                 self.ui.forward_query.focused = false;
@@ -144,21 +139,19 @@ impl Teams {
         if mods.cmd || mods.ctrl || mods.shift || mods.alt || mods.logo {
             return false;
         }
-        let query = self.ui.forward_query.text.clone();
         let Some(matches) = self.ui.forward.as_ref().map(|forward| self.forward_matches(forward)) else { return false };
         let Some(forward) = self.ui.forward.as_mut().filter(|forward| !forward.sending) else { return false };
         match ev.key {
             Key::Up | Key::Down => {
                 let count = matches.len();
-                let at = forward.highlighted(&query, count);
+                let at = forward.highlighted(count);
                 forward.ix = if ev.key == Key::Down { (at + 1).min(count.saturating_sub(1)) } else { at.saturating_sub(1) };
-                forward.ix_query = query;
                 if let Some(chat) = matches.get(forward.ix) {
                     tx.scroll_into_view_in("forward-destinations", format!("forward-to-{}", chat.id));
                 }
                 true
             }
-            Key::Backspace if query.is_empty() => forward.targets.pop().is_some(),
+            Key::Backspace if self.ui.forward_query.text.is_empty() => forward.targets.pop().is_some(),
             _ => false,
         }
     }
@@ -271,7 +264,7 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     let state = s.ui.forward.as_ref()?;
     let k = &t.kit;
     let ready = !state.targets.is_empty();
-    let query = s.ui.forward_query.text.clone();
+    let query = s.ui.forward_query.text.trim();
 
     // Who it goes to: each pick a chip that a press takes back, then the
     // field that finds more, wrapping as they fill the line.
@@ -289,7 +282,12 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
         .placeholder(if ready { "Add another chat or channel" } else { "Search chats and channels" })
         .on_edit(|s: &mut Teams| &mut s.ui.forward_query)
         .on_key(Teams::forward_key)
-        .on_change(|_: &mut Teams, tx| tx.scroll_to_instant("forward-destinations", 0.0, 0.0))
+        .on_change(|s: &mut Teams, tx| {
+            if let Some(forward) = &mut s.ui.forward {
+                forward.ix = 0;
+            }
+            tx.scroll_to_instant("forward-destinations", 0.0, 0.0);
+        })
         .on_submit(|s: &mut Teams, _| s.forward_enter())
         .build(k)
         .key("forward-targets");
@@ -298,8 +296,8 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     // (As tall as it gets while it is shown, so that the dialog holds
     // still as the matches come and go.)
     let matches = s.forward_matches(state);
-    let highlighted = state.highlighted(&query, matches.len());
-    let listing = state.targets.is_empty() || !query.trim().is_empty();
+    let highlighted = state.highlighted(matches.len());
+    let listing = state.targets.is_empty() || !query.is_empty();
     let mut list = col().key("forward-destinations").role("listbox").label("Chats and channels").mx(14.0).pt(4.0).gap(ROW_GAP);
     if listing {
         list = list.h(MATCHES as f32 * (ROW_H + ROW_GAP) + 4.0)
@@ -333,7 +331,7 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
             .on_press(move |s: &mut Teams| s.forward_pick(&id, &title));
         list = list.child(chrome::keeps_focus(line));
     }
-    if matches.is_empty() && !query.trim().is_empty() {
+    if matches.is_empty() && !query.is_empty() {
         list = list.child(text("No chat or channel by that name").key("forward-none").font(k.ty.ui).color(t.tertiary).px(8.0).py(10.0));
     }
 

@@ -721,6 +721,9 @@ fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
         assert!(selected.item_selected && y >= top - 0.5 && y + h <= top + height + 0.5,
             "{id} at {y}, height {h} should be visible in {top} + {height}");
     }
+    type_words(&mut rt, "s");
+    key(&mut rt, rune::Key::Backspace);
+    assert!(element(&rt, &recipients[0]).item_selected, "clearing the query must not restore a hidden selection");
     key(&mut rt, rune::Key::Enter);
     check(&rt);
     assert!(rt.state.composer(Pane::Forward).edit.focused);
