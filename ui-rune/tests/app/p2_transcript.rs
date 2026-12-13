@@ -128,9 +128,9 @@ fn buttons_answer_a_press_as_the_gpui_apps_dim() {
 #[cfg(feature = "calls")]
 #[test]
 fn the_players_buttons_answer_a_press_and_say_what_they_do() {
-    // A video card's round controls, and the full player's buttons.
+    // A video card's inline controls, and the full player's buttons.
     let mut rt = scene("video-inline");
-    assert!(held(&mut rt, "video-play") > 0.0, "the round play button");
+    assert!(held(&mut rt, "video-play") > 0.0, "the inline play button");
     assert_eq!(element(&rt, "video-expand").help.as_deref(), Some("Open over the chat"));
     let mut rt = scene("video-over");
     assert!(held(&mut rt, "video-dl") > 0.0, "the player's Download");
@@ -358,7 +358,9 @@ fn a_message_on_its_way_has_its_hover_bar() {
 fn an_inline_videos_slider_shows_the_volume_it_plays_at() {
     let level = |rt: &Runtime<Teams>| {
         let slider = element(rt, "video-volume");
-        let fill = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", slider.path)) && e.key.is_none() && e.text.is_none()).map(|e| e.rect[2]).fold(f32::MAX, f32::min);
+        let fill = rt.elements().into_iter()
+            .find(|e| e.path.starts_with(&format!("{}/", slider.path)) && e.key.as_deref() == Some("fill"))
+            .expect("volume fill").rect[2];
         fill / slider.rect[2]
     };
     let mut s = fixtures();

@@ -135,6 +135,8 @@ pub struct VideoPlayer {
     /// What the player handed the surface.
     pub pictured: Handed,
     pub shown: Shown,
+    /// Preview the drag without queueing a decoder seek for every pointer move.
+    scrub_ms: Option<u64>,
     /// Space plays and pauses it: its picture or controls were pressed
     /// last (the GPUI app's `video_focus`).
     pub focused: bool,
@@ -163,7 +165,16 @@ impl VideoPlayer {
             surface: NativeSurface::new(),
             pictured: Handed::default(),
             shown: Shown::default(),
+            scrub_ms: None,
             focused: true,
+        }
+    }
+
+    /// The control strip and the transcript row cache must see the same preview.
+    pub fn controls_state(&self) -> Shown {
+        match self.scrub_ms {
+            Some(position_ms) => Shown { position_ms, ended: false, ..self.shown },
+            None => self.shown,
         }
     }
 
@@ -251,7 +262,7 @@ impl Teams {
         match &v.phase {
             Phase::Fetching => CardState::Fetching,
             Phase::Failed(why) => CardState::Failed(why.clone()),
-            Phase::Ready(_) => CardState::Playing(v.shown),
+            Phase::Ready(_) => CardState::Playing(v.controls_state()),
         }
     }
 

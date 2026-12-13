@@ -2,8 +2,8 @@
 //! message (its tile, or the video playing in it), the panel over the
 //! window, and the controls both draw.
 
-use rune::{Color, Drag, El, Phase as DragPhase, SurfaceFit, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
 use super::{CardState, Phase, Shown, VideoPlayer};
@@ -107,7 +107,7 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
         .fill(Color::BLACK.alpha(0.55))
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
-        .child(controls(v.shown, true, volume, t));
+        .child(controls(v.controls_state(), true, volume, t));
     col().key("inline-video").size(size.0, size.1).radius(6.0).clip_rounded(6.0).fill(Color::BLACK).child(picture).child(bar)
 }
 
@@ -134,72 +134,43 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     p
 }
 
-/// The player's controls (the GPUI app's `render_video_controls`): play
-/// or pause, the time, a scrub bar, mute and a loudness slider at
-/// `volume`; `compact` (in a card, white on its dark strip, whatever the
-/// theme: ours, lit as the kit lights its buttons) adds the button that
-/// moves it over the window. Over the window (in its dialog or the
-/// Recordings view) the buttons are kit ghost IconButtons. The scrub bar
-/// and the slider are ours on the Kit's tokens (rune-kit has no Slider,
-/// G12).
+/// The inline strip always sits over darkened video, even in a light window.
 pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
-    let k = &t.kit;
-    let white = Color::WHITE;
-    let round = move |key: &str, glyph: &'static rune::Icon, tip: &str, size: f32| -> El {
-        if compact {
-            let face = col().key(key).role("button").label(tip).help(tip).size(size, size).radius(size / 2.0).center();
-            k.interactive_with(face, white.alpha(0.15), white.alpha(0.25)).child(icon(glyph, size * 0.5).color(white))
-        } else {
-            chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(ControlSize::ExtraLarge).label(tip).help(tip).build(k).key(key))
-        }
+    let k = if compact { rune_theme_opencode::kit(true) } else { &t.kit };
+    let button = |key: &str, glyph: &'static rune::Icon, tip: &str| {
+        let size = if compact { ControlSize::Large } else { ControlSize::ExtraLarge };
+        chrome::keeps_focus(IconButton::new(glyph).variant(IconButtonVariant::Ghost).control_size(size).label(tip).help(tip).build(k).key(key))
     };
     let silent = shown.muted || volume <= 0.0;
     let at = if shown.ended { shown.duration_ms } else { shown.position_ms };
     let time = format!("{} / {}", clock(at), clock(shown.duration_ms));
-    let dim = if compact { white.alpha(0.85) } else { t.secondary };
-    let track = if compact { white.alpha(0.25) } else { k.c.layer_03 };
-    let fraction = shown.fraction();
-    // The bar's two parts share its width as the time does.
-    let scrub = col()
-        .key("video-scrub")
-        .role("slider")
-        .label("Position")
-        .grow(1.0)
-        .min_w(0.0)
-        .h(18.0)
-        .justify_center()
-        .child(
-            row()
-                .w_full()
-                .h(if compact { 4.0 } else { 5.0 })
-                .radius(3.0)
-                .fill(track)
-                .clip_rounded(3.0)
-                .child(el().h_full().grow(fraction).min_w(0.0).radius(3.0).fill(k.c.bg_accent))
-                .child(el().h_full().grow(1.0 - fraction).min_w(0.0)),
-        )
-        .on_drag(|s: &mut Teams, d: &mut Drag, _| {
-            if d.phase == DragPhase::Down && d.w > 0.0 {
-                s.seek_video(d.x / d.w);
+    let size = if compact { ControlSize::Small } else { ControlSize::Regular };
+    let scrub = Slider::new("video-scrub", shown.fraction())
+        .label("Position").hide_label().value_text(time.clone())
+        .knobless().fill().control_size(size)
+        .disabled(shown.duration_ms == 0)
+        .on_change(|s: &mut Teams, value, done| {
+            if let Some(player) = s.ui.layers.video_player.as_mut() {
+                player.scrub_ms = (!done).then(|| (player.shown.duration_ms as f64 * f64::from(value)).round() as u64);
+                if done {
+                    s.seek_video(value);
+                }
             }
-        });
-    let slider_w = if compact { 60.0 } else { 90.0 };
+        })
+        .on_cancel(|s: &mut Teams| {
+            if let Some(player) = s.ui.layers.video_player.as_mut() {
+                player.scrub_ms = None;
+            }
+        })
+        .build(k);
     let level = if shown.muted { 0.0 } else { volume.clamp(0.0, 1.0) };
-    let loudness = col()
-        .key("video-volume")
-        .role("slider")
-        .label("Volume")
-        .w(slider_w)
-        .h(18.0)
-        .justify_center()
-        .child(row().w_full().h(4.0).radius(2.0).fill(track).child(el().h_full().w(slider_w * level).radius(2.0).fill(if compact { white } else { k.c.icon_muted })))
-        .on_drag(|s: &mut Teams, d: &mut Drag, _| {
-            if matches!(d.phase, DragPhase::Down | DragPhase::Move) && d.w > 0.0 {
-                s.set_video_volume(d.x / d.w);
-            }
-        });
-    let playing = round("video-play", if shown.playing { &icons::PAUSE } else { &icons::PLAY }, if shown.playing { "Pause" } else { "Play" }, if compact { 28.0 } else { 34.0 }).on_press(|s: &mut Teams| s.toggle_video());
-    let mute = round("video-mute", if silent { &icons::VOLUME_X } else { &icons::VOLUME_2 }, if silent { "Unmute" } else { "Mute" }, if compact { 26.0 } else { 30.0 }).on_press(|s: &mut Teams| s.toggle_video_mute());
+    let loudness = Slider::new("video-volume", level)
+        .label("Volume").hide_label().value_text(format!("{:.0}%", level * 100.0))
+        .knobless().width(if compact { 60.0 } else { 90.0 }).control_size(size)
+        .on_change(|s: &mut Teams, value, _| s.set_video_volume(value))
+        .build(k);
+    let playing = button("video-play", if shown.playing { &icons::PAUSE } else { &icons::PLAY }, if shown.playing { "Pause" } else { "Play" }).on_press(|s: &mut Teams| s.toggle_video());
+    let mute = button("video-mute", if silent { &icons::VOLUME_X } else { &icons::VOLUME_2 }, if silent { "Unmute" } else { "Mute" }).on_press(|s: &mut Teams| s.toggle_video_mute());
     let mut strip = row()
         .key("video-controls")
         .w_full()
@@ -208,12 +179,12 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
         .items_center()
         .gap(if compact { 4.0 } else { 10.0 })
         .child(playing)
-        .child(text(time).key("video-time").font(if compact { look::META } else { look::LABEL.features("'tnum' 1") }).color(dim))
-        .child(scrub)
+        .child(text(time).key("video-time").font(if compact { look::META } else { look::LABEL.features("'tnum' 1") }).color(k.c.text_muted))
+        .child(col().grow(1.0).min_w(0.0).child(scrub))
         .child(mute)
         .child(loudness);
     if compact {
-        strip = strip.child(round("video-expand", &icons::MAXIMIZE_2, "Open over the chat", 26.0).on_press(|s: &mut Teams| s.expand_video()));
+        strip = strip.child(button("video-expand", &icons::MAXIMIZE_2, "Open over the chat").on_press(|s: &mut Teams| s.expand_video()));
     }
     strip
 }
@@ -257,7 +228,7 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         .key("video-panel")
         .w_full()
         .child(picture)
-        .child(controls(v.shown, false, s.m.read().prefs.video_volume, &t));
+        .child(controls(v.controls_state(), false, s.m.read().prefs.video_volume, &t));
     // The dialog's Close takes the keyboard as it opens (rune focuses a
     // modal's first control), and Space would press it: Space anywhere in
     // the dialog plays or pauses, as the GPUI app's player has it.

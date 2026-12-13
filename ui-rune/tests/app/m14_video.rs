@@ -104,6 +104,47 @@ fn the_loudness_is_set_along_its_slider_and_kept_as_a_setting_is() {
 }
 
 #[test]
+fn scrubbing_previews_the_time_and_seeks_once_on_release() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
+    let [x, y, w, h] = element(&rt, "video-scrub").rect;
+    let y = y + h * 0.5;
+    for cancel in [true, false] {
+        rt.pointer_move(x + w * 0.25, y);
+        rt.pointer_down(x + w * 0.25, y);
+        rt.pointer_move(x + w * 0.8, y);
+        ticks(&mut rt, 2);
+        assert_eq!(time(&rt), "0:02 / 0:03");
+        assert!(clock.state().seeks.is_empty());
+        if cancel {
+            rt.cancel_pointer();
+            ticks(&mut rt, 1);
+            assert_eq!(time(&rt), "0:00 / 0:03");
+        } else {
+            rt.pointer_up(x + w * 0.8, y);
+            ticks(&mut rt, 1);
+            let seeks = clock.state().seeks;
+            assert_eq!(seeks.len(), 1);
+            assert!((seeks[0].as_millis() as i64 - 2400).abs() < 100);
+        }
+    }
+}
+
+#[test]
+fn the_video_sliders_support_keyboard_seeking_and_volume_changes() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
+    rt.update(|_, tx| tx.focus("video-scrub", true));
+    settle(&mut rt);
+    press(&mut rt, Key::End, Mods::default());
+    assert_eq!(clock.state().seeks.last(), Some(&Duration::from_secs(3)));
+    rt.update(|_, tx| tx.focus("video-volume", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Home, Mods::default());
+    assert_eq!(clock.state().volume, 0.0);
+    press(&mut rt, Key::Right, Mods::default());
+    assert!((clock.state().volume - 0.05).abs() < 0.001);
+}
+
+#[test]
 fn space_plays_and_pauses_the_video_pressed_last() {
     let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), false));
     press(&mut rt, Key::Text(" ".into()), Mods::default());
