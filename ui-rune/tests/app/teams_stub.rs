@@ -4,10 +4,12 @@
 
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 use teams_core::api::{Mode, Refused, TeamsClient};
+use teams_core::realtime::{PushKind, TrouterEvent};
 use teams_rune::testing::{self, DESIGN_REVIEW, element, settle, tap};
-use teams_rune::{Online, Pane, Role, Teams};
+use teams_rune::{Older, Online, Pane, Role, Teams};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
@@ -51,6 +53,94 @@ impl Service {
         stream.write_all(response.as_bytes()).await.expect("write service response");
         if request.body.is_empty() { Value::Null } else { serde_json::from_str(&request.body).expect("JSON request") }
     }
+
+    fn path_of<'a>(&self, request: &'a super::notes_stub::Asked) -> &'a str {
+        request.target.strip_prefix(&self.base).unwrap_or_else(|| {
+            panic!("unexpected request outside {}: {} {}", self.base, request.method, request.target)
+        })
+    }
+
+    /// Serve every loopback request `rt` triggers until no Tokio tasks remain
+    /// and Rune's frame queue spawns no follow-up work. Returns every request
+    /// received in arrival order.
+    async fn drive(
+        &self,
+        rt: &mut rune::Runtime<Teams>,
+        handle: &tokio::runtime::Handle,
+        mut respond: impl FnMut(&str, &super::notes_stub::Asked) -> (&'static str, String),
+    ) -> Vec<super::notes_stub::Asked> {
+        const MAX_REQUESTS: usize = 32;
+        let mut seen = Vec::new();
+        let completed = timeout(WAIT, async {
+            loop {
+                tokio::task::yield_now().await;
+                rt.frame(1.0 / 60.0);
+                if handle.metrics().num_alive_tasks() == 0 {
+                    rt.frame(1.0 / 60.0);
+                    if handle.metrics().num_alive_tasks() == 0 {
+                        break;
+                    }
+                }
+                tokio::select! {
+                    biased;
+                    accepted = self.listener.accept() => {
+                        let (mut stream, _) = accepted.expect("accept request");
+                        let request = super::notes_stub::read_request(&mut stream).await.expect("complete request");
+                        assert_eq!(request.header("authorization"), Some("Bearer fx-token"));
+                        assert_eq!(request.header("behavioroverride"), Some("redirectAs404"));
+                        let (status, body) = {
+                            let path = self.path_of(&request);
+                            respond(path, &request)
+                        };
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream.write_all(response.as_bytes()).await.expect("write service response");
+                        let _ = stream.shutdown().await;
+                        seen.push(request);
+                        assert!(seen.len() <= MAX_REQUESTS, "request storm: {} requests served", seen.len());
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(1)) => {}
+                }
+            }
+        })
+        .await;
+        assert!(completed.is_ok(), "timed out driving requests (served {} so far)", seen.len());
+        seen
+    }
+}
+
+fn headless_online(
+    title: &'static str,
+    seed: fn() -> Teams,
+    client: TeamsClient,
+    role: Role,
+) -> (rune::Runtime<Teams>, tokio::runtime::Handle) {
+    let size = (640.0, 480.0);
+    let app = rune::App::new(rune::AppSpec::new(title, size, seed, |_, _| rune::el()));
+    let handle = tokio::runtime::Handle::current();
+    let online = Online::new(app.handle(), handle.clone(), client.into(), role);
+    let state = seed().online(testing::fixture_me(), online);
+    let mut rt = app.init(move || state).headless_runtime(size, rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    (rt, handle)
+}
+
+fn count_requests(service: &Service, reqs: &[super::notes_stub::Asked], method: &str, path: &str) -> usize {
+    reqs.iter().filter(|r| r.method == method && service.path_of(r) == path).count()
+}
+
+fn stub_message(id: i64, sender_id: &str, sender: &str, text: &str) -> Value {
+    json!({
+        "id": id.to_string(),
+        "type": "Message",
+        "messagetype": "RichText/Html",
+        "from": format!("https://x/v1/users/ME/contacts/8:orgid:{sender_id}"),
+        "imdisplayname": sender,
+        "content": format!("<p>{text}</p>"),
+        "composetime": "2026-10-29T10:00:00.000Z",
+    })
 }
 
 #[tokio::test]
@@ -201,4 +291,334 @@ async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     tap(&mut rt, "forward-send");
     forward(first, "200 OK", "{}").await;
     wait_for(&mut rt, "successful retry", |rt| rt.state.ui.forward.is_none()).await;
+}
+
+#[tokio::test]
+async fn burst_chat_sync_coalesces_requests_and_skips_redundant_work_on_overlapping_deltas() {
+    let (service, client) = Service::start(Mode::Live).await;
+    let (mut rt, handle) = headless_online("BurstSync", testing::fixtures, client, Role::Live);
+    let chat = "19:fx-me_fx-tomas@unq.gbl.spaces";
+    let base_msgs = "/api/chatsvc/amer/v1/users/ME/conversations/19%3Afx-me_fx-tomas%40unq.gbl.spaces/messages";
+    let full_path = format!("{base_msgs}?view=msnp24Equivalent|supportsMessageProperties&pageSize=50&startTime=1");
+    let delta_1_path = format!("{base_msgs}?syncState=fx-c1");
+    let delta_2_path = format!("{base_msgs}?syncState=fx-c2");
+    let delta_3_path = format!("{base_msgs}?syncState=fx-c3");
+    let older_path = format!("{base_msgs}?older=fx-p1");
+    let horizons_path = "/api/chatsvc/amer/v1/threads/19%3Afx-me_fx-tomas%40unq.gbl.spaces/consumptionhorizons";
+    let read_mark_path = "/api/chatsvc/amer/v1/users/ME/conversations/19%3Afx-me_fx-tomas%40unq.gbl.spaces/properties?name=consumptionhorizon";
+
+    // Phase 1: open chat and hit it with a burst of silent refreshes and update
+    // pushes while the initial page is in flight. All asks coalesce into one
+    // follow-up delta, which transiently fails without looping or dropping its cursor.
+    rt.update(|s, _| {
+        s.open(Pane::Main, chat, None);
+        s.load_messages(Pane::Main, false);
+        for _ in 0..3 {
+            s.load_messages(Pane::Main, true);
+        }
+        s.on_pushes(vec![
+            TrouterEvent { conversation_id: chat.into(), kind: PushKind::Update },
+            TrouterEvent { conversation_id: chat.into(), kind: PushKind::Update },
+        ]);
+    });
+    let phase1 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == full_path => (
+                "200 OK",
+                json!({
+                    "messages": [
+                        stub_message(1_793_250_000_200, "fx-tomas", "Tobias Lindgren", "Second"),
+                        stub_message(1_793_250_000_100, "fx-tomas", "Tobias Lindgren", "First"),
+                    ],
+                    "_metadata": {
+                        "syncState": format!("{}{delta_1_path}", service.base),
+                        "backwardLink": format!("{}{older_path}", service.base),
+                    },
+                })
+                .to_string(),
+            ),
+            ("GET", p) if p == delta_1_path => ("503 Service Unavailable", r#"{"message":"transient delta failure"}"#.to_owned()),
+            ("GET", p) if p == horizons_path => (
+                "200 OK",
+                r#"{"consumptionhorizons":[{"id":"8:orgid:fx-tomas","consumptionhorizon":"1793250000100;1793250000100;1793250000100"}]}"#.to_owned(),
+            ),
+            ("PUT", p) if p == read_mark_path => ("200 OK", "{}".to_owned()),
+            (method, other) => panic!("unexpected Phase 1 request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase1.len(), 4);
+    assert_eq!(count_requests(&service, &phase1, "GET", &full_path), 1);
+    assert_eq!(count_requests(&service, &phase1, "GET", &delta_1_path), 1);
+    assert_eq!(count_requests(&service, &phase1, "GET", horizons_path), 1);
+    assert_eq!(count_requests(&service, &phase1, "PUT", read_mark_path), 1);
+    let mark = phase1.iter().find(|r| r.method == "PUT" && service.path_of(r) == read_mark_path).expect("read mark");
+    let mark_body: Value = serde_json::from_str(&mark.body).expect("read mark JSON");
+    assert!(mark_body["consumptionhorizon"].as_str().is_some_and(|v| v.starts_with("1793250000200;")));
+    assert_eq!(rt.state.notice_text(), None, "silent delta failure stays quiet");
+
+    // Phase 2: retry burst resumes the failed delta cursor (never a full page).
+    // Stale below-floor and overlapping/empty deltas must not refetch receipts
+    // or rewrite the read horizon, and must keep the older-page link intact.
+    rt.update(|s, _| {
+        for _ in 0..3 {
+            s.load_messages(Pane::Main, true);
+        }
+    });
+    let phase2 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == delta_1_path => (
+                "200 OK",
+                json!({
+                    "messages": [
+                        stub_message(1_793_250_000_200, "fx-tomas", "Tobias Lindgren", "Second (edited)"),
+                        stub_message(1_793_250_000_050, "fx-tomas", "Tobias Lindgren", "Stale below floor"),
+                    ],
+                    "_metadata": {
+                        "syncState": format!("{}{delta_2_path}", service.base),
+                    },
+                })
+                .to_string(),
+            ),
+            ("GET", p) if p == delta_2_path => (
+                "200 OK",
+                json!({
+                    "messages": [],
+                    "_metadata": {
+                        "syncState": format!("{}{delta_2_path}", service.base),
+                    },
+                })
+                .to_string(),
+            ),
+            (method, other) => panic!("unexpected Phase 2 request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase2.len(), 2);
+    assert_eq!(service.path_of(&phase2[0]), delta_1_path);
+    assert_eq!(service.path_of(&phase2[1]), delta_2_path);
+    {
+        let m = rt.state.m.read();
+        let conv = m.panes[0].conv.as_ref().expect("open");
+        let ids: Vec<&str> = conv.messages().iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["1793250000100", "1793250000200"]);
+        assert!(conv.messages()[1].html.contains("Second (edited)"));
+        assert_eq!(conv.net.failed, None);
+        assert_eq!(conv.net.older, Older::Next(format!("{}{older_path}", service.base)));
+    }
+
+    // Phase 3: a genuinely newer delta refreshes receipts and read horizon once,
+    // while burst older-history requests coalesce to one and keep the link on 503.
+    rt.update(|s, _| {
+        s.load_messages(Pane::Main, true);
+        for _ in 0..4 {
+            s.load_older(Pane::Main);
+        }
+    });
+    let phase3 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == delta_2_path => (
+                "200 OK",
+                json!({
+                    "messages": [
+                        stub_message(1_793_250_000_300, "fx-tomas", "Tobias Lindgren", "Third"),
+                        stub_message(1_793_250_000_200, "fx-tomas", "Tobias Lindgren", "Second (edited)"),
+                    ],
+                    "_metadata": {
+                        "syncState": format!("{}{delta_3_path}", service.base),
+                    },
+                })
+                .to_string(),
+            ),
+            ("GET", p) if p == horizons_path => (
+                "200 OK",
+                r#"{"consumptionhorizons":[{"id":"8:orgid:fx-tomas","consumptionhorizon":"1793250000200;1793250000200;1793250000200"}]}"#.to_owned(),
+            ),
+            ("PUT", p) if p == read_mark_path => ("200 OK", "{}".to_owned()),
+            ("GET", p) if p == older_path => ("503 Service Unavailable", r#"{"message":"try older later"}"#.to_owned()),
+            (method, other) => panic!("unexpected Phase 3 request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase3.len(), 4);
+    assert_eq!(count_requests(&service, &phase3, "GET", &delta_2_path), 1);
+    assert_eq!(count_requests(&service, &phase3, "GET", horizons_path), 1);
+    assert_eq!(count_requests(&service, &phase3, "PUT", read_mark_path), 1);
+    assert_eq!(count_requests(&service, &phase3, "GET", &older_path), 1);
+    let mark = phase3.iter().find(|r| r.method == "PUT" && service.path_of(r) == read_mark_path).expect("updated read mark");
+    let mark_body: Value = serde_json::from_str(&mark.body).expect("updated read mark JSON");
+    assert!(mark_body["consumptionhorizon"].as_str().is_some_and(|v| v.starts_with("1793250000300;")));
+    assert_eq!(
+        rt.state.m.read().panes[0].conv.as_ref().expect("open").net.older,
+        Older::Next(format!("{}{older_path}", service.base))
+    );
+
+    // Phase 4: retrying older history with overlapping messages deduplicates,
+    // exhausts pagination, and ignores further load_older calls.
+    rt.update(|s, _| {
+        for _ in 0..3 {
+            s.load_older(Pane::Main);
+        }
+    });
+    let phase4 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == older_path => (
+                "200 OK",
+                json!({
+                    "messages": [
+                        stub_message(1_793_250_000_100, "fx-tomas", "Tobias Lindgren", "First"),
+                        stub_message(1_793_250_000_050, "fx-tomas", "Tobias Lindgren", "Earlier"),
+                    ],
+                })
+                .to_string(),
+            ),
+            (method, other) => panic!("unexpected Phase 4 request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase4.len(), 1);
+    assert_eq!(service.path_of(&phase4[0]), older_path);
+    {
+        let m = rt.state.m.read();
+        let conv = m.panes[0].conv.as_ref().expect("open");
+        let ids: Vec<&str> = conv.messages().iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["1793250000050", "1793250000100", "1793250000200", "1793250000300"]);
+        assert_eq!(conv.net.older, Older::None);
+    }
+    rt.update(|s, _| s.load_older(Pane::Main));
+    assert_eq!(handle.metrics().num_alive_tasks(), 0, "exhausted history sends nothing");
+}
+
+#[tokio::test]
+async fn burst_sidebar_updates_coalesce_retry_with_sync_token_and_avoid_duplicate_lookups() {
+    let (service, client) = Service::start(Mode::Observer).await;
+    let (mut rt, handle) = headless_online("UpdatesBurst", testing::no_cache, client, Role::Observer { live_refused: None });
+    let mira = "19:fx-me_fx-mira@unq.gbl.spaces";
+    let updates_path = "/api/csa/amer/api/v3/teams/users/me/updates?isPrefetch=false&enableMembershipSummary=true&supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true&enableEngageCommunities=true";
+    let profiles_path = "/api/mt/amer/beta/users/fetch?isMailAddress=false&enableGuest=true&skypeTeamsInfo=true&canBeSmtpAddress=false&includeIBBarredUsers=true&includeDisabledAccounts=true";
+    let avatar_me = "/api/mt/amer/beta/users/fx-me/profilepicturev2/8:orgid:fx-me?displayname=&size=HR64x64";
+    let avatar_mira = "/api/mt/amer/beta/users/fx-me/profilepicturev2/8:orgid:fx-mira?displayname=&size=HR64x64";
+    let notes_backfill = "/api/chatsvc/amer/v1/users/ME/conversations/48%3Anotes/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=50&startTime=1";
+    let cold_token = base64::engine::general_purpose::STANDARD.encode(r#"{"ColdBootTimeEpoch":0,"ChatServiceSyncToken":""}"#);
+    let mira_chat = |id: &str, text: &str| {
+        json!({
+            "id": mira,
+            "isRead": true,
+            "isOneOnOne": true,
+            "members": [{"mri": "8:orgid:fx-me"}, {"mri": "8:orgid:fx-mira"}],
+            "lastMessage": {
+                "id": id,
+                "content": format!("<p>{text}</p>"),
+                "imDisplayName": "Sloane Avery",
+                "composeTime": "2026-10-29T10:00:00.000Z",
+                "messageType": "RichText/Html",
+                "from": "8:orgid:fx-mira",
+            },
+        })
+    };
+
+    // Phase 1: cold /updates with 4 overlapping silent refreshes queued behind it.
+    // Side lookups (profiles, avatars, notes preview backfill) fire once, and the
+    // burst collapses to a single follow-up delta that hits a transient 503.
+    rt.update(|s, _| {
+        s.load_updates(false);
+        for _ in 0..4 {
+            s.load_updates(true);
+        }
+    });
+    let phase1 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == updates_path => match req.header("x-ms-synctoken") {
+                Some(t) if t == cold_token => (
+                    "200 OK",
+                    json!({
+                        "chats": [mira_chat("1793250000001", "Hello")],
+                        "teams": [],
+                        "conversationFolders": {
+                            "conversationFolders": [{
+                                "id": "fx-fav",
+                                "name": "Pinned",
+                                "folderType": "Favorites",
+                                "conversationFolderItems": [{"conversationId": "48:notes"}],
+                            }],
+                            "conversationFolderOrder": ["fx-fav"],
+                        },
+                        "metadata": {"syncToken": "fx-sync-1"},
+                    })
+                    .to_string(),
+                ),
+                Some("fx-sync-1") => ("503 Service Unavailable", r#"{"message":"delta busy"}"#.to_owned()),
+                other => panic!("unexpected Phase 1 sync token: {other:?}"),
+            },
+            ("POST", p) if p == profiles_path => {
+                let asked: Value = serde_json::from_str(&req.body).expect("profile request JSON");
+                assert_eq!(asked, json!(["8:orgid:fx-mira"]));
+                (
+                    "200 OK",
+                    json!({"value": [{"mri": "8:orgid:fx-mira", "displayName": "Sloane Avery", "jobTitle": "Staff Designer"}]}).to_string(),
+                )
+            }
+            ("GET", p) if p == avatar_me || p == avatar_mira => ("404 Not Found", String::new()),
+            ("GET", p) if p == notes_backfill => (
+                "200 OK",
+                json!({"messages": [stub_message(1_793_250_000_010, "fx-me", "Theo Hartley", "Pinned note")]}).to_string(),
+            ),
+            (method, other) => panic!("unexpected Phase 1 updates request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase1.len(), 6);
+    let phase1_tokens: Vec<Option<&str>> = phase1
+        .iter()
+        .filter(|r| r.method == "GET" && service.path_of(r) == updates_path)
+        .map(|r| r.header("x-ms-synctoken"))
+        .collect();
+    assert_eq!(phase1_tokens, vec![Some(cold_token.as_str()), Some("fx-sync-1")]);
+    assert_eq!(count_requests(&service, &phase1, "POST", profiles_path), 1);
+    assert_eq!(count_requests(&service, &phase1, "GET", avatar_me), 1);
+    assert_eq!(count_requests(&service, &phase1, "GET", avatar_mira), 1);
+    assert_eq!(count_requests(&service, &phase1, "GET", notes_backfill), 1);
+
+    // Phase 2: retry burst preserves fx-sync-1 across the 503 failure, folds an
+    // overlapping delta and a partial-data delta without duplicating chats or
+    // re-running profile, avatar or backfill requests.
+    rt.update(|s, _| {
+        for _ in 0..3 {
+            s.load_updates(true);
+        }
+    });
+    let phase2 = service
+        .drive(&mut rt, &handle, |path, req| match (req.method.as_str(), path) {
+            ("GET", p) if p == updates_path => match req.header("x-ms-synctoken") {
+                Some("fx-sync-1") => (
+                    "200 OK",
+                    json!({
+                        "chats": [
+                            mira_chat("1793250000001", "Hello"),
+                            {"id": "48:notes", "isRead": true},
+                        ],
+                        "teams": [],
+                        "metadata": {"syncToken": "fx-sync-2"},
+                    })
+                    .to_string(),
+                ),
+                Some("fx-sync-2") => (
+                    "200 OK",
+                    json!({
+                        "chats": [mira_chat("1793250000002", "After partial")],
+                        "teams": [],
+                        "metadata": {"syncToken": "fx-sync-3", "isPartialData": true},
+                    })
+                    .to_string(),
+                ),
+                other => panic!("unexpected Phase 2 sync token: {other:?}"),
+            },
+            (method, other) => panic!("unexpected Phase 2 updates request: {method} {other}"),
+        })
+        .await;
+    assert_eq!(phase2.len(), 2);
+    assert_eq!(phase2[0].header("x-ms-synctoken"), Some("fx-sync-1"));
+    assert_eq!(phase2[1].header("x-ms-synctoken"), Some("fx-sync-2"));
+    {
+        let m = rt.state.m.read();
+        assert_eq!(m.sync.updates.token.as_deref(), Some("fx-sync-3"));
+        assert_eq!(m.sidebar.recent.len(), 1);
+        assert_eq!(m.sidebar.find(mira).map(|c| c.preview.as_str()), Some("After partial"));
+        assert_eq!(m.sidebar.find("48:notes").map(|c| c.preview.as_str()), Some("You: Pinned note"));
+    }
 }
