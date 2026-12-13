@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>teams.rs</title>
-  <meta name="description" content="Try a native Microsoft Teams client for Linux and macOS in your browser with sample chats, calls and meetings.">
+  <meta name="description" content="An independent, open source Microsoft Teams client for Linux and macOS, written in Rust.">
   <link rel="icon" type="image/webp" href="glass/chat.webp">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://teams.rs/">
@@ -36,11 +36,15 @@
       <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
       <p>A native Microsoft Teams client. <br>Built in Rust for Linux and macOS.</p>
       <div class="actions">
-        <button class="pill primary" data-open="platforms" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
-          Platforms
+        <button class="pill primary" data-open="build" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
+          Build
         </button>
-        <a class="pill faq-link" href="#faq">FAQ</a>
+        <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#build--run">Build</a></noscript>
+        <a class="pill github" aria-label="GitHub" href="https://github.com/AugusDogus/teams-rs">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.55v-2.14c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.3 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.77.11 3.06.74.8 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.06.78 2.14v3.16c0 .31.21.67.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg>
+          <span>GitHub</span>
+        </a>
       </div>
     </header>
     <div class="stage" role="region" aria-label="Interactive demo">
@@ -244,7 +248,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <p>We left the same group chat open at idle and tracked RAM every minute in a separate two-hour run. For video, each client watched one synthetic feed in the same Teams meeting with its mic and camera off. The default layouts give video a smaller tile in teams.rs.</p>
         <p><a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> measured each app and its helpers, including the whole browser for Chrome. We report the median of three 30-second samples. CPU and GPU show average use, RAM and VRAM the final reading. GPU covers 3D rendering and excludes dedicated video engines.</p>
         <p>Launch time includes navigation to a chat. We timed five signed-in launches until a message and the composer appeared. We also timed 15 chat switches, 15 keystrokes and 15 wheel steps until the display changed. We report medians, except for scroll gaps, which show the 95th percentile time between updates across 12 scroll bursts.</p>
-        <p><a href="stories/linux.json">Raw results</a> · <a href="stories/linux-software.json">Software rendering</a></p>
+        <p><a href="stories/linux.json">Raw results</a> · <a href="stories/linux-software.json">Software rendering</a> · <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/bench-linux.py">Strobe script</a></p>
       </details>
     </div>
   </section>
@@ -275,7 +279,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
       </details>
       <details>
         <summary>Can I download the app?</summary>
-        <p>The desktop builds and source repository are private. You can try the demo on this page without a Microsoft account.</p>
+        <p>You can <a href="https://github.com/AugusDogus/teams-rs#build--run">build the app from source</a> for Linux, macOS or Windows. There are no prebuilt downloads yet.</p>
       </details>
     </div>
   </section>
@@ -287,46 +291,59 @@ Explain what the connection can access, then wait for me to approve it in teams.
       <div class="meteor"></div>
     </div>
     <img class="summit-mark" src="glass/chat.webp" loading="lazy" width="128" height="108" alt="">
-    <h2 id="summit-title">Desktop platforms</h2>
+    <h2 id="summit-title">Build teams.rs</h2>
     <div class="platforms">
-      <button class="pill primary" data-open="platforms" data-platform="linux" aria-haspopup="dialog">Linux</button>
-      <button class="pill primary" data-open="platforms" data-platform="mac" aria-haspopup="dialog">macOS</button>
-      <button class="pill primary" data-open="platforms" data-platform="windows" aria-haspopup="dialog">Windows preview</button>
-      <noscript><a class="pill primary" href="#home">View the preview</a></noscript>
+      <button class="pill primary" data-open="build" data-platform="linux" aria-haspopup="dialog">Build for Linux</button>
+      <button class="pill primary" data-open="build" data-platform="mac" aria-haspopup="dialog">Build for macOS</button>
+      <button class="pill primary" data-open="build" data-platform="windows" aria-haspopup="dialog">Windows preview</button>
+      <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#build--run">Build from source</a></noscript>
     </div>
   </section>
 </main>
 <footer>
-  <span>Independent project. Unaffiliated with Microsoft.</span>
+  <span>Independent and open source. Unaffiliated with Microsoft.</span>
   <nav aria-label="Footer">
     <button id="motion">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m8-14v14" stroke-width="3"/></svg>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l11-7Z"/></svg>
       <span>Pause animations</span>
     </button>
-    <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0</a>
+    <a href="https://github.com/AugusDogus/teams-rs/blob/main/LICENSE">GPL-3.0</a>
     <a href="#home">Back to top ↑</a>
   </nav>
 </footer>
 
-<dialog id="platforms" aria-labelledby="platforms-title">
+<dialog id="build" aria-labelledby="build-title">
   <form method="dialog"><button aria-label="Close">×</button></form>
-  <h2 id="platforms-title">Desktop platforms</h2>
+  <h2 id="build-title">Build from source</h2>
   <div class="choices" role="group" aria-label="Choose platform">
     <button aria-pressed="true" aria-controls="linux">Linux</button>
     <button aria-pressed="false" aria-controls="mac">macOS</button>
     <button aria-pressed="false" aria-controls="windows">Windows</button>
   </div>
   <div id="linux">
-    <p>Linux uses WebKitGTK for sign-in and PipeWire for screen sharing. The desktop launcher opens Teams links in the running app.</p>
+    <p>Install rustup, Clang and the <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. Rustup fetches the pinned nightly toolchain.</p>
+<pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+cargo build --release --locked --manifest-path ui-rune/Cargo.toml
+TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune</pre>
   </div>
   <div id="mac" hidden>
-    <p>macOS 14 or later. We tested separate builds on Apple silicon and Intel Macs. The apps are signed ad hoc and have not been notarized by Apple.</p>
+    <p>Use macOS 14 or later with Xcode, Python 3, Homebrew and rustup. The <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#macos">build guide</a> covers Apple silicon and Intel. The app and disk image land in <code>ui-rune/target/release</code>. Local builds are signed ad hoc and aren’t notarized.</p>
+<pre tabindex="0">brew install cmake pkg-config meson ninja dav1d
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
+git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+scripts/bundle-macos.sh release</pre>
   </div>
   <div id="windows" hidden>
-    <p>Windows support is experimental. We tested the x64 build under Wine. It still needs testing on Windows 11 with WebView2 and Media Foundation.</p>
+    <p>Windows support is experimental. We tested the unsigned x64 build under Wine. Native Windows testing is still pending. Install the <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#windows-x64">Windows build dependencies</a>, including static dav1d, then use an x64 Visual Studio developer shell.</p>
+<pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+python scripts/bundle-windows.py release</pre>
   </div>
-  <p>The desktop builds are private. The browser demo uses sample data and requires no sign-in.</p>
+  <button class="pill primary copy" aria-live="polite">Copy commands</button>
 </dialog>
 </body>
 </html>

@@ -283,19 +283,19 @@ for (const button of document.querySelectorAll('[data-jump], #see-theme')) {
   });
 }
 
-const platformDialog = document.querySelector('#platforms');
-const platforms = [...platformDialog.querySelectorAll('.choices button')];
-for (const trigger of document.querySelectorAll('[data-open="platforms"]')) {
+const build = document.querySelector('#build');
+const platforms = [...build.querySelectorAll('.choices button')];
+for (const trigger of document.querySelectorAll('[data-open="build"]')) {
   trigger.addEventListener('click', () => {
     const platform = platforms.find(button => button.getAttribute('aria-controls') === trigger.dataset.platform);
     platform?.click();
-    platformDialog.showModal();
+    build.showModal();
   });
 }
-platformDialog.addEventListener('click', event => {
-  if (event.target !== platformDialog) return;
-  const { left, right, top, bottom } = platformDialog.getBoundingClientRect();
-  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) platformDialog.close();
+build.addEventListener('click', event => {
+  if (event.target !== build) return;
+  const { left, right, top, bottom } = build.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) build.close();
 });
 
 function bindCopy(button, getText) {
@@ -324,15 +324,18 @@ function bindCopy(button, getText) {
       label.textContent = 'Copy the selected text manually';
     }
   });
+  return reset;
 }
 
 bindCopy(document.querySelector('#instructions'), () => document.querySelector('#prompt'));
+const resetCopy = bindCopy(build.querySelector('.copy'), () => build.querySelector('div:not([hidden]) > pre'));
 for (const platform of platforms) {
   platform.addEventListener('click', () => {
     for (const item of platforms) {
       item.ariaPressed = String(item === platform);
       document.getElementById(item.getAttribute('aria-controls')).hidden = item !== platform;
     }
+    resetCopy();
   });
 }
 
