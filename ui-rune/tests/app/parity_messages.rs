@@ -511,7 +511,8 @@ fn frames(rt: &mut Runtime<Teams>, secs: f64) {
 
 #[test]
 fn the_days_pill_shows_only_while_the_transcript_scrolls_and_fades_with_its_scrollbar() {
-    use teams_rune::scrollbar::{FADE, HOLD};
+    const HOLD: f64 = 0.75;
+    const FADE: f64 = 0.35;
     let mut rt = scene("showcase");
     frames(&mut rt, 0.1);
     // At rest the line under it is whole (Augie, 2026-12-12: the pill sat
@@ -530,7 +531,11 @@ fn the_days_pill_shows_only_while_the_transcript_scrolls_and_fades_with_its_scro
     assert_eq!(pill.opacity, 1.0, "shown while scrolled");
     frames(&mut rt, HOLD - 0.15);
     assert_eq!(element(&rt, "top-day").opacity, 1.0, "held");
-    frames(&mut rt, 0.15 + FADE + 0.05);
+    frames(&mut rt, 0.15 + FADE / 3.0);
+    let bar = rt.elements().into_iter().find(|e| e.path.contains("/pane-main/") && e.path.ends_with("/transcript-scroll-area/scroll-bar")).expect("main transcript scrollbar");
+    assert!(bar.opacity > 0.0 && bar.opacity < 1.0, "fading: {}", bar.opacity);
+    assert!((element(&rt, "top-day").opacity - bar.opacity).abs() < 0.01, "same fade");
+    frames(&mut rt, FADE);
     assert_eq!(element(&rt, "top-day").opacity, 0.0, "faded with the scrollbar");
 }
 

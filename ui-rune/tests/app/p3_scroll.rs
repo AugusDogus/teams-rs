@@ -1,6 +1,6 @@
 //! The long lists' overlay scrollbars and middle-click autoscroll, over a
 //! sidebar of invented chats: the thumb rests hidden, shows while the
-//! list is scrolled, is held 900 ms and fades over 350; under the pointer
+//! list is scrolled, is held 750 ms and fades; under the pointer
 //! it widens and stays; dragged it scrolls the list, and a press on the
 //! bare track centres it there; content growing under a still list
 //! doesn't show it. A middle drag scrolls at Chromium's speed and ends on
@@ -8,7 +8,7 @@
 //! the panning cursors show meanwhile.
 
 use rune::{Cursor, PointerButton, Runtime};
-use teams_rune::scrollbar::{FADE, HOLD, Surface};
+use teams_rune::scrollbar::Surface;
 use teams_rune::testing::{self, element, settle};
 use teams_rune::{Pane, Teams};
 
@@ -26,15 +26,25 @@ fn frames(rt: &mut Runtime<Teams>, secs: f64) {
     }
 }
 
-fn opacity(rt: &Runtime<Teams>) -> f32 {
-    rt.state.ui.scrollbars.get(Surface::Sidebar).map_or(-1.0, |b| b.opacity.get())
+// Rune-kit's overlay hold and spring settling time.
+const HOLD: f64 = 0.75;
+const FADE: f64 = 0.35;
+
+fn part(rt: &Runtime<Teams>, path: &str) -> rune::ElementInfo {
+    let suffix = format!("/sidebar-scroll-area/scroll-bar{path}");
+    rt.elements().into_iter().find(|e| e.path.ends_with(&suffix)).unwrap_or_else(|| panic!("missing {suffix}"))
 }
 
-/// The thumb's rect in the window.
-fn thumb(rt: &Runtime<Teams>) -> [f32; 4] {
-    let track = element(rt, "sidebar-bar").rect;
-    let r = rt.state.ui.scrollbars.get(Surface::Sidebar).map(|b| b.thumb.get()).unwrap_or_default();
-    [track[0] + r[0], track[1] + r[1], r[2], r[3]]
+pub(super) fn track(rt: &Runtime<Teams>) -> [f32; 4] {
+    part(rt, "").rect
+}
+
+fn opacity(rt: &Runtime<Teams>) -> f32 {
+    part(rt, "").opacity
+}
+
+pub(super) fn thumb(rt: &Runtime<Teams>) -> [f32; 4] {
+    part(rt, "/thumb-slot/thumb").rect
 }
 
 fn offset(rt: &Runtime<Teams>) -> f32 {
@@ -48,20 +58,18 @@ fn max(rt: &Runtime<Teams>) -> f32 {
 #[test]
 fn the_thumb_rests_hidden_shows_while_the_list_scrolls_then_is_held_and_fades() {
     let mut rt = sidebar(300);
-    assert!(rt.find("sidebar-bar").is_some(), "the list scrolls: its track is there");
-    let (list, track) = (element(&rt, "sidebar").rect, element(&rt, "sidebar-bar").rect);
-    assert!((track[0] + track[2] - (list[0] + list[2])).abs() < 1.0 && (track[1] - list[1]).abs() < 1.0 && (track[3] - list[3]).abs() < 1.0, "over the list's right edge, its height: {track:?} on {list:?}");
-    assert_eq!(track[2], 11.0);
+    let (list, track) = (element(&rt, "sidebar").rect, track(&rt));
+    assert!((track[0] + track[2] - (list[0] + list[2])).abs() < 1.0 && (track[1] - list[1] - 2.0).abs() < 1.0 && (track[3] - list[3] + 4.0).abs() < 1.0, "over the list's right edge, its height: {track:?} on {list:?}");
+    assert_eq!(track[2], 14.0);
     assert_eq!(opacity(&rt), 0.0, "hidden at rest");
     let (x, y) = rt.find("sidebar").unwrap_or_default();
     rt.pointer_move(x - 40.0, y);
     rt.wheel(x - 40.0, y, -400.0);
     frames(&mut rt, 2.0 / 60.0);
     assert!(offset(&rt) > 300.0, "scrolled: {}", offset(&rt));
-    assert_eq!(opacity(&rt), 1.0, "shown while scrolled");
+    assert!(opacity(&rt) > 0.0, "shown while scrolled");
     let [_, top, _, h] = thumb(&rt);
-    let track = element(&rt, "sidebar-bar").rect;
-    assert!(top > track[1] && h >= 28.0, "moved down its track: {top} in {track:?}");
+    assert!(top > track[1] && h >= 24.0, "moved down its track: {top} in {track:?}");
     frames(&mut rt, HOLD - 0.15);
     assert_eq!(opacity(&rt), 1.0, "held");
     frames(&mut rt, 0.15 + FADE / 2.0);
@@ -74,28 +82,30 @@ fn the_thumb_rests_hidden_shows_while_the_list_scrolls_then_is_held_and_fades() 
 #[test]
 fn under_the_pointer_the_thumb_widens_and_stays_and_a_short_list_has_no_track() {
     let mut rt = sidebar(300);
-    let track = element(&rt, "sidebar-bar").rect;
-    rt.pointer_move(track[0] + 5.0, track[1] + 200.0);
-    frames(&mut rt, 0.1);
-    assert_eq!(thumb(&rt)[2], 8.0, "wider under the pointer");
+    let track = track(&rt);
+    rt.pointer_move(track[0] + 5.0, track[1] + 12.0);
+    frames(&mut rt, 0.3);
+    assert_eq!(thumb(&rt)[2], 10.0, "wider under the pointer");
     frames(&mut rt, HOLD + FADE + 0.5);
     assert_eq!(opacity(&rt), 1.0, "it stays while the pointer is on it");
-    rt.pointer_move(track[0] - 100.0, track[1] + 200.0);
-    frames(&mut rt, 0.1);
-    assert_eq!(thumb(&rt)[2], 5.0);
+    rt.pointer_move(track[0] - 100.0, track[1] + 12.0);
+    frames(&mut rt, 0.3);
+    assert_eq!(thumb(&rt)[2], 6.0);
     // A list that fits has nothing to drag: no track takes the presses.
     let rt = sidebar(3);
-    assert!(rt.find("sidebar-bar").is_none());
+    assert_eq!(part(&rt, "").rect[3], 0.0);
 }
 
 #[test]
 fn the_thumb_drags_the_list_and_a_press_on_the_bare_track_centres_it_there() {
     let mut rt = sidebar(300);
     let [x, top, w, h] = thumb(&rt);
-    let track = element(&rt, "sidebar-bar").rect;
+    let track = track(&rt);
     let travel = track[3] - h;
     let (px, py) = (x + w / 2.0, top + h / 2.0);
     rt.pointer_move(px, py);
+    frames(&mut rt, 0.3);
+    assert!(rt.element_at(px, py).is_some_and(|hit| hit.path().contains("/thumb-slot/")), "the kit thumb owns a settled drag");
     rt.pointer_down(px, py);
     for step in 1..=10 {
         rt.pointer_move(px, py + 10.0 * step as f32);
@@ -117,6 +127,44 @@ fn the_thumb_drags_the_list_and_a_press_on_the_bare_track_centres_it_there() {
     assert!((offset(&rt) - want).abs() < max(&rt) * 0.005, "centred at the press: {} for {want}", offset(&rt));
     let [_, top, _, h] = thumb(&rt);
     assert!((top + h / 2.0 - at).abs() < 2.0, "its middle under the pointer");
+}
+
+#[test]
+fn clicking_the_track_can_drag_to_both_ends_even_during_reveal() {
+    for mode in [rune::ScrollBars::WhenScrolling, rune::ScrollBars::Always] {
+        let mut rt = sidebar(300);
+        rt.set_system_scroll_bars(mode);
+        settle(&mut rt);
+        let [x, y, w, h] = track(&rt);
+        let (x, middle) = (x + w / 2.0, y + h / 2.0);
+        assert_eq!(opacity(&rt), if mode == rune::ScrollBars::Always { 1.0 } else { 0.0 });
+        rt.pointer_move(x, middle);
+        rt.pointer_down(x, middle);
+        frames(&mut rt, 0.1);
+        assert!((offset(&rt) / max(&rt) - 0.5).abs() < 0.005, "centred before dragging");
+        rt.pointer_move(x, y + h);
+        frames(&mut rt, 0.1);
+        assert!((offset(&rt) - max(&rt)).abs() < 1.0, "reached the end");
+        rt.pointer_move(x, y);
+        rt.pointer_up(x, y);
+        frames(&mut rt, 0.1);
+        assert_eq!(offset(&rt), 0.0, "back at the top");
+        assert!(rt.state.open_id(Pane::Main).is_none());
+    }
+}
+
+#[test]
+fn a_wheel_notch_over_the_bar_uses_the_lists_glide() {
+    let mut rt = sidebar(300);
+    let [left, top, w, h] = track(&rt);
+    let (x, y) = (left + w / 2.0, top + h / 2.0);
+    rt.pointer_move(x, y);
+    frames(&mut rt, 0.3);
+    rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(x, y).precise(false));
+    frames(&mut rt, 0.05);
+    assert!(offset(&rt) > 0.0 && offset(&rt) < 30.0, "gliding: {}", offset(&rt));
+    frames(&mut rt, 0.3);
+    assert!((offset(&rt) - 120.0).abs() < 1.0, "one notch: {}", offset(&rt));
 }
 
 #[test]

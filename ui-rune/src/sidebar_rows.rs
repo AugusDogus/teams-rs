@@ -62,7 +62,7 @@ pub fn list(s: &Teams) -> El {
     let below = |at: rune::ScrollPos| if at.offset[1] < at.max[1] - 1.0 { 1.0 } else { 0.0 };
     let more = s.ui.shell.more_below.clone();
     more.set(s.scroll_pos(surface).map_or(0.0, below));
-    let viewport = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, viewport)).chain_scroll_offset(move |at| {
+    let viewport = crate::autoscroll::on_middle(s, surface, viewport).on_scroll_offset(move |at| {
         more.set(below(at));
     });
     let edge = el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).inert().children(crate::scrollbar::scrolled_edge(s, surface, t.kit.c.border_muted));
@@ -89,7 +89,8 @@ pub fn list(s: &Teams) -> El {
         .linear_gradient(180.0, [(0.0, t.sidebar.alpha(0.0)), (0.65, t.sidebar)])
         .live_opacity(&s.ui.shell.more_below)
         .inert();
-    let list = col().w_full().grow(1.0).min_h(0.0).child(viewport).children(crate::scrollbar::track(s, surface)).child(edge).children(pinned).child(shade);
+    let frame = col().w_full().grow(1.0).min_h(0.0);
+    let list = crate::scrollbar::framed(s, surface, frame, viewport).child(edge).children(pinned).child(shade);
     col().w_full().grow(1.0).min_h(0.0).pr(RESIZE_GUTTER).child(list)
 }
 

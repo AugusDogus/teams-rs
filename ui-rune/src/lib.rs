@@ -310,7 +310,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     changed |= s.uploads_poll(tx);
     changed |= s.breathe(tx);
     s.autoscroll_poll(now, tx);
-    changed |= s.scrollbars_poll(now, tx);
+    s.scrollbars_poll(now, tx);
     changed |= s.follow_fonts(tx);
     s.after_poll(changed, tx);
     s.ui.timers.wake(now, tx);

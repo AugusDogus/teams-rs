@@ -322,7 +322,7 @@ fn a_selection_across_messages_copies_as_the_gpui_app_copies_it() {
     rt.update(|_, tx| tx.select_text(format!("m-{SAM_CODE}/b0.0"), 12..13));
     rt.frame(1.0 / 60.0);
     // …scrolled away from, so the rows after it leave the virtual window…
-    rt.update(|_, tx| tx.scroll_to_bottom_instant("pane-main/transcript"));
+    rt.update(|_, tx| tx.scroll_to_bottom_instant(Pane::Main.transcript_key()));
     settle(&mut rt);
     let built: Vec<String> = testing::keys(&rt, "m-");
     for id in [MINE_REPLY, MIRA_TABLE, TOMAS, LENA_SUBJECT] {

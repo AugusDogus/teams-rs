@@ -115,9 +115,8 @@ impl Teams {
         let key = format!("m-{}", jump.id);
         let next = match jump.phase {
             Phase::Seek if loaded => {
-                // Within the pane (a scope is one key of the row's path:
-                // the transcript's key path, `pane-main/transcript`, is
-                // no one key, and a row not mounted was never found).
+                // An unmounted row needs a single ancestor key as its scope.
+                // The transcript path contains several keys, so use the pane.
                 tx.scroll_into_view_in(pane.key(), key);
                 tx.wake_after(Duration::ZERO);
                 Some(Jump { phase: Phase::Place, ..jump })

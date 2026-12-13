@@ -1,25 +1,7 @@
-//! Overlay scrollbars on the long lists, as the GPUI app's
-//! (`src/ui/scrollbar.rs`, after Waku's and AppKit's overlay scrollers):
-//! a thumb hidden at rest, revealed while the user scrolls, held 900 ms,
-//! then faded over 350 ms; under the pointer its track shows it wider (8
-//! points, from 5) and it can be dragged, and a press on the bare track
-//! centres the thumb there and drags from its middle. Content that grows
-//! or re-lays out under a still viewport (a chat opening, a message
-//! arriving) moves the thumb without revealing it.
-//!
-//! Each surface's viewport reports where it is scrolled to
-//! (`El::on_scroll_offset`, in the frame that draws it) into its [`Bar`]:
-//! the thumb's rect and opacity are rune `Live` values, so scrolling never
-//! runs the view; the poll keeps the hold and the fade on its clock, and
-//! learns whether the list scrolls at all (the track is there, taking the
-//! presses along the right edge, only when it does). A drag scrolls the
-//! viewport through `Tx::scroll_to_y`.
-//!
-//! The watch also gives each list the GPUI app's wheel glide and trackpad
-//! momentum (`smooth.rs`): its `on_wheel` takes the vertical deltas, and
-//! what the viewport reports tells the glide's own steps from a move made
-//! by someone else (which stops it) and from rows measured above the view
-//! (which it rides).
+//! Rune-kit draws and animates the scrollbars and handles thumb drags.
+//! The app watches the same viewports for wheel glide, trackpad momentum,
+//! middle-click autoscroll and the transcript's date label. A bare track
+//! press jumps to the pointer even when the Linux default is paging.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,20 +9,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{Drag, El, Live, Phase, ScrollPos, Tx, WheelEvent, el};
+use rune_kit::{ScrollBar, ScrollBarStyle};
+use rune_kit::headless::scroll_bar::{offset_along, thumb_along, track_length};
 
 use crate::look::Look;
 use crate::smooth::{Smooth, View};
 use crate::state::{Pane, Teams};
 
-/// The track's width, and the thumb's resting and hovered widths in it.
-pub const TRACK_W: f32 = 11.0;
-const THUMB_W: f32 = 5.0;
-const THUMB_W_ACTIVE: f32 = 8.0;
-const THUMB_MIN_H: f32 = 28.0;
-const TRACK_INSET: f32 = 2.0;
-/// How long the thumb stays after the last scroll, then how long it fades.
-pub const HOLD: f64 = 0.9;
-pub const FADE: f64 = 0.35;
+// Shared with the kit style below so track clicks match the rendered thumb.
+const INSET: f32 = 2.0;
+const MIN_THUMB: f32 = 24.0;
 
 /// A list whose offset is watched: for its overlay scrollbar, its
 /// middle-click autoscroll and its wheel's glide.
@@ -160,12 +138,6 @@ impl Surface {
             Surface::Plain(list) => list.key().into(),
         }
     }
-
-    /// The track's key: the viewport's own, with `-bar` after it (the
-    /// transcript's by its pane, its viewport's key being the same in each).
-    pub fn track_key(self) -> String {
-        format!("{}-bar", self.key().replace('/', "-"))
-    }
 }
 
 /// What the viewport last reported, shared with its `on_scroll_offset`
@@ -173,13 +145,6 @@ impl Surface {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Seen {
     pos: Option<ScrollPos>,
-    /// The viewport's height as the view last read its layout.
-    height: f32,
-    /// The thumb's width as the view last drew it.
-    width: f32,
-    /// The user moved it since the poll last looked: the offset changed
-    /// while the range held.
-    scrolled: bool,
     /// The offset the glide last asked for, until the viewport reports.
     asked: Option<f32>,
     /// How far the offset moved since the glide last looked with no hand
@@ -193,17 +158,8 @@ struct Seen {
 /// One surface's scrollbar.
 pub struct Bar {
     seen: Rc<Cell<Seen>>,
-    /// The thumb's rect in the track, and its opacity.
-    pub thumb: Live<[f32; 4]>,
-    pub opacity: Live<f32>,
-    /// When the user last scrolled it, on the poll clock.
-    last_scroll: Option<f64>,
-    /// The pointer is over the track.
-    pub hovered: bool,
-    /// While the thumb is dragged: where in it the pointer holds it.
-    pub grab: Option<f32>,
-    /// The list scrolls: the track is there.
-    pub scrollable: bool,
+    /// The kit keeps its fade private. Pulse the date on the same scroll.
+    pub(crate) day: Live<f32>,
     /// Its wheel glide and trackpad momentum.
     smooth: Smooth,
     /// 1 while the list is scrolled more than a point off its top, else 0:
@@ -213,25 +169,14 @@ pub struct Bar {
 
 impl Default for Bar {
     fn default() -> Bar {
-        Bar { seen: Rc::default(), thumb: Live::new([0.0; 4]), opacity: Live::new(0.0), last_scroll: None, hovered: false, grab: None, scrollable: false, smooth: Smooth::default(), off_top: Live::new(0.0) }
+        Bar { seen: Rc::default(), day: Live::new(0.0), smooth: Smooth::default(), off_top: Live::new(0.0) }
     }
 }
 
 impl Bar {
-    fn active(&self) -> bool {
-        self.hovered || self.grab.is_some()
-    }
-
     /// Where its viewport is scrolled to, as last drawn.
     pub fn pos(&self) -> Option<ScrollPos> {
         self.seen.get().pos
-    }
-
-    /// The thumb for what was last seen.
-    fn geometry(&self) -> Option<Thumb> {
-        let seen = self.seen.get();
-        let pos = seen.pos?;
-        geometry(seen.height, pos.max[1], pos.offset[1])
     }
 }
 
@@ -250,10 +195,6 @@ impl Default for Scrollbars {
 impl Scrollbars {
     pub fn get(&self, surface: Surface) -> Option<&Bar> {
         self.bars.get(&surface)
-    }
-
-    fn get_mut(&mut self, surface: Surface) -> Option<&mut Bar> {
-        self.bars.get_mut(&surface)
     }
 
     /// `surface`'s list as its glide sees it, and its glide: what the
@@ -382,87 +323,20 @@ impl Teams {
     }
 }
 
-/// The thumb in a track as tall as its viewport.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Thumb {
-    top: f32,
-    height: f32,
-    /// How far the thumb's top travels.
-    travel: f32,
-    max: f32,
-}
-
-/// The thumb for a viewport `height` points tall scrolled `offset` of
-/// `max`; none when it doesn't scroll. Whole points, so a thumb creeping
-/// at a fraction of a point a frame (a slow autoscroll) doesn't shimmer.
-fn geometry(height: f32, max: f32, offset: f32) -> Option<Thumb> {
-    if height <= 0.0 || max <= 0.5 {
-        return None;
-    }
-    let thumb = (height * height / (height + max)).max(THUMB_MIN_H).min(height);
-    let travel = (height - thumb).max(0.0);
-    let progress = (offset / max).clamp(0.0, 1.0);
-    Some(Thumb { top: (travel * progress).round(), height: thumb.round(), travel, max })
-}
-
-/// How far down the content a thumb whose top is at `top` puts it.
-fn offset_for_top(top: f32, thumb: &Thumb) -> f32 {
-    if thumb.travel <= 0.0 {
-        return 0.0;
-    }
-    thumb.max * (top / thumb.travel).clamp(0.0, 1.0)
-}
-
-/// The thumb's opacity: solid while hovered or dragged, else held after a
-/// scroll `since` seconds ago, then faded.
-fn opacity(since: Option<f64>, active: bool) -> f32 {
-    if active {
-        return 1.0;
-    }
-    let Some(elapsed) = since else { return 0.0 };
-    if elapsed < HOLD {
-        return 1.0;
-    }
-    (1.0 - (elapsed - HOLD) / FADE).clamp(0.0, 1.0) as f32
-}
-
-/// The thumb's rect in its track.
-fn rect(thumb: &Thumb, width: f32) -> [f32; 4] {
-    [TRACK_W - width - TRACK_INSET, thumb.top, width, thumb.height]
-}
-
-/// `viewport`, `surface`'s scroll viewport, reporting where it is
-/// scrolled to into its scrollbar, and gliding under the wheel and
-/// coasting after a swipe as the GPUI app's lists do (`smooth.rs`).
+/// Keep the scroll observer on the viewport so it also sees movement from
+/// the kit scrollbar, keyboard navigation and programmatic jumps.
 pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
     let Some(bar) = s.ui.scrollbars.get(surface) else { return viewport };
-    let width = if bar.active() { THUMB_W_ACTIVE } else { THUMB_W };
-    let height = rune::memo::layout(&surface.key()).map_or(0.0, |r| r[3]);
-    let window_h = window_height();
-    let (seen, thumb, opacity, off_top) = (bar.seen.clone(), bar.thumb.clone(), bar.opacity.clone(), bar.off_top.clone());
-    // The view runs again for a resize or a hover: the thumb is put where
-    // it belongs now, as the next scroll would.
-    let mut now = seen.get();
-    (now.height, now.width) = (height, width);
-    seen.set(now);
-    if let Some(g) = bar.geometry() {
-        thumb.set(rect(&g, width));
-    }
-    viewport
-        .on_wheel(move |s: &mut Teams, e: WheelEvent, tx: &mut Tx| s.smooth_wheel(surface, &e, window_h, tx))
-        .on_scroll_offset(move |at: ScrollPos| {
-            let (by_hand, ..) = rune::scroll_watch_state();
-            let before = seen.get();
-            let scrolled = before.pos.is_some_and(|p| (at.offset[1] - p.offset[1]).abs() > 0.5 && (at.max[1] - p.max[1]).abs() <= 0.5);
-            seen.set(Seen { pos: Some(at), scrolled: before.scrolled || scrolled, ..glide_saw(before, at, by_hand) });
-            if let Some(g) = geometry(before.height, at.max[1], at.offset[1]) {
-                thumb.set(rect(&g, before.width));
-            }
-            if scrolled {
-                opacity.set(1.0);
-            }
-            off_top.set(if at.offset[1] > 1.0 { 1.0 } else { 0.0 });
-        })
+    let (seen, off_top, day) = (bar.seen.clone(), bar.off_top.clone(), bar.day.clone());
+    glides(Some(surface), viewport).chain_scroll_offset(move |at: ScrollPos| {
+        let (by_hand, instant, _) = rune::scroll_watch_state();
+        let before = seen.get();
+        seen.set(Seen { pos: Some(at), ..glide_saw(before, at, by_hand) });
+        if matches!(surface, Surface::Transcript(_)) && by_hand && !instant {
+            day.pulse(1.0, 0.0, Duration::from_millis(750));
+        }
+        off_top.set(if at.offset[1] > 1.0 { 1.0 } else { 0.0 });
+    })
 }
 
 /// A hairline in `color` across the foot of the strip it is put in, over
@@ -471,7 +345,7 @@ pub fn watch(s: &Teams, surface: Surface, viewport: El) -> El {
 /// `content_scrolled`). A live value, so scrolling runs no view.
 pub fn scrolled_edge(s: &Teams, surface: Surface, color: rune::Color) -> Option<El> {
     let bar = s.ui.scrollbars.get(surface)?;
-    Some(el().key(format!("{}-edge", surface.track_key())).pin(Some(0.0), None, Some(0.0), Some(0.0)).h(1.0).fill(color).live_opacity(&bar.off_top).inert())
+    Some(el().key(format!("{}-bar-edge", surface.key())).pin(Some(0.0), None, Some(0.0), Some(0.0)).h(1.0).fill(color).live_opacity(&bar.off_top).inert())
 }
 
 /// `scroller`, a sideways scroll view inside `within`'s list (a code
@@ -514,83 +388,61 @@ fn glide_saw(before: Seen, at: ScrollPos, by_hand: bool) -> Seen {
     seen
 }
 
-/// `surface`'s track over the right edge of the frame its viewport fills,
-/// while the list scrolls: the thumb on it, the pointer over it showing
-/// it, a drag of it scrolling.
-pub fn track(s: &Teams, surface: Surface) -> Option<El> {
-    let bar = s.ui.scrollbars.get(surface).filter(|b| b.scrollable)?;
-    let t = Look::current();
-    let active = bar.active();
-    let width = if active { THUMB_W_ACTIVE } else { THUMB_W };
-    // On the Kit's tokens (rune-kit has no scrollbar: gap G12): the thumb
-    // its strong edge, under the pointer its faint ink over a track lit as
-    // a hovered row is.
-    let k = &t.kit;
-    let color = if active { k.c.text_faint } else { k.c.border_strong };
-    let key = surface.track_key();
-    let thumb = el().key(format!("{key}-thumb")).radius(width / 2.0).fill(color).live_rect(&bar.thumb).live_opacity(&bar.opacity).inert();
-    let track = el().key(key).pin(None, Some(0.0), Some(0.0), Some(0.0)).w(TRACK_W);
-    let track = if active { track.fill(k.c.hover) } else { track };
-    Some(
-        track
-            .child(thumb)
-            .on_hover_change(move |s: &mut Teams, inside, _| s.scrollbar_hovered(surface, inside))
-            .on_drag(move |s: &mut Teams, d: &mut Drag, tx: &mut Tx| s.scrollbar_drag(surface, d, tx)),
-    )
-}
-
-/// `viewport` in a frame (`frame`, sized as the viewport was in its
-/// parent; the viewport fills it) with its scrollbar over its right edge.
+/// Add the styled bar to a watched viewport. The kit handles thumb drags.
+/// The kit pages on Linux and passes clicks through while fading in, so
+/// place a jump target behind the thumb using the kit's own geometry.
 pub fn framed(s: &Teams, surface: Surface, frame: El, viewport: El) -> El {
-    frame.child(watch(s, surface, viewport)).children(track(s, surface))
+    let style = ScrollBarStyle::from_kit(&Look::current().kit).track_inset(INSET).min_thumb(MIN_THUMB).thumb_only();
+    let strip = style.strip();
+    let hit = Live::new([0.0; 4]);
+    let target = el().key("jump-track").absolute(0.0, 0.0).live_rect(&hit).a11y_hidden()
+        .wheel_scrolls(surface.key())
+        .on_drag(move |s: &mut Teams, d, tx| s.jump_track(surface, d, tx));
+    let rect = hit.clone();
+    let viewport = watch(s, surface, viewport).chain_scroll_offset(move |at| {
+        let [w, h] = at.drawn;
+        let (len, shows) = track_length(h, at.max[1], 0.0, INSET, 0.0, 0.0, MIN_THUMB);
+        let left = if at.direction == rune::Direction::Rtl { 0.0 } else { w - strip };
+        rect.set(if shows { [left, INSET, strip, len] } else { [0.0; 4] });
+    });
+    // The kit handles visible thumb presses. Stop an in-flight glide
+    // before the first drag movement, including a press held still.
+    let area = viewport.scroll_bar_styled(style).child(target).on_any_press(move |s: &mut Teams, button, p, tx| {
+        tx.live_only();
+        let [x, y, w, h] = hit.get();
+        if button == rune::PointerButton::Primary && (x..x + w).contains(&p.x) && (y..y + h).contains(&p.y) {
+            s.ui.scrollbars.stop(surface);
+        }
+    });
+    // The bar is a sibling of the viewport. Route its wheel through the same glide.
+    frame.child(glides(Some(surface), area))
 }
 
 impl Teams {
-    fn scrollbar_hovered(&mut self, surface: Surface, inside: bool) {
-        if let Some(bar) = self.ui.scrollbars.get_mut(surface) {
-            bar.hovered = inside;
-            if inside {
-                bar.opacity.set(1.0);
-            }
-        }
-    }
-
-    /// A press on the track: on the thumb it is picked up where it was
-    /// pressed; on the bare track the thumb is centred there and picked up
-    /// by its middle. It follows the pointer until let go.
-    fn scrollbar_drag(&mut self, surface: Surface, d: &mut Drag, tx: &mut Tx) {
-        let Some(bar) = self.ui.scrollbars.get_mut(surface) else { return };
-        let Some(thumb) = bar.geometry() else {
-            bar.grab = None;
-            return;
-        };
-        let y = d.start_y + d.dy;
+    fn jump_track(&mut self, surface: Surface, d: &mut Drag, tx: &mut Tx) {
+        tx.live_only();
+        let Some(mut pos) = self.scroll_pos(surface) else { return };
+        pos.viewport = pos.drawn;
+        let len = pos.viewport[1] - 2.0 * INSET;
         match d.phase {
             Phase::Down => {
-                // The thumb takes the list from a glide or a fling.
-                bar.smooth.stop();
-                let on_thumb = y >= thumb.top && y <= thumb.top + thumb.height;
-                let grab = if on_thumb { y - thumb.top } else { thumb.height / 2.0 };
-                bar.grab = Some(grab);
-                bar.opacity.set(1.0);
-                if !on_thumb {
-                    tx.scroll_to_y(surface.key(), offset_for_top(y - grab, &thumb));
+                let thumb = thumb_along(pos, len, MIN_THUMB, 1, 0.0);
+                // A press before the hover animation settles can catch
+                // the thumb here too. Preserve its grab point in that case.
+                if thumb.contains(d.y) {
+                    d.data = d.y - thumb.offset;
+                    return;
                 }
+                d.data = thumb.length / 2.0;
             }
-            Phase::Move => {
-                if let Some(grab) = bar.grab {
-                    tx.scroll_to_y(surface.key(), offset_for_top(y - grab, &thumb));
-                }
-            }
-            Phase::Up => bar.grab = None,
+            Phase::Move => {}
+            Phase::Up => return,
         }
+        let to = offset_along(pos, len, d.y - d.data, MIN_THUMB, 1, 0.0);
+        tx.scroll_bar_to(surface.key(), pos.offset[0], to);
     }
 
-    /// The scrollbars' part of the poll at `t`: a scroll the viewports saw
-    /// starts the hold; the thumbs' opacity follows the hold and the fade,
-    /// the poll asked back for the fade's frames; a list that starts or
-    /// stops scrolling gets or loses its track (whether the view changed).
-    pub fn scrollbars_poll(&mut self, t: f64, tx: &mut Tx) -> bool {
+    pub fn scrollbars_poll(&mut self, t: f64, tx: &mut Tx) {
         // A step asked for in an earlier frame that moved nothing was never
         // reported: this frame's are the ones still to come.
         for bar in self.ui.scrollbars.bars.values() {
@@ -599,71 +451,10 @@ impl Teams {
             bar.seen.set(seen);
         }
         self.smooth_poll(t, tx);
-        let mut changed = false;
-        for bar in self.ui.scrollbars.bars.values_mut() {
-            let mut seen = bar.seen.get();
-            if seen.scrolled {
-                seen.scrolled = false;
-                bar.seen.set(seen);
-                bar.last_scroll = Some(t);
-            }
-            let scrollable = seen.height > 0.0 && seen.pos.is_some_and(|p| p.max[1] > 0.5);
-            if scrollable != bar.scrollable {
-                bar.scrollable = scrollable;
-                if !scrollable {
-                    (bar.hovered, bar.grab) = (false, None);
-                }
-                changed = true;
-            }
-            let since = bar.last_scroll.map(|at| t - at);
-            bar.opacity.set(opacity(since, bar.active()));
-            if bar.active() {
-                continue;
-            }
-            match since {
-                // The hold needs no frames, only a wake as the fade begins.
-                Some(elapsed) if elapsed < HOLD => tx.wake_after(Duration::from_secs_f64(HOLD - elapsed)),
-                Some(elapsed) if elapsed < HOLD + FADE => tx.wake_after(Duration::ZERO),
-                _ => {}
-            }
-        }
-        changed
     }
 
     /// Where `surface`'s viewport is scrolled to, as last drawn.
     pub fn scroll_pos(&self, surface: Surface) -> Option<ScrollPos> {
         self.ui.scrollbars.get(surface).and_then(Bar::pos)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_thumb_rests_hidden_and_shows_held_then_fades_after_a_scroll() {
-        assert_eq!(opacity(None, false), 0.0);
-        assert_eq!(opacity(Some(0.0), false), 1.0);
-        assert_eq!(opacity(Some(HOLD - 0.001), false), 1.0);
-        let midway = opacity(Some(HOLD + FADE / 2.0), false);
-        assert!((0.4..0.6).contains(&midway), "{midway}");
-        assert_eq!(opacity(Some(HOLD + FADE), false), 0.0);
-        assert_eq!(opacity(Some(HOLD + FADE * 10.0), true), 1.0, "hovered or dragged: solid");
-        assert_eq!(opacity(None, true), 1.0);
-    }
-
-    #[test]
-    fn the_thumb_maps_offsets_both_ways() {
-        assert!(geometry(400.0, 0.0, 0.0).is_none(), "nothing to scroll");
-        let g = geometry(400.0, 1200.0, 0.0).unwrap_or_else(|| panic!("scrolls"));
-        assert_eq!((g.height, g.travel), (100.0, 300.0));
-        let g = geometry(400.0, 1200.0, 600.0).unwrap_or_else(|| panic!("scrolls"));
-        assert_eq!(g.top, 150.0);
-        assert_eq!(offset_for_top(g.top, &g), 600.0);
-        assert_eq!(offset_for_top(-9_999.0, &g), 0.0);
-        assert_eq!(offset_for_top(9_999.0, &g), 1200.0);
-        let g = geometry(400.0, 100_000.0, 0.0).unwrap_or_else(|| panic!("scrolls"));
-        assert_eq!(g.height, THUMB_MIN_H);
-        assert_eq!(rect(&g, THUMB_W), [TRACK_W - THUMB_W - TRACK_INSET, 0.0, THUMB_W, THUMB_MIN_H]);
     }
 }

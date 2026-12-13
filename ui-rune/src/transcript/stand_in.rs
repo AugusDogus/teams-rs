@@ -193,13 +193,14 @@ mod tests {
 
     #[test]
     fn a_piece_is_known_by_the_path_of_what_is_drawn_in_it() {
-        let row = "pane-main/transcript/messages/m-17";
+        let viewport = super::Pane::Main.transcript_key();
+        let row = format!("{viewport}/messages/m-17");
         assert_eq!(piece_at(&format!("{row}/#0/pic1/stand-in-lit")), Some(("17".into(), "i1".into())));
         assert_eq!(piece_at(&format!("{row}/#0/pic0")), Some(("17".into(), "i0".into())));
         assert_eq!(piece_at(&format!("{row}/#1/emoji-art/e")), Some(("17".into(), "e".into())));
         assert_eq!(piece_at(&format!("{row}/#0/rec-card-17/#1/#0")), Some(("17".into(), "r".into())));
         assert_eq!(piece_at(&format!("{row}/#0/b0.0")), None, "the message's text is no stand-in");
-        assert_eq!(piece_at("pane-main/transcript/pic0"), None, "no message");
+        assert_eq!(piece_at(&format!("{viewport}/pic0")), None, "no message");
     }
 
     #[test]

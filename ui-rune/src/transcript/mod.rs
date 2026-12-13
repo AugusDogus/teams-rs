@@ -211,9 +211,8 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             // Its scrollbar over its right edge, and middle-click autoscroll
             // (its rows a `text_column`, so dragging still selects).
             let surface = crate::scrollbar::Surface::Transcript(pane);
-            let list = crate::scrollbar::watch(s, surface, crate::autoscroll::on_middle(s, surface, list));
-            // Unkeyed, so the viewport's key path stays `pane-main/transcript`.
-            let mut area = col().w_full().grow(1.0).min_h(0.0).child(list).children(crate::scrollbar::track(s, surface));
+            let frame = col().w_full().grow(1.0).min_h(0.0);
+            let mut area = crate::scrollbar::framed(s, surface, frame, crate::autoscroll::on_middle(s, surface, list));
             if !s.ui.at_bottom[pane.ix()] && !messages.is_empty() {
                 area = area.child(jump_button(pane, composer_h, &t));
             }
@@ -231,7 +230,8 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             if let Some(day) = &s.ui.transcript.top_day[pane.ix()] {
                 let mut pill = crate::chrome::floating(&t, parts::day_pill(day, &t).key("top-day"));
                 if let Some(bar) = s.ui.scrollbars.get(surface) {
-                    pill = pill.live_opacity(&bar.opacity);
+                    let fade = rune::Anim::new(rune::Curve::Spring(rune::Spring::new(0.28, 0.0)));
+                    pill = pill.live_opacity(bar.day.smooth_with(rune::Anim::INSTANT).rest_with(fade));
                 }
                 // Keyed: the jump button coming in before it would
                 // otherwise make it anew, faded in from nothing.

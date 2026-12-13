@@ -217,7 +217,7 @@ fn row_top(rt: &Runtime<Teams>, pane: &str, id: &str) -> Option<f32> {
 fn the_channel_keeps_its_place_under_its_files_tab_and_a_thread_taking_the_whole_area() {
     let mut rt = testing::runtime_sized(long_channel(), (760.0, 600.0));
     settle(&mut rt);
-    let first = format!("pane-main/transcript/messages/m-{INCIDENT_POST}");
+    let first = format!("{}/messages/m-{INCIDENT_POST}", Pane::Main.transcript_key());
     rt.update(|_, tx| tx.scroll_into_view(first.clone()));
     settle(&mut rt);
     rt.update(|_, tx| tx.scroll_key_to(first.clone(), 48.0));
@@ -249,7 +249,7 @@ fn a_jump_moves_only_its_own_pane() {
     let mut s = long_channel();
     s.open_thread(INCIDENT_POST);
     let mut rt = shown(s);
-    let post = format!("pane-main/transcript/messages/m-{INCIDENT_POST}");
+    let post = format!("{}/messages/m-{INCIDENT_POST}", Pane::Main.transcript_key());
     rt.update(|_, tx| tx.scroll_into_view(post.clone()));
     settle(&mut rt);
     rt.update(|_, tx| tx.scroll_key_to(post.clone(), 240.0));

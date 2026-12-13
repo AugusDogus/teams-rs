@@ -96,7 +96,7 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
 
     // Scrolled to the newest, far below: it stops, and nothing wakes the
     // window for it.
-    rt.update(|_, tx| tx.scroll_to_bottom_instant("pane-main/transcript"));
+    rt.update(|_, tx| tx.scroll_to_bottom_instant(teams_rune::Pane::Main.transcript_key()));
     settle(&mut rt);
     assert!(!testing::keys(&rt, "m-").contains(&format!("m-{GIF_ROW}")), "the GIF's row is out of view");
     let at = rt.state.m.read().media.anims.frame(&gif);

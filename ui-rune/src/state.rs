@@ -214,7 +214,7 @@ impl Pane {
     }
 
     /// The key of the pane's column, and so of its transcript's scroll
-    /// viewport (`pane-main/transcript`).
+    /// viewport (`pane-main/transcript-scroll-area/transcript`).
     pub fn key(self) -> &'static str {
         match self {
             Pane::Main => "pane-main",
@@ -225,7 +225,7 @@ impl Pane {
     }
 
     pub fn transcript_key(self) -> String {
-        format!("{}/transcript", self.key())
+        format!("{}/transcript-scroll-area/transcript", self.key())
     }
 }
 

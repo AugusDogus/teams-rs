@@ -176,6 +176,23 @@ fn a_second_quick_swipe_boosts_the_fling() {
 }
 
 #[test]
+fn holding_the_visible_thumb_stops_a_glide_before_dragging() {
+    let mut rt = sidebar();
+    let at = over(&mut rt, "sidebar");
+    notch(&mut rt, at, true);
+    frames(&mut rt, 4);
+    let [x, y, w, h] = super::p3_scroll::thumb(&rt);
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    let held = offset(&rt, Surface::Sidebar);
+    frames(&mut rt, 16);
+    assert_eq!(offset(&rt, Surface::Sidebar), held, "the list stays under the held thumb");
+    rt.pointer_up(x, y);
+}
+
+#[test]
 fn the_scrollbar_takes_the_list_from_a_glide() {
     let mut rt = sidebar();
     let at = over(&mut rt, "sidebar");
@@ -183,7 +200,7 @@ fn the_scrollbar_takes_the_list_from_a_glide() {
     frames(&mut rt, 4);
     let mid = offset(&rt, Surface::Sidebar);
     assert!(mid > 0.0 && mid < 30.0, "a glide under way: {mid}");
-    let track = element(&rt, "sidebar-bar").rect;
+    let track = super::p3_scroll::track(&rt);
     let (x, y) = (track[0] + 5.0, track[1] + track[3] - 40.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
