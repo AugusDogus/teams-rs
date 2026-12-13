@@ -5,7 +5,7 @@
 //! and 4 show their views.
 
 use rune::{Key, Mods, Runtime};
-use teams_core::api::models::{MessageHit, Person};
+use teams_core::api::models::{MessageHit, Person, Profile};
 use teams_model::AppView;
 use teams_rune::testing::{self, fixture_me, fixtures, press, settle};
 use teams_rune::{Escape, Held, Pane, SearchMode, Teams};
@@ -178,6 +178,63 @@ fn ctrl_n_finds_people_and_a_new_group_is_picked_into() {
     assert_eq!(rt.state.ui.palette.in_flight, 0);
     settle(&mut rt);
     assert!(!rt.elements().iter().any(|e| e.loop_phase.is_some()), "no spinner turning");
+}
+
+#[test]
+fn offline_new_chat_opens_the_federated_account_even_when_the_guest_has_the_same_address() {
+    let mut rt = shown();
+    let address = "rowan.vance@partner.example";
+    ctrl(&mut rt, 'n');
+    typed(&mut rt, address);
+    rt.update(|s, _| {
+        let guest = Person { object_id: "fx-guest".into(), display_name: "Rowan Vance (Guest)".into(), email: Some(address.into()) };
+        let duplicate = Person { object_id: "fx-rowan".into(), ..guest.clone() };
+        let own = Profile { name: "Rowan Vance".into(), email: Some(address.into()), organisation: Some("Partner Ltd".into()), ..Default::default() };
+        assert!(s.on_people_answer(address, Ok((vec![guest, duplicate], vec![("fx-rowan".into(), own)]))));
+    });
+    settle(&mut rt);
+    assert_eq!(rows(&rt), ["sr-p-fx-rowan", "sr-p-fx-guest"]);
+    assert_eq!(lit(&rt), "sr-p-fx-rowan");
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-me_fx-rowan@unq.gbl.spaces"));
+    assert_eq!(testing::element(&rt, "chat-title").text.as_deref(), Some("Rowan Vance"));
+
+    // A later search by name has no service answer. Only the partner's own account is known.
+    ctrl(&mut rt, 'n');
+    typed(&mut rt, "Vance Rowan");
+    assert_eq!(rows(&rt), ["sr-p-fx-rowan"]);
+    assert_eq!(rt.state.palette_groups()[0].items[0].subtitle.as_deref(), Some("rowan.vance@partner.example · Partner Ltd"));
+}
+
+#[test]
+fn offline_new_chat_treats_a_missing_first_conversation_as_empty_and_keeps_the_draft() {
+    const CHAT: &str = "19:fx-me_fx-new@unq.gbl.spaces";
+    // The observer's runtime never runs. Supply the search and history answers by hand.
+    let (s, _net) = testing::as_observer(fixtures());
+    let mut rt = testing::runtime(s);
+    ctrl(&mut rt, 'n');
+    press(&mut rt, Key::Text("Rowan".into()), Mods::default());
+    rt.update_if(|s, _| s.on_people_found("Rowan", Ok(vec![Person { object_id: "fx-new".into(), display_name: "Rowan Vance".into(), email: None }])));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some(CHAT));
+    assert!(rt.state.m.read().sidebar.find(CHAT).is_none());
+    typed(&mut rt, "Hello Rowan");
+    let missing = || anyhow::anyhow!("messages request returned 404 Not Found: {}", serde_json::json!({"errorCode":404, "message":"LocationLookupFailed"}));
+    rt.update_if(|s, _| s.on_page(Pane::Main, CHAT, false, Err(missing())));
+    settle(&mut rt);
+    assert_eq!(rt.state.notice_text(), None);
+    assert!(rt.find("transcript").is_some() && rt.find("transcript-note").is_none());
+    assert_eq!(rt.state.composer(Pane::Main).text(), "Hello Rowan");
+
+    // A group outside the sidebar and a known 1:1 still report a load failure.
+    for id in ["19:fx-new-group@thread.v2", "19:fx-me_fx-mira@unq.gbl.spaces"] {
+        rt.update(|s, tx| s.select(Pane::Main, id, tx));
+        rt.update_if(|s, _| s.on_page(Pane::Main, id, false, Err(missing())));
+        let m = rt.state.m.read();
+        let failed = m.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| c.net.failed.as_deref());
+        assert!(failed.is_some_and(|text| text.contains("LocationLookupFailed")), "{id}");
+        assert!(rt.state.notice_text().is_some_and(|text| text.contains("LocationLookupFailed")));
+    }
 }
 
 #[test]

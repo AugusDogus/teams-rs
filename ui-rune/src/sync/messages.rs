@@ -77,6 +77,14 @@ impl Teams {
         let my_id = self.m.read().me.id.clone();
         let unsettled = self.failed_row(pane).map(str::to_owned);
         let mut g = self.m.write();
+        // Searching for a colleague opens a 1:1 before the first send
+        // creates it. A missing thread is expected only on that first read.
+        let unmade = !delta && conv_id.ends_with("@unq.gbl.spaces")
+            && result.as_ref().is_err_and(|e| {
+                let detail = format!("{e:#}");
+                detail.contains("404 Not Found") && detail.contains("LocationLookupFailed")
+            })
+            && g.sidebar.find(conv_id).is_none();
         let Some(conv) = g.conv_mut(pane).filter(|c| c.id == conv_id) else { return false };
         let again = conv.net.fetch.landed();
         let waited = conv.net.loading_since.take().is_some();
@@ -122,6 +130,12 @@ impl Teams {
                 drop(g);
                 self.after_messages(pane);
                 self.receipts_after_page(pane, delta, newer);
+            }
+            Err(_) if unmade && conv.messages().iter().all(|m| m.pending) => {
+                conv.net.failed = None;
+                merge_page(conv, false, Vec::new());
+                g.panes[pane.ix()].rev += 1;
+                drop(g);
             }
             Err(e) => {
                 log::warn!("messages of {conv_id} not loaded: {e:#}");
