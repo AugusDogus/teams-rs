@@ -1,428 +1,349 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>teams.rs</title>
-<meta name="description" content="A native Microsoft Teams client for Linux and macOS, written in Rust. Independent and open source.">
-<link rel="icon" type="image/png" href="orbs/opencode-dark.png">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://teams.rs/">
-<meta property="og:title" content="teams.rs">
-<meta property="og:description" content="Microsoft Teams, as a real desktop app. Written in Rust, for Linux and macOS.">
-<meta property="og:image" content="https://teams.rs/og.png">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>
-/* Three panes on a quiet ground, as windows on a desk: the words, the app
-   itself on its theme's light, and the theme picker the app has. Type is
-   the app's own: Inter and IBM Plex Mono. */
-:root {
-  --ground: #fafafa;
-  --pane: #ffffff;
-  --ink: #161616;
-  --ink-2: #5d5c58;
-  --ink-3: #6f6d68;
-  --line: rgba(22, 22, 22, 0.08);
-  --btn: #161616;
-  --on-btn: #f5f4f1;
-  --f-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --r: 18px;
-  --gap: 12px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #080808; --pane: #161616; --ink: #ececec; --ink-2: #a3a3a3; --ink-3: #8f8f8f;
-    --line: rgba(255, 255, 255, 0.08); --btn: #ececec; --on-btn: #111; color-scheme: dark;
-  }
-}
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body {
-  margin: 0; background: var(--ground); color: var(--ink);
-  font: 400 15px/1.5 var(--f-sans); -webkit-font-smoothing: antialiased;
-  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
-}
-a { color: inherit; }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-
-.hero {
-  display: grid; gap: var(--gap);
-  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) 96px;
-  height: max(640px, calc(100vh - 32px)); max-height: 900px;
-}
-.pane { border-radius: var(--r); background: var(--pane); min-width: 0; overflow: hidden; position: relative; box-shadow: inset 0 0 0 1px var(--edge, transparent); transition: background-color .4s ease; }
-body { transition: background-color .4s ease, color .4s ease; }
-
-/* The words */
-.intro { display: flex; flex-direction: column; justify-content: flex-end; gap: 28px; padding: 36px 28px; }
-.icon { width: 56px; height: 56px; border-radius: 50%; background: var(--orb) center / cover; box-shadow: 0 6px 18px -6px rgba(0,0,0,.35); }
-.title { margin: 0; font: 500 30px/1.15 var(--f-sans); letter-spacing: -0.025em; text-wrap: balance; }
-.title span { display: block; color: var(--ink-3); }
-.cta { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; border-radius: 999px; font: 500 15px/1 var(--f-sans); text-decoration: none; }
-.btn-solid { background: var(--btn); color: var(--on-btn); }
-.btn-soft { background: var(--line); color: var(--ink); }
-.btn:hover { filter: brightness(1.08); }
-.platforms { display: flex; gap: 14px; font: 400 13px/1 var(--f-mono); color: var(--ink-2); }
-
-/* The app, on its theme's light */
-.stage { background: var(--wash); transition: background .5s ease; container-type: size; }
-.shot {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(1180px, 92cqw, 136cqh); aspect-ratio: 1280 / 800;
-  border-radius: 12px; overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 40px 80px -30px rgba(0,0,0,.55), 0 12px 30px -12px rgba(0,0,0,.35);
-}
-.shot picture { display: contents; }
-.shot img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .35s ease; }
-.shot img.out { opacity: 0; }
-
-/* The theme picker, as the app has it */
-.themes { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 18px 0; }
-.orb { all: unset; cursor: pointer; width: 48px; height: 48px; border-radius: 50%; background: center / cover; position: relative; transition: transform .2s ease; }
-.orb:hover { transform: scale(1.06); }
-.orb[aria-pressed="true"]::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--ink); }
-.orb:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
-.mode { all: unset; cursor: pointer; margin-top: 10px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: var(--line); }
-.mode:hover { color: var(--ink); }
-.mode:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.mode svg { width: 18px; height: 18px; }
-.themename { font: 500 11px/1.3 var(--f-mono); color: var(--ink-3); text-align: center; white-space: pre-line; min-height: 2.6em; }
-
-
-/* Below the hero: one real screen per pane, on the chosen theme's light. */
-.page { display: grid; gap: var(--gap); }
-.window {
-  border-radius: 10px; overflow: hidden; aspect-ratio: 1280 / 800; width: 100%; background: #000;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.18), 0 30px 60px -28px rgba(0,0,0,.5), 0 10px 24px -12px rgba(0,0,0,.3);
-}
-.window { display: block; }
-.window img { width: 100%; height: 100%; display: block; }
-.window:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
-.lede { margin: 0; font-weight: 500; font: 500 21px/1.35 var(--f-sans); letter-spacing: -0.012em; color: var(--ink); max-width: 30ch; text-wrap: pretty; }
-.lede h2, .lede p { display: inline; font: inherit; margin: 0; }
-.lede p { color: var(--ink-3); }
-.small { margin: 0; font: 400 14px/1.55 var(--f-sans); color: var(--ink-2); max-width: 44ch; }
-
-/* Calendar: the screen on the left, the words on the right. */
-.split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--gap); }
-.split.flip { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.55fr); }
-.wash { background: var(--wash); transition: background .5s ease; padding: clamp(24px, 4vw, 56px); display: grid; place-items: center; }
-.words { padding: clamp(28px, 3.5vw, 48px); display: flex; flex-direction: column; justify-content: center; gap: 22px; }
-
-/* Calls: the screen fills a dark pane, the words over its corner. */
-.dark { background: var(--night, #0f0f10); color: #ececec; --ink: #ececec; --ink-2: #b4b4b4; --ink-3: #8f8f8f; --line: rgba(255,255,255,.1); }
-.calls { display: grid; grid-template-columns: minmax(300px, 0.8fr) minmax(0, 1.6fr); align-items: center; gap: clamp(24px, 4vw, 56px); padding: clamp(28px, 4vw, 60px); }
-.calls .words { padding: 0; }
-
-/* Threads and search: two panes side by side. */
-.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.pair .pane { display: grid; grid-template-rows: auto 1fr; }
-.pair .words { padding: clamp(24px, 3vw, 40px) clamp(24px, 3vw, 40px) 0; justify-content: flex-start; gap: 10px; }
-.pair .wash { margin: 24px; border-radius: 12px; padding: clamp(18px, 2.5vw, 32px); }
-.pair .lede { font-size: 19px; }
-
-/* Agents */
-.agents { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 56px); padding: clamp(28px, 4vw, 60px); align-items: center; }
-.list { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--line); }
-.list li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink-2); display: flex; gap: 12px; }
-.list li::before { content: "›" / ""; color: var(--ink-3); }
-.term { background: #070708; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; min-width: 0; }
-.term pre { margin: 0; padding: 22px; overflow-x: auto; font: 400 13px/1.75 var(--f-mono); color: #d4d4d4; }
-.term .c { color: #7d7d7d; }
-.term .p { color: #8ea2ff; }
-
-/* Get it */
-.get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(24px, 4vw, 56px); padding: clamp(28px, 4vw, 60px); align-items: start; }
-.code { background: var(--line); border-radius: 12px; min-width: 0; }
-.code pre { margin: 0; padding: 20px 22px; overflow-x: auto; font: 400 13px/1.75 var(--f-mono); }
-.code .c { color: var(--ink-2); }
-.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
-.tabs button { all: unset; cursor: pointer; padding: 7px 14px; border-radius: 999px; font-size: 14px; color: var(--ink-2); }
-.tabs button[aria-selected="true"] { background: var(--line); color: var(--ink); }
-.tabs button:focus-visible { outline: 2px solid var(--ink); }
-
-.foot { max-width: none; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; padding: 22px 6px 6px; font-size: 13px; color: var(--ink-2); }
-.foot nav { display: flex; gap: 18px; }
-
-@media (max-width: 900px) {
-  .split, .split.flip, .calls, .pair, .agents, .get { grid-template-columns: minmax(0, 1fr); }
-  .split .wash { order: 2; }
-  .pair .wash { margin: 12px; padding: 12px; }
-  .wash { padding: 14px; }
-  .term pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .code pre { font-size: 11.5px; }
-}
-
-@media (max-width: 1280px) and (min-width: 1101px) {
-  .hero { grid-template-columns: 272px minmax(0, 1fr) 84px; }
-  .intro { padding: 32px 22px; }
-  .cta .btn { padding: 0 13px; font-size: 14px; height: 40px; }
-  .orb { width: 42px; height: 42px; }
-}
-@media (max-width: 1100px) {
-  .agents, .get { grid-template-columns: minmax(0, 1fr); }
-  .hero { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; }
-  .intro { padding: 28px 24px; gap: 20px; }
-  .stage { height: min(78vh, 66vw); }
-  .shot { width: min(92cqw, 140cqh); }
-  .themes { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 14px; gap: 12px; }
-  .themename { flex-basis: 100%; min-height: 0; white-space: normal; }
-  .mode { margin: 0 0 0 6px; }
-  .orb { width: 40px; height: 40px; }
-}
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>teams.rs</title>
+  <meta name="description" content="An independent, open source Microsoft Teams client for Linux and macOS, written in Rust.">
+  <link rel="icon" type="image/webp" href="glass/chat.webp">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://teams.rs/">
+  <meta property="og:title" content="teams.rs">
+  <meta property="og:description" content="A native Microsoft Teams client for Linux and macOS, written in Rust.">
+  <meta property="og:image" content="https://teams.rs/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="stories.css">
+  <link rel="preload" as="script" href="teams-demo.js">
+  <script defer src="site.js"></script>
+  <script defer src="shortcuts.js"></script>
+  <script defer src="motion.js"></script>
+  <script defer src="stories.js"></script>
 </head>
 <body>
-<main class="page">
-<section class="hero" aria-label="teams.rs">
-  <section class="pane intro">
-    <span class="icon" id="icon" aria-hidden="true"></span>
-    <h1 class="title">teams.rs <span>Microsoft Teams, as a real desktop app.</span></h1>
-    <div class="cta">
-      <a class="btn btn-solid" href="https://github.com/AugusDogus/teams-rs#build--run">Build from source</a>
-      <a class="btn btn-soft" href="https://github.com/AugusDogus/teams-rs">Source</a>
+<main>
+  <section class="hero" id="home" aria-labelledby="title">
+    <div class="sky" aria-hidden="true">
+      <div class="sun"></div>
+      <div class="clouds"></div>
+      <div class="clouds far"></div>
+      <div class="meteor"></div>
+      <svg class="birds" viewBox="0 0 85 40">
+        <path d="M1 14q7-1 10 5 4-5 11-4-6 1-11 7-3-5-10-8M32 28q6 1 8 6 4-3 9-2-6 1-10 5-1-5-7-9M54 6q9-2 13 4 4-7 16-8-10 3-15 12-6-7-14-8"/>
+      </svg>
     </div>
-    <div class="platforms"><span>Linux</span><span>macOS</span><span>GPL-3.0</span></div>
+    <header class="intro">
+      <h1 id="title" aria-label="teams.rs">teams<a href="#shortcuts" aria-label="Explore keyboard shortcuts"><img src="glass/chat.webp" alt="." width="80" height="68"></a>rs</h1>
+      <p>A native Microsoft Teams client. <br>Built in Rust for Linux and macOS.</p>
+      <div class="actions">
+        <button class="pill primary" data-open="build" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
+          Build
+        </button>
+        <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#build--run">Build</a></noscript>
+        <a class="pill github" aria-label="GitHub" href="https://github.com/AugusDogus/teams-rs">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.55v-2.14c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.3 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.18a10.96 10.96 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.77.11 3.06.74.8 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.06.78 2.14v3.16c0 .31.21.67.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </header>
+    <div class="stage" role="region" aria-label="Interactive demo">
+      <div class="desktop">
+        <div class="titlebar">
+          <button id="zoom" aria-controls="sandbox" aria-label="Enter fullscreen" title="Enter fullscreen" disabled></button>
+          <img src="glass/chat.webp" alt="" width="18" height="15">Teams
+        </div>
+        <div class="window">
+          <div class="still">
+            <picture>
+              <source media="(max-width: 660px) and (prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark-sm.webp">
+              <source media="(max-width: 660px)" srcset="shots/chat-opencode-light-sm.webp">
+              <source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark.webp">
+              <img src="shots/chat-opencode-light.webp" loading="lazy" alt="Design review group chat in teams.rs." width="1280" height="800" draggable="false">
+            </picture>
+          </div>
+          <div id="sandbox" aria-busy="true"><canvas id="demo" aria-label="Teams with sample conversations"></canvas></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="explore">
+          <button id="explore" aria-label="Explore demo" aria-expanded="false" aria-controls="examples">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+            <span>Explore<span> demo</span></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+          </button>
+          <div id="examples" role="group" aria-label="Jump to an example" hidden>
+            <button data-scene="chat"><img src="glass/chat.webp" alt="">Design review</button>
+            <button data-scene="thread"><img src="glass/channels.webp" alt="">Channel thread</button>
+            <button data-scene="calendar-week"><img src="glass/date.webp" alt="">Weekly calendar</button>
+            <button data-scene="call-6"><img src="glass/camera.webp" alt="">Team call</button>
+            <button data-scene="search-query"><img src="glass/lens.webp" alt="">Message search</button>
+            <button data-scene="suggested-several"><img src="glass/drafts.webp" alt="">Suggested drafts</button>
+            <button data-scene="suggested-edit"><img src="glass/pencil.webp" alt="">Suggested edit</button>
+            <button data-scene="stash-open"><img src="glass/archive.webp" alt="">Stashed messages</button>
+          </div>
+        </div>
+        <div class="themes" role="group" aria-label="Appearance">
+          <button class="orb" aria-label="OpenCode" data-theme="opencode" aria-pressed="true"><img src="orbs/opencode-dark.png" alt=""></button>
+          <button class="orb" aria-label="T3 Chat" data-theme="t3-chat"><img src="orbs/t3-chat-dark.png" alt=""></button>
+          <button class="orb" aria-label="Grove" data-theme="grove"><img src="orbs/grove-dark.png" alt=""></button>
+          <button class="orb" aria-label="Ocean" data-theme="ocean"><img src="orbs/ocean-dark.png" alt=""></button>
+          <button class="orb" aria-label="Ember" data-theme="ember"><img src="orbs/ember-dark.png" alt=""></button>
+          <button class="orb" aria-label="Iris" data-theme="iris"><img src="orbs/iris-dark.png" alt=""></button>
+          <button id="mode" aria-label="Switch to dark mode">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></svg>
+          </button>
+        </div>
+        <button id="expand" aria-controls="sandbox" aria-expanded="false" aria-label="Expand demo" title="Expand demo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9h-5V4m0 5 6-6M4 15h5v5m0-5-6 6"/></svg>
+        </button>
+      </div>
+      <span id="notice" role="status"></span>
+    </div>
   </section>
 
-  <section class="pane stage" id="stage" aria-label="The app">
-    <a class="shot" id="shotlink" href="shots/chat-opencode-light.webp" target="_blank" rel="noopener">
-      <picture id="first"><source media="(prefers-color-scheme: dark)" srcset="shots/chat-opencode-dark-sm.webp 1280w, shots/chat-opencode-dark.webp 2560w" sizes="(max-width: 1100px) 92vw, 64vw"><img id="shotA" src="shots/chat-opencode-light.webp" srcset="shots/chat-opencode-light-sm.webp 1280w, shots/chat-opencode-light.webp 2560w" sizes="(max-width: 1100px) 92vw, 64vw" fetchpriority="high" alt="teams.rs showing a team chat, Design review, with the sidebar of chats beside it" width="1280" height="800"></picture>
-      <img id="shotB" class="out" alt="" aria-hidden="true" sizes="(max-width: 1100px) 92vw, 64vw" width="1280" height="800">
-    </a>
+  <section id="stash" class="chapter spread" aria-labelledby="stash-title">
+    <div class="story">
+      <h2 id="stash-title">Finish that thought later.</h2>
+      <p>Stash a half-written message, files and mentions included. Pick it up in any chat when you’re ready.</p>
+      <button class="jump" data-jump="stash-open">Open the stash</button>
+    </div>
+    <div class="stationery">
+      <button class="folder" aria-label="Show the next stashed message">
+        <span class="letter">
+          <span>Design review</span>
+          Could we review the empty states together after the design crit?
+        </span>
+        <span class="letter">
+          <span>Release train</span>
+          Ask Clara to add the keyboard navigation notes to the release checklist.
+        </span>
+        <span class="pocket"><img src="glass/archive.webp" loading="lazy" alt=""></span>
+      </button>
+    </div>
   </section>
 
-  <div class="pane themes" role="group" aria-label="Theme">
-    <div id="orbs" style="display:contents"></div>
-    <button class="mode" id="mode" type="button" aria-label="Switch to dark"></button>
-    <div class="themename" id="themename" aria-live="polite"></div>
-  </div>
-</section>
-
-<section class="split flip" aria-labelledby="draft-h">
-  <div class="pane words">
-    <div class="lede"><h2 id="draft-h">Your agents suggest. You send.</h2> <p>A draft feed lists suggested messages over their chat's box, in the order to send them. Insert takes one in, and nothing goes out until you press Enter.</p></div>
-    <p class="small">Chats with drafts waiting head the sidebar. A draft the agent rewrites follows into the box unless you've changed it, and the agent hears what you sent or dismissed, with a note if you leave one.</p>
-  </div>
-  <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-several" alt="Three suggested drafts over a chat's message box in the order to send them, each with Insert, and the chat listed under Drafts in the sidebar" width="1280" height="800" loading="lazy"></a></div>
-</section>
-
-<section class="pair">
-  <div class="pane">
-    <div class="words"><div class="lede"><h2>Edits, suggested the same way.</h2> <p>A change to a message you sent shows under it, with what's new marked. Apply it or dismiss it.</p></div></div>
-    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="suggested-edit" alt="A suggested edit under a sent message, with Apply edit and Dismiss" width="1280" height="800" loading="lazy"></a></div>
-  </div>
-  <div class="pane">
-    <div class="words"><div class="lede"><h2>Ctrl S sets it aside.</h2> <p>Stash a half-written message and bring it back in any chat. Twenty are kept. Cmd S on a Mac.</p></div></div>
-    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="stash-open" alt="The stash open over the message box, listing two set-aside messages" width="1280" height="800" loading="lazy"></a></div>
-  </div>
-</section>
-
-<section class="split" aria-labelledby="cal-h">
-  <div class="pane wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="calendar-week" alt="The calendar's week view: events by the hour, the month and the chats in the sidebar" width="1280" height="800" loading="lazy"></a></div>
-  <div class="pane words">
-    <div class="lede"><h2 id="cal-h">Your calendar, where your chats are.</h2> <p>Day, work week, week and month, with the month beside your chats. Join a meeting from its event.</p></div>
-  </div>
-</section>
-
-<section class="pane dark calls" aria-labelledby="calls-h">
-  <div class="words">
-    <div class="lede"><h2 id="calls-h">Calls and meetings, in the same app.</h2> <p>Audio, cameras, screen share and the roster. Your background blurred or replaced. Meetings join the way the web client joins them, so several cameras come through at once.</p></div>
-  </div>
-  <a class="window" data-full target="_blank" rel="noopener"><img data-scene="call-6" alt="A call of six people with the call's controls along the bottom" width="1280" height="800" loading="lazy"></a>
-</section>
-
-<section class="pair">
-  <div class="pane">
-    <div class="words"><div class="lede"><h2>Channels and their threads.</h2> <p>A thread opens beside its channel, and the ones you follow stay in reach.</p></div></div>
-    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="thread" alt="A channel with a thread open beside it" width="1280" height="800" loading="lazy"></a></div>
-  </div>
-  <div class="pane">
-    <div class="words"><div class="lede"><h2>Ctrl K, then anything.</h2> <p>Chats, people and messages from one box, by keyboard. Cmd K on a Mac.</p></div></div>
-    <div class="wash" data-wash><a class="window" data-full target="_blank" rel="noopener"><img data-scene="search-query" alt="The search palette listing chats, people and messages for a query" width="1280" height="800" loading="lazy"></a></div>
-  </div>
-</section>
-
-<section class="pane dark agents" aria-labelledby="agents-h">
-  <div class="words" style="padding:0">
-    <div class="lede"><h2 id="agents-h">Your agents can read Teams.</h2> <p>Only you can send.</p></div>
-    <p class="small">While it runs, teams.rs serves MCP on your own machine. An agent signs in once, through a card in the app that asks you first. No tool posts to Teams, and the mail token cannot send.</p>
-    <ul class="list">
-      <li>Read chats, channels, the calendar and mail</li>
-      <li>Save a mail draft for you to send</li>
-      <li>File mail and keep inbox rules</li>
-      <li>Read files from SharePoint and OneDrive</li>
-    </ul>
-  </div>
-  <div class="term" role="group" aria-label="Adding teams.rs to an agent">
-<pre tabindex="0"><span class="c"># teams.rs is running</span>
-<span class="p">$</span> claude mcp add --transport http teams http://127.0.0.1:7325/mcp
-<span class="c">  then /mcp in Claude Code to sign in</span>
-
-<span class="p">$</span> codex mcp add teams --url http://127.0.0.1:7325/mcp
-<span class="p">$</span> codex mcp login teams</pre>
-  </div>
-</section>
-
-<section class="pane get" id="get" aria-labelledby="get-h">
-  <div class="words" style="padding:0">
-    <div class="lede"><h2 id="get-h">Build it from source.</h2> <p>The nightly Rust it needs is pinned in the repository, and rustup fetches it.</p></div>
-    <p class="small">The pictures on this page are the app itself, drawn from its test data. On Linux these steps build that app. On a Mac they build the earlier GPUI version, while the new one is tested there.</p>
-    <p class="small" id="req">Needs rustup, a C and C++ toolchain with Clang, the WebKitGTK and GTK 3, ALSA, PipeWire, Opus, Vulkan and FFmpeg development libraries, plus CMake, pkg-config, Meson, Ninja and NASM. The full list, as Arch packages, is in scripts/remote-build.Dockerfile.</p>
-  </div>
-  <div>
-    <div class="tabs" role="tablist" aria-label="Platform">
-      <button type="button" role="tab" aria-selected="true" aria-controls="cmd-linux" id="tab-linux" data-os="linux">Linux</button>
-      <button type="button" role="tab" aria-selected="false" aria-controls="cmd-mac" id="tab-mac" tabindex="-1" data-os="mac">macOS (GPUI)</button>
+  <section id="shortcuts" aria-label="Keyboard shortcuts">
+    <div class="orbit">
+      <div class="keys"></div>
+      <div class="legend">
+        <div aria-live="polite" aria-atomic="true">
+          <div id="chord"></div>
+          <h2 id="action"></h2>
+          <p id="detail"></p>
+        </div>
+        <div class="controls">
+          <button id="previous" aria-label="Previous shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+          <button id="next" aria-label="Next shortcut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+          <button id="reset" aria-label="Reset shortcut positions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1 .7 6"/></svg></button>
+        </div>
+      </div>
     </div>
-    <div class="code">
-<pre id="cmd-linux" role="tabpanel" aria-labelledby="tab-linux" tabindex="0">git clone https://github.com/AugusDogus/teams-rs
-cd teams-rs
-cargo build --release --manifest-path ui-rune/Cargo.toml
-<span class="c"># the launcher entry and msteams: links</span>
-scripts/install-desktop.sh --rune
-TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune</pre>
-<pre id="cmd-mac" role="tabpanel" aria-labelledby="tab-mac" tabindex="0" hidden>brew install cmake pkg-config meson ninja
-cargo install cargo-bundle --version 0.11.0 --locked
-git clone https://github.com/AugusDogus/teams-rs
-cd teams-rs
-scripts/vendor-zed.sh
-scripts/vendor-gpui-component.sh
-<span class="c"># the .app and DMG land in target/release</span>
-scripts/bundle-macos.sh release</pre>
-    </div>
-  </div>
-</section>
+  </section>
 
+  <section class="chapter week" aria-labelledby="week-title">
+    <div class="story">
+      <h2 id="week-title">From calendar to call.</h2>
+      <p>Check your week, then join a meeting straight from the event.</p>
+      <button class="jump" data-jump="calendar-week">Explore the calendar</button>
+      <button class="jump" data-jump="call-6">Try a sample call</button>
+    </div>
+    <div class="planner">
+      <div class="rings" aria-hidden="true"></div>
+      <div class="month">October <span>2026</span></div>
+      <div class="days" role="group" aria-label="Choose a day in October 2026">
+        <button aria-pressed="false">Mon<b>26</b></button>
+        <button aria-pressed="false">Tue<b>27</b></button>
+        <button aria-pressed="true">Wed<b>28</b></button>
+        <button aria-pressed="false">Thu<b>29</b></button>
+        <button aria-pressed="false">Fri<b>30</b></button>
+      </div>
+      <div class="agenda" aria-live="polite" aria-atomic="true"></div>
+    </div>
+  </section>
+
+  <section class="chapter recap" aria-labelledby="recap-title">
+    <div class="story">
+      <h2 id="recap-title">Who said what?</h2>
+      <p>Transcribe a recording on your computer. Pick a line to hear the moment it happened.</p>
+    </div>
+    <audio controls preload="none" src="stories/meeting.mp3"></audio>
+    <div class="playback">
+      <button class="listen" aria-label="Play sample recording">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5a1.7 1.7 0 0 1 2.5-1.5l12 7a1.7 1.7 0 0 1 0 3l-12 7A1.7 1.7 0 0 1 6 19Z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.4"/><rect x="14" y="4" width="5" height="16" rx="1.4"/></svg>
+      </button>
+      <div class="waveform">
+        <input type="range" aria-label="Recording position" min="0" max="11.34" step="0.01" value="0">
+      </div>
+      <output class="elapsed" aria-live="off">0:00</output>
+    </div>
+    <div class="transcript" role="group" aria-label="Design review, sample transcript">
+      <button data-start="0" disabled>
+        <img src="stories/fx-mira.png" loading="lazy" alt="">
+        <span><b>Sloane Avery</b> The new sidebar looks good. Are we still shipping on Friday?</span><time datetime="PT0S">0:00</time>
+      </button>
+      <button data-start="3.282" disabled>
+        <img src="stories/fx-me.png" loading="lazy" alt="">
+        <span><b>Theo Hartley</b> Yeah, the last build passed. I just want one more look at mobile.</span><time datetime="PT3S">0:03</time>
+      </button>
+      <button data-start="7.567" disabled>
+        <img src="stories/fx-lena.png" loading="lazy" alt="">
+        <span><b>Clara Whitmore</b> I can take that. I’ll post the screenshots in Design review.</span><time datetime="PT7S">0:07</time>
+      </button>
+    </div>
+    <p class="sample" role="status">Sample meeting with generated voices</p>
+  </section>
+
+  <section id="agents" aria-labelledby="agent-title">
+    <div class="signal">
+      <img class="night" src="glass/link.webp" width="600" height="210" alt="" loading="lazy">
+      <img class="day" src="glass/link-light.webp" width="600" height="210" alt="" loading="lazy">
+      <canvas id="mesh" aria-hidden="true"></canvas>
+    </div>
+    <h2 id="agent-title">Connect an agent</h2>
+    <p>Ask Claude Code or Codex for a meeting brief based on your Teams chats, email, and calendar.</p>
+    <button id="instructions" class="pill" aria-live="polite">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M5 16H4a1 1 0 0 1-1-1V6a3 3 0 0 1 3-3h9a1 1 0 0 1 1 1v1"/></svg>
+      <span>Copy agent instructions</span>
+    </button>
+    <pre id="prompt" tabindex="0" hidden>Help me connect you to teams.rs, my desktop Teams client, through its local MCP server.
+
+Check that teams.rs is running on this computer. Use the local URL in Settings → Agents in place of the default below if the port has changed. Check for an existing connection before adding one. Configure only the client I’m using.
+
+For Claude Code, run `claude mcp add --transport http teams http://127.0.0.1:7325/mcp` and guide me through /mcp to sign in. For Codex, run `codex mcp add teams --url http://127.0.0.1:7325/mcp` followed by `codex mcp login teams`. If the client needs a restart, tell me when.
+
+Explain what the connection can access, then wait for me to approve it in teams.rs. Never ask me to paste tokens or passwords. Verify by listing available tools without opening my messages. Ask what I want to do before reading my data or making changes.</pre>
+  </section>
+
+  <section class="chapter prints" aria-labelledby="prints-title">
+    <div class="story">
+      <h2 id="prints-title">Pick a palette.</h2>
+      <p>Choose a theme for the live demo. On your desktop, set a different one for day and night.</p>
+    </div>
+    <div class="swatches" role="group" aria-label="Demo theme"></div>
+    <button class="jump" id="see-theme">See <span>OpenCode</span> in the demo</button>
+  </section>
+
+  <section class="chapter spread benchmarks" id="benchmarks" aria-labelledby="bench-title">
+    <div class="circuit" aria-hidden="true">
+      <img src="stories/chip.webp" alt="" loading="lazy" width="1040" height="1040">
+    </div>
+    <div class="story">
+      <h2 id="bench-title">Linux benchmarks</h2>
+      <p>We tested three clients on the same machine, signed in to the same Teams account.</p>
+      <div class="workloads" role="radiogroup" aria-label="Activity"></div>
+      <div class="metrics" role="radiogroup" aria-label="Measurement"></div>
+      <figure class="readings" aria-live="polite" aria-atomic="true" hidden>
+        <figcaption></figcaption>
+        <div class="meter">teams.rs<span></span></div>
+        <div class="meter">Teams for Linux<span></span></div>
+        <div class="meter">Teams in Chrome<span></span></div>
+      </figure>
+      <details class="method">
+        <summary>How we measured</summary>
+        <p>We ran teams.rs (revision <code>4311955c</code>), Teams for Linux 2.33.1 and Chrome 159 on a Ryzen 9 5950X with an Intel Arc A750. Each app had a 1280 × 820 content area on a separate virtual display. We ran teams.rs in read-only mode for idle and chat tests.</p>
+        <p>We left the same group chat open at idle and tracked RAM every minute in a separate two-hour run. For video, each client watched one synthetic feed in the same Teams meeting with its mic and camera off. The default layouts give video a smaller tile in teams.rs.</p>
+        <p><a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> measured each app and its helpers, including the whole browser for Chrome. We report the median of three 30-second samples. CPU and GPU show average use, RAM and VRAM the final reading. GPU covers 3D rendering and excludes dedicated video engines.</p>
+        <p>Launch time includes navigation to a chat. We timed five signed-in launches until a message and the composer appeared. We also timed 15 chat switches, 15 keystrokes and 15 wheel steps until the display changed. We report medians, except for scroll gaps, which show the 95th percentile time between updates across 12 scroll bursts.</p>
+        <p><a href="stories/linux.json">Raw results</a> · <a href="stories/linux-software.json">Software rendering</a> · <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/bench-linux.py">Strobe script</a></p>
+      </details>
+    </div>
+  </section>
+
+  <section class="chapter faq" id="faq" aria-labelledby="faq-title">
+    <div class="story">
+      <h2 id="faq-title">Good to know</h2>
+      <details open>
+        <summary>Can I use my work account?</summary>
+        <p>Sign in with the Microsoft account you already use for Teams. Your chats, channels and calendar sync directly with Microsoft. Your organization’s sign-in policies still apply.</p>
+      </details>
+      <details>
+        <summary>How does it differ from Teams on the web?</summary>
+        <p>teams.rs draws its own interface in Rust. The browser window closes after sign-in, and the app handles your messages, calls and desktop notifications directly.</p>
+      </details>
+      <details>
+        <summary>How do I join a meeting?</summary>
+        <p>Open the event in Calendar and choose Join. You can check your camera, pick a microphone and set your background before you enter.</p>
+      </details>
+      <details>
+        <summary>Where do my recordings go?</summary>
+        <p>Turn on recording in Settings under Calls. The app saves recordings and makes transcripts on your computer. In Recordings, select a timestamp to play from that moment.</p>
+      </details>
+      <details>
+        <summary>What can an agent access?</summary>
+        <p>While teams.rs runs, an approved agent can read chats, channels, calendar events, email and files. It can also read transcripts and view shared screens from local recordings.</p>
+        <p>Agents can create and edit email drafts, move or delete mail, and manage inbox rules. They can’t send email or Teams messages. Revoke access in Settings under Agents.</p>
+      </details>
+      <details>
+        <summary>Is teams.rs free?</summary>
+        <p>Yes. The app is free and open source under the GPLv3 license. You can <a href="https://github.com/AugusDogus/teams-rs">read the code on GitHub</a> and build it yourself.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="chapter summit" aria-labelledby="summit-title">
+    <div class="sky" aria-hidden="true">
+      <div class="clouds"></div>
+      <div class="clouds far"></div>
+      <div class="meteor"></div>
+    </div>
+    <img class="summit-mark" src="glass/chat.webp" loading="lazy" width="128" height="108" alt="">
+    <h2 id="summit-title">Build teams.rs</h2>
+    <div class="platforms">
+      <button class="pill primary" data-open="build" data-platform="linux" aria-haspopup="dialog">Build for Linux</button>
+      <button class="pill primary" data-open="build" data-platform="mac" aria-haspopup="dialog">Build for macOS</button>
+      <button class="pill primary" data-open="build" data-platform="windows" aria-haspopup="dialog">Windows preview</button>
+      <noscript><a class="pill primary" href="https://github.com/AugusDogus/teams-rs#build--run">Build from source</a></noscript>
+    </div>
+  </section>
 </main>
-<footer class="foot">
-  <span>teams.rs is independent and open source (GPL-3.0). It is not made, endorsed or supported by Microsoft.</span>
-  <nav aria-label="Footer"><a href="https://github.com/AugusDogus/teams-rs">Source</a><a href="https://github.com/AugusDogus/teams-rs/blob/main/LICENSE">License</a></nav>
+<footer>
+  <span>Independent and open source. Unaffiliated with Microsoft.</span>
+  <nav aria-label="Footer">
+    <button id="motion">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m8-14v14" stroke-width="3"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l11-7Z"/></svg>
+      <span>Pause animations</span>
+    </button>
+    <a href="https://github.com/AugusDogus/teams-rs/blob/main/LICENSE">GPL-3.0</a>
+    <a href="#home">Back to top ↑</a>
+  </nav>
 </footer>
 
-<script>
-(() => {
-  // Each theme's wash is drawn from its own orb.
-  const THEMES = [
-    { id: 'opencode', name: 'OpenCode', wash: ['#cfd8ff', '#8ea2ff', '#3f5bf0'], washDark: ['#2b3a9a', '#1a2050', '#0c1030'] },
-    { id: 't3-chat', name: 'T3 Chat', wash: ['#ffd6e7', '#f08bb8', '#c2185b'], washDark: ['#7a1446', '#3a0f24', '#1a0710'] },
-    { id: 'grove', name: 'Grove', wash: ['#d6f0e0', '#8fd3ab', '#2f8f5b'], washDark: ['#1f6040', '#0f2a1d', '#08140e'] },
-    { id: 'ocean', name: 'Ocean', wash: ['#d5e8f7', '#8cc0e8', '#2e78b8'], washDark: ['#1f5684', '#0f2234', '#081018'] },
-    { id: 'ember', name: 'Ember', wash: ['#fbe0cf', '#f0a77a', '#c4602a'], washDark: ['#7a3d1c', '#2e170c', '#140a05'] },
-    { id: 'iris', name: 'Iris', wash: ['#e6dcfa', '#b69cf0', '#6c47d6'], washDark: ['#4a3496', '#1e163a', '#0d0a1c'] },
-  ];
-  // The app's own surfaces in each theme: its canvas (the page's ground)
-  // and its card (the panes), read off the renders, and a light one's ink.
-  const SURF = {
-    'opencode-dark': ['#080808', '#161616'], 't3-chat-dark': ['#171018', '#1f1a24'], 'grove-dark': ['#21362b', '#1b2821'],
-    'ocean-dark': ['#1e2d3b', '#17212b'], 'ember-dark': ['#39281f', '#291e1a'], 'iris-dark': ['#272139', '#1d1929'],
-    'opencode-light': ['#fafafa', '#ffffff', '#161616'], 't3-chat-light': ['#f2e1f4', '#fdf7fd', '#501854'], 'grove-light': ['#e2ede7', '#f3f7f4', '#241523'],
-    'ocean-light': ['#e4ecf2', '#f5f7f8', '#241523'], 'ember-light': ['#f3eae5', '#f9f7f5', '#241523'], 'iris-light': ['#edeaf4', '#f8f7f9', '#241523'],
-  };
-  const $ = (s) => document.querySelector(s);
-  let theme = THEMES[0];
-  let mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  let front = $('#shotA'), back = $('#shotB');
-  const src = (t, m) => `shots/chat-${t.id}-${m}.webp`;
-  // Both layers carry the 1280 px picture for phones; `src` stays the full one.
-  const put = (img, full) => { img.srcset = `${full.replace(/\.webp$/, '-sm.webp')} 1280w, ${full} 2560w`; img.src = full; };
-
-  for (const t of THEMES) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'orb'; b.dataset.id = t.id;
-    b.style.backgroundImage = `url(orbs/${t.id}-dark.png)`;
-    b.setAttribute('aria-label', t.name);
-    b.addEventListener('click', () => { theme = t; show(); });
-    $('#orbs').appendChild(b);
-    // Fetched when the pointer comes near, so a press swaps at once.
-    b.addEventListener('pointerenter', () => { const i = new Image(); i.sizes = front.sizes; put(i, src(t, mode)); }, { passive: true });
-  }
-
-  const SUN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4"/></svg>';
-  const MOON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M16.5 12.3A7 7 0 017.7 3.5a7 7 0 108.8 8.8z"/></svg>';
-  // The system's appearance is followed until the button is pressed.
-  const dark = matchMedia('(prefers-color-scheme: dark)');
-  let chosen = false;
-  dark.addEventListener('change', (e) => { if (!chosen) { mode = e.matches ? 'dark' : 'light'; show(); } });
-  $('#mode').addEventListener('click', () => { chosen = true; mode = mode === 'dark' ? 'light' : 'dark'; show(); });
-
-  let want = '';
-  function show() {
-    const next = src(theme, mode);
-    want = next;
-    // The browser picked the first picture by the system's appearance; from
-    // here the script chooses, so the <source> goes.
-    const first = $('#first source');
-    // mode was read from the same query, so `next` is the picture it chose.
-    if (first) { put(front, next); first.remove(); }
-    if (front.getAttribute('src') === next) $('#shotlink').href = next;
-    if (front.getAttribute('src') !== next) {
-      back.onload = () => {
-        // Only the latest choice is shown, however the loads arrive.
-        if (back.getAttribute('src') !== want) return;
-        back.classList.remove('out'); front.classList.add('out');
-        back.alt = front.alt; front.alt = '';
-        back.removeAttribute('aria-hidden'); front.setAttribute('aria-hidden', 'true');
-        [front, back] = [back, front];
-        $('#shotlink').href = want;
-      };
-      put(back, next);
-    }
-    const r = document.documentElement.style;
-    if (mode === 'dark') {
-      const [ground, pane] = SURF[`${theme.id}-dark`];
-      Object.entries({ '--ground': ground, '--pane': pane, '--ink': '#ececec', '--ink-2': '#b0b0b0', '--ink-3': '#969696', '--line': 'rgba(255,255,255,.09)', '--edge': 'rgba(255,255,255,.06)', '--btn': '#ececec', '--on-btn': '#111', '--night': `color-mix(in srgb, ${pane} 55%, #000)` }).forEach(([k, v]) => r.setProperty(k, v));
-      r.setProperty('color-scheme', 'dark');
-    } else {
-      const [ground, pane, ink] = SURF[`${theme.id}-light`];
-      Object.entries({ '--ground': ground, '--pane': pane, '--ink': ink, '--ink-2': `color-mix(in srgb, ${ink} 78%, ${pane})`, '--ink-3': `color-mix(in srgb, ${ink} 66%, ${pane})`, '--line': 'rgba(0,0,0,.07)', '--edge': 'rgba(0,0,0,.08)', '--btn': ink, '--on-btn': pane, '--night': `color-mix(in srgb, ${ink} 30%, #0b0b0d)` }).forEach(([k, v]) => r.setProperty(k, v));
-      r.setProperty('color-scheme', 'light');
-    }
-    const w = mode === 'dark' ? theme.washDark : theme.wash;
-    const wash = `radial-gradient(110% 90% at 90% 0%, ${w[0]} 0%, transparent 60%), radial-gradient(90% 90% at 0% 100%, ${w[2]} 0%, transparent 65%), linear-gradient(150deg, ${w[1]}, ${w[2]})`;
-    for (const el of [$('#stage'), ...document.querySelectorAll('[data-wash]')]) el.style.setProperty('--wash', wash);
-    document.querySelectorAll('img[data-scene]').forEach((img) => {
-      const base = `shots/${img.dataset.scene}-${theme.id}-${mode}`;
-      img.sizes = '(max-width: 900px) 92vw, 50vw';
-      img.srcset = `${base}-sm.webp 1280w, ${base}.webp 2560w`;
-      img.src = `${base}.webp`;
-      img.closest('a').href = `${base}.webp`;
-    });
-    $('#icon').style.setProperty('--orb', `url(orbs/${theme.id}-dark.png)`);
-    document.querySelectorAll('.orb').forEach((o) => o.setAttribute('aria-pressed', String(o.dataset.id === theme.id)));
-    $('#mode').innerHTML = mode === 'dark' ? SUN : MOON;
-    $('#mode').setAttribute('aria-label', mode === 'dark' ? 'Switch to light' : 'Switch to dark');
-    $('#themename').textContent = `${theme.name}\n${mode}`;
-  }
-  show();
-
-  const REQ = {
-    linux: 'Needs rustup, a C and C++ toolchain with Clang, the WebKitGTK and GTK 3, ALSA, PipeWire, Opus, Vulkan and FFmpeg development libraries, plus CMake, pkg-config, Meson, Ninja and NASM. The full list, as Arch packages, is in scripts/remote-build.Dockerfile.',
-    mac: 'Needs rustup, macOS 14 or later, Xcode with its command line tools, and Homebrew. Builds natively on Apple silicon and Intel.',
-  };
-  const osTabs = [...document.querySelectorAll('[data-os]')];
-  function pick(b) {
-    osTabs.forEach((o) => { o.setAttribute('aria-selected', String(o === b)); o.tabIndex = o === b ? 0 : -1; });
-    $('#cmd-linux').hidden = b.dataset.os !== 'linux'; $('#cmd-mac').hidden = b.dataset.os !== 'mac';
-    $('#req').textContent = REQ[b.dataset.os];
-  }
-  osTabs.forEach((b, i) => {
-    b.addEventListener('click', () => pick(b));
-    b.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      e.preventDefault();
-      const n = osTabs[(i + (e.key === 'ArrowRight' ? 1 : osTabs.length - 1)) % osTabs.length];
-      pick(n); n.focus();
-    });
-  });
-})();
-</script>
+<dialog id="build" aria-labelledby="build-title">
+  <form method="dialog"><button aria-label="Close">×</button></form>
+  <h2 id="build-title">Build from source</h2>
+  <div class="choices" role="group" aria-label="Choose platform">
+    <button aria-pressed="true" aria-controls="linux">Linux</button>
+    <button aria-pressed="false" aria-controls="mac">macOS</button>
+    <button aria-pressed="false" aria-controls="windows">Windows</button>
+  </div>
+  <div id="linux">
+    <p>Install rustup, Clang and the <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/remote-build.Dockerfile">Linux build dependencies</a>. Rustup fetches the pinned nightly toolchain.</p>
+<pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+cargo build --release --locked --manifest-path ui-rune/Cargo.toml
+TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune</pre>
+  </div>
+  <div id="mac" hidden>
+    <p>Use macOS 14 or later with Xcode, Python 3, Homebrew and rustup. The <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#macos">build guide</a> covers Apple silicon and Intel. The app and disk image land in <code>ui-rune/target/release</code>.</p>
+<pre tabindex="0">brew install cmake pkg-config meson ninja dav1d
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
+git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+scripts/bundle-macos.sh --rune release</pre>
+  </div>
+  <div id="windows" hidden>
+    <p>Windows support is experimental. We tested the x64 build under Wine. Install the <a href="https://github.com/AugusDogus/teams-rs/blob/main/ui-rune/docs/platforms.md#windows-x64">Windows build dependencies</a>, including static dav1d, then use an x64 Visual Studio developer shell.</p>
+<pre tabindex="0">git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
+python scripts/bundle-windows.py release</pre>
+  </div>
+  <button class="pill primary copy" aria-live="polite">Copy commands</button>
+</dialog>
 </body>
 </html>

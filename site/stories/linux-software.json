@@ -1,0 +1,84 @@
+{
+  "method": {
+    "date": "2026-12-13",
+    "platform": "Linux 6.18.44-Unraid x86_64",
+    "cpu": "AMD Ryzen 9 5950X",
+    "display": "1280 × 820, Xvfb for desktop clients, headless Chrome for the web. Separate containers on one host without GPU passthrough.",
+    "teams_rs_commit": "4311955cfd05cb98ff35f39065166aef8e3f9b16",
+    "teams_rs_build": "Release with default features including calls, TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 TEAMS_NO_NOTIFY=1",
+    "teams_for_linux_package": "CachyOS 2.33.1-1",
+    "chrome": "Google Chrome for Testing 159.0.8154.59, one active Microsoft Teams tab, entire browser process tree included",
+    "workload": "All clients signed in to the same test account. Same group chat open, idle, no call.",
+    "profiler": "Strobe 0.44.1 (53da950254), timing probes, no pinning, unchanged power settings",
+    "order": "Three rounds starting with teams-rune, teams-for-linux, chrome. Rotate left by one each round.",
+    "private_bytes": "Sum of Strobe private_working_set across the app process tree after each recording (resident anonymous memory on Linux).",
+    "cpu_percent": "Strobe cpu.app.total across the app process tree, averaged over the recording. 100% is one logical CPU.",
+    "summary": "Median of three samples per client, rounded to 0.1 MiB and 0.01 percentage points."
+  },
+  "seconds_per_sample": 30,
+  "clients": {
+    "teams-rune": {
+      "samples": [
+        {
+          "processes": 1,
+          "private_bytes": 148160512,
+          "cpu_percent": 1.6398544162781223
+        },
+        {
+          "processes": 1,
+          "private_bytes": 148217856,
+          "cpu_percent": 1.1753773472908757
+        },
+        {
+          "processes": 1,
+          "private_bytes": 148303872,
+          "cpu_percent": 1.1945283472617458
+        }
+      ],
+      "median_private_mib": 141.4,
+      "median_cpu_percent": 1.19
+    },
+    "teams-for-linux": {
+      "samples": [
+        {
+          "processes": 10,
+          "private_bytes": 755400704,
+          "cpu_percent": 0.47908641448635625
+        },
+        {
+          "processes": 10,
+          "private_bytes": 762789888,
+          "cpu_percent": 0.607251108636483
+        },
+        {
+          "processes": 10,
+          "private_bytes": 759726080,
+          "cpu_percent": 0.4492740124277204
+        }
+      ],
+      "median_private_mib": 724.5,
+      "median_cpu_percent": 0.48
+    },
+    "chrome": {
+      "samples": [
+        {
+          "processes": 14,
+          "private_bytes": 1619132416,
+          "cpu_percent": 0.670592609793565
+        },
+        {
+          "processes": 14,
+          "private_bytes": 1611522048,
+          "cpu_percent": 0.08733309727481976
+        },
+        {
+          "processes": 14,
+          "private_bytes": 1611665408,
+          "cpu_percent": 0.08429901054388617
+        }
+      ],
+      "median_private_mib": 1537.0,
+      "median_cpu_percent": 0.09
+    }
+  }
+}

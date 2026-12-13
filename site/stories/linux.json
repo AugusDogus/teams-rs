@@ -1,0 +1,343 @@
+{
+  "method": {
+    "date": "2026-12-13",
+    "platform": "Linux 6.18.44-Unraid x86_64",
+    "cpu": "AMD Ryzen 9 5950X",
+    "gpu": "Intel Arc A750 8 GiB, i915, Mesa 26.3.1. Hardware rendering confirmed for each client.",
+    "display": "1280 × 820 content area on private Xwayland displays under Weston. Each app in its own container.",
+    "teams_rs_commit": "4311955cfd05cb98ff35f39065166aef8e3f9b16",
+    "teams_rs_build": "Release with calls. Observer mode for idle, growth and chat tests, dedicated live test profile for meetings.",
+    "teams_for_linux_package": "CachyOS 2.33.1-1",
+    "chrome": "Google Chrome for Testing 159.0.8154.59. Full browser with a single Teams app window, including all child processes.",
+    "profiler": "Strobe 0.44.1 (53da950254), timing probes, no pinning, unchanged power settings",
+    "idle": "Same signed-in test account and open group chat. Three rounds of 30 seconds per client, with the starting client rotated each round. Medians across samples.",
+    "private_bytes": "Sum of Strobe private_working_set across the app process tree after each recording (resident anonymous memory on Linux).",
+    "cpu_percent": "Strobe cpu.app.total across the app process tree, averaged over the recording. 100% is one logical CPU.",
+    "gpu_percent": "Average 3D engine busy time per process tree from Strobe gpu.process.3d. Excludes dedicated video decode and encode engines.",
+    "vram_mib": "Strobe gpu.vram, dedicated video memory at the end of each sample.",
+    "switches_per_second": "Strobe cpu.wakes, the rate of thread context switches across the app's process tree.",
+    "timing": "XTest input to a visible change in the virtual X11 root window. A monotonic clock and matching image regions, including the cost of polling. Switch, typing and wheel tests poll every 1 ms. No physical display latency. Separate app instances from the idle run.",
+    "launch_ms": "Five process launches with existing signed-in profiles and warm OS caches, in rotating order. Open Chat where needed and click the test conversation when available. Stop at a known message and composer, checked every 10 ms. Includes client navigation and network time.",
+    "switch_ms": "Click a direct chat from the self chat and wait for its known message body. Median of 15 trials after two warm-ups.",
+    "typing_ms": "Type a w after an m in the group chat. Wait for ink within the new character, then backspace. Median of 15 trials after two warm-ups. No messages sent.",
+    "wheel_ms": "One upward wheel step from the bottom of the same group chat until at least 300 pixels in a transcript region change by 45 or more gray levels. Median of 15 trials after two warm-ups.",
+    "scroll_gaps_ms": "Intervals between transcript changes during a wheel burst, with the same brightness threshold and more than 300 changed pixels. Ten wheel steps up at 50 ms spacing, ten back. Sample the 100–500 ms portion on the way up, polling every 2 ms. 12 bursts after two warm-ups. 95th percentile by sorted sample at floor(0.95 × n).",
+    "growth_private_bytes": "Idle for two hours in the group chat. Linux smaps_rollup Anonymous bytes summed across each client's process tree, once a minute starting at minute 0, with no input.",
+    "video_call": "Two test accounts in one Teams meeting. Each client joined separately with its microphone muted and camera off to watch one other participant's synthetic camera feed. Separate, clocked PulseAudio virtual devices. Default layouts, with a smaller remote video tile in teams.rs. Teams negotiates resolution per connection. Three consecutive 30-second Strobe samples per client after video appeared."
+  },
+  "seconds_per_sample": 30,
+  "idle": {
+    "teams-rune": {
+      "samples": [
+        {
+          "processes": 1,
+          "private_bytes": 77656064,
+          "cpu_percent": 0.04610680551103381,
+          "switches_per_second": 8.837135637022044,
+          "gpu_percent": 0.012499332501500206,
+          "vram_mib": 60.734375
+        },
+        {
+          "processes": 1,
+          "private_bytes": 77787136,
+          "cpu_percent": 0.06979690289130071,
+          "switches_per_second": 11.162295560520187,
+          "gpu_percent": 0.01707100520266853,
+          "vram_mib": 60.734375
+        },
+        {
+          "processes": 1,
+          "private_bytes": 77791232,
+          "cpu_percent": 0.04847061644696379,
+          "switches_per_second": 9.439051793379184,
+          "gpu_percent": 0.012514791239370623,
+          "vram_mib": 60.734375
+        }
+      ],
+      "median_private_mib": 74.2,
+      "median_cpu_percent": 0.05,
+      "median_switches_per_second": 9.4,
+      "median_gpu_percent": 0.013,
+      "median_vram_mib": 60.7
+    },
+    "teams-for-linux": {
+      "samples": [
+        {
+          "processes": 10,
+          "private_bytes": 929075200,
+          "cpu_percent": 0.860923822127412,
+          "switches_per_second": 80.43040209530639,
+          "gpu_percent": 0.024614304776556857,
+          "vram_mib": 52.51953125
+        },
+        {
+          "processes": 10,
+          "private_bytes": 929394688,
+          "cpu_percent": 0.526193512710197,
+          "switches_per_second": 71.29060816777154,
+          "gpu_percent": 0.024532870580582622,
+          "vram_mib": 52.51953125
+        },
+        {
+          "processes": 10,
+          "private_bytes": 929447936,
+          "cpu_percent": 0.49409345227549556,
+          "switches_per_second": 75.90158260449155,
+          "gpu_percent": 0.02386098222865016,
+          "vram_mib": 52.51953125
+        }
+      ],
+      "median_private_mib": 886.3,
+      "median_cpu_percent": 0.53,
+      "median_switches_per_second": 75.9,
+      "median_gpu_percent": 0.025,
+      "median_vram_mib": 52.5
+    },
+    "chrome": {
+      "samples": [
+        {
+          "processes": 14,
+          "private_bytes": 1187532800,
+          "cpu_percent": 0.3051135070051144,
+          "switches_per_second": 15.843285265773197,
+          "gpu_percent": 0.0,
+          "vram_mib": 79.14453125
+        },
+        {
+          "processes": 14,
+          "private_bytes": 1186742272,
+          "cpu_percent": 0.15040129828610563,
+          "switches_per_second": 11.341331466472719,
+          "gpu_percent": 0.0,
+          "vram_mib": 79.14453125
+        },
+        {
+          "processes": 14,
+          "private_bytes": 1191067648,
+          "cpu_percent": 0.14348626436478737,
+          "switches_per_second": 10.517376663436181,
+          "gpu_percent": 0.0,
+          "vram_mib": 79.14453125
+        }
+      ],
+      "median_private_mib": 1132.5,
+      "median_cpu_percent": 0.15,
+      "median_switches_per_second": 11.3,
+      "median_gpu_percent": 0.0,
+      "median_vram_mib": 79.1
+    }
+  },
+  "chat": {
+    "teams-rune": {
+      "launch_ms": [1770.3, 1786.99, 1737.55, 1732.58, 1594.59],
+      "typing_ms": [6.62, 6.48, 6.72, 6.67, 6.04, 6.28, 7.12, 6.41, 5.3, 6.73, 6.36, 5.24, 7.16, 6.2, 5.08],
+      "switch_ms": [420.94, 404.73, 404.61, 421.08, 474.29, 424.14, 429.04, 473.99, 405.59, 407.87, 441.58, 408.43, 407.9, 427.76, 390.72],
+      "wheel_ms": [78.93, 88.77, 94.62, 95.72, 95.38, 97.13, 94.98, 94.87, 95.97, 95.59, 95.63, 95.83, 95.06, 94.95, 89.41],
+      "scroll_gaps_ms": [
+        14.8, 16.99, 17.02, 16.91, 17.47, 14.78, 16.9, 16.97, 16.77, 16.87,
+        17.2, 14.81, 16.93, 16.82, 14.82, 17.32, 17.21, 17.91, 14.73, 16.94,
+        14.79, 16.93, 17.07, 18.12, 14.44, 16.98, 14.73, 16.92, 16.94, 16.87,
+        17.8, 14.79, 14.83, 16.8, 16.98, 17.75, 14.84, 16.98, 16.8, 14.99,
+        15.29, 17.23, 17.6, 18.66, 14.96, 18.38, 17.09, 14.84, 17.06, 16.95,
+        17.74, 14.79, 17.11, 15.03, 17.0, 17.08, 17.66, 14.67, 16.97, 14.88,
+        17.38, 17.87, 14.79, 17.49, 18.55, 17.8, 14.68, 17.15, 18.33, 14.72,
+        17.92, 14.85, 16.93, 14.71, 16.86, 17.05, 17.86, 14.76, 16.95, 18.15
+      ]
+    },
+    "teams-for-linux": {
+      "launch_ms": [7151.86, 15188.9, 9094.97, 7466.22, 7442.57],
+      "typing_ms": [20.49, 20.75, 20.73, 19.67, 20.87, 20.73, 20.91, 19.87, 20.98, 20.24, 20.95, 19.83, 20.92, 20.85, 21.88],
+      "switch_ms": [341.55, 354.06, 332.87, 340.02, 327.76, 352.04, 336.53, 381.34, 349.63, 348.79, 341.87, 421.15, 353.36, 434.23, 371.47],
+      "wheel_ms": [37.66, 25.69, 36.18, 38.95, 41.51, 39.53, 37.73, 40.19, 30.55, 41.44, 40.5, 39.09, 41.41, 40.16, 40.73],
+      "scroll_gaps_ms": [
+        18.84, 19.27, 12.27, 18.94, 16.89, 14.62, 19.03, 16.65, 14.46, 18.96,
+        16.81, 14.55, 17.1, 17.23, 16.74, 16.83, 16.85, 17.03, 14.52, 18.97,
+        16.92, 14.61, 18.88, 16.75, 14.51, 12.33, 21.11, 16.77, 10.06, 23.48,
+        16.75, 10.14, 23.45, 17.07, 10.04, 21.89, 16.86, 12.26, 10.01, 23.41,
+        14.83, 12.36, 21.35, 16.72, 12.37, 21.25, 16.91, 10.51, 23.7, 16.78,
+        10.04, 21.21, 16.84, 10.33, 23.61, 16.97, 10.1, 23.62, 14.5, 12.46,
+        21.3, 16.8, 12.32, 16.83, 16.65, 16.83, 12.24, 21.32, 16.81, 10.53,
+        23.43, 14.53, 17.07, 16.86, 16.73, 16.81, 10.37, 21.62, 17.1, 12.31,
+        21.19, 16.85, 10.11, 23.32, 16.73, 10.08, 23.42, 16.74, 10.04, 21.81,
+        16.67, 12.37, 21.15, 16.58, 12.28, 21.26, 16.73, 12.33, 21.25, 16.75,
+        10.27, 21.25, 16.85, 12.34, 19.36, 17.22, 12.32, 21.5, 16.95, 12.38,
+        21.34, 15.18, 12.78, 21.57, 19.48, 16.71, 12.67, 21.28, 15.09, 14.61,
+        19.15, 16.89, 14.54, 19.14, 16.56, 12.35, 21.13, 19.01, 16.91, 14.68,
+        19.29, 16.99, 12.32, 19.45, 16.87, 14.67, 18.96, 16.79, 12.56, 21.3,
+        17.03, 16.75, 14.7, 18.94, 16.83, 14.57, 19.16, 15.73, 15.0, 19.11,
+        16.58, 14.48, 18.92
+      ]
+    },
+    "chrome": {
+      "launch_ms": [5167.17, 5254.26, 5097.93, 12641.24, 5335.17],
+      "typing_ms": [15.53, 15.69, 15.45, 15.12, 14.14, 14.21, 15.21, 14.12, 16.44, 13.02, 15.33, 14.47, 15.25, 14.42, 14.46],
+      "switch_ms": [343.49, 357.48, 346.64, 373.9, 579.64, 891.63, 613.25, 567.72, 357.22, 328.57, 341.3, 339.28, 325.29, 310.3, 333.37],
+      "wheel_ms": [39.23, 40.16, 39.68, 35.44, 39.16, 39.63, 41.76, 40.05, 39.91, 35.45, 41.19, 40.68, 39.94, 41.33, 40.35],
+      "scroll_gaps_ms": [
+        10.18, 23.55, 16.77, 9.96, 21.69, 16.84, 16.87, 17.06, 16.92, 10.13,
+        23.62, 15.04, 17.33, 9.98, 23.32, 16.94, 9.83, 23.63, 16.98, 10.95,
+        21.28, 16.87, 10.05, 23.38, 16.81, 10.09, 23.49, 16.72, 10.06, 21.38,
+        17.35, 13.02, 30.67, 17.2, 16.84, 10.05, 15.0, 16.8, 16.97, 16.76,
+        16.94, 17.07, 16.75, 14.57, 19.01, 16.8, 14.64, 18.88, 16.72, 14.6,
+        19.15, 16.8, 14.52, 16.89, 18.87, 14.52, 16.86, 16.95, 16.71, 18.97,
+        14.59, 16.71, 16.73, 16.74, 16.94, 12.32, 21.15, 16.89, 10.09, 23.41,
+        14.51, 18.9, 16.66, 14.68, 18.83, 10.13, 23.48, 16.8, 10.14, 23.47,
+        14.94, 12.45, 21.38, 16.81, 12.29, 21.49, 16.96, 10.17, 10.03, 23.48,
+        16.79, 10.0, 23.43, 17.02, 10.0, 21.98, 16.74, 10.55, 23.47, 15.07,
+        12.29, 23.81, 16.72, 10.0, 23.48, 14.72, 12.34, 21.59, 16.81, 12.37,
+        21.96, 16.97, 10.23, 21.2, 16.81, 12.32, 21.14, 16.61, 12.22, 21.13,
+        16.77, 12.34, 21.24, 14.93, 14.53, 18.92, 16.72, 14.56, 19.02, 16.69,
+        12.75, 21.24, 16.74, 12.29, 19.29, 16.96, 14.59, 16.94, 16.78, 16.8,
+        16.84, 16.89, 16.75, 12.24, 21.25, 14.84, 18.83, 16.74, 14.52
+      ]
+    }
+  },
+  "growth_private_bytes": {
+    "teams-rune": [
+      77656064, 77656064, 77660160, 77791232, 77795328, 77799424, 77803520, 77807616, 77852672, 77856768,
+      77856768, 77860864, 77860864, 77910016, 77910016, 77922304, 77922304, 77922304, 77967360, 77967360,
+      77967360, 77967360, 77967360, 78123008, 78123008, 78123008, 78143488, 78143488, 78168064, 78184448,
+      78184448, 78184448, 78184448, 78192640, 78196736, 78196736, 78196736, 78196736, 78348288, 78360576,
+      78360576, 78364672, 78364672, 78368768, 78368768, 78368768, 78368768, 78372864, 78381056, 78381056,
+      78381056, 78381056, 78381056, 78385152, 78385152, 78385152, 78385152, 78417920, 78417920, 78417920,
+      78417920, 78417920, 78417920, 78430208, 78430208, 78430208, 78430208, 78430208, 78430208, 78434304,
+      78434304, 78426112, 78426112, 78434304, 78434304, 78434304, 78434304, 78434304, 78434304, 78438400,
+      78438400, 78438400, 78438400, 78446592, 78450688, 78446592, 78446592, 78446592, 78475264, 78475264,
+      78475264, 78508032, 78508032, 78516224, 78516224, 78516224, 78516224, 78516224, 78524416, 78524416,
+      78524416, 78524416, 78524416, 78536704, 78536704, 78536704, 78536704, 78536704, 78548992, 78548992,
+      78548992, 78548992, 78548992, 78548992, 78548992, 78553088, 78557184, 78557184, 78565376, 78565376,
+      78565376
+    ],
+    "teams-for-linux": [
+      930357248, 929087488, 929009664, 929316864, 929501184, 929652736, 929792000, 931012608, 901836800, 900263936,
+      850911232, 851050496, 852561920, 852709376, 840429568, 840830976, 841515008, 841613312, 842403840, 842461184,
+      843001856, 843128832, 844279808, 844439552, 844750848, 845049856, 845172736, 845447168, 846295040, 846569472,
+      846790656, 846884864, 847167488, 847515648, 848130048, 848752640, 849227776, 849506304, 838037504, 837328896,
+      837599232, 837779456, 837926912, 837873664, 834842624, 835080192, 835735552, 836063232, 837914624, 837328896,
+      837816320, 837902336, 838680576, 840404992, 839925760, 840073216, 840323072, 840425472, 846733312, 844599296,
+      844873728, 845312000, 845373440, 846315520, 845598720, 841773056, 842375168, 842670080, 839233536, 839434240,
+      839565312, 839507968, 840138752, 840503296, 841232384, 841068544, 839008256, 839122944, 844304384, 842121216,
+      839524352, 840175616, 840851456, 841109504, 840531968, 840597504, 840765440, 840732672, 840843264, 840904704,
+      841334784, 842366976, 842321920, 840212480, 840232960, 840290304, 839847936, 840093696, 841158656, 841654272,
+      841211904, 841740288, 841359360, 841551872, 841838592, 842076160, 842317824, 842027008, 842608640, 843825152,
+      843329536, 843546624, 843972608, 843472896, 842887168, 842989568, 843202560, 843141120, 857804800, 856948736,
+      856387584
+    ],
+    "chrome": [
+      1183830016, 1185026048, 1186951168, 1191071744, 1193705472, 1196851200, 1198485504, 1200717824, 1184493568, 1185914880,
+      1186385920, 1186390016, 1189011456, 1190060032, 1191907328, 1194438656, 1197428736, 1198702592, 1187110912, 1188360192,
+      1189289984, 1190686720, 1194704896, 1195261952, 1201623040, 1201508352, 1204068352, 1205063680, 1192312832, 1193562112,
+      1197547520, 1197473792, 1200173056, 1198776320, 1201393664, 1203060736, 1205346304, 1206333440, 1209040896, 1197768704,
+      1194541056, 1196257280, 1198280704, 1198497792, 1200353280, 1202290688, 1205170176, 1207898112, 1209004032, 1210085376,
+      1200529408, 1201180672, 1202417664, 1205088256, 1209221120, 1210359808, 1213485056, 1217490944, 1231634432, 1232654336,
+      1221197824, 1221001216, 1222746112, 1224617984, 1226194944, 1228206080, 1230491648, 1233600512, 1233203200, 1234984960,
+      1226125312, 1228029952, 1230258176, 1227870208, 1227632640, 1229586432, 1231900672, 1234567168, 1236381696, 1238507520,
+      1239285760, 1228656640, 1229676544, 1229307904, 1229283328, 1231634432, 1234616320, 1234481152, 1236692992, 1239085056,
+      1240186880, 1231474688, 1232543744, 1232945152, 1235243008, 1236172800, 1238167552, 1233620992, 1235705856, 1237446656,
+      1239752704, 1239760896, 1232064512, 1230180352, 1229266944, 1231257600, 1232171008, 1234657280, 1237581824, 1238802432,
+      1240657920, 1242460160, 1235349504, 1236742144, 1237078016, 1237536768, 1239478272, 1239875584, 1250430976, 1255952384,
+      1255231488
+    ]
+  },
+  "video_call": {
+    "teams-rune": {
+      "samples": [
+        {
+          "processes": 1,
+          "private_bytes": 116908032,
+          "cpu_percent": 33.274522959465585,
+          "switches_per_second": 2276.1325542812865,
+          "gpu_percent": 2.03170270585329,
+          "vram_mib": 107.2109375
+        },
+        {
+          "processes": 1,
+          "private_bytes": 116957184,
+          "cpu_percent": 31.509157342760773,
+          "switches_per_second": 2292.5742114120003,
+          "gpu_percent": 1.9890069119908986,
+          "vram_mib": 107.2109375
+        },
+        {
+          "processes": 1,
+          "private_bytes": 116973568,
+          "cpu_percent": 25.73778607596759,
+          "switches_per_second": 2335.663227641278,
+          "gpu_percent": 1.9325738235094472,
+          "vram_mib": 107.2109375
+        }
+      ],
+      "median_private_mib": 111.5,
+      "median_cpu_percent": 31.51,
+      "median_switches_per_second": 2292.6,
+      "median_gpu_percent": 1.989,
+      "median_vram_mib": 107.2
+    },
+    "teams-for-linux": {
+      "samples": [
+        {
+          "processes": 11,
+          "private_bytes": 1041223680,
+          "cpu_percent": 45.20266173649838,
+          "switches_per_second": 4996.994739084444,
+          "gpu_percent": 0.6517188120911512,
+          "vram_mib": 64.61328125
+        },
+        {
+          "processes": 11,
+          "private_bytes": 1019949056,
+          "cpu_percent": 46.84356025196172,
+          "switches_per_second": 4776.592580465307,
+          "gpu_percent": 0.6409657123360373,
+          "vram_mib": 64.73828125
+        },
+        {
+          "processes": 11,
+          "private_bytes": 1023946752,
+          "cpu_percent": 41.54858241931298,
+          "switches_per_second": 4675.102765035154,
+          "gpu_percent": 0.6440654494092954,
+          "vram_mib": 64.67578125
+        }
+      ],
+      "median_private_mib": 976.5,
+      "median_cpu_percent": 45.2,
+      "median_switches_per_second": 4776.6,
+      "median_gpu_percent": 0.644,
+      "median_vram_mib": 64.7
+    },
+    "chrome": {
+      "samples": [
+        {
+          "processes": 13,
+          "private_bytes": 1363914752,
+          "cpu_percent": 37.61265321431542,
+          "switches_per_second": 3329.7075048569436,
+          "gpu_percent": 0.6090313627924859,
+          "vram_mib": 67.57421875
+        },
+        {
+          "processes": 13,
+          "private_bytes": 1331998720,
+          "cpu_percent": 36.585422443907476,
+          "switches_per_second": 3282.26868701206,
+          "gpu_percent": 0.5957868416313058,
+          "vram_mib": 61.5
+        },
+        {
+          "processes": 13,
+          "private_bytes": 1332203520,
+          "cpu_percent": 31.671561082460254,
+          "switches_per_second": 3348.1599510797223,
+          "gpu_percent": 0.6011734118021497,
+          "vram_mib": 61.5625
+        }
+      ],
+      "median_private_mib": 1270.5,
+      "median_cpu_percent": 36.59,
+      "median_switches_per_second": 3329.7,
+      "median_gpu_percent": 0.601,
+      "median_vram_mib": 61.6
+    }
+  }
+}

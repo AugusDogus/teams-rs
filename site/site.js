@@ -1,0 +1,342 @@
+const root = document.documentElement;
+const still = document.querySelector('.still');
+const expand = document.querySelector('#expand');
+const zoom = document.querySelector('#zoom');
+const notice = document.querySelector('#notice');
+const canvas = document.querySelector('#demo');
+const explore = document.querySelector('#explore');
+const examples = document.querySelector('#examples');
+const sandbox = document.querySelector('#sandbox');
+const scenes = [...examples.querySelectorAll('button')];
+const themes = [...document.querySelectorAll('.orb')];
+const gallery = document.querySelector('.swatches');
+const themeName = document.querySelector('#see-theme span');
+const swatches = themes.map(theme => {
+  const button = document.createElement('button');
+  const art = new Image();
+  art.alt = '';
+  art.loading = 'lazy';
+  art.src = `stories/${theme.dataset.theme}.webp`;
+  button.append(art, theme.ariaLabel);
+  button.addEventListener('click', () => choose({ theme }));
+  gallery.append(button);
+  return button;
+});
+const mode = document.querySelector('#mode');
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let followSystem = true;
+let ownsFullscreen = false;
+let selection = { theme: themes[0], scene: scenes[0], dark: systemDark.matches };
+
+function apply({ theme, scene, dark }) {
+  root.dataset.theme = theme.dataset.theme;
+  root.dataset.mode = dark ? 'dark' : 'light';
+  mode.ariaLabel = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  themeName.textContent = theme.ariaLabel;
+  swatches.forEach((button, index) => {
+    button.ariaPressed = String(themes[index] === theme);
+  });
+  for (const button of [...themes, ...scenes]) {
+    button.ariaPressed = String(button === theme || button === scene);
+  }
+}
+
+function imagePath({ theme, scene, dark }) {
+  return `shots/${scene.dataset.scene}-${theme.dataset.theme}-${dark ? 'dark' : 'light'}.webp`;
+}
+
+function renderImage(view) {
+  const picture = document.createElement('picture');
+  const portrait = document.createElement('source');
+  const img = new Image();
+  img.alt = '';
+  const path = imagePath(view);
+  portrait.media = '(max-width: 660px)';
+  portrait.srcset = path.replace('.webp', '-sm.webp');
+  picture.append(portrait, img);
+  img.src = path;
+  return picture;
+}
+
+let shown = selection;
+let demo;
+apply(shown);
+
+function choose(change) {
+  selection = { ...selection, ...change };
+  if (!canvas.isConnected) return showPreview(selection);
+  apply(selection);
+  if (!demo) return;
+  if (change.scene) navigateDemo();
+  else demo.appearance(selection.theme.dataset.theme, selection.dark);
+}
+
+// Keep the previous frame fully opaque until the replacement is decoded.
+// An earlier choice may finish after the user has picked another one.
+async function showPreview(next) {
+  if (imagePath(next) !== imagePath(shown)) {
+    const picture = renderImage(next);
+    const img = picture.querySelector('img');
+    img.alt = `${next.scene.textContent} in teams.rs, ${next.theme.ariaLabel} ${next.dark ? 'dark' : 'light'}.`;
+    try {
+      await img.decode();
+    } catch {
+      if (next === selection) {
+        selection = shown;
+        apply(shown);
+        notice.textContent = 'Couldn’t load that view. Select it again to retry.';
+      }
+      return;
+    }
+    if (next !== selection) return;
+    still.replaceChildren(picture);
+    shown = next;
+  }
+  apply(next);
+}
+
+function navigateDemo() {
+  const page = selection.scene.dataset.scene;
+  if (page === 'search-query' || page === 'suggested-edit') {
+    canvas.focus({ preventScroll: true });
+  }
+  demo.navigate(page);
+}
+
+function loadDemo() {
+  if (window.startTeamsDemo) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'teams-demo.js';
+    const timeout = setTimeout(() => reject(new Error('Demo download timed out')), 45000);
+    script.onload = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    script.onerror = () => {
+      clearTimeout(timeout);
+      reject(new Error('Demo download failed'));
+    };
+    document.head.append(script);
+  });
+}
+
+// Mount once. Only removing the canvas exposes the fallback previews.
+async function mountDemo() {
+  let timeout;
+  function fallback(message) {
+    clearTimeout(timeout);
+    collapse();
+    demo?.close();
+    demo?.free();
+    demo = null;
+    canvas.remove();
+    sandbox.ariaBusy = 'false';
+    expand.disabled = zoom.disabled = true;
+    notice.textContent = message;
+    showPreview(selection);
+  }
+  function presented(page) {
+    if (!canvas.isConnected) return;
+    clearTimeout(timeout);
+    sandbox.ariaBusy = 'false';
+    const scene = scenes.find(button => button.dataset.scene === page);
+    if (scene) selection = { ...selection, scene };
+    apply(selection);
+  }
+  const graphicsError = () => fallback('The interactive demo needs WebGPU or WebGL 2. You can still explore the previews.');
+  canvas.addEventListener('runegpufallback', graphicsError, { once: true });
+  try {
+    await loadDemo();
+    const initial = selection;
+    timeout = setTimeout(graphicsError, 30000);
+    const app = await window.startTeamsDemo(presented, initial.scene.dataset.scene, initial.theme.dataset.theme, initial.dark, sandbox.clientWidth);
+    if (!canvas.isConnected) {
+      app.close();
+      app.free();
+      return;
+    }
+    demo = app;
+    demo.resize(sandbox.clientWidth);
+    if (selection.theme !== initial.theme || selection.dark !== initial.dark) demo.appearance(selection.theme.dataset.theme, selection.dark);
+    if (selection.scene !== initial.scene) navigateDemo();
+  } catch (error) {
+    console.error('Starting the Rune demo failed', error);
+    fallback('The interactive demo couldn’t load. Explore the previews or reload the page to retry.');
+  }
+}
+
+// Keep the same canvas mounted on entry and exit. Fixed positioning also
+// covers browsers where the Fullscreen API is unavailable or denied.
+const stage = document.querySelector('.stage');
+const outside = document.querySelectorAll('.intro, main > :not(.hero), footer');
+new ResizeObserver(() => demo?.resize(sandbox.clientWidth)).observe(sandbox);
+
+function setExpanded(value) {
+  if (value) root.style.setProperty('--hero-height', `${stage.parentElement.offsetHeight}px`);
+  else root.style.removeProperty('--hero-height');
+  stage.classList.toggle('expanded', value);
+  root.toggleAttribute('data-expanded', value);
+  for (const element of outside) element.inert = value;
+  expand.ariaExpanded = String(value);
+  expand.title = expand.ariaLabel = value ? 'Exit fullscreen' : 'Expand demo';
+  if (!value) expand.focus({ preventScroll: true });
+}
+
+function collapse() {
+  if (!stage.classList.contains('expanded')) return;
+  setExpanded(false);
+  if (ownsFullscreen && document.fullscreenElement === root) document.exitFullscreen().catch(console.error);
+}
+
+zoom.disabled = false;
+zoom.addEventListener('click', () => expand.click());
+document.querySelector('.titlebar').addEventListener('dblclick', () => expand.click());
+expand.addEventListener('click', () => {
+  if (stage.classList.contains('expanded')) return collapse();
+  showExamples(false);
+  setExpanded(true);
+  if (document.fullscreenEnabled && !document.fullscreenElement) {
+    // Rune mounts its IME textarea under body, outside the canvas container.
+    ownsFullscreen = true;
+    root.requestFullscreen().catch(() => {
+      ownsFullscreen = false;
+      // The window already fills the viewport in embedded browsers.
+    });
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!ownsFullscreen) return;
+  if (document.fullscreenElement !== root) {
+    ownsFullscreen = false;
+    collapse();
+  } else if (!stage.classList.contains('expanded')) {
+    document.exitFullscreen().catch(console.error);
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && stage.classList.contains('expanded')) {
+    event.preventDefault();
+    event.stopPropagation();
+    collapse();
+  }
+}, true);
+
+systemDark.addEventListener('change', () => {
+  if (followSystem) choose({ dark: systemDark.matches });
+});
+mode.addEventListener('click', () => {
+  followSystem = false;
+  choose({ dark: !selection.dark });
+});
+
+function showExamples(open) {
+  explore.ariaExpanded = String(open);
+  examples.hidden = !open;
+  if (open) selection.scene.focus({ preventScroll: true });
+}
+explore.addEventListener('click', () => showExamples(examples.hidden));
+document.addEventListener('pointerdown', event => {
+  if (!examples.hidden && !event.target.closest('.explore')) showExamples(false);
+});
+document.addEventListener('focusin', event => {
+  if (!examples.hidden && !event.target.closest('.explore')) showExamples(false);
+});
+examples.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    showExamples(false);
+    explore.focus({ preventScroll: true });
+  }
+});
+for (const scene of scenes) {
+  scene.addEventListener('click', () => {
+    showExamples(false);
+    explore.focus({ preventScroll: true });
+    choose({ scene });
+  });
+}
+for (const theme of themes) {
+  theme.title = theme.ariaLabel;
+  theme.addEventListener('click', () => choose({ theme }));
+}
+for (const buttons of [scenes, themes, swatches]) {
+  buttons.forEach((button, index) => {
+    button.addEventListener('keydown', event => {
+      const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = buttons[(index + step + buttons.length) % buttons.length];
+      next.focus();
+      if (buttons !== scenes) next.click();
+    });
+  });
+}
+
+for (const button of document.querySelectorAll('[data-jump], #see-theme')) {
+  button.addEventListener('click', () => {
+    const scene = scenes.find(scene => scene.dataset.scene === button.dataset.jump);
+    if (scene) choose({ scene });
+    (canvas.isConnected ? canvas : explore).focus({ preventScroll: true });
+    stage.scrollIntoView({ block: 'center' });
+  });
+}
+
+const build = document.querySelector('#build');
+const platforms = [...build.querySelectorAll('.choices button')];
+for (const trigger of document.querySelectorAll('[data-open="build"]')) {
+  trigger.addEventListener('click', () => {
+    const platform = platforms.find(button => button.getAttribute('aria-controls') === trigger.dataset.platform);
+    platform?.click();
+    build.showModal();
+  });
+}
+build.addEventListener('click', event => {
+  if (event.target !== build) return;
+  const { left, right, top, bottom } = build.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) build.close();
+});
+
+function bindCopy(button, getText) {
+  const label = button.querySelector('span') || button;
+  const original = label.textContent;
+  let timer;
+  function reset() {
+    clearTimeout(timer);
+    label.textContent = original;
+    delete button.dataset.copied;
+  }
+  button.addEventListener('click', async () => {
+    reset();
+    const pre = getText();
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+      if (pre !== getText()) return;
+      button.dataset.copied = '';
+      label.textContent = 'Copied';
+      timer = setTimeout(reset, 2400);
+    } catch {
+      if (pre !== getText()) return;
+      pre.hidden = false;
+      pre.focus();
+      window.getSelection().selectAllChildren(pre);
+      label.textContent = 'Copy the selected text manually';
+    }
+  });
+  return reset;
+}
+
+bindCopy(document.querySelector('#instructions'), () => document.querySelector('#prompt'));
+const resetCopy = bindCopy(build.querySelector('.copy'), () => build.querySelector('div:not([hidden]) > pre'));
+for (const platform of platforms) {
+  platform.addEventListener('click', () => {
+    for (const item of platforms) {
+      item.ariaPressed = String(item === platform);
+      document.getElementById(item.getAttribute('aria-controls')).hidden = item !== platform;
+    }
+    resetCopy();
+  });
+}
+
+mountDemo();

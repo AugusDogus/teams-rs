@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Measure three signed-in Linux clients with Strobe 0.44.1.
+
+Use the same test account, visible group chat and viewport in each app.
+Launch the teams.rs release with TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1.
+Run Teams on the web in a dedicated Chrome process with only that tab.
+Wait at least 90 seconds after the last input, then leave the windows idle.
+Pass the main process IDs, not a launcher, shell or renderer. No sign-in
+data or window contents are collected by this script.
+
+    python3 scripts/bench-linux.py --teams-rs PID --teams-for-linux PID --chrome PID
+
+For a video call, pass just the PID of the client in the meeting. Wait
+for the other participant's video to be playing before sampling. Use
+only the dedicated accounts described in scripts/callharness/README.md.
+
+Install @hona/strobe or pass --strobe /path/to/strobe. Run on the host so
+Strobe can see all three process trees. Keep its recordings private. Only
+the resource measurements on stdout are intended for publication.
+
+With --growth, leave all three clients alone for two hours. Sample the
+same Linux resident anonymous pages directly every minute.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+import time
+
+
+SECONDS = 30
+CLIENTS = ("teams-rune", "teams-for-linux", "chrome")
+# Strobe counter, published name, decimal places in the median.
+OPTIONAL_COUNTERS = (
+    ("cpu.wakes", "switches_per_second", 1),
+    ("gpu.process.3d", "gpu_percent", 3),
+    ("gpu.vram", "vram_mib", 1),
+)
+
+
+def record(strobe: str, pid: int, name: str) -> dict[str, int | float]:
+    comm = Path(f"/proc/{pid}/comm")
+    if not comm.is_file() or comm.read_text().strip() != name:
+        sys.exit(f"PID {pid} is not {name}. Pass the application's main process ID.")
+    result = json.loads(subprocess.check_output([
+        strobe, "record", f"pid:{pid}", "--for", f"{SECONDS}s", "--probes", "timing",
+        "--pin", "none", "--power", "keep", "--json",
+    ]))
+    if (not result["valid"] or result["timing"] != "clean" or result["process"] != name
+            or result["duration_ms"] != SECONDS * 1000):
+        sys.exit(f"Invalid recording for {name}. Check 'strobe query {result['id']} summary' before retrying.")
+    memory = json.loads(subprocess.check_output([
+        strobe, "query", result["id"], "memory", "--by", "process", "--json",
+    ]))
+    reading = memory["reading"]
+    processes = reading["processes"]
+    if (reading["unreadable"] or not any(p["pid"] == pid for p in processes)
+            or (name != "teams-rune" and len(processes) < 2)):
+        sys.exit(f"Incomplete process tree for {name}. Check the main process ID.")
+    metrics = result["values"]
+    sample = {
+        "processes": len(processes),
+        "private_bytes": sum(p["private_working_set"] for p in processes),
+        "cpu_percent": metrics["cpu.app.total"],
+    }
+    # Some drivers expose no per-process counters. Missing is distinct from idle.
+    for key, field, _ in OPTIONAL_COUNTERS:
+        if metrics.get(key) is not None:
+            sample[field] = metrics[key]
+        else:
+            print(f"Strobe could not read {key} for {name}. Omitting this metric.", file=sys.stderr)
+    return sample
+
+
+def process_tree() -> dict[int, list[int]]:
+    children: dict[int, list[int]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text(errors="replace").rsplit(")", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if fields[0] != "Z":
+            children.setdefault(int(fields[1]), []).append(int(stat.parent.name))
+    return children
+
+
+def private_bytes(pid: int, children: dict[int, list[int]]) -> int:
+    """Sum the same anonymous resident pages as Strobe's Linux private working set."""
+    totals = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
+    resident = next(line for line in totals if line.startswith("Anonymous:"))
+    return int(resident.split()[1]) * 1024 + sum(private_bytes(child, children) for child in children.get(pid, []))
+
+
+def growth(pids: dict[str, int]) -> None:
+    start = time.monotonic()
+    for minute in range(121):
+        time.sleep(max(0, start + minute * 60 - time.monotonic()))
+        values = {}
+        children = process_tree()
+        for name, pid in pids.items():
+            if Path(f"/proc/{pid}/comm").read_text().strip() != name:
+                sys.exit(f"Expected {name} at PID {pid}. Restart the test with the current process IDs.")
+            # A short-lived browser helper may exit during the walk.
+            try:
+                values[name] = private_bytes(pid, children)
+            except (FileNotFoundError, ProcessLookupError):
+                values[name] = private_bytes(pid, process_tree())
+        print(json.dumps({"minute": minute, "private_bytes": values}), flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--strobe", default="strobe")
+    parser.add_argument("--growth", action="store_true")
+    parser.add_argument("--teams-rs", type=int)
+    parser.add_argument("--teams-for-linux", type=int)
+    parser.add_argument("--chrome", type=int)
+    args = parser.parse_args()
+    supplied = (args.teams_rs, args.teams_for_linux, args.chrome)
+    pids = {name: pid for name, pid in zip(CLIENTS, supplied) if pid is not None}
+    if not pids:
+        parser.error("Pass at least one main process ID.")
+    if args.growth:
+        growth(pids)
+        return
+    clients = list(pids)
+    samples = {client: [] for client in clients}
+    for offset in range(3):
+        shift = offset % len(clients)
+        for client in clients[shift:] + clients[:shift]:
+            row = record(args.strobe, pids[client], client)
+            print(f"{client}: {row}", file=sys.stderr, flush=True)
+            samples[client].append(row)
+
+    results = {}
+    for client, rows in samples.items():
+        results[client] = {
+            "samples": rows,
+            "median_private_mib": round(median(row["private_bytes"] for row in rows) / 2**20, 1),
+            "median_cpu_percent": round(median(row["cpu_percent"] for row in rows), 2),
+        }
+        for _, metric, digits in OPTIONAL_COUNTERS:
+            if all(metric in row for row in rows):
+                results[client][f"median_{metric}"] = round(median(row[metric] for row in rows), digits)
+    print(json.dumps({"seconds_per_sample": SECONDS, "clients": results}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
