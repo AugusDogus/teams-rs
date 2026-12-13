@@ -164,7 +164,9 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
                 (None, true) => "Loading messages…".to_owned(),
                 (None, false) => "No messages cached for this chat: teams-client hasn't opened it on this computer.".to_owned(),
             };
-            col().key("transcript-note").w_full().grow(1.0).center().child(text(note).font(look::NOTE).color(t.tertiary))
+            let words = text(note).font(look::NOTE).color(t.tertiary).wrap().selectable(true).selection_color(t.selection);
+            col().key("transcript-note").w_full().grow(1.0).min_h(0.0).px(crate::composer::SIDE_PAD).pb(composer_h)
+                .center().child(col().key("transcript-note-scroll").min_h(0.0).shrink().scroll(ScrollSpec { stick_bottom: false }).child(words))
         }
         History::Known(messages) => {
             // Room below the newest message, none above the oldest: with

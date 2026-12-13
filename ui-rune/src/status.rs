@@ -153,10 +153,8 @@ pub fn whole(error: &anyhow::Error) -> String {
     format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// An error's first line cut to fit a line that holds other things too
-/// (the status bar, a transcript's note): only beside somewhere that
-/// says the whole of it.
-pub fn brief(error: &anyhow::Error) -> String {
+/// The status bar's short form. The tooltip carries the whole error.
+fn brief(error: &anyhow::Error) -> String {
     let text = error.to_string();
     let line = text.lines().next().unwrap_or_default();
     match line.char_indices().nth(60) {

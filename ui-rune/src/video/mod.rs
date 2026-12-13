@@ -448,7 +448,7 @@ impl Teams {
 }
 
 /// What a tile says offline, where nothing is fetched.
-const OFFLINE: &str = "This window is offline, showing teams-client's cache: the video can't be fetched. Open it in the browser.";
+const OFFLINE: &str = "This window is offline. Open the video in your browser.";
 
 /// The name the GPUI app keeps a shared video under in its cache
 /// (`store::video_path`): the link hashed, with the file's extension.

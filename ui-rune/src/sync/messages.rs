@@ -139,7 +139,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("messages of {conv_id} not loaded: {e:#}");
-                conv.net.failed = Some(crate::status::brief(&e));
+                conv.net.failed = Some(crate::status::whole(&e));
                 drop(g);
                 if waited {
                     self.notify(load_failed(&e));
@@ -269,7 +269,7 @@ impl Teams {
             }
             Err(e) => {
                 log::warn!("posts of {conv_id} not loaded: {e:#}");
-                conv.net.failed = Some(crate::status::brief(&e));
+                conv.net.failed = Some(crate::status::whole(&e));
                 drop(g);
                 // Said on every failure, a silent refresh's too, as the
                 // GPUI app's posts say it (a chat's messages only when

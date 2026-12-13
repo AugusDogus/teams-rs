@@ -142,6 +142,30 @@ fn a_failed_load_the_reader_waits_on_says_so_and_a_silent_one_doesnt() {
 }
 
 #[test]
+fn an_uncached_transcript_shows_the_whole_load_error_after_the_notice_closes() {
+    for channel in [false, true] {
+        let (mut s, id) = if channel { (testing::channel(), INCIDENTS) } else { (open(MIRA), MIRA) };
+        s.m.write().conv_mut(Pane::Main).expect("open conversation").history = teams_rune::History::NotCached;
+        let mut rt = testing::runtime_sized(s, (640.0, 550.0));
+        let why = "The service couldn't read this conversation after waiting for the next page";
+        let error = anyhow::anyhow!("request timed out").context(why);
+        rt.update(|s, _| {
+            if channel {
+                s.on_channel_posts(Pane::Main, id, Err(error));
+            } else {
+                s.on_page(Pane::Main, id, false, Err(error));
+            }
+            s.ui.menus.notice = None;
+        });
+        settle(&mut rt);
+        let note = element(&rt, "transcript-note");
+        let words = rt.elements().into_iter().find(|e| e.path.starts_with(&note.path) && e.text.is_some()).expect("error text");
+        assert_eq!(words.text, Some(format!("This chat's messages didn't load: {why}: request timed out")));
+        assert!(words.rect[0] >= note.rect[0] && words.rect[0] + words.rect[2] <= note.rect[0] + note.rect[2] + 1.0);
+    }
+}
+
+#[test]
 fn an_empty_preview_is_backfilled_from_the_newest_message_still_there() {
     let mut s = open(DESIGN_REVIEW);
     for c in s.m.write().sidebar.rows_of_mut(TOMAS) {

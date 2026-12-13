@@ -28,6 +28,7 @@ use std::sync::mpsc;
 
 use futures::StreamExt as _;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, text, text_input};
+use rune_kit::{ButtonVariant, ControlSize, CopyButton};
 use teams_core::api::TeamsClient;
 use teams_core::api::client::LoopFile;
 use teams_core::notes::edit::Attribution;
@@ -514,9 +515,19 @@ pub fn view(s: &Teams, t: &Look) -> El {
     match &notes.state {
         NotesState::Loading => note("Loading notes…".to_owned()),
         NotesState::Absent => note("This meeting has no notes.".to_owned()),
-        NotesState::Failed(e) => note(format!("Couldn't load the notes: {e}")),
+        NotesState::Failed(e) => {
+            let error = notes_error("call-notes-note", format!("Couldn't load the notes: {e}"), t);
+            col().key("call-notes-error-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(error.px(14.0).py(12.0))
+        }
         NotesState::Ready(_) => editor(s, notes, t),
     }
+}
+
+fn notes_error(key: &'static str, message: String, t: &Look) -> El {
+    let copy = CopyButton::new(&message).show_label(true).variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small).help("Copy what went wrong").build(&t.kit).key("call-notes-copy-error");
+    let words = text(message).key(key).font(look::NOTE).color(t.secondary).wrap().w_full().selectable(true).selection_color(t.selection);
+    col().w_full().gap(8.0).items_start().child(words).child(copy)
 }
 
 /// The editor, as tall as the page (the panel scrolls, the caret kept in
@@ -546,11 +557,10 @@ fn editor(s: &Teams, notes: &CallNotes, t: &Look) -> El {
         read_only(&ed.edit.text, line, t)
     };
     let said = if notes.refused {
-        Some(REFUSED.to_owned())
+        Some(text(REFUSED).key("call-notes-refused").font(look::NOTE).color(t.secondary).wrap().w_full())
     } else {
-        notes.unfollowed.as_ref().map(|e| format!("Couldn't follow the notes live ({e}); they show as last read, and can't be edited here."))
+        notes.unfollowed.as_ref().map(|e| notes_error("call-notes-refused", format!("Couldn't follow the notes live ({e}). They show as last read and can't be edited here."), t))
     };
-    let said = said.map(|msg| text(msg).key("call-notes-refused").font(look::NOTE).color(t.secondary).wrap().w_full());
     let page = col()
         .key("call-notes-page")
         .w_full()

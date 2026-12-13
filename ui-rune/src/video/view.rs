@@ -3,7 +3,7 @@
 //! window, and the controls both draw.
 
 use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Slider};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Slider};
 use teams_core::util::FileCard;
 
 use super::{CardState, Phase, Shown, VideoPlayer};
@@ -20,6 +20,7 @@ const CARD_W: f32 = 400.0;
 const CARD_PAD: f32 = 10.0;
 /// The picture's height over the window.
 const OVER_H: f32 = 540.0;
+const INLINE_CONTROLS_H: f32 = 34.0;
 
 /// A video file's card in message `msg` of `pane` (the GPUI app's file
 /// card with a video preview): its name and kind with Download, over its
@@ -123,14 +124,22 @@ fn picture(v: &VideoPlayer, media: &Media, t: &Look) -> El {
     if v.shown.pictured {
         p = p.child(el().key("video-surface").role("image").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).native_surface(&v.surface, SurfaceFit::Fit));
     }
-    let status = match &v.phase {
-        Phase::Fetching => Some(("Fetching the video…".to_owned(), Color::WHITE)),
-        Phase::Failed(why) => Some((why.clone(), t.kit.c.danger.icon)),
-        Phase::Ready(_) => None,
-    };
-    if let Some((line, color)) = status {
-        let note = col().key("video-status").px(14.0).py(8.0).radius(t.kit.radius.lg).max_w(340.0).fill(Color::BLACK.alpha(0.7)).child(text(line).font(look::NOTE).color(color).wrap());
-        p = p.child(note);
+    let note = || col().key("video-status").px(14.0).py(8.0).radius(t.kit.radius.lg).max_w(340.0).fill(Color::BLACK.alpha(0.7));
+    match &v.phase {
+        Phase::Fetching => p = p.child(note().child(text("Fetching the video…").font(look::NOTE).color(Color::WHITE).wrap())),
+        Phase::Failed(why) => {
+            // The reason can be longer than the tile. Keep Copy in reach
+            // beside the scrolling text, clear of the inline control strip.
+            let k = rune_theme_opencode::kit(true);
+            let copy = CopyButton::new(why).label("Copy video error").help("Copy video error").control_size(ControlSize::Small)
+                .build(k).key("video-copy-error");
+            let words = col().key("video-error-scroll").grow(1.0).shrink().min_w(0.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(text(why).font(look::NOTE).color(k.c.danger.icon).wrap().w_full());
+            let error = row().w_full().min_h(0.0).shrink().gap(8.0).child(words).child(chrome::keeps_focus(copy));
+            let bottom = if v.inline { INLINE_CONTROLS_H } else { 0.0 };
+            p = p.child(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom)).center().child(note().w_full().min_h(0.0).shrink().child(error)));
+        }
+        Phase::Ready(_) => {}
     }
     p
 }
@@ -176,7 +185,7 @@ pub fn controls(shown: Shown, compact: bool, volume: f32, t: &Look) -> El {
         .key("video-controls")
         .w_full()
         .px(if compact { 6.0 } else { 12.0 })
-        .h(if compact { 34.0 } else { 48.0 })
+        .h(if compact { INLINE_CONTROLS_H } else { 48.0 })
         .items_center()
         .gap(if compact { 4.0 } else { 10.0 })
         .child(playing)

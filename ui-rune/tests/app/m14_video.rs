@@ -219,6 +219,30 @@ fn a_player_that_fails_says_why() {
 }
 
 #[test]
+fn copying_a_video_error_leaves_the_failed_player_in_place() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::from_secs(1), true));
+    let why = "The decoder stopped before the end of the video. ".repeat(12);
+    clock.set(|c| c.error = Some(why.clone()));
+    let expected = format!("The video stopped: {why}");
+    ticks(&mut rt, 2);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for expanded in [false, true] {
+        if expanded {
+            tap(&mut rt, "video-expand");
+            settle(&mut rt);
+        }
+        let copy = element(&rt, "video-copy-error");
+        assert!(!copy.focusable, "a press leaves Space with the player");
+        assert!(copy.rect[1] + copy.rect[3] <= element(&rt, "video-controls").rect[1], "clear of the controls");
+        clipboard.set_text("");
+        tap(&mut rt, "video-copy-error");
+        assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
+        assert!(rt.find("video-status").is_some());
+    }
+}
+
+#[test]
 fn a_video_plays_on_where_it_cant_be_seen_until_stopped() {
     // As the GPUI app's: only the user stops it (its pictures stop going
     // to a surface nobody draws, `video::player`; the sound goes on).

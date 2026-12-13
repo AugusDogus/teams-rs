@@ -470,6 +470,27 @@ fn the_meeting_window_edits_the_same_page() {
 }
 
 #[test]
+fn copying_a_live_notes_error_leaves_the_last_page_visible() {
+    let mut s = testing::fixtures();
+    calls::call_notes_observer(&mut s);
+    {
+        let mut model = s.m.write();
+        let notes = model.call.ui.notes.as_mut().expect("the fixture's notes");
+        notes.refused = false;
+        notes.unfollowed = Some("the service answered 503".into());
+    }
+    let mut rt = testing::runtime(s);
+    settle(&mut rt);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(&mut rt, "call-notes-copy-error");
+    let copied = clipboard.text().expect("copied reason");
+    assert!(copied.contains("503"));
+    assert_eq!(Some(copied.as_str()), element(&rt, "call-notes-refused").text.as_deref());
+    assert_eq!(editor(&rt), SHOWN);
+}
+
+#[test]
 fn notes_offline_or_without_a_page_say_why() {
     // Offline: nothing is looked up.
     let (mut s, _) = calls::call_of(3);
@@ -479,6 +500,10 @@ fn notes_offline_or_without_a_page_say_why() {
     tap(&mut rt, "call-notes");
     settle(&mut rt);
     assert_eq!(element(&rt, "call-notes-note").text.as_deref(), Some("Couldn't load the notes: this window is offline"));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    tap(&mut rt, "call-notes-copy-error");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Couldn't load the notes: this window is offline"));
     // A meeting the collab service has no notes for.
     let net = network();
     let stub = Stub::start(&net, json!({"segmentTexts": []}), &["doc:read"]);
@@ -491,5 +516,6 @@ fn notes_offline_or_without_a_page_say_why() {
     settle(&mut rt);
     tap(&mut rt, "call-notes");
     until(&mut rt, "the page looked up", |rt| rt.find("call-notes-note").is_some_and(|_| element(rt, "call-notes-note").text.as_deref() == Some("This meeting has no notes.")));
+    assert!(rt.find("call-notes-copy-error").is_none());
     assert_eq!(stub.asked().len(), 1, "only the collab service asked");
 }
