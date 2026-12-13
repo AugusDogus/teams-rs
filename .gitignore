@@ -8,3 +8,6 @@ secrets/
 .remote-build.env
 # The rune app's stills (scripts/rune-snap-all.sh).
 /ui-rune/snaps/
+
+# Shared Python tooling
+__pycache__/

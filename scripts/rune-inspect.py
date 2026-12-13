@@ -2,45 +2,11 @@
 """Drive offline Rune fixtures by element key over the v2 inspect socket."""
 
 import argparse
-import json
 import os
 from pathlib import Path
-import select
 import subprocess
-import tempfile
 
-
-class Inspector:
-    def __init__(self, app):
-        self.app = app
-        self.request = 0
-
-    def call(self, method, **params):
-        self.request += 1
-        request = dict(jsonrpc="2.0", id=self.request, method=method, params=params)
-        print(json.dumps(request), file=self.app.stdin, flush=True)
-        if not select.select([self.app.stdout], [], [], 20)[0]:
-            raise TimeoutError(f"Rune did not answer {method} within 20 seconds")
-        line = self.app.stdout.readline()
-        if not line:
-            raise RuntimeError(f"Rune closed the inspect socket during {method}")
-        reply = json.loads(line)
-        if reply.get("id") != self.request or "error" in reply:
-            raise RuntimeError(f"{method} {params} failed with {reply}")
-        return reply["result"]
-
-    def input(self, kind, **fields):
-        self.call("input", type=kind, **fields, awaitFrame=True)
-
-    def expect(self, key, **fields):
-        result = self.call("find", key=key)
-        if result["total"] != 1:
-            raise AssertionError(f"Expected one {key}, found {result['total']}")
-        match = result["match"]
-        for field, expected in fields.items():
-            if match.get(field) != expected:
-                raise AssertionError(f"{key}.{field} expected {expected!r}, got {match.get(field)!r}")
-        return match
+from rune_inspector import fixture
 
 
 def compose(ui):
@@ -103,23 +69,13 @@ def switch_chats(ui):
     ui.expect("m-1793185380031")
     ui.expect("composer-input", text="")
     ui.call("clock", advance=0.35)
-    # Track one visible message. Rune's scripted wheel has no tick count,
-    # so a 40-point delta requests one notch (120 points of motion).
-    anchor = "m-1793184720027"
-    start = ui.expect(anchor)["rect"][1]
-    ui.input("wheel", key="transcript", dy=40, precise=False, notch=True)
-    ui.call("clock", advance=1 / 60)
-    first = ui.expect(anchor)["rect"][1] - start
-    ui.call("clock", advance=0.25)
-    total = ui.expect(anchor)["rect"][1] - start
-    if not (0 < first < total and abs(total - 120) < 0.5):
-        raise AssertionError(f"One notch should glide 120 points, moved {first:g} after 1/60 s and {total:g} overall")
+    ui.check_glide()
 
     ui.input("tap", key=short)
     ui.expect("chat-title", text="Release train")
     ui.expect("m-1793263080003")
     ui.expect("composer-input", text="release only")
-    if ui.call("find", key=anchor)["matched"]:
+    if ui.call("find", key="m-1793185380031")["matched"]:
         raise AssertionError("A Design review message remained in Release train")
 
 
@@ -127,29 +83,11 @@ CHECKS = {"compose": compose, "stash": stash, "suggested-several": drafts, "chat
 
 
 def run(binary, scene, snap_dir):
-    # Rune's stdin transport keeps the socket private to this child. Start
-    # without a display, session bus, ambient Teams settings or user cache.
-    with tempfile.TemporaryDirectory(prefix="teams-inspect-") as home:
-        env = dict(HOME=home, XDG_RUNTIME_DIR=home, PATH=os.defpath, TEAMS_OFFLINE="1",
-                   TEAMS_NO_PERSIST="1", TEAMS_OBSERVER="1", TEAMS_NO_NOTIFY="1")
-        command = [binary, "--scene", scene, "--realtime", "--inspect-socket", "stdin", "--max-duration", "60"]
-        with subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as app:
-            try:
-                ui = Inspector(app)
-                hello = ui.call("hello")
-                if hello["protocol"] != "rune-inspect" or hello["version"] != 2:
-                    raise RuntimeError(f"Expected rune-inspect v2, received {hello}")
-                ui.call("clock", mode="virtual")
-                CHECKS[scene](ui)
-                if snap_dir:
-                    ui.call("clock", advance=0.5)
-                    ui.call("snap", path=str(snap_dir / f"{scene}.png"))
-                ui.call("quit", confirm=True)
-                if app.wait(timeout=10):
-                    raise RuntimeError(f"Rune exited with status {app.returncode} after {scene}")
-            finally:
-                if app.poll() is None:
-                    app.kill()
+    with fixture(binary, scene) as ui:
+        CHECKS[scene](ui)
+        if snap_dir:
+            ui.call("clock", advance=0.5)
+            ui.call("snap", path=str(snap_dir / f"{scene}.png"))
 
 
 def main():
