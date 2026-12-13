@@ -47,7 +47,7 @@ pub fn view(s: &Teams, call: &ActiveCall, t: &Look) -> Option<El> {
     let anchored = match popover {
         // The menus placed as a kit Menu is (`popover::anchored`; the menus
         // themselves stand-ins: G1 to G5): no entrance, a fade out.
-        CallPopover::Devices(devices) => rune_kit::popover::anchored(k, devices_menu(call, devices, t), "call-mic-pill", Placement::TopStart, 8.0),
+        CallPopover::Devices => rune_kit::popover::anchored(k, devices_menu(call, &model.call.listed, t), "call-mic-pill", Placement::TopStart, 8.0),
         CallPopover::Camera(panel) => {
             let at = if panel.is_some() { VIDEO_AT.0 } else { CAMERA_AT.0 };
             rune_kit::popover::anchored(k, camera_menu(s, call, panel.as_ref(), t), at, Placement::TopStart, 8.0)

@@ -211,15 +211,19 @@ fn camera_source(device: Option<&str>) -> CameraSource {
     CameraSource::Device(device.and_then(|d| d.parse().ok()).unwrap_or(0))
 }
 
+pub(super) fn list_devices() -> Devices {
+    let (inputs, outputs) = media::list_devices();
+    let device = |d: media::AudioDevice| Device { id: d.id, name: d.name };
+    Devices {
+        inputs: inputs.into_iter().map(device).collect(),
+        outputs: outputs.into_iter().map(device).collect(),
+        cameras: media::list_cameras().into_iter().map(|c| Device { id: c.index.to_string(), name: c.name }).collect(),
+    }
+}
+
 impl Dialer for LiveDialer {
     fn devices(&self) -> Devices {
-        let (inputs, outputs) = media::list_devices();
-        let device = |d: media::AudioDevice| Device { id: d.id, name: d.name };
-        Devices {
-            inputs: inputs.into_iter().map(device).collect(),
-            outputs: outputs.into_iter().map(device).collect(),
-            cameras: media::list_cameras().into_iter().map(|c| Device { id: c.index.to_string(), name: c.name }).collect(),
-        }
+        list_devices()
     }
 
     fn mic_preview(&self, mic: Option<String>) -> Option<Arc<dyn MicLook>> {

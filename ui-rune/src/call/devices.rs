@@ -61,10 +61,38 @@ impl Teams {
     /// that is away reads "(not connected)" before its list is opened.
     /// Only where the devices can be chosen.
     pub fn list_call_devices(&mut self) {
-        if self.devices_choosable() {
-            let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
-            self.m.write().call.listed = listed;
+        if !self.devices_choosable() {
+            return;
         }
+        // Driver enumeration can stall. Show the previous list until the
+        // latest request completes, even if another picker has opened.
+        #[cfg(feature = "calls")]
+        if self.svc.live() {
+            let request = {
+                let mut m = self.m.write();
+                m.call.device_request += 1;
+                m.call.device_request
+            };
+            self.svc.spawn(|_| async { tokio::task::spawn_blocking(super::live::list_devices).await }, move |s, result, _| {
+                let mut m = s.m.write();
+                if m.call.device_request != request {
+                    return false;
+                }
+                match result {
+                    Ok(devices) => {
+                        m.call.listed = devices;
+                        true
+                    }
+                    Err(error) => {
+                        log::warn!("could not refresh call devices: {error}");
+                        false
+                    }
+                }
+            });
+            return;
+        }
+        let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+        self.m.write().call.listed = listed;
     }
 
     /// Open the microphone's list (`mic`) or the speaker's, listing what
@@ -74,9 +102,8 @@ impl Teams {
             self.m.write().call.device_select = None;
             return;
         }
-        let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+        self.list_call_devices();
         let mut m = self.m.write();
-        m.call.listed = listed;
         m.call.camera_select = false;
         m.call.device_select = Some(mic);
     }
@@ -88,9 +115,8 @@ impl Teams {
             self.m.write().call.camera_select = false;
             return;
         }
-        let listed = self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default();
+        self.list_call_devices();
         let mut m = self.m.write();
-        m.call.listed = listed;
         m.call.device_select = None;
         m.call.camera_select = true;
     }

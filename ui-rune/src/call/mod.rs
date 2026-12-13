@@ -115,6 +115,8 @@ pub struct CallModel {
     /// The Calls settings page's camera list, open.
     pub camera_select: bool,
     pub listed: Devices,
+    #[cfg(feature = "calls")]
+    device_request: u64,
     /// The microphone, speaker and camera the last call used (its
     /// pre-join choice, then any pick during it; `None`: the system's
     /// default, the first camera): a call placed to us is answered on
@@ -152,6 +154,8 @@ impl Default for CallModel {
             device_select: None,
             camera_select: false,
             listed: Devices::default(),
+            #[cfg(feature = "calls")]
+            device_request: 0,
             mic_device: None,
             speaker_device: None,
             camera_device: None,

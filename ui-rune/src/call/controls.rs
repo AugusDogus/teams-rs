@@ -12,7 +12,7 @@ use rune::{FileDialogOptions, FileDialogResult, Key, KeyEvent, Tx};
 use teams_model::call::Background;
 use teams_model::zoom::ZoomPan;
 
-use crate::call::link::{Devices, Preview};
+use crate::call::link::Preview;
 use crate::call::video::{self, Board};
 use crate::call::{CallLink, DevicePicker, REACTION_SHOWN};
 use crate::state::Teams;
@@ -56,7 +56,7 @@ pub enum CallSide {
 pub enum CallPopover {
     /// The microphone's chevron: the microphones and speakers, as listed
     /// when it opened.
-    Devices(Devices),
+    Devices,
     /// The camera's chevron: the camera's preview at its top while it is
     /// shown, the backgrounds, and the preview's switch. It stays open as
     /// a background is picked, so the change can be watched.
@@ -68,7 +68,7 @@ pub enum CallPopover {
 impl CallPopover {
     pub fn kind(&self) -> &'static str {
         match self {
-            CallPopover::Devices(_) => "devices",
+            CallPopover::Devices => "devices",
             CallPopover::Camera(_) => "camera",
             CallPopover::Reactions => "reactions",
         }
@@ -187,7 +187,10 @@ impl Teams {
             return;
         }
         self.m.write().call.ui.popover = match which {
-            "devices" => Some(CallPopover::Devices(self.m.read().call.dialer.as_ref().map(|d| d.devices()).unwrap_or_default())),
+            "devices" => {
+                self.list_call_devices();
+                Some(CallPopover::Devices)
+            }
             "camera" => Some(CallPopover::Camera(None)),
             "reactions" => Some(CallPopover::Reactions),
             _ => None,
