@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use rune::{TextEdit, Tx};
-use teams_core::draft_feed::{Fetched, Outcome, Source, Told};
+use teams_core::draft_feed::{Failure, Fetched, Outcome, Source, Told};
 use teams_model::composer::ReplyTo;
 use teams_model::suggested::{DraftFile, Feed, SuggestedDraft};
 use teams_model::{DraftRowVm, SideRow};
@@ -30,6 +30,8 @@ pub struct Suggested {
     pub feed: Option<Feed>,
     pub source: Option<Source>,
     problem: Option<String>,
+    /// Last successful poll in local time, including an unchanged list.
+    answered: Option<chrono::NaiveDateTime>,
     etag: Option<String>,
     initialized: bool,
     asking: bool,
@@ -76,6 +78,11 @@ struct ReplyTarget {
 type Files = Vec<(DraftFile, Vec<u8>)>;
 
 impl Suggested {
+    /// The last accepted list's validator for the next conditional request.
+    pub fn etag(&self) -> Option<&str> {
+        self.etag.as_deref()
+    }
+
     pub fn load(cache: &Cache) -> Self {
         Self {
             in_box: cache.load(IN_BOX).unwrap_or_default(),
@@ -188,31 +195,38 @@ impl Teams {
         let request = source.clone();
         self.svc.spawn(
             move |_| async move { request.fetch(etag.as_deref()).await },
-            move |s, response, tx| {
-                {
-                    let mut model = s.m.write();
-                    let suggested = &mut model.compose.suggested;
-                    if suggested.source.as_ref() != Some(&source) {
-                        return false;
-                    }
-                    suggested.asking = false;
-                    suggested.problem = None;
-                    tx.wake_after(Duration::from_secs_f64((suggested.next - s.ui.clock.now()).max(0.0)));
-                }
-                match response {
-                    Ok(Fetched::Unchanged) => {}
-                    Ok(Fetched::Body { body, etag }) => match Feed::parse(&body) {
-                        Ok(feed) => {
-                            s.m.write().compose.suggested.etag = etag;
-                            s.receive_draft_feed(feed);
-                        }
-                        Err(error) => s.m.write().compose.suggested.problem = Some(error.to_string()),
-                    },
-                    Err(error) => s.m.write().compose.suggested.problem = Some(error.to_string()),
-                }
-                true
-            },
+            move |s, response, tx| s.on_draft_feed(&source, response, tx),
         );
+    }
+
+    /// Apply a poll result only if the reader still uses this feed.
+    pub fn on_draft_feed(&mut self, source: &Source, response: Result<Fetched, Failure>, tx: &mut Tx) -> bool {
+        let mut model = self.m.write();
+        let suggested = &mut model.compose.suggested;
+        if suggested.source.as_ref() != Some(source) {
+            return false;
+        }
+        suggested.asking = false;
+        let now = self.ui.clock.now();
+        tx.wake_after(Duration::from_secs_f64((suggested.next - now).max(0.0)));
+        let read = match response {
+            Ok(Fetched::Unchanged) => Ok(None),
+            Ok(Fetched::Body { body, etag }) => Feed::parse(&body).map(|feed| Some((feed, etag))).map_err(|e| e.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        match read {
+            Ok(list) => {
+                suggested.problem = None;
+                suggested.answered = Some(self.ui.cal.wall.now(now));
+                if let Some((feed, etag)) = list {
+                    suggested.etag = etag;
+                    drop(model);
+                    self.receive_draft_feed(feed);
+                }
+            }
+            Err(problem) => suggested.problem = Some(problem),
+        }
+        true
     }
 
     pub fn receive_draft_feed(&mut self, feed: Feed) {

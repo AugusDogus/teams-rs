@@ -448,12 +448,22 @@ pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
     let inbox = &model.compose.suggested;
     let status = match (&inbox.source, &inbox.problem, &inbox.feed) {
         (None, ..) => "Off. Give a feed's address to have its drafts shown over the chats they are for.".to_owned(),
-        (Some(_), Some(problem), _) => problem.clone(),
+        (Some(_), Some(problem), _) => {
+            let mut status = format!("Could not refresh drafts from the feed because {problem}. Retrying every {} seconds.", super::INTERVAL.as_secs());
+            if let Some(at) = inbox.answered {
+                status.push_str(&format!(" Last successful check at {}.", at.format("%-I:%M %p")));
+            }
+            status
+        }
         (Some(source), None, None) => format!("Asking {}.", source.url),
         (Some(_), None, Some(feed)) => {
             let waiting = feed.drafts.iter().filter(|draft| !inbox.settled.contains(&draft.id) && !inbox.in_box.values().any(|placed| placed == &draft.id)).count();
             let from = if feed.source.is_empty() { "The feed" } else { feed.source.as_str() };
-            format!("{from} lists {waiting} draft{} to use.", if waiting == 1 { "" } else { "s" })
+            let mut status = format!("{from} lists {waiting} draft{} to use.", if waiting == 1 { "" } else { "s" });
+            if let Some(at) = inbox.answered {
+                status.push_str(&format!(" It last answered at {}.", at.format("%-I:%M %p")));
+            }
+            status
         }
     };
     FeedSettings {

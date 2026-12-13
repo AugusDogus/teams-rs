@@ -378,6 +378,32 @@ fn drag_rail(rt: &mut Runtime<Teams>, key: &str, fraction: f32) {
 }
 
 #[test]
+fn the_draft_feed_status_dates_successful_answers_including_unchanged_lists() {
+    use teams_core::draft_feed::{Failure, Fetched, Source};
+    let source = Source { url: "https://example.com/drafts".into(), token: String::new() };
+    let mut rt = review(fixtures());
+    rt.update(|s, _| {
+        s.m.write().compose.suggested.source = Some(source.clone());
+        s.open_settings_at(SettingsPage::Agents);
+    });
+    let said = |rt: &Runtime<Teams>| {
+        let status = element(rt, "draft-feed-status").path;
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&status)).filter_map(|e| e.text).collect::<String>()
+    };
+    let body = include_str!("../fixtures/drafts/design-review.json").to_owned();
+    rt.update_if(|s, tx| s.on_draft_feed(&source, Ok(Fetched::Body { body, etag: Some("v1".into()) }), tx));
+    settle(&mut rt);
+    assert!(said(&rt).contains("Design Assistant lists 1 draft to use. It last answered at 10:20 AM."), "{}", said(&rt));
+    rt.frame(60.0);
+    rt.update_if(|s, tx| s.on_draft_feed(&source, Err(Failure::Status(503)), tx));
+    settle(&mut rt);
+    assert!(said(&rt).contains("503") && said(&rt).contains("Last successful check at 10:20 AM."), "{}", said(&rt));
+    rt.update_if(|s, tx| s.on_draft_feed(&source, Ok(Fetched::Unchanged), tx));
+    settle(&mut rt);
+    assert!(said(&rt).contains("Design Assistant lists 1 draft to use. It last answered at 10:21 AM."), "{}", said(&rt));
+}
+
+#[test]
 fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
     // The fonts this test switches stay its own thread's measure's.
     let _fonts = own_fonts();

@@ -7,7 +7,14 @@
 #   scripts/tear.sh                       # 300 runs of every test
 #   scripts/tear.sh --runs 2000           # tear test's own arguments
 #   scripts/tear.sh --time 10m --progress
-#   scripts/tear.sh --replay tpbt1_...    # one failure, again
+#   scripts/tear.sh --test gif-search --runs 100
+#   scripts/tear.sh --test draft-box --replay tpbt1_...
+# Negative controls (expected to fail). Replay with the same --bug-name,
+# then with --fixed to check the same sequence without the fault.
+#   scripts/tear.sh --test draft-box --bug-name clip-box
+#   scripts/tear.sh --test draft-box --bug-name drop-picture
+#   scripts/tear.sh --test gif-search --bug-name skip-previews
+#   scripts/tear.sh --test draft-feed --bug-name forget-etag
 #   scripts/tear.sh --no-build ...        # the host as last built
 # Exit codes are tear's: 0 pass, 1 a failure found, 2 inconclusive, 3 usage
 # or infrastructure. The tear command is installed once into the build

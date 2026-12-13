@@ -6,16 +6,23 @@
 //!
 //!   cargo build --example tear
 //!   tear test --host target/debug/examples/tear --runs 500
-//!   tear test --host target/debug/examples/tear --replay <token>
+//!   tear test --host target/debug/examples/tear --test draft-box --replay <token>
 //!
 //! `scripts/tear.sh` does both on the build machine.
 //!
-//! This first test is a draft with five pictures and its box: the window
+//! The first test is a draft with five pictures and its box: the window
 //! started at some size, the draft put in, the app started again (the box
 //! keeps its words and loses its pictures), the feed's files coming back,
 //! words pasted, the caret moved, the window resized. It is the ground of
 //! the two crashes of 2026-12-11, neither of which a test at one window
-//! size and one order of events could meet.
+//! size and one order of events could meet. The other tests drive the
+//! GIF picker as one search replaces another in the same rows, and the
+//! draft feed over HTTP with tear answering the window's requests.
+
+#[path = "tear/feed.rs"]
+mod feed;
+#[path = "tear/gifs.rs"]
+mod gifs;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -30,6 +37,8 @@ use teams_rune::{Pane, Teams};
 
 const HOST: &str = "window";
 const DRAFT: &str = "d-pics";
+const DROP_PICTURE: &str = "drop-picture";
+const CLIP_BOX: &str = "clip-box";
 /// The widths a window is tried at: a narrow pane's, the default, a wide one.
 const WIDTHS: [u32; 5] = [560, 640, 720, 900, 1100];
 const HEIGHTS: (i64, i64) = (300, 700);
@@ -50,6 +59,9 @@ enum Action {
     Paste { text: String },
     CaretToEnd,
     CaretToStart,
+    OpenGifs { width: u32, height: u32 },
+    SearchGifs { text: String },
+    GifReply { seq: u64 },
 }
 
 /// The window at rest, as a step leaves it.
@@ -66,6 +78,7 @@ struct Snap {
     asked: bool,
     pane: Option<[f32; 4]>,
     field: Option<[f32; 4]>,
+    gifs: Option<gifs::Grid>,
 }
 
 /// One window, on a thread of its own (rune's runtime stays on the thread
@@ -95,15 +108,7 @@ fn last_panic() -> &'static Mutex<String> {
 }
 
 fn feed() -> Feed {
-    let files: Vec<String> = (1..=5)
-        .map(|n| format!(r#"{{"id":"f{n}","name":"shot-{n}.png","content_type":"image/png","size":4641,"url":"https://feed.example/api/feed/{DRAFT}/files/f{n}"}}"#))
-        .collect();
-    let text = "Next round on the photo labels is up on the new design with the tagged photos and their matched originals, as asked.\\n\\nOverview - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/overview-of-the-thing\\nMedia gallery - https://example.com/a/very/long/address/that/goes/on/for/a/while/and/then/some/more/of/it/media-gallery-of-the-thing\\n\\n- Everything rendered full-width under the photo, with nothing cut on the phone layouts now.\\n- Gallery tiles keep their before-and-after in a wide lightbox, and the labels sit over each one cleanly.\\n- Downloading 3x works where it did not before.\\n\\nAttached are desktop and phone screenshots plus mockups for the download page and the original photo page as well.";
-    let json = format!(r#"{{"version":1,"source":"Fixture feed","drafts":[{{"id":"{DRAFT}","conversation":"{DESIGN_REVIEW}","text":"{text}","attachments":[{}]}}]}}"#, files.join(","));
-    match Feed::parse(&json) {
-        Ok(feed) => feed,
-        Err(error) => panic!("the draft fixture is not a feed: {error}"),
-    }
+    Feed::parse(include_str!("../tests/fixtures/drafts/five-pictures.json")).expect("the draft fixture is not a feed")
 }
 
 fn pictures() -> Vec<Vec<u8>> {
@@ -122,25 +127,36 @@ fn started(width: u32, height: u32) -> Runtime<Teams> {
     rt
 }
 
-fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Action) {
+fn apply(window: &mut Option<Runtime<Teams>>, size: &mut (u32, u32), action: Action, bug: Option<&str>) {
     if let Action::Start { width, height } = action {
         *window = Some(started(width, height));
+        *size = (width, height);
+    }
+    if let Action::OpenGifs { width, height } = action {
+        *window = Some(gifs::open(width, height));
         *size = (width, height);
     }
     let Some(rt) = window.as_mut() else { return };
     let end = Mods { ctrl: true, cmd: true, ..Mods::default() };
     match action {
-        Action::Start { .. } => {}
+        Action::Start { .. } | Action::OpenGifs { .. } => {}
         Action::Resize { width, height } => {
             rt.set_viewport((width as f32, height as f32), 1.0);
             *size = (width, height);
         }
-        Action::InsertDraft => rt.update(|s, _| s.insert_suggestion_with_files(Pane::Main, DRAFT, pictures())),
+        Action::InsertDraft => rt.update(|s, _| {
+            s.insert_suggestion_with_files(Pane::Main, DRAFT, pictures());
+            if bug == Some(DROP_PICTURE) {
+                s.composer_mut(Pane::Main).staged.images.pop();
+            }
+        }),
         Action::Restart => rt.update(|s, _| s.forget_staged_as_a_restart_does(Pane::Main)),
         Action::FilesArrive => rt.update(|s, _| s.give_suggestion_files(Pane::Main, pictures())),
         Action::Paste { text } => rt.paste(text),
         Action::CaretToEnd => press(rt, Key::End, end),
         Action::CaretToStart => press(rt, Key::Home, end),
+        Action::SearchGifs { text } => press(rt, Key::Text(text), Mods::default()),
+        Action::GifReply { seq } => gifs::reply(rt, seq, bug),
     }
     settle(rt);
     // Half a second of the window drawing on, as it does on a desk.
@@ -163,16 +179,24 @@ fn snapshot(window: &Option<Runtime<Teams>>, size: (u32, u32)) -> Snap {
         asked: rt.find("suggested-change").is_some(),
         pane: rect(&|e| e.key.as_deref() == Some("pane-main")),
         field: rect(&|e| e.key.as_deref() == Some("scroll") && e.path.contains("composer")),
+        gifs: gifs::grid(rt, &elements),
     }
 }
 
-fn run(actions: Receiver<Action>, answers: Sender<Result<Snap, String>>) {
+fn run(actions: Receiver<Action>, answers: Sender<Result<Snap, String>>, bug: Option<String>) {
     let mut window: Option<Runtime<Teams>> = None;
     let mut size = (0, 0);
     for action in actions {
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            apply(&mut window, &mut size, action);
-            snapshot(&window, size)
+            let clip = bug.as_deref() == Some(CLIP_BOX) && matches!(action, Action::Resize { .. });
+            apply(&mut window, &mut size, action, bug.as_deref());
+            let mut snap = snapshot(&window, size);
+            // Simulate the measured field extending a point past the pane
+            // after a resize, without changing the app's layout code.
+            if clip && let (Some(pane), Some(field)) = (snap.pane, &mut snap.field) {
+                field[1] = pane[1] + pane[3] - field[3] + 1.0;
+            }
+            snap
         }));
         match done {
             Ok(snap) => {
@@ -199,12 +223,13 @@ impl Host for WindowHost {
     type Reply = Snap;
     type Snap = Snap;
 
-    fn open(&self, _ctx: &HostCtx) -> Result<Window, Failure> {
+    fn open(&self, ctx: &HostCtx) -> Result<Window, Failure> {
         let (to, actions) = channel();
         let (answers, from) = channel();
+        let bug = ctx.bug.clone();
         let thread = std::thread::Builder::new()
             .name("window".into())
-            .spawn(move || run(actions, answers))
+            .spawn(move || run(actions, answers, bug))
             .map_err(|error| Failure::assert("window-thread", format!("the window's thread did not start: {error}")))?;
         Ok(Window { to, from, snap: Snap::default(), thread: Some(thread) })
     }
@@ -251,7 +276,7 @@ impl Test for DraftBox {
             id: "draft-box".to_owned(),
             description: Some("A draft with five pictures in its box, across window sizes, a restart and the feed's files".to_owned()),
             max_steps: Some(10),
-            bug: None,
+            bug: Some(DROP_PICTURE.to_owned()),
             services: None,
             hosts: vec![HOST.to_owned()],
             concurrency: None,
@@ -301,10 +326,14 @@ impl Test for DraftBox {
     fn check(&self, w: &World<'_, Told>) -> Result<(), Failure> {
         let snap = &w.app::<Window>(HOST).snap;
         // The box is where it can be typed in, whatever stands over it.
-        if let (Some(pane), Some(field)) = (snap.pane, snap.field) {
-            if field[1] < pane[1] - 0.5 || field[1] + field[3] > pane[1] + pane[3] + 0.5 {
-                return Err(Failure::assert("box-in-pane", format!("the box {field:?} is outside its pane {pane:?} in a window of {:?}", snap.size)));
-            }
+        if !snap.started {
+            return Ok(());
+        }
+        let (Some(pane), Some(field)) = (snap.pane, snap.field) else {
+            return Err(Failure::assert("box-in-pane", format!("missing pane or composer in a window of {:?}", snap.size)));
+        };
+        if field[1] < pane[1] - 0.5 || field[1] + field[3] > pane[1] + pane[3] + 0.5 {
+            return Err(Failure::assert("box-in-pane", format!("the box {field:?} is outside its pane {pane:?} in a window of {:?}", snap.size)));
         }
         // A picture's token with no picture behind it would be sent as its
         // words: either the pictures are there, or the box knows it is owed
@@ -326,7 +355,7 @@ fn main() {
             *said = info.to_string();
         }
     }));
-    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox)];
+    let tests: Vec<Box<dyn ErasedTest>> = vec![Box::new(DraftBox), Box::new(gifs::GifSearch), Box::new(feed::DraftFeed)];
     if let Err(error) = serve_tests(tests) {
         eprintln!("tear host: {error}");
         std::process::exit(1);
