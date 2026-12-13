@@ -104,7 +104,8 @@ fn inline(v: &VideoPlayer, media: &Media, volume: f32, size: (f32, f32), t: &Loo
     let picture = picture(v, media, t).key("inline-video-picture").on_press(|s: &mut Teams| s.toggle_video());
     let bar = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .fill(Color::BLACK.alpha(0.55))
+        // Keep the dark kit’s track and time legible over bright frames.
+        .fill(Color::BLACK.alpha(0.85))
         // A press on the strip is its own, not the picture's.
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .child(controls(v.controls_state(), true, volume, t));
