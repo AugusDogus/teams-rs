@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, Skeleton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -258,7 +258,11 @@ fn action(label: &str, glyph: &'static rune::Icon) -> Button {
 /// The card's body before its answer is in: the facts box and the
 /// contact lines as bars where the text will be.
 fn skeleton(t: &Look) -> El {
-    let bar = |w: f32| row().gap(8.0).items_center().h(16.0).child(col().size(13.0, 13.0).radius(6.5).fill(t.overlay)).child(col().w(w).h(10.0).radius(5.0).fill(t.overlay));
+    // The default surface colour disappears against the glass card.
+    let placeholder = || Skeleton::new().color(t.kit.c.border_strong);
+    let bar = |w: f32| row().gap(8.0).items_center().h(16.0)
+        .child(placeholder().circle(13.0).build(&t.kit))
+        .child(placeholder().size(w, 10.0).build(&t.kit));
     let facts = col().key("profile-skeleton").mx(14.0).mt(10.0).px(12.0).py(8.0).gap(6.0).radius(8.0).fill(t.inset).child(bar(150.0)).child(bar(120.0));
     let contact = col().px(14.0).pt(10.0).gap(6.0).child(text("Contact").font(STRONG).color(t.text)).child(bar(180.0)).child(bar(110.0)).child(bar(140.0));
     col().child(facts).child(contact)

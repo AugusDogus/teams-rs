@@ -9,8 +9,8 @@
 //! (a kit Slider), a kit select or
 //! combobox, a kit button.
 
-use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -145,22 +145,9 @@ fn content(s: &Teams, page: SettingsPage, t: &Look, body: El) -> El {
     row().grow(1.0).min_w(0.0).h_full().child(el().w(1.0).h_full().fill(t.kit.c.border_muted)).child(column)
 }
 
-/// deadbolt's neutral banner (its `notice::banner`): a note in place on
-/// the Kit's first layer, edged in its base border, the info glyph before
-/// the words.
+/// Explain when settings apply only to this window.
 fn banner(t: &Look, key: &str, words: &str) -> El {
-    let k = &t.kit;
-    row()
-        .key(key)
-        .role("alert")
-        .w_full()
-        .padding(12.0)
-        .gap(10.0)
-        .radius(k.radius.md)
-        .fill(k.c.layer_01)
-        .box_shadow(rune::Shadow { spread: 1.0, color: k.c.border_base, ..rune::Shadow::default() })
-        .child(icon(&icons::INFO, 16.0).color(k.c.icon_muted).mt(2.0))
-        .child(text(words.to_owned()).font(k.ty.ui).color(k.c.text_strong).wrap().grow(1.0).min_w(0.0))
+    Callout::neutral().icon(&icons::INFO).description(words).role("alert").build(&t.kit).key(key)
 }
 
 /// A section: its `rows` in a bordered card on the Kit's base, 12 round,

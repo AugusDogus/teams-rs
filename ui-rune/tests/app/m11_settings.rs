@@ -331,6 +331,7 @@ fn every_page_draws_from_the_sidebars_gear_and_back_returns_to_the_chat() {
         assert!(rt.find(toggle.key()).is_some(), "{toggle:?}'s switch");
     }
     assert!(rt.find("settings-session-note").is_some(), "offline, the page says nothing is saved");
+    assert_eq!(element(&rt, "settings-session-note").role, "alert");
 
     tap(&mut rt, "settings-tab-appearance");
     assert_eq!(texts(&rt, "settings-title"), ["Appearance"]);
