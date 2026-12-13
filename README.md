@@ -1,164 +1,124 @@
-# teams-client
+<div align="center">
+  <img src="site/glass/chat.webp" alt="" width="112" height="95">
+  <h1>teams.rs</h1>
+  <p>A native Microsoft Teams client for Linux and macOS, written in Rust. Windows is in preview.</p>
+  <p><a href="https://teams.rs/">Try the demo</a> · <a href="#build--run">Build</a> · <a href="#connect-an-agent">MCP setup</a> · <a href="ui-rune/docs/app.md">App guide</a></p>
+  <a href="https://teams.rs/">
+    <picture>
+      <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/chat-dark-narrow.webp">
+      <source media="(max-width: 600px)" srcset="docs/media/chat-light-narrow.webp">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/media/chat-dark.webp">
+      <img src="docs/media/chat-light.webp" width="960" alt="Design review in teams.rs. A suggested edit highlights the words that would change, with a draft reply waiting below. Open the interactive demo.">
+    </picture>
+  </a>
+</div>
 
-A native Linux, macOS and Windows desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
-web stack). The desktop app in `ui-rune/` uses [Rune](https://github.com/anomalyco/rune)
-and Rune-kit.
+[Open the demo](https://teams.rs/) and send a message in **Design review**. Switch to the weekly calendar, open a channel thread or try a different theme. The demo runs the [Rune](https://github.com/anomalyco/rune) interface in your browser with sample conversations. You don't need a Microsoft account.
 
-It talks to the same middle-tier REST APIs the Teams web app uses. You sign in
-once through an embedded WebKit or WebView2 window. The app uses the login
-cookies to obtain a refresh token, mint access tokens, and call the APIs directly. No
-browser stays running, and no local proxy server is involved.
+On desktop, a browser window opens for Microsoft sign-in. The native app then connects directly to the same services Teams uses on the web.
 
-## Features
+## A few things to try
 
-- **Chat and channels** with a channel rail, conversation folders, pinned chats,
-  unread markers, presence, threaded replies, forwarding, and Teams links.
-- **Rich messages** with formatting, mentions, inline pictures, attachments,
-  reactions, emoji, and spelling suggestions. Send, edit, and delete from chat.
-- **Drafts** with a composer stash and an optional external draft feed. Review
-  suggestions before sending or applying an edit.
-- **Activity, search, and notifications** for finding conversations and messages
-  and keeping up with new activity.
-- **Calendar and calls** with agenda and grid views, meeting reminders,
-  audio, video, screen sharing, recordings, and transcripts.
-- **Appearance and controls** with light and dark themes, font options, and
-  configurable shortcuts.
+- **Put a reply aside.** Press <kbd>Ctrl</kbd> + <kbd>S</kbd> to stash a message with its files and mentions. Press it again in an empty composer to pick up where you left off.
+- **Answer a long message point by point.** Paste a quote, then type between the lines. Use <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> for plain text without quote formatting.
+- **Find a conversation.** Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search chats and messages. Follow a channel thread to see new replies in Activity.
+- **Go back to a meeting.** Join from the calendar, share a screen or record locally. Select a line in a local transcript to hear that part of the recording.
 
-See the [Rune app guide](ui-rune/docs/app.md) for UI behavior and known limits.
+Use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd> on macOS. You can change shortcuts in Settings.
 
-## Architecture
-
-```
-ui-rune/             Rune and Rune-kit UI, with its own workspace and lockfile
-crates/core/         Sign-in, token renewal, Teams and Graph APIs, push, and storage
-crates/model/        Shared view models for messages, chat, and calendar
-crates/call/         Call signaling, media, recordings, and transcripts
-crates/desktop/      Notifications and desktop integration
-crates/mcp/          Local MCP server, including mail drafts, filing and inbox rules
-crates/probes/       Headless API and media tools
-```
-
-### Auth flow
-
-The Teams web app is an MSAL public (SPA) client
-(`5e3ce6c0-2b1f-4285-8d4b-75ee78787346`). After interactive login it holds a
-refresh token and silently exchanges it for per-resource access tokens.
-
-We replicate the silent step:
-
-```
-POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token
-Origin: https://teams.cloud.microsoft            # required: SPA cross-origin redemption
-grant_type=refresh_token
-client_id=5e3ce6c0-2b1f-4285-8d4b-75ee78787346
-scope=<resource>/.default openid profile offline_access
-refresh_token=<rt>
-```
-
-The app saves each rotated refresh token. When a refresh token expires, the app
-tries silent sign-in with the saved login cookies. After a successful exchange,
-it saves any renewed cookies. If those cookies expire or Microsoft requires
-interaction, sign in again. Resource and endpoint details are in [API_NOTES.md](API_NOTES.md).
+<p align="center">
+  <a href="site/shots/calendar-week-ocean-light.webp"><img src="site/shots/calendar-week-ocean-light.webp" width="49%" alt="Weekly calendar in the Ocean theme, with a design review and overlapping meetings."></a>
+  <a href="site/shots/call-6-iris-dark.webp"><img src="site/shots/call-6-iris-dark.webp" width="49%" alt="A six-person stand-up in the Iris theme, with microphone, camera and sharing controls."></a>
+</p>
 
 ## Build & run
 
-Requires the Rust nightly toolchain pinned in `rust-toolchain.toml`.
-
-### Linux with Rune
-
-The build uses WebKitGTK and GTK 3 for sign-in and ALSA and PipeWire for media.
-On a configured build host, build and test with:
+Install [rustup](https://rustup.rs/) and the dependencies for your platform. The repository pins the [Rust nightly toolchain](rust-toolchain.toml). Clone it once, then run the commands below from the repository root.
 
 ```sh
-scripts/remote-build.sh --rune --release
-scripts/remote-build.sh --rune test
+git clone https://github.com/AugusDogus/teams-rs
+cd teams-rs
 ```
 
-Run `TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune`, or install a launcher
-and register the `msteams:` link handler with `scripts/install-desktop.sh`.
-Only one live copy can hold the lock for the saved session and cache.
-On first launch, use the Microsoft sign-in window to complete password and MFA
-prompts. To open it again explicitly, add `TEAMS_RUNE_SIGN_IN=1` to the command.
-Sign out from the profile menu to remove the saved session and login cookies.
+### Linux
 
-Render a synthetic offline fixture with:
+Install the development packages for GTK 3, WebKitGTK 4.1, ALSA, PipeWire and the other [Linux build dependencies](scripts/remote-build.Dockerfile). The package list uses Arch Linux names.
 
 ```sh
-scripts/rune-snap.sh /tmp/teams-chat.png --scene chat
+cargo build --release --locked --manifest-path ui-rune/Cargo.toml
+TEAMS_RUNE_LIVE=1 ui-rune/target/release/teams-rune
 ```
 
-### macOS and Windows with Rune
+Run [`scripts/install-desktop.sh`](scripts/install-desktop.sh) to add the launcher and register the `msteams:` link handler. Keep the binary in place. The launcher points to it.
 
-Build on the target platform with the [native packaging guide](ui-rune/docs/platforms.md).
-On macOS, run `scripts/bundle-macos.sh release` for an app and DMG.
-On Windows x64, run `python scripts/bundle-windows.py release` from a Visual
-Studio developer shell for a portable ZIP. Extract the entire ZIP before use.
-These packages start the live client when opened. The Linux instructions
-above and ordinary Cargo builds keep the existing opt-in launch behavior.
+### macOS
 
-Offline fixtures ran on Apple silicon and Intel Macs and under Wine with the cross-built
-Windows x64 ZIP. Native Windows runtime checks are still outstanding.
+On macOS 14 or later, follow the [Mac setup guide](ui-rune/docs/platforms.md#macos) for Xcode and Homebrew dependencies. Build on Apple silicon or Intel with `scripts/bundle-macos.sh release`. The app and DMG land in `ui-rune/target/release/`. Local builds are signed ad hoc and aren't notarized.
 
-### Shared crates and probes
+### Windows preview
 
-The root workspace builds the shared libraries and command-line tools.
-Run `scripts/remote-build.sh check --locked --all-targets` to check them,
-or `scripts/remote-build.sh test --locked` to run their tests. A plain
-`scripts/remote-build.sh --release` also builds the separate NVIDIA
-matting helper. Point `TEAMS_MATTING_NV` at its absolute path in
-`target/release/` to use it with Rune.
+Install the [Windows x64 dependencies](ui-rune/docs/platforms.md#windows-x64), then run `python scripts/bundle-windows.py release` in an x64 Visual Studio developer shell. Extract the entire ZIP before launching. The unsigned build has passed offline checks under Wine. Native Windows testing is still pending.
 
-### Headless auth/API check
+### Sign in
 
-`probe` exercises the auth + read paths without the GUI, given a refresh token
-and tenant id in files (kept out of the repo):
+Complete Microsoft's sign-in and MFA prompts in the window that opens. Your organization's sign-in policies still apply. Only one live copy can use the saved session at a time.
+
+Treat `session.json` and the saved login cookies like passwords. Choose **Sign out** in the profile menu to remove both. To open the sign-in window again on Linux, add `TEAMS_RUNE_SIGN_IN=1` to the launch command.
+
+## Connect an agent
+
+The desktop app runs a local [Model Context Protocol](https://modelcontextprotocol.io/) server while you're signed in. For example, you can ask an agent to prepare a meeting brief from your calendar, email and recent conversations.
+
+**Only approve a client you trust.** It can read chats, channels, calendars, mail, files and attachments, plus transcripts and screen-share frames from local recordings. It can also create and edit email drafts, attach local files, mark mail read or unread, move mail to folders or Deleted Items, and manage inbox rules. The server has no tool to send email or Teams messages.
+
+Use the URL in **Settings → Agents** if it differs from the default below.
+
+**Codex**
 
 ```sh
-scripts/remote-build.sh --locked --release -p teams-probes --bin probe
-TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 target/release/probe <refresh_token_file> <tenant_file> <user_object_id>
+codex mcp add teams --url http://127.0.0.1:7325/mcp
+codex mcp login teams
 ```
 
-## MCP server
-
-The desktop app serves MCP over Streamable HTTP on loopback while it runs.
-An approved agent can read chats, channels, calendar events, email,
-attachments and files. It can also list local recordings, read their
-transcripts and retrieve frames from recorded screen shares.
-
-Agents can create and edit email drafts, mark mail read or unread, move
-messages between folders (including Deleted Items) and manage inbox rules.
-The server has no tool to send email or Teams messages.
-
-An agent signs in once, the way MCP clients sign in to any HTTP server
-(OAuth with PKCE, the app being its own authorization server): add the URL
-to the client, start its sign-in, and a card in the app asks whether to let
-that agent in. The token it gets never expires and survives restarts of the
-app; Settings lists the agents let in, each with a Remove that revokes its
-token at once.
+**Claude Code**
 
 ```sh
-claude mcp add --transport http teams http://127.0.0.1:7325/mcp   # then /mcp in Claude Code to sign in
-codex mcp add teams --url http://127.0.0.1:7325/mcp && codex mcp login teams
-# opencode: {"type": "remote", "url": "http://127.0.0.1:7325/mcp"} under "mcp", then `opencode mcp auth teams`
+claude mcp add --transport http teams http://127.0.0.1:7325/mcp
 ```
 
-`TEAMS_MCP_PORT` moves the port.
+Run `/mcp` in Claude Code and sign in to `teams`.
 
-## Design & license
+**OpenCode**
 
-The icon files are Microsoft's own (`assets/branding`). Linux uses the Teams
-web app's PWA icons. The macOS icon is copied from `AppIcon.icns` in the native
-Microsoft Teams app (version `26004.403.4267.4118`), including its rounded
-background and Dock padding. The Microsoft Teams name and logo are Microsoft
-trademarks.
+Add `"teams": {"type": "remote", "url": "http://127.0.0.1:7325/mcp"}` under `mcp` in your configuration, then run `opencode mcp auth teams`.
 
-The visual design (graphite palette, sidebar with New/Search/Calendar action
-rows, collapse toggle, settings footer, message bubbles, composer) follows
-[Waku](https://github.com/egoist/waku). The color palette in `crates/model/src/theme/` is
-vendored and adapted from Waku. Because Waku is **GPL-3.0-only**, this project is
-also licensed **GPL-3.0-only** (see `LICENSE`).
+Check the client name on the approval card in teams.rs before choosing **Allow**. Access survives restarts and doesn't expire. Choose **Remove** in **Settings → Agents** to revoke it.
 
-## Notes
+## Development
 
-- `session.json` holds a live refresh token; treat it like a password.
-- The HAR used to design this is git-ignored and never committed.
+The [desktop app](ui-rune/) has its own Cargo workspace and lockfile. The [shared crates](crates/) handle sign-in, synchronization, calls, desktop integration and MCP. The [web demo](ui-rune/web/) builds the same UI with WebAssembly and sample data.
+
+- [App guide](ui-rune/docs/app.md) covers shortcuts, offline scenes and scripted UI tests.
+- [Platform guide](ui-rune/docs/platforms.md) covers packaging and offline checks on macOS and Windows.
+- [API notes](API_NOTES.md), [native calling](docs/native-calling.md) and [meeting notes](docs/meeting-notes.md) describe the protocols.
+
+<details>
+<summary>Run tests and render a chat without signing in</summary>
+
+```sh
+cargo test --locked
+cargo test --locked --manifest-path ui-rune/Cargo.toml
+cargo test --locked --manifest-path ui-rune/Cargo.toml --no-default-features
+```
+
+After a Linux release build, render a sample chat and its element tree with `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. For a separate Linux build host, see [`scripts/remote-build.sh`](scripts/remote-build.sh).
+
+Build the optional NVIDIA camera helper separately with `cargo build --release --locked -p teams-matting-nv`. Set `TEAMS_MATTING_NV` to the absolute path of `target/release/teams-matting-nv` to use it.
+
+</details>
+
+## License
+
+[GPL-3.0-only](LICENSE). The layout draws on [Waku](https://github.com/egoist/waku), and the [color palette](crates/model/src/theme/) adapts Waku's GPL-licensed palette.
+
+teams.rs is an independent project, unaffiliated with Microsoft. Microsoft Teams and its logo are Microsoft trademarks. The [desktop icons](assets/branding/) come from Microsoft's Teams web and macOS apps.
