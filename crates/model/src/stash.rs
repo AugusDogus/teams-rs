@@ -75,11 +75,11 @@ impl Stash {
         (self.entries.len() > Self::MAX_ENTRIES).then(|| self.entries.pop()).flatten()
     }
 
-    /// Recovery never evicts a saved message. Allow one extra entry for
-    /// an interrupted upload because a plain draft cannot hold its files.
+    /// Recovery never evicts a saved message. Each interrupted upload
+    /// needs its own entry because a plain draft cannot hold its files.
     pub fn try_recover(&mut self, entry: StashEntry) -> bool {
         let upload = !entry.pictures.is_empty() || !entry.files.is_empty();
-        if self.len() >= Self::MAX_ENTRIES + usize::from(upload) {
+        if !upload && self.len() >= Self::MAX_ENTRIES {
             return false;
         }
         self.entries.insert(0, entry);
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn only_one_recovered_upload_can_overflow_a_full_stash() {
+    fn a_full_stash_recovers_uploads_from_multiple_panes_without_evicting_messages() {
         let mut stash = Stash::default();
         for n in 0..Stash::MAX_ENTRIES {
             stash.push(entry(&n.to_string(), "words"));
@@ -185,9 +185,12 @@ mod tests {
         let saved = stash.clone();
         assert!(!stash.try_recover(entry("text", "words")));
         let upload = StashEntry { files: vec![file("upload.txt")], ..entry("upload", "") };
+        let second = StashEntry { pictures: vec![file("picture.png")], ..entry("second", "") };
         assert!(stash.try_recover(upload.clone()));
+        assert!(stash.try_recover(second.clone()));
         let mut restored: Stash = serde_json::from_slice(&serde_json::to_vec(&stash).unwrap()).unwrap();
-        assert!(!restored.try_recover(upload.clone()));
+        assert!(!restored.try_recover(entry("text", "words")));
+        assert_eq!(restored.take("second"), Some(second));
         assert_eq!(restored.take("upload"), Some(upload));
         assert_eq!(restored, saved);
         assert_eq!(restored.push(entry("new", "words")), Some(entry("0", "words")));
