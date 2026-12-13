@@ -120,7 +120,7 @@ pub fn view(s: &Teams) -> Option<El> {
         .children((p.mode != SearchMode::All).then(|| kbd(&["⌫"], "Back")))
         .child(kbd(&["Esc"], "Close"));
 
-    let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).w(560.0).max_h(460.0).radius(12.0))
+    let panel = chrome::overlay(&t, col().key("palette").role("dialog").label("Search").mt(90.0).mb(16.0).w(560.0).max_h(460.0).shrink().min_h(0.0).radius(12.0))
         .outline(1.0, -1.0, t.border)
         .clip_rounded(12.0)
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)

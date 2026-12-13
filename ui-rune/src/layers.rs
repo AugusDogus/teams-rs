@@ -382,7 +382,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::MattingSetup => None,
 
         // M14.
-        Layer::VideoPlayer => crate::video::layer_view(s),
+        Layer::VideoPlayer => crate::video::layer_view(s, size[1]),
         Layer::Recap => crate::recap::view(s, size),
     }
 }

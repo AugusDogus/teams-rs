@@ -12,6 +12,10 @@
 #   scripts/rune-snap-all.sh --prefs ui-rune/tests/fixtures/themes/t3-chat.json t3 chat
 #                                                 # drawn under a prefs.json
 #   scripts/rune-snap-all.sh --compare base bump  # which stills differ, and where
+#   scripts/rune-snap-all.sh --smoke              # quick headless layout checks
+#   scripts/rune-snap-all.sh --sweep              # every scene across sizes and scales
+#   scripts/rune-snap-all.sh --sweep thread meeting-chat  # only these scenes
+# Sweeps use --tree. A failure prints a command to render that exact case.
 # `--prefs FILE` (a path in the repo) is the fixtures' prefs.json for every
 # scene (TEAMS_SCENE_PREFS), so a theme, imported themes included, can be
 # chosen for the whole set; a scene that sets its own palette keeps it.
@@ -62,7 +66,7 @@ if [ "${1:-}" = --prefs ]; then
   [ -f "$ROOT/$PREFS" ] || { echo "rune-snap-all: no $PREFS in the repo (the path is the repo's, as the build syncs it)" >&2; exit 2; }
 fi
 if [ $# -lt 1 ]; then
-  echo "usage: scripts/rune-snap-all.sh [--prefs FILE] LABEL [SCENE...] | --compare LABEL_A LABEL_B" >&2
+  echo "usage: scripts/rune-snap-all.sh [--prefs FILE] LABEL [SCENE...] | --compare LABEL_A LABEL_B | --smoke | --sweep [SCENE...]" >&2
   exit 2
 fi
 LABEL="$1"
@@ -79,10 +83,17 @@ if [ -z "$HOST" ] || [ -z "$DIR" ]; then
   exit 2
 fi
 IMAGE="teams-build:$(sha256sum "$ROOT/scripts/remote-build.Dockerfile" | cut -c1-12)"
+ENVS="-e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1"
+if [ "$LABEL" = --sweep ] || [ "$LABEL" = --smoke ]; then
+  [ -z "$PREFS" ] || { echo "rune-snap-all: sweeps use the fixture preferences" >&2; exit 2; }
+  # Stream the checker so even a fresh checkout can test the last release
+  # without a sync. Read-only workspace, no network and no display.
+  ARGS="$(printf '%q ' "$LABEL" "$THEMES" "$@")"
+  exec ssh "$HOST" "docker run -i --rm --network none -v '$DIR':/work:ro -w /work $ENVS $IMAGE python3 -I -u - $ARGS" < "$ROOT/scripts/rune-sweep.py"
+fi
 # Under ui-rune/target, which the build's sync leaves alone. A prefs file
 # goes there too, so a set can be drawn under one the build didn't sync.
 OUT="ui-rune/target/rune-snap-all/$LABEL"
-ENVS="-e HOME=/tmp -e TEAMS_OFFLINE=1 -e TEAMS_NO_PERSIST=1 -e TEAMS_OBSERVER=1"
 if [ -n "$PREFS" ]; then
   ssh "$HOST" "mkdir -p '$DIR/ui-rune/target/rune-snap-all'"
   rsync -az "$ROOT/$PREFS" "$HOST:$DIR/ui-rune/target/rune-snap-all/$LABEL.prefs.json"

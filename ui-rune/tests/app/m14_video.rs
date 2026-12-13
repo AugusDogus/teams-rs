@@ -178,6 +178,20 @@ fn over_the_window_space_plays_and_pauses_whatever_button_was_pressed() {
 }
 
 #[test]
+fn a_short_window_keeps_the_video_and_playback_controls_on_screen() {
+    let (mut rt, clock) = playing(video_inline_fake(Duration::ZERO, false));
+    tap(&mut rt, "video-expand");
+    rt.set_viewport((720.0, 480.0), 1.25);
+    ticks(&mut rt, 3);
+    for key in ["video-dialog", "video-actions", "video-picture", "video-controls"] {
+        let [_, y, _, h] = element(&rt, key).rect;
+        assert!(y >= 0.0 && h > 0.0 && y + h <= 480.5, "{key} at {y} + {h}");
+    }
+    tap(&mut rt, "video-play");
+    assert!(clock.state().playing);
+}
+
+#[test]
 fn it_moves_over_the_window_and_escape_closes_it() {
     let (mut rt, _clock) = playing(video_inline_fake(Duration::from_secs(1), false));
     tap(&mut rt, "video-expand");

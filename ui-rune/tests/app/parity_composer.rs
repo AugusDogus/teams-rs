@@ -672,6 +672,36 @@ fn the_forward_dialog_lists_chats_as_rows_with_faces_and_says_what_to_do() {
 }
 
 #[test]
+fn forwarding_in_a_short_window_keeps_the_actions_and_selected_chat_visible() {
+    let mut rt = forwarding();
+    rt.set_viewport((720.0, 480.0), 1.25);
+    settle(&mut rt);
+    let check = |rt: &Runtime<Teams>| {
+        for name in ["forward-message-dialog", "forward-targets", "forward-cancel", "forward-send"] {
+            let [_, y, _, h] = element(rt, name).rect;
+            assert!(y >= 0.0 && h > 0.0 && y + h <= 480.5, "{name} at {y}, height {h}");
+        }
+    };
+    check(&rt);
+    let recipients = teams_rune::testing::keys(&rt, "forward-to-");
+    assert_eq!(recipients.len(), 6);
+    for id in recipients.iter().skip(1) {
+        key(&mut rt, rune::Key::Down);
+        let [_, top, _, height] = element(&rt, "forward-destinations").rect;
+        let selected = element(&rt, id);
+        let [_, y, _, h] = selected.rect;
+        assert!(selected.item_selected && y >= top - 0.5 && y + h <= top + height + 0.5,
+            "{id} at {y}, height {h} should be visible in {top} + {height}");
+    }
+    key(&mut rt, rune::Key::Enter);
+    check(&rt);
+    assert!(rt.state.composer(Pane::Forward).edit.focused);
+    rt.update(|s, _| s.composer_mut(Pane::Forward).set_text(&"A long note\n".repeat(12)));
+    settle(&mut rt);
+    check(&rt);
+}
+
+#[test]
 fn the_to_fields_keys_walk_pick_and_take_back() {
     let mut rt = forwarding();
     let first = teams_rune::testing::keys(&rt, "forward-to-");

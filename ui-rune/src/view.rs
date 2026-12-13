@@ -175,9 +175,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .children(crate::palette::view(s))
         .children(crate::calendar::find::view(s, &t))
         .children(crate::calendar::help::view(s, &t))
-        .children(crate::forward::view(s, &t))
+        .children(crate::forward::view(s, &t, height))
         .children(crate::layers::view(s, [width, height], call_menus, cx))
-        .children(crate::menus::field::view(s))
+        .children(crate::menus::field::view(s, [width, height]))
         .children(floating);
     let interaction = col().key("interaction-scope").w_full().h_full().child(interaction);
     let content = col().w_full().h_full().child(interaction)

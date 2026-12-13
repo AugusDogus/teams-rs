@@ -201,7 +201,7 @@ pub fn clock(ms: u64) -> String {
 /// it close it, the topmost layer first), Open in browser and Download as
 /// kit Buttons over the picture (the dialog has no header slots, G14),
 /// the controls under it; Space plays and pauses.
-pub fn layer_view(s: &Teams) -> Option<El> {
+pub fn layer_view(s: &Teams, height: f32) -> Option<El> {
     let v = s.ui.layers.video_player.as_ref().filter(|v| !v.inline)?;
     let t = Look::current();
     let k = &t.kit;
@@ -224,17 +224,22 @@ pub fn layer_view(s: &Teams) -> Option<El> {
         let download = button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file));
         actions = actions.child(chrome::keeps_focus(open.build(k).key("video-open"))).child(chrome::keeps_focus(download.build(k).key("video-dl")));
     }
-    let picture = col().key("video-picture").w_full().h(OVER_H).fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
+    // Leave the dialog header and margins outside the panel. Only the
+    // picture shrinks, keeping the actions and playback controls in reach.
+    let picture = col().key("video-picture").w_full().h(OVER_H).shrink().min_h(0.0)
+        .fill(Color::BLACK).child(picture(v, &s.m.read().media, &t)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
     let panel = col()
         .key("video-panel")
         .w_full()
+        .max_h((height - 32.0 - 50.0).max(0.0))
+        .child(actions)
         .child(picture)
         .child(controls(v.controls_state(), false, s.m.read().prefs.video_volume, &t));
     // The dialog's Close takes the keyboard as it opens (rune focuses a
     // modal's first control), and Space would press it: Space anywhere in
     // the dialog plays or pauses, as the GPUI app's player has it.
     let dialog = Dialog::new("video", v.title.clone(), Teams::dismiss_top_layer).width(960.0).keys(|s: &mut Teams, ev: &rune::KeyEvent| is_space(ev) && s.video_key());
-    Some(dialog.child(actions).child(panel).build(&t))
+    Some(dialog.child(panel).build(&t))
 }
 
 /// Space with no modifier that would make it a shortcut.

@@ -298,9 +298,9 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     let call_menus = if s.ui.layers.matting_setup.is_some() && s.call_popover().is_some() { std::mem::take(&mut floating) } else { Vec::new() };
     let interaction = root.children(call)
         .children(crate::palette::view(s))
-        .children(crate::forward::view(s, &t))
+        .children(crate::forward::view(s, &t, size[1]))
         .children(crate::layers::view(s, size, call_menus, cx))
-        .children(crate::menus::field::view(s))
+        .children(crate::menus::field::view(s, size))
         .children(floating);
     let content = col().w_full().h_full()
         .child(col().key("interaction-scope").w_full().h_full().child(interaction))

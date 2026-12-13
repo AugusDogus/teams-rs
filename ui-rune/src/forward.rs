@@ -139,19 +139,23 @@ impl Teams {
 
     /// The To field's own keys: Up and Down walk its matches, Backspace
     /// in the empty field takes the last pick back. Whether it took one.
-    fn forward_key(&mut self, ev: &KeyEvent) -> bool {
+    fn forward_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let mods = ev.mods;
         if mods.cmd || mods.ctrl || mods.shift || mods.alt || mods.logo {
             return false;
         }
         let query = self.ui.forward_query.text.clone();
-        let Some(count) = self.ui.forward.as_ref().map(|forward| self.forward_matches(forward).len()) else { return false };
+        let Some(matches) = self.ui.forward.as_ref().map(|forward| self.forward_matches(forward)) else { return false };
         let Some(forward) = self.ui.forward.as_mut().filter(|forward| !forward.sending) else { return false };
         match ev.key {
             Key::Up | Key::Down => {
+                let count = matches.len();
                 let at = forward.highlighted(&query, count);
                 forward.ix = if ev.key == Key::Down { (at + 1).min(count.saturating_sub(1)) } else { at.saturating_sub(1) };
                 forward.ix_query = query;
+                if let Some(chat) = matches.get(forward.ix) {
+                    tx.scroll_into_view_in("forward-destinations", format!("forward-to-{}", chat.id));
+                }
                 true
             }
             Key::Backspace if query.is_empty() => forward.targets.pop().is_some(),
@@ -263,7 +267,7 @@ fn face(s: &Teams, id: &str, title: &str, size: f32) -> El {
     }
 }
 
-pub fn view(s: &Teams, t: &Look) -> Option<El> {
+pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     let state = s.ui.forward.as_ref()?;
     let k = &t.kit;
     let ready = !state.targets.is_empty();
@@ -284,7 +288,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .text_style(k.ty.ui)
         .placeholder(if ready { "Add another chat or channel" } else { "Search chats and channels" })
         .on_edit(|s: &mut Teams| &mut s.ui.forward_query)
-        .on_key(|s: &mut Teams, key, _| s.forward_key(key))
+        .on_key(Teams::forward_key)
+        .on_change(|_: &mut Teams, tx| tx.scroll_to_instant("forward-destinations", 0.0, 0.0))
         .on_submit(|s: &mut Teams, _| s.forward_enter())
         .build(k)
         .key("forward-targets");
@@ -297,7 +302,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let listing = state.targets.is_empty() || !query.trim().is_empty();
     let mut list = col().key("forward-destinations").role("listbox").label("Chats and channels").mx(14.0).pt(4.0).gap(ROW_GAP);
     if listing {
-        list = list.h(MATCHES as f32 * (ROW_H + ROW_GAP) + 4.0);
+        list = list.h(MATCHES as f32 * (ROW_H + ROW_GAP) + 4.0)
+            .shrink().min_h(ROW_H + 4.0).scroll(ScrollSpec { stick_bottom: false });
     }
     let count = matches.len();
     for (ix, chat) in matches.iter().enumerate() {
@@ -414,16 +420,22 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .child(cancel)
         .child(submit);
     let to = field(t).child(to);
+    // Keep the header, actions and 16 pt outer margins in view. The
+    // results give way first, then a long note or many picks can scroll.
+    let fields = col().key("forward-fields").w_full()
+        .max_h((height - 32.0 - 50.0 - 54.0).max(0.0))
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(label("To", t))
+        .child(if state.sending { to.inert() } else { to })
+        .child(if state.sending { list.inert() } else { list })
+        .child(label("Message", t).pt(12.0))
+        .child(message)
+        .children(problem);
     Some(
         Dialog::new("forward-message", "Forward message", Teams::close_forward)
             .width(520.0)
             .keep()
-            .child(label("To", t))
-            .child(if state.sending { to.inert() } else { to })
-            .child(if state.sending { list.inert() } else { list })
-            .child(label("Message", t).pt(12.0))
-            .child(message)
-            .children(problem)
+            .child(fields)
             .child(footer)
             .floating(floating)
             .build(t),

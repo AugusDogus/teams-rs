@@ -171,7 +171,7 @@ impl EditKey {
 
 /// The menu, while open: rune_kit's Menu (`menus::kit_menu`), keyed
 /// `field` (its surface `field-menu`).
-pub fn view(s: &Teams) -> Option<El> {
+pub fn view(s: &Teams, [width, height]: [f32; 2]) -> Option<El> {
     let m = s.ui.menus.field_menu?;
     let field = m.field;
     let selected = s.field_selection(field).is_some();
@@ -185,7 +185,10 @@ pub fn view(s: &Teams) -> Option<El> {
         s.close_field_menu();
         tx.resolve_field_menu(None);
     };
-    Some(super::kit_menu_tx("field", Place::At(m.at.0, m.at.1), close, |menu| {
+    // After a resize the original pointer position may be outside the
+    // window. Give the kit an anchor it can flip the menu around.
+    let point = Place::At(m.at.0.clamp(0.0, width), m.at.1.clamp(0.0, height));
+    Some(super::kit_menu_tx("field", point, close, |menu| {
         let mut menu = menu.min_width(160.0);
         if let Some(native) = &s.ui.menus.native_field_menu {
             let mut has_spelling = false;

@@ -272,3 +272,18 @@ fn the_shortcuts_show_their_views() {
     ctrl(&mut rt, 'e');
     assert!(rt.state.ui.shell.filter.focused);
 }
+
+#[test]
+fn the_palette_keeps_its_keys_and_last_result_in_a_short_window() {
+    let mut rt = shown();
+    ctrl(&mut rt, 'k');
+    rt.set_viewport((720.0, 480.0), 1.25);
+    settle(&mut rt);
+    for _ in 1..rows(&rt).len() {
+        key(&mut rt, Key::Down);
+    }
+    let [_, top, _, height] = testing::element(&rt, "palette-keys").rect;
+    let [_, y, _, h] = testing::element(&rt, &lit(&rt)).rect;
+    assert!(top + height <= 480.5, "footer at {top} + {height}");
+    assert!(y + h <= top + 0.5, "last result at {y} + {h}, footer at {top}");
+}
