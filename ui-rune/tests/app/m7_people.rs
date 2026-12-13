@@ -130,17 +130,25 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     rt.update(move |s, _| s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone()));
     settle(&mut rt);
     assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Vivian Rhodes to the chat"));
-    tap_label(&mut rt, "radio", "Include recent history");
+    tap(&mut rt, "hist-count/value/input");
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::None));
     tap(&mut rt, "hist-count/stepper/increment");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(8)));
-    tap(&mut rt, "hist-count/value/input");
+    tap_label(&mut rt, "radio", "Include all chat history");
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::All));
+    press(&mut rt, Key::Text("14".to_owned()), Mods::default());
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(14)));
     let select_all = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), logo: cfg!(target_os = "macos"), ..Mods::default() };
     press(&mut rt, Key::Command('a'), select_all);
     press(&mut rt, Key::Text("400".to_owned()), Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(365)));
+    tap_label(&mut rt, "radio", "Don't include chat history");
+    tap_label(&mut rt, "radio", "Include recent history");
+    assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(7)));
     tap_label(&mut rt, "radio", "Include all chat history");
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::All));
     tap(&mut rt, "add-member-add");
@@ -175,6 +183,16 @@ fn my_avatar_opens_my_presence_and_each_choice_is_held() {
     settle(&mut rt);
     let draft = rt.state.ui.layers.duration_dialog.expect("the duration dialog");
     assert_eq!(draft.availability, "Busy", "the current status, else Busy");
+    for (key, label) in teams_rune::menus::AVAILABILITIES {
+        let [x, y, w, h] = testing::find_label(&rt, "radio", label).unwrap().rect;
+        let dot = format!("duration-dot-{key}");
+        let (cx, cy) = rt.find(&dot).unwrap_or_else(|| panic!("missing dot for {label}"));
+        assert!(cx > x && cx < x + w && (cy - (y + h * 0.5)).abs() < 1.0, "{label}");
+        tap(&mut rt, &dot);
+        assert_eq!(rt.state.ui.layers.duration_dialog.map(|d| d.availability), Some(key));
+    }
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.ui.layers.duration_dialog.map(|d| d.availability), Some("Available"));
     tap_label(&mut rt, "radio", "Do not disturb");
     tap_label(&mut rt, "radio", "Today");
     press(&mut rt, Key::Down, Mods::default());

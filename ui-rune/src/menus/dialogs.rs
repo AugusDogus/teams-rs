@@ -202,7 +202,7 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         .label("Chat history");
     let count = NumberField::new(history_days)
         .label("Days of chat history")
-        .disabled(!recent)
+        .select_all_on_focus(true)
         .range(1.0..=f64::from(MAX_HISTORY_DAYS))
         .integer()
         .allow_empty(false)
@@ -216,7 +216,7 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         })
         .build(k)
         .key("hist-count");
-    let days_label = text("Days of chat history").font(k.ty.ui).color(if recent { k.c.text_base } else { k.c.text_muted });
+    let days_label = text("Days of chat history").font(k.ty.ui).color(k.c.text_base);
     chrome::Dialog::new("add-member", format!("Add {} to the chat", t.shown(&d.person.display_name)), Teams::dismiss_top_layer)
         .description("How much of the chat's history should they see?")
         .width(440.0)

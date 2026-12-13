@@ -7,7 +7,7 @@
 //! Every choice is a write, through the gate; signing out is the live
 //! copy's alone ([`SignOut`]).
 
-use rune::{El, Tx, col, icon, row, text};
+use rune::{Align, El, Side, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, RadioGroup, RadioItem, TextInput};
 use teams_core::api::Change;
 
@@ -423,6 +423,16 @@ pub fn duration_view(draft: &DurationDraft) -> El {
             }
         }));
     }
+    // Styled RadioItem takes text only. Anchor a decorative mark inside
+    // each row so the radio still owns clicks and keyboard navigation.
+    // The kit keys both groups item0, item1, ... so keep Status first.
+    let dots = AVAILABILITIES.into_iter().enumerate().map(|(i, (key, _))| {
+        crate::people::dot(Some(key), 8.0, &t)
+            .key(format!("duration-dot-{key}"))
+            .anchored(format!("item{i}"), Side::Right, Align::Center, -32.0)
+            .a11y_hidden()
+            .inert()
+    });
     let mut durations = RadioGroup::new().label("Reset status after");
     for choice in PresenceDuration::CHOICES {
         durations = durations.item(RadioItem::new(choice.label(), draft.reset_after == choice).on_select(move |s: &mut Teams| {
@@ -436,8 +446,8 @@ pub fn duration_view(draft: &DurationDraft) -> El {
     let done = Button::new("Done").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after)).build(k).key("duration-done");
     chrome::Dialog::new("duration", "Set status duration", Teams::dismiss_top_layer)
         .width(440.0)
-        .child(row().w_full().px(16.0).gap(16.0).items_start()
-            .child(statuses.build(k).key("duration-status").grow(1.0))
+        .child(row().w_full().px(16.0).gap(72.0).items_start()
+            .child(statuses.build(k).key("duration-status").grow(1.0).children(dots))
             .child(durations.build(k).key("duration-for").grow(1.0)))
         .child(super::dialogs::actions(vec![cancel, done]))
         .build(&t)
