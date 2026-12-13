@@ -2,6 +2,15 @@
 
 2026-10-30. How the rune window (`ui-rune/`, package `teams-rune`) looks, moves and takes the keyboard in rune-kit's look, and what it stands in for where rune-kit falls short. Modelled on deadbolt's `docs/app.md`. The plan was `~/work/teams-rune-notes/kit-plan.md` (its "Decisions (2026-10-30)" section won over its earlier ones); this file says what the window does now. A change to the window's look, motion or keys updates its row here, and a new stand-in gets a Rune gaps row.
 
+## Native desktop builds
+
+See [macOS and Windows](platforms.md) for packaging, offline checks, permissions,
+and current limits. On these desktops Rune keeps the system window frame.
+Keyboard commands use Command on macOS and Ctrl on Windows and Linux. The
+calendar help uses the same shortcut labels as the rest of the window.
+The Microsoft sign-in browser and system screen picker use native APIs
+because they require the platform's browser profile and sharing consent.
+
 ## Guarded live check
 
 Use Rune's headless tests and `--script`, `--tree`, and `--snap` for UI

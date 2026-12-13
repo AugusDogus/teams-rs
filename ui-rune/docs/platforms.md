@@ -1,0 +1,183 @@
+# Rune on macOS and Windows
+
+Use the repository's pinned nightly Rust toolchain and the lockfile in
+`ui-rune`. Run the commands below from the repository root on a build host.
+The packaging commands write local files in Cargo's target directory.
+They do not install the app or change the default Teams link handler.
+
+Both packages enable `desktop-launch` so a normal Finder or Explorer launch
+can sign in. They take the same exclusive live lock as other builds.
+An explicit `TEAMS_RUNE_LIVE=0` or `TEAMS_OBSERVER=1` requests an observer.
+An observer can read the service. Use the offline scene commands below for
+testing. Headless runs and scenes never claim the live instance. A guarded
+canary still needs the [explicit live settings](app.md#guarded-live-check).
+
+## macOS
+
+Build on macOS 14 or newer with Xcode selected, Swift, Python 3, CMake,
+pkg-config, Meson, Ninja, and dav1d. Build on each target architecture.
+
+```sh
+brew install cmake pkg-config meson ninja dav1d
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
+scripts/bundle-macos.sh --rune release
+```
+
+The output under `ui-rune/target/release` includes `Teams Rune.app`, a DMG,
+and its SHA-256 checksum. Use `debug --dmg` for a development image. The
+packager checks each bundled library's architecture and minimum OS. If a
+Homebrew bottle requires a newer OS, build the dependency from source with
+the deployment target above. For example, from a verified dav1d 1.5.4 source
+tree in a separate build directory, with the source at `dav1d-1.5.4`, run
+
+```sh
+meson setup dav-build dav1d-1.5.4 --prefix="$PWD/deps" --buildtype=release -Denable_tests=false -Denable_tools=false
+ninja -C dav-build install
+export PKG_CONFIG_PATH="$PWD/deps/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+```
+
+Return to the repository and rerun packaging. The build signs the nested
+binaries and app ad hoc and verifies the DMG. Distribution outside the build
+machine requires an appropriate signing and notarization workflow. Keep
+Gatekeeper and quarantine enabled.
+
+Launch the bundle for notification authorization, Dock identity and
+`msteams:` URLs. Sign-in uses the WKWebView helper. Calls use AVFoundation,
+the system camera and microphone permissions and ScreenCaptureKit's source
+picker. Apple silicon uses Metal for transcription. The Intel path uses CPU
+transcription and Vision segmentation. The session and cache are shared with
+the macOS GPUI build.
+
+## Windows x64
+
+Use Windows 11 x64, Microsoft Edge WebView2 Evergreen Runtime, the current
+Visual C++ x64 redistributable and Media Foundation (Media Feature Pack on
+N editions). Build in an x64 Visual Studio developer shell with the C++ tools,
+Windows SDK including `rc.exe`, Python 3.11+, CMake, Ninja, NASM, Perl and
+pkg-config. Use a short writable checkout path. The full build needs a static
+x64 dav1d library from the same toolchain. With a verified dav1d source tree,
+Meson and Ninja, for example, run in PowerShell
+
+```powershell
+meson setup dav-build dav1d-1.5.4 --prefix="$PWD/deps" --libdir=lib --buildtype=release -Ddefault_library=static -Denable_tests=false -Denable_tools=false
+ninja -C dav-build install
+$env:PKG_CONFIG_PATH = "$PWD/deps/lib/pkgconfig"
+$env:DAV1D_STATIC = "1"
+```
+
+Run from the repository root
+
+```powershell
+python scripts/bundle-windows.py release
+```
+
+Extract the ZIP under `ui-rune/target/x86_64-pc-windows-msvc/release` into
+a user-controlled directory. Keep all its DLLs beside `teams-rune.exe`.
+The script embeds the icon, version, per-monitor DPI and non-elevated
+manifest. It checks PE architecture, the GUI subsystem and ZIP integrity
+and writes a SHA-256 file. It does not sign the executable. Keep SmartScreen,
+Defender and organizational execution policies enabled.
+
+MSVC takes Dawn, DXC and DXIL from the exact ONNX Runtime bundle Cargo
+linked. A trusted x64 SDK pair can be specified with `--dxc-dir`.
+`--no-calls` omits the media stack including in-app video playback.
+Without DXC Rune can use the system shader compiler. The portable app
+uses WebView2 InPrivate for interactive sign-in, keeps state in the local
+AppData profile and marks completed downloads as Internet files before
+publishing them. Use a Downloads directory that supports NTFS streams.
+Live launches register the notification identity for the current user.
+Notification clicks work while the app is running. The app accepts Teams
+URLs on the command line and forwards them to the live window. The ZIP
+leaves protocol registration to the user or their administrator.
+
+For MinGW, pass `--target x86_64-pc-windows-gnu`. Use a matching MinGW-w64
+toolchain with GCC, G++, windres and objdump on PATH. When cross-compiling
+from Linux, also install the Rust target, cross-build dav1d with a Meson
+Windows cross file, and set the target-specific pkg-config path.
+
+```sh
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+export PKG_CONFIG_ALLOW_CROSS=1
+export PKG_CONFIG_LIBDIR_x86_64_pc_windows_gnu=/path/to/windows-dav1d/lib/pkgconfig
+python3 scripts/bundle-windows.py release --target x86_64-pc-windows-gnu
+```
+
+The GNU package includes the WebView2 loader and imported MinGW runtime
+libraries. It uses the usual Teams segmentation by default. The optional
+WebGPU matting fallback on GNU requires a compatible ONNX Runtime DLL
+with WebGPU and its dependencies beside the executable. The pinned
+ort-sys distribution ships Windows prebuilts only for MSVC.
+
+## Responsiveness and lifetime
+
+The Windows build uses Rune's opaque native frame and its default first
+frame, adapter selection, presentation, idle timer and occlusion behavior.
+It does not request a global timer resolution, force a discrete GPU or
+disable security checks. Check these defaults again when updating Rune.
+The [Windows performance notes](https://lukeparker.dev/your-app-feels-awful-on-windows/)
+describe the startup and frame pacing issues to watch for.
+
+Both windows share the launch font selection. Online font enumeration,
+notification audio loading and decoding, download preparation, device lists
+in Settings and in-call menus, and transcript prefetch reads run off the UI
+thread. The live windows share an ordered
+writer for drafts, settings and conversation snapshots. Reopening a chat
+uses the pending snapshot until the write completes. Shutdown drains the
+writer before releasing the live lock. A cold start and opening an uncached
+conversation can still synchronously read local state. Pre-join and camera
+preview still look up the current device before opening it. A full write
+queue can delay the caller.
+
+Windows calls use WASAPI, Media Foundation and a Rust AEC3 implementation
+on the encode thread. The latter has no residual echo probability for the
+extra speech veto. Screen sharing uses Windows Graphics Capture with the
+system picker and visible border. The capture worker reuses a staging
+texture, limits readback to 15 fps, and caps output at 1920 by 1080. Quit
+stops video producers and waits for submitted video work before exit.
+
+## Offline verification
+
+On an isolated test host, run the locked Rune suite with and without calls.
+The tests that deliberately write to scratch storage require an isolated
+test profile. For standalone fixture runs set all three safety flags.
+Use the actual packaged binary, with a writable scratch directory for output.
+
+```sh
+cargo test --locked --manifest-path ui-rune/Cargo.toml
+cargo test --locked --manifest-path ui-rune/Cargo.toml --no-default-features
+export TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1
+app="ui-rune/target/release/Teams Rune.app/Contents/MacOS/teams-rune"
+"$app" --scene chat --snap chat.png --tree chat.json
+"$app" --scene call-video --snap call.png
+```
+
+```powershell
+$env:TEAMS_OFFLINE = "1"
+$env:TEAMS_NO_PERSIST = "1"
+$env:TEAMS_OBSERVER = "1"
+Start-Process -Wait -FilePath ".\Teams Rune\teams-rune.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
+Start-Process -Wait -FilePath ".\Teams Rune\teams-rune.exe" -ArgumentList "--scene call-video --snap call.png"
+```
+
+From the repository root, the following arguments also exercise typing,
+mention completion, pasting a picture and choosing a file. At `mark:draft`
+the composer should show Clara Whitmore, a picture and a JSON file. At
+`mark:end` the message stays pending because the scene has no network.
+
+```sh
+"$app" --scene compose --script ui-rune/tests/fixtures/scripts/composer.json --at mark:draft --size 1100x760 --fps 10 --snap draft.png
+```
+
+The Apple silicon app ran these scenes on macOS. The Windows GNU ZIP ran
+them in an isolated Wine container. The Windows tests used one test thread
+per process, with the integration suite split across processes. A parallel
+run in one process aborted in `windows-core` under Wine. The cause is
+unconfirmed. The Wine filesystem exercised refusal of unmarked downloads.
+Verify successful zone tagging on NTFS on Windows.
+
+Native Windows and MSVC builds, Intel Mac runs, live authentication,
+notification clicks, hardware calls and capture consent remain unverified.
+Before distribution, test these with dedicated accounts. Check first frame
+time, minimize and restore, monitor DPI changes, idle GPU use and resource
+cleanup after repeated calls on the intended hardware.

@@ -1,13 +1,13 @@
 # teams-client
 
-A native Linux and macOS desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
+A native Linux, macOS and Windows desktop client for Microsoft Teams (the new `teams.cloud.microsoft`
 web stack). The [Rune](https://github.com/anomalyco/rune) app in `ui-rune/` is the
 focus of development. The original [GPUI](https://github.com/zed-industries/zed)
 app remains available as a fallback.
 
 It talks to the same middle-tier REST APIs the Teams web app uses. You sign in
-once through an embedded WebKit window; the app captures login cookies and uses
-them to obtain a refresh token, mint access tokens, and call the APIs directly. No
+once through an embedded WebKit or WebView2 window. The app uses the login
+cookies to obtain a refresh token, mint access tokens, and call the APIs directly. No
 browser stays running, and no local proxy server is involved.
 
 ## Features
@@ -88,6 +88,18 @@ Render a synthetic offline fixture with:
 ```sh
 scripts/rune-snap.sh /tmp/teams-chat.png --scene chat
 ```
+
+### macOS and Windows with Rune
+
+Build on the target platform with the [native packaging guide](ui-rune/docs/platforms.md).
+On macOS, run `scripts/bundle-macos.sh --rune release` for an app and DMG.
+On Windows x64, run `python scripts/bundle-windows.py release` from a Visual
+Studio developer shell for a portable ZIP. Extract the entire ZIP before use.
+These packages start the live client when opened. The Linux instructions
+above and ordinary Cargo builds keep the existing opt-in launch behavior.
+
+Offline fixtures ran on Apple silicon and under Wine with the cross-built
+Windows x64 ZIP. Native Windows runtime checks are still outstanding.
 
 ### GPUI fallback on Linux
 
