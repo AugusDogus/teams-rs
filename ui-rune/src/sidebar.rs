@@ -2,7 +2,7 @@
 //! profile and navigation footer, matching the GPUI shell.
 
 use rune::{El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
 use teams_model::AppView;
 use teams_model::keymap::Command;
 
@@ -174,14 +174,16 @@ fn footer(s: &Teams, t: &Look) -> El {
         } else {
             el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.sidebar)
         }.key("me-presence").pin(None, None, Some(-2.0), Some(-2.0)));
-    let name = t.name(&me.name).color(t.sidebar_text).font(t.kit.ty.ui_medium).truncate();
-    let profile = t.kit.interactive(row().key("me-avatar").grow(1.0).min_w(0.0).h(40.0).pl(8.0).pr(2.0)
-        .gap(10.0).items_center().radius(t.kit.radius.md))
-        .role("button").label(format!("{}, {status}", t.shown(&me.name))).help("Your status")
+    let name = t.name(&me.name);
+    let availability = (status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary).truncate());
+    let profile = Button::new(format!("{}, {status}", t.shown(&me.name)))
+        .variant(ButtonVariant::Ghost)
+        .help("Your status")
+        .leading(face.shrink_by(0.0))
+        .label_with(move |font, ink| col().grow(1.0).min_w(0.0).child(name.font(font).color(ink).truncate()).children(availability))
         .on_press(|s: &mut Teams| s.open_presence_menu())
-        .child(face.shrink_by(0.0))
-        .child(col().min_w(0.0).child(name)
-            .children((status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary))));
+        .build(&t.kit)
+        .key("me-avatar").grow(1.0).min_w(0.0).h(40.0).focusable(false);
     let bell = nav_button(s, t, "open-activity", &icons::component::BELL, "Activity", Command::ViewActivity, AppView::Activity)
         .children((s.unread_badge_count() > 0 || s.ringing_alert_count() > 0).then(|| {
             el().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(2.0, t.sidebar)

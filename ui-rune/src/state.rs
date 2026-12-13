@@ -492,10 +492,10 @@ impl Teams {
         } else {
             crate::threads::with_followed_rows(std::mem::take(&mut m.sidebar.rows), follows, open.as_deref(), now)
         };
-        // Drafts head your own list and the unread one, never a team's
-        // channels (the GPUI app's `with_drafts`).
-        if m.sidebar.shown_team(&m.prefs).is_none() || !listed.1.trim().is_empty() {
-            let drafts = m.compose.suggested.sidebar_rows(&m.sidebar, &listed.1.to_lowercase());
+        // Drafts head your own list and the unread one. A filter lists
+        // matching conversations without a second row for their drafts.
+        if listed.1.is_empty() && m.sidebar.shown_team(&m.prefs).is_none() {
+            let drafts = m.compose.suggested.sidebar_rows(&m.sidebar);
             m.sidebar.rows.splice(0..0, drafts);
         }
         m.sidebar.listed = listed;

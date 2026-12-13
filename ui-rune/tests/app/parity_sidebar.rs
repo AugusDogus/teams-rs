@@ -116,6 +116,10 @@ fn the_open_channel_is_bright_under_its_team_and_names_share_a_column() {
     // The glyphs share a slot, whichever they are.
     let (hash, lock) = (part(&rt, &format!("ch-{ENGINEERING}"), "channel-glyph").rect, part(&rt, &format!("ch-{ROTA}"), "channel-glyph").rect);
     assert_eq!((hash[0], hash[2]), (lock[0], lock[2]), "a hash's slot and a lock's");
+    // Both kinds of row leave two points between 32 pt targets.
+    for row in [format!("t-{ENGINEERING}"), format!("ch-{ENGINEERING}")] {
+        assert_eq!(testing::element(&rt, &row).rect[3], 34.0, "{row}");
+    }
 }
 
 // S23: in a team's own list a channel starts at the list's edge.
@@ -236,6 +240,29 @@ fn a_drafted_chat_shows_its_own_face_a_channel_its_hash_and_a_stranger_the_noteb
     assert!(part_of(&rt, &row(STRANGER), "draft-tile").is_some(), "the notebook's tile for a chat not listed");
     assert!(!texts_in(&rt, &row(STRANGER)).contains(&"#".to_owned()));
     assert!(texts_in(&rt, &row(STRANGER)).contains(&"A chat not in the sidebar".to_owned()));
+}
+
+#[test]
+fn filtering_chats_hides_the_drafts_section_until_the_filter_clears() {
+    use rune::{Key, Mods};
+    let mut s = testing::fixtures();
+    let feed = serde_json::json!({ "version": 1, "source": "Fixture feed", "drafts": [
+        { "id": "d-chat", "conversation": DESIGN_REVIEW, "text": "Thursday works for me." },
+        { "id": "d-other", "conversation": MIRA, "text": "Design looks good." },
+    ]});
+    s.receive_draft_feed(teams_model::suggested::Feed::parse(&feed.to_string()).expect("the feed parses"));
+    let mut rt = shown(s);
+    assert!(rt.find("h-__drafts").is_some());
+    testing::press(&mut rt, Key::Command('e'), super::PRIMARY);
+    testing::press(&mut rt, Key::Text("design".into()), Mods::default());
+    assert_eq!(rt.state.filter_highlight().as_deref(), Some(DESIGN_REVIEW));
+    assert!(rt.find(&format!("c-{DESIGN_REVIEW}")).is_some());
+    assert!(rt.find("h-__drafts").is_none());
+    assert!(testing::keys(&rt, "draft-").is_empty());
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    for id in [DESIGN_REVIEW, MIRA] {
+        assert!(rt.find(&format!("draft-{id}")).is_some());
+    }
 }
 
 // S16: no two tiles of the rail show the same letters, and a tile's count
@@ -361,6 +388,27 @@ fn a_team_s_name_heads_only_its_own_list() {
     assert!(rt.find("sidebar-team").is_none() && rt.find("mini-month").is_some(), "the month is under your own space");
 }
 
+#[test]
+fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
+    let mut s = testing::fixtures();
+    s.drag_sidebar(280.0, -60.0);
+    s.m.write().me = testing::fixture_me();
+    s.m.write().people.mine = Some("DoNotDisturb".into());
+    let mut rt = shown(s);
+    let profile = testing::element(&rt, "me-avatar");
+    let footer = testing::element(&rt, "sidebar-footer");
+    let activity = testing::element(&rt, "open-activity");
+    let settings = testing::element(&rt, "open-settings");
+    assert_eq!(profile.label.as_deref(), Some("Theo Hartley, Do not disturb"));
+    assert!(profile.rect[0] + profile.rect[2] <= activity.rect[0]);
+    assert!(settings.rect[0] + settings.rect[2] <= footer.rect[0] + footer.rect[2]);
+    let dot = part(&rt, "me-avatar", "me-presence");
+    assert!(dot.rect[0] > profile.rect[0] && dot.rect[0] + dot.rect[2] < activity.rect[0]);
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    assert!(rt.find("presence-menu").is_some());
+}
+
 // S14: a scrolled list keeps its context: the section scrolled past is
 // pinned over it, a hairline ends the rows cut by what is above, and a
 // shade stands at its foot while rows go on.
@@ -414,11 +462,12 @@ fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
     use teams_model::calendar::CalView;
     let mut s = testing::calendar::shown(CalView::WorkWeek);
     s.m.write().prefs.calendar_agenda_open = Some(true);
+    s.drag_sidebar(280.0, -60.0);
     // The customer call, three minutes off (the fixtures' clock reads 10:20).
     let soon = |h: u32, m: u32| testing::calendar::today().and_hms_opt(h, m, 0).and_then(|t| t.and_local_timezone(chrono::Local).single()).expect("a local time");
     for e in s.m.write().calendar.events.iter_mut() {
         match e.id.as_str() {
-            "fx-ev-customer" => (e.start, e.end) = (Some(soon(10, 23)), Some(soon(11, 0))),
+            "fx-ev-customer" => (e.start, e.end) = (Some(soon(10, 23)), Some(soon(12, 30))),
             // An invitation not answered yet.
             "fx-ev-interview" => e.response = Some("NotResponded".into()),
             _ => {}
@@ -440,6 +489,10 @@ fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
     assert!(customer.join.is_some() && !customer.now, "{customer:?}");
     let join = part(&rt, "agenda-event-fx-ev-customer", "agenda-join-fx-ev-customer");
     assert_eq!(join.label.as_deref(), Some("Join Customer call"));
+    let trigger = part(&rt, "agenda-event-fx-ev-customer", "trigger");
+    assert!(trigger.rect[0] + trigger.rect[2] <= join.rect[0], "Join has its own press target");
+    let time = rt.elements().into_iter().find(|e| e.path.starts_with(&trigger.path) && e.text.as_deref() == Some("10:23 AM – 12:30 PM")).expect("the whole time");
+    assert!(time.rect[0] + time.rect[2] <= trigger.rect[0] + trigger.rect[2], "the time stays clear of Join");
     // A meeting hours off has none.
     assert!(item("fx-ev-office").join.is_none());
     assert!(part_of(&rt, "agenda-event-fx-ev-office", "agenda-join-fx-ev-office").is_none());
@@ -454,16 +507,34 @@ fn the_agenda_says_now_marks_answers_groups_overlaps_and_offers_join() {
     assert!(office.in_conflict && interview.in_conflict && interview.conflict.is_none());
     // So do Pairing and the customer call moved onto it; Thursday's
     // planning stands alone.
-    assert_eq!(pairing.conflict.as_deref(), Some("2 overlapping · 10:00 – 11:00 AM"));
+    assert_eq!(pairing.conflict.as_deref(), Some("2 overlapping · 10:00 AM – 12:30 PM"));
     assert!(customer.in_conflict && !item("fx-ev-planning").in_conflict);
-    // An all-day meeting over several days is on each, every row its own.
-    let offsite = testing::keys(&rt, "agenda-event-fx-ev-offsite");
-    assert!(offsite.len() >= 2 && offsite.iter().collect::<std::collections::HashSet<_>>().len() == offsite.len(), "{offsite:?}");
-    // A row opens its meeting.
+    // The offsite covers Thursday and Friday, with one row on Thursday.
+    assert_eq!(testing::keys(&rt, "agenda-event-fx-ev-offsite"), ["agenda-event-fx-ev-offsite"]);
+    assert_eq!(item("fx-ev-offsite").heading.as_deref(), Some("Tomorrow · Thu, Oct 29"));
+    // Join acts without opening the meeting's details.
     let mut rt = rt;
+    tap(&mut rt, "agenda-join-fx-ev-customer");
+    assert_eq!(rt.state.notice_text(), Some(teams_rune::Held::Offline.notice("Joining a meeting").as_str()));
+    assert!(rt.state.ui.layers.event_modal.is_none() && rt.state.ui.layers.event_flyout.is_none());
+    // A row opens its meeting.
     tap(&mut rt, "agenda-event-fx-ev-pairing");
     settle(&mut rt);
     assert!(rt.state.ui.layers.event_modal.is_some() || rt.state.ui.layers.event_flyout.is_some(), "the meeting opens");
+}
+
+#[test]
+fn an_all_day_event_already_underway_appears_once_at_the_start_of_the_agenda() {
+    let mut s = testing::calendar::shown(teams_model::calendar::CalView::WorkWeek);
+    let mut model = s.m.write();
+    model.calendar.events.retain(|e| e.id == "fx-ev-offsite");
+    let event = model.calendar.events.first_mut().expect("offsite");
+    event.start = event.start.map(|start| start - chrono::Duration::days(2));
+    drop(model);
+    let items = s.agenda_items();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].id, "fx-ev-offsite");
+    assert_eq!(items[0].heading.as_deref(), Some("Today"));
 }
 
 // S22: another week's agenda is headed "Agenda" with its days, and says

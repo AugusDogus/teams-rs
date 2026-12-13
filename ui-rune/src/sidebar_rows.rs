@@ -208,7 +208,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                 let menu_id = id.clone();
                 let team = t
                     .kit
-                    .interactive(row().w_full().h(36.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
+                    .interactive(row().w_full().h(32.0).px(6.0).gap(6.0).items_center().radius(t.kit.radius.md))
                     .child(chevron(&t, expanded))
                     .child(avatar::team_square(&letters, &id))
                     .child(label)
@@ -219,7 +219,7 @@ fn build_row(s: &Teams, i: usize) -> El {
                         s.toggle(&id, false);
                         tx.instant();
                     });
-                slot(38.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
+                slot(34.0, team).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Team, unread, p, tx))
             })
         }
         SideRow::Conv(chat) => {
@@ -254,7 +254,7 @@ fn build_row(s: &Teams, i: usize) -> El {
             let (id, menu_id, unread) = (chat.id.clone(), chat.id.clone(), chat.unread);
             memo(key, &line, || {
                 let channel = channel_row(&t, &line).on_press(move |s: &mut Teams, tx: &mut Tx| s.open_from_sidebar(&id, tx));
-                slot(32.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
+                slot(34.0, channel).on_secondary_press(move |s: &mut Teams, p, tx| row_menu(s, &menu_id, MenuTarget::Channel, unread, p, tx))
             })
         }
         SideRow::Draft(draft) => {
@@ -600,7 +600,7 @@ fn channel_row(t: &Look, line: &ConvLine) -> El {
     .key("row-title");
     let row = row()
         .w_full()
-        .h(30.0)
+        .h(32.0)
         .pl(if line.listed { 22.0 } else { 10.0 })
         .pr(10.0)
         .gap(8.0)

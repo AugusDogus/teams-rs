@@ -98,24 +98,16 @@ impl Suggested {
         })
     }
 
-    pub fn sidebar_rows(&self, sidebar: &crate::state::Sidebar, filter: &str) -> Vec<SideRow> {
+    pub fn sidebar_rows(&self, sidebar: &crate::state::Sidebar) -> Vec<SideRow> {
         let Some(feed) = &self.feed else { return Vec::new() };
         let mut rows: Vec<DraftRowVm> = Vec::new();
         for draft in feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)) {
-            let chat = sidebar.find(&draft.conversation);
-            // (Hidden words are not found by either: a match would tell of them.)
-            if !filter.is_empty()
-                && !chat.is_some_and(|chat| chat.title.to_lowercase().contains(filter))
-                && (self.hidden || !draft.summary().to_lowercase().contains(filter))
-            {
-                continue;
-            }
             if let Some(row) = rows.iter_mut().find(|row| row.conversation == draft.conversation) {
                 row.count += 1;
             } else {
                 rows.push(DraftRowVm {
                     conversation: draft.conversation.clone(),
-                    chat: chat.cloned(),
+                    chat: sidebar.find(&draft.conversation).cloned(),
                     line: if self.hidden { "Suggested message".into() } else { draft.summary() },
                     reply: draft.reply_to.is_some(),
                     count: 1,
@@ -123,16 +115,12 @@ impl Suggested {
             }
         }
         for edit in feed.edits.iter().filter(|edit| !self.settled.contains(&edit.id)) {
-            let chat = sidebar.find(&edit.conversation);
-            if !filter.is_empty() && !chat.is_some_and(|chat| chat.title.to_lowercase().contains(filter)) {
-                continue;
-            }
             if let Some(row) = rows.iter_mut().find(|row| row.conversation == edit.conversation) {
                 row.count += 1;
             } else {
                 rows.push(DraftRowVm {
                     conversation: edit.conversation.clone(),
-                    chat: chat.cloned(),
+                    chat: sidebar.find(&edit.conversation).cloned(),
                     line: if self.hidden { "Suggested edit".into() } else { format!("Edit: {}", edit.summary()) },
                     reply: false,
                     count: 1,

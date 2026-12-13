@@ -11,7 +11,7 @@
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
 use teams_model::{AppView, EventVm, calendar::events_on};
 
 use crate::icons;
@@ -88,15 +88,18 @@ impl Teams {
         let today = now.date();
         let (_, until) = self.ui.cal.range();
         let mut items = Vec::new();
+        let mut listed = std::collections::HashSet::new();
         for day in self.agenda_from().iter_days().take_while(|d| *d < until) {
             let offset = (day - today).num_days();
             let mut events = events_on(&model.calendar.events, day);
             // What was cancelled after what is still on: the day's first
             // rows are the ones to act on.
             events.sort_by_key(|e| (e.cancelled, !e.all_day, e.start));
-            events.dedup_by(|a, b| a.id == b.id);
             // What has ended today is behind you: the agenda is what's left.
             events.retain(|e| offset != 0 || e.all_day || e.end.is_none_or(|end| end.naive_local() > now));
+            // An all-day event spans several grid cells. List it once,
+            // on the first day in view even if it started earlier.
+            events.retain(|e| listed.insert(e.id.as_str()));
             let heading = Some(match offset {
                 0 => "Today".to_owned(),
                 1 => format!("Tomorrow · {}", day.format("%a, %b %-d")),
@@ -237,16 +240,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     if items.is_empty() {
         list = list.child(text("Nothing in the days shown.").key("agenda-empty").font(look::XSMALL).color(t.tertiary).px(8.0).pt(8.0).wrap());
     }
-    // An all-day meeting is listed on each day it spans: its rows after
-    // the first are keyed by their place among them.
-    let mut listed: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for item in &items {
-        let again = listed.entry(item.id.as_str()).or_insert(0);
-        let key = match *again {
-            0 => format!("agenda-event-{}", item.id),
-            n => format!("agenda-event-{}-day{n}", item.id),
-        };
-        *again += 1;
         if let Some(heading) = &item.heading {
             list = list.child(text(heading).font(look::XSMALL_MEDIUM).color(t.sidebar_muted).px(8.0).pt(10.0).pb(4.0));
         }
@@ -255,17 +249,19 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         if let Some(conflict) = &item.conflict {
             list = list.child(text(conflict).font(look::XSMALL_MEDIUM).color(t.warning).px(8.0).pt(6.0).pb(3.0));
         }
-        list = list.child(item_row(item, key, t));
+        list = list.child(item_row(item, t));
     }
     let shade = long.then(|| el().key("agenda-shade").pin(Some(0.0), None, Some(0.0), Some(0.0)).h(28.0).gradient(t.sidebar.alpha(0.0), t.sidebar).inert());
     let framed = el().w_full().grow(1.0).min_h(0.0).child(list.h_full()).children(shade);
     Some(col().key("agenda").w_full().grow(1.0).min_h(0.0).child(title).child(framed))
 }
 
-/// One meeting's row: its bar, its whole title (on two lines if it needs
-/// them) with Join beside it, then when and how you answered.
-fn item_row(item: &AgendaItem, key: String, t: &Look) -> El {
+/// One meeting's row. Join acts independently of opening the meeting.
+fn item_row(item: &AgendaItem, t: &Look) -> El {
     let k = &t.kit;
+    if item.id.is_empty() {
+        return text(&item.title).key("agenda-nothing-left").font(look::LABEL).color(t.secondary).px(8.0).py(5.0);
+    }
     // The meeting's bar: its calendar's colour once accepted (or yours),
     // a quiet one while an answer is owed; called off, none, as it has no
     // card on the grid.
@@ -279,30 +275,17 @@ fn item_row(item: &AgendaItem, key: String, t: &Look) -> El {
         bar.fill(t.border_strong)
     };
     let shown = t.shown(&item.title).into_owned();
-    let name = text(shown.clone()).blur(if item.id.is_empty() { 0.0 } else { t.name_blur() }).font(look::LABEL).max_lines(2).grow(1.0).min_w(0.0);
+    let name = text(shown.clone()).blur(t.name_blur()).max_lines(2).w_full();
     let name = if item.cancelled { name.color(t.tertiary).strike(0, shown.len(), None) } else { name.color(t.text) };
-    // On now, or about to be: the way in, on the row, on the title's line,
-    // so the line under it has the row's width.
-    let join = item.join.clone().map(|url| {
-        let subject = item.join_name.clone();
-        Button::new("Join")
-            .variant(ButtonVariant::Submit)
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
-            .build(k)
-            .key(format!("agenda-join-{}", item.id))
-            .label(format!("Join {}", t.shown(&item.title)))
-            .shrink_by(0.0)
-    });
     // When, and how you answered it: set apart by their tones and a gap;
     // where the row is short of room the answer goes to a line of its own.
-    let mut second = row().gap(8.0).items_center().flex_wrap();
+    let mut second = row().gaps(1.0, 8.0).items_center().flex_wrap();
     if item.now {
         // On now: said, not left to a colour.
         second = second.child(text("Now").key("agenda-now").font(look::XSMALL_MEDIUM).color(t.accent_text).shrink_by(0.0));
     }
     if !item.when.is_empty() {
-        second = second.child(text(&item.when).font(look::XSMALL).color(t.secondary).shrink_by(0.0));
+        second = second.child(text(&item.when).font(look::XSMALL).color(t.secondary).wrap().shrink().min_w(0.0));
     }
     if !item.response.is_empty() {
         // The grid's mark for an answer still owed.
@@ -314,18 +297,30 @@ fn item_row(item: &AgendaItem, key: String, t: &Look) -> El {
         };
         second = second.child(row().key("agenda-answer").gap(4.0).items_center().shrink_by(0.0).children(mark).child(text(item.response).font(look::XSMALL).color(t.tertiary)));
     }
-    let words = col().grow(1.0).min_w(0.0).gap(1.0).child(row().items_start().gap(8.0).child(name).children(join)).child(second);
-    let line = row().w_full().px(8.0).py(5.0).gap(10.0).radius(k.radius.md).child(bar).child(words);
+    let id = item.id.clone();
+    let now = if item.now { "Now, " } else { "" };
+    let mut meeting = ListRow::new(format!("{shown}, {now}{}, {}", item.when, item.response))
+        .key(format!("agenda-event-{id}"))
+        .title_with(move |font, _| {
+            let words = col().grow(1.0).min_w(0.0).gap(1.0).child(name.font(font)).child(second);
+            row().w_full().gap(8.0).child(bar).child(words)
+        })
+        .on_press(move |s: &mut Teams| s.open_event_by_id(&id));
+    if let Some(url) = item.join.clone() {
+        let subject = item.join_name.clone();
+        let join = Button::new("Join")
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
+            .build(k)
+            .key(format!("agenda-join-{}", item.id))
+            .label(format!("Join {shown}"));
+        meeting = meeting.trailing(join);
+    }
+    let line = meeting.build(k);
     // One of a group that shares a time: a thin rule in the conflict's
     // tone beside it, its own bar kept.
     let line = if item.in_conflict { line.border_sides([0.0, 0.0, 0.0, 2.0], t.warning.alpha(t.warning.a * 0.7)).corners([0.0, k.radius.md, k.radius.md, 0.0]) } else { line };
     // What has ended stands back.
-    let line = if item.past { line.opacity(0.7) } else { line };
-    if item.id.is_empty() {
-        // "Nothing left today": a line, not a meeting.
-        return line.key("agenda-nothing-left");
-    }
-    let id = item.id.clone();
-    k.interactive(line.key(key).role("button").label(format!("{}, {}", t.shown(&item.title), item.when)).focusable(true))
-        .on_press(move |s: &mut Teams| s.open_event_by_id(&id))
+    if item.past { line.opacity(0.7) } else { line }
 }
