@@ -1,5 +1,5 @@
 use rune::{El, Key, KeyEvent, col, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Keybind};
 use teams_model::keymap::{Command, Group, Shortcut};
 
 use super::view::{section, setting_row_marked};
@@ -19,6 +19,10 @@ impl Teams {
         self.ui.settings.key_edit = Some(Edit { command, slot, shortcut: None });
     }
 
+    fn cancel_shortcut(&mut self) {
+        self.ui.settings.key_edit = None;
+    }
+
     fn save_shortcut(&mut self) {
         let Some(Edit { command, slot, shortcut: Some(shortcut) }) = self.ui.settings.key_edit.take() else { return };
         self.m.write().prefs.keybindings.set(command, slot, shortcut);
@@ -30,7 +34,7 @@ impl Teams {
         let mods = event.mods;
         let bare = !(mods.shift || mods.alt || mods.ctrl || mods.logo || mods.cmd);
         if bare && event.key == Key::Escape {
-            self.ui.settings.key_edit = None;
+            self.cancel_shortcut();
         } else if bare && event.key == Key::Enter {
             if edit.shortcut.is_some() {
                 self.save_shortcut();
@@ -87,17 +91,25 @@ fn action(label: &str) -> Button {
 
 pub(super) fn editor(s: &Teams, t: &Look) -> Option<El> {
     let edit = s.ui.settings.key_edit.as_ref()?;
-    let key = edit.shortcut.as_ref().map_or_else(|| "Press a shortcut".to_owned(), Shortcut::label);
+    let k = &t.kit;
+    let title = if edit.slot.is_some() { "Change keyboard shortcut" } else { "Add keyboard shortcut" };
+    let preview = edit.shortcut.as_ref().map(|key| Keybind::new(&key.caps()).build(k).key("captured-shortcut"));
     let conflicts = edit.shortcut.as_ref().map(|shortcut| s.m.read().prefs.keybindings.conflicts(edit.command, shortcut)).unwrap_or_default();
     let conflict = (!conflicts.is_empty()).then(|| {
         let names: Vec<_> = conflicts.into_iter().map(Command::title).collect();
-        text(format!("Also assigned to {}", names.join(", "))).font(look::SMALL).color(t.secondary).wrap()
+        text(format!("Also assigned to {}", names.join(", "))).key("shortcut-conflict").font(look::SMALL).color(t.secondary).wrap()
     });
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large)
+        .on_press(Teams::cancel_shortcut).build(k).key("cancel-shortcut");
     let save = Button::new("Save").variant(ButtonVariant::Submit).control_size(ControlSize::Large).disabled(edit.shortcut.is_none())
-        .on_press(|s: &mut Teams| s.save_shortcut()).build(&t.kit).key("save-shortcut");
-    Some(Dialog::new("edit-shortcut", edit.command.title(), |s: &mut Teams| s.ui.settings.key_edit = None)
+        .on_press(Teams::save_shortcut).build(k).key("save-shortcut");
+    Some(Dialog::new("edit-shortcut", title, Teams::cancel_shortcut)
+        .description(edit.command.title())
         .keys(Teams::edit_shortcut_key)
-        .child(col().px(16.0).pb(16.0).gap(10.0).child(text(key).key("captured-shortcut").font(look::BODY).color(t.text)).children(conflict)
-            .child(row().w_full().justify_end().child(save)))
+        .child(col().px(16.0).pb(16.0).gap(10.0)
+            .child(text("Press the keys you want to use.").font(k.ty.ui).color(k.c.text_base).wrap())
+            .child(row().min_h(16.0).items_center().children(preview))
+            .children(conflict)
+            .child(row().w_full().justify_end().gap(8.0).child(cancel).child(save)))
         .build(t))
 }

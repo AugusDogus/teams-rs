@@ -142,7 +142,7 @@ fn changing_a_shortcut_replaces_its_default_in_the_composer() {
     tap(&mut rt, &format!("keybind-{}-0-change", Command::SearchOpen as usize));
     settle(&mut rt);
     press(&mut rt, Key::Function(6), Mods::default());
-    assert_eq!(texts(&rt, "captured-shortcut"), ["F6"]);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("F6"));
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert!(rt.find("edit-shortcut-dialog").is_none());
@@ -152,6 +152,42 @@ fn changing_a_shortcut_replaces_its_default_in_the_composer() {
     assert!(!rt.state.search_open());
     press(&mut rt, Key::Function(6), Mods::default());
     assert!(rt.state.search_open());
+}
+
+#[test]
+fn shortcut_dialog_previews_keys_and_only_saves_on_confirmation() {
+    use teams_model::keymap::Command;
+
+    let mut rt = review(fixtures());
+    rt.update(|s, _| s.open_settings_at(SettingsPage::Keybindings));
+    settle(&mut rt);
+    let command = Command::SidebarSearch;
+    let row = format!("keybind-{}-0", command as usize);
+    tap(&mut rt, &format!("{row}-change"));
+    settle(&mut rt);
+    assert_eq!(texts(&rt, "dialog-title"), ["Change keyboard shortcut"]);
+    let dialog_says = |rt: &Runtime<Teams>, words: &str| {
+        rt.elements().iter().any(|e| e.path.contains("edit-shortcut-dialog/") && e.text.as_deref() == Some(words))
+    };
+    assert!(dialog_says(&rt, command.title()));
+    assert!(dialog_says(&rt, "Press the keys you want to use."));
+    press(&mut rt, Key::Command('k'), CTRL);
+    assert_eq!(element(&rt, "captured-shortcut").label.as_deref(), Some("Ctrl K"));
+    assert!(dialog_says(&rt, "Also assigned to Search people and messages"));
+    tap(&mut rt, "cancel-shortcut");
+    settle(&mut rt);
+    assert!(rt.find("edit-shortcut-dialog").is_none());
+    assert!(!rt.state.m.read().prefs.keybindings.is_custom(command));
+
+    tap(&mut rt, &format!("{row}-add"));
+    settle(&mut rt);
+    assert_eq!(texts(&rt, "dialog-title"), ["Add keyboard shortcut"]);
+    assert!(rt.find("captured-shortcut").is_none());
+    press(&mut rt, Key::Function(6), Mods::default());
+    tap(&mut rt, "save-shortcut");
+    settle(&mut rt);
+    let bindings = rt.state.m.read().prefs.keybindings.bindings(command);
+    assert_eq!(bindings.iter().map(|key| key.label()).collect::<Vec<_>>(), ["Ctrl+/", "F6"]);
 }
 
 /// The fixtures with the design review open, in a runtime.
