@@ -51,9 +51,6 @@ nnnoiseless.workspace = true
 openh264.workspace = true
 dav1d.workspace = true
 yuv.workspace = true
-# Acoustic echo cancellation: WebRTC's AudioProcessing (AEC3), built in-crate
-# from the bundled source (meson + ninja; abseil comes in as a meson wrap).
-webrtc-audio-processing.workspace = true
 flate2.workspace = true
 # Local recordings' audio and their Whisper transcripts.
 hound.workspace = true
@@ -78,3 +75,22 @@ transcribe-cpp = { workspace = true, features = ["metal"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
 transcribe-cpp = { workspace = true }
+
+[target.'cfg(not(windows))'.dependencies]
+webrtc-audio-processing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The bundled WebRTC AudioProcessing build requires a Unix toolchain.
+aec3 = "0.5"
+windows-future = "0.3"
+nokhwa = { workspace = true, features = ["input-msmf"] }
+transcribe-cpp.workspace = true
+windows = { version = "0.62", features = [
+    "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+    "Win32_System_WinRT_Direct3D11", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+# ort-sys distributes Windows binaries only for MSVC.
+[target.'cfg(all(windows, target_env = "gnu"))'.dependencies]
+ort = { workspace = true, features = ["load-dynamic"] }

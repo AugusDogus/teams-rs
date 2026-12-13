@@ -121,6 +121,7 @@ pub type Pasted = Result<Option<(Vec<u8>, &'static str)>, String>;
 impl Teams {
     /// The window's own clipboard: on Wayland, in a window (not headless,
     /// whose tests and scenes use rune's memory clipboard).
+    #[cfg(target_os = "linux")]
     fn own_clipboard(&self) -> Option<rune::AppHandle<Teams>> {
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
         if !wayland {
@@ -130,6 +131,7 @@ impl Teams {
     }
 
     /// The window's handle while it is drawn on X11 (not headless).
+    #[cfg(target_os = "linux")]
     fn x11_clipboard(&self) -> Option<rune::AppHandle<Teams>> {
         let set = |var: &str| std::env::var_os(var).is_some_and(|d| !d.is_empty());
         if set("WAYLAND_DISPLAY") || !set("DISPLAY") {

@@ -38,3 +38,8 @@ glib.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tokio = { workspace = true, features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+# WebView2 owns the modal sign-in loop before Rune starts.
+tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58", default-features = false }

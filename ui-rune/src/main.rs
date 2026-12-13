@@ -1,10 +1,35 @@
+#![cfg_attr(all(windows, feature = "desktop-launch"), windows_subsystem = "windows")]
+
 /// Whether `TEAMS_RUNE_X11` (its value given) asks for the window on X11:
 /// set to `1`.
 fn x11_asked(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
 }
 
+fn startup_error(error: impl std::fmt::Display) -> ! {
+    log::error!("teams-rune: {error}");
+    teams_core::logging::flush();
+    eprintln!("teams-rune: {error}");
+    #[cfg(all(windows, feature = "desktop-launch"))]
+    if !teams_rune::mode::offline_launch() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        let text: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
+        // SAFETY: both strings are terminated and alive throughout the modal call.
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), windows_sys::w!("Teams Rune"), MB_ICONERROR) };
+    }
+    std::process::exit(1);
+}
+
 fn main() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS};
+        // SAFETY: no pointers. Keep the current directory and PATH out of
+        // later DLL loads, including GPU and media initialization.
+        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
+            startup_error(std::io::Error::last_os_error());
+        }
+    }
     // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland
     // desktop), where winit 0.30 delivers files dragged onto it, rather
     // than on Wayland, where it delivers none (plan §1.1, blocker B3).
@@ -23,8 +48,16 @@ fn main() {
     // First, before anything else runs: this copy shares the GPUI app's
     // cache, drafts and session, and writes none of them unless it becomes
     // the live copy (`mode::decide`, holding the live lock).
+    #[cfg(windows)]
+    if teams_rune::mode::handed_to_running_copy() {
+        return;
+    }
     #[cfg(unix)]
-    if let Some(link) = std::env::args().nth(1).filter(|argument| teams_model::link::TeamsLink::parse(argument).is_some()) {
+    if let Some(link) = std::env::args().nth(1).filter(|argument| {
+        teams_model::link::TeamsLink::parse(argument).is_some()
+            && std::env::var_os("TEAMS_NO_PERSIST").is_none() && std::env::var_os("TEAMS_RUNE_LIVE_ONLY").is_none()
+            && !cfg!(feature = "canary") && !teams_rune::mode::offline_launch()
+    }) {
         if !std::env::var_os("TEAMS_OBSERVER").is_some_and(|value| value == "1")
             && teams_core::link_handoff::send(&link).is_ok()
         {
@@ -53,16 +86,10 @@ fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mode = match teams_rune::mode::decide() {
         Ok(mode) => mode,
-        Err(error) => {
-            log::error!("not starting: {error}");
-            eprintln!("teams-rune: {error}");
-            std::process::exit(1);
-        }
+        Err(error) => startup_error(error),
     };
     if let Err(error) = teams_rune::run(mode) {
-        log::error!("teams-rune: {error}");
-        eprintln!("teams-rune: {error}");
-        std::process::exit(1);
+        startup_error(error);
     }
 }
 

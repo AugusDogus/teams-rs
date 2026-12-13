@@ -2137,7 +2137,7 @@ fn open_capture(
 }
 
 /// Open a playback stream on `dev` that drains the 48 kHz mono `ring`.
-fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot: Arc<AtomicU32>, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<cpal::Stream> {
+fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot: Arc<AtomicU32>, apm: Option<Render>) -> Result<cpal::Stream> {
     let cfg = pick_config(dev, false)?;
     let channels = cfg.channels() as usize;
     let rate = cfg.sample_rate();
@@ -2156,9 +2156,9 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot
             move |out: &mut [f32], _| {
                 let frames = out.len() / channels.max(1);
                 while pending.len() < frames {
-                    let mut chunk: Vec<f32> = {
+                    let mut chunk: [f32; DENOISE_FRAME] = {
                         let mut r = ring.lock().unwrap();
-                        (0..DENOISE_FRAME).map(|_| r.pop_front().unwrap_or(0.0)).collect()
+                        std::array::from_fn(|_| r.pop_front().unwrap_or(0.0))
                     };
                     // What's about to be played is the echo canceller's
                     // reference (48 kHz mono, before device resampling),
@@ -2167,9 +2167,7 @@ fn open_playback(dev: &cpal::Device, ring: Arc<Mutex<VecDeque<f32>>>, render_hot
                     // speaker was really playing, and the leftovers passed
                     // for speech whenever someone else talked.
                     if let Some(apm) = &apm {
-                        if let Err(e) = apm.process_render_frame([&mut chunk[..]]) {
-                            log::debug!("aec render: {e:?}");
-                        }
+                        Aec::render(apm, &mut chunk);
                     }
                     // Sound going out keeps the speaker "hot" for half a
                     // second: only then can the mic be hearing an echo.
@@ -2240,11 +2238,11 @@ struct AudioShared {
 fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str>, speaker_device: Option<&str>, shared: &AudioShared) -> Result<AudioStreams> {
     // The echo canceller, shared by playback (its render side) and the mic
     // chain (its capture side).
-    let apm = match Aec::processor() {
-        Ok(p) => Some(Arc::new(p)),
+    let (render, capture) = match Aec::processor() {
+        Ok((render, capture)) => (Some(render), Some(capture)),
         Err(e) => {
             log::warn!("echo cancellation unavailable: {e}; speaker audio may echo back");
-            None
+            (None, None)
         }
     };
     let out = match find_device(host, false, speaker_device) {
@@ -2252,7 +2250,7 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         // hear, not without a microphone too: the whole audio loop ended
         // on it, and nothing was sent (a build server's ALSA names a
         // device it cannot open; first native answer, 2026-12-04).
-        Some(dev) => match open_playback(&dev, shared.playback.clone(), shared.render_hot.clone(), apm.clone()) {
+        Some(dev) => match open_playback(&dev, shared.playback.clone(), shared.render_hot.clone(), render) {
             Ok(stream) => Some(stream),
             Err(e) => {
                 log::warn!("the speaker could not be opened ({e:#}); the call goes on with no playback");
@@ -2269,7 +2267,7 @@ fn open_audio_streams(host: &cpal::Host, mic: MicSource, mic_device: Option<&str
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<f32>>();
         let (stream, rate, channels) = open_capture(&dev, raw_tx)?;
         let shared = shared.clone();
-        let apm = out.is_some().then(|| apm.clone()).flatten();
+        let apm = capture.filter(|_| out.is_some());
         std::thread::Builder::new()
             .name("teams-media-encode".into())
             .spawn(move || {
@@ -2477,14 +2475,26 @@ impl MicReport {
     }
 }
 
+#[cfg(windows)]
+#[path = "aec_windows.rs"]
+mod aec_windows;
+#[cfg(windows)]
+use aec_windows::{Aec, Capture, Render};
+#[cfg(not(windows))]
+type Render = Arc<webrtc_audio_processing::Processor>;
+#[cfg(not(windows))]
+type Capture = Render;
+
 /// WebRTC AEC3 over 10 ms 48 kHz mono frames: playback feeds the render
 /// stream as it plays, the mic frame comes back with the echo removed.
+#[cfg(not(windows))]
 struct Aec {
-    proc: Arc<webrtc_audio_processing::Processor>,
+    proc: Capture,
 }
 
+#[cfg(not(windows))]
 impl Aec {
-    fn processor() -> Result<webrtc_audio_processing::Processor> {
+    fn processor() -> Result<(Render, Capture)> {
         use webrtc_audio_processing::config::{Config, EchoCanceller};
         use webrtc_audio_processing::Processor;
         let proc = Processor::new(SAMPLE_RATE).map_err(|e| anyhow::anyhow!("{e:?}"))?;
@@ -2496,7 +2506,18 @@ impl Aec {
             ..Default::default()
         });
         log::info!("echo cancellation on (WebRTC AEC3)");
-        Ok(proc)
+        let proc = Arc::new(proc);
+        Ok((proc.clone(), proc))
+    }
+
+    fn render(proc: &Render, chunk: &mut [f32; DENOISE_FRAME]) {
+        if let Err(e) = proc.process_render_frame([&mut chunk[..]]) {
+            log::debug!("aec render: {e:?}");
+        }
+    }
+
+    fn new(proc: Capture) -> Result<Self> {
+        Ok(Self { proc })
     }
 
     /// Cancel the speaker echo from one mic frame (in place).
@@ -2643,10 +2664,16 @@ mod gate_tests {
 }
 
 /// Raw device samples → analyzer → Opus → frames to `net`.
-fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Arc<webrtc_audio_processing::Processor>>) -> Result<()> {
+fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Capture>) -> Result<()> {
     let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _, render_hot, recorder } = shared;
     let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level, render_hot)?;
-    analyzer.aec = apm.map(|proc| Aec { proc });
+    analyzer.aec = apm.and_then(|capture| match Aec::new(capture) {
+        Ok(aec) => Some(aec),
+        Err(e) => {
+            log::warn!("echo cancellation unavailable: {e}; speaker audio may echo back");
+            None
+        }
+    });
     let mut encoder = audiopus::coder::Encoder::new(
         audiopus::SampleRate::Hz48000,
         audiopus::Channels::Mono,

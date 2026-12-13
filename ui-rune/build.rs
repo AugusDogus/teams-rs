@@ -42,8 +42,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../build/ort_dylibs.rs");
     println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
     if std::env::var_os("CARGO_FEATURE_CALLS").is_some() {
-        let dawn = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "libwebgpu_dawn.dylib" } else { "libwebgpu_dawn.so" };
-        ort_dylibs::stage(&[dawn], &[]);
+        match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+            Ok("macos") => ort_dylibs::stage(&["libwebgpu_dawn.dylib"], &[]),
+            Ok("windows") if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") => {}
+            Ok("windows") => ort_dylibs::stage(&["webgpu_dawn.dll", "dxcompiler.dll", "dxil.dll"], &[]),
+            _ => ort_dylibs::stage(&["libwebgpu_dawn.so"], &[]),
+        }
     }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let ours = manifest.join("../assets/icons");

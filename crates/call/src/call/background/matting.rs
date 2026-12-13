@@ -457,6 +457,12 @@ struct Local {
 
 impl Local {
     fn start(model: Pack) -> Result<Self> {
+        #[cfg(all(windows, target_env = "gnu"))]
+        {
+            let dll = std::env::current_exe()?.with_file_name("onnxruntime.dll");
+            ort::init_from(&dll).with_context(|| format!("WebGPU matting needs ONNX Runtime beside the app at {}", dll.display()))?.with_name("teams-matting").commit();
+        }
+        #[cfg(not(all(windows, target_env = "gnu")))]
         teams_matting::init_runtime();
         let providers = vec![ort::ep::WebGPU::default().build().error_on_failure()];
         Ok(Self { engine: teams_matting::Engine::load(&model.dir(&packs_root()), teams_matting::SIDE, &providers, None)? })

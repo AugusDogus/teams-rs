@@ -17,6 +17,7 @@ pub mod media;
 pub mod peek;
 pub mod record;
 #[cfg_attr(target_os = "macos", path = "screen_macos.rs")]
+#[cfg_attr(windows, path = "screen_windows.rs")]
 pub mod screen;
 pub mod sdp;
 pub mod session;

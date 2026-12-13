@@ -14,27 +14,55 @@ use teams_core::util::FileCard;
 use crate::notice::Held;
 use crate::state::Teams;
 
-/// `~/Downloads`, made when missing (else the home directory).
-pub fn downloads_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    let dir = home.join("Downloads");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return home;
+/// Use the system's Downloads folder, including redirected Windows folders.
+fn start_download() -> anyhow::Result<tempfile::TempPath> {
+    let dirs = directories::UserDirs::new().ok_or_else(|| anyhow::anyhow!("could not find the user profile"))?;
+    let dir = dirs.download_dir().map(Path::to_owned).unwrap_or_else(|| dirs.home_dir().join("Downloads"));
+    std::fs::create_dir_all(&dir)?;
+    Ok(tempfile::Builder::new().prefix(".teams-").suffix(".part").tempfile_in(dir)?.into_temp_path())
+}
+
+// Publish only a completed file. Preserve the Windows Internet zone across
+// the rename and never overwrite a file that appeared during the download.
+fn finish_download(temp: tempfile::TempPath, name: &str) -> anyhow::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        use anyhow::Context;
+        let mut zone = temp.as_os_str().to_owned();
+        zone.push(":Zone.Identifier");
+        std::fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n")
+            .context("Windows could not mark this download as coming from the Internet. Use a Downloads folder on NTFS")?;
     }
-    dir
+    let dir = temp.parent().ok_or_else(|| anyhow::anyhow!("missing Downloads directory"))?;
+    let path = unique_path(dir, name);
+    temp.persist_noclobber(&path)?;
+    Ok(path)
 }
 
 /// `name` in `dir`, or `name (2)`, `name (3)`… when it is taken.
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    // An attachment name is untrusted. Never interpret it as a path, a
+    // Windows drive or stream, or a DOS device (including CON.txt).
+    let name = name.trim_end_matches([' ', '.']);
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|prefix| stem.strip_prefix(prefix).is_some_and(|s| {
+            s.chars().count() == 1 && s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'))
+        }));
+    let name = if name.is_empty() || device || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.chars().any(char::is_control) {
+        "download"
+    } else {
+        name
+    };
     let first = dir.join(name);
-    if !first.exists() {
+    if !first.is_symlink() && !first.exists() {
         return first;
     }
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) => (stem.to_owned(), format!(".{ext}")),
         None => (name.to_owned(), String::new()),
     };
-    (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
+    (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.is_symlink() && !p.exists()).unwrap_or(first)
 }
 
 /// What the notice says of saving `name` where this copy writes no files.
@@ -60,9 +88,12 @@ impl Teams {
             log::info!("download held ({why:?})");
             return self.notify(not_here(&name, why));
         }
-        let path = unique_path(&downloads_dir(), &name);
         self.download_started(&name);
-        let went = self.svc.spawn(move |client| fetch(client, path), |s: &mut Teams, result: anyhow::Result<PathBuf>, _| s.download_finished(result));
+        let went = self.svc.spawn(move |client| async move {
+            let temp = tokio::task::spawn_blocking(start_download).await??;
+            fetch(client, temp.to_path_buf()).await?;
+            tokio::task::spawn_blocking(move || finish_download(temp, &name)).await?
+        }, |s: &mut Teams, result: anyhow::Result<PathBuf>, _| s.download_finished(result));
         if !went {
             self.download_finished(Err(anyhow::anyhow!("the network isn't running")));
         }
@@ -105,6 +136,28 @@ impl Teams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_names_stay_inside_downloads() {
+        let dir = std::env::temp_dir().join("teams-rune-download-test");
+        for name in ["../escape", r"C:\escape", r"..\file", "file:stream", "Lpt9.txt", "CON .jpg", "..", "nul. "] {
+            assert_eq!(unique_path(&dir, name), dir.join("download"));
+        }
+    }
+
+    #[test]
+    fn a_completed_download_keeps_an_existing_file() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = tempfile::NamedTempFile::new_in(dir.path())?.into_temp_path();
+        std::fs::write(&file, b"new")?;
+        std::fs::write(dir.path().join("report.txt"), b"existing")?;
+        let path = finish_download(file, "report.txt")?;
+        assert_eq!(std::fs::read(dir.path().join("report.txt"))?, b"existing");
+        assert_eq!(std::fs::read(&path)?, b"new");
+        #[cfg(windows)]
+        assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", path.display()))?.contains("ZoneId=3"));
+        Ok(())
+    }
 
     #[test]
     fn a_taken_name_gets_a_number() {

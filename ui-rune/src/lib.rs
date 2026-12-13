@@ -204,13 +204,6 @@ fn spec() -> rune::AppSpec<Teams> {
     spec_with(&fonts::Chosen::default())
 }
 
-/// The window's spec with the fonts chosen in the prefs.json it shares
-/// with the GPUI app, read for them alone (a scene reads nothing: the
-/// defaults).
-fn app_spec() -> rune::AppSpec<Teams> {
-    spec_with(&chosen_fonts())
-}
-
 /// The fonts chosen in the GPUI app's prefs.json, read for them alone (a
 /// scene reads nothing: the defaults).
 fn chosen_fonts() -> fonts::Chosen {
@@ -327,13 +320,14 @@ fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
 fn app() -> rune::App<Teams> {
     // Each window's native side as rune makes it (its file picker's parent,
     // its Wayland file drop), and the quit's stop of every video surface.
-    let mut app = window_frame::configure(with_field_menu(rune::App::new(app_spec())))
+    let fonts = chosen_fonts();
+    let mut app = window_frame::configure(with_field_menu(rune::App::new(spec_with(&fonts))))
         .keep_running()
         .on_close(windows::main_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
         .on_window(|handle| native_window::made(host::Win::Main, handle))
         .on_quit(quit::on_quit);
-    let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&chosen_fonts()))))
+    let meeting = window_frame::configure(with_field_menu(rune::App::new(meeting_spec_with(&fonts))))
         .windowless()
         .on_close(windows::meeting_closed)
         .on_focus(|s, focused, _| s.on_focus(focused))
@@ -349,7 +343,10 @@ fn app() -> rune::App<Teams> {
 /// rune's tooling arguments (`--snap`, `--tree`, ...). An error is why it
 /// couldn't start, such as no display to open the window on.
 pub fn run(mode: Mode) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
     rune::set_app_id(desktop::desktop_id());
+    #[cfg(any(windows, target_os = "macos"))]
+    rune::set_app_id(desktop::APP_ID);
     let app = app();
     let handle = app.handle();
     let wake: rune::Waker = Arc::new(move || handle.wake());
@@ -369,6 +366,8 @@ pub fn run(mode: Mode) -> Result<(), String> {
         Mode::Live { session, lock, canary } => {
             let (me, tenant) = (me_of(&session), session.tenant_id.clone());
             // A rotated refresh token is saved to session.json.
+            #[cfg(any(windows, target_os = "macos"))]
+            let app = if canary.is_none() { desktop::native_app(app) } else { app };
             let policy = canary.map_or(teams_core::api::Mode::Live, teams_core::api::Mode::Canary);
             let client = TeamsClient::with_mode(Arc::new(TokenManager::new(session)), policy);
             log::info!("live: write policy {:?}, rotated tokens saved", client.mode());
@@ -401,6 +400,8 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
 /// Start this binary again with its arguments, for sign-in (the GPUI
 /// app's relaunch after signing out).
 fn relaunch_for_sign_in() {
+    #[cfg(windows)]
+    rune::release_instance();
     match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
         Ok(_) => log::info!("signed out; started again for sign-in"),
         Err(e) => log::warn!("signed out, but couldn't start again for sign-in ({e}); start teams-rune again to sign in"),

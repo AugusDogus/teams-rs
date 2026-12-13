@@ -25,7 +25,8 @@ impl Session {
     fn config_dir() -> Result<PathBuf> {
         let dirs = directories::ProjectDirs::from("gg", "augie", "teams-client")
             .context("could not determine a config directory for this platform")?;
-        Ok(dirs.config_dir().to_path_buf())
+        // Windows' roaming profile must not carry the session to another machine.
+        Ok(dirs.config_local_dir().to_path_buf())
     }
 
     /// Netscape-format cookie jar the login window persists auth cookies to, and

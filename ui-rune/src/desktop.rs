@@ -21,7 +21,9 @@ use teams_core::api::Mode;
 use teams_core::api::models::{ChannelNotifySettings, Chat};
 use teams_core::realtime::PushMessage;
 use teams_core::store;
-use teams_desktop::notify::{Clicked, Notification, Notifier, Picture};
+use teams_desktop::notify::{Clicked, Notification, Notifier};
+#[cfg(target_os = "linux")]
+use teams_desktop::notify::Picture;
 use teams_desktop::sound::Sound;
 use teams_model::AppView;
 use teams_model::notify::{Decision, Facts, Level, Why};
@@ -44,8 +46,10 @@ const CHANNEL_SETTINGS_TTL: Duration = Duration::from_secs(10 * 60);
 pub const IDLE_TICKS: u64 = 10;
 
 /// The desktop entry this copy's notifications and badge name.
+#[cfg(target_os = "linux")]
 const DESKTOP_ENTRY: &str = "teams-rune";
 
+#[cfg(target_os = "linux")]
 pub(crate) fn desktop_id() -> &'static str {
     if std::env::var_os("TEAMS_RUNE_DESKTOP_ID").is_some_and(|id| id == "teams-client") {
         "teams-client"
@@ -55,10 +59,15 @@ pub(crate) fn desktop_id() -> &'static str {
 }
 
 /// The name notifications go out under.
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) const APP_ID: &str = "gg.augie.teams-rune";
+
+#[cfg(target_os = "linux")]
 const APP_NAME: &str = "Microsoft Teams (rune)";
 
 /// This copy's desktop entry: the GPUI app's, named for this binary, with
 /// the app's icon.
+#[cfg(target_os = "linux")]
 const ENTRY: &str = "[Desktop Entry]
 Type=Application
 Name=Microsoft Teams (rune)
@@ -123,6 +132,7 @@ impl Teams {
         if online.role != Role::Live {
             return;
         }
+        #[cfg(target_os = "linux")]
         if self.svc.canary().is_none() && desktop_id() == DESKTOP_ENTRY {
             teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
                 file_name: "teams-rune.desktop",
@@ -135,6 +145,10 @@ impl Teams {
             let app = online.app.clone();
             let notifier = teams_desktop::notify::Xdg::new(APP_NAME, desktop_id(), move |clicked| app.update(move |s, tx| s.notification_clicked(clicked, tx)));
             self.svc.desktop.notifier = Some(Box::new(notifier));
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.svc.canary().is_none() {
+            self.svc.desktop.notifier = Some(Box::new(NativeNotifier));
         }
         self.load_notification_sound();
         self.load_call_sounds();
@@ -236,6 +250,9 @@ impl Teams {
         drop(model);
         // GNOME draws the entry's icon desaturated in the banner's header;
         // only a picture given with the notification shows in colour.
+        #[cfg(not(target_os = "linux"))]
+        let image = None;
+        #[cfg(target_os = "linux")]
         let image = msg
             .sender_mri
             .strip_prefix("8:orgid:")
@@ -314,6 +331,11 @@ impl Teams {
             return;
         }
         self.svc.desktop.badge_shown = Some(count);
+        #[cfg(any(windows, target_os = "macos"))]
+        if online.role == Role::Live {
+            crate::native_window::badge(count);
+        }
+        #[cfg(target_os = "linux")]
         online.rt.spawn(async move {
             if let Err(e) = teams_desktop::badge::set_count(desktop_id(), count).await {
                 log::debug!("launcher badge: {e:#}");
@@ -327,6 +349,9 @@ impl Teams {
         if !self.desktop_live() {
             return;
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        self.svc.spawn(|_| async { rune::system_idle_time().ok_or_else(|| anyhow::anyhow!("no idle monitor")) }, |s: &mut Teams, result, _| s.on_machine_idle(result));
+        #[cfg(target_os = "linux")]
         self.svc.spawn(|_| teams_desktop::idle::session_idle(), |s: &mut Teams, result, _| s.on_machine_idle(result));
     }
 
@@ -485,4 +510,63 @@ mod tests {
         assert_eq!(channel_level(&prefs, "19:fx-chan@thread.tacv2", Some("fx-team")), Some(Level::All));
         assert_eq!(channel_level(&prefs, "19:other@thread.tacv2", None), None);
     }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+struct NativeNotifier;
+
+#[cfg(any(windows, target_os = "macos"))]
+impl Notifier for NativeNotifier {
+    fn show(&self, notification: Notification) {
+        let note = rune_notify::Notification::new(notification.tag, notification.title).body(notification.body);
+        if !rune_notify::post(&note) {
+            log::debug!("desktop notification unavailable or disabled");
+        }
+    }
+
+    fn dismiss(&self, tag: &str) {
+        rune_notify::remove(&[tag]);
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn native_app(app: rune::App<Teams>) -> rune::App<Teams> {
+    #[cfg(windows)]
+    if let Err(error) = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Teams Rune")) {
+        log::warn!("Windows notification registration failed: {error}");
+    }
+    let handle = app.handle();
+    rune_notify::on_click(move |click| {
+        handle.update(move |s, tx| s.notification_clicked(Clicked { tag: click.id, token: None }, tx));
+    });
+    // Rune classifies only scheme:// links as URLs. Teams also emits
+    // msteams:/l/... with a single slash, delivered as a launch argument.
+    #[cfg(windows)]
+    let app = {
+        let handle = app.handle();
+        if let Some(link) = std::env::args_os().nth(1).and_then(single_slash_link) {
+            handle.update(move |s, tx| s.open_link(&link, tx));
+        }
+        app.on_open_args(move |s, launch, tx| {
+            handle.open();
+            if let Some(link) = launch.args.into_iter().next().and_then(single_slash_link) {
+                s.open_link(&link, tx);
+            }
+        })
+    };
+    app.on_open_url(|s, url, tx| {
+        if teams_model::link::TeamsLink::parse(url).is_some() {
+            if let Backend::Online(online) = &s.svc.backend {
+                online.app.open();
+            }
+            s.open_link(url, tx);
+        }
+    })
+}
+
+#[cfg(windows)]
+fn single_slash_link(arg: std::ffi::OsString) -> Option<String> {
+    let link = arg.into_string().ok()?;
+    let rest = link.strip_prefix("msteams:/")?;
+    (!rest.starts_with('/') && teams_model::link::TeamsLink::parse(&link).is_some()).then_some(link)
 }

@@ -106,11 +106,15 @@ impl Teams {
 /// the settings' typography pickers (the GPUI app's `installed_fonts`);
 /// none without fontconfig.
 pub fn installed_families() -> Vec<String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    let mut names: Vec<_> = fontique::Collection::new(Default::default()).family_names().map(str::to_owned).collect();
+    #[cfg(target_os = "linux")]
     let Ok(out) = std::process::Command::new("fc-list").args([":", "family"]).output() else {
         log::info!("fonts: fc-list didn't run, so the typography pickers list no fonts");
         return Vec::new();
     };
     // A line names a family and, after commas, its other names.
+    #[cfg(target_os = "linux")]
     let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split(',').next()).map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()).collect();
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();

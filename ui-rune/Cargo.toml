@@ -21,6 +21,8 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3a
 # radii, glyphs and motion every other theme keeps), with its Inter and
 # IBM Plex Mono; at rune's rev, as hokum and deadbolt pin it.
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0" }
+directories = "5"
+tempfile = "3"
 teams-core = { path = "../crates/core" }
 teams-model = { path = "../crates/model" }
 # The live copy's notifications, their sound, the launcher badge and the
@@ -56,6 +58,13 @@ uuid = { version = "1", features = ["v4"] }
 # (libwebgpu_dawn.so, 12 MB) beside it to ship.
 teams-call = { path = "../crates/call", optional = true }
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0" }
+fontique = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+
 # Linux's own ways round what rune and winit don't give there: the
 # desktop portal's file chooser asked for several files (`file_picker`),
 # over the zbus rune's picker uses; files dragged onto the window on
@@ -83,6 +92,8 @@ default = ["calls"]
 calls = ["dep:teams-call"]
 # A supervised test build can only start Live with a validated allowlist.
 canary = []
+# Finder and Explorer launches have no shell setting TEAMS_RUNE_LIVE.
+desktop-launch = []
 
 # The MCP test's OAuth client: its PKCE challenge (both are teams-mcp's
 # already, so the lockfile gains nothing).

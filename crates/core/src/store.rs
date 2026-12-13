@@ -94,10 +94,15 @@ pub fn cache_root() -> PathBuf {
     if let Some(dirs) = DIRS.get() {
         return dirs.cache.clone();
     }
+    #[cfg(windows)]
+    let base = windows_dirs().cache_dir().to_owned();
+    #[cfg(not(windows))]
     let base = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join(".cache").join("teams-client")
+    #[cfg(not(windows))]
+    let base = base.join(".cache").join("teams-client");
+    base
 }
 
 /// Write `bytes` to `path` so that no reader ever sees half of them: into
@@ -162,11 +167,26 @@ pub fn data_root() -> PathBuf {
     if let Some(dirs) = DIRS.get() {
         return dirs.data.clone();
     }
+    #[cfg(windows)]
+    let base = windows_dirs().data_local_dir().to_owned();
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("teams-client")
+    #[cfg(not(windows))]
+    let base = base.join("teams-client");
+    base
+}
+
+#[cfg(windows)]
+fn windows_dirs() -> &'static directories::ProjectDirs {
+    static PROJECT: OnceLock<directories::ProjectDirs> = OnceLock::new();
+    PROJECT.get_or_init(|| {
+        // Never put the live lock, messages or drafts in the launch directory.
+        directories::ProjectDirs::from("gg", "augie", "teams-client")
+            .unwrap_or_else(|| panic!("Windows could not locate your AppData folder. Check your user profile and restart Teams."))
+    })
 }
 
 /// The lock the live copy of the app holds, in the cache directory.

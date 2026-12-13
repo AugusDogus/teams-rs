@@ -152,6 +152,7 @@ pub fn teams_client_among(processes: impl IntoIterator<Item = (u32, PathBuf)>, o
 /// Another teams-client process on this computer, from `/proc`. A process
 /// whose binary can't be read (another user's, or one just ended) is
 /// passed over.
+#[cfg(target_os = "linux")]
 pub fn running_teams_client() -> std::io::Result<Option<Running>> {
     let processes = std::fs::read_dir("/proc")?.flatten().filter_map(|entry| {
         let pid = entry.file_name().to_str()?.parse().ok()?;
@@ -159,6 +160,13 @@ pub fn running_teams_client() -> std::io::Result<Option<Running>> {
         Some((pid, exe))
     });
     Ok(teams_client_among(processes, std::process::id()))
+}
+
+// Only Linux shipped a teams-client predating live.lock. On macOS the
+// GPUI app takes the same lock, and Windows has no legacy client.
+#[cfg(not(target_os = "linux"))]
+pub fn running_teams_client() -> std::io::Result<Option<Running>> {
+    Ok(None)
 }
 
 /// Why the window can't start.
@@ -195,14 +203,43 @@ impl std::fmt::Display for ModeError {
 
 impl std::error::Error for ModeError {}
 
+fn launch_mode() -> Asked {
+    let args = rune::tooling::Args::parse();
+    let headless = args.headless() || args.script.is_some() || args.scene.is_some();
+    launch_policy(headless, cfg!(feature = "desktop-launch") && !cfg!(feature = "canary"), |name| std::env::var_os(name))
+}
+
+fn launch_policy(headless: bool, packaged: bool, var: impl Fn(&str) -> Option<OsString>) -> Asked {
+    let mut asked = Asked::read(headless, &var);
+    if packaged && !asked.offline && !asked.no_persist && var("TEAMS_RUNE_LIVE").is_none() && var("TEAMS_RUNE_LIVE_ONLY").is_none() {
+        asked.live = true;
+    }
+    if var("TEAMS_OBSERVER").is_some_and(|v| v == "1") {
+        asked.live = false;
+    }
+    asked
+}
+
+pub fn offline_launch() -> bool {
+    launch_mode().offline
+}
+
+#[cfg(windows)]
+pub fn handed_to_running_copy() -> bool {
+    let asked = launch_mode();
+    if asked.offline || !asked.live || asked.no_persist || cfg!(feature = "canary") || std::env::var_os("TEAMS_RUNE_LIVE_ONLY").is_some() {
+        return false;
+    }
+    rune::url_schemes(["msteams"]);
+    !rune::single_instance(crate::desktop::APP_ID)
+}
+
 /// Offline when rune renders headless or from a scene or a script, or
 /// `TEAMS_OFFLINE` is set; live when `TEAMS_RUNE_LIVE=1` asks and nothing
 /// refuses it ([`choose`]); else an observer, when the GPUI app's session
 /// can be read.
 pub fn decide() -> Result<Mode, ModeError> {
-    let args = rune::tooling::Args::parse();
-    let headless = args.headless() || args.script.is_some() || args.scene.is_some();
-    let asked = Asked::read(headless, |name| std::env::var_os(name));
+    let asked = launch_mode();
     let canary = canary_config(asked, cfg!(feature = "canary"), std::env::var_os("TEAMS_RUNE_LIVE_ONLY"))?;
     match choose(asked, running_teams_client, || store::live_lock(Duration::ZERO)) {
         Choice::Offline => Ok(Mode::Offline),
@@ -294,6 +331,20 @@ mod tests {
     /// The environment `vars` names, as `Asked::read` reads it.
     fn asked(headless: bool, vars: &[(&str, &str)]) -> Asked {
         Asked::read(headless, |name| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(v)))
+    }
+
+    #[test]
+    fn packaged_launch_respects_explicit_modes_and_scratch_runs() {
+        let packaged = |headless, vars: &[(&str, &str)]| {
+            launch_policy(headless, true, |name| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value)))
+        };
+        assert!(packaged(false, &[]).live);
+        assert!(packaged(true, &[]).offline);
+        for env in [("TEAMS_OFFLINE", "1"), ("TEAMS_OBSERVER", "1"), ("TEAMS_NO_PERSIST", "1"), ("TEAMS_RUNE_LIVE", "0"), ("TEAMS_RUNE_LIVE_ONLY", "48:notes")] {
+            assert!(!packaged(false, &[env]).live);
+        }
+        assert!(!packaged(false, &[("TEAMS_OBSERVER", "1"), ("TEAMS_RUNE_LIVE", "1")]).live);
+        assert!(!launch_policy(false, false, |_| None).live);
     }
 
     #[test]
