@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use rune::{Color, Cursor, El, TextStyle, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant};
 use teams_core::api::models::ForwardContext;
 use teams_core::util::{FileCard, ReplyContext, short_time};
 use teams_model::reactions::{REACTION_SET, reaction_key};
@@ -27,8 +28,6 @@ const QUOTE_NAME: TextStyle = crate::look::XSMALL_MEDIUM;
 const QUOTE_TEXT: TextStyle = crate::look::XSMALL;
 const EVENT: TextStyle = crate::look::XSMALL;
 const EVENT_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
-const PILL: TextStyle = crate::look::XSMALL;
-const PILL_STRONG: TextStyle = crate::look::XSMALL_MEDIUM;
 const DIVIDER: TextStyle = crate::look::CAPTION;
 const DAY: TextStyle = TextStyle { weight: 500.0, ..crate::look::CAPTION };
 const FILE_NAME: TextStyle = crate::look::LABEL_STRONG;
@@ -253,12 +252,8 @@ pub fn replies_label(count: usize) -> String {
     }
 }
 
-/// The way into a post's replies (the GPUI app's `render_thread_pill`): a
-/// footer under the post rather than an outlined button. The `faces` of
-/// who answered where anyone has, the reply glyph where no one has yet;
-/// the count; when it was last answered; a chevron where there is a
-/// discussion to open. Washed in the accent while its thread is `open`.
-pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Look) -> El {
+/// A post's reply button keeps the count and faces visible as the time truncates.
+pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Look) -> Button {
     let count = replies.len();
     let label = replies_label(count);
     let last = replies.last().map(|m| m.time.clone());
@@ -266,25 +261,29 @@ pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Loo
         Some(time) => format!("{label}, last reply {time}"),
         None => label.clone(),
     };
-    // In a narrow channel (its thread open beside it) the pill keeps to
-    // the post's card: when it was last answered gives way, cut short.
-    let mut pill = row().role("button").label(said).gap(7.0).px(8.0).h(30.0).items_center().radius(7.0).min_w(0.0).shrink();
-    if open {
-        pill = pill.fill(look.accent_text.alpha(0.12));
-    }
-    pill = if faces.is_empty() { pill.child(icon(&icons::REPLY, 14.0).color(look.secondary)) } else { pill.child(row().key("repliers").shrink_by(0.0).gap(2.0).children(faces)) };
-    // A discussion to open in the accent's ink; a post with none yet just
-    // offers to start one, quietly.
-    let words = if count > 0 { text(label).font(PILL_STRONG).color(look.accent_text) } else { text(label).font(PILL).color(look.secondary) };
-    pill = pill.child(words.key("replies").shrink_by(0.0));
-    if let Some(time) = last {
-        let when = text(format!("Last reply {time}")).key("last-reply").font(TIME).color(look.tertiary).truncate().min_w(0.0).shrink();
-        pill = pill.child(row().gap(6.0).min_w(0.0).shrink().child(text("·").font(TIME).color(look.tertiary).shrink_by(0.0)).child(when));
-    }
+    let leading = if faces.is_empty() {
+        icon(&icons::REPLY, 14.0).color(look.secondary)
+    } else {
+        row().key("repliers").shrink_by(0.0).gap(2.0).children(faces)
+    };
+    let secondary = look.tertiary;
+    let mut button = Button::new(said)
+        .variant(if count > 0 { ButtonVariant::Ghost } else { ButtonVariant::GhostMuted })
+        .expanded(open)
+        .leading(leading)
+        .label_with(move |font, ink| {
+            let words = text(label).key("replies").font(font).color(ink).shrink_by(0.0);
+            let mut line = row().items_center().gap(6.0).min_w(0.0).shrink().child(words);
+            if let Some(time) = last {
+                line = line.child(text("·").font(TIME).color(secondary).shrink_by(0.0))
+                    .child(text(format!("Last reply {time}")).key("last-reply").font(TIME).color(secondary).truncate().min_w(0.0).shrink());
+            }
+            line
+        });
     if count > 0 {
-        pill = pill.child(icon(&crate::icons::CHEVRON_RIGHT, 14.0).color(look.tertiary).shrink_by(0.0));
+        button = button.trailing(icon(&crate::icons::CHEVRON_RIGHT, 14.0).color(secondary).shrink_by(0.0));
     }
-    pill
+    button
 }
 
 /// The footer a post's `pill` sits in: closed off from the post by a rule

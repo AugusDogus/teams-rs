@@ -352,6 +352,19 @@ pub fn keeps_focus(e: El) -> El {
     e.focusable(false).preserve_focus_on_press(true)
 }
 
+/// A picked recipient is one remove button. Leave typing and Backspace in the search field.
+pub fn recipient(t: &Look, face: El, name: &str, remove: impl Fn(&mut Teams) + 'static) -> El {
+    let title = t.name(name);
+    let button = Button::new(format!("Remove {}", t.shown(name)))
+        .control_size(ControlSize::Regular)
+        .leading(face)
+        .label_with(move |font, ink| title.font(font).color(ink).truncate().max_w(200.0).shrink().min_w(0.0))
+        .trailing(icon(t.kit.glyph.close, 12.0).color(t.kit.c.icon_muted))
+        .on_press(remove)
+        .build(&t.kit);
+    keeps_focus(button.max_w(250.0))
+}
+
 /// A kit icon button over text or a picture. Give the ghost button an
 /// opaque base so the content under it cannot show through.
 pub fn chip(t: &Look, glyph: &'static Icon, side: f32, label: &str) -> El {

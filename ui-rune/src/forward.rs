@@ -274,23 +274,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     let mut to = row().key("forward-to").px(8.0).py(5.0).gap(6.0).flex_wrap().items_center();
     for (id, title) in &state.targets {
         let picked = id.clone();
-        let chip = row()
-            .key(format!("forward-pick-{id}"))
-            .role("button")
-            .label(format!("Remove {}", t.shown(title)))
-            .h(24.0)
-            .pl(4.0)
-            .pr(6.0)
-            .gap(5.0)
-            .items_center()
-            .radius(12.0)
-            .fill(t.sidebar_item)
-            .hover(t.overlay_strong)
-            .child(face(s, id, title, 18.0))
-            .child(t.name(title).font(k.ty.small).color(t.text).truncate().max_w(200.0))
-            .child(icon(&icons::X, 11.0).color(t.tertiary))
-            .on_press(move |s: &mut Teams| s.forward_unpick(&picked));
-        to = to.child(chrome::keeps_focus(chip));
+        let chip = chrome::recipient(t, face(s, id, title, 18.0), title, move |s| s.forward_unpick(&picked));
+        to = to.child(chip.key(format!("forward-pick-{id}")));
     }
     let search = TextInput::new(&s.ui.forward_query)
         .label("To")

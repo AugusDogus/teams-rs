@@ -96,19 +96,13 @@ pub fn view(s: &Teams) -> Option<El> {
         let mut chips = row().w_full().px(12.0).py(6.0).gap(6.0).flex_wrap().items_center();
         for (ix, person) in p.group_draft.iter().enumerate() {
             let picture = s.m.read().media.picture(&crate::media::Pic::Avatar(person.object_id.clone()));
-            // A removable chip, ours (rune-kit has none: gap G12).
-            let chip = row().key(format!("group-pick-{}", person.object_id)).h(24.0).pl(4.0).pr(6.0).gap(5.0).items_center().radius(12.0).fill(k.c.layer_02);
-            chips = chips.child(
-                k.interactive(chip)
-                    .child(crate::avatar::person(&person.display_name, &person.object_id, picture.as_ref(), 18.0))
-                    .child(t.name(&person.display_name).font(k.ty.text_xsmall).color(k.c.text_base))
-                    .child(icon(k.glyph.close, 11.0).color(k.c.icon_muted))
-                    .on_press(move |s: &mut Teams| {
-                        if ix < s.ui.palette.group_draft.len() {
-                            s.ui.palette.group_draft.remove(ix);
-                        }
-                    }),
-            );
+            let face = crate::avatar::person(&person.display_name, &person.object_id, picture.as_ref(), 18.0);
+            let chip = chrome::recipient(&t, face, &person.display_name, move |s| {
+                if ix < s.ui.palette.group_draft.len() {
+                    s.ui.palette.group_draft.remove(ix);
+                }
+            });
+            chips = chips.child(chip.key(format!("group-pick-{}", person.object_id)));
         }
         col().w_full().child(chips).child(hairline(&t))
     });

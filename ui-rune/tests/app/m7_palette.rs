@@ -181,6 +181,22 @@ fn ctrl_n_finds_people_and_a_new_group_is_picked_into() {
 }
 
 #[test]
+fn removing_a_group_recipient_keeps_the_search_field_ready_to_type() {
+    let mut rt = shown();
+    rt.update(|s, _| s.open_palette(SearchMode::NewGroup));
+    settle(&mut rt);
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Enter);
+    testing::tap_label(&mut rt, "button", "Remove Sloane Avery");
+    settle(&mut rt);
+    assert!(rt.find("group-pick-fx-mira").is_none());
+    assert!(rt.find("group-pick-fx-tomas").is_some());
+    assert!(rt.state.ui.palette.field.focused);
+    key(&mut rt, Key::Backspace);
+    assert!(rt.state.ui.palette.group_draft.is_empty());
+}
+
+#[test]
 fn people_and_messages_found_join_the_list_and_a_late_answer_is_dropped() {
     let mut rt = shown();
     ctrl(&mut rt, 'k');
