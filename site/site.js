@@ -283,20 +283,19 @@ for (const button of document.querySelectorAll('[data-jump], #see-theme')) {
   });
 }
 
-const build = document.querySelector('#build');
-const platforms = [...build.querySelectorAll('.choices button')];
-for (const trigger of document.querySelectorAll('[data-open="build"]')) {
+for (const trigger of document.querySelectorAll('[data-open]')) {
   trigger.addEventListener('click', () => {
-    const platform = platforms.find(button => button.getAttribute('aria-controls') === trigger.dataset.platform);
-    platform?.click();
-    build.showModal();
+    trigger.closest('dialog')?.close();
+    document.getElementById(trigger.dataset.open).showModal();
   });
 }
-build.addEventListener('click', event => {
-  if (event.target !== build) return;
-  const { left, right, top, bottom } = build.getBoundingClientRect();
-  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) build.close();
-});
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
+  });
+}
 
 function bindCopy(button, getText) {
   const label = button.querySelector('span') || button;
@@ -328,6 +327,8 @@ function bindCopy(button, getText) {
 }
 
 bindCopy(document.querySelector('#instructions'), () => document.querySelector('#prompt'));
+const build = document.querySelector('#build');
+const platforms = [...build.querySelectorAll('.choices button')];
 const resetCopy = bindCopy(build.querySelector('.copy'), () => build.querySelector('div:not([hidden]) > pre'));
 for (const platform of platforms) {
   platform.addEventListener('click', () => {

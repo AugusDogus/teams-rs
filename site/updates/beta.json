@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "app": "teams-rune",
+  "artifact": "desktop",
+  "channel": "beta",
+  "sequence": 1,
+  "release": {
+    "version": "0.1.0",
+    "rollout_percent": 100,
+    "targets": {
+      "linux-x64-tar": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-linux-x64.tar.zst",
+        "size": 72628212,
+        "sha256": "0adfbc3c9cd5ce186a5ba7ebfe007ae275c2d77dee9f8507d564e566af2ab39a",
+        "signature": "LiqMVOd+T9lOBYRq3NjGM7hrWugJpcU2a+mYXzq9Kv3jrploDWh+6uzYmayVH9pd480dF3omiG8GnbeY6skRDA=="
+      },
+      "linux-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-linux-x64-update.tar.zst",
+        "size": 72626275,
+        "sha256": "f4416d1d97704127be296373b4a5d585d6e4f4e117b88334a4bc94ace63f7653",
+        "signature": "Wjafy3r2kRiE0+TFQhmVUgo/Q7D7PX+kM/SAux/8m5vq8GVMUe7WybelshhKogRHBYew8NYLjAafMRfYqcmABQ=="
+      },
+      "macos-arm64-dmg": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-arm64.dmg",
+        "size": 67817336,
+        "sha256": "8458ff903f1c1b1e1892c2b629a7da0efbad98281859941b13adb0b49ab0bcc7",
+        "signature": "Xi3ZApoBppcQhTsMth0/9kpf5AYvOvhvTE8/bgu7TV1LzEppgHtha1jTevPhdR/9bxpyn6f5sz90kUs3GkcQDQ=="
+      },
+      "macos-arm64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-arm64.tar.zst",
+        "size": 51050298,
+        "sha256": "935433a56b51356bfc0d965d2d419076ee822c0c09c9f71cadf24690cfecfce0",
+        "signature": "jlXnP12H+MTZGxwi0Cb2GMTII3jc8tDqXWsokVd8IQZAhgus1iMsSFHR2kQe7kq2ojVbYhkp8yHdUFUf1auwDw=="
+      },
+      "macos-x64-dmg": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-x64.dmg",
+        "size": 60438034,
+        "sha256": "f58ac80c1f12f0a6db9221ad3136ab061485784498d5591795ab02eb639f592c",
+        "signature": "+5J/KFSxgO0LnuF7XpcLnwy6nZoo790F7pQA2VtSamLTIsO8VRUGjWA5KB2Cvw6wr1s8eTAzRQDNqI/iu2KECQ=="
+      },
+      "macos-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-x64.tar.zst",
+        "size": 45497140,
+        "sha256": "db382107ee5eac93789d61f7f237c1408df8b00e52ddc5ca99ca38bc15fd713c",
+        "signature": "rXP718Sl0h1ZhKszUIfQ740v9gJG8ZmxiSX/IqZra5eTjd9QJPloZUlHH9dsXdYKiF+mlbGmfbMrqwxXCx68Bg=="
+      },
+      "windows-x64-zip": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-windows-x64.zip",
+        "size": 85344209,
+        "sha256": "0778e7968132bd53bb2ab4bc36085936efe8cc605c917b630c4900eea62d3895",
+        "signature": "9knPK+nE6jUK52X3dS+kicHbPy/px0AqfPOJinpYa3aX0M2SezEHh2ylOXTq9ovvB/JyUuqd6LAJJ1lCdk2kAA=="
+      },
+      "windows-x64-zst": {
+        "url": "https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-windows-x64.tar.zst",
+        "size": 72677672,
+        "sha256": "286262eef6689d60eac058013c181bac267a9cfd5d18d9d7bcdbf8e292a1f198",
+        "signature": "ExJPbegp6Ruaz/yetb+mJKfR/T6HIiSsOJp9MWG2NbQajvWhIGtG29hsC2ggE+6+WGOE868jqrpt7VNIXCwnDw=="
+      }
+    }
+  }
+}

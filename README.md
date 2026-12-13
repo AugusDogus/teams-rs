@@ -2,7 +2,7 @@
   <img src="site/glass/chat.webp" alt="" width="112" height="95">
   <h1>teams.rs</h1>
   <p>A native Microsoft Teams client for Linux and macOS, written in Rust. Windows is in preview.</p>
-  <p><a href="https://teams.rs/">Try the demo</a> · <a href="#build--run">Build</a> · <a href="#connect-an-agent">MCP setup</a> · <a href="ui-rune/docs/app.md">App guide</a></p>
+  <p><a href="#download">Download</a> · <a href="https://teams.rs/">Try the demo</a> · <a href="#build--run">Build</a> · <a href="#connect-an-agent">MCP setup</a> · <a href="ui-rune/docs/app.md">App guide</a></p>
   <a href="https://teams.rs/">
     <picture>
       <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/chat-dark-narrow.webp">
@@ -16,6 +16,22 @@
 [Open the demo](https://teams.rs/) and send a message in **Design review**. Switch to the weekly calendar, open a channel thread or try a different theme. The demo runs the [Rune](https://github.com/anomalyco/rune) interface in your browser with sample conversations. You don't need a Microsoft account.
 
 On desktop, a browser window opens for Microsoft sign-in. The native app then connects directly to the same services Teams uses on the web.
+
+## Download
+
+[v0.1.0 prerelease](https://github.com/AugusDogus/teams-rs/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/SHA256SUMS)
+
+| Platform | Download | First launch |
+| --- | --- | --- |
+| Linux x64 | [tar.zst](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-linux-x64.tar.zst) | Extract the archive and run `teams-rune/bin/teams-rune`. |
+| macOS 14+ | [Apple silicon DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-arm64.dmg) · [Intel DMG](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-macos-x64.dmg) | Open the disk image and copy **Teams Rune** to Applications. |
+| Windows 11 x64 | [ZIP](https://github.com/AugusDogus/teams-rs/releases/download/v0.1.0/Teams-Rune-0.1.0-windows-x64.zip) | Extract the entire ZIP and open `teams-rune.exe` in the `Teams Rune` folder. |
+
+The Linux build requires **glibc 2.44 or newer**, GTK 3, WebKitGTK 4.1, PipeWire, ALSA, the Vulkan loader, Opus and `libdav1d.so.7`. It targets recent Arch Linux systems.
+
+Both Mac apps are signed ad hoc and lack Apple notarization. The [Windows preview](ui-rune/docs/platforms.md#windows-x64) is unsigned and has only been tested under Wine. Your operating system may block these builds.
+
+**Automatic updates.** The app downloads signed beta updates in the background and installs them when you quit. Keep the app in a writable location. Updates replace the entire app folder, so keep its original name and store your own files elsewhere. To disable updates, launch with `TEAMS_NO_UPDATE=1`.
 
 ## A few things to try
 
@@ -57,7 +73,7 @@ On macOS 14 or later, follow the [Mac setup guide](ui-rune/docs/platforms.md#mac
 
 ### Windows preview
 
-Install the [Windows x64 dependencies](ui-rune/docs/platforms.md#windows-x64), then run `python scripts/bundle-windows.py release` in an x64 Visual Studio developer shell. Extract the entire ZIP before launching. The unsigned build has passed offline checks under Wine. Native Windows testing is still pending.
+Install the [Windows x64 dependencies](ui-rune/docs/platforms.md#windows-x64), then run `python scripts/bundle-windows.py release` in an x64 Visual Studio developer shell. Extract the entire ZIP before launching.
 
 ### Sign in
 

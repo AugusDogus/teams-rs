@@ -532,6 +532,26 @@ dialog form button { position: absolute; right: 17px; top: 17px; background: var
 dialog p { margin: 16px 0; font-size: 15px; }
 dialog pre { max-height: 38svh; overflow: auto; }
 dialog .pill { font-size: 16px; height: 42px; }
+#download { width: min(480px, 94vw); }
+#download h2 { margin-bottom: 8px; }
+#download p { color: var(--secondary); text-wrap: pretty; }
+#download h2 + p { margin-top: 0; }
+#download p a { text-underline-offset: .2em; }
+.downloads { display: grid; gap: 6px; margin: 22px 0; }
+.downloads a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  min-height: 50px;
+  border-radius: 14px;
+  background: var(--tint);
+  text-decoration: none;
+  font-weight: 550;
+}
+.downloads span { margin-left: auto; font-size: 13px; font-weight: 480; opacity: .76; }
+.downloads a::after { content: "↓"; font-size: 19px; line-height: 1; }
+.downloads a:is(:hover, :focus-visible) { background: var(--ink); color: var(--paper); outline-color: var(--ink); }
 .choices { gap: 5px; flex-wrap: wrap; }
 .choices button { padding: 9px 15px; border-radius: 50px; min-height: 44px; }
 .choices [aria-pressed="true"] { background: var(--tint); }
@@ -618,6 +638,7 @@ pre {
   nav { gap: 9px 16px; }
 }
 @media (max-width: 490px) {
+  .actions .primary { padding-inline: 10px; }
   #explore { font-size: 14px; }
   #explore span span { display: none; }
   #mode, #expand { width: 39px; }
@@ -625,6 +646,9 @@ pre {
 @media (max-width: 370px) {
   #explore svg:first-child, .actions .primary svg { display: none; }
   .actions .pill { font-size: 14px; }
+  #download p { font-size: 14px; margin-bottom: 12px; }
+  .downloads { margin: 12px 0; }
+  .downloads a { gap: 6px; padding: 10px; font-size: 15px; min-height: 44px; }
 }
 @media (max-height: 740px) and (max-width: 660px) {
   .hero { --header: 128px; }
