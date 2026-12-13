@@ -186,7 +186,7 @@ pub fn new_group(s: &mut Teams) {
 /// Naming the design review.
 pub fn rename(s: &mut Teams) {
     *s = base();
-    s.open_rename_dialog(DESIGN_REVIEW);
+    s.begin_rename(DESIGN_REVIEW, true);
 }
 
 /// Adding Vivian to the design review, a week of history chosen.

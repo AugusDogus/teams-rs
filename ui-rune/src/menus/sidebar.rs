@@ -327,7 +327,12 @@ pub fn view(s: &Teams, m: &SidebarMenu) -> El {
             menu = menu.item(action("sidebar-menu-mute", if m.muted { "Unmute" } else { "Mute" }, move |s, _| s.toggle_chat_mute(&id)));
             if s.m.read().sidebar.find(&m.id).is_some_and(|c| c.is_group()) {
                 let id = m.id.clone();
-                menu = menu.item(action("sidebar-menu-rename", "Rename", move |s, _| s.open_rename_dialog(&id)));
+                menu = menu.item(action("sidebar-menu-rename", "Rename", move |s, tx| {
+                    s.begin_rename(&id, true);
+                    tx.focus("rename", true);
+                    s.ui.menus.rename.anchor = 0;
+                    tx.scroll_into_view("rename-save");
+                }));
             }
             let id = m.id.clone();
             menu = menu.separator().item(action("sidebar-menu-hide", "Hide", move |s, _| s.hide_chat(&id)));

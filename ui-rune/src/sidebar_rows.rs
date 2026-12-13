@@ -222,6 +222,10 @@ fn build_row(s: &Teams, i: usize) -> El {
             })
         }
         SideRow::Conv(chat) => {
+            if s.ui.layers.rename_dialog.as_ref().is_some_and(|d| d.inline && d.conv == chat.id) {
+                return col().key(key).w_full().pl(crate::view::PANE_PAD).pr(crate::view::PANE_PAD - RESIZE_GUTTER)
+                    .child(crate::menus::dialogs::inline_rename(s, chat.id.clone(), &t));
+            }
             let mut line = ConvLine::of(s, chat, t.rev);
             line.section = s.section_at(i);
             line.mark = s.drop_mark(&key);

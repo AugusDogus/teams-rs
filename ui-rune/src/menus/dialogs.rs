@@ -4,8 +4,8 @@
 //! and a new section for a chat. Each one's last button is a write,
 //! through the gate.
 
-use rune::{El, Key, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, RadioGroup, RadioItem, TextInput};
+use rune::{El, Key, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, RadioGroup, RadioItem, SidebarRow, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 
@@ -14,10 +14,12 @@ use crate::layers::Layer;
 use crate::look::Look;
 use crate::state::{Pane, Teams};
 
-/// Naming a group, while the dialog is open.
+/// The sidebar edits its own row. The members menu can open even when
+/// the chat is filtered out or the sidebar is folded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenameDialog {
     pub conv: String,
+    pub(crate) inline: bool,
 }
 
 /// A new section for a chat, while the dialog is open.
@@ -74,17 +76,21 @@ impl Teams {
     /// The rename dialog for group `conv`, its field holding the group's
     /// name (a name the members' names make up is no name).
     pub fn open_rename_dialog(&mut self, conv: &str) {
+        self.begin_rename(conv, false);
+    }
+
+    pub(crate) fn begin_rename(&mut self, conv: &str, inline: bool) {
         let current = self.m.read().sidebar.find(conv).filter(|c| c.titled).map(|c| c.title.clone()).unwrap_or_default();
         self.ui.layers.members_menu = None;
         self.ui.menus.rename = rune::TextEdit::new(current);
         self.ui.menus.rename.focused = true;
-        self.ui.layers.rename_dialog = Some(RenameDialog { conv: conv.to_owned() });
+        self.ui.layers.rename_dialog = Some(RenameDialog { conv: conv.to_owned(), inline });
     }
 
     /// Save the dialog's name (empty takes the name away).
     pub fn rename_group(&mut self) {
-        let Some(RenameDialog { conv }) = self.ui.layers.rename_dialog.take() else { return };
-        let topic = self.ui.menus.rename.text.trim().to_owned();
+        let Some(RenameDialog { conv, .. }) = self.ui.layers.rename_dialog.take() else { return };
+        let topic = std::mem::take(&mut self.ui.menus.rename).text.trim().to_owned();
         self.write("Naming a group", Change::Other, move |client| async move { client.set_topic(&conv, &topic).await }, |s: &mut Teams, _, _| {
             s.after_membership_change();
             true
@@ -155,6 +161,32 @@ fn cancel_and(t: &Look, key: &str, primary: &str, label: &str, close: Layer, act
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.close_layer(close)).build(k).key(format!("{key}-cancel"));
     let go = Button::new(label).variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(act).build(k).key(format!("{key}-{primary}"));
     actions(vec![cancel, go])
+}
+
+/// Only Save or Return commits. Moving focus to another chat discards
+/// the pending name, even when the group is not the open conversation.
+pub(crate) fn inline_rename(s: &Teams, conv: String, t: &Look) -> El {
+    let edit = &s.ui.menus.rename;
+    let cancel = |s: &mut Teams| s.close_layer(Layer::RenameDialog);
+    let field = SidebarRow::new("Group name")
+        .selected(true)
+        .renaming(edit, |s: &mut Teams| &mut s.ui.menus.rename,
+            |s, _| s.rename_group(), move |s, _| cancel(s))
+        .build(&t.kit);
+    let note = if edit.text.trim().is_empty() { "Save to restore members’ names for everyone." } else { "Everyone in the chat will see this name." };
+    let cancel = Button::new("Cancel").control_size(ControlSize::Small).variant(ButtonVariant::Ghost)
+        .on_press(cancel).build(&t.kit).key("rename-cancel");
+    let save = Button::new("Save").control_size(ControlSize::Small).variant(ButtonVariant::Submit)
+        .on_press(Teams::rename_group).build(&t.kit).key("rename-save");
+    col().w_full().gap(4.0).py(4.0)
+        .child(field)
+        .child(text(note).font(t.kit.ty.small).color(t.secondary).wrap().w_full().px(6.0))
+        .child(row().w_full().justify_end().gap(4.0).child(cancel).child(save))
+        .on_focus_within_change(move |s: &mut Teams, within, _: &mut Tx| {
+            if !within && s.ui.layers.rename_dialog.as_ref().is_some_and(|d| d.inline && d.conv == conv) {
+                s.close_layer(Layer::RenameDialog);
+            }
+        })
 }
 
 /// "Name the group".

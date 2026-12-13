@@ -179,7 +179,7 @@ impl Layers {
     /// Whether an open layer is drawn as a rune modal (`El::modal`), which
     /// holds the keyboard and makes the window under it inert.
     pub fn modal_open(&self) -> bool {
-        Layer::STACK.into_iter().any(|l| self.is_open(l) && is_modal(l))
+        Layer::STACK.into_iter().any(|l| self.is_open(l) && is_modal(l) && !(l == Layer::RenameDialog && self.rename_dialog.as_ref().is_some_and(|d| d.inline)))
     }
 
     /// Empty `layer`'s slot. What goes with it outside the slot goes in
@@ -344,7 +344,7 @@ fn draw(s: &Teams, layer: Layer, size: [f32; 2], cx: &rune::Cx<Teams>) -> Option
         Layer::MembersMenu => s.ui.layers.members_menu.as_ref().map(|m| crate::menus::members::view(s, m)),
         Layer::ProfileCard => s.ui.layers.profile_card.as_ref().map(|p| crate::profile::view(s, p)),
         Layer::OrgModal => s.ui.layers.org_modal.as_ref().map(|m| crate::profile::org::view(s, m, size[1])),
-        Layer::RenameDialog => s.ui.layers.rename_dialog.as_ref().map(|_| crate::menus::dialogs::rename_view(s)),
+        Layer::RenameDialog => s.ui.layers.rename_dialog.as_ref().filter(|d| !d.inline).map(|_| crate::menus::dialogs::rename_view(s)),
         Layer::AddMemberDialog => s.ui.layers.add_member_dialog.as_ref().map(|d| crate::menus::dialogs::add_member_view(d, &s.ui.menus.history_days)),
         Layer::NewSectionDialog => s.ui.layers.new_section_dialog.as_ref().map(|d| crate::menus::dialogs::new_section_view(s, d)),
 

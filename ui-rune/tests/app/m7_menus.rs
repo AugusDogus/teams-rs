@@ -428,3 +428,30 @@ fn escape_peels_every_layer_m7_draws_in_the_stacks_order_then_the_palette() {
     assert!(!rt.state.ui.palette.open && rt.find("palette").is_none());
     rt.update(|s, tx| assert!(!s.escape(tx), "nothing left: Escape goes on"));
 }
+
+#[test]
+fn sidebar_rename_stays_in_the_group_row_and_only_writes_on_confirmation() {
+    let mut rt = shown(chat());
+    let row = format!("c-{DESIGN_REVIEW}");
+    for save in [false, true] {
+        secondary_on(&mut rt, &row);
+        tap(&mut rt, "sidebar-menu-rename");
+        settle(&mut rt);
+        assert!(rt.find("rename-dialog").is_none());
+        assert!(element(&rt, "rename").path.starts_with(&element(&rt, &row).path));
+        assert_eq!(rt.state.ui.menus.rename.text, "Design review");
+        testing::press(&mut rt, Key::Text("New title".into()), Mods::default());
+        settle(&mut rt);
+        assert_eq!(rt.state.ui.menus.rename.text, "New title");
+        assert!(rt.find("notice-text").is_none());
+        if save {
+            tap(&mut rt, "rename-save");
+            settle(&mut rt);
+            assert_eq!(element(&rt, "notice-text").text.unwrap_or_default(), Held::Offline.notice("Naming a group"));
+        } else {
+            escape(&mut rt);
+            assert!(rt.find("notice-text").is_none());
+        }
+        assert!(rt.state.ui.layers.rename_dialog.is_none());
+    }
+}
