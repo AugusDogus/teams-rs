@@ -12,7 +12,7 @@
 //! handed to the browser.
 
 use rune::{Align, Drag, El, Phase, ScrollSpec, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, CopyButton, DescriptionList, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::Change;
 use teams_core::api::models::{GraphAttendee, GraphEvent};
 use teams_model::EventVm;
@@ -334,6 +334,55 @@ pub fn attendees_summary(detail: Option<&GraphEvent>, organizer: &str, me: &str,
     }
 }
 
+/// No disclosure while the meeting is loading or has no other attendees.
+fn attendee_list(s: &Teams, m: &EventModal, detail: Option<&GraphEvent>, me: &str, t: &Look) -> El {
+    let e = &m.event;
+    let invited: Vec<&GraphAttendee> = detail.map(|d| GROUPS.iter().flat_map(|(group, _)| others(d, group, &e.organizer, me)).collect()).unwrap_or_default();
+    let summary = attendees_summary(detail, &e.organizer, me, |name| t.shown(name).into_owned());
+    if invited.is_empty() {
+        return text(summary).key("ev-dlg-summary").font(t.kit.ty.ui).color(t.secondary);
+    }
+    let faces = invited.iter().take(6).map(|a| avatar::disc(&a.email_address.name, &a.email_address.address, 22.0));
+    let open = m.attendees_open;
+    let mut attendees = Collapsible::new(summary.clone(), open)
+        .control_size(ControlSize::Regular)
+        .arrow_always().arrow_end()
+        .leading(row().key("ev-dlg-faces").gap(2.0).children(faces))
+        .title_with(move |font, ink| text(summary).key("ev-dlg-summary").font(font).color(ink).truncate().min_w(0.0).shrink())
+        .on_toggle(|s: &mut Teams| {
+            if let Some(m) = s.ui.layers.event_modal.as_mut() {
+                m.attendees_open = !m.attendees_open;
+            }
+        });
+    if open && let Some(d) = detail {
+        let mut list = col().w_full().px(12.0).pb(10.0).gap(6.0);
+        for (group, _) in GROUPS {
+            let members = others(d, group, &e.organizer, me);
+            if members.is_empty() {
+                continue;
+            }
+            list = list.child(col().pt(4.0).child(text(format!("{group}: {}", members.len())).font(t.kit.ty.text_xsmall).color(t.secondary)));
+            for a in members {
+                let name = a.email_address.name.clone();
+                let kind = if a.kind == "optional" { "Optional" } else { "Required" };
+                list = list.child(
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .py(2.0)
+                        .child(avatar::disc(&name, &a.email_address.address, 24.0))
+                        .child(t.name(&name).font(t.kit.ty.ui).color(t.text).truncate().shrink().min_w(0.0))
+                        .child(text(kind).font(t.kit.ty.small).color(t.tertiary)),
+                );
+            }
+        }
+        let surface = crate::scrollbar::Surface::EventTracking;
+        let list = col().key("ev-dlg-tracking").w_full().max_h(220.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
+        attendees = attendees.child(crate::scrollbar::framed(s, surface, col().w_full(), crate::autoscroll::on_middle(s, surface, list)));
+    }
+    attendees.build(&t.kit).key("ev-dlg-attendees")
+}
+
 /// An event's location in its sheet: a link when it is one (a meeting
 /// held elsewhere gives its address as the location), whose secondary
 /// press offers to open or copy it; a name, as the GPUI app hides it, in
@@ -511,88 +560,22 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
 
     // Who called it, where, and who else is coming: a label and its value
     // to a line, the values down one column.
-    let fact = |name: &str, body: El| {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(12.0)
-            .items_start()
-            .child(col().w(90.0).child(text(name.to_owned()).font(k.ty.text_xsmall.lh(20.0)).color(t.secondary)))
-            .child(col().grow(1.0).min_w(0.0).child(body))
-    };
-    let mut facts = col().key("ev-dlg-facts").w_full().gap(4.0);
+    let mut facts = DescriptionList::new().key("ev-dlg-facts").label("Meeting details").control_size(ControlSize::Small);
     if !e.organizer.is_empty() {
         // Their picture, as the attendees have theirs.
         let id = model.sidebar.names.iter().find_map(|(id, name)| (*name == e.organizer).then_some(id));
         let picture = id.filter(|_| !t.streamer).and_then(|id| model.media.picture(&Pic::Avatar(id.clone())));
         let face = avatar::person(&e.organizer, id.map_or(e.organizer.as_str(), String::as_str), picture.as_ref(), 20.0);
-        facts = facts.child(fact("Organizer", row().key("ev-dlg-organizer-fact").gap(8.0).items_center().child(face).child(t.name(&e.organizer).font(ts(13.5, 400.0).lh(20.0)).color(t.text).truncate().shrink().min_w(0.0))));
+        let organizer = row().key("ev-dlg-organizer-fact").w_full().gap(8.0).items_center().child(face)
+            .child(t.name(&e.organizer).font(k.ty.ui).color(t.text).truncate().shrink().min_w(0.0));
+        facts = facts.item_el("Organizer", organizer);
     }
     // (Not a place that only says it is a Teams meeting: Join says so.)
     if !(e.join_url.is_some() && e.location.trim().eq_ignore_ascii_case("Microsoft Teams Meeting")) {
-        facts = facts.child(fact("Where", location(e, "ev-where-dlg", &t)));
+        facts = facts.item_el("Where", location(e, "ev-where-dlg", &t));
     }
-    // Who else answered how: a line that sums it up, their faces before
-    // it, opening to the list. Your own answer is beside its buttons
-    // above, the organizer on the line of facts.
-    let me = model.me.name.clone();
-    let invited: Vec<&GraphAttendee> = detail.map(|d| GROUPS.iter().flat_map(|(group, _)| others(d, group, &e.organizer, &me)).collect()).unwrap_or_default();
-    let summary = attendees_summary(detail, &e.organizer, &me, |name| t.shown(name).into_owned());
-    let open = m.attendees_open;
-    let mut toggle = row()
-        .key("ev-dlg-attendees")
-        .role("button")
-        .label(summary.clone())
-        // (It keeps to the sheet: a long summary is cut, its chevron stays.)
-        .min_w(0.0)
-        .h(28.0)
-        .ml(-6.0)
-        .px(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(7.0)
-        .hover(t.overlay)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut Teams| {
-            if let Some(m) = s.ui.layers.event_modal.as_mut() {
-                m.attendees_open = !m.attendees_open;
-            }
-        });
-    if !invited.is_empty() {
-        toggle = toggle.child(row().key("ev-dlg-faces").gap(2.0).children(invited.iter().take(6).map(|a| avatar::disc(&a.email_address.name, &a.email_address.address, 22.0))));
-    }
-    toggle = toggle.child(text(summary).key("ev-dlg-summary").font(ts(13.5, 400.0).lh(20.0)).color(t.text).truncate().shrink().min_w(0.0));
-    // (Where there is more to unfold than the line says.)
-    if invited.len() > 1 {
-        toggle = toggle.child(icon(if open { &icons::CHEVRON_UP } else { &icons::CHEVRON_DOWN }, 14.0).color(t.secondary));
-    }
-    facts = facts.child(row().w_full().min_w(0.0).gap(12.0).items_center().child(col().w(90.0).child(text("Attendees").font(k.ty.text_xsmall.lh(20.0)).color(t.secondary))).child(toggle));
-    if open && let Some(d) = detail {
-        let mut list = col().w_full().px(12.0).pb(10.0).gap(6.0);
-        for (group, _) in GROUPS {
-            let members = others(d, group, &e.organizer, &me);
-            if members.is_empty() {
-                continue;
-            }
-            list = list.child(col().pt(4.0).child(text(format!("{group}: {}", members.len())).font(k.ty.text_xsmall).color(t.secondary)));
-            for a in members {
-                let name = a.email_address.name.clone();
-                let kind = if a.kind == "optional" { "Optional" } else { "Required" };
-                list = list.child(
-                    row()
-                        .gap(8.0)
-                        .items_center()
-                        .py(2.0)
-                        .child(avatar::disc(&name, &a.email_address.address, 24.0))
-                        .child(t.name(&name).font(k.ty.ui).color(t.text).truncate().shrink().min_w(0.0))
-                        .child(text(kind).font(k.ty.small).color(t.tertiary)),
-                );
-            }
-        }
-        let surface = crate::scrollbar::Surface::EventTracking;
-        let list = col().key("ev-dlg-tracking").w_full().max_h(220.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
-        facts = facts.child(crate::scrollbar::framed(s, surface, col().w_full(), crate::autoscroll::on_middle(s, surface, list)));
-    }
+    let attendees = attendee_list(s, m, detail, &model.me.name, &t);
+    let facts = facts.item_el("Attendees", attendees).build(k);
 
     // One of a series: what an answer given here answers.
     let series_note = (e.series && !ended && e.response.as_deref() != Some("Organizer"))
@@ -603,7 +586,7 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
     let (overlaps, called_off) = sharing_its_time(e, &model.calendar.events);
     let conflict = (!overlaps.is_empty()).then(|| {
         let mut block = col()
-            .key("ev-dlg-conflict")
+            .key("ev-dlg-conflict").role("list").label("Conflicting meetings")
             .w_full()
             .pl(12.0)
             .pr(10.0)
@@ -617,30 +600,31 @@ pub fn modal_view(s: &Teams, m: &EventModal, size: [f32; 2]) -> El {
         for (n, other) in overlaps.into_iter().enumerate() {
             let range = other.start.zip(other.end).map(|(from, to)| format!("{} – {}", from.format("%-I:%M"), to.format("%-I:%M %p")));
             let open = other.clone();
-            block = block.child(
-                t.kit
-                    .interactive(col().key(format!("ev-dlg-overlap-{n}")).role("button").label(t.shown(&other.subject).into_owned()).w_full().px(6.0).py(3.0).ml(-6.0).radius(k.radius.sm))
-                    // Its name whole where two lines hold it, its time under it.
-                    .child(t.name(&other.subject).font(ts(13.5, 400.0).lh(20.0)).color(t.text).max_lines(2).w_full())
-                    .children(range.map(|range| text(range).font(k.ty.text_xsmall.lh(17.0)).color(t.tertiary)))
-                    .on_press(move |s: &mut Teams| s.open_event(open.clone())),
-            );
+            let subject = t.name(&other.subject);
+            let mut meeting = ListRow::new(t.shown(&other.subject).into_owned())
+                .key(format!("ev-dlg-overlap-{n}"))
+                .control_size(ControlSize::Small)
+                .title_with(move |font, ink| subject.font(font).color(ink).max_lines(2).w_full())
+                .on_press(move |s: &mut Teams| s.open_event(open.clone()));
+            if let Some(range) = range {
+                meeting = meeting.description(range);
+            }
+            block = block.child(meeting.build(k));
         }
         block
     });
     let called_off = (!called_off.is_empty()).then(|| {
-        col().w_full().gap(2.0).children(called_off.into_iter().enumerate().map(|(n, other)| {
+        col().role("list").label("Canceled meetings").w_full().gap(2.0).children(called_off.into_iter().enumerate().map(|(n, other)| {
             let name = other.subject.strip_prefix("Canceled: ").unwrap_or(&other.subject).to_owned();
             let shown = format!("Also at this time, canceled: {}", t.shown(&name));
             let open = other.clone();
-            // (A row of its own, on a faint plate: it is a way to another
-            // meeting, not a line of this one's text.)
-            t.kit
-                .interactive(row().key(format!("ev-dlg-called-off-{n}")).role("button").label(shown.clone()).w_full().h(28.0).px(8.0).gap(7.0).items_center().radius(k.radius.md).fill(k.c.layer_01))
-                .child(icon(&icons::CALENDAR_X, 13.0).color(k.c.icon_muted))
-                .child(text(shown).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().grow(1.0).shrink().min_w(0.0))
-                .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(k.c.icon_muted))
+            ListRow::new(shown)
+                .key(format!("ev-dlg-called-off-{n}"))
+                .control_size(ControlSize::Small)
+                .leading(icon(&icons::CALENDAR_X, 13.0).color(k.c.icon_muted))
+                .chevron()
                 .on_press(move |s: &mut Teams| s.open_event(open.clone()))
+                .build(k)
         }))
     });
 

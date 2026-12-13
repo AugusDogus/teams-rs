@@ -43,7 +43,7 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
         AppView::Calendar => {
             let title = s.ui.cal.view.title(s.ui.cal.anchor);
             let year = s.ui.cal.today().format("%Y").to_string();
-            if width < 860.0 {
+            if width < crate::calendar::toolbar::WIDE {
                 title.strip_suffix(&format!(", {year}")).or_else(|| title.strip_suffix(&format!(" {year}")))
                     .unwrap_or(&title).to_owned()
             } else {
@@ -68,14 +68,19 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
     let bar = match shell.view {
         #[cfg(feature = "calls")]
         AppView::Recordings if s.ui.recordings.open.is_none() => bar.leading(title).trailing(crate::recordings::layout_switch(s, t)),
-        // The calendar's title keeps its width between its date controls
-        // and the space that moves the window.
+        // Keep the full date available even when the visible title is shortened.
         AppView::Calendar => {
-            let title = row().key("cal-title").gap(6.0).items_center().min_w(0.0).shrink()
-                .role("button").label("Toggle calendar agenda").child(title.truncate().shrink())
-                .children((width >= 860.0).then(|| rune::icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary)))
+            let date = s.ui.cal.view.title(s.ui.cal.anchor);
+            let mut button = Button::new(format!("{date}, toggle calendar agenda"))
+                .help(date)
+                .variant(ButtonVariant::Ghost)
+                .expanded(model.prefs.calendar_agenda_open.unwrap_or(false))
+                .label_with(move |_, _| title.truncate().min_w(0.0).shrink())
                 .on_press(|s: &mut Teams| s.toggle_calendar_agenda());
-            bar.leading(crate::calendar::toolbar::lead(t)).leading(title)
+            if width >= crate::calendar::toolbar::WIDE {
+                button = button.trailing(rune::icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
+            }
+            bar.leading(crate::calendar::toolbar::lead(t, button))
                 .trailing(crate::calendar::toolbar::trail(s, t, width, floating))
         }
         AppView::Activity => {

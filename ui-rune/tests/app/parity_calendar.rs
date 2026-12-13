@@ -564,12 +564,15 @@ fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
     let mut rt = sheet_of(CalView::WorkWeek, "fx-ev-customer", Some(fx::customer_detail()), |_| {});
     // Four others: counted, their faces before the line, a chevron after.
     assert_eq!(text_of(&rt, "ev-dlg-summary"), "2 of 4 accepted · 1 tentative");
-    assert_eq!(label_of(&rt, "ev-dlg-attendees"), "2 of 4 accepted · 1 tentative");
+    assert_eq!(element(&rt, "ev-dlg-facts").role, "description-list");
+    let summary = "2 of 4 accepted · 1 tentative";
+    let trigger = testing::find_label(&rt, "button", summary).expect("the attendee disclosure");
+    assert!(trigger.path.starts_with(&element(&rt, "ev-dlg-attendees").path));
     let faces = rect(&rt, "ev-dlg-faces");
     assert!(faces[0] < rect(&rt, "ev-dlg-summary")[0] && (faces[2] - (4.0 * 22.0 + 3.0 * 2.0)).abs() < 1.0, "four faces: {faces:?}");
     assert!(rt.find("ev-dlg-tracking").is_none(), "folded until asked for");
     let before = rect(&rt, "event-sheet")[3];
-    tap(&mut rt, "ev-dlg-attendees");
+    testing::tap_label(&mut rt, "button", summary);
     settle(&mut rt);
     let list = texts_in(&rt, "ev-dlg-tracking");
     // (Each with their face, its initials here.)
@@ -577,13 +580,14 @@ fn attendees_are_a_summary_line_with_faces_that_unfolds_to_the_list() {
     assert!(rect(&rt, "event-sheet")[3] > before + 100.0, "the sheet grows with it");
     assert!(rect(&rt, "ev-dlg-tracking")[3] <= 220.5, "in its own height");
     // A press on the line folds it again.
-    tap(&mut rt, "ev-dlg-attendees");
+    testing::tap_label(&mut rt, "button", summary);
     settle(&mut rt);
     assert!(rt.find("ev-dlg-tracking").is_none());
     // Not yet read: said so, with no faces.
     let rt = sheet_of(CalView::WorkWeek, "fx-ev-planning", None, |_| {});
     assert_eq!(text_of(&rt, "ev-dlg-summary"), "Loading…");
     assert!(rt.find("ev-dlg-faces").is_none());
+    assert!(testing::find_label(&rt, "button", "Loading…").is_none());
 }
 
 #[test]
@@ -813,6 +817,9 @@ fn k17_the_top_bar_counts_the_conflicts_in_the_days_shown_and_opens_the_agenda()
     tap(&mut rt, "cal-conflicts");
     settle(&mut rt);
     assert_eq!(rt.state.m.read().prefs.calendar_agenda_open, Some(true));
+    tap(&mut rt, "cal-title");
+    settle(&mut rt);
+    assert_eq!(rt.state.m.read().prefs.calendar_agenda_open, Some(false));
     // A week with nothing sharing a time has no count.
     let quiet = shown_with(CalView::WorkWeek, |events| events.clear());
     assert!(quiet.find("cal-conflicts").is_none() && quiet.find("cal-agenda-conflicts").is_none());

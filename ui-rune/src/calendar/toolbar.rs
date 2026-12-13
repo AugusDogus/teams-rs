@@ -16,6 +16,9 @@ use crate::icons;
 use crate::look::Look;
 use crate::state::Teams;
 
+// Leave room for the date and the window controls before adding toolbar labels.
+pub const WIDE: f32 = 1000.0;
+
 /// One of the date arrows: a kit icon button, its label its tooltip.
 fn arrow(glyph: &'static rune::Icon, label: &str, size: ControlSize) -> IconButton {
     IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(size).label(label).help(label)
@@ -35,7 +38,7 @@ fn toolbar_kit(t: &Look) -> Kit {
 /// bar leads with them (f2c70b1): Today and the arrows, so a title of
 /// another width ("Oct 26 – 30, 2026", "Nov 2 – 6, 2026") never moves
 /// them from under the pointer. Kit buttons.
-pub fn lead(t: &Look) -> El {
+pub fn lead(t: &Look, title: Button) -> El {
     let k = &toolbar_kit(t);
     let today = Button::new("Today")
         .variant(ButtonVariant::Outline)
@@ -48,7 +51,9 @@ pub fn lead(t: &Look) -> El {
         .key("cal-today");
     let prev = arrow(&icons::CHEVRON_LEFT, "Previous", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(false)).build(k).key("cal-prev");
     let next = arrow(&icons::CHEVRON_RIGHT, "Next", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(true)).build(k).key("cal-next");
-    row().key("cal-dates").gap(4.0).items_center().child(today).child(prev).child(next)
+    row().key("cal-dates").min_w(0.0).shrink().gap(4.0).items_center()
+        .child(today).child(prev).child(next)
+        .child(title.build(k).key("cal-title").min_w(0.0).shrink())
 }
 
 /// The controls at the bar's right, after the space that moves the
@@ -63,6 +68,9 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
     let choices: Vec<_> = CalView::ALL.into_iter()
         .filter(|view| width >= 860.0 || *view != CalView::ThreeDays || *view == c.view)
         .collect();
+    // When the segments would cover the date arrows, the Calendars menu
+    // shows the active view and still offers all five choices.
+    let show_views = width >= 800.0 && (choices.len() == 4 || width >= 860.0);
     let labels: Vec<&str> = choices.iter().map(|v| v.label()).collect();
     let shown = choices.iter().position(|v| *v == c.view);
     let views = SegmentedControl::new(&labels, shown)
@@ -96,10 +104,10 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
     let open = s.m.read().prefs.calendar_agenda_open.unwrap_or(false);
     let conflicts = s.calendar_conflicts();
     let said = if conflicts == 1 { "1 conflict".to_owned() } else { format!("{conflicts} conflicts") };
-    let roomy = width >= 860.0;
+    let roomy = width >= WIDE;
     let conflict = (conflicts > 0 && roomy).then(|| {
         let warning = t.warning;
-        Button::new(if width >= 1040.0 { said.clone() } else { conflicts.to_string() })
+        Button::new(if width >= WIDE + 100.0 { said.clone() } else { conflicts.to_string() })
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Regular)
             .icon(&icons::INFO)
@@ -124,23 +132,22 @@ pub fn trail(s: &Teams, t: &Look, width: f32, _floating: &mut Vec<El>) -> El {
         .expanded(open)
         .on_press(|s: &mut Teams| s.toggle_calendar_agenda()).build(k).key("cal-agenda-toggle").label("Calendar agenda");
     let agenda = row().items_center().gap(4.0).child(agenda)
-        .children((!roomy && conflicts > 0).then(|| Badge::new(said).variant(BadgeVariant::Warning).build(k).key("cal-agenda-conflicts")));
+        .children((!roomy && conflicts > 0).then(|| Badge::new(conflicts.to_string())
+            .variant(BadgeVariant::Warning).build(k).key("cal-agenda-conflicts").label(said.clone()).help(said)));
     let list = {
-        let button = IconButton::new(&icons::SLIDERS)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Regular)
-            .label("Calendars")
-            .help("Calendars")
-            .expanded(s.ui.layers.calendars_menu.is_some())
-            .build(k)
-            .key("cal-list");
+        let open = s.ui.layers.calendars_menu.is_some();
+        let button = if !show_views && width >= 620.0 {
+            Button::new(c.view.label()).icon(&icons::SLIDERS).variant(ButtonVariant::GhostMuted).expanded(open).build(k)
+        } else {
+            IconButton::new(&icons::SLIDERS).variant(IconButtonVariant::GhostMuted).expanded(open).build(k)
+        }.label("Calendars").help("Calendars").key("cal-list");
         // Open as the press goes down, at the press (the GPUI app's).
         crate::menus::opens_on_press_down(button, |s: &mut Teams, at| s.open_calendars_menu_at(at), |s: &Teams| s.ui.layers.calendars_menu.is_some())
     };
     // (The count leads the group, which hangs from the bar's right end:
     // a week with conflicts then moves none of the controls after it. The
     // GPUI app's stands after its views, which shift with it.)
-    row().key("cal-controls").gap(4.0).items_center().children(conflict).children((width >= 660.0).then_some(views))
+    row().key("cal-controls").gap(4.0).items_center().children(conflict).children(show_views.then_some(views))
         .child(find).child(agenda).child(new).child(list)
 }
 

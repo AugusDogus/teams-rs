@@ -12,6 +12,7 @@
 
 use chrono::{Datelike, Duration, NaiveDate};
 use rune::{Cx, El, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::calendar::{self as cal, WEEKDAYS};
 
 use super::{conflict, ts};
@@ -120,20 +121,12 @@ fn cell(s: &Teams, day: NaiveDate, dow: i64, width: f32, room: usize, month: u32
     let events = cal::month_cell_events(&m.calendar.events, day);
     let (plan, more) = cell_plan(&events, room);
     let more = more.map(|words| {
-        text(words.clone())
-            .key(format!("cal-mmore-{day}"))
-            .role("button")
-            .label(words)
-            .font(ts(10.5, 400.0))
-            .color(t.tertiary)
-            .px(4.0)
-            .radius(4.0)
-            .hover(t.overlay)
-            // (Cut at a letter in a narrow day, never by the cell's edge.)
-            .truncate()
-            .shrink()
-            .min_w(0.0)
+        Button::new(words.clone())
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label_with(move |font, ink| text(words).font(font).color(ink).truncate().shrink().min_w(0.0))
             .on_press(move |s: &mut Teams| s.open_calendar_day(day))
+            .build(&t.kit).key(format!("cal-mmore-{day}")).shrink().min_w(0.0)
     });
     // Meetings that share a time on it: the conflict's own colour beside
     // its date, as the toolbar counts them.

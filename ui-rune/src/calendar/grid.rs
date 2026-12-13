@@ -12,7 +12,8 @@
 //! minute, so a card carried to another day keeps its element.
 
 use chrono::{Duration, NaiveDate};
-use rune::{Cursor, Cx, Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Cx, Drag, El, Phase, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use teams_model::calendar::{self as cal, ALLDAY_MAX_LANES, ALLDAY_ROW_H, GUTTER_W};
 
 use super::card::Spot;
@@ -102,8 +103,11 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
         for (i, n) in hidden.iter().enumerate() {
             let cell = col().key(format!("allday-more-{i}")).grow(1.0).min_w(0.0).h_full().px(2.0);
             more = more.child(if *n > 0 {
-                cell.cursor(Cursor::Pointer).on_press(|s: &mut Teams| s.ui.cal.allday_expanded = true).child(
-                    col().w_full().h_full().radius(4.0).fill(t.sidebar_item).center().child(text(format!("+{n}")).font(ts(11.0, 400.0)).color(t.secondary)),
+                cell.child(
+                    Button::new(format!("+{n}"))
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut Teams| s.ui.cal.allday_expanded = true)
+                        .build(&t.kit).label(format!("Show {n} more all-day events")).w_full(),
                 )
             } else {
                 cell
@@ -112,17 +116,18 @@ fn all_day(s: &Teams, start: NaiveDate, days: i64, t: &Look) -> Option<El> {
         band = band.child(more);
     }
     let can_fold = lanes > ALLDAY_MAX_LANES;
-    let mut label = row().key("allday-gutter").w(GUTTER_W).py(4.0).pr(8.0).justify_end().items_center().gap(3.0);
-    // A gutter that folds brightens its words under the pointer.
-    let words = text("All day").font(ts(10.0, 400.0)).color(t.tertiary);
-    let words = if can_fold {
+    let label = if can_fold {
         let chevron = if expanded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-        label = label.hover_group().cursor(Cursor::Pointer).on_press(|s: &mut Teams| s.ui.cal.allday_expanded = !s.ui.cal.allday_expanded).child(icon(chevron, 10.0).color(t.tertiary));
-        words.group_color(t.text)
+        Button::new("All day")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Mini)
+            .leading(icon(chevron, 10.0).color(t.tertiary))
+            .expanded(expanded)
+            .on_press(|s: &mut Teams| s.ui.cal.allday_expanded = !s.ui.cal.allday_expanded)
+            .build(&t.kit)
     } else {
-        words
-    };
-    label = label.child(words);
+        row().py(4.0).pr(8.0).justify_end().child(text("All day").font(ts(10.0, 400.0)).color(t.tertiary))
+    }.key("allday-gutter").w(GUTTER_W);
     Some(col().w_full().child(row().w_full().items_start().child(label).child(band)).child(el().w_full().h(1.0).fill(t.border)))
 }
 

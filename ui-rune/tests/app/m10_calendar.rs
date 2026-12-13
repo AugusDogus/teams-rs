@@ -201,9 +201,16 @@ fn the_month_lists_what_a_day_has_lines_for_then_how_many_more() {
     settle(&mut rt);
     let rows: Vec<String> = keys(&rt, "evm-").into_iter().filter(|k| k.ends_with("2026-10-28")).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(testing::element(&rt, "cal-mmore-2026-10-28").text.as_deref(), Some("+3 more"));
+    let button = testing::element(&rt, "cal-mmore-2026-10-28");
+    assert_eq!(button.role, "button");
+    assert_eq!(button.label.as_deref(), Some("+3 more"));
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&button.path) && e.text.as_deref() == Some("+3 more")));
     let (date, more) = (rect(&rt, "cal-mday-2026-10-28"), rect(&rt, "cal-mmore-2026-10-28"));
     assert!(more[0] > date[0] + date[2] && (more[1] + more[3] / 2.0 - date[1] - date[3] / 2.0).abs() < 3.0, "beside the date, taking no line from a name: {date:?} {more:?}");
+    tap(&mut rt, "cal-mmore-2026-10-28");
+    settle(&mut rt);
+    assert_eq!(rt.state.ui.cal.view, CalView::Day);
+    assert_eq!(rt.state.ui.cal.anchor, day(28));
 }
 
 #[test]

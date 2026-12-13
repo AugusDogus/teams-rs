@@ -64,6 +64,26 @@ fn today_and_the_arrows_lead_and_a_title_of_another_width_never_moves_them() {
 }
 
 #[test]
+fn calendar_controls_leave_room_for_the_date_and_arrows() {
+    for width in [960.0, 1100.0, 1140.0, 1280.0, 1320.0] {
+        let mut rt = testing::runtime_sized(fx::shown(CalView::Week), (width, 760.0));
+        settle(&mut rt);
+        let next = rect(&rt, "cal-next");
+        let date = rect(&rt, "chat-title");
+        let controls = rect(&rt, "cal-controls");
+        assert!(next[0] + next[2] <= date[0] && date[0] + date[2] <= controls[0], "{width}: {next:?} {date:?} {controls:?}");
+        assert!(date[2] > 0.0 && !element(&rt, "chat-title").text_cut, "the whole week at {width}: {date:?}");
+        if rt.find("cal-views").is_none() {
+            tap(&mut rt, "cal-list");
+            settle(&mut rt);
+            tap(&mut rt, "calendar-view-Month");
+            settle(&mut rt);
+            assert_eq!(rt.state.ui.cal.view, CalView::Month);
+        }
+    }
+}
+
+#[test]
 fn the_three_day_view_pages_in_three_day_steps() {
     let mut rt = shown(CalView::Day);
     tap_label(&mut rt, "radio", "3 days");
