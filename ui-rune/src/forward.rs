@@ -12,7 +12,7 @@
 //! message typed still in its box, so Forward tries them again.
 
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, TextInput};
 use teams_core::api::Change;
 use teams_model::{ChatVm, MessageVm};
 
@@ -235,11 +235,11 @@ impl Teams {
 
     /// The failures of the last try as copied: a line a chat, its name as
     /// the window shows it.
-    fn copy_forward_problem(&mut self, tx: &mut Tx) {
-        let Some(forward) = self.ui.forward.as_ref() else { return };
+    fn forward_problem_text(&self) -> Option<String> {
+        let forward = self.ui.forward.as_ref()?;
         let t = Look::current();
         let lines: Vec<String> = forward.problem.iter().map(|(title, why)| format!("{}: {why}", t.shown(title))).collect();
-        tx.copy(lines.join("\n"));
+        Some(lines.join("\n"))
     }
 }
 
@@ -400,7 +400,8 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 .child(t.name(title).font(k.ty.small_medium).color(t.text).shrink_by(0.0))
                 .child(text(why.clone()).font(k.ty.small).color(t.secondary).wrap().grow(1.0).min_w(0.0).selectable(true).selection_color(t.selection))
         });
-        let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press(|s: &mut Teams, tx: &mut Tx| s.copy_forward_problem(tx)).build(k).key("forward-problem-copy");
+        let copy = CopyButton::lazy(|s: &mut Teams| s.forward_problem_text()).show_label(true).variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("forward-problem-copy");
         col().key("forward-problem").px(20.0).pt(10.0).gap(4.0).items_start().child(text(head).font(k.ty.small).color(t.danger).wrap()).children(lines).child(copy)
     });
 

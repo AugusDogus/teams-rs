@@ -19,7 +19,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, CopyButtonState, IconButton, IconButtonVariant};
 use teams_core::api::{Change, Refused, TeamsClient};
 use teams_model::failure::Failure;
 
@@ -37,7 +37,7 @@ pub const SHOWN_LONG: f64 = 30.0;
 /// The most characters taken in at a glance.
 const GLANCE: usize = 80;
 /// How long the Copy button shows its tick, in seconds.
-pub const COPIED_FOR: f64 = 1.5;
+const COPIED_FOR: f64 = 1.5;
 
 /// The notice showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,8 +45,7 @@ pub struct Notice {
     pub text: String,
     /// When it goes, on the poll clock.
     pub until: f64,
-    /// Its Copy was pressed: the button shows a tick until then.
-    pub copied: Option<f64>,
+    pub copy: CopyButtonState,
 }
 
 /// The failed request `said` tells of, if it does: its first line, read
@@ -96,13 +95,23 @@ pub fn words(said: &str, key: &str, t: &Look) -> El {
     }
 }
 
-/// The button that copies a notice's or a toast's words whole, keyed
-/// `key`: a tick while `copied`. Its press is the caller's.
-pub fn copy_button(key: &str, copied: bool, t: &Look) -> El {
-    let k = &t.kit;
-    let glyph = if copied { &crate::icons::CHECK } else { &crate::icons::COPY };
-    let label = if copied { "Copied" } else { "Copy" };
-    IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(label).build(k).key(key)
+/// A notice or toast can disappear between drawing and activation. The kit's
+/// bind requires a permanent state slot, so only trigger a still-mounted copy.
+pub fn copy_button(
+    text: &str,
+    state: &CopyButtonState,
+    access: impl Fn(&mut Teams) -> Option<&mut CopyButtonState> + 'static,
+) -> CopyButton {
+    CopyButton::new(text)
+        .control_size(ControlSize::Small)
+        .help("Copy")
+        .copied_help("Copied")
+        .copied(state.is_copied())
+        .on_copy(move |s: &mut Teams, tx| {
+            if let Some(state) = access(s) {
+                state.trigger_tx(COPIED_FOR, tx);
+            }
+        })
 }
 
 /// Why a write from the window doesn't go.
@@ -169,19 +178,8 @@ impl Teams {
             return;
         }
         let until = self.ui.clock.now() + shown_for(&text);
-        self.ui.menus.notice = Some(Notice { text, until, copied: None });
+        self.ui.menus.notice = Some(Notice { text, until, copy: CopyButtonState::new() });
         self.ui.timers.arm(until, Timer::NoticeOver);
-    }
-
-    /// The notice's Copy: its words whole on the clipboard, the button a
-    /// tick for a moment.
-    fn copy_notice(&mut self, tx: &mut Tx) {
-        let until = self.ui.clock.now() + COPIED_FOR;
-        let Some(notice) = self.ui.menus.notice.as_mut() else { return };
-        tx.copy(notice.text.clone());
-        notice.copied = Some(until);
-        self.ui.timers.arm(until, Timer::NoticeOver);
-        self.wake_for_timers(tx);
     }
 
     /// What the notice says, if one shows.
@@ -240,16 +238,16 @@ impl Teams {
         let over = self.ui.menus.downloads_active == 0 && self.ui.menus.notice.as_ref().is_some_and(|n| n.until <= now + 0.001);
         if over {
             self.ui.menus.notice = None;
-            return true;
         }
-        // Or its Copy's tick has shown long enough (the same timer).
-        match self.ui.menus.notice.as_mut().filter(|n| n.copied.is_some_and(|until| until <= now + 0.001)) {
-            Some(notice) => {
-                notice.copied = None;
-                true
-            }
-            None => false,
+        over
+    }
+
+    pub(crate) fn poll_copy_buttons(&mut self, now: f64) -> bool {
+        let mut changed = self.ui.menus.notice.as_mut().is_some_and(|n| n.copy.poll(now));
+        for composer in &mut self.ui.composer {
+            changed |= composer.toast.as_mut().is_some_and(|t| t.copy.poll(now));
         }
+        changed
     }
 }
 
@@ -279,7 +277,10 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     });
     // A failure, or words too long for a glance: a button copies them
     // whole (the service's answer, for whoever looks into it).
-    let copy = long(&notice.text).then(|| copy_button("notice-copy", notice.copied.is_some(), &t).on_press(|s: &mut Teams, tx: &mut Tx| s.copy_notice(tx)));
+    let copy = long(&notice.text).then(|| {
+        copy_button(&notice.text, &notice.copy, |s| s.ui.menus.notice.as_mut().map(|n| &mut n.copy))
+            .build(k).key("notice-copy")
+    });
     let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).children(copy).child(close));
     Some(row().key("notice-row").pin(Some(0.0), None, Some(0.0), Some(bottom)).px(16.0).justify_center().transition(chrome::rise()).child(pill))
 }

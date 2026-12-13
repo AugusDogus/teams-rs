@@ -301,16 +301,11 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
     let highlights = rune_kit::syntax::Highlighter::builtin().highlight(lang.as_deref(), code);
     // The theme's own colours for the code (rune-kit's `from_kit`).
     let spans = rune_kit::syntax::SyntaxTheme::from_kit(&look.kit).spans(&highlights, 0);
-    let copied = code.to_owned();
-    // The kit's small ghost button, leaving the keyboard where it is.
-    let copy = rune_kit::Button::new("Copy")
-        .icon(look.kit.glyph.copy)
+    let copy = rune_kit::CopyButton::new(code)
+        .show_label(true)
         .variant(rune_kit::ButtonVariant::GhostMuted)
         .control_size(rune_kit::ControlSize::Small)
-        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| {
-            tx.copy(copied.clone());
-            s.notify("Code copied.");
-        })
+        .on_copy(|s: &mut Teams, _| s.notify("Code copied."))
         .build(&look.kit);
     let copy = crate::chrome::keeps_focus(copy);
     let header = row()

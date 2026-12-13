@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -162,12 +162,12 @@ impl Teams {
         self.open_person_chat(&person, tx);
     }
 
-    /// Put `email` on the clipboard, the button showing a tick a moment.
-    fn copy_email(&mut self, email: &str, tx: &mut Tx) {
-        tx.copy(email.to_owned());
+    /// Cards share the copied address and expiry across windows.
+    fn email_copied(&mut self, email: &str, tx: &mut Tx) {
         let until = self.ui.clock.now() + COPIED_FOR;
         self.m.write().cards.copied = Some((email.to_owned(), until));
         self.ui.timers.arm(until, Timer::CopiedOver);
+        self.wake_for_timers(tx);
     }
 
     /// The copy button's tick has shown long enough (its timer, which
@@ -325,13 +325,13 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         // The address, with a button that copies it (a tick a moment after).
         let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
         let email = c.email.clone();
-        let glyph = if copied { t.kit.glyph.check_small } else { t.kit.glyph.copy };
-        let button = IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
+        let button = CopyButton::new(&email)
             .control_size(ControlSize::Small)
             .label("Copy email address")
             .help("Copy email address")
-            .on_press(move |s: &mut Teams, tx: &mut Tx| s.copy_email(&email, tx))
+            .copied(copied)
+            .copied_help("Copied")
+            .on_copy(move |s: &mut Teams, tx| s.email_copied(&email, tx))
             .build(&t.kit)
             .key("profile-copy-email");
         // Scrambled in streamer mode, as the name it spells; the button

@@ -7,7 +7,7 @@
 //! opening another conversation. Only reads: nothing here changes a file.
 
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
 use teams_core::api::models::DriveEntry;
 use teams_core::util::short_time;
 
@@ -196,8 +196,8 @@ pub fn view(s: &Teams, t: &Look) -> El {
         // What failed, whole (the service's answer with it), wrapped and
         // selectable, with a button that copies it.
         Listing::Failed(why) => {
-            let said = why.clone();
-            let copy = Button::new("Copy").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help("Copy what went wrong").on_press(move |_: &mut Teams, tx: &mut Tx| tx.copy(said.clone())).build(k).key("files-note-copy");
+            let copy = CopyButton::new(why.clone()).show_label(true).variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("files-note-copy");
             let words = text(why).key("files-note-text").font(k.ty.ui).color(k.c.danger.fg).wrap().w_full().selectable(true).selection_color(t.selection);
             list = list.child(col().key("files-note").px(10.0).py(12.0).gap(8.0).items_start().child(words).child(copy));
         }

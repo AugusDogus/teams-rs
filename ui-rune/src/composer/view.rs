@@ -670,7 +670,8 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     // A failure, or words too long for a glance: a button copies them
     // whole.
     if crate::notice::long(&toast.text) {
-        let copy = crate::notice::copy_button("toast-copy", toast.copied.is_some(), t).on_press(move |s: &mut Teams, tx: &mut Tx| s.copy_toast(pane, tx));
+        let copy = crate::notice::copy_button(&toast.text, &toast.copy, move |s| s.composer_mut(pane).toast.as_mut().map(|t| &mut t.copy))
+            .build(k).key("toast-copy");
         body = body.child(chrome::keeps_focus(copy));
     }
     let close = IconButton::new(k.glyph.close).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label("Dismiss").help("Dismiss").on_press(move |s: &mut Teams| s.close_toast(pane)).build(k);

@@ -10,7 +10,7 @@
 //! combobox, a kit button.
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Keybind, Sidebar, SidebarRow, Slider, Switch, TextInput};
 
 use super::{Agents, Dial, Keep, SettingsPage, Toggle, agents, visible_pages};
 use crate::icons;
@@ -436,13 +436,9 @@ fn agents_page(s: &Teams, t: &Look) -> El {
         // The address an agent is given, with a button to copy it, and
         // whether it is in fact taking connections there.
         let address = mcp_address();
-        let copied = address.clone();
-        let copy = Button::new("Copy")
-            .icon(k.glyph.copy)
-            .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Regular)
+        let copy = CopyButton::new(address.clone())
+            .show_label(true)
             .help("Copy the address")
-            .on_press(move |_: &mut Teams, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key("mcp-address-copy");
         let listening = if running { state_mark(t, "mcp-listening", t.success, "Listening") } else { state_mark(t, "mcp-listening", t.danger, "Not listening") };

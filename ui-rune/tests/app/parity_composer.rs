@@ -383,6 +383,14 @@ fn a_failed_write_notice_is_whole_stays_thirty_seconds_and_copies() {
     assert_eq!(text_of(&rt, "notice-text-codes"), "403 Forbidden · AclCheckFailed · 209");
     tap(&mut rt, "notice-copy");
     assert_eq!(clipboard.text().map(|t| t.to_string()).unwrap_or_default(), said);
+    assert_eq!(element(&rt, "notice-copy").label.as_deref(), Some("Copied"));
+    rt.frame(1.0);
+    tap(&mut rt, "notice-copy");
+    rt.frame(0.6);
+    assert_eq!(element(&rt, "notice-copy").label.as_deref(), Some("Copied"), "a second copy renews the confirmation");
+    rt.frame(1.0);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "notice-copy").label.as_deref(), Some("Copy"));
     // Still there after the eight seconds a passing notice gets.
     for _ in 0..(10 * 60) {
         rt.frame(1.0 / 60.0);

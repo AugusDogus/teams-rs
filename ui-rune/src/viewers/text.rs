@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
 use teams_core::util::FileCard;
 
 use super::{TextViewer, open_in_browser};
@@ -28,15 +28,12 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
     let t = Look::current();
     let k = &t.kit;
     let count = v.lines.len();
-    let copied = v.text.to_string();
-    let copy = Button::new("Copy")
-        .icon(k.glyph.copy)
+    let copied = v.text.clone();
+    let copy = CopyButton::lazy_any(move || Some(copied.to_string()))
+        .show_label(true)
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .on_press(move |s: &mut Teams, tx: &mut Tx| {
-            tx.copy(copied.clone());
-            s.notify("Copied");
-        })
+        .on_copy(|s: &mut Teams, _| s.notify("Copied"))
         .build(k)
         .key("text-viewer-copy");
     let language = teams_model::preview::language_label(&v.ext);

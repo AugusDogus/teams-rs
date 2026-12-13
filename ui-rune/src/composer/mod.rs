@@ -151,8 +151,7 @@ pub struct Toast {
     pub text: String,
     /// When it showed, on the poll clock.
     pub at: f64,
-    /// Its Copy was pressed: the button shows a tick until then.
-    pub copied: Option<f64>,
+    pub copy: rune_kit::CopyButtonState,
 }
 
 /// How long a toast shows (seconds), unless it offers Retry or takes

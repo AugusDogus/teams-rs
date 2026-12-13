@@ -278,6 +278,7 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
     s.tell_sibling();
     // A notice whose time runs out leaves the way it came, as by its close.
     let mut changed = s.fire_timers(now);
+    changed |= s.poll_copy_buttons(tx.clock());
     changed |= s.take_decoded_pictures();
     changed |= s.sync_transcript_animations();
     s.play_media(tx);
