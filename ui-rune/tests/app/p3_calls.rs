@@ -25,10 +25,10 @@ fn shown(s: Teams) -> Runtime<Teams> {
     rt
 }
 
-/// A notched wheel's one line (rune's 40 points) at (x, y).
+/// One Linux mouse notch at (x, y).
 fn notch(rt: &mut Runtime<Teams>, x: f32, y: f32) {
     rt.pointer_move(x, y);
-    rt.wheel_event(WheelEvent::new(0.0, 40.0).at(x, y).precise(false));
+    rt.wheel_event(WheelEvent::new(0.0, 120.0).at(x, y).notch(true).ticks(Some(1.0)));
     settle(rt);
 }
 
@@ -40,7 +40,7 @@ fn a_wheels_notch_zooms_the_shared_screen_and_the_lightbox_a_fifth() {
     let (x, y) = rt.find("share-stage").expect("the shared screen");
     notch(&mut rt, x, y);
     let zoom = rt.state.m.read().call.ui.share_view.zoom;
-    assert!((zoom - 1.2).abs() < 1e-3, "the GPUI app's 1.2, not rune's 1.4: {zoom}");
+    assert!((zoom - 1.2).abs() < 1e-3, "one notch zooms a fifth: {zoom}");
 
     let mut rt = shown(testing::lightbox());
     let (x, y) = rt.find("lightbox-img").expect("the picture");

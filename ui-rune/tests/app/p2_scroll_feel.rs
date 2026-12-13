@@ -1,7 +1,7 @@
 //! The wheel and the trackpad on the lists, as the GPUI app's
 //! (`src/ui/scroll.rs`, `src/ui/fling.rs`, after Chromium's): a wheel notch
-//! glides 120 points on the ease-in-out curve over 200 ms (nothing moves
-//! in the frame that takes it), notches during a glide retarget it
+//! glides 120 points on the ease-in-out curve over 200 ms (a queued
+//! notch starts at arrival), notches during a glide retarget it
 //! without a reversal, a swipe moves with the fingers and coasts on after
 //! they lift, a hand on the scrollbar takes the list from a glide, the
 //! wheel over a code block's sideways scroll glides its transcript, and
@@ -13,7 +13,7 @@ use teams_rune::testing::{self, element, settle, tap};
 use teams_rune::{Pane, Teams};
 
 const FRAME: f64 = 1.0 / 60.0;
-/// rune's points for one of winit's wheel lines: a notch.
+/// Points per line for synthetic wheel events without tick counts.
 const LINE: f32 = 40.0;
 
 fn frames(rt: &mut Runtime<Teams>, n: usize) {
@@ -60,6 +60,23 @@ fn after_notch(rt: &mut Runtime<Teams>, surface: Surface, at: (f32, f32), down: 
 }
 
 #[test]
+fn a_queued_linux_notch_moves_the_transcript_on_the_first_frame() {
+    let mut rt = testing::runtime(testing::showcase());
+    settle(&mut rt);
+    let (x, y) = over(&mut rt, "transcript");
+    let list = Surface::Transcript(Pane::Main);
+    let start = offset(&rt, list);
+    assert!(start > 360.0, "room for three notches");
+    // Rune supplies Linux notches in points, already scaled to 120.
+    rt.wheel_event(WheelEvent::new(0.0, 120.0).at(x, y).notch(true).ticks(Some(1.0)));
+    rt.frame(FRAME);
+    let first = start - offset(&rt, list);
+    frames(&mut rt, 14);
+    let total = start - offset(&rt, list);
+    assert!((1.0..4.0).contains(&first) && (total - 120.0).abs() < 0.5, "first frame {first}, total {total}");
+}
+
+#[test]
 fn a_notch_glides_120_points_on_chromiums_curve_over_200_ms() {
     let mut rt = sidebar();
     let at = over(&mut rt, "sidebar");
@@ -67,7 +84,7 @@ fn a_notch_glides_120_points_on_chromiums_curve_over_200_ms() {
     assert_eq!(start, 0.0);
     let seen = after_notch(&mut rt, Surface::Sidebar, at, true, 18);
     let moved: Vec<f32> = seen.iter().map(|y| y - start).collect();
-    assert_eq!(moved[0], 0.0, "nothing moves in the frame that takes the notch (rune stepped 40 at once): {moved:?}");
+    assert_eq!(moved[0], 0.0, "at the start of the curve: {moved:?}");
     // The curve's own values a frame apart: 60 at half time, all 120 at
     // 200 ms, the ease slow at both ends.
     assert!((moved[6] - 60.0).abs() < 1.0, "half way at 100 ms: {moved:?}");
@@ -289,7 +306,7 @@ fn the_wheel_over_a_code_block_glides_its_transcript() {
     let want = pos.offset[1].min(120.0);
     let seen = after_notch(&mut rt, Surface::Transcript(Pane::Main), at, false, 16);
     let moved: Vec<f32> = seen.iter().map(|y| pos.offset[1] - y).collect();
-    assert_eq!(moved[0], 0.0, "not rune's step of 40: {moved:?}");
+    assert_eq!(moved[0], 0.0, "at the start of the curve: {moved:?}");
     assert!((moved[16] - want).abs() < 0.5, "glided {want}: {moved:?}");
 }
 

@@ -2,8 +2,7 @@
 //! (`src/ui/scroll.rs`, a port of the compositor's
 //! `cc::ScrollOffsetAnimationCurve` for mouse wheels), on every list whose
 //! offset a scrollbar watches (`scrollbar::watch`):
-//! - a notch is 120 points (`MouseWheelEvent::kWheelDelta`), where rune
-//!   moves 40 for one of winit's lines;
+//! - a notch is 120 points (`MouseWheelEvent::kWheelDelta`);
 //! - the offset animates to the target on an ease-in-out cubic bezier
 //!   (0.42, 0, 0.58, 1) whose duration shrinks with distance (12 frames
 //!   at 120 points or less down to 6 at 480 or more, at 60 a second, so
@@ -16,9 +15,8 @@
 //!   come, and after the fingers lift the list coasts on Chromium's fling
 //!   ([`crate::fling`]), off macOS, whose own momentum comes as deltas.
 //!
-//! The list's `on_wheel` takes each vertical delta before rune scrolls it
-//! (rune applies a notch as 40 points at once, a swipe 1:1 and no
-//! momentum off macOS), and the poll steps the glide with
+//! The list's `on_wheel` takes each vertical delta before rune scrolls it,
+//! and the poll steps the glide with
 //! `Tx::scroll_to_instant`, which rune gives an app stepping its own glide.
 //! Offsets here are rune's: points down from the content's top.
 
@@ -32,9 +30,13 @@ use crate::state::Teams;
 
 /// Chromium's `MouseWheelEvent::kWheelDelta`: points per wheel notch.
 const WHEEL_DELTA: f32 = 120.0;
-/// rune's points for one of winit's wheel lines (`runtime/scroll/x.rs`,
-/// `wheel_delta`): a notch on X11 and Wayland.
-const RUNE_LINE: f32 = 40.0;
+
+/// Native wheel events carry the raw line count. The points in `dy`
+/// vary with platform and OS settings. Older synthetic input supplies
+/// only points, at 40 per line.
+pub(crate) fn wheel_lines(e: &WheelEvent) -> f32 {
+    e.ticks.unwrap_or(e.dy / 40.0)
+}
 
 // `cc/animation/scroll_offset_animation_curve.cc`
 const DURATION_DIVISOR: f64 = 60.0;
@@ -367,8 +369,8 @@ impl Smooth {
         }
         self.finger.interrupt(now);
         self.booster.reset();
-        // Chromium's notch is 120 points, not rune's 40.
-        let notch = -dy / f64::from(RUNE_LINE) * f64::from(WHEEL_DELTA);
+        // Page scrolling already carries the viewport-relative distance.
+        let notch = if e.page { -dy } else { -f64::from(wheel_lines(e)) * f64::from(WHEEL_DELTA) };
         let shown = view.clamp(f64::from(view.offset));
         let running = self.curve.as_ref().filter(|c| !c.finished(c.t(now)));
         let base = running.map_or(shown, |c| c.target);
@@ -482,9 +484,20 @@ impl Teams {
         }
         // When it arrived: two finger frames rune hands over in one frame
         // keep their own times for the fling's speed.
-        let now = arrived(self.ui.clock.now(), tx.input_time().map(|at| at.elapsed()));
+        let frame = self.ui.clock.now();
+        let now = if e.notch && let Some(at) = e.time {
+            frame - (tx.clock() - at).max(0.0)
+        } else {
+            arrived(frame, tx.input_time().map(|at| at.elapsed()))
+        };
         let Some((view, smooth)) = self.ui.scrollbars.smooth(surface) else { return false };
-        let wheel = smooth.on_wheel(e, view, now, window_h);
+        let starting = !smooth.running();
+        let mut wheel = smooth.on_wheel(e, view, now, window_h);
+        // The poll ran before this handler. If a notch waited for this
+        // frame, draw the elapsed part of the glide in this frame too.
+        if starting && e.notch && now < frame && let Some(to) = smooth.tick(frame, view).to {
+            wheel = Wheel::Jump(to);
+        }
         let running = smooth.running();
         match wheel {
             Wheel::Pass => return false,
@@ -600,15 +613,25 @@ mod tests {
         }
     }
 
-    fn notch(dy: f32) -> WheelEvent {
-        WheelEvent::new(0.0, dy).precise(false)
+    #[test]
+    fn a_wheel_respects_page_scrolling_and_fractional_ticks() {
+        let view = View { offset: 0.0, max: 1000.0 };
+        for (event, expected) in [
+            (WheelEvent::new(0.0, -430.0).page(true).ticks(Some(-1.0)), 430.0),
+            (WheelEvent::new(0.0, -20.0).ticks(Some(-0.5)), 60.0),
+        ] {
+            let mut s = Smooth::default();
+            assert_eq!(s.on_wheel(&event, view, 0.0, 760.0), Wheel::Took);
+            assert_eq!(s.tick(0.2, view).to, Some(expected));
+        }
     }
 
     #[test]
     fn a_notch_glides_120_points_and_a_swipe_moves_with_the_fingers() {
         let view = View { offset: 0.0, max: 1000.0 };
         let mut s = Smooth::default();
-        assert_eq!(s.on_wheel(&notch(-RUNE_LINE), view, 0.0, 760.0), Wheel::Took);
+        let notch = WheelEvent::new(0.0, -120.0).notch(true).ticks(Some(-1.0));
+        assert_eq!(s.on_wheel(&notch, view, 0.0, 760.0), Wheel::Took);
         assert_eq!(s.tick(0.1, view).to.map(|y| y.round()), Some(60.0));
         let end = s.tick(0.2, View { offset: 60.0, max: 1000.0 });
         assert_eq!(end, Tick { to: Some(120.0), running: false });

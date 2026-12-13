@@ -110,9 +110,13 @@ impl Teams {
     }
 
     /// The hovered bubble's width, as laid out.
-    fn note_bubble_width(&mut self, pane: Pane, msg: &str, width: f32) {
+    fn note_bubble_width(&mut self, pane: Pane, msg: &str, width: f32, tx: &mut Tx) {
         if let Some(h) = self.ui.reacts.hover[pane.ix()].as_mut().filter(|h| h.msg == msg && h.width.is_none_or(|w| (w - width).abs() > 0.5)) {
             h.width = Some(width);
+        } else {
+            // Scrolling moves the bubble every frame. Only a change in
+            // width can move the bar to the other edge.
+            tx.live_only();
         }
     }
 
@@ -156,7 +160,7 @@ pub fn wrap(content: El, pane: Pane, msg: &str, bar: Option<&Bar>, book: &EmojiB
         .hover_delays(Duration::ZERO, GRACE);
     if let Some(bar) = bar {
         let id = msg.to_owned();
-        content = content.on_layout(move |s: &mut Teams, [_, _, w, _]| s.note_bubble_width(pane, &id, w)).child(view(pane, msg, bar, book, media, t));
+        content = content.on_layout_tx(move |s: &mut Teams, [_, _, w, _], tx| s.note_bubble_width(pane, &id, w, tx)).child(view(pane, msg, bar, book, media, t));
     }
     content
 }
