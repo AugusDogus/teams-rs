@@ -46,9 +46,9 @@ use crate::services::Backend;
 use crate::state::Teams;
 
 /// What the panel says when this copy may not write the notes (the gate
-/// refused: an observer beside teams-client).
+/// refused an observer's edit).
 pub const REFUSED: &str =
-    "Editing the notes isn't possible here: this copy is read-only beside teams-client, so it changes nothing in them. Edit them in teams-client; what others type still shows here.";
+    "Meeting notes are read-only here. You can still see updates from others. Use the live app to edit the notes.";
 
 /// The editor's least height, in lines (the GPUI app's `auto_grow(6, …)`).
 const MIN_LINES: f32 = 6.0;

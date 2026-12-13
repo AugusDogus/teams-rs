@@ -99,7 +99,8 @@ fn save_needs_a_title_then_is_held_and_sends_nothing() {
     let form = rt.state.ui.layers.new_event_form.as_ref().expect("still open");
     assert!(!form.sending, "nothing on its way");
     assert_eq!(rt.state.ui.new_event.title.text, "Kickoff", "the title kept");
-    assert!(Held::Observer.notice("Saving an event").contains("read-only beside teams-client"));
+    let held = Held::Observer.notice("Saving an event");
+    assert!(held.contains("read-only") && held.contains("the live app"));
     // With people invited it is an invitation, held the same way.
     rt.update(|s, _| s.add_event_attendee(fx::people()[0].clone(), false));
     rt.update(|s, _| s.ui.menus.notice = None);

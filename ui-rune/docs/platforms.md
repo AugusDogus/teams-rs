@@ -26,7 +26,7 @@ pkg-config, Meson, Ninja, and dav1d. For the build host's architecture, run
 brew install cmake pkg-config meson ninja dav1d
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
-scripts/bundle-macos.sh --rune release
+scripts/bundle-macos.sh release
 ```
 
 The output under `ui-rune/target/release` includes `Teams Rune.app`, a DMG,
@@ -51,8 +51,8 @@ Launch the bundle for notification authorization, Dock identity and
 `msteams:` URLs. Sign-in uses the WKWebView helper. Calls use AVFoundation,
 the system camera and microphone permissions and ScreenCaptureKit's source
 picker. Apple silicon uses Metal for transcription. The Intel path uses CPU
-transcription and Vision segmentation. The session and cache are shared with
-the macOS GPUI build.
+transcription and Vision segmentation. Existing installs keep their session and cache.
+Sign out in the app to remove the saved session and login cookies.
 
 ### Intel DMG on Apple silicon
 

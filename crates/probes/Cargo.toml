@@ -23,10 +23,3 @@ chrono.workspace = true
 log.workspace = true
 env_logger.workspace = true
 cpal.workspace = true
-gpui.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { workspace = true, features = ["x11", "wayland"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }

@@ -3,9 +3,8 @@
 //! app's own light and dark palettes, those drawn from T3 Code's palettes
 //! and imported themes, and the contrast and glass settings that reshape
 //! them, as sRGB [`Rgba`]. Neutral graphite surfaces; colour is reserved for
-//! meaning (Teams-purple accent, semantic states). Each UI turns these into
-//! its own colour type at its edge (GPUI's `src/theme.rs`, rune's
-//! `ui-rune/src/look.rs`).
+//! meaning (Teams-purple accent, semantic states). Rune converts these to
+//! linear colours in `ui-rune/src/look.rs`.
 
 pub mod chip;
 mod glass;
@@ -67,11 +66,8 @@ pub fn theme_for(choice: Option<&str>, dark: bool) -> Theme {
     theme_among(choice, dark, &imported)
 }
 
-/// The rune window's own theme (OpenCode's, from rune), its default as
-/// Waku's own palette is the GPUI app's. Both apps save their own default
-/// as no choice at all (`None`), so neither writes this id; read from a
-/// prefs.json all the same, it names no palette here, and the GPUI app
-/// draws its own palette for it as it does for any id it doesn't know.
+/// Rune supplies the OpenCode theme and saves its default as `None`.
+/// An explicit OpenCode id also selects no palette here.
 pub const OPENCODE: &str = "opencode";
 
 /// [`theme_for`] among `imported`, for a reader that keeps its own list.

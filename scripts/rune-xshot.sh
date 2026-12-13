@@ -21,7 +21,7 @@
 #   RUNE_AGAIN=60             without RUNE_XDO: a second grab (out-after.png)
 #                             this many seconds after the first, no input
 #   RUNE_ONLINE=1             leave TEAMS_OFFLINE unset: the app reads the
-#                             service as an observer beside the GPUI app
+#                             service as an observer beside the live app
 #                             (the reason for the live-run lock)
 #   RUNE_STRACE=/tmp/x/trace  run the app under strace -f, its file
 #                             syscalls (%file) written there

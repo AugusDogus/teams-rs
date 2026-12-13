@@ -360,8 +360,8 @@ impl Teams {
             let why = self.held(Change::Other).unwrap_or(Held::Observer);
             log::info!("transcribing held ({why:?})");
             return self.notify(match why {
-                Held::Offline => "Transcribing wasn't started: this window is offline and writes no files. Transcribe it from teams-client.".to_owned(),
-                _ => "Transcribing wasn't started: this copy is read-only beside teams-client and writes no files. Transcribe it from teams-client.".to_owned(),
+                Held::Offline => "Transcribing wasn't started: this window is offline and writes no files. Transcribe it in the live app.".to_owned(),
+                _ => "Transcribing wasn't started: this copy is read-only and writes no files. Transcribe it in the live app.".to_owned(),
             });
         }
         let Some(dir) = self.recording(id).map(|e| e.dir.clone()) else { return };

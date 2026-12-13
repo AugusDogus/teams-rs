@@ -1,6 +1,5 @@
 //! The app's motion language as numbers: the durations every entrance
-//! shares and its ease-out curve. Each UI applies them its own way (the
-//! GPUI app's `src/ui/motion.rs` says how, and why).
+//! shares and its ease-out curve.
 
 use std::time::Duration;
 

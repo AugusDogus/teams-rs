@@ -1,6 +1,5 @@
-//! The app's icons as rune icons: every SVG in the repo's assets/icons (the
-//! GPUI app's own) and in ui-rune/assets/icons (the gpui-component ones it
-//! draws), each a `rune::Icon` in `$OUT_DIR/icons.rs` (`icons::NAME` and
+//! Every SVG in assets/icons and ui-rune/assets/icons becomes a
+//! `rune::Icon` in `$OUT_DIR/icons.rs` (`icons::NAME` and
 //! `icons::component::NAME`).
 //!
 //! rune's icon reader draws the SVG as it is (groups and what their
@@ -10,8 +9,7 @@
 //! side apart from the body (a square from 0 0); attributes in double
 //! quotes, as it reads them; and every paint as `currentColor` (or
 //! `none`), since it draws an icon whose body names a colour of its own
-//! (`#000`) in that colour (rune 2d6a38e), where the GPUI app draws every
-//! SVG as a mask in its element's colour. SVG fills in black what sets no
+//! (`#000`) in that colour (rune 2d6a38e). SVG fills in black what sets no
 //! fill, where rune fills only an element without a stroke, so a file
 //! whose `<svg>` sets none fills in `currentColor` from it. A `<rect>`
 //! whose `ry` isn't its `rx`, or an element rune doesn't draw, stops the
@@ -19,7 +17,7 @@
 //!
 //! With the `calls` feature, ONNX Runtime's Dawn (which teams-call's camera
 //! matting loads, and so every binary linking teams-call) is copied beside
-//! the binaries, as the GPUI app's build script does (`build/ort_dylibs.rs`).
+//! the binaries by `build/ort_dylibs.rs`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -40,7 +38,7 @@ fn main() {
     let manifest = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") { manifest.join("..") } else { manifest };
     // With calls, teams-call's camera matting links ONNX Runtime, whose
     // WebGPU provider loads Dawn as a shared object: staged beside the
-    // binary, as the GPUI app's build script stages it.
+    // binary.
     println!("cargo:rerun-if-changed={}", manifest.join("../build/ort_dylibs.rs").display());
     println!("cargo:rerun-if-env-changed=TEAMS_ORT_LIBS");
     if std::env::var_os("CARGO_FEATURE_CALLS").is_some() {

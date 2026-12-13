@@ -157,3 +157,41 @@ pub fn parse_day(query: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveD
     };
     chrono::NaiveDate::from_ymd_opt(year, month, day)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_line_reads_as_a_new_event() {
+        let d = |y, m, d, h, min| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, min, 0).unwrap();
+        // A Tuesday morning.
+        let now = d(2026, 11, 10, 9, 20);
+        let read = |line: &str| super::parse_quick_add(line, now);
+        assert_eq!(read("lunch with Felix tomorrow 1pm"), Some(("lunch with Felix".to_string(), d(2026, 11, 11, 13, 0), d(2026, 11, 11, 13, 30))));
+        assert_eq!(read("Standup fri 9:30 for 15m"), Some(("Standup".to_string(), d(2026, 11, 13, 9, 30), d(2026, 11, 13, 9, 45))));
+        assert_eq!(read("Design review at 3 on nov 20 1.5h"), Some(("Design review".to_string(), d(2026, 11, 20, 15, 0), d(2026, 11, 20, 16, 30))));
+        assert_eq!(read("retro 2 pm"), Some(("retro".to_string(), d(2026, 11, 10, 14, 0), d(2026, 11, 10, 14, 30))));
+        assert_eq!(read("Planning 11/20 noon"), Some(("Planning".to_string(), d(2026, 11, 20, 12, 0), d(2026, 11, 20, 12, 30))));
+        // No time of day, or nothing left for a title: not a new event.
+        assert_eq!(read("scrum"), None);
+        assert_eq!(read("friday"), None);
+        assert_eq!(read("tomorrow 1pm"), None);
+        assert_eq!(read("Q3 planning"), None);
+    }
+
+    #[test]
+    fn words_name_a_day() {
+        let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // A Tuesday.
+        let today = d(2026, 11, 10);
+        assert_eq!(super::parse_day("tomorrow", today), Some(d(2026, 11, 11)));
+        assert_eq!(super::parse_day("Friday", today), Some(d(2026, 11, 13)));
+        assert_eq!(super::parse_day("tue", today), Some(d(2026, 11, 17)));
+        assert_eq!(super::parse_day("nov 20", today), Some(d(2026, 11, 20)));
+        assert_eq!(super::parse_day("20 November, 2027", today), Some(d(2027, 11, 20)));
+        assert_eq!(super::parse_day("11/20", today), Some(d(2026, 11, 20)));
+        assert_eq!(super::parse_day("1/5/27", today), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("2027-01-05", today), Some(d(2027, 1, 5)));
+        assert_eq!(super::parse_day("scrum", today), None);
+        assert_eq!(super::parse_day("feb 30", today), None);
+    }
+}

@@ -46,4 +46,4 @@ export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH="$deps/lib/pkgconfig"
 export CC_x86_64_apple_darwin=clang CXX_x86_64_apple_darwin=clang++
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_apple_darwin='-target x86_64-apple-macos14.0'
 export TRANSCRIBE_CMAKE_ARGS='-DCMAKE_OSX_ARCHITECTURES=x86_64 -DGGML_NATIVE=OFF'
-exec scripts/bundle-macos.sh --rune release
+exec scripts/bundle-macos.sh release

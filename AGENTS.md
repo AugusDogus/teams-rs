@@ -1,708 +1,192 @@
 # AGENTS.md
 
-Guidance for agents working on **teams-client**, a native Microsoft Teams client.
-Use `ui-rune/` for new UI work. The root GPUI app is the fallback.
+`teams-client` is a native Microsoft Teams client. The desktop app is
+`teams-rune` in `ui-rune/`. The root Cargo workspace contains the shared
+Rust crates, probes and NVIDIA helper.
 
 ## Rune workflow
 
-- Read `ui-rune/docs/app.md` for UI conventions, Rune-kit components and the
-  upstream pin log. Shared code lives in `crates/`.
+- Read [the Rune guide](ui-rune/docs/app.md) for UI conventions, Rune-kit
+  components, keyboard and motion rules, known gaps and the upstream pin log.
+  Update the guide when the window's appearance, motion or shortcuts change.
 - Prefer styled Rune-kit controls and their default design. Use a headless
   primitive or custom control only for a specific requirement the styled
-  component cannot meet. Document that gap in `ui-rune/docs/app.md` and
-  revisit it when updating Rune.
-- Build and test on the build machine with `scripts/remote-build.sh --rune`
-  and `scripts/remote-build.sh --rune test`. The Rune workspace has its own
-  lockfile and `ui-rune/target/`.
-- Verify UI changes with Rune's headless runtime tests, scripted input, and
-  fixture snapshots, for example `scripts/rune-snap.sh /tmp/teams-chat.png
-  --scene chat`. Never drive the user's display for tests. For ordinary test
-  runs against the user's account, set both `TEAMS_NO_PERSIST=1` and
-  `TEAMS_OBSERVER=1`.
-- For an authorized, supervised live check, use `scripts/rune-live-check.py`
-  and a release built with `--no-default-features --features canary`. Close
-  GPUI first. The check shares the account and live lock, keeps drafts and
-  prefs in scratch storage, and allows writes only to Notes and a confirmed
-  test group. See [the Rune guide](ui-rune/docs/app.md#guarded-live-check).
-- For calls and meetings, start with `scripts/callharness/README.md`. The
-  harness uses dedicated test accounts.
-- `scripts/tear.sh` runs the window under tear
-  (github.com/anomalyco/tear): its host, `ui-rune/examples/tear.rs`, lets
-  tear pick what a reader does next in seeded orders against the headless
-  window, check what must hold after every step, and cut a failure down to
-  a few steps with a token that runs it again
-  (`scripts/tear.sh --replay <token>`). A bug that needs an order of
-  events or a window size is its to find: add the actions and the rule to
-  the host before writing one more test at one size. See
-  [the Rune guide](ui-rune/docs/app.md#tear).
+  component cannot meet. Document that gap in the guide and revisit it
+  when updating Rune. Take colours from `Look` and its Kit. Keep the
+  sidebar and transcripts virtualized. Give interactive elements unique
+  keys and accessible labels. Check that streamer mode masks private
+  content in labels and tooltips as well as on screen.
+- Build and test on the build machine. Never run Cargo on the desktop.
+  Configure `TEAMS_BUILD_HOST` and `TEAMS_BUILD_DIR` in the git-ignored
+  `.remote-build.env`. The script syncs with deletion, so concurrent
+  checkouts need distinct remote directories. The nightly in
+  `rust-toolchain.toml` supports the per-package profile flags.
+- `scripts/remote-build.sh --rune` fetches the release into `ui-rune/target/`.
+  Run `scripts/remote-build.sh --rune test --locked` and repeat with
+  `--no-default-features` for the build without calls. The Rune workspace
+  has its own lockfile. Plain `scripts/remote-build.sh test --locked`
+  tests the root default members. Build a probe with
+  `scripts/remote-build.sh --release --locked -p teams-probes --bin api-probe`.
+  Build `teams-matting-nv` separately to avoid unifying TensorRT and WebGPU
+  features. See [native packaging](ui-rune/docs/platforms.md) for macOS
+  and Windows, including offline checks and unverified hardware paths.
+- Verify UI changes with Rune's headless runtime tests, scripted input and
+  synthetic fixtures. For example, run
+  `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`.
+  Run `scripts/rune-inspect.py` for scripted interactions and
+  `scripts/rune-snap-all.sh --sweep` for every scene across sizes,
+  scales and themes. `--tree` shows the element hierarchy. For native behavior that the
+  headless runtime cannot exercise, `scripts/rune-xshot.sh` runs a fixture
+  on its own Xvfb display, D-Bus and runtime directory. Never drive the
+  user's display or share their desktop bus for tests.
+- For bugs that depend on event order or window size, extend the actions
+  and invariants in `ui-rune/examples/tear.rs`. `scripts/tear.sh` exercises
+  the headless window in seeded orders, checks the rules after each step
+  and shrinks failures. Use `scripts/tear.sh --test NAME --replay <token>` to reproduce
+  one. See [tear](ui-rune/docs/app.md#tear).
+- For calls and meetings, start with [the call harness](scripts/callharness/README.md).
+  It uses dedicated test accounts. For auth changes use the shared core
+  tests first. The `probe` binary can exercise read paths on a test account.
 
-## What this is
+## Account and data safety
 
-A native desktop app that talks directly to the Teams middle-tier REST/WS
-APIs (same ones the web client uses). Auth is a captured MSAL refresh token that
-mints per-resource access tokens. Design language follows
-[Waku](https://github.com/egoist/waku) (GPL-3.0), so **this project is GPL-3.0**.
+- Every headless test copy must set `TEAMS_NO_PERSIST=1`. For ordinary
+  test runs against an account also set `TEAMS_OBSERVER=1`. Use
+  `TEAMS_OFFLINE=1` and a fixture scene to avoid the service entirely.
+  Observers can read the service. The write gate in
+  `crates/core/src/api/gate.rs` still permits Notes chat writes.
+- Only the live copy holds `~/.cache/teams-client/live.lock` and writes
+  shared drafts, preferences and the rotated session. Never restore stale
+  copies of `drafts.json` or `prefs.json` over live ones. A stale test copy
+  once put a sent draft back in the composer. Keep the process check for
+  old Linux binaries that predate the lock. See `ui-rune/src/mode.rs`.
+- On Linux the live log is `~/.local/share/teams-client/teams-rune.log`.
+  Test copies with `TEAMS_NO_PERSIST` use `teams-rune-test.log`.
+  `TEAMS_OPEN` selects a conversation, `TEAMS_VIEW` selects `calendar`
+  or `activity`, and `TEAMS_REDUCED_MOTION` reduces motion.
+- Reserve account sign-in for the user. A normal Linux launch needs
+  `TEAMS_RUNE_LIVE=1`. `TEAMS_RUNE_SIGN_IN=1` requests interactive login
+  in a live copy. Packaged macOS and Windows builds request Live by default.
+  Treat the session and login cookies in `~/.config/teams-client/`, draft
+  feed tokens, captures and signed file URLs as credentials.
+- For an authorized, supervised live check use `scripts/rune-live-check.py`
+  and a release built with `--no-default-features --features canary`.
+  Close the live copy first. The check shares the account and live lock,
+  keeps drafts and preferences in scratch storage, and allows writes only
+  to Notes and a confirmed test group. See the
+  [guarded live check](ui-rune/docs/app.md#guarded-live-check).
+- Never test the tenant custom emoji upload. Every test emoji becomes
+  available to the whole organization.
+- The interactive shell's job control is unreliable. Use the tool's own
+  background execution or a script that owns its subprocesses. A
+  `pgrep -f` search can match its own command line.
 
-- `README.md` — user-facing overview + API surface.
-- `API_NOTES.md` — exact endpoints, auth audiences, request/response shapes.
+## Conventions and architecture
 
-## GPUI fallback build & run
+- Keep changes minimal and match existing style. Avoid `unwrap` and
+  `expect` on live paths. Prefer errors as values.
+- This repository is public. Use only the invented cast and company in
+  code, tests, fixtures, docs, screenshots and commits. Theo Hartley is
+  the signed-in user. Clara Whitmore, Sloane Avery, Felix Calder,
+  Julian Ashford, Henry Langford and Nora Ellison work at Larkspur
+  (`larkspur.example`). Never include a real colleague, chat, user or
+  tenant ID, employer name or domain. Keep test addresses in the ignored
+  `.remote-build.env`. Never commit a HAR or session file.
+- Use terse, subject-first commits describing the code change. Never add
+  agent attribution to commits.
+- [README.md](README.md) covers the app. [API_NOTES.md](API_NOTES.md)
+  documents the Teams middle-tier REST and WebSocket APIs, audiences,
+  request shapes and MSAL token exchange. Preserve both Trouter push and
+  the polling backstop in `ui-rune/src/sync/`.
+- `crates/core` owns authentication, API clients, realtime, meeting notes,
+  storage and message conversion. CSA uses camelCase and chatsvc uses
+  lowercase. `crates/model` owns the view models, sidebar, calendar, HTML,
+  composer logic and palettes. The Waku-derived palette in
+  `crates/model/src/theme/` carries the project's GPL-3.0-only license.
+- `crates/desktop` handles desktop integration, including notifications,
+  the badge and Linux idle time. `crates/mcp` serves agents.
+  `crates/call` owns signaling, media, recordings and transcripts.
+  `crates/slimcv` and `crates/matting*` handle camera segmentation.
+  `crates/probes` holds the headless tools.
+- Preserve the root `tests/fixtures` for call negotiation and update
+  parsing, `build/ort_dylibs.rs` for runtime staging, and the shared
+  assets. Rune has its own synthetic fixtures in `ui-rune/tests/fixtures`.
 
-```sh
-scripts/remote-build.sh --release
-```
+### Emoji, mentions and spellcheck
 
-- **Building elsewhere:** `scripts/remote-build.sh [--release] [--bin …]`
-  syncs the tree to a machine of yours over ssh, builds it in an Arch
-  container there (`scripts/remote-build.Dockerfile`) and fetches the result
-  into `target/<profile>/`. Name the machine in a git-ignored
-  `.remote-build.env` (`TEAMS_BUILD_HOST`, `TEAMS_BUILD_DIR`). Run Cargo
-  builds and tests on the build machine.
-- **Nightly is required** (`rust-toolchain.toml` pins `nightly-2026-08-05`) —
-  gpui uses unstable features. Don't "fix" this by downgrading.
-- `gpui` and `gpui-component` are git deps pinned via `Cargo.lock`. They must
-  resolve to the **same** zed commit or you get two incompatible `gpui` copies
-  and baffling trait errors. If you touch these, keep the pins aligned and
-  declare the `gpui` source the same way `gpui-component` does (see git history:
-  "Scaffold GPUI app").
+Teams HTML uses `<span type="(key)" class="animated-emoticon-…">🙂</span>`.
+The key is the CDN asset ID. `assets/emoji/shortcuts.tsv` maps shortcuts
+to IDs and glyphs. One glyph can have several IDs. `GLYPH_MEANS` in
+`crates/model/src/html.rs` holds the official defaults, and `marked_glyph`
+uses an invisible variation selector in the composer to preserve another
+choice. Keep it with its glyph through selection and send. The `:name`
+list uses `teams_model::emoji_completion`. A tenant custom emoji stays
+`:name:` until send, which builds the `CustomEmoji` image tag using its
+`<name>;<asyncgw document id>`. Keep tenant uploads out of tests.
 
-## Seeing the app (screenshots) — the important part
+The official large-emoji rule is one to three emoji alone with no file,
+card, other picture, table, forward or intervening line break. The client
+intentionally loops animated emoji while active, subject to the user's
+motion settings. See `ui-rune/src/html_view/`, `composer/art.rs` and
+the inline emoji fixtures. Keep authenticated AMS pictures out of public
+image fetches.
 
-You usually can't just "look" at the window here. The session is GNOME/Wayland
-on NVIDIA: GNOME denies both its screenshot D-Bus API and the freedesktop portal
-non-interactively, ImageMagick's X grabber is policy-blocked, XWayland is
-rootless (grabs come back empty), and gpui's `render_to_image` is test-only.
+A mention combines text and the list of people tagged. Resolve pasted
+`@name` text among the current chat's members, accepting a first name
+only if unique (`teams_model::composer::mentions_named`). Keep the
+picture and name together through editing. `Look::chip_ink` uses the
+shared OKLCH solver in `crates/model/src/theme/chip.rs` to preserve hue
+and target 5:1 contrast. A bubble of the opposite shade uses its own
+text colour. The composer uses Rune's spellchecker and field menu.
+Linux uses installed Hunspell dictionaries or `DICPATH`.
 
-The working path is a throwaway **Xvfb** (a real framebuffer NVIDIA Vulkan still
-presents to) grabbed with **ffmpeg**. Use the script:
+### Stash and suggested drafts
 
-```sh
-scripts/shot.sh out.png [wait_secs]                 # default 13s wait
-TEAMS_OPEN='19:...@unq.gbl.spaces' scripts/shot.sh out.png   # open a chat first
-TEAMS_VIEW=calendar scripts/shot.sh out.png         # start on a view
-```
-
-Then `Read` the PNG. Requires `Xvfb` and `ffmpeg` (both installed). The script
-runs the app on `:99`, waits for it to auth/load, grabs one frame, and exits.
-It reuses a running Xvfb, so repeat shots are fast.
-
-**Every headless instance must run with `TEAMS_NO_PERSIST=1`** (the scripts
-set it). It shares `~/.cache/teams-client` with the user's running app, and
-without it writes its own stale copy of `drafts.json` and `prefs.json` over
-theirs: on 2026-09-25 a thread draft the user had already sent came back
-that way. Never copy an old backup of those files over the live ones either.
-Without it a copy is live: it waits up to 10 s for `~/.cache/teams-client/live.lock`
-(`store::live_lock`), which the running app holds (its `teams.log` names the
-lock and its pid once it has it), and then exits, saying why in `teams.log`
-and, on Linux, in a desktop notification naming the copy that holds it (its
-binary and pid). That goes to the session bus it was started with, so a
-headless copy started without `TEAMS_NO_PERSIST=1` shows it on the user's
-desktop unless `TEAMS_NO_NOTIFY=1` is set too, which leaves the log alone
-saying why. With `TEAMS_NO_PERSIST=1`
-the session is left alone too (rotated tokens stay in memory, Sign out is
-refused, and with no `session.json` it exits rather than sign in), and it
-logs to `teams-test.log` beside `teams.log`.
-
-A test copy still writes to the service (it marks chats read, moves a
-dragged calendar event). `TEAMS_OBSERVER=1` beside `TEAMS_NO_PERSIST=1`
-makes it an observer: every write but the notes chat's is refused before
-any request (`crates/core/src/api/gate.rs`), so a gesture can be tried on
-real data. A refused calendar move goes back where it was and says so.
-
-To get useful conversation ids for `TEAMS_OPEN`, read them from a live
-`updates` response or the sidebar log.
-
-## Shell gotcha that will bite you
-
-**The interactive Bash tool's shell has broken job control** — a `cmd &` or
-`nohup cmd &` frequently fails to launch and returns a confusing exit 1, and
-`pgrep -f target/debug/teams` matches your *own* command line (false "alive"). Two
-consequences:
-
-- Put any backgrounding **inside a script file** (like `scripts/shot.sh`), where
-  `&` works normally. Don't background long-lived processes from the tool shell.
-- To launch something long-lived from the tool, use the tool's own
-  `run_in_background` and read its task output file — don't rely on `&`.
-- Redirects to `/tmp` from backgrounded tool-shell commands sometimes don't
-  materialize; prefer the script-file approach.
-
-## Verifying changes
-
-1. Build and test on the build machine with `scripts/remote-build.sh`.
-2. Verify UI changes using Rune's fixture snapshots or `scripts/shot.sh` for
-   the GPUI fallback.
-3. For auth changes, use the shared core tests first. The `probe` binary can
-   exercise the read paths with a dedicated test account.
-
-The signed-in session and login cookies live in `~/.config/teams-client/`.
-Both are credentials. For an interactive Rune sign-in, set
-`TEAMS_RUNE_SIGN_IN=1` when starting the live copy.
-
-## Architecture
-
-A cargo workspace; a change rebuilds only the crate it is in and those
-built on it, so the backend is kept apart from the UI:
-
-```
-ui-rune/             Rune app (binary `teams-rune`; separate Cargo workspace)
-src/                 GPUI fallback (binary `teams`; builds on core, model and call)
-  main.rs            entry: load session or run login, start tokio + GPUI
-  theme.rs           vendored Waku palette (Theme::current(cx) for colors)
-  ui/
-    app.rs           the GPUI UI (sidebar, transcript, composer, calendar)
-  mcp.rs             the in-app MCP server
-crates/core/         teams-core: the backend, nothing that draws
-  src/lib.rs         crate root + shared constants (client id, resources, region)
-  src/auth/          sign-in (embedded WebKitGTK), TokenManager, persisted session
-  src/api/           TeamsClient (client.rs) and serde models (models.rs:
-                     CSA=camelCase, chatsvc=lowercase, mind the casing), mail
-  src/realtime/      Trouter WebSocket push (socket.io 0.9)
-  src/notes/         meeting notes (Loop pages)
-  src/util.rs        HTML->text + timestamp helpers
-  src/store.rs       the on-disk cache and data dirs
-crates/model/        teams-model: the UI model, nothing that draws (view models,
-                     message HTML, sidebar rows); the app re-exports it by old names
-crates/call/         teams-call: calls and media, recordings, transcripts
-crates/probes/       headless checks (`cargo run --bin probe`, api-probe, ...)
-crates/slimcv/       the official web client's camera segmentation: a port of its module in Rust, and the module on Wasmtime
-crates/matting*/     the camera's person matting before it (and its NVIDIA helper)
-```
-
-The app, the model and the call crate name the backend's modules as
-they always have (`crate::api`, `crate::store`): their crate roots bring them in with
-`use teams_core::{api, ...}`.
-### Emoji
-
-Message HTML carries emoticons as `<span type="(key)" class="animated-emoticon-…">🙂</span>`;
-the `type` key doubles as the asset id on the Teams CDN
-(`…/personal-expressions/v2/assets/emoticons/{key}/default/20_f.png`).
-A tenant's **custom emoji** (`customemoji/metadata`, id `<name>;<asyncgw
-document id>`) go into a message as `:name:` in the composer, which the send
-turns into the official `CustomEmoji` img tag; an incoming one draws from the
-picker's cached art over `file://`. The picker's `+` cell makes a new one
-(`create_custom_emoji`: asyncgw object readable by the tenant, the bytes, then
-the metadata post). That upload path was written from the 2026-10-16 capture
-and never exercised: don't test it, every test emoji is a real one for the
-whole organization.
-`process_message_html` rewrites those spans to `<img>` tags, which TextView
-renders inline via gpui's remote-image support (requires the HTTP client set in
-`main.rs` — and note the rustls ring-provider pin there). Reaction badges use
-the bundled PNGs in `assets/emoji/`. The full shortcut→id→unicode mapping the
-Teams client uses lives in `assets/emoji/shortcuts.tsv`, extracted from the CDN
-metadata JSON (`personal-expressions/v1/metadata/…/en-us.json`, captured in the
-HAR) — no need to reverse the Teams JS bundle; use it for a future emoji picker.
-The catalog gives one glyph to several emoticons (👍 is the `yes` hand and the
-`like` face). A glyph alone is the one the official client takes it for
-(`GLYPH_MEANS` in `crates/model/src/html.rs`, from its own table), else the
-catalog's first; another is said, in a composer's text only, by an invisible
-variation selector after the glyph (`marked_glyph`), which the styler draws
-with the glyph as one unit and the send turns into the emoticon's markup.
-What the official client does with a message's emoji, read from its
-code in the 2026-12-01 capture and Augie's own settings in the
-2026-12-03 one (`~/.local/share/teams-har`): size and movement are two
-rules. Size (`BigEmoticonPreprocessor`): an emoji is large only where
-the message is one to three emoji and nothing else, no words, no other
-picture, no table, no file or card, no line break before an emoji, and
-not inside a forward. Movement (the emoticon picture component and its
-CSS): every emoji of a message that has an animation, large or in a
-line of words, plays it as it is drawn,
-`maxEmoticonAnimationIterations` times (2 in Augie's tenant, 5 where
-unset), and again under the pointer (to five); the `20_anim_f` sprites
-are fetched for the small ones; none plays while the client is idle or
-animations are turned off. Its newer per-trigger path
-(`enableEmojiAnimationConfig`) is off for the tenant. Most emoji have no
-animation: their sprite sheet is one frame (26 of 45 sampled from the
-CDN on 2026-12-03: a pancake, a top hat, an arrow), which is why an
-emoji in the official client often sits still.
-
-Ours, since 2026-12-03, by Augie's word ("match the official client on
-all of it", then "looping forever is better"): the size is the official
-client's (`html::big_emoji`; a picture, a file or a card beside the
-emoji is `vm.rs`'s to know), and every emoji that has an animation moves
-wherever it is in a message, looping while the window is active, which
-is ours (no count, so nothing to replay under the pointer). One to three
-emoji alone on one line are a row of their own with no bubble
-(`emoji_run`, the GIFs of `fetch_emoji_anim`, matted on the canvas);
-every other emoji is an inline picture of the text, whose still address
-the app lists with its animation's frames (`fetch_inline_emoji`: the
-`20_anim_f` or `40_anim_f` sheet, kept on disk as `emojistrip-…`, cut
-into frames with their alpha) in `gpui_component::text::InlineImages`
-(`patches/gpui-component-inline-images.patch`), from which the renderer
-draws it. An animated image wakes its view when its next frame is due,
-not at every frame the display draws (`patches/zed-image-frame-timer.patch`):
-measured in a test copy with one small emoji looping,
-`GPUI_DRAW_TIMING=1` gave 21 draws a second at 4.9 ms each (about a
-tenth of a core), where each of the display's frames had been drawn.
-That copy's whole process took 78% of a core against 2% with nothing
-moving, which is taken for the virtual display's presenting of each
-frame and has not been measured on a real one. Before that day only a
-message of nothing but one line of up to twelve emoji and no picture
-moved, an emoji among words or beside a picture was still, and emoji
-were large wherever the words were emoji alone. Seen in an observer
-copy: a message of a picture and an emoji, the emoji small and moving.
-Not done: a tenant's custom emoji keep their size and stillness, and a
-reaction's badge is still.
-
-Typing `:` and two letters in a composer lists the emoji they name
-(`src/ui/app/emoji_complete.rs`: an emoticon's names are its shortcuts without
-their brackets and its id without leading code points), and a `:name:` closed
-by hand becomes its emoji; a custom emoji stays its `:name:`.
-
-### Mentions
-
-A mention is a name in the composer's text that the box's list of
-mentioned people has (`composer_mentions`; `util::mention_spans` finds
-each `@name`, the styler draws it as a chip and the send tags it). A chip
-is T3 Code's since its pull request 25066: no box, a picture as tall as
-the text and the name at medium weight, in a colour of its own. The
-colour is its kind's (`Theme::chip`, `src/theme/chip.rs`): T3 Code's
-accent for the kind (its table, `mention` for a person, `image` for a
-picture's token) with only the lightness moved until it reads at 5:1 on
-the canvas, the composer, a card and our own bubble, by its solver. Its
-own tests of this are ported beside it (every built-in palette and every
-kind on every surface with the hue kept, a medium-gray text, and a bubble
-of the opposite shade of the canvas, which is left out of the solve). A
-sent message's mention is drawn the same by the transcript's renderer
-(`patches/gpui-component-mention-unboxed.patch`, the tone handed to it as
-its `link_hover`); in a bubble of the opposite shade it takes the
-bubble's text colour, as T3 Code's does (its link marked `#text`). One
-that names you keeps a box, which is ours: T3 Code has no reader to tell
-from the rest. Before 2026-12-01 a chip was T3 Code's older tinted,
-outlined pill,
-whose words T3 Code had measured under 4.5:1 on coloured themes. Picking
-from the `@` list puts someone in it, and so does pasting: words pasted
-with `@Julian Ashford` in them, or a first name only one person of the
-chat has, mention those people (`mentions_named` in
-`src/ui/app/composer.rs`, among the chat's own members). The list is
-emptied by a send, so before 2026-12-01 pasted names tagged only whoever
-had been picked into the same box earlier. The official client tags no
-one from pasted text; this is ours.
-
-### The stash
-
-A message being written can be set aside and brought back later, in any
-chat, as T3 Code's prompt stash does it (`teams_model::stash`,
-`src/ui/app/stash.rs`; its `promptStashStore.ts`, `useComposerStash.ts`,
-`ComposerStashBadge` and `ComposerStashMenu`). The shortcut
-(`composer.stash`, Ctrl+S, in Settings' Keybindings) stashes the box's
-words with its pictures, files and mentions and empties it; in an empty
-box it brings the one stashed message back, or opens the list where there
-is another number of them. A tab at the box's right shoulder says how
-many are set aside and opens the list: a row a message (its words, what
-it holds, how long ago, a cross that deletes it), the arrows and Enter,
-Mod+Backspace to delete, Escape or a click elsewhere to close. A message
-brought back goes after what the box already has, a blank line between,
-its picture tokens counting on from the box's pictures. The stash holds
-twenty, the oldest discarded for the twenty-first, and is kept in
-`stash.json` in the cache directory with each entry's files in `stash/`
-beside it (T3 Code re-encodes pictures into the browser's storage and
-drops what does not fit; here they are kept whole). A message being
-edited is not stashed, and a reply's banner stays with its chat. What
-T3 Code's has and this does not: the tab's pulse as a message lands in
-it. Seen 2026-12-02 in an observer copy, dark and light: stashing two,
-the list, the arrows, Enter, Mod+Backspace, the tab, a row, the cross and
-a click elsewhere, and a pasted picture and a file there and back. Not
-seen: the tab beside a reply's banner, and the thread and meeting panes.
-
-### Suggested drafts
-
-Something outside the app can suggest a message for a chat, and the app
-shows it where it would be sent: a *draft feed* (`teams_model::suggested`
-has its JSON, version 1; `teams_core::draft_feed` its address, token and
-requests; `src/ui/app/suggested.rs` the rest). The feed is asked every
-ten seconds (its ETag sent back, so an unchanged list costs little; a
-minute until 2026-12-03), and a
-draft for the open chat stands over its box as a card: the feed's name,
-the draft's title or first words, Insert and a cross. Insert puts it in
-the box after what is there, to be read, changed and sent by hand;
-emptied out of the box, or stashed, it is suggested again. The people
-its words name with an `@` are tagged as pasted words' are
-(`note_pasted_mentions`, among the chat's own members; before 2026-12-03
-an inserted `@Miles Carrington` was words alone, and Augie's draft went
-untagged). A channel's members are asked for as the channel opens, so a
-draft inserted before they have come names no one. A draft's files
-(`attachments`: a name and an address under the feed's own) are fetched
-at Insert with the feed's token and staged as dropped ones are, a
-picture set in the message after the words and any other file a card in
-the box, under the names the feed gave; one file not had and nothing
-goes in, the reason said (`fetch_suggested_files`, `Source::file`). The
-token is sent to no address but one under the feed's
-(`Source::file_url`), whatever the list names. A row says how many files
-a draft has, and its words shown whole name them. (It was "Use"
-until 2026-12-03, which Augie read as something that might send; its tip
-says nothing is sent.) The cross is for good: the feed is told, and its
-tip says so. The feed is told when one is
-sent (`POST <feed>/<id>` with `{"status": "done"}`, after the send has
-succeeded) or dismissed (`"dismissed"`). Which draft is in which box is
-kept between runs (`suggested-in-box.json` in the cache directory, beside
-the boxes' words in `drafts.json`), and at a run's first list a draft
-whose words a box was left holding is taken for that box's
-(`SuggestedDraft::box_holding`). Before 2026-12-03 it was kept in memory
-alone: a draft inserted and not sent stood over its own words after a
-restart (Augie's screenshot), and its send was not told to the feed.
-Written from that report and its rule tested; not seen across a restart
-of the app itself, a test copy keeping nothing. A draft that answers a message
-(`reply_to`) goes in as a reply to it and only as one: where the message
-is not loaded the transcript is taken back to it first (as to a
-forward's original, eight pages at most) and the draft waits on its card
-meanwhile; if the message is not reached the draft stays on its card and
-a toast says why, and Insert once more puts it in as a new message, said
-as such (`use_suggested`, `settle_suggested_reply`). A reply to a
-channel's post goes in its thread's box, the thread opened for it, never
-the channel's own, where it would be a new post
-(`place_suggested_reply`); the feed names the post by `reply_to`, or
-the thread whole as `conversation` (`<channel>;messageid=<post>`), and a
-thread's pane shows the drafts that are its own (`SuggestedDraft::is_for`).
-A `reply_to` that is a reply inside a thread is not found among the
-channel's posts, and takes the not-reached path. Before that a reply
-whose message was not on screen went in as a new message with nothing
-said (the Mac Studio's orchestrator, 2026-12-02: most of Augie's drafts
-are replies to messages of earlier in the day). No toast tells of a
-draft: the sidebar's Drafts lists it and its chat's box carries it (one
-did until 2026-12-03, and stood over the card it told of where the
-draft's chat was on screen in another pane than the one last drawn;
-Augie asked what it was for). Nothing is sent by the feed or for it, as
-with every tool here.
-
-A chat's one draft is offered in its empty box as T3 Code offers a
-predicted prompt (`AppRoot::suggested_hint`, `ComposerView::set_hint`;
-its `usePromptSuggestion.ts`, the placeholder and `placeholderSuffix` in
-`ChatComposer.tsx`, Tab and Escape in `composerCommandKey.ts`): the
-draft's words whole in the placeholder's place, wrapped, their
-paragraphs kept, "⇥ Tab" after them; Tab puts the draft in the box as
-Insert does, Escape puts the hint away until the app next starts (the
-banner stays, the feed is told nothing). T3 Code's own has no limit of
-length or lines and draws the words uncut over its whole editor; ours
-are set where typed words would be (the field lies over their first
-line, and they give the box its height, to sixteen lines). The hint is
-offered only where nothing is half done: no reply or edit begun, nothing
-staged, nothing on its way out; several drafts for a chat are a list,
-and none is the hint. Nothing is in the box until Tab. A draft put in
-(by Tab or Insert) is an edit of the box, so Ctrl+Z takes it out and the
-hint comes back, and Redo puts it in again as the box's draft
-(`prefill_undoable`, `suggested_back_in_box`); at first it went in as the
-box's starting text, which cleared the history, and Augie could not undo
-it (2026-12-03). T3 Code's Tab goes through its editor's `setContent`,
-which its undo history keeps as far as its code shows; not run to see.
-Files a draft brought stay staged when it is undone. For a few hours
-of 2026-12-03 a chat's one draft went into its box unasked as the chat
-opened (Augie: "why not just put that message in the composer
-already?"), where Enter would send it and anything typed landed after
-it; he proposed T3 Code's way the same day. A single draft's banner no
-longer opens its words (the hint has them): its row goes to the message
-a reply answers, and keeps Insert and the cross. The sidebar's Drafts
-lists a draft that is in its box too, since it is still to be sent.
-"⇥ Tab" stands in the words' own last line, after the last word, as
-T3 Code's does (its suffix is an inline box after the placeholder's
-text): the words are followed by letters that are not drawn and are as
-wide as the chip, and the chip is drawn where they fell
-(`hint_with_chip` in `src/ui/composer.rs`). Where it does not fit there
-the last word goes to the next line with it, so it never stands alone
-(T3 Code's own can); after a last word ending in a mark gpui would part
-from it ("up?") it is a word of its own. Until 2026-12-03 it was a box
-beside the words' box, and stood alone under them whenever they wrapped
-(Augie's screenshot). Seen in a test copy, dark: a draft of four lines,
-one ending in "?", one line, and two paragraphs.
-Seen in an observer copy against the stand-in feed, dark and light: a
-draft of several paragraphs as the hint, its words where Tab then put
-them, a one-line one with the chip beside it, and Escape bringing the
-placeholder back. Not seen: a reply or a thread's draft taken with Tab,
-and the hint in the thread and meeting panes.
-
-A draft its feed changes after it has gone into a box changes there
-too (`take_changes_to_placed`, `SuggestedDraft::swapped_into`): the box
-takes the new words in place of the ones it was given, what else was
-typed staying, and a toast says so. The words each was given are kept
-(`suggested-placed.json`), so that holds across a restart. Where those
-words were edited by hand nothing is overwritten: a line over the box
-says the draft has changed, shows it when pressed, and offers Replace
-(all the box) or a cross (keep what is there). A draft put in its box by
-a build that kept no such record is held against its words as they are
-now. Before 2026-12-03 a box kept whatever it was first given: Augie's
-"why didn't the draft update?", of one changed at Studio a minute after
-it had gone into his box; the app had read the change nineteen seconds
-after it was made and shown it nowhere. Seen against a stand-in feed
-whose draft changed mid-run, in an observer copy: an untouched box
-taking the new words with the toast, and an edited one keeping its own
-under the line, the changed words shown and Replace putting them in.
-
-A draft its feed withdraws while it is in a box (removed there, or
-sent or dismissed from somewhere else) is taken out of the box
-(`take_withdrawn`): its words, where they are still there as they were
-put, with the reply it set, what else was typed staying, and a toast
-says so. Where they were edited by hand, or no record of them was kept,
-the box is left and a line over it says the draft was withdrawn, with
-Clear and a cross. Before 2026-12-03 the box kept the words and the app
-forgot whose they were (Augie: "why did you keep the draft to todd in
-my composer?"); that draft's box had to be emptied by hand, the build
-running then having already dropped its record. Seen against a stand-in
-feed whose draft went away mid-run, in an observer copy: an untouched
-box emptied with the toast, and an edited one left under the line, then
-Clear.
-
-The card is one banner over the box, pressed whole. A chat's one draft
-shows its words whole under its row, in the same banner, at one press
-(and the message it answers is gone to); several open as a list, as the
-stash's tab opens the stash (`render_suggested_list`; the card says "+N
-more"), the first draft's words already shown: a row a draft with its
-own Insert and cross, closed by its head, Escape or a click elsewhere,
-and by Insert. A card and a row say where the draft would go
-(`suggested_kind`: "Reply", "New post" in a channel, "New message" in a
-chat), and a row pressed shows the draft's words whole under it, drawn
-as they would be sent; one that answers a message also takes the
-transcript to that message and opens a post's thread
-(`show_suggested_target`). The words stand on the banner itself, with
-no frame of their own, and a reply's banner under a draft's has square
-top corners so the two read as one panel (`render_composer_dock`). The
-small tabs (who is typing, the stash's) stand on that panel's top edge,
-clear of its corners and taking no height; left in the row under it,
-the wide banner hung over a tab a quarter its width (Augie's screenshot,
-2026-12-03: "weird and fucked up"). Until 2026-12-03 the words took three presses (card,
-list, row) and sat in a box, in a row, under a head, over the reply's
-banner, whose round corners left the card's sides hanging: Augie's
-"looks like shit". A draft emptied out of the box by hand takes the
-reply it set with it (`suggested_emptied`); the banner had stayed over
-the empty box. Before 2026-12-03 a draft that
-answered nothing did nothing when pressed and said nowhere that it was a
-post of its own, and Augie pressed two such in a channel looking for
-their thread; he did again once the row said "New post", so a channel's
-draft that answers nothing says in a line over its words that it is a
-new post with no thread yet, and where Insert puts it. Where to go is the sidebar's:
-"Drafts", a section of its list over Pinned and folded as one
-(`with_drafts` in `shell.rs`, `SideRow::Draft`), a row a chat with
-drafts for it, drawn as a chat's row with its first draft's words where
-the last message's would be and "+N" for the rest; it opens that chat,
-at the message its one draft answers. It heads the list beside the
-Activity feed too. Augie asked for these on 2026-12-03: the "+1 more"
-had been words, then a button of its own, and Drafts a box over the list
-that scrolled by itself, each of which he turned down.
-
-A feed may also propose a change to a message already sent (its
-`edits`, beside `drafts`: `SuggestedEdit`, `src/ui/app/suggested_edit.rs`;
-the shape agreed with Larkspur Studio's own thread, 2026-12-03, and never
-among the drafts, so a build that knows none cannot send one as a new
-message). It is shown under the message, as Augie chose of three
-layouts prototyped for him: "Suggested edit", the reason, a check and a
-cross, then the proposed words whole with what is new in them marked
-(`added_ranges`, a word diff of the two as plain words) and, where the
-message names people, a line that they will be told again. The check
-edits the message at once (his choice, over opening it to be confirmed)
-as an edit by hand sends it: its quote, title, files and link previews
-kept, its pictures after the words, the people it named tagged and any
-of the chat the new words name; then the feed is told `done`. The cross
-tells it `dismissed`. A proposal is shown only for a message of ours
-that has no reaction and no reply (a later message quoting it, or a
-post's replies in its thread): his rule, of a correction offered for a
-message Elliot had already reacted to. One that becomes too late is
-dismissed here and the feed told (`retire_late_edits`), and the check
-looks again before it edits. The sidebar's Drafts lists its chat
-("Edit: ..."), and the row goes to the message. Seen in an observer copy
-against a stand-in feed, on throwaway notes since deleted: a proposal
-under its message, the cross (the feed told), and the check (the message
-changed, bold and all, the feed told). Not seen: the too-late rule, the
-line about people named, a message with pictures, a channel's post or a
-thread's reply, the sidebar's row going to the message, the light look,
-and Larkspur Studio's own feed, which listed no edit yet.
-
-What a feed is told of a draft, past its outcome (`draft_feed::Told`;
-asked for by Larkspur Studio's thread and wanted by Augie, 2026-12-03, whose
-agents are told what he changed in a draft before sending it): the
-message it went out as, `sent_message_id`, which is the id the service
-answers a post with (`sent_message_id` in `client.rs`: its
-`OriginalArrivalTime`, the same number the transcript then has), so the
-feed reads that message and does not look for one by the time; and a
-note of his own, `feedback`. The note is typed in a line over the box of
-the chat where a draft was just sent, or dismissed by its cross
-(`src/ui/app/suggested_note.rs`): "Draft sent" or "Draft dismissed", a
-field, "Send feedback" (Enter in the field), a cross (Escape). It is a
-second report of the same outcome with the note, which Studio takes for
-a draft it has closed; a failure is said with the words left in the
-field. The line is a row of the drafts' own banner, over whatever else
-is said there (the list stays open under it), goes by itself after a
-minute with nothing typed, and is not replaced while it has words. Tab
-does nothing in it: left alone, it moved the keyboard to the box under
-it, and the rest of a note with Enter went to the chat as a message (a
-test copy, the notes chat). Once a note is sent the keyboard goes back
-to the box. Only what a feed takes is sent (an id of digits, a note of
-1 to 5000 characters), since Studio refuses the whole report for one
-bad field. A proposed edit dismissed or applied offers no note. Seen in
-an observer copy against a stand-in feed, dark and light, on throwaway
-notes since deleted: a draft dismissed from its card and from the list
-with the note sent, a refusal (HTTP 500) and the second try, a draft
-sent with its id (the one the push then named) and the line after it,
-Tab, and Escape. Not seen: Studio's own feed taking a note, the line in
-the thread and meeting panes, and a note longer than the limit.
-
-A draft in its box keeps its files in step with the feed
-(`keep_suggestion_files`, `settle_suggestion_files` in the Rune app's
-`composer/suggested/mod.rs`, since 2026-12-11). Until then they were
-fetched at Insert alone, and staged files are kept in memory alone, so:
-a draft the feed gave its pictures after it had gone in kept none
-(Augie, of five screenshots Studio attached a minute after the draft's
-first words: "seems like the images aren't attached that I asked for"),
-and after a restart a box held its draft's `[image N]` words with no
-pictures behind them, which a send would have posted as those words.
-Now, each time the feed is asked, the draft in the open chat's box is
-held against what this run staged for it: with nothing staged and a
-token for each picture in the words, the pictures go back behind their
-tokens; with nothing staged and no tokens, they are set after the words
-as Insert sets them; where the feed's files changed and the box is as
-the draft was put, the draft goes in afresh; where the box was edited,
-the line over it says the draft was updated and Replace brings words
-and files both. A send pressed while files are being fetched waits and
-says so. Files that cannot be had are said once and asked for again
-every fifteen seconds. Seen in an observer copy of Augie's own account
-against Studio's feed: the chat's box restored from disk with its five
-pictures fetched back (nothing sent); and against a stand-in feed in
-the notes chat: five pictures of 0.4 to 2.5 MB inserted, sent, and the
-note deleted. The GPUI app has none of this.
-
-The same morning's crash was the box pushed out of its pane: five
-pictures in a narrow or short pane stand a row each, their banner grew
-taller than the pane had room for, and the box under it went out under
-the pane's foot. rune (fac59e4) goes down drawing a text field wholly
-outside its clip: its spelling pass slices the text by the bytes of the
-paragraphs shown, which are none, from past the text's end to 0 ("byte
-range starts at 788 but ends at 0", read out of the core's memory; the
-core's own trace is winit's teardown after the panic, `wl_proxy_destroy`
-on a session-lock global). The banners over a box now give way to it
-(`composer::view`'s `composer-banners`: they shrink and scroll, and the
-composer is no taller than its pane), checked at seven window sizes that
-went down before (`draft_feed.rs`). A panic is now written to the log
-before the process goes (`main.rs`); that one left no line anywhere.
-
-It went down again that afternoon with those changes in, eleven seconds
-into a start: the box was in its pane, and the same slice failed. The
-painter goes by the paragraphs in the part of the field on screen, and
-there can be none with the field in view: the box came back from disk
-with its draft's words, the feed's first answer staged the five
-pictures, and at some heights of a narrow window what was left of the
-field showed no paragraph (a test window 640 wide went down so at 547
-and at 550 high, and at neither 544 nor 553; what size Augie's window
-was is not known). So no layout of ours keeps that line from
-being reached. For two hours the box ran no spelling pass at all
-(43bb9bb1). rune had guarded the slice the day of our pin, 35 commits
-after it ("guard empty visible clip band in paint_text_field", #3573),
-and the app moved to 73e878f with spelling back on.
-`a_restored_drafts_pictures_come_into_a_narrow_window_of_any_height_and_it_draws_on`
-in `draft_feed.rs` is the afternoon's crash, and failed with its panic
-at the old pin. The sweep by hand understated it: tear's first test
-(`ui-rune/examples/tear.rs`, the same evening), built against the old
-pin, went down in eleven seeds of eleven within a few dozen trials each,
-at 720 by 562 and 560 by 547 too, at the step where the staged pictures
-go (start, insert the draft, restart), with no files coming from the
-feed at all.
-
-The address and token are in Settings, Agents, kept as `draft-feed.url`
-and `draft-feed.token` (0600) beside `session.json`;
-`TEAMS_DRAFT_FEED_URL` and `TEAMS_DRAFT_FEED_TOKEN` stand in for them in a
-test copy. The address is `https`, or `http` on this computer; the token
-goes to it alone. It is generic by Augie's wish (2026-12-02: other people
-should be able to build on it): Larkspur Studio's Needs you page is the first
-feed, at `https://studio.larkspur.example/api/needs-you/feed`, its shape agreed with
-the Mac Studio's orchestrator that day. A plugin runtime was weighed for
-this and left for a second use to ask for (OpenCode's Rune client runs
-Luau plugins, its terminal client psychoscript ones; see the notes on the
-rune port).
-
-Seen 2026-12-02 against a stand-in feed on this computer, in an observer
-copy on the notes chat: the card, Use, the card back once the box was
-emptied, dismiss (reported), the next draft, a send (reported as done; the
-test message then deleted), the toast, Settings in dark and light, and a
-refused token said there; and a draft that answers a message, which
-set the reply's banner, went out as a reply and was reported. Against
-Larkspur Studio's own feed that evening, in an observer copy: its six drafts
-read and matched to their chats, the card over a chat with two, a
-throwaway draft dismissed from its card and gone from the feed, and
-"done" taken by Studio for another (posted by hand: nothing was sent to
-anyone). Studio's feed lists chats and channels only (`19:` ids), so the
-notes chat cannot be a draft's. A reply to a message eighty-five back in
-the notes chat was set as a reply with the transcript taken to it, and
-one to a message that does not exist was refused with its reason, then
-put in as a new message by a second Use (the stand-in feed again; nothing
-sent). The list and the sidebar's Drafts were seen 2026-12-03 the same
-way: the card pressed open, a reply's row taking the transcript to its
-message, Insert's tip, a reply inserted from the list, the list closed
-by Escape and a click elsewhere, a draft dismissed from it, the section
-over Pinned open and folded, and its row opening a chat. In a channel of
-Augie's (an observer copy, so nothing could be written): a reply draft's
-card pressed, which opened the post's thread with the card over the
-thread's box, and Insert from the channel, which put the words in the
-thread's box and left the channel's empty. Larkspur Studio's drafts carried
-no `reply_to` that morning; by 09:40 three of its seven did (asked of the
-Mac Studio's orchestrator). Files, the same day, against the stand-in
-feed in the notes chat: a draft with a picture and a text file put in
-the box with both, one whose file answered 404 and one whose file was
-at another host both refused with the reason and the box left empty.
-Studio's own feed had no draft with a file then (its agent had tried
-one and removed it), so its files have not been fetched from here, and
-no draft's file has been sent. Not
-yet: a real draft inserted and sent from the app Augie runs, the list's
-rows by the arrow keys (the stash's have them), and a chat's own row in
-the sidebar says nothing of a draft waiting.
-
-### Spelling
-
-The composer underlines misspelled words (`crates/core/src/spell.rs`, drawn by
-the styler in `src/ui/app/rich_composer.rs`, the right-click rows in
-`src/ui/app/spelling.rs`). The word list is Chromium's en-US one, bundled in
-`assets/spell` (what Discord and the official client check with, through
-Electron), read by `spellbook`; nothing is downloaded. Added words go to
-`dictionary.txt` in the data directory. The box's menu is built while the box
-is being updated, so what a right-click was on is worked out at mouse down
-(`note_composer_right_click`): reading the box in the menu builder panics.
+- `teams_model::stash` and `ui-rune/src/composer/stash.rs` keep up to
+  twenty messages in `stash.json` and their files in `stash/`. Ctrl+S
+  stashes the text, mentions and attachments. In an empty composer it
+  restores a sole entry or opens the list. Restoring after other text
+  separates the messages with a blank line and renumbers picture tokens.
+  A reply stays with its chat. Never stash an edit.
+- The optional draft feed uses `teams_model::suggested` (JSON version 1),
+  `teams_core::draft_feed` and `ui-rune/src/composer/suggested/`.
+  Settings > Agents stores `draft-feed.url` and `draft-feed.token`
+  privately beside the session. Test overrides are `TEAMS_DRAFT_FEED_URL`
+  and `TEAMS_DRAFT_FEED_TOKEN`. Use HTTPS or loopback HTTP. Never send
+  the token to an attachment URL outside the feed's own path. The main
+  window polls every ten seconds with the last ETag.
+- A suggestion never sends itself. Tab or Insert puts it in the box as
+  an undoable edit. Escape hides the hint for this run without reporting
+  dismissal. Several suggestions are listed oldest target first. Preserve
+  anything the user typed. Resolve `reply_to` before insertion and open
+  a channel post's thread for a reply. If the target cannot be reached,
+  explain that a second Insert would create a new message.
+- Persist the draft ID and the words placed alongside the composer's own
+  state (`suggested-in-box.json` and `suggested-placed.json`). Apply feed
+  changes or withdrawals only to unedited content. If the user edited it,
+  offer Replace or Clear and let them keep their work. A restored draft
+  can have picture tokens but no staged files. Reconcile files after a
+  restart or a feed update, block sending while files are owed, and never
+  publish bare tokens. Failed file fetches retry after fifteen seconds.
+  Keep `draft_feed.rs` and the tear `draft-box` scenario. Five pictures
+  in a short pane exposed the spelling crash fixed upstream in `73e878f`.
+- Report `done` after a successful send, with the numeric
+  `sent_message_id` from `OriginalArrivalTime` when available. Explicit
+  dismissal reports `dismissed`. Optional feedback repeats the outcome
+  with 1 to 5000 characters. Tab in a feedback field must never put
+  the next Enter into the chat. Test with a loopback feed.
+- Suggested edits live under `edits`, separate from new messages. Offer
+  them only on our own messages with no reaction or reply. Recheck at
+  Apply, retire late proposals and warn that mentions notify again. See
+  `composer/suggested/edits.rs`. Review reply targets, files and late
+  edits with fixtures before a supervised live check.
 
 ### Followed threads
 
-The threads of channels you follow are a stream of their own, `48:threads`
-(`src/ui/app/follow.rs`): one row a thread, with its post's words, its last
-reply and the read mark the lists go by. It is read as the app starts (the
-official client reads it beside the activity feed's), when a push on it says
-it changed, and on a reconnect. The sidebar lists a channel's threads that
-are still going under it (`active_threads`: a reply in the last week, or one
-unread; five at most). Beside the Activity feed the sidebar lists what is
-unread alone, as the calendar has its agenda there (`unread_rows` in
-`src/ui/app/shell.rs`): the chats with something unread or waiting on you,
-then each team's such channels with every thread holding unread replies; a
-row opens as it does in the full list, which comes back with it. A channel's
-posts come without follow states, so the thread panel's Follow button goes
-by this stream too (`following_thread`). `TEAMS_DEBUG_UNREAD_THREADS=<n>`
-shows the newest n unread in a test copy, and `TEAMS_DEBUG_UNREAD_CHATS=<n>`
-lists the first n chats as unread beside the feed.
-
-### Accessibility tree
-
-gpui gives each window an AccessKit adapter, which on Linux publishes to the
-AT-SPI bus while the session's `org.a11y.Status` says `IsEnabled`
-(`patches/zed-accesskit-unix.patch` takes accesskit_unix to 0.22.1 for this:
-the pinned 0.21 waited for a property at-spi2-core no longer has). Only
-elements given an id and a role are in the tree, named by their label;
-`src/ui/a11y.rs` gives both in one call (`a11y_button`, `a11y_toggle`,
-`a11y_fold`, `a11y_row`, `a11y_menu_item`, `a11y_message`), and one with an
-`on_click` can be pressed through the tree. Named so far: the sidebar (the
-strip, sections, chats, channels, threads, the foot's buttons), the top bar
-and a chat's header, messages in both layouts (who, when and the words, worked
-out only while the tree is read: `AppRoot::a11y_on`) with their bar, reactions
-and thread line, the thread panel, the composer's buttons, every context
-menu's rows (`menu::row` and its kin), the Activity rows, the calendar's
-events, the recordings, the call bar. Not yet: a settings page's controls,
-the event and new-event dialogs past Join and Close, the pickers (emoji, GIF,
-people), search results, a call's tiles. A name is what the screen shows, so
-a scrambled one under streamer mode. A named element hangs under the
-nearest element around it that has a role too, so what holds others has one
-(`a11y_group`, `a11y_list`, `a11y_toolbar`, `a11y_menu`): the strip, the
-sidebar and its list, the top bar, the view shown (named by it, a chat by its
-title) with its messages' list and message box, the thread panel, Settings,
-and every menu (`menu::panel`, whose id is where it was asked for). Without
-those everything hung off the window in one run. A place is in the window's
-own coordinates, and what a list has scrolled out of view is still in it,
-placed outside the window. Two named
-elements with one id in a frame panic a debug build while the tree is read
-(gpui's check; a release build drops the second), so give each its own id.
-To look at it without touching the desktop's bus, run a test copy under
-`dbus-run-session` with its own `XDG_RUNTIME_DIR`, set `IsEnabled` there,
-start Xvfb and then `/usr/lib/at-spi2-registryd` by hand (that bus cannot
-activate it without systemd), and walk it from `org.a11y.atspi.Registry`.
+Use `48:threads` for follow state, since a channel's posts omit it.
+`ui-rune/src/threads.rs` lists up to five followed threads per channel
+with replies in the last week or unread replies. The Activity sidebar
+shows every unread thread. Opening a row returns to the conversation.
 
 ### Numbered lists
 
@@ -715,8 +199,8 @@ Numbered headings with lines between them had each gone out as a list of one
 that read "1." (2026-11-23). The service keeps `<ol start="3">` and
 `<li value="7">` as sent (`api-probe list-start`, the notes chat only);
 whether the official client draws them is not known, so nothing sends them.
-A received `start` is drawn and read (`patches/gpui-component-list-start.patch`,
-`html_to_text`); an item's own `value` is not.
+A received `start` is drawn and read by `ui-rune/src/html_view/parse.rs`
+and `html_to_text`. An item's own `value` is ignored.
 
 ### Quotes
 
@@ -747,10 +231,8 @@ line, or six words; a link or a name copied to be used is pasted as it
 is), and one undo leaves them as pasted. Words copied in another app
 are pasted as they are: the toggle quotes them. Checked by
 `ui-rune/tests/app/quotes.rs` and the `quotes` scene, dark, light, both
-layouts and a palette. Not done: the GPUI app's box draws no quote, and
-its quotes keep the grey. Not seen: the official client drawing a
-message sent this way since the colours changed (the markup sent has not
-changed).
+layouts and a palette. The colours are local. The markup on the wire
+has not changed.
 
 A reply's own quote (the card over a reply) is sent as the official
 client sends it since 2026-12-10, when Augie's reply to Henry's
@@ -782,8 +264,7 @@ the box's text and in a feed's draft:
   (`marks` and `RED` in `crates/core/src/util.rs`). Ctrl+Shift+R wraps the
   selection. The Rune app draws that red, and no other font colour, in
   the theme's red, in a message, in the box and in a draft's preview; it
-  is no forced colour (no note, and Remove leaves it). The GPUI app sends
-  it and does not draw it.
+  is no forced colour (no note, and Remove leaves it).
 - A line right under a list item and indented past the item's marker is
   more of that item (`blocks`): the list goes on, so its numbers and
   nesting stay whole, and the line is drawn under its item. Read back
@@ -794,19 +275,6 @@ the box's text and in a feed's draft:
 - A draft's preview is drawn as it would be sent (`suggested::view`'s
   `preview`), not as the text typed.
 
-Several drafts for one chat (the same day: "it's difficult to tell
-which draft is which ... I can't swap the text by clicking on a
-different draft ... the oldest message should get a reply first"), in
-the Rune app: every draft is a row of the banner, in the order of the
-messages they answer, oldest first, numbered, each with the message it
-answers under its title (who, when, its words); a press shows it whole
-under its row, as it would be sent, and takes the transcript to that
-message; Insert puts it in the box, in place of another draft still
-there as it was put (the one in the box stays listed, as "In the box"),
-after anything typed otherwise (`suggestion_list`, `picker_row`,
-`place_suggestion`). Seen in an observer copy on the Julian and Henry chat
-with its three drafts from a stand-in feed.
-
 Seen in the official web client, light and dark, on the test accounts'
 own chat (`api-probe note-text`, `scripts/callharness`): Julian's list as
 nested lists (1., a., i.), each answer red under its item; and Augie's
@@ -814,22 +282,15 @@ own red in his official app, dark. Quotes stay for quoting.
 
 ### Forwarding
 
-Forward opens a dialog after the official client's (`src/ui/app/forward.rs`):
-a To field that finds chats and channels already known and holds the picks
-as chips, a message of your own, and the message beneath as the transcript
-draws it. The message is typed in a chat pane's composer, `Pane::Forward`'s:
-a pane with no conversation, there so that every box a message is typed in
-is the same one (`ComposerView`, with its emoji picker, `:name` list and
-spelling; `Pane::words_only` leaves out what only a conversation has, and
-no one can be mentioned in it, since how the official client sends a mention
-with a forward has not been seen). Each chat picked gets its own request,
-the one captured from the official client on 2026-11-23: the message goes
+The Forward dialog (`ui-rune/src/forward.rs`) keeps the text and any
+failed destinations selected, so retrying skips successful ones.
+Each chat gets its own request, the one captured from the official client on 2026-11-23: the message goes
 as `additionalMessage.content`, the forwarded one's `cards` as its
 `originalMessageContext` (`api-probe forward-note` checks it in the notes
 chat). The service answers with the message's own words and then what was
 forwarded in a `<blockquote itemtype="http://schema.skype.com/Forward">`,
 which the transcript draws as a box headed by who it is from
-(`html::split_forward`, `body_pieces`).
+(`html::split_forward`).
 
 ### Camera backgrounds
 
@@ -891,7 +352,7 @@ height, error). From a wide shot with someone small and far off the module
 gives an empty mask, and so does the port: it is a webcam's segmenter.
 
 The choice is a gallery of tiles, as the official client and other meeting
-apps have it (`background_gallery` in `src/ui/app/backgrounds.rs`, in
+apps have it (`ui-rune/src/call/backgrounds/gallery.rs`, in
 Settings' camera card and the call's camera menu; the pre-join screen
 lists the same entries): none, blur, each picture added, and a tile that
 adds one. A picture added is copied to `backgrounds` in the data directory
@@ -902,7 +363,7 @@ Things in front of the caller that the module takes for the room (a
 microphone on an arm: it knows people and nothing else) can be kept with
 them, which the official client can't do. "Keep an object" in Settings'
 camera card or the call's camera menu turns the preview into a picker
-(`src/ui/app/keep.rs`): the camera's picture as it is, the room unblurred
+(`ui-rune/src/call/keep.rs`): the camera's picture as it is, the room unblurred
 (shown in the app alone; what a call sends keeps its background), each
 thing found in it outlined, the one under the pointer filled in. A click
 keeps a thing, a click on a kept one lets it go, a click where nothing is
@@ -937,7 +398,8 @@ thread, the camera loop keeping each frame it hands in and sending out the
 newest one whose own alpha has come back (`Held`, `Matted::frame`). On an
 NVIDIA card that model runs in the `teams-matting-nv` helper on TensorRT
 for RTX, found beside the app's binary; `scripts/remote-build.sh --release`
-builds and fetches it. `teams.log` says every ten seconds what is cutting
+fetches it into `target/release`. Stage it and its runtime libraries
+beside `teams-rune` when using it. `teams-rune.log` says what is cutting
 the background and its time for a frame. Trying any of it on the camera
 needs the desktop: not while Augie is in a call. The port and the module
 can be run anywhere (the build server has no GPU): the ignored test in
@@ -1132,7 +594,7 @@ offer gives each section, which an answered call never looked at
 
 ### Finding people
 
-The palette's people (`src/ui/app/search.rs`, New chat and the rest) come
+The palette's people (`ui-rune/src/palette/mod.rs`, New chat and the rest) come
 from three places. The directory's search (`users/searchV2`) answers for
 the tenant's own accounts and its guests, by name or address. Someone of
 another organisation it does not know by name, so those already in a chat
@@ -1164,18 +626,19 @@ the same request, are both unknown.
 ### Teams links from outside the app
 
 A Teams link clicked elsewhere opens in the app (`TeamsLink` in
-`crates/model/src/link.rs`, `src/handoff.rs`, `src/ui/app/links.rs`): a
+`crates/model/src/link.rs`, `crates/core/src/link_handoff.rs`,
+`ui-rune/src/transcript/links.rs`): a
 chat or a channel (`/l/chat/<id>/...`, `/l/channel/<id>/...`), a message
 (`/l/message/<id>/<message id>`, the post it is under in a channel) and
 a meeting's join link, under `https` on either of Teams' hosts or under
-`msteams:`. The launcher entry claims the `msteams:` scheme
+`msteams:`. The Linux launcher entry claims the `msteams:` scheme
 (`scripts/install-desktop.sh`; teams-for-linux had it until 2026-12-02),
 so what to write in a page is `msteams:/l/chat/<conversation id>/0` or
 `msteams:/l/message/<conversation id>/<message id>`
 (`TeamsLink::msteams`). An `https` Teams link stays in the browser it is
 clicked in: a desktop gives a browser's own scheme to nothing else.
 
-The desktop starts the binary with the link; that copy hands it to the
+On Linux the desktop starts the binary with the link and that copy hands it to the
 one running over a socket (`$XDG_RUNTIME_DIR/teams-client-open.sock`) and
 ends, and the running one comes forward and opens it, as a notification's
 click does. With none running it starts and opens the link once the
@@ -1189,7 +652,7 @@ itself only with a token from the click, which is not passed on).
 
 ### Profile cards
 
-A person's card (`src/ui/app/profile.rs`) is gathered as the official
+A person's card (`ui-rune/src/profile/mod.rs`) is gathered as the official
 client's card in a chat gathers it. Its head (name, title, department,
 office, address, phone) is Teams' own record of the person, the directory's
 (`users/fetch`, `models::Profile`; looked up on the hover for someone the
@@ -1233,8 +696,7 @@ the engine runs other models for other languages, none wired in.
 The model is downloaded when "Record calls on this computer" is turned
 on (and at a start that finds it missing), and said: a toast as it starts
 and when it is here or has failed, and a row under the switch in Settings,
-Calls with how far it is (`render_speech_model_row`,
-`AppRoot::watch_speech_model`, `transcribe::model_state`), a failure there
+Calls with how far it is (`ui-rune/src/settings/audio.rs` and `transcribe::model_state`), a failure there
 with its reason and Try again. Before 2026-12-02 the download was silent
 unless a recording's card was on screen. Seen in a test copy with an empty
 `XDG_DATA_HOME`, a failure by making `models` a file.
@@ -1280,7 +742,7 @@ a second, the transcript the same as an uninterrupted one).
 ### Testing the microphone and speaker
 
 Settings, Calls, Devices has a test with no call (`MicTest` in
-`crates/call/src/call/media.rs`, the row in `src/ui/settings.rs`): the
+`crates/call/src/call/media.rs`, the row in `ui-rune/src/settings/audio.rs`): the
 chosen microphone is heard for five seconds through the call's own noise
 removal and voice gate, then that is played back on the chosen speaker, so
 what is heard is what a call would send. Nothing passing the gate is said
@@ -1294,51 +756,21 @@ on the build server, which has no sound devices: not yet heard as of
 Text pasted into Teams from a dark app can carry that app's text colour
 (`<span style="color:#f9f8fb">`), near-white on a light theme. The transcript
 draws no such colour, so a message that has one says so under its words
-(`util::forced_colors`, `render_forced_color_note`), with Remove on your own
+(`util::forced_colors`, `forced_color_note`), with Remove on your own
 (`TeamsClient::remove_forced_colors`, also `api-probe uncolor`). An edit of a
 message that mentions people notifies them again.
-
-## Conventions & constraints
-
-- **Colors come from `theme.rs`** (`Theme::current(cx)`), the vendored Waku
-  palette — not from `cx.theme()` (gpui-component's). gpui-component is still set
-  to dark so *its* widgets (Input, Scrollbar, TextView, Icon) render dark, but
-  chrome you write should use the Waku `Theme`.
-- **Why gpui-component is still here:** it provides HTML message rendering
-  (`TextView::html`), virtualization for 800+ chats (`v_virtual_list`), and icon
-  assets — things Waku's code doesn't give us on our gpui. The sidebar must stay
-  virtualized; don't swap it for a component that renders all rows eagerly.
-- **Real-time = Trouter push + polling backstop.** Push handles immediacy; the
-  poller in `AppRoot::new` is the fallback (every 15s for the open chat, 30s for
-  the sidebar). Keep both.
-- Message HTML is Teams-flavored: `sanitize_message_html` maps emoji `<img>` to
-  Unicode and drops authenticated AMS images (they need a token to fetch).
-- Keep changes minimal and match existing style. No `unwrap`/`expect` on live
-  paths; errors as values where practical.
-- **No real people, chats or employer.** The repository is public. Code,
-  tests, fixtures, docs, screenshots and commit messages use the invented
-  cast (Theo Hartley is you; Clara Whitmore, Sloane Avery, Felix Calder,
-  Julian Ashford, Henry Langford, Nora Ellison and the rest of the
-  fixtures) and the invented company Larkspur (`larkspur.example`). Never a
-  colleague's name, a real chat's words, a real conversation, user or
-  tenant id, or the employer's name or domain, even to record who asked
-  for something. Write "a colleague" or use the cast. Test accounts'
-  addresses and the like go in the git-ignored `.remote-build.env`.
-- **Git:** never add AI/agent attribution to commits or PRs. Terse,
-  subject-first messages describing the code change. Don't commit the HAR
-  (`teams.cloud.microsoft.har`) or `session.json` — both are git-ignored.
 
 ## The MCP server
 
 The running app serves MCP (Streamable HTTP) on `127.0.0.1:7325/mcp` from
-`src/mcp.rs`. It reads (Teams, the calendar, mail through Graph in
+`crates/mcp/src/lib.rs`. It reads (Teams, the calendar, mail through Graph in
 `crates/core/src/api/mail.rs`, and the calls recorded on this computer with
 their transcripts, `crates/call/src/call/record.rs` and
 `crates/call/src/transcribe.rs`), and its writes are drafts, filing and
-inbox rules. Files in SharePoint and OneDrive (`src/mcp/files.rs`):
+inbox rules. Files in SharePoint and OneDrive (`crates/mcp/src/files.rs`):
 `channel_files` lists a channel's Files tab, `read_file` reads a file by its
 link through the shares API (a spreadsheet as its cells, rows numbered as
-Excel numbers them, via `src/sheet.rs`), and `file_link` gives the file's
+Excel numbers them, via `crates/model/src/sheet.rs`), and `file_link` gives the file's
 short-lived download link for the agent to fetch itself (by Augie's choice;
 it is a credential for about an hour, so nothing else prints it). Only
 `*.sharepoint.com` links are taken (`sharepoint_host`), so no token is
@@ -1352,51 +784,23 @@ a new body replaces only the text above the quote; anything that isn't a
 draft is refused). `mail_move` moves messages to a folder (`archive` among
 them), `mail_delete` moves them to Deleted Items (nothing is deleted for
 good) and `mail_mark_read` marks them, up to 100 a call, four requests at a
-time, each failure reported beside the rest (`src/mcp/filing.rs` over
+time, each failure reported beside the rest (`crates/mcp/src/filing.rs` over
 `crates/core/src/api/mail_filing.rs`; `api-probe mail-filing-roundtrip`
 checks them live on a draft of its own). `mail_rules`, `mail_create_rule`, `mail_update_rule` and
 `mail_delete_rule` manage Outlook's inbox rules (Graph `messageRules`, under
-`MailboxSettings.ReadWrite`; `src/mcp/rules.rs` over
+`MailboxSettings.ReadWrite`; `crates/mcp/src/rules.rs` over
 `crates/core/src/api/mail_rules.rs`), and `mail_create_folder` makes a folder
 for mail to be filed into; `api-probe mail-rule-roundtrip` checks them live on
 one disabled rule of its own. Nothing is ever sent,
 by Augie's decision: no tool posts to Teams or sends mail (the Graph token
 has no Mail.Send). Sign-in is the app's own
-OAuth server in `src/mcp/auth.rs` (dynamic registration, PKCE, a card in the
+OAuth server in `crates/mcp/src/auth.rs` (dynamic registration, PKCE, a card in the
 app instead of a web page; the `/authorize` request is held until the user
 answers it); tokens never expire and their hashes live in
 `~/.local/share/teams-client/mcp-auth.json`, listed and revoked from
 Settings, where the server can also be turned off (a pref; stopping drops
-the listener and every connection). A headless copy (`TEAMS_NO_PERSIST=1`) does not serve unless given
-its own `TEAMS_MCP_PORT`, and `TEAMS_MCP_STORE` moves its store, so a test
-copy never takes the user's port or their agents. Questions about in-app
-state go to the UI thread over a channel (`src/ui/app/mcp.rs`); everything
-else calls the client directly on the tokio runtime.
-
-## Interactive control (click / type)
-
-`scripts/shot.sh` launches-grabs-kills for one-off shots. To actually *drive* the
-app (click rows, type, open menus), start a persistent session and use xdotool:
-
-```sh
-# 1. Start a long-lived Xvfb + app (launch via the harness run_in_background):
-scripts/session.sh
-# 2. Wait ~13s for auth/load, then drive it (ABSOLUTE screen coords — gpui
-#    ignores window-relative synthetic events but honors absolute ones):
-scripts/xdo.sh mousemove 200 308 click 1   # click a sidebar row
-scripts/xdo.sh type 'hello'; scripts/xdo.sh key Return
-scripts/grab.sh out.png                     # screenshot the running session
-# To paste a picture into the composer (no xclip here): serve one on the
-# headless clipboard, then `scripts/xdo.sh key ctrl+v`:
-DISPLAY=:99 python3 scripts/xclip-serve.py pic.png   # run_in_background
-```
-
-Animated pictures (emoji, GIFs) hold still in a headless copy: gpui plays them
-only in an active window, and with no window manager on Xvfb the window never
-is one. `DISPLAY=:99 xdotool windowfocus "$(DISPLAY=:99 xdotool search
---onlyvisible --name 'Microsoft Teams' | head -1)"` makes it active; grabs a
-few tenths of a second apart then differ.
-
-Framebuffer is 1280x820; the 1100x760 window is centered (~92,30 offset), so a
-sidebar row at screen y≈308 is Julian's row, etc. Read coords off a `grab.sh` PNG.
-Verified: hover highlights, clicks select chats, the composer accepts typing.
+the listener and every connection).
+An observer serves only with both its own `TEAMS_MCP_PORT` and a separate
+`TEAMS_MCP_STORE`. Never use the user's port or list of authorized agents
+for a test. See `ui-rune/src/mcp.rs` and the headless tests in
+`ui-rune/tests/app/m6_mcp.rs`.

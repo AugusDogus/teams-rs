@@ -1,4 +1,4 @@
-//! The native helper owns Cocoa event loops independently of GPUI.
+//! The native helper owns Cocoa event loops independently of Rune.
 
 use std::path::PathBuf;
 use std::process::Command;

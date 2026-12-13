@@ -118,9 +118,8 @@ pub fn copy_button(
 pub enum Held {
     /// The window is offline, on the cache.
     Offline,
-    /// An observer beside teams-client, which changes nothing on the
-    /// service but messages in the notes chat, and none of the files it
-    /// shares with teams-client.
+    /// An observer can change only messages in the notes chat. It never
+    /// writes shared files.
     Observer,
     /// The live copy, but this change isn't in it yet.
     NotYet,
@@ -134,11 +133,11 @@ impl Held {
             #[cfg(target_arch = "wasm32")]
             Held::Offline => format!("{what} requires a connected account. Open the desktop app to do this."),
             #[cfg(not(target_arch = "wasm32"))]
-            Held::Offline => format!("{what} wasn't sent: this window is offline, showing teams-client's cache, so nothing changed."),
+            Held::Offline => format!("{what} wasn't sent: this window is offline, so nothing changed. Try again in the live app."),
             Held::Observer => {
-                format!("{what} wasn't sent: this copy is read-only beside teams-client, so nothing changed. Make the change in teams-client.")
+                format!("{what} wasn't sent: this copy is read-only, so nothing changed. Make the change in the live app.")
             }
-            Held::NotYet => format!("{what} isn't in this copy yet, so nothing changed. Make the change in teams-client."),
+            Held::NotYet => format!("{what} isn't in this copy yet, so nothing changed. Use a build that supports this action."),
         }
     }
 }
@@ -295,7 +294,7 @@ mod tests {
     fn a_held_write_says_what_didnt_happen_why_and_where_to_make_it() {
         let observer = Held::Observer.notice("Muting a chat");
         assert!(observer.starts_with("Muting a chat wasn't sent: this copy is read-only"), "{observer}");
-        assert!(observer.contains("nothing changed") && observer.ends_with("Make the change in teams-client."), "{observer}");
+        assert!(observer.contains("nothing changed") && observer.ends_with("Make the change in the live app."), "{observer}");
         assert!(Held::Offline.notice("Hiding a chat").contains("offline"));
         assert!(Held::NotYet.notice("Signing out").starts_with("Signing out isn't in this copy yet"));
     }

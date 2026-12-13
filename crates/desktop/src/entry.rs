@@ -8,13 +8,30 @@ use std::path::{Path, PathBuf};
 
 /// An app's desktop entry.
 pub struct DesktopEntry<'a> {
-    /// Its file name under `applications/` (`teams-client.desktop`).
+    /// Its file name under `applications/` (`teams-rune.desktop`).
     pub file_name: &'a str,
     /// Its text, with `@EXEC@` where the running binary's path goes.
     pub template: &'a str,
     /// Where the app's icon is installed (`store::installed_icon_path`),
     /// and the icon (an SVG), put there when missing.
     pub icon: Option<(PathBuf, &'a [u8])>,
+}
+
+/// Recognize the launch commands written by current and older installers.
+fn installed_binary(entry: &str) -> Option<&Path> {
+    let exec = entry.lines().find_map(|line| line.strip_prefix("Exec="))?;
+    let exec = exec.strip_prefix("env TEAMS_RUNE_LIVE=1 ").unwrap_or(exec);
+    Some(Path::new(exec.strip_suffix(" %U").unwrap_or(exec).trim_matches('"')))
+}
+
+#[test]
+fn installed_path_survives_the_live_flag_and_url_argument() {
+    let path = "/opt/Teams Rune/teams-rune";
+    let template = include_str!("../../../assets/branding/teams-rune.desktop");
+    for entry in [template.replace("@EXEC@", path), format!("Exec={path} %U"), format!("Exec=env TEAMS_RUNE_LIVE=1 {path} %U")] {
+        assert_eq!(installed_binary(&entry), Some(Path::new(path)));
+    }
+    assert_eq!(installed_binary("[Desktop Entry]\nType=Application"), None);
 }
 
 /// Install `entry` in the XDG data dir's `applications`, for the running
@@ -30,11 +47,7 @@ pub fn ensure(entry: &DesktopEntry<'_>) {
     let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| Path::new(&home).join(".local/share"));
     let path = share.join("applications").join(entry.file_name);
     let installed = std::fs::read_to_string(&path).ok();
-    let installed_binary_exists = installed
-        .as_deref()
-        .and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("Exec=")))
-        .map(|exec| exec.strip_suffix(" %U").unwrap_or(exec))
-        .is_some_and(|binary| Path::new(binary).exists());
+    let installed_binary_exists = installed.as_deref().and_then(installed_binary).is_some_and(Path::exists);
     let text = entry.template.replace("@EXEC@", &exe.display().to_string());
     if installed.as_deref() != Some(text.as_str()) && !installed_binary_exists {
         if let Err(e) = std::fs::create_dir_all(share.join("applications")).and_then(|()| std::fs::write(&path, text)) {

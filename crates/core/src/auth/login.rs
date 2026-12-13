@@ -128,7 +128,7 @@ pub fn interactive_login() -> Result<Session> {
     window.show_all();
     gtk::main();
 
-    // Tear the window down before handing control to GPUI. The GTK loop has
+    // Tear the window down before handing control to Rune. The GTK loop has
     // stopped, so the destroy has to be flushed to the display server by
     // hand: otherwise the compositor keeps showing the dead window's last
     // frame and soon reports it as not responding.

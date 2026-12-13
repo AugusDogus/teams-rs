@@ -54,7 +54,7 @@ fn upload_key(pending: &str, name: &str) -> String {
 
 /// What the line under the box says when this copy may not send here.
 pub fn read_only_note() -> String {
-    "Read-only copy: an observer beside teams-client sends only to your notes chat. Nothing was sent; your text is still here.".to_owned()
+    "Read-only copy: an observer can send only to your notes chat. Nothing was sent. Your text is still here.".to_owned()
 }
 
 impl super::Composer {

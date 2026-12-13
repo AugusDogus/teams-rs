@@ -87,9 +87,9 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 /// What the notice says of saving `name` where this copy writes no files.
 fn not_here(name: &str, why: Held) -> String {
     match why {
-        Held::Offline => format!("{name} wasn't saved: this window is offline, showing teams-client's cache, so nothing was fetched."),
+        Held::Offline => format!("{name} wasn't saved: this window is offline, so nothing was fetched. Save it from the live app."),
         Held::Observer | Held::NotYet => {
-            format!("{name} wasn't saved: this copy is read-only beside teams-client and writes no files. Save it from teams-client.")
+            format!("{name} wasn't saved: this copy is read-only and writes no files. Save it from the live app.")
         }
     }
 }

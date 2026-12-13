@@ -79,24 +79,7 @@ pub(crate) fn desktop_id() -> &'static str {
 pub(crate) const APP_ID: &str = "gg.augie.teams-rune";
 
 #[cfg(target_os = "linux")]
-const APP_NAME: &str = "Microsoft Teams (rune)";
-
-/// This copy's desktop entry: the GPUI app's, named for this binary, with
-/// the app's icon.
-#[cfg(target_os = "linux")]
-const ENTRY: &str = "[Desktop Entry]
-Type=Application
-Name=Microsoft Teams (rune)
-GenericName=Team chat and meetings
-Comment=Native Microsoft Teams client on rune
-Exec=@EXEC@ %U
-Icon=teams-client
-Terminal=false
-Categories=Network;Chat;InstantMessaging;Office;
-StartupWMClass=teams-rune
-StartupNotify=true
-MimeType=x-scheme-handler/msteams;
-";
+const APP_NAME: &str = "Microsoft Teams";
 
 /// What the window keeps for the desktop.
 #[derive(Default)]
@@ -152,7 +135,7 @@ impl Teams {
         if self.svc.canary().is_none() && desktop_id() == DESKTOP_ENTRY {
             teams_desktop::entry::ensure(&teams_desktop::entry::DesktopEntry {
                 file_name: "teams-rune.desktop",
-                template: ENTRY,
+                template: include_str!("../../assets/branding/teams-rune.desktop"),
                 icon: store::installed_icon_path().map(|path| (path, include_bytes!("../../assets/branding/teams.svg").as_slice())),
             });
         }

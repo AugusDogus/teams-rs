@@ -7,7 +7,7 @@ name = "teams-rune"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "The Teams client's UI on rune, beside the GPUI one until it takes over"
+description = "Native Microsoft Teams desktop client built with Rune"
 # The integration tests are one binary (tests/app/main.rs), each file a
 # module of it: a change to the library links one test binary, not one
 # per file.
@@ -26,12 +26,12 @@ tempfile = "3"
 teams-core = { path = "../crates/core" }
 teams-model = { path = "../crates/model" }
 # The live copy's notifications, their sound, the launcher badge and the
-# idle time (teams-desktop); the MCP server (teams-mcp), as the GPUI app's.
+# idle time (teams-desktop), and the MCP server (teams-mcp).
 teams-desktop = { path = "../crates/desktop" }
 teams-mcp = { path = "../crates/mcp" }
 serde = "1"
 serde_json = "1"
-# The network, in an observer beside the GPUI app: teams-core's client and
+# The network runs in teams-core. The client and
 # push channel run on tokio, and their results reach the window through
 # rune's AppHandle.
 anyhow = "1"
@@ -39,13 +39,12 @@ chrono = "0.4"
 futures = "0.3"
 # rune's image decoder (ImageCache) reads PNG and JPEG; with GIF and WebP
 # on as well (one `image` for both crates), it reads a GIF's first frame
-# and WebP too, and BMP, TIFF, ICO and PNM, the rest of what gpui pastes
-# (`clipboard_image::PICTURES`), for a pasted picture's preview. PNG also
+# and WebP too, and BMP, TIFF, ICO and PNM for pasted pictures
+# (`clipboard_image::PICTURES`). PNG also
 # encodes the scenes' and tests' synthetic pictures.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "pnm"] }
 log = "0.4"
-# The TLS crypto provider the process installs before any request: ring,
-# as the GPUI app pins it.
+# Install ring as the TLS provider before any requests.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs"] }
 uuid = { version = "1", features = ["v4"] }
@@ -116,8 +115,7 @@ tear-host = { git = "https://github.com/anomalyco/tear", rev = "0261c0888f33ab2e
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
 
-# A workspace of its own, which the root one excludes: rune's dependencies
-# and gpui's never share a Cargo.lock or a target/.
+# Keep Rune's patches, lockfile and build artifacts in this workspace.
 [workspace]
 
 # Rune requires these patches in the consuming workspace at the same revision.
@@ -128,8 +126,7 @@ winit = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa2
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0e3aaa25ac389c5fc439790e7c0" }
 
-# The root workspace's profiles, which a workspace of its own doesn't
-# inherit (see the root Cargo.toml for the measurements behind them).
+# This workspace does not inherit the root profiles.
 [profile.dev]
 opt-level = 1
 

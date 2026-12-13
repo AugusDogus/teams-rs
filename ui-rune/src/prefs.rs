@@ -334,7 +334,7 @@ pub enum WriteError {
 impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WriteError::NotPersisting => write!(f, "this process writes none of the files it shares with teams-client (TEAMS_NO_PERSIST or a read-only copy)"),
+            WriteError::NotPersisting => write!(f, "this process cannot write shared files (TEAMS_NO_PERSIST or a read-only copy)"),
             WriteError::Unreadable(why) => write!(f, "{FILE} was there but unreadable when this window started ({why}), so it is left as it is"),
             WriteError::Io(e) => write!(f, "{FILE} couldn't be written ({e}); the file is as it was"),
         }

@@ -15,8 +15,7 @@ const LOOKS: [(u16, u16); 5] = [(100, 80), (50, 80), (75, 60), (150, 100), (200,
 const SPARSE: &[(&str, &str)] = &[("background", "#20242c"), ("foreground", "#d8dee9"), ("primary", "#88c0d0")];
 const SPARSE_LIGHT: &[(&str, &str)] = &[("background", "#fbf7f0"), ("foreground", "#3b3228"), ("primary", "#b0573a")];
 
-/// The golden's cases this crate can draw: all but the VS Code imports,
-/// whose reading stays in the GPUI app.
+/// The golden's base palettes, apart from the VS Code imports.
 fn bases() -> Vec<(String, Theme)> {
     let mut out = vec![("waku:dark".to_string(), Theme::dark()), ("waku:light".to_string(), Theme::light())];
     for p in built_in_palettes() {
@@ -153,10 +152,31 @@ fn the_built_in_palettes_load_and_map() {
     assert!(palette_for(None, true).is_none());
 }
 
-/// The rune window's theme, saved under the id the rune window names it
-/// by (though it saves its default as no choice): the GPUI app, which has
-/// no such palette, draws its own for either appearance, from its own
-/// list or any imported one, as for no choice.
+#[test]
+fn chips_read_on_every_builtin_surface_and_keep_their_hue() {
+    let rgb = |c: Rgba| [c.r, c.g, c.b].map(f64::from);
+    for (name, theme) in bases() {
+        let canvas = rgb(theme.canvas);
+        let surfaces = [theme.canvas, theme.composer, theme.raised, theme.message].map(|fill| {
+            let alpha = f64::from(fill.a);
+            std::array::from_fn(|i| rgb(fill)[i] * alpha + canvas[i] * (1. - alpha))
+        });
+        for (kind, accent) in chip::ACCENTS {
+            let ink = rgb(chip::solve(accent, &surfaces));
+            for surface in surfaces {
+                let reads = chip::contrast(ink, surface);
+                assert!(reads >= chip::CONTRAST, "{name}: {kind} reads at {reads:.3}:1 on {surface:?}");
+            }
+            let now = chip::oklch_of(ink);
+            if now.c > 0.04 {
+                let drift = ((now.h - accent.h + 540.) % 360. - 180.).abs();
+                assert!(drift < 4., "{name}: {kind} hue moved {drift:.1} degrees");
+            }
+        }
+    }
+}
+
+/// Rune provides OpenCode itself. The model treats its id as the default.
 #[test]
 fn opencode_names_no_palette_here_and_draws_the_apps_own() {
     let imported = [ImportedTheme { id: "imported:fx".into(), name: "Fixture".into(), dark: true, colors: PaletteColors::new() }];

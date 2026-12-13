@@ -7753,6 +7753,8 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "symphonia",
  "tokio",
+ "wayland-client",
+ "wayland-protocols",
  "zbus 5.19.0",
 ]
 

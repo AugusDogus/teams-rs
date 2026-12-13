@@ -49,7 +49,7 @@ pub enum Listing {
 }
 
 /// What the tab says offline, where nothing is asked of Graph.
-const OFFLINE: &str = "This window is offline, showing teams-client's cache, which keeps no channel's files.";
+const OFFLINE: &str = "This window is offline. Channel files aren't cached.";
 
 impl Teams {
     /// The top bar's Files on the channel open in the main pane: the tab

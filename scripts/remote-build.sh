@@ -5,7 +5,7 @@
 # bring the result back to target/<profile>/. The remote target directory
 # persists, so a second build is incremental. Captures, sessions and
 # secrets are never synced.
-#   scripts/remote-build.sh                  # cargo build --release
+#   scripts/remote-build.sh                  # release probes and NVIDIA helper
 #   scripts/remote-build.sh --bin api-probe  # debug build of one binary
 #   scripts/remote-build.sh --rune           # the rune app (ui-rune/), release
 #   scripts/remote-build.sh --rune test      # its tests
@@ -55,7 +55,7 @@ for a in "${ARGS[@]}"; do [ "$a" = --release ] && PROFILE=release; done
 echo "== sync -> $HOST:$DIR"
 ssh "$HOST" "mkdir -p '$DIR'"
 rsync -az --delete --info=stats0 \
-  --exclude /target --exclude /ui-rune/target --exclude /ui-rune/snaps --exclude 'vendor/*/target' --exclude 'vendor/*/.git' \
+  --exclude /target --exclude /ui-rune/target --exclude /ui-rune/web/target --exclude /ui-rune/snaps --exclude /vendor --exclude /.git \
   --exclude '*.har' --exclude '*.session' --exclude /.env --exclude /secrets \
   --exclude 'session.json' --exclude '*.pcap' --exclude /.remote-build.env \
   "$ROOT/" "$HOST:$DIR/"
@@ -98,12 +98,17 @@ if [ "$RUNE" = 1 ]; then
   # The shared objects staged beside it come too (Dawn, with `calls`).
   rsync -az --info=stats0 --include='teams-rune' --include='*.so' --exclude='*' \
     "$HOST:$DIR/ui-rune/target/$PROFILE/" "$ROOT/ui-rune/target/$PROFILE/"
-  ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams-rune" | awk '{print $5, $6, $7}'
+  if [ -f "$ROOT/ui-rune/target/$PROFILE/teams-rune" ]; then
+    ls -l --time-style=+%H:%M "$ROOT/ui-rune/target/$PROFILE/teams-rune" | awk '{print $5, $6, $7}'
+  fi
   exit 0
 fi
 
 echo "== fetch target/$PROFILE"
 mkdir -p "$ROOT/target/$PROFILE"
-rsync -az --info=stats0 --include='teams' --include='teams-matting-nv' --include='api-probe' --include='call-probe' --include='video-probe' --include='transcribe-probe' --include='probe' --include='*.so' --exclude='*' \
+# The root workspace produces probes and the standalone NVIDIA helper.
+# A targeted build may produce just one of them.
+rsync -az --info=stats0 --include='teams-matting-nv' --include='api-probe' --include='calendar-probe' \
+  --include='call-probe' --include='camera-probe' --include='reaction-probe' --include='transcribe-probe' --include='video-probe' \
+  --include='probe' --include='audio-devices' --include='sendmsg' --include='*.so' --exclude='*' \
   "$HOST:$DIR/target/$PROFILE/" "$ROOT/target/$PROFILE/"
-ls -l --time-style=+%H:%M "$ROOT/target/$PROFILE/teams" | awk '{print $5, $6, $7}'

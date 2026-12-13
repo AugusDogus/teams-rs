@@ -1,5 +1,5 @@
 //! The sidebar's outlined search and compose controls, virtual list, and
-//! profile and navigation footer, matching the GPUI shell.
+//! profile and navigation footer.
 
 use rune::{El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
@@ -27,7 +27,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     let model = s.m.read();
     // A team's space is headed by its name; your own by Search. Beside
     // the Activity feed the list is what is unread of every space, so no
-    // team heads it (the GPUI app's `sidebar_data`).
+    // team heads it.
     let team = model.sidebar.shown_team(&model.prefs);
     let home = team.is_none();
     // The calendar's month and agenda are your own space's.
@@ -37,10 +37,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         agenda
     } else if s.m.read().sidebar.is_empty() && !s.svc.online() {
         col().key("sidebar-note").w_full().grow(1.0).px(8.0).py(12.0).child(
-            text(
-                "No cached chats to show: ~/.cache/teams-client/sidebar.json is missing or doesn't parse. \
-                 This build only reads what teams-client has cached, so open teams-client once, then this again.",
-            )
+            text("No cached chats to show. The sidebar.json file is missing or unreadable. Open the live app to refresh it.")
             .font(look::NOTE)
             .color(t.secondary)
             .wrap()

@@ -1,9 +1,7 @@
 //! Desktop notifications: what one says ([`Notification`]), the sender's
 //! picture cut round for it ([`avatar`]), and where they go ([`Notifier`]):
 //! the desktop's notification server over the XDG notifications D-Bus
-//! interface ([`Xdg`], on Linux), or a test's own record. The GPUI app
-//! shows its notifications through gpui (whose Linux code [`Xdg`] follows)
-//! and takes only [`avatar`] from here.
+//! interface ([`Xdg`], on Linux), or a test's own record.
 
 use std::path::PathBuf;
 
@@ -83,8 +81,7 @@ mod xdg {
     //! GNOME's notification daemon lets only the connection that showed a
     //! notification replace or close it (any other caller gets "Invalid
     //! notification ID"), and its signals are broadcast, so the shower's
-    //! connection hears them as long as it asked to. As gpui's own Linux
-    //! notifications (the GPUI app's) do it. Shows and dismissals go to
+    //! connection hears them as long as it asked to. Shows and dismissals go to
     //! the bus one at a time, in order, on a thread of their own: a show
     //! for a tag replaces the one before it once that one's id has come
     //! back, and a dismissal closes what was shown before it.

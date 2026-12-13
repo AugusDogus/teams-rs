@@ -57,9 +57,8 @@ fn main() {
     {
         startup_error("Rune inspection requires a headless fixture. Use --scene NAME --realtime or scripts/rune-inspect.py.");
     }
-    // First, before anything else runs: this copy shares the GPUI app's
-    // cache, drafts and session, and writes none of them unless it becomes
-    // the live copy (`mode::decide`, holding the live lock).
+    // Hand links to the running copy before opening the cache. Only the
+    // live lock holder can write the cache, drafts and session.
     #[cfg(windows)]
     if teams_rune::mode::handed_to_running_copy() {
         return;
@@ -78,10 +77,7 @@ fn main() {
         teams_core::link_handoff::open_at_launch(link);
     }
     teams_core::store::set_read_only(true);
-    // Its own log, teams-rune.log beside the GPUI app's teams.log; a test
-    // copy's (a headless snapshot, an observer beside the live app) is
-    // teams-rune-test.log, so the log of the app the user runs holds only
-    // what that app did.
+    // Keep headless snapshots and test observers out of the user's log.
     let test_copy = std::env::var_os("TEAMS_NO_PERSIST").is_some();
     teams_core::logging::init_at(if test_copy { "teams-rune-test.log" } else { "teams-rune.log" }, teams_rune::LOG_TARGETS);
     // A panic is written to the log before the process goes: a launcher
@@ -94,7 +90,7 @@ fn main() {
         teams_core::logging::flush();
         default_hook(info);
     }));
-    // TLS takes ring, as the GPUI app pins it (one already installed stays).
+    // TLS uses ring unless a provider is already installed.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mode = match teams_rune::mode::decide() {
         Ok(mode) => mode,

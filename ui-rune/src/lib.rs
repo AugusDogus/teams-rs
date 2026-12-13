@@ -1,13 +1,9 @@
-//! The Teams client on rune (github.com/anomalyco/rune), beside the GPUI
-//! one until it takes over. It reads what the GPUI app cached (the sidebar,
-//! the open chat's messages) for its first frame; then, as an observer
-//! beside that app, it reads the service with the session the app saved:
-//! the sidebar from `/updates`, the open chat's pages, a channel's posts,
-//! the push channel. It writes none of the state it shares with the app,
-//! and the service refuses its writes (`TeamsClient::new_observer`).
-//! Headless runs, scenes and `TEAMS_OFFLINE=1` stay offline, on the cache.
-//! `TEAMS_RUNE_LIVE=1` asks for the live copy instead, which writes, when
-//! no teams-client runs and the live lock is had (`mode`).
+//! The Teams desktop client on Rune (github.com/anomalyco/rune).
+//! The first frame uses the saved sidebar and messages. A live copy holds
+//! the exclusive lock and can sign in and persist changes. An observer
+//! reads the service with the saved session. See [`mode`] for launch policy.
+//! Headless runs and `TEAMS_OFFLINE=1` stay offline. Scenes use fixtures
+//! without reading the account's cache.
 //!
 //! `teams-rune` opens the window, with the chat `TEAMS_OPEN` names open if
 //! set; `teams-rune --snap out.png --scene chat` renders a scene headless
@@ -158,7 +154,7 @@ pub const TITLE: &str = "Microsoft Teams (rune)";
 /// `RUST_LOG` says otherwise).
 pub const LOG_TARGETS: &[&str] = &["teams_rune", "teams_core", "teams_call", "teams_model", "teams_desktop", "teams_mcp"];
 
-/// The window's first state offline: the GPUI app's cache, read only, with
+/// The window's first state offline uses the cache, read only, with
 /// the chat `TEAMS_OPEN` names open (else the one it had open). A scene
 /// replaces it with fixtures, so for one the cache isn't read at all.
 #[cfg(not(target_arch = "wasm32"))]
@@ -167,7 +163,7 @@ fn boot() -> Teams {
         return scenes::no_cache();
     }
     let mut s = Teams::from_cache(Cache::Disk(teams_core::store::cache_root()), open_at_start());
-    // Who is signed in, from the session the GPUI app saved (read, its
+    // Who is signed in, from the saved session (read, its
     // tokens unused), for the footer's avatar.
     if let Ok(Some(session)) = Session::load() {
         s.m.write().tenant = session.tenant_id.clone();
@@ -183,8 +179,7 @@ fn open_at_start() -> Option<String> {
     std::env::var("TEAMS_OPEN").ok().filter(|id| !id.is_empty())
 }
 
-/// What the environment asks of the window at start, as the GPUI app
-/// reads it (and `scripts/shot.sh` passes it on): `TEAMS_VIEW=calendar`
+/// What the environment asks of the window at start. `TEAMS_VIEW=calendar`
 /// or `activity` starts on that view, and `TEAMS_REDUCED_MOTION` reduces
 /// motion whatever the desktop says.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,8 +224,7 @@ fn spec() -> rune::AppSpec<Teams> {
     spec_with(&fonts::Chosen::default())
 }
 
-/// The fonts chosen in the GPUI app's prefs.json, read for them alone (a
-/// scene reads nothing: the defaults).
+/// Read the chosen fonts from prefs.json. A fixture scene uses the defaults.
 #[cfg(not(target_arch = "wasm32"))]
 fn chosen_fonts() -> fonts::Chosen {
     if rune::tooling::Args::parse().scene.is_some() {
@@ -256,7 +250,7 @@ fn spec_with(chosen: &fonts::Chosen) -> rune::AppSpec<Teams> {
     }
 }
 
-/// The meeting window's spec (the GPUI app's: "Teams meeting", 1000 by
+/// The meeting window's spec ("Teams meeting", 1000 by
 /// 680, no smaller than 640 by 440), in the default fonts (tests); the app
 /// gives it the main window's.
 pub fn meeting_spec() -> rune::AppSpec<Teams> {
@@ -432,8 +426,7 @@ pub fn after_window(signed_out: &AtomicBool, release: impl FnOnce(), relaunch: i
     }
 }
 
-/// Start this binary again with its arguments, for sign-in (the GPUI
-/// app's relaunch after signing out).
+/// Restart with the same arguments to sign in after signing out.
 #[cfg(not(target_arch = "wasm32"))]
 fn relaunch_for_sign_in() {
     #[cfg(windows)]
@@ -495,7 +488,7 @@ fn run_online(
     // A call up when the window closed was left with it: the service is
     // told before the runtime goes. The camera background's model must
     // not be mid-inference as the process exits (it tears the GPU driver
-    // down under it), as the GPUI app's main stops it.
+    // down under it).
     #[cfg(feature = "calls")]
     call::live::wait_for_leaves(&rt);
     #[cfg(feature = "calls")]

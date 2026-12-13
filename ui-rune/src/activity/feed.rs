@@ -236,7 +236,7 @@ fn empty(key: &str, line: &str, t: &Look) -> El {
 pub fn feed(s: &Teams, t: &Look) -> El {
     if s.m.read().activity.rows.is_empty() {
         let line = if !s.svc.online() {
-            "The activity feed isn't cached: this window is offline, showing teams-client's cache."
+            "This window is offline. The activity feed isn't cached."
         } else if s.m.read().activity.fetch != crate::sync::Fetch::Idle {
             "Loading activity…"
         } else {

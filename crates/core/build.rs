@@ -1,5 +1,5 @@
 //! The native macOS helper (sign-in and screen capture own Cocoa event
-//! loops of their own, apart from GPUI): compiled with Swift, its path
+//! loops of their own, apart from Rune): compiled with Swift, its path
 //! given to `macos::helper` as `TEAMS_MACOS_HELPER`.
 
 fn main() {

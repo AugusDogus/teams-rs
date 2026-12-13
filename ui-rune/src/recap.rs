@@ -58,7 +58,7 @@ pub struct Recaps {
 }
 
 /// What a recap says offline, where nothing is read.
-const OFFLINE: &str = "This window is offline, showing teams-client's cache, which keeps no transcripts.";
+const OFFLINE: &str = "This window is offline. Meeting transcripts aren't cached.";
 
 /// The SharePoint host a recording lives on, from its Play link.
 fn host(card: &RecordingCard) -> Option<String> {

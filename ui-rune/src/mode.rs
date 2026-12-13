@@ -1,17 +1,12 @@
 //! What this process is, decided once at start:
 //! - Offline: the cache only. Headless runs (`--snap`, `--tree`,
 //!   `--script`), scenes and `TEAMS_OFFLINE=1`.
-//! - An observer beside the GPUI app, the default: it reads the service
-//!   with the session that app saved, and writes none of the state it
-//!   shares with it.
-//! - Live, the one copy that writes: asked for with `TEAMS_RUNE_LIVE=1`,
-//!   and taken only when no teams-client process is running and this copy
-//!   holds the live lock (`store::live_lock`). It then writes what it
-//!   shares (the store, the rotated session), the service takes its
-//!   writes, its push channel says when the user is here, it registers a
-//!   presence endpoint, and with no saved session it signs in as the GPUI
-//!   app's `main` does. Refused, it is an observer, and its status line
-//!   says why.
+//! - An observer reads the service with the saved session and leaves
+//!   shared state alone. This is the default for development builds.
+//! - The live copy holds the lock (`store::live_lock`), signs in when
+//!   needed, persists the session and cache, and registers for presence.
+//!   Request it with `TEAMS_RUNE_LIVE=1` or use a desktop package.
+//!   The process check also protects older Linux installs without a lock.
 //!
 //! [`choose`] makes the decision over what it is given (the environment,
 //! the process scan, the lock), so tests decide without touching either.
@@ -27,7 +22,7 @@ use teams_core::store::{self, LiveLock, LiveLockError};
 /// How the window runs.
 pub enum Mode {
     Offline,
-    /// The session the GPUI app saved, read and never written.
+    /// The saved session, read and never written.
     /// `live_refused` is why this copy isn't live when it was asked to be.
     Observer { session: Session, live_refused: Option<Refusal> },
     /// The one live copy. It holds `lock` for as long as it runs.
@@ -162,8 +157,7 @@ pub fn running_teams_client() -> std::io::Result<Option<Running>> {
     Ok(teams_client_among(processes, std::process::id()))
 }
 
-// Only Linux shipped a teams-client predating live.lock. On macOS the
-// GPUI app takes the same lock, and Windows has no legacy client.
+// Only Linux shipped a teams-client predating live.lock.
 #[cfg(not(target_os = "linux"))]
 pub fn running_teams_client() -> std::io::Result<Option<Running>> {
     Ok(None)
@@ -173,7 +167,7 @@ pub fn running_teams_client() -> std::io::Result<Option<Running>> {
 #[derive(Debug)]
 pub enum ModeError {
     Canary(String),
-    /// No `session.json`: the GPUI app never signed in here.
+    /// No saved `session.json` for this observer.
     NoSession,
     /// `session.json` couldn't be read or parsed.
     Session(anyhow::Error),
@@ -187,15 +181,15 @@ impl std::fmt::Display for ModeError {
             ModeError::Canary(why) => write!(f, "guarded live test could not start: {why}"),
             ModeError::NoSession => write!(
                 f,
-                "no saved session: sign in with teams-client first. This copy only reads the session it saves (~/.config/teams-client/session.json) and never signs in itself; nothing was changed. TEAMS_OFFLINE=1 shows the cache without one"
+                "No saved session. An observer cannot sign in. Start the live app with TEAMS_RUNE_LIVE=1 to sign in, or use TEAMS_OFFLINE=1 to view cached chats."
             ),
             ModeError::Session(e) => write!(
                 f,
-                "the saved session can't be read ({e:#}); nothing was changed. Start teams-client, which signs in again if it must, then this copy; TEAMS_OFFLINE=1 shows the cache meanwhile"
+                "The saved session could not be read ({e:#}). It is unchanged. Start the live app with TEAMS_RUNE_LIVE=1 and TEAMS_RUNE_SIGN_IN=1 to sign in again."
             ),
             ModeError::SignIn(e) => write!(
                 f,
-                "signing in didn't finish ({e:#}), so no session was saved. Start this copy again to sign in, or sign in with teams-client"
+                "Sign-in did not finish ({e:#}). No new session was saved. Restart the live app with TEAMS_RUNE_SIGN_IN=1 to try again."
             ),
         }
     }
@@ -236,8 +230,7 @@ pub fn handed_to_running_copy() -> bool {
 
 /// Offline when rune renders headless or from a scene or a script, or
 /// `TEAMS_OFFLINE` is set; live when `TEAMS_RUNE_LIVE=1` asks and nothing
-/// refuses it ([`choose`]); else an observer, when the GPUI app's session
-/// can be read.
+/// refuses it ([`choose`]). An observer needs a readable saved session.
 pub fn decide() -> Result<Mode, ModeError> {
     let asked = launch_mode();
     let canary = canary_config(asked, cfg!(feature = "canary"), std::env::var_os("TEAMS_RUNE_LIVE_ONLY"))?;
@@ -306,8 +299,7 @@ fn live(lock: LiveLock, canary: Option<Canary>) -> Result<Mode, ModeError> {
     Ok(Mode::Live { session, lock, canary })
 }
 
-/// The GPUI app's sign-in: a session from the saved login cookies, else
-/// the sign-in window first; then saved.
+/// Sign in with saved cookies, opening the sign-in window if needed and allowed.
 fn sign_in(interactive: bool) -> Result<Session, ModeError> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| ModeError::SignIn(e.into()))?;
     let session = match rt.block_on(teams_core::auth::bootstrap_session()) {

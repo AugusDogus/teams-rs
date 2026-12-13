@@ -248,7 +248,7 @@ fn an_observer_never_opens_the_camera_from_settings() {
     assert!(rt.find("settings-camera-picture").is_none());
     let row = element(&rt, "row-camera-preview").path;
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&row)).filter_map(|e| e.text).collect();
-    assert!(words.iter().any(|w| w.starts_with("This copy joins no calls beside teams-client")), "{words:?}");
+    assert!(words.iter().any(|w| w.starts_with("This copy cannot open the camera. Preview it in the live app.")), "{words:?}");
 }
 
 #[test]

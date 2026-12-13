@@ -1,7 +1,6 @@
 //! The questions about the app's own state ([`AppQuery`]), answered from
-//! what its sidebar holds (teams-model's view models), so the GPUI app
-//! and the rune one answer an agent alike. Each app calls [`answer`] on
-//! its UI thread, where that state lives.
+//! the sidebar's view models. The app calls [`answer`] on its UI thread,
+//! where that state lives.
 
 use teams_model::{ChatVm, FolderVm, TeamVm};
 

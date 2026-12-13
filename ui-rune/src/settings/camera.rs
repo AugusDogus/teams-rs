@@ -143,8 +143,8 @@ pub(super) fn view(s: &Teams, t: &Look) -> El {
     let note = match held {
         None => "Preview your camera and background. Only you see it.",
         Some(CameraHeld::InUse) => "A call has the camera now: its camera menu has a preview.",
-        Some(CameraHeld::Window(Held::NotYet)) => "Calls aren't in this copy, so it doesn't open the camera. Preview it in teams-client.",
-        Some(CameraHeld::Window(_)) => "This copy joins no calls beside teams-client, so it doesn't open the camera. Preview it in teams-client.",
+        Some(CameraHeld::Window(Held::NotYet)) => "This build has no camera preview. Use a build with calls enabled.",
+        Some(CameraHeld::Window(_)) => "This copy cannot open the camera. Preview it in the live app.",
     };
     let mut rows = vec![
         col().key("row-background").w_full().padding(12.0).gap(8.0)

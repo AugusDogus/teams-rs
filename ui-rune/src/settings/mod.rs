@@ -345,9 +345,9 @@ impl Unsaved {
     pub fn note(self) -> &'static str {
         match self {
             Unsaved::Observer => {
-                "This copy is read-only beside teams-client: what you change here applies in this window until it closes, and prefs.json isn't written. Make lasting changes in teams-client."
+                "This copy is read-only. Changes apply until you close this window. Use the live app to save settings."
             }
-            Unsaved::Offline => "This window is offline, on teams-client's cache: what you change here applies until it closes, and prefs.json isn't written.",
+            Unsaved::Offline => "This window is offline. Changes apply until you close it. Your saved settings stay unchanged.",
             Unsaved::Unreadable => {
                 "prefs.json couldn't be read when this window started, so it isn't written over: what you change here applies until the window closes."
             }
@@ -533,7 +533,7 @@ impl Teams {
         match toggle {
             Toggle::McpServer if self.prefs_keep() != Keep::Saved => {
                 return self.notify(
-                    "The MCP server is teams-client's, and this copy serves nothing, so the switch was left as it was. Turn the server on or off in teams-client.",
+                    "The live app controls the MCP server. The switch is unchanged. Turn the server on or off there.",
                 );
             }
             _ => {}

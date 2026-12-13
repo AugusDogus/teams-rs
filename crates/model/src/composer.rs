@@ -377,6 +377,20 @@ mod tests {
     }
 
     #[test]
+    fn pasted_words_mention_the_people_they_name() {
+        let people: Vec<(String, String)> = [("k", "Julian Ashford"), ("d", "Henry Langford"), ("d2", "Henry Moreland"), ("a", "Nora Ellison")].into_iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        let named = |text: &str| mentions_named(text, &people).into_iter().map(|m| (m.name, m.mri)).collect::<Vec<_>>();
+        let person = |name: &str, id: &str| (name.to_string(), format!("8:orgid:{id}"));
+        // By the whole name, wherever it stands, and once.
+        assert_eq!(named("@Julian Ashford, could you look? cc @Nora Ellison\n(@Julian Ashford again)"), [person("Julian Ashford", "k"), person("Nora Ellison", "a")]);
+        // By a first name only one of them has; two Henrys are neither.
+        assert_eq!(named("Thanks @Julian's team and @Henry."), [person("Julian", "k")]);
+        assert_eq!(named("@Henry Langford and @Henry Moreland"), [person("Henry Langford", "d"), person("Henry Moreland", "d2")]);
+        // Not an address, not a longer word, not someone who isn't here.
+        assert_eq!(named("mail julian@Julian.example or @Julianne or @Nobody Here or @ alone"), []);
+    }
+
+    #[test]
     fn backspace_trims_a_mention_to_its_first_name_then_takes_it_out() {
         use ChipBackspace::*;
         let people = people();

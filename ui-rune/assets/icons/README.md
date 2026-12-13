@@ -1,5 +1,4 @@
-The gpui-component icons the GPUI app draws (`gpui_component::IconName`:
-Bell, Calendar, ChevronDown/Left/Right, PanelLeft, Search, Settings and the
-four Window* ones), copied from vendor/gpui-component/crates/assets, which is
-Apache-2.0; all but the Window* ones are Lucide's (ISC). The app's own icons
-stay in the repo's assets/icons. build.rs turns both into `rune::Icon`s.
+These icons come from [gpui-component's assets](https://github.com/longbridge/gpui-component/tree/ff3eb1128ac1058f1bb88e777744ce1237aa3b79/crates/assets)
+(Apache-2.0). All except the four `Window*` icons are Lucide's (ISC).
+The app's own icons live in the repository's `assets/icons`. The Rune
+build script turns both sets into `rune::Icon` values.

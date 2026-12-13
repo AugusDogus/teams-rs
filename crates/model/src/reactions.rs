@@ -46,3 +46,16 @@ pub const REACTION_SET: &[(&str, &str)] = &[
 pub fn reaction_fallback(key: &str) -> &'static str {
     REACTION_SET.iter().find(|(k, _)| *k == key).map(|(_, g)| *g).unwrap_or("👍")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::reaction_key;
+
+    #[test]
+    fn a_smile_reaction_stays_a_smile() {
+        // "smile" is the smiling face in Teams' emoticon catalog (what the
+        // phone app sends for it), not another name for the heart.
+        assert_eq!(reaction_key("smile"), "smile");
+        assert_eq!(reaction_key("yes"), "like");
+    }
+}

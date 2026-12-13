@@ -52,7 +52,7 @@ impl std::fmt::Display for NotServing {
         match self {
             NotServing::NotATestCopy => write!(f, "an observer serves only as a test copy, with TEAMS_MCP_PORT and TEAMS_MCP_STORE both set to its own"),
             NotServing::BadPort(p) => write!(f, "TEAMS_MCP_PORT={p} isn't a port; set it to a free one"),
-            NotServing::UsersPort => write!(f, "TEAMS_MCP_PORT is the user's own port ({DEFAULT_PORT}), which teams-client serves; give the test copy another"),
+            NotServing::UsersPort => write!(f, "TEAMS_MCP_PORT matches the live app's port ({DEFAULT_PORT}). Give the test copy a different port."),
             NotServing::UsersStore => write!(f, "TEAMS_MCP_STORE is the user's own list of agents; give the test copy a file of its own"),
         }
     }

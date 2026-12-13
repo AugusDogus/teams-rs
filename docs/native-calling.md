@@ -287,16 +287,11 @@ work is signaling (reverse-engineered here) plus a thin SDP dialect shim.
   `x-source-streamid` for is left unused and the log says which slots the
   answer kept, so a live test tells whether the SFU takes them now.
 
-- [x] **Meeting window + settings.** Preferences persist in
-  `~/.cache/teams-client/prefs.json` (`ui::app::Prefs`: theme, "open meetings
-  in a separate window", default on; theme System/Light/Dark) behind a
-  settings page ported from Waku's layout (`ui::settings`: sidebar with
-  Back, search and pages; content column of raised cards), opened from the
-  sidebar gear. With the setting on, the pre-join and the call surface render
-  in their own "Teams meeting" window (`ui::app::CallWindow`, a thin view that
-  observes the app and calls its render functions); opening is deferred out
-  of the app's own update, closing is deferred out of the window's own
-  handlers, and the window's close button leaves the call.
+- [x] **Meeting window and settings.** The “Open meetings in a separate
+  window” setting defaults to on (`ui-rune/src/prefs.rs`). Pre-join and the
+  call open there, with the chat, people and notes panels. Incoming calls
+  ring in the main window and move when answered. Ending the call hides
+  the meeting window (`ui-rune/src/call/window.rs`).
 
 Remaining:
 - [ ] Multiple remote cameras at once. The SFU answers port 0 for every

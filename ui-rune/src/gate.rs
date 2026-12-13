@@ -36,7 +36,7 @@ impl Teams {
     /// Say in the toast that `what` wasn't done here, and why.
     pub fn refused_here(&mut self, what: &str) {
         self.notify(format!(
-            "{what}: this window only reads, beside teams-client, and changes nothing but your notes chat. Nothing was sent; do it in teams-client."
+            "{what}: this window only reads messages outside your notes chat. Nothing was sent. Make the change in the live app."
         ));
     }
 }

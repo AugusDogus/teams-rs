@@ -2,9 +2,9 @@
 
 A meeting's notes are a Loop page in the organizer's OneDrive, kept in a
 Fluid container. Captured from the web client on 2026-09-17 (`notes
-tab.har`); read-only here (`src/notes`, `TeamsClient::meeting_notes_link`,
-`resolve_share`, `loop_snapshot`, `loop_ops`; the panel in
-`src/ui/app/call_notes.rs`; `api-probe notes <meeting thread>` prints a page).
+tab.har`). The call panel in `ui-rune/src/call/notes.rs` reads and edits
+the page through `crates/core/src/notes/`. Observers can only read it.
+`api-probe notes <meeting thread>` prints a page.
 
 ## Finding the page
 

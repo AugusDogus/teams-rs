@@ -38,6 +38,6 @@ impl Teams {
 /// The note in the view's place.
 pub fn view(_: &Teams, _: f32) -> El {
     let t = Look::current();
-    let note = text("This build has no recordings: it was built without calls (the calls feature). teams-client has them.").font(look::NOTE).color(t.tertiary);
+    let note = text("This build has no recordings. Open a build with calls enabled to view them.").font(look::NOTE).color(t.tertiary);
     col().key("view-placeholder").w_full().grow(1.0).min_h(0.0).center().child(note)
 }

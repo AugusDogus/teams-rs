@@ -3,11 +3,11 @@ Type=Application
 Name=Microsoft Teams
 GenericName=Team chat and meetings
 Comment=Native Microsoft Teams client
-Exec=@EXEC@ %U
+Exec=env TEAMS_RUNE_LIVE=1 "@EXEC@" %U
 Icon=teams-client
 Terminal=false
-Categories=Network;Chat;InstantMessaging;Office;
+Categories=Network;Chat;InstantMessaging;
 Keywords=teams;microsoft;chat;meeting;call;
-StartupWMClass=teams-client
+StartupWMClass=teams-rune
 StartupNotify=true
 MimeType=x-scheme-handler/msteams;

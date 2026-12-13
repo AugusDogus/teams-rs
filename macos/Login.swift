@@ -99,7 +99,7 @@ final class Login: NSObject, NSWindowDelegate, WKHTTPCookieStoreObserver, WKNavi
                 if count < 0 && errno == EINTR { continue }
                 guard count == 1 else { exit(1) } // Parent exited or closed its pipe.
                 switch byte {
-                case 83: // S: session successfully minted, close before GPUI opens.
+                case 83: // S: session successfully minted, close before the main window opens.
                     DispatchQueue.main.async { exit(0) }
                     return
                 case 82: // R: keep the browser open for another attempt.

@@ -316,7 +316,7 @@ pub enum SaveError {
 impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SaveError::NotPersisting => write!(f, "this process writes none of the files it shares with teams-client (TEAMS_NO_PERSIST or a read-only copy)"),
+            SaveError::NotPersisting => write!(f, "this process cannot write shared files (TEAMS_NO_PERSIST or a read-only copy)"),
             SaveError::Io(e) => write!(f, "couldn't be written ({e}); the file is as it was"),
         }
     }

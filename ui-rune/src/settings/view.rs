@@ -380,9 +380,9 @@ fn calls(s: &Teams, t: &Look, floating: &mut Vec<El>) -> El {
     let note = match s.call_held() {
         None => None,
         Some(crate::notice::Held::NotYet) => {
-            Some("Calls aren't in this copy, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client.")
+            Some("This build shows saved devices. Use a build with calls enabled to choose devices.")
         }
-        Some(_) => Some("This copy joins no calls beside teams-client, so it doesn't list what is plugged in: these are the devices teams-client was told to use. Choose them in teams-client."),
+        Some(_) => Some("This copy shows saved devices. Use the live app to see connected devices and change the selection."),
     };
     rows.extend(note.map(|n| note_row(t, "devices-note", n)));
     let recording = toggle(
@@ -424,7 +424,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
     // a store of its own. Beside teams-client, an observer never does.
     let here = running || s.svc.live();
     let status = if !here {
-        "Not serving: this copy runs beside teams-client. Agents connect to the copy that serves."
+        "This copy does not serve agents. Connect them to the live app."
     } else if running {
         "Approved agents can read chats, calendar, mail, files and recordings. They can write drafts, move or delete mail and manage inbox rules. They cannot send messages."
     } else {
@@ -458,7 +458,7 @@ fn agents_page(s: &Teams, t: &Look) -> El {
             row().key("row-mcp-address").label("Address").w_full().min_h(56.0).px(12.0).py(8.0).gaps(16.0, 8.0).center_y().flex_wrap().child(words).child(row().gap(12.0).items_center().child(listening).child(copy)),
         );
     } else if !here {
-        server_rows.push(note_row(t, "mcp-owner-note", "The agents below are read from teams-client's list (mcp-auth.json), which this copy never changes."));
+        server_rows.push(note_row(t, "mcp-owner-note", "This copy can only read the live app's list of agents (mcp-auth.json)."));
     }
     let listed = match &s.ui.settings.agents {
         Agents::Listed(list) => list.as_slice(),

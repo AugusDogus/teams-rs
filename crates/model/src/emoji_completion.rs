@@ -110,3 +110,65 @@ pub fn emoji_hits<'a>(query: &str, emoticons: impl Iterator<Item = &'a Emoticon>
     found.sort_by_key(|(rank, hit)| (*rank, hit.name.len()));
     found.into_iter().take(max).map(|(_, hit)| hit).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn emoticon(id: &str, shortcuts: &[&str]) -> Emoticon {
+        Emoticon { id: id.into(), shortcuts: shortcuts.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_colon_and_two_letters_ask_for_an_emoji() {
+        assert_eq!(emoji_query("ok :th", 6), Some((3, "th")));
+        assert_eq!(emoji_query(":thumbs_up", 10), Some((0, "thumbs_up")));
+        assert_eq!(emoji_query("a\n:+1", 5), Some((2, "+1")));
+        // One letter is a smiley's; a colon inside a word, a time's or an
+        // address's; a blank ends the name.
+        assert_eq!(emoji_query(":D", 2), None);
+        assert_eq!(emoji_query("at 10:30", 8), None);
+        assert_eq!(emoji_query("https://x", 9), None);
+        assert_eq!(emoji_query(":th umb", 7), None);
+        // Only what is before the caret counts.
+        assert_eq!(emoji_query(":thumb", 3), Some((0, "th")));
+        assert_eq!(emoji_closed("so :yes:", 8), Some((3, "yes")));
+        assert_eq!(emoji_closed("so :yes: ", 9), None);
+        assert_eq!(emoji_closed("10:30:", 6), None);
+        assert_eq!(emoji_closed("::", 2), None);
+        // Code is left as typed, while it is being typed too.
+        assert!(in_code("`a :yes:", 3) && in_code("```\nlet x = :yes:", 12) && in_code("`a :yes: b`", 3));
+        assert!(!in_code("`a` :yes:", 4) && !in_code("```\nx\n```\n:yes:", 10) && !in_code(":yes:", 0));
+    }
+
+    #[test]
+    fn the_emoji_a_query_names_come_nearest_first() {
+        let catalog = [
+            emoticon("smilingfacewithtear", &[]),
+            emoticon("like", &["(like)"]),
+            emoticon("yes", &["(y)", "(thumbsup)", "(yes)"]),
+            emoticon("1f44b_wavinghand", &[]),
+            emoticon("1f1fa_1f1f8_flagunitedstates", &[]),
+            emoticon("smile", &["(smile)", ":)"]),
+            emoticon("facepalm", &[]),
+            emoticon("maaaaan;0-eus-d11-abc", &["maaaaan"]),
+        ];
+        let names = |query: &str| emoji_hits(query, catalog.iter(), 10).into_iter().map(|hit| (hit.key, hit.name)).collect::<Vec<_>>();
+        let hit = |key: &str, name: &str| (key.to_string(), name.to_string());
+        // A shortcut names its emoticon, without its brackets.
+        assert_eq!(names("thumb"), vec![hit("yes", "thumbsup")]);
+        // The exact name first, then the names beginning so (the shorter
+        // first), then those holding it.
+        assert_eq!(names("smil"), vec![hit("smile", "smile"), hit("smilingfacewithtear", "smilingfacewithtear")]);
+        assert_eq!(names("yes"), vec![hit("yes", "yes")]);
+        assert_eq!(names("face"), vec![hit("facepalm", "facepalm"), hit("smilingfacewithtear", "smilingfacewithtear")]);
+        // An id's code points are no part of its name; a custom emoji's
+        // document is none of its.
+        assert_eq!(names("wav"), vec![hit("1f44b_wavinghand", "wavinghand")]);
+        assert_eq!(names("1f44b"), vec![]);
+        assert_eq!(names("flag"), vec![hit("1f1fa_1f1f8_flagunitedstates", "flagunitedstates")]);
+        assert_eq!(names("maa"), vec![hit("maaaaan;0-eus-d11-abc", "maaaaan")]);
+        assert_eq!(names("eus"), vec![]);
+        assert_eq!(emoji_hits("a", catalog.iter(), 2).len(), 2);
+    }
+}

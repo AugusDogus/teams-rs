@@ -1,10 +1,7 @@
-//! Pictures through the clipboard in their own format, as the GPUI app
-//! moves them: a paste keeps a picture's bytes and names it for its
-//! format (main `src/ui/app/composer.rs` 1134-1149, `image.<extension>`),
-//! reading the first format offered in its order ([`PICTURES`]) when no
-//! text is offered (gpui_linux's Wayland `Clipboard::read`), and
-//! Copy image offers the picture in its own MIME type
-//! (`patches/zed-wayland-clipboard-image.patch`).
+//! A paste keeps the picture's bytes and names it `image.<extension>`.
+//! Text takes precedence. For pictures, use the first available format
+//! in [`PICTURES`] order. On Wayland, Copy image offers the original MIME
+//! type.
 //!
 //! rune's clipboard reads a picture only as `image/png` pixels and writes
 //! PNG again (rune 07c369b `clipboard/native.rs` 68-80 and 126-128: arboard's
