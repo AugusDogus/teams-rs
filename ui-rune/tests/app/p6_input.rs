@@ -163,7 +163,7 @@ fn streamer_mode_draws_new_events_calendars_and_an_attendees_address_as_the_gpui
     // The calendar's button and list: in the clear, as the GPUI app draws
     // `calendar_name` and its list's items.
     let rt = streamed("new-event", |s| s.open_event_picker(EventPicker::Calendar, "ev-calendar"));
-    clear(&rt, "event-picker", "Holidays");
+    clear(&rt, "event-picker-menu", "Holidays");
     let label = element(&rt, "ev-calendar").label.unwrap_or_default();
     assert!(!label.is_empty() && label != scramble(&label), "its label the calendar's own words: {label:?}");
     clear(&rt, "ev-calendar", &label);

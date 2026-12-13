@@ -46,12 +46,8 @@ fn toggle(key: &str, label: &str, on: bool, t: &Look, act: fn(&mut NewEventDraft
         .on_press(move |s: &mut Teams| s.edit_draft(act))
 }
 
-/// The open picker, under the control keyed `anchor`. The lists of
-/// choices (show as, the reminder, the category, the sensitivity, how a
-/// series repeats, the calendar) are rune_kit's Menu (`menus::kit_menu`,
-/// keyed `event-picker`); the time lists (a 280 point list scrolling,
-/// which a kit Menu has no height for), the switches (rows of their own,
-/// G5) use `calendar::menu_layer`, which also hosts the kit's DatePicker.
+/// The date picker and fixed-height scrollable times use the calendar
+/// layer. All other choices use kit menus, including rows with switches.
 pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker, anchor: &str) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -114,49 +110,36 @@ pub fn picker_view(s: &Teams, draft: &NewEventDraft<String>, which: EventPicker,
             let start = draft.start.date();
             return kit(items(Repeat::ALL.into_iter().map(|r| item(r.label(start), draft.repeat == r, move |d| d.repeat = r)).collect()), 240.0);
         }
-        // Ours, as the Calendars menu is: a calendar's name is a name,
-        // blurred in streamer mode, which a kit item's label can't be
-        // (G16); its rows the kit's, the menu opening on the one chosen.
         EventPicker::Calendar => {
             let cals = &s.m.read().calendar.calendars;
-            let mut panel = chrome::menu(&t).min_w(280.0);
             if cals.is_empty() {
-                panel = panel.child(chrome::menu_heading(&t, "Loading calendars…"));
+                return kit(vec![MenuEntry::Label("Loading calendars…".into())], 280.0);
             }
-            for c in cals {
-                let on = match &draft.calendar {
-                    Some(id) => *id == c.id,
-                    None => c.is_default_calendar,
-                };
+            // As on the calendar button, the GPUI app shows these names in streamer mode.
+            let choices = cals.iter().map(|c| {
+                let on = draft.calendar.as_ref().map_or(c.is_default_calendar, |id| *id == c.id);
                 let pick = (!c.is_default_calendar).then(|| c.id.clone());
-                let line = chrome::menu_row(&t, format!("ev-cal-{}", c.id))
-                    .role("menuitemcheckbox")
-                    .checked(on)
-                    // Words, in streamer mode too, as the GPUI app's list.
-                    .label(c.name.clone())
-                    .child(text(c.name.clone()).font(k.ty.ui_compact).color(k.c.text_base).truncate().grow(1.0).shrink())
-                    .on_press(move |s: &mut Teams| {
-                        s.edit_draft(|d| d.calendar = pick.clone());
-                        s.close_event_picker();
-                    });
-                panel = panel.child(chrome::menu_choice(&t, line, on));
-            }
-            panel
+                item(c.name.clone(), on, move |d| d.calendar = pick.clone()).key(format!("ev-cal-{}", c.id))
+            });
+            return kit(items(choices.collect()), 280.0);
         }
-        EventPicker::Attendance => chrome::menu(&t)
-            .w(250.0)
-            .child(toggle("ev-opt-optional", "Optional attendees", draft.show_optional, &t, |d| d.show_optional = !d.show_optional))
-            .child(chrome::menu_separator(&t))
-            .child(toggle("ev-opt-responses", "Request responses", draft.request_responses, &t, |d| d.request_responses = !d.request_responses))
-            .child(toggle("ev-opt-hide", "Hide attendee list", draft.hide_attendees, &t, |d| d.hide_attendees = !d.hide_attendees))
-            .child(toggle("ev-opt-proposals", "Allow new time proposals", draft.allow_proposals, &t, |d| d.allow_proposals = !d.allow_proposals)),
-        EventPicker::Options => chrome::menu(&t)
-            .w(250.0)
-            .child(toggle("ev-o-responses", "Request responses", draft.request_responses, &t, |d| d.request_responses = !d.request_responses))
-            .child(toggle("ev-o-hide", "Hide attendee list", draft.hide_attendees, &t, |d| d.hide_attendees = !d.hide_attendees))
-            .child(toggle("ev-o-proposals", "Allow new time proposals", draft.allow_proposals, &t, |d| d.allow_proposals = !d.allow_proposals))
-            .child(chrome::menu_separator(&t))
-            .child(toggle("ev-o-online", "Teams meeting", draft.online, &t, |d| d.online = !d.online)),
+        EventPicker::Attendance | EventPicker::Options => {
+            let attendance = which == EventPicker::Attendance;
+            let prefix = if attendance { "ev-opt" } else { "ev-o" };
+            let mut entries = Vec::new();
+            if attendance {
+                entries.push(MenuEntry::Custom(toggle("ev-opt-optional", "Optional attendees", draft.show_optional, &t, |d| d.show_optional = !d.show_optional)));
+                entries.push(MenuEntry::Separator);
+            }
+            entries.push(MenuEntry::Custom(toggle(&format!("{prefix}-responses"), "Request responses", draft.request_responses, &t, |d| d.request_responses = !d.request_responses)));
+            entries.push(MenuEntry::Custom(toggle(&format!("{prefix}-hide"), "Hide attendee list", draft.hide_attendees, &t, |d| d.hide_attendees = !d.hide_attendees)));
+            entries.push(MenuEntry::Custom(toggle(&format!("{prefix}-proposals"), "Allow new time proposals", draft.allow_proposals, &t, |d| d.allow_proposals = !d.allow_proposals)));
+            if !attendance {
+                entries.push(MenuEntry::Separator);
+                entries.push(MenuEntry::Custom(toggle("ev-o-online", "Teams meeting", draft.online, &t, |d| d.online = !d.online)));
+            }
+            return kit(entries, 250.0);
+        }
     };
     menu_layer("event-picker", place, panel, Teams::dismiss_top_layer)
 }

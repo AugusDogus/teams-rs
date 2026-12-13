@@ -3,15 +3,10 @@
 //! message's and a link's (`message`), an open group's members
 //! (`members`), my presence's and its duration (`presence`), and the
 //! dialogs they open (`dialogs`), and a text field's menu (`field`, no
-//! layer). A plain list is rune_kit's Menu ([`kit_menu`]: the link's and
-//! the field's here, and the picture's, a reminder's Snooze, an event's
-//! and New event's lists), as Anomaly's hex app has its plain lists (the
-//! user's decision of 2026-11-08); a menu with a row of its own, a name
-//! blurred in streamer mode (the Calendars menu) or a submenu that comes
-//! out under the pointer stays ours on
-//! rune-kit's tokens, drawn and keyed as the kit's (`crate::chrome`'s
-//! menu rows, placed by [`popover`]), each a stand-in in `docs/app.md`'s
-//! Rune gaps. Dialogs are `chrome::Dialog`. Their writes go through the
+//! layer). Kit menus include the message's reaction strip and New event's
+//! switch rows, both through `Menu::custom`. Presence, member and calendar
+//! surfaces still use the app's rows and placement (see the
+//! Rune gaps in `docs/app.md`). Dialogs are `chrome::Dialog`. Their writes go through the
 //! gate in `crate::notice`.
 
 pub mod dialogs;
@@ -21,7 +16,7 @@ pub mod message;
 pub mod presence;
 pub mod sidebar;
 
-use rune::{Align, Drag, El, Key, KeyEvent, Mods, Phase, Side, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
+use rune::{Drag, El, Key, KeyEvent, Mods, Phase, Spring, SpringPair, TextEdit, Transition, Tx, col, el};
 use rune_kit::{Menu, Placement};
 
 pub use dialogs::{AddMemberDialog, HistoryShare, NewSectionDialog, RenameDialog};
@@ -153,9 +148,7 @@ fn backdrop(key: &str, close: impl Fn(&mut Teams, &mut Tx) + Copy + 'static) -> 
         .on_secondary_press(move |s: &mut Teams, _, tx| close(s, tx))
 }
 
-/// A menu of ours over the window (for one the kit's Menu can't be: a
-/// custom row, G5, or a submenu that comes out under the pointer or on
-/// Right, G3), placed as rune_kit::Menu places one
+/// An app-owned menu over the window, placed as rune_kit::Menu places one
 /// (`rune_kit::popover::anchored`): `panel` (keyed `key`, a
 /// [`crate::chrome::menu`] taking the keyboard as the kit's) placed by
 /// `place`, `extra` (its open submenu, anchored to a row inside it) after
@@ -179,8 +172,7 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
 }
 
 /// rune_kit's Menu over the window, keyed `key` (its surface `KEY-menu`,
-/// its items `KEY-itemN` by place, G1: tests reach them by their role and
-/// label), with the entries `entries` gives it, placed by `place`, over
+/// its items keyed explicitly or `KEY-itemN` by position), with the entries `entries` gives it, placed by `place`, over
 /// [`backdrop`] (closed by `close`, as our menus are) rather than the
 /// kit's own scrim, so a secondary press off it closes it too, on the
 /// press's way down. The kit's surface, items, check marks, danger ink,
@@ -189,9 +181,7 @@ pub fn popover(key: &str, place: Place, panel: El, extra: Option<El>, close: fn(
 /// glass while glass is on and keeps its presses
 /// ([`crate::chrome::kit_menu_surface`]). A menu hung from an element
 /// (`Place::By`) is hung from it as the kit hangs a menu from its trigger
-/// (`El::anchored_fit` beside it, flipping where it doesn't fit); the
-/// trigger the kit hands back (an empty row: no trigger is given it) isn't
-/// drawn.
+/// using the kit's floating placement, flipping where it doesn't fit.
 pub fn kit_menu(key: &str, place: Place, close: fn(&mut Teams), entries: impl FnOnce(Menu) -> Menu) -> El {
     kit_menu_tx(key, place, move |s, _| close(s), entries)
 }
@@ -207,44 +197,19 @@ fn kit_menu_tx(key: &str, place: Place, close: impl Fn(&mut Teams, &mut Tx) + Co
     // menu at a point hangs from; there is no scrim (no `on_close`) and
     // no submenu.
     let mut layer = Vec::new();
-    let _trigger = menu.build(&t.kit, &mut layer);
+    menu.build_overlay(&t.kit, &mut layer);
     let Some(surface) = layer.pop() else {
         log::warn!(
-            "the {key} menu: rune_kit::Menu::build put no surface in its layer, so only its backdrop is drawn (Escape or a press closes it); \
+            "the {key} menu: rune_kit::Menu::build_overlay put no surface in its layer, so only its backdrop is drawn (Escape or a press closes it); \
              rune-kit has changed what it builds, so check menus::kit_menu against it"
         );
         return backdrop(&format!("{key}-menu"), close);
     };
     let surface = match place {
         Place::At(..) => surface,
-        Place::By { key: anchor, placement, gap } => hang(surface, &anchor, placement, gap),
+        Place::By { key: anchor, placement, gap } => rune_kit::headless::FloatingPlacement::new(placement).gap(gap).apply(surface, &anchor),
     };
     backdrop(&format!("{key}-menu"), close).children(layer).child(crate::chrome::kit_menu_surface(&t, surface))
-}
-
-/// `surface` beside the element keyed `anchor`, `gap` points off, where
-/// `placement` puts it, as rune-kit places a menu beside its trigger:
-/// above or below it at most as tall as the window leaves it, beside it
-/// flipping only.
-fn hang(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
-    let (side, align) = match placement {
-        Placement::Top => (Side::Top, Align::Center),
-        Placement::TopStart => (Side::Top, Align::Start),
-        Placement::TopEnd => (Side::Top, Align::End),
-        Placement::Bottom => (Side::Bottom, Align::Center),
-        Placement::BottomStart => (Side::Bottom, Align::Start),
-        Placement::BottomEnd => (Side::Bottom, Align::End),
-        Placement::Left => (Side::Left, Align::Center),
-        Placement::Right => (Side::Right, Align::Center),
-        Placement::RightStart => (Side::Right, Align::Start),
-        Placement::RightEnd => (Side::Right, Align::End),
-        Placement::LeftStart => (Side::Left, Align::Start),
-        Placement::LeftEnd => (Side::Left, Align::End),
-    };
-    match side {
-        Side::Top | Side::Bottom => surface.anchored_fit(anchor, side, align, gap),
-        Side::Left | Side::Right => surface.anchored(anchor, side, align, gap),
-    }
 }
 
 /// How a submenu of ours came out: under the pointer, going as the

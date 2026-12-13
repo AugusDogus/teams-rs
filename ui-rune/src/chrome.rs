@@ -21,7 +21,7 @@
 //! - [`notice_pill`] and [`rise`]: deadbolt's status pill.
 //! - [`keeps_focus`]: a kit button that must not take the keyboard.
 //! - [`filled`]: a solid danger or success button (the call bar's Leave,
-//!   Decline and Accept), which the kit has no variant for.
+//!   Decline and Accept), using a kit button with a custom skin.
 //! - [`instant`]: no motion at all.
 //!
 //! Kit overlays a view builds (a Select's list, a Combobox's, a PopupList)
@@ -31,7 +31,7 @@
 //! last children of the full-window El the layer returns.
 
 use rune::{Align, Color, El, Icon, KeyEvent, Shadow, Side, Transition, Vec2, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 use teams_model::theme::Glass;
 
 use crate::look::{self, Look};
@@ -379,8 +379,7 @@ pub enum Tone {
 /// under the pointer and while pressed as the kit's contrast buttons are,
 /// its words and icon in whichever of the Kit's white and black reads
 /// better on the fill (OpenCode's dark state colours are light, its light
-/// ones dark, and a palette's either). rune-kit has no filled danger or
-/// success variant (G13). Unkeyed and out of the Tab order: the caller
+/// ones dark, and a palette's either). Unkeyed and out of the Tab order: the caller
 /// keys it and gives it its press.
 pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, tone: Tone) -> El {
     // Both from the state colours' `fg` (OpenCode's v2 pair, a salmon red
@@ -391,11 +390,16 @@ pub fn filled(k: &Kit, label: impl Into<String>, glyph: Option<&'static Icon>, t
         Tone::Success => k.c.success.fg,
     };
     let ink = ink_on(k, fill);
-    let label = label.into();
-    let face = row().h(28.0).px(14.0).gap(6.0).center().radius(k.radius.lg).role("button").label(label.clone()).fill(fill);
-    k.interactive_with(face, k.on(k.c.contrast_hover, fill), k.on(k.c.contrast_pressed, fill))
-        .children(glyph.map(|g| icon(g, 16.0).color(ink)))
-        .child(text(label).font(k.ty.ui_medium).color(ink))
+    let hover = k.on(k.c.contrast_hover, fill);
+    let pressed = k.on(k.c.contrast_pressed, fill);
+    let mut button = Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Large)
+        .skin_with(move |skin| skin.fill(fill).ink(ink).icon(ink).hover(hover).pressed(pressed));
+    if let Some(glyph) = glyph {
+        button = button.icon(glyph);
+    }
+    keeps_focus(button.build(k))
 }
 
 /// The Kit's white or black, whichever contrasts more with `fill` (WCAG's

@@ -8,9 +8,9 @@
 //! was closed). Icons with their tooltips, no labels. The pre-join screen
 //! and the ringing card are drawn here too, over the window.
 
-use rune::{Cx, El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{Cx, El, Icon, TextStyle, col, el, row, text};
 use rune_kit::shell::{SplitView, TOOLBAR_HEIGHT, Toolbar};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::call::controls::{CallPopover, CallSide};
 use crate::call::{ActiveCall, incoming, popovers, prejoin, side, stage};
@@ -134,39 +134,15 @@ fn button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, shortcut: Option<
     chrome::keeps_focus(b.on_press(press).build(k).key(key))
 }
 
-/// The muted microphone, unmistakably red (a stand-in: rune-kit's
-/// IconButton has no danger tone, gap G13): the danger tint under a red
-/// edge and glyph, the kit's hover and press over it, the size, tooltip
-/// and keyboard of the other bar buttons.
-fn muted_button(k: &Kit, key: &str, glyph: &'static Icon, tip: &str, shortcut: Option<String>, press: fn(&mut Teams)) -> El {
-    let tooltip = shortcut.map_or_else(|| tip.to_owned(), |key| format!("{tip}  {key}"));
-    let face = row()
-        .key(key)
-        .role("button")
-        .label(tip)
-        .help(tooltip)
-        .size(36.0, 36.0)
-        .center()
-        .radius(k.radius.lg)
-        .fill(k.c.danger.bg)
-        .border(1.0, k.c.danger.border);
-    chrome::keeps_focus(k.interactive(face).child(icon(glyph, 18.0).key("icon").color(k.c.danger.icon)).on_press(press))
-}
-
-/// The chevron beside a bar button, opening its menu: a kit ghost button
-/// as tall as the bar's, narrower. Beside the muted microphone (`danger`)
-/// its glyph is red too, as the GPUI app's is: ours then on the Kit's
-/// tokens, as the muted button is (the kit's IconButton has no tone for
-/// its glyph, G13), with the kit's hover and press, the pressed fill
-/// while its menu is open, and the same label, tooltip and keyboard.
+/// The chevron shares the microphone's danger ink while muted.
 fn chevron(k: &Kit, key: &str, tip: &str, open: bool, danger: bool, press: fn(&mut Teams)) -> El {
     let glyph = if open { k.glyph.chevron_up } else { k.glyph.chevron_down };
+    let mut b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::ExtraLarge).width(22.0).label(tip).help(tip).expanded(open);
     if danger {
-        let face = row().key(key).role("button").label(tip).help(tip).expanded(open).size(22.0, 36.0).center().radius(k.radius.lg).fill(if open { k.c.layer_03 } else { rune::Color::TRANSPARENT });
-        return chrome::keeps_focus(k.interactive(face).child(icon(glyph, 16.0).key("icon").color(k.c.danger.icon)).on_press(press));
+        let red = k.c.danger.icon;
+        b = b.skin_with(move |skin| skin.icon(red));
     }
-    let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::ExtraLarge).label(tip).help(tip).expanded(open).on_press(press);
-    chrome::keeps_focus(b.build(k).key(key).w(22.0))
+    chrome::keeps_focus(b.on_press(press).build(k).key(key))
 }
 
 /// The control bar: the controls centred between two equal halves, the
@@ -179,7 +155,17 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     let cam = call.camera;
     let mute_key = s.shortcut_label(Command::CallMute);
     let mic = if muted {
-        muted_button(k, "call-mic", &icons::MIC_OFF, "Unmute", mute_key, |s: &mut Teams| s.toggle_mute())
+        let red = k.c.danger.icon;
+        let mut b = IconButton::new(&icons::MIC_OFF)
+            .variant(IconButtonVariant::Danger)
+            .skin_with(move |skin| skin.icon(red))
+            .control_size(ControlSize::ExtraLarge)
+            .label("Unmute")
+            .help("Unmute");
+        if let Some(shortcut) = mute_key {
+            b = b.shortcut(shortcut);
+        }
+        chrome::keeps_focus(b.on_press(|s: &mut Teams| s.toggle_mute()).build(k).key("call-mic"))
     } else {
         button(k, "call-mic", &icons::MIC, "Mute", mute_key, false, |s: &mut Teams| s.toggle_mute())
     };
@@ -196,8 +182,7 @@ fn bar(s: &Teams, call: &ActiveCall, t: &Look) -> El {
         .child(button(k, "call-share", &icons::SCREEN_SHARE, if sharing { "Stop sharing" } else { "Share your screen" }, None, sharing, |s: &mut Teams| s.toggle_share()))
         .child(button(k, "call-react", &icons::SMILE_PLUS, "React", None, open("reactions"), |s: &mut Teams| s.toggle_call_popover("reactions")))
         .child(menu_point(popovers::REACTIONS_AT.0, popovers::REACTIONS_AT.1));
-    // Filled red, ours on the Kit's tokens (rune-kit has no filled danger
-    // button, G13), as tall as the bar's buttons.
+    // A red kit button as tall as the bar’s icon buttons.
     let leave = chrome::filled(k, "Leave", Some(&icons::PHONE_OFF), Tone::Danger)
         .key("call-leave")
         .h(36.0)
@@ -256,20 +241,19 @@ fn switches(s: &Teams, call: &ActiveCall, t: &Look) -> El {
     };
     let notes = call.is_meeting.then(|| switch("call-notes", &icons::NOTEBOOK_PEN, "Notes", CallSide::Notes));
     let chat_open = side == Some(CallSide::Chat);
-    // A count in the danger colour (rune-kit's Badge has no danger
-    // variant, G13), in whichever of white and black reads on it.
     let unseen = (!chat_open && call.chat_unseen > 0).then(|| {
-        row()
+        let red = k.c.danger.icon;
+        Badge::new(call.chat_unseen.to_string())
+            .variant(BadgeVariant::Danger)
+            .colors(red, chrome::ink_on(k, red), None)
+            .build(k)
             .key("call-chat-unseen")
             .pin(None, Some(-3.0), Some(-4.0), None)
             .min_w(16.0)
             .h(16.0)
             .px(4.0)
             .radius(8.0)
-            .fill(k.c.danger.icon)
-            .center()
             .inert()
-            .child(text(format!("{}", call.chat_unseen)).key("call-chat-unseen-count").font(k.ty.small_medium.features(TNUM)).color(chrome::ink_on(k, k.c.danger.icon)))
     });
     let chat = el().child(switch("call-chat", &icons::MESSAGE_SQUARE, "Chat", CallSide::Chat)).children(unseen);
     pill("call-switches", t).child(chrome::keeps_focus(people)).children(notes).child(chat)
