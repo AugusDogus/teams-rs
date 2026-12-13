@@ -759,3 +759,21 @@ fn the_forward_dialogs_note_box_is_bare() {
     let words: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", original.path))).filter_map(|e| e.text).collect();
     assert!(words.iter().any(|w| w == "Theo Hartley") && words.iter().any(|w| w.contains("revisit with the theme work")), "{words:?}");
 }
+
+#[test]
+fn narrow_draft_previews_leave_room_for_their_actions() {
+    for (scene, id, action) in [
+        ("suggested-several", "suggestion-answers-to-lena", "suggestion-insert-to-lena"),
+        ("suggested-draft", "suggestion-design-review-next-steps", "suggestion-insert-design-review-next-steps"),
+        ("suggested-updated", "suggested-change-line", "suggested-change-act"),
+    ] {
+        let mut s = fixtures();
+        let (_, make) = teams_rune::testing::scenes().iter().find(|(name, _)| *name == scene).expect("draft scene");
+        make(&mut s);
+        let mut rt = teams_rune::testing::runtime_sized(s, (720.0, 540.0));
+        settle(&mut rt);
+        let [x, _, width, _] = element(&rt, id).rect;
+        let [left, _, _, _] = element(&rt, action).rect;
+        assert!(width > 0.0 && x + width <= left, "{scene}: {x} + {width} must fit before {left}");
+    }
+}

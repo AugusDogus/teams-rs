@@ -486,12 +486,17 @@ fn context_bar(pane: Pane, c: &Composer, t: &Look, square: bool) -> Option<El> {
 fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     let k = &t.kit;
     let mut strip = row().key("staged").mx(4.0).mt(4.0).mb(2.0).gap(8.0).flex_wrap();
-    // Round buttons over the thumbnail's corner, on a dark disc so they
-    // read over any picture (the kit has no button for over a picture);
-    // a press on one leaves the box typing.
-    let corner = |key: String, glyph: &'static rune::Icon, on: bool| {
-        let disc = col().key(key).role("button").size(20.0, 20.0).radius(10.0).center().fill(if on { k.c.bg_accent } else { Color::BLACK.alpha(0.6) });
-        k.interactive(disc).preserve_focus_on_press(true).child(icon(glyph, 12.0).color(Color::WHITE))
+    // Opaque kit surfaces keep the controls readable over any thumbnail.
+    let remove = |key: String| chrome::chip(t, &icons::X, 20.0, "Remove").key(key);
+    let mask = |key: String, on: bool| {
+        let button = IconButton::new(&icons::VENETIAN_MASK)
+            .variant(if on { IconButtonVariant::Submit } else { IconButtonVariant::Neutral })
+            .control_size(ControlSize::Small)
+            .pressed(on)
+            .label("Made-up name")
+            .help(mask_help(on))
+            .build(k);
+        chrome::keeps_focus(button).key(key)
     };
     let card = |key: String, frame: El, name: &str, anonymised: bool| {
         col()
@@ -511,8 +516,7 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         if let Some(picture) = pic.and_then(|pic| s.m.read().media.picture(pic)) {
             frame = frame.child(el().w_full().h_full().pixels_fit(picture.pixels(), SurfaceFit::Fill));
         }
-        let remove = corner(format!("rm-kept-{n}"), &icons::X, false)
-            .label("Remove")
+        let remove = remove(format!("rm-kept-{n}"))
             .help("Take this picture out of the message")
             .on_press(move |s: &mut Teams| s.remove_kept_image(pane, n));
         let buttons = row().pin(None, Some(3.0), Some(3.0), None).gap(3.0).child(remove);
@@ -527,12 +531,10 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)
             .child(
-                corner(format!("anon-img-{ix}"), &icons::VENETIAN_MASK, im.name.anonymise)
-                    .label("Made-up name")
-                    .help(mask_help(im.name.anonymise))
+                mask(format!("anon-img-{ix}"), im.name.anonymise)
                     .on_press(move |s: &mut Teams| s.toggle_anonymise(pane, false, ix)),
             )
-            .child(corner(format!("rm-img-{ix}"), &icons::X, false).label("Remove").on_press(move |s: &mut Teams| s.remove_staged_image(pane, ix)));
+            .child(remove(format!("rm-img-{ix}")).on_press(move |s: &mut Teams| s.remove_staged_image(pane, ix)));
         strip = strip.child(card(format!("staged-img-{ix}"), frame.child(buttons), im.name.upload(), im.name.anonymise));
     }
     for (ix, f) in c.staged.files.iter().enumerate() {
@@ -541,12 +543,10 @@ fn staged(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
             .pin(None, Some(3.0), Some(3.0), None)
             .gap(3.0)
             .child(
-                corner(format!("anon-file-{ix}"), &icons::VENETIAN_MASK, f.name.anonymise)
-                    .label("Made-up name")
-                    .help(mask_help(f.name.anonymise))
+                mask(format!("anon-file-{ix}"), f.name.anonymise)
                     .on_press(move |s: &mut Teams| s.toggle_anonymise(pane, true, ix)),
             )
-            .child(corner(format!("rm-file-{ix}"), &icons::X, false).label("Remove").on_press(move |s: &mut Teams| s.remove_staged_file(pane, ix)));
+            .child(remove(format!("rm-file-{ix}")).on_press(move |s: &mut Teams| s.remove_staged_file(pane, ix)));
         let frame = frame()
             .center()
             .gap(4.0)

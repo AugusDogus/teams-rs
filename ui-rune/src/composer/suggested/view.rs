@@ -1,5 +1,5 @@
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
@@ -86,34 +86,19 @@ pub fn card(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         let shown = (!composer.suggestions_folded).then(|| composer.previewed_suggestion.as_deref().filter(|id| drafts.iter().any(|draft| draft.id == *id)).unwrap_or(drafts[0].id.as_str()));
         let held = inbox.in_box.get(id).map(String::as_str);
         let head = format!("{} drafts from {source}. Send in this order, oldest message first.", drafts.len());
-        panel = panel.child(text(head).key("suggested-order").font(t.kit.ty.text_xsmall).color(t.secondary).pl(6.0).pb(2.0));
+        panel = panel.child(text(head).key("suggested-order").wrap().w_full().font(t.kit.ty.text_xsmall).color(t.secondary).pl(6.0).pb(2.0));
         // As tall as 320 points, then scrolling (the GPUI app's list): a
         // chat with a dozen drafts would otherwise push its transcript
         // off the window.
         let mut rows = col().key("suggested-rows").w_full().gap(2.0).max_h(LIST_MAX_H).scroll(rune::ScrollSpec { stick_bottom: false });
         for (n, draft) in drafts.iter().enumerate() {
             let open = shown == Some(draft.id.as_str());
-            let line = picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, source, t);
-            // The one shown whole: a card of its own, the accent down its
-            // left, its words under its row inside it.
-            let card = col().key(format!("suggestion-card-{}", draft.id)).w_full().radius(t.kit.radius.md);
-            rows = rows.child(if open {
-                card.fill(t.overlay)
-                    .child(el().w(2.0).pin(Some(0.0), Some(5.0), None, Some(5.0)).radius(1.0).fill(t.accent_text))
-                    .child(line)
-                    .child(el().h(1.0).ml(26.0).mr(8.0).fill(t.kit.c.border_muted))
-                    .child(preview(s, draft, t).pl(26.0).pr(8.0).pt(5.0).pb(7.0))
-            } else {
-                card.child(line)
-            });
+            rows = rows.child(picker_row(s, draft, n, drafts.len(), pane, open, held == Some(draft.id.as_str()), channel, source, t));
         }
         // (Clear of the reply's bar, which runs a point over what is above it.)
         panel = panel.child(rows).child(el().h(5.0));
     } else if let Some(first) = drafts.first() {
         panel = panel.child(draft_row(s, first, pane, source, channel, t));
-        if composer.previewed_suggestion.as_deref() == Some(first.id.as_str()) {
-            panel = panel.child(preview(s, first, t).pl(24.0).pr(8.0));
-        }
     }
     Some(super::super::view::attached_banner(t, panel))
 }
@@ -202,20 +187,22 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
         .min_w(0.0)
         .child(text(summary.clone()).font(t.kit.ty.text_xsmall_medium).color(t.text).truncate())
         .child(text(answers.clone()).key(format!("suggestion-answers-{}", draft.id)).font(t.kit.ty.text_xsmall).color(t.secondary).truncate());
-    let title = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(36.0)
-        .px(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(t.kit.radius.md)
-        .role("button")
-        .label(format!("Draft {} of {of}. {summary}. {answers}", n + 1))
-        .child(text(format!("{}", n + 1)).font(t.kit.ty.text_xsmall_medium).color(t.secondary).w(12.0))
-        .child(words)
-        .children(files_mark(draft, t))
-        .on_press(move |s: &mut Teams| {
+    let title = row().key(format!("suggestion-{}", draft.id)).grow(1.0).shrink().min_w(0.0)
+        .gap(6.0).items_center().child(words).children(files_mark(draft, t));
+    let act = if in_box {
+        Badge::new("In the box").variant(BadgeVariant::Accent).build(&t.kit)
+            .key(format!("suggestion-in-box-{}", draft.id)).help("This draft is in the message box now")
+    } else {
+        insert_button(s, pane, draft, t)
+    };
+    let mut item = Collapsible::new(format!("Draft {} of {of}. {summary}. {answers}", n + 1), open)
+        .control_size(ControlSize::ExtraLarge)
+        .arrow_always().arrow_end()
+        .leading(text((n + 1).to_string()).font(t.kit.ty.text_xsmall_medium).color(t.secondary))
+        .title_with(move |_, _| title.shrink().min_w(0.0))
+        .trailing(act)
+        .trailing(dismiss_button(pane, draft, source, t))
+        .on_toggle(move |s: &mut Teams| {
             let composer = s.composer_mut(pane);
             composer.suggestions_folded = open;
             composer.previewed_suggestion = Some(uid.clone());
@@ -223,21 +210,10 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
                 s.show_suggestion_target(pane, target);
             }
         });
-    let title = if open { title } else { t.kit.interactive(title) };
-    let act = if in_box {
-        row()
-            .key(format!("suggestion-in-box-{}", draft.id))
-            .h(20.0)
-            .px(8.0)
-            .items_center()
-            .radius(10.0)
-            .fill(t.accent_text.alpha(0.16))
-            .help("This draft is in the message box now")
-            .child(text("In the box").font(t.kit.ty.text_xsmall_medium).color(t.accent_text))
-    } else {
-        insert_button(s, pane, draft, t)
-    };
-    row().key(format!("suggestion-{}", draft.id)).gap(4.0).pr(2.0).items_center().child(title).child(act).child(dismiss_button(pane, draft, source, t))
+    if open {
+        item = item.child(preview(s, draft, t).pl(26.0).pr(8.0).pb(7.0));
+    }
+    item.build(&t.kit).key(format!("suggestion-card-{}", draft.id))
 }
 
 /// A chat's one draft: where it would go and from whom, what it says,
@@ -247,7 +223,6 @@ fn picker_row(s: &Teams, draft: &SuggestedDraft, n: usize, of: usize, pane: Pane
 /// while the box holds anything, which the GPUI app's row has no answer
 /// for).
 fn draft_row(s: &Teams, draft: &SuggestedDraft, pane: Pane, source: &str, channel: bool, t: &Look) -> El {
-    let uid = draft.id.clone();
     let kind = if draft.reply_to.is_some() {
         "Reply"
     } else if channel {
@@ -261,34 +236,43 @@ fn draft_row(s: &Teams, draft: &SuggestedDraft, pane: Pane, source: &str, channe
         Some(_) => format!("Go to the message this draft answers: {wording}"),
         None => format!("{kind}. {wording}"),
     };
-    let title = row().min_h(24.0).pl(6.0).gap(4.0).items_center()
-        .grow(1.0)
-        .min_w(0.0)
-        .radius(t.kit.radius.md)
-        .role("button")
-        .label(label)
+    let title = row().key(format!("suggestion-{}", draft.id)).gap(4.0).items_center().shrink().min_w(0.0)
         .child(icon(if draft.reply_to.is_some() { &icons::REPLY } else { &icons::NOTEBOOK_PEN }, 14.0).color(t.secondary))
-        .child(text(format!("{kind} from {source}")).font(t.kit.ty.text_xsmall_medium).color(t.text).shrink())
-        // (Its words brighten with the row under the pointer, as the
-        // GPUI app's.)
-        .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).group_color(t.text).truncate().grow(1.0).min_w(0.0))
-        .children(files_mark(draft, t))
-        .hover_group()
-        .on_press(move |s: &mut Teams| {
-            if let Some(target) = &target {
-                s.show_suggestion_target(pane, target);
-            } else {
-                let composer = s.composer_mut(pane);
-                composer.previewed_suggestion = (composer.previewed_suggestion.as_deref() != Some(uid.as_str())).then(|| uid.clone());
-            }
+        .child(text(format!("{kind} from {source}")).font(t.kit.ty.text_xsmall_medium).color(t.text).truncate().shrink().min_w(0.0))
+        .child(text(wording).font(t.kit.ty.text_xsmall).color(t.secondary).truncate().shrink().min_w(0.0))
+        .children(files_mark(draft, t));
+    let insert = insert_button(s, pane, draft, t);
+    let dismiss = dismiss_button(pane, draft, source, t);
+    if let Some(target) = target {
+        // A reply jumps to its parent. It has no expandable content.
+        let jump = Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Regular)
+            .label_with(move |_, _| title)
+            .on_press(move |s: &mut Teams| s.show_suggestion_target(pane, &target))
+            .build(&t.kit).shrink().min_w(0.0);
+        return row().w_full().gap(4.0).items_center().child(chrome::keeps_focus(jump).grow(1.0)).child(insert).child(dismiss);
+    }
+    draft_preview(s, pane, draft, label, title, insert, dismiss, t)
+}
+
+/// Keep actions outside the disclosure trigger so inserting or replacing
+/// a draft cannot also open its preview.
+#[allow(clippy::too_many_arguments)]
+fn draft_preview(s: &Teams, pane: Pane, draft: &SuggestedDraft, label: String, title: El, action: El, dismiss: El, t: &Look) -> El {
+    let id = draft.id.clone();
+    let open = s.composer(pane).previewed_suggestion.as_deref() == Some(id.as_str());
+    let mut item = Collapsible::new(label, open)
+        .control_size(ControlSize::Regular)
+        .arrow_always().arrow_end()
+        .title_with(move |_, _| title.shrink().min_w(0.0))
+        .trailing(action)
+        .trailing(dismiss)
+        .on_toggle(move |s: &mut Teams| {
+            s.composer_mut(pane).previewed_suggestion = (!open).then(|| id.clone());
         });
-    row()
-        .key(format!("suggestion-{}", draft.id))
-        .gap(4.0)
-        .items_center()
-        .child(t.kit.interactive(title))
-        .child(insert_button(s, pane, draft, t))
-        .child(dismiss_button(pane, draft, source, t))
+    if open {
+        item = item.child(preview(s, draft, t).pl(24.0).pr(8.0).pb(6.0));
+    }
+    item.build(&t.kit)
 }
 
 /// The line over a box whose draft its feed has changed or withdrawn
@@ -324,26 +308,11 @@ fn change_row(s: &Teams, pane: Pane, change: &Change, t: &Look) -> El {
         .child(icon(&icons::NOTEBOOK_PEN, 14.0).color(t.secondary))
         .child(text(said).font(k.ty.text_xsmall_medium).color(t.text).shrink_by(0.0))
         .child(text("Your message is unchanged.").font(k.ty.text_xsmall).color(t.secondary).truncate().grow(1.0).min_w(0.0));
-    let mut panel = col().key("suggested-change").w_full();
-    match change {
-        Change::Updated(draft) => {
-            let open = s.composer(pane).previewed_suggestion.as_deref() == Some(draft.id.as_str());
-            let id = draft.id.clone();
-            let line = k
-                .interactive(line.role("button").label("Draft updated since you edited it. Show the updated draft").expanded(open))
-                .child(icon(if open { &icons::component::CHEVRON_DOWN } else { &icons::CHEVRON_UP }, 13.0).color(t.tertiary))
-                .on_press(move |s: &mut Teams| {
-                    let composer = s.composer_mut(pane);
-                    composer.previewed_suggestion = (composer.previewed_suggestion.as_deref() != Some(id.as_str())).then(|| id.clone());
-                });
-            panel = panel.child(row().gap(4.0).items_center().child(line).child(act).child(keep));
-            if open {
-                panel = panel.child(preview(s, draft, t).pl(24.0).pr(8.0).pt(2.0).pb(6.0));
-            }
-        }
-        Change::Withdrawn { .. } => panel = panel.child(row().gap(4.0).items_center().child(line).child(act).child(keep)),
-    }
-    panel
+    let panel = match change {
+        Change::Updated(draft) => draft_preview(s, pane, draft, "Draft updated since you edited it. Show the updated draft".into(), line, act, keep, t),
+        Change::Withdrawn { .. } => row().gap(4.0).items_center().child(line).child(act).child(keep),
+    };
+    panel.w_full().key("suggested-change")
 }
 
 /// A draft's words whole, drawn as they would be sent (the send's own
