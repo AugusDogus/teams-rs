@@ -142,7 +142,7 @@ fn the_mention_list_goes_with_the_chat_and_never_takes_a_press_meant_for_a_ringi
     assert!(list_shown(&rt) && !scrim_shown(&rt), "the list is up, with nothing under it");
     let ring = teams_rune::call::link::FakeCall::new(teams_rune::call::link::CallStatus::Ringing, Vec::new(), None);
     let link: std::sync::Arc<dyn teams_rune::call::link::CallLink> = ring.clone();
-    rt.update(move |s, _| s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Sloane Avery".to_owned(), link.clone()));
+    rt.update(move |s, _| s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Sloane Avery".to_owned(), false, link.clone()));
     settle(&mut rt);
     tap(&mut rt, "incoming-accept");
     settle(&mut rt);

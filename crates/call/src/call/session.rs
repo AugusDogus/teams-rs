@@ -125,6 +125,8 @@ pub struct IncomingCall {
     pub offer: String,
     pub media_leg_id: String,
     pub is_multi_party: bool,
+    /// The group carrying the ring, when the invitation supplies it.
+    pub group_thread: Option<String>,
 }
 
 /// The incoming call a calling-Trouter frame announces, if it is one: a
@@ -152,7 +154,8 @@ pub fn parse_incoming(frame: &str) -> Option<IncomingCall> {
         conversation_url: text(&payload, "/conversationInvitation/conversationController")?,
         offer: text(notification, "/mediaContent/blob")?,
         media_leg_id: text(notification, "/mediaContent/mediaLegId").unwrap_or_else(media_leg_id),
-        is_multi_party: payload.pointer("/conversationInvitation/isMultiParty").and_then(|m| m.as_bool()).unwrap_or(false),
+        is_multi_party: evt == 109 || payload.pointer("/conversationInvitation/isMultiParty").and_then(|m| m.as_bool()).unwrap_or(false),
+        group_thread: text(&payload, "/groupChat/threadId").filter(|id| id.starts_with("19:") && id.ends_with("@thread.v2")),
     })
 }
 
@@ -208,6 +211,7 @@ impl Target {
         match self {
             Target::Thread { id, .. } => Some(id.clone()),
             Target::Live { meeting, .. } => Some(meeting.group_chat.thread_id.clone()),
+            Target::Incoming(invite) => invite.group_thread.clone(),
             _ => None,
         }
     }
@@ -3148,6 +3152,15 @@ mod video_control_tests {
         assert!(call.offer.starts_with("v=0"));
         assert_eq!(call.media_leg_id, "38DB");
         assert_eq!(call.call_id, "a0ec");
+        assert!(!call.is_multi_party && call.group_thread.is_none());
+        let mut group = payload;
+        group["groupChat"] = serde_json::json!({"threadId": "19:group@thread.v2"});
+        let gp = base64::engine::general_purpose::STANDARD.encode(group.to_string());
+        let body = serde_json::json!({"evt": 109, "gp": gp}).to_string();
+        let frame = format!("3:::{}", serde_json::json!({"body": body}));
+        let call = parse_incoming(&frame).expect("a group ring");
+        assert!(call.is_multi_party);
+        assert_eq!(super::Target::Incoming(Box::new(call)).thread_id().as_deref(), Some("19:group@thread.v2"));
         let other = format!("3:::{}", serde_json::json!({"url": "/v4/f/MpHk/callAgent/x/y/call/end/", "body": "{\"callEnd\":{}}"}));
         assert!(parse_incoming(&other).is_none());
     }

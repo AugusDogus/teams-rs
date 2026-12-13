@@ -138,7 +138,7 @@ pub fn ringing() -> (Teams, Arc<FakeCall>) {
     let (mut s, _) = calling(2);
     let call = FakeCall::new(CallStatus::Ringing, Vec::new(), None);
     let link: Arc<dyn CallLink> = call.clone();
-    s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Sloane Avery".to_owned(), link);
+    s.on_incoming_call("fx-call-1".to_owned(), "8:orgid:fx-mira".to_owned(), "Sloane Avery".to_owned(), false, link);
     (s, call)
 }
 

@@ -253,6 +253,79 @@ fn a_call_placed_to_us_rings_in_the_main_window_and_opens_in_the_meeting_window(
     assert!(mt.find("call-surface").is_some());
 }
 
+/// Pass an invented calling Trouter notification through the real decoder.
+/// The call link stands in for attachment and media negotiation.
+#[cfg(feature = "calls")]
+fn answer_ring(evt: u16, offer: &str, thread: Option<&str>) -> Runtime<Teams> {
+    use base64::Engine as _;
+    use serde_json::json;
+    use teams_rune::call::link::FakeCall;
+
+    let group = evt == 109;
+    let payload = json!({
+        "callNotification": {
+            "from": {"id": "8:orgid:fx-mira", "displayName": "Sloane Avery"},
+            "to": {"participantId": "fx-me"},
+            "links": {"attach": "https://calls.example/attach"},
+            "mediaContent": {"blob": offer, "mediaLegId": "fx-leg"}
+        },
+        "conversationInvitation": {"conversationController": "https://calls.example/conv", "isMultiParty": group},
+        "groupChat": thread.map(|id| json!({"threadId": id})),
+        "debugContent": {"callId": "fx-ring"}
+    });
+    let gp = base64::engine::general_purpose::STANDARD.encode(payload.to_string());
+    let body = json!({"evt": evt, "gp": gp}).to_string();
+    let frame = format!("3:::{}", json!({"method":"POST", "body":body}));
+    let invite = teams_call::call::parse_incoming(&frame).expect("incoming call");
+    assert_eq!(invite.is_multi_party, group);
+    assert_eq!(invite.offer, offer);
+
+    let count = if group { 3 } else { 2 };
+    let (s, _) = calls::calling(count);
+    assert_eq!(invite.group_thread.as_deref(), thread);
+    let link = FakeCall::new(CallStatus::Ringing, calls::roster(&s, count), invite.group_thread);
+    let mut rt = main_shown(calls::with_meeting_window(s));
+    rt.update(|s, _| s.on_incoming_call(invite.call_id, invite.caller_mri, invite.caller_name, invite.is_multi_party, link.clone()));
+    settle(&mut rt);
+    assert_eq!(testing::element(&rt, "incoming-caller").text.as_deref(), Some("Sloane Avery"));
+    tap(&mut rt, "incoming-accept");
+    assert_eq!(link.asked(), [Asked::Accept]);
+    link.with(|c| c.status = Some(CallStatus::Connected));
+    let mut mt = meeting_shown(rt.state.meeting_sibling(windows::unattached()));
+    run_both(&mut rt, &mut mt, 0.2);
+    assert!(rt.find("incoming-call").is_none() && mt.find("call-surface").is_some());
+    tap(&mut mt, "call-chat");
+    run_both(&mut rt, &mut mt, 0.3);
+    mt
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn offline_group_ring_opens_the_groups_chat_in_the_meeting_window() {
+    let offer = include_str!("../../../tests/fixtures/server-ring-offer.sdp");
+    let mt = answer_ring(109, offer, Some(testing::DESIGN_REVIEW));
+    assert_eq!(mt.state.open_id(Pane::Meeting).as_deref(), Some(testing::DESIGN_REVIEW));
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn offline_group_ring_without_a_thread_never_opens_a_private_chat() {
+    let mt = answer_ring(109, include_str!("../../../tests/fixtures/server-ring-offer.sdp"), None);
+    assert_eq!(mt.state.open_id(Pane::Meeting), None);
+    assert!(mt.find("call-chat-none").is_some());
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn offline_desktop_ring_opens_the_callers_chat_in_the_meeting_window() {
+    // A desktop offer has per-section candidates and relay IDs, with no setup role.
+    let offer = "v=0\r\na=group:BUNDLE 0 1\r\nm=audio 1 RTP/SAVP 111\r\na=mid:0\r\n\
+                 a=candidate:4 1 UDP 1258289663 198.51.100.84 3480 typ relay raddr 203.0.113.1 rport 50002 MTURNID 42\r\n\
+                 m=video 1 RTP/SAVP 100\r\na=mid:1\r\na=candidate:2 1 UDP 2130705919 192.0.2.1 50030 typ host\r\n";
+    let mt = answer_ring(107, offer, None);
+    assert_eq!(mt.state.open_id(Pane::Meeting).as_deref(), Some("19:fx-me_fx-mira@unq.gbl.spaces"));
+}
+
 #[test]
 fn the_meeting_windows_scenes_draw_the_call_there() {
     for (name, scene) in testing::meeting_scenes() {

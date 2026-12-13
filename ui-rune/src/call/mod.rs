@@ -211,6 +211,7 @@ pub const ME: &str = "me";
 pub struct IncomingRing {
     pub call_id: String,
     pub caller_mri: String,
+    pub is_multi_party: bool,
     pub caller_name: String,
     pub link: Arc<dyn CallLink>,
     pub rang_at: f64,
@@ -507,7 +508,7 @@ impl Teams {
     /// A call placed to us (live: teams-call's incoming watch, which has
     /// attached to it): ring, unless a call is up or ringing already (the
     /// service rings our other clients).
-    pub fn on_incoming_call(&mut self, call_id: String, caller_mri: String, caller_name: String, link: Arc<dyn CallLink>) {
+    pub fn on_incoming_call(&mut self, call_id: String, caller_mri: String, caller_name: String, is_multi_party: bool, link: Arc<dyn CallLink>) {
         // Only where calls are taken: teams-call's watch runs in the live
         // copy alone, so this is never reached elsewhere.
         if let Some(why) = self.call_held() {
@@ -525,7 +526,7 @@ impl Teams {
         self.m.write().call.rings += 1;
         let number = self.m.read().call.rings;
         let tone = self.ring_tone();
-        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, link, rang_at: now, number, tone });
+        self.m.write().call.incoming = Some(IncomingRing { call_id, caller_mri, caller_name, is_multi_party, link, rang_at: now, number, tone });
         self.arm_ring();
         self.start_call_tick();
     }
@@ -565,7 +566,10 @@ impl Teams {
         }
         let Some(ring) = self.m.write().call.incoming.take() else { return };
         ring.link.accept();
-        let chat = teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"));
+        // A missing group thread must never redirect the chat to the caller.
+        let chat = (!ring.is_multi_party && ring.link.thread_id().is_none()).then(|| {
+            teams_model::vm::one_on_one_thread_id(&self.m.read().me.id, ring.caller_mri.trim_start_matches("8:orgid:"))
+        });
         // On the devices the last call used, which the live copy attached
         // it with (`live::on_live_incoming`), its camera when turned on.
         let (mic, speaker, camera_device) = {
@@ -575,7 +579,7 @@ impl Teams {
         let choice = JoinChoice { title: ring.caller_name.clone(), muted: false, camera: None, mic, speaker, camera_device, thread: None, record: self.m.read().prefs.record_calls };
         // Answered, it opens where a joined call does.
         self.place_call();
-        self.install_call(ring.link, ring.caller_name, false, Some(chat), &choice);
+        self.install_call(ring.link, ring.caller_name, false, chat, &choice);
     }
 
     /// Decline the ringing call.
