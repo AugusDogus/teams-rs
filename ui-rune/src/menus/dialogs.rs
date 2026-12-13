@@ -4,8 +4,8 @@
 //! and a new section for a chat. Each one's last button is a write,
 //! through the gate.
 
-use rune::{El, Key, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, TextInput};
+use rune::{El, Key, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, RadioGroup, RadioItem, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 
@@ -183,7 +183,7 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
 }
 
 /// "Add … to the chat": how much of its history they see. The three
-/// choices use custom radio rows so the days option can contain a kit NumberField.
+/// choices share one radio group. The days field is a separate tab stop.
 pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -192,14 +192,17 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         HistoryShare::Days(n) => n,
         _ => DEFAULT_HISTORY_DAYS,
     };
-    // A choice: a radio dot and its words, the whole row a target.
-    let choice = |key: &str, words: &str, label: El, on: bool| {
-        let ring = el().size(16.0, 16.0).radius(8.0).border(1.0, if on { k.c.bg_accent } else { k.c.border_strong }).center().children(on.then(|| el().size(8.0, 8.0).radius(4.0).fill(k.c.bg_accent)));
-        k.interactive(row().key(key).role("radio").label(words.to_owned()).h(32.0).gap(10.0).items_center().px(16.0)).child(ring).child(label)
-    };
-    let words = |w: &str| text(w.to_owned()).font(k.ty.ui_compact).color(k.c.text_base);
+    let recent = matches!(mode, HistoryShare::Days(_));
+    let history = RadioGroup::new()
+        .item(RadioItem::new("Don't include chat history", mode == HistoryShare::None).on_select(|s: &mut Teams| s.set_history(HistoryShare::None)))
+        .item(RadioItem::new("Include all chat history", mode == HistoryShare::All).on_select(|s: &mut Teams| s.set_history(HistoryShare::All)))
+        .item(RadioItem::new("Include recent history", recent).on_select(move |s: &mut Teams| s.set_history(HistoryShare::Days(days))))
+        .build(k)
+        .key("history-share")
+        .label("Chat history");
     let count = NumberField::new(history_days)
         .label("Days of chat history")
+        .disabled(!recent)
         .range(1.0..=f64::from(MAX_HISTORY_DAYS))
         .integer()
         .allow_empty(false)
@@ -213,24 +216,11 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         })
         .build(k)
         .key("hist-count");
-    let days_label = row()
-        .gap(6.0)
-        .items_center()
-        .child(words("Include history from the past"))
-        .child(count)
-        .child(words(if days == 1 { "day" } else { "days" }));
+    let days_label = text("Days of chat history").font(k.ty.ui).color(if recent { k.c.text_base } else { k.c.text_muted });
     chrome::Dialog::new("add-member", format!("Add {} to the chat", t.shown(&d.person.display_name)), Teams::dismiss_top_layer)
         .description("How much of the chat's history should they see?")
         .width(440.0)
-        .child(choice("hist-none", "Don't include chat history", words("Don't include chat history"), mode == HistoryShare::None).on_press(|s: &mut Teams| s.set_history(HistoryShare::None)))
-        .child(
-            choice("hist-days", "Include history from the past days", days_label, matches!(mode, HistoryShare::Days(_))).on_press(move |s: &mut Teams| {
-                if !matches!(s.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(_))) {
-                    s.set_history(HistoryShare::Days(days));
-                }
-            }),
-        )
-        .child(choice("hist-all", "Include all chat history", words("Include all chat history"), mode == HistoryShare::All).on_press(|s: &mut Teams| s.set_history(HistoryShare::All)))
+        .child(col().px(16.0).gap(8.0).child(history).child(row().gap(10.0).items_center().child(days_label).child(count)))
         .child(cancel_and(&t, "add-member", "add", "Add", Layer::AddMemberDialog, Teams::add_member))
         .build(&t)
 }

@@ -8,7 +8,7 @@
 //! copy's alone ([`SignOut`]).
 
 use rune::{El, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, RadioGroup, RadioItem, TextInput};
 use teams_core::api::Change;
 
 use crate::chrome;
@@ -410,47 +410,35 @@ fn location_submenu(t: &Look, rows: Rows, location: Option<&str>) -> El {
     sub
 }
 
-/// A choice among others (a status, a length of time), ours on the kit's
-/// tokens as rune-kit has no toggle chip (gap G12): lit under the pointer,
-/// the one chosen on the pressed fill under a strong edge.
-fn chip(t: &Look, key: String, words: &str, on: bool) -> El {
-    let k = &t.kit;
-    let chip = row().key(key).role("radio").label(words.to_owned()).h(28.0).gap(6.0).items_center().px(10.0).radius(k.radius.md);
-    let chip = if on { chip.fill(k.c.pressed).border(1.0, k.c.border_strong) } else { k.interactive(chip.border(1.0, k.c.border_base)) };
-    chip.child(text(words.to_owned()).font(k.ty.ui_compact).color(if on { k.c.text_base } else { k.c.text_muted }))
-}
-
 /// The "Set status duration" dialog: a status and how long until it
 /// resets, applied together by Done.
 pub fn duration_view(draft: &DurationDraft) -> El {
     let t = Look::current();
     let k = &t.kit;
-    let mut statuses = row().flex_wrap().gap(6.0);
+    let mut statuses = RadioGroup::new().label("Status");
     for (key, name) in AVAILABILITIES {
-        statuses = statuses.child(chip(&t, format!("duration-status-{key}"), name, draft.availability == key).child(crate::people::dot(Some(key), 8.0, &t)).on_press(
-            move |s: &mut Teams| {
-                if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
-                    d.availability = key;
-                }
-            },
-        ));
+        statuses = statuses.item(RadioItem::new(name, draft.availability == key).on_select(move |s: &mut Teams| {
+            if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
+                d.availability = key;
+            }
+        }));
     }
-    let mut durations = row().flex_wrap().gap(6.0);
-    for (ix, choice) in PresenceDuration::CHOICES.into_iter().enumerate() {
-        durations = durations.child(chip(&t, format!("duration-for-{ix}"), choice.label(), draft.reset_after == choice).on_press(move |s: &mut Teams| {
+    let mut durations = RadioGroup::new().label("Reset status after");
+    for choice in PresenceDuration::CHOICES {
+        durations = durations.item(RadioItem::new(choice.label(), draft.reset_after == choice).on_select(move |s: &mut Teams| {
             if let Some(d) = s.ui.layers.duration_dialog.as_mut() {
                 d.reset_after = choice;
             }
         }));
     }
-    let heading = |l: &str| text(l.to_owned()).font(k.ty.small_medium).color(k.c.text_faint);
     let draft = *draft;
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.close_layer(Layer::DurationDialog)).build(k).key("duration-cancel");
     let done = Button::new("Done").variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.set_my_availability(draft.availability, draft.reset_after)).build(k).key("duration-done");
     chrome::Dialog::new("duration", "Set status duration", Teams::dismiss_top_layer)
         .width(440.0)
-        .child(col().px(16.0).pb(8.0).gap(6.0).child(heading("Status")).child(statuses))
-        .child(col().px(16.0).pb(8.0).gap(6.0).child(heading("Reset status after")).child(durations))
+        .child(row().w_full().px(16.0).gap(16.0).items_start()
+            .child(statuses.build(k).key("duration-status").grow(1.0))
+            .child(durations.build(k).key("duration-for").grow(1.0)))
         .child(super::dialogs::actions(vec![cancel, done]))
         .build(&t)
 }

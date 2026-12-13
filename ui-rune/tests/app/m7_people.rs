@@ -5,8 +5,8 @@
 
 use rune::{Key, Mods, Runtime};
 use teams_core::api::{OrgChart, OrgPerson, PeopleCard};
-use teams_rune::testing::{self, element, fixture_me, fixtures, press, settle, tap};
-use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceSub, SearchMode, Teams};
+use teams_rune::testing::{self, element, fixture_me, fixtures, press, settle, tap, tap_label};
+use teams_rune::{Held, HistoryShare, Layer, OrgTab, Pane, PresenceDuration, PresenceSub, SearchMode, Teams};
 
 const DESIGN_REVIEW: &str = "19:fx-design-review@thread.v2";
 /// Clara's last message in the design review.
@@ -130,7 +130,7 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     rt.update(move |s, _| s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone()));
     settle(&mut rt);
     assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Vivian Rhodes to the chat"));
-    tap(&mut rt, "hist-days");
+    tap_label(&mut rt, "radio", "Include recent history");
     tap(&mut rt, "hist-count/stepper/increment");
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(8)));
@@ -141,7 +141,7 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::Days(365)));
-    tap(&mut rt, "hist-all");
+    tap_label(&mut rt, "radio", "Include all chat history");
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::All));
     tap(&mut rt, "add-member-add");
     settle(&mut rt);
@@ -175,8 +175,10 @@ fn my_avatar_opens_my_presence_and_each_choice_is_held() {
     settle(&mut rt);
     let draft = rt.state.ui.layers.duration_dialog.expect("the duration dialog");
     assert_eq!(draft.availability, "Busy", "the current status, else Busy");
-    tap(&mut rt, "duration-status-DoNotDisturb");
-    tap(&mut rt, "duration-for-4");
+    tap_label(&mut rt, "radio", "Do not disturb");
+    tap_label(&mut rt, "radio", "Today");
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.ui.layers.duration_dialog.map(|d| d.reset_after), Some(PresenceDuration::ThisWeek));
     assert_eq!(rt.state.ui.layers.duration_dialog.map(|d| d.availability), Some("DoNotDisturb"));
     tap(&mut rt, "duration-done");
     settle(&mut rt);
