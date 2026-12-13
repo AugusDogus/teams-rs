@@ -7,7 +7,7 @@
 //! opening another conversation. Only reads: nothing here changes a file.
 
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton};
+use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, ListRow};
 use teams_core::api::models::DriveEntry;
 use teams_core::util::short_time;
 
@@ -191,7 +191,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
         });
     }
     let note = |what: &str, color: rune::Color| col().key("files-note").px(10.0).py(12.0).child(text(what).font(k.ty.ui).color(color).wrap().w_full());
-    let mut list = col().key("files-list").w_full().px(8.0).py(6.0);
+    let mut list = col().key("files-list").role("list").label("Files and folders").w_full().px(8.0).py(6.0);
     match &panel.listing {
         // What failed, whole (the service's answer with it), wrapped and
         // selectable, with a button that copies it.
@@ -232,12 +232,19 @@ fn entry_row(entry: &DriveEntry, t: &Look) -> El {
     let (glyph, tint) = if entry.is_folder { (&icons::FOLDER, k.c.icon_accent) } else { (&icons::FILE, k.c.icon_muted) };
     let pressed = entry.clone();
     let meta = k.ty.small.features("'tnum' 1");
-    k.interactive(row().key(format!("file-{}", entry.id)).w_full().h(40.0).px(10.0).gap(10.0).items_center().radius(k.radius.md))
-        .child(icon(glyph, 16.0).color(tint))
-        .child(text(&entry.name).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink().min_w(0.0))
-        .child(col().w(90.0).child(text(size).font(meta).color(k.c.text_muted)))
-        .child(col().w(130.0).child(text(when).font(meta).color(k.c.text_faint)))
-        .on_press(move |s: &mut Teams, tx: &mut rune::Tx| s.open_entry(&pressed, tx))
+    let mut label = format!("{}, {size}", entry.name);
+    if !when.is_empty() {
+        label.push_str(&format!(", modified {when}"));
+    }
+    let name = entry.name.clone();
+    ListRow::new(label)
+        .key(format!("file-{}", entry.id))
+        .leading(icon(glyph, 16.0).color(tint))
+        .title_with(move |font, ink| text(name).font(font).color(ink).truncate().w_full())
+        .trailing_accessory(col().w(90.0).child(text(size).font(meta).color(k.c.text_muted)))
+        .trailing_accessory(col().w(130.0).child(text(when).font(meta).color(k.c.text_faint)))
+        .on_press(move |s: &mut Teams, tx: &mut Tx| s.open_entry(&pressed, tx))
+        .build(k)
 }
 
 /// A size as people read it: "512 B", "1.5 KB", "2.0 MB".

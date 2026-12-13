@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Progress};
+use rune_kit::{Button, ButtonVariant, ControlSize, Link, Progress};
 use teams_model::call::Background;
 
 use crate::chrome::Dialog;
@@ -199,19 +199,15 @@ impl Teams {
 fn pack_row(pack: &PackOffer, t: &Look) -> El {
     let k = &t.kit;
     let url = pack.licence_url;
-    // A link in the accent's ink, underlined under the pointer.
-    let link = col()
-        .key(format!("licence-{url}"))
-        .role("link")
-        .label("Read the licence")
-        .hover_group()
-        .child(text("Read the licence").font(k.ty.small).color(t.accent_text))
-        .child(el().w_full().h(1.0).fill(t.accent_text).group_opacity(0.0, 1.0))
+    let link = Link::new("Read the licence")
+        .control_size(ControlSize::Small)
+        .href(url)
         .on_press(move |_: &mut Teams, tx: &mut Tx| {
             if let Err(e) = tx.open_url(url) {
                 log::warn!("a licence's link didn't open: {e}");
             }
-        });
+        })
+        .build(k).key(format!("licence-{url}"));
     let words = col()
         .gap(2.0)
         .grow(1.0)

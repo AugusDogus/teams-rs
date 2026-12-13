@@ -95,6 +95,9 @@ fn a_blur_with_the_packs_missing_offers_them_and_puts_it_on_once_they_are_in() {
     settle(&mut rt);
     pick_blur(&mut rt);
     assert_eq!(rt.state.ui.layers.top(), Some(Layer::MattingSetup), "at the top, over the pre-join screen");
+    testing::tap_label(&mut rt, "link", "Read the licence");
+    assert_eq!(rt.take_url_requests(), [backgrounds::fixture_packs()[0].licence_url]);
+    assert_eq!(phase(&rt), Some(SetupPhase::Offer));
     let words = texts_in(&rt, "matting-setup-dialog");
     for want in ["Camera backgrounds", "SAM2Matting weights, half precision", "CC BY-NC-SA 4.0, for non-commercial use", "Read the licence", "110 MB", "Not now", "Accept and download 110 MB"] {
         assert!(words.iter().any(|w| w == want), "{want} in {words:?}");

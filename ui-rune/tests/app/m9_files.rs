@@ -46,6 +46,9 @@ fn a_folder_opens_in_place_and_the_path_goes_back_up() {
     let rows = keys(&rt, "file-");
     assert_eq!(rows, fixture_drive().iter().map(|e| format!("file-{}", e.id)).collect::<Vec<_>>());
     assert_eq!(element(&rt, "files-path").key.as_deref(), Some("files-path"));
+    let folder = element(&rt, "file-fx-folder-postmortems");
+    assert_eq!(folder.role, "listitem");
+    assert!(folder.label.as_deref().is_some_and(|name| name.starts_with("Postmortems, 3 items")));
     tap(&mut rt, "file-fx-folder-postmortems");
     settle(&mut rt);
     assert_eq!(path(&rt), ["Incidents", "Postmortems"]);
@@ -80,6 +83,16 @@ fn a_file_opens_in_the_browser() {
     tap(&mut rt, "file-fx-file-rota");
     assert_eq!(rt.take_url_requests(), vec![url]);
     assert_eq!(path(&rt), ["Incidents"], "the tab stays where it is");
+}
+
+#[test]
+fn enter_opens_the_focused_folder() {
+    let mut rt = shown(files());
+    rt.update(|_, tx| tx.focus("file-fx-folder-postmortems", true));
+    settle(&mut rt);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    settle(&mut rt);
+    assert_eq!(path(&rt), ["Incidents", "Postmortems"]);
 }
 
 #[test]
