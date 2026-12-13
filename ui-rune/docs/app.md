@@ -240,6 +240,10 @@ Rune captures hover during a drag. Sidebar rows carry typed drop targets and the
 
 The microphone and speaker settings and all pre-join pickers use `Select::options` with stable IDs. Duplicate names get a display suffix. The camera preference still stores a name because its index can change across boots. The message menu uses keyed kit items and a custom reaction row. The calendar picker and switch rows also use kit menus. `Menu::build_overlay` and `FloatingPlacement` replace the discarded trigger and manual mapping of twelve placements. Call controls use the kit's danger icon button, badge and button skins.
 
+The remote release built and the locked suites passed 935 tests with calls and 903 without. Both skipped the two manual cursor surveys. The draft-box test passed 32 tear runs covering 320 steps.
+
+`scripts/rune-snap-all.sh --compare before-314b793 after-314b793` compared 166 scenes in each of dark and light against `73e878f`. All 332 pairs rendered, 26 pixel-identical. The largest differences were moving synthetic video frames. Chat changed by at most one level per colour channel in either theme. The message and calendar menus have new shadows. Spot checks of those menus, event pickers, quotes, notices and calls showed no clipping or misplaced controls.
+
 ### 73e878f, 2026-12-11
 
 Rune, rune-kit, rune-theme-opencode and the nine dependency patches use upstream dev `73e878f6ece6173df09d15dc11bf75ef01ca93fa`, 35 commits after `fac59e4` and of the same day. It is the commit that guards the field painter's spelling pass (#3573): at `fac59e4` a multi-line field with spelling on, some text and no paragraph in the part of it on screen panicked slicing its text (`field.rs:206`, "byte range starts at 788 but ends at 0"), which took the app down twice on 2026-12-11 with a draft's five pictures over the box. The composer is the only field with spelling on. `draft_feed.rs` holds the crash as a test, which failed at the old pin.
