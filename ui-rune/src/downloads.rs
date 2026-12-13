@@ -22,12 +22,31 @@ fn start_download() -> anyhow::Result<tempfile::TempPath> {
     Ok(tempfile::Builder::new().prefix(".teams-").suffix(".part").tempfile_in(dir)?.into_temp_path())
 }
 
+// A redirected folder can accept a colon as an ordinary filename character.
+// In that case writing ":Zone.Identifier" would not mark the download.
+#[cfg(windows)]
+fn supports_zone(path: &Path) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::{Storage::FileSystem::GetVolumeInformationByHandleW, System::SystemServices::FILE_NAMED_STREAMS};
+
+    let file = std::fs::File::open(path)?;
+    let mut flags = 0;
+    // SAFETY: file lives through the call. Only the volume flags are requested.
+    if unsafe { GetVolumeInformationByHandleW(file.as_raw_handle(), null_mut(), 0, null_mut(), null_mut(), &mut flags, null_mut(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(flags & FILE_NAMED_STREAMS != 0)
+}
+
 // Publish only a completed file. Preserve the Windows Internet zone across
 // the rename and never overwrite a file that appeared during the download.
 fn finish_download(temp: tempfile::TempPath, name: &str) -> anyhow::Result<PathBuf> {
     #[cfg(windows)]
     {
         use anyhow::Context;
+        anyhow::ensure!(supports_zone(&temp).context("Windows could not check the Downloads folder's file system")?,
+            "The Downloads folder cannot keep the Windows Internet zone marker. Use a Downloads folder on NTFS");
         let mut zone = temp.as_os_str().to_owned();
         zone.push(":Zone.Identifier");
         std::fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n")
@@ -151,6 +170,14 @@ mod tests {
         let file = tempfile::NamedTempFile::new_in(dir.path())?.into_temp_path();
         std::fs::write(&file, b"new")?;
         std::fs::write(dir.path().join("report.txt"), b"existing")?;
+        #[cfg(windows)]
+        if !supports_zone(&file)? {
+            let error = finish_download(file, "report.txt").expect_err("never publish an unmarked download");
+            assert!(error.to_string().contains("Internet zone marker"));
+            assert_eq!(std::fs::read(dir.path().join("report.txt"))?, b"existing");
+            assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+            return Ok(());
+        }
         let path = finish_download(file, "report.txt")?;
         assert_eq!(std::fs::read(dir.path().join("report.txt"))?, b"existing");
         assert_eq!(std::fs::read(&path)?, b"new");

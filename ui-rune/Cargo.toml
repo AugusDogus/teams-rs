@@ -63,7 +63,7 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "314b7938eebae0
 fontique = "0.12"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
 # Linux's own ways round what rune and winit don't give there: the
 # desktop portal's file chooser asked for several files (`file_picker`),
