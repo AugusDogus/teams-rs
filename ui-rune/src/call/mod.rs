@@ -60,12 +60,17 @@ use crate::notice::Held;
 use crate::services::Backend;
 use crate::state::Teams;
 use crate::timers::Timer;
+use window::Tick;
 
 pub use link::{CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview};
 pub use prejoin::{DevicePicker, PreJoin};
 
 /// How often a call's state is read while one is up.
 pub const TICK: f64 = 0.05;
+/// Coalesce a state check with a nearby video frame, within one 60 Hz
+/// refresh either side. A stalled feed must still observe hang-up.
+const VIDEO_SLACK: f64 = 1.0 / 60.0;
+const VIDEO_WAKE: rune::WakeKey = rune::WakeKey::new(1);
 /// How long a reaction we sent floats over the stage.
 pub const REACTION_SHOWN: f64 = 3.0;
 /// How long a share asked for has to start before the button gives up on
@@ -641,9 +646,10 @@ impl Teams {
 
     /// Read the call's state every [`TICK`] while anything of a call is up.
     pub(crate) fn start_call_tick(&mut self) {
-        if std::mem::replace(&mut self.ui.call_here.ticking, true) {
+        if self.ui.call_here.tick != Tick::Idle {
             return;
         }
+        self.ui.call_here.tick = Tick::Timer;
         let at = self.ui.clock.now() + TICK;
         self.ui.timers.arm(at, Timer::CallTick);
     }
@@ -738,15 +744,31 @@ impl Teams {
         // the window it rings in.
         let ours = self.call_up() && (!self.call_shown() || self.m.read().call.home == self.m.win());
         if !ours {
-            self.ui.call_here.ticking = false;
+            self.ui.call_here.tick = Tick::Idle;
             return false;
         }
         let changed = self.tick_call();
-        if self.call_up() {
-            let at = self.ui.clock.now() + TICK;
-            self.ui.timers.arm(at, Timer::CallTick);
+        self.ui.call_here.tick = if !self.call_up() {
+            Tick::Idle
+        } else if self.ui.wake.is_some() && !self.m.read().call.ui.video.slots.is_empty() {
+            Tick::Video { due: self.ui.clock.now() + TICK }
         } else {
-            self.ui.call_here.ticking = false;
+            self.ui.timers.arm(self.ui.clock.now() + TICK, Timer::CallTick);
+            Tick::Timer
+        };
+        changed
+    }
+
+    /// In a video call the pump already wakes us for every frame. Replace
+    /// the fallback wake each time a frame handles the tick so we don't
+    /// submit a second, unchanged swapchain image between pictures on X11.
+    pub(crate) fn poll_video_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let Tick::Video { due } = self.ui.call_here.tick else { return false };
+        let changed = now + VIDEO_SLACK >= due && self.call_tick_due();
+        if let Tick::Video { due } = self.ui.call_here.tick {
+            tx.wake_at_key(VIDEO_WAKE, tx.clock() + (due - now) + VIDEO_SLACK);
+        } else {
+            tx.cancel_wake(VIDEO_WAKE);
         }
         changed
     }

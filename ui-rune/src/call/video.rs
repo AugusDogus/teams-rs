@@ -2,8 +2,8 @@
 //! each remote camera's slot, a shared screen), fed NV12, which rune turns
 //! to colour on the GPU (spike S1: 6 tiles at 30 fps, 1.5 bytes a pixel
 //! uploaded instead of 4). A decoder's I420 is repacked to NV12 (the
-//! chroma interleaved); the BGRA teams-call hands its UI today (what the
-//! GPUI app draws) is converted here, at the edge, off the UI thread.
+//! chroma interleaved). Camera previews and AV1 still arrive in BGRA
+//! and are converted here, off the UI thread.
 //! BT.709 for HD, BT.601 at 576 lines or fewer, as rune's own default.
 //!
 //! A pump (`Pump`) reads a feed's latest frames, pushes each new one into
@@ -33,29 +33,17 @@ pub const REMOTE_SHARE: usize = usize::MAX - 1;
 /// Our own shared screen, as sent.
 pub const LOCAL_SHARE: usize = usize::MAX;
 
-/// A decoded picture's pixels.
-#[derive(Clone)]
-pub enum Pixels {
-    /// Packed BGRA, 4 bytes a pixel (teams-call's `VideoFrame`).
-    Bgra(Arc<Vec<u8>>),
-    /// Planar Y, U and V, U and V at half size each way (openh264's
-    /// output), tightly packed.
-    I420 { y: Arc<Vec<u8>>, u: Arc<Vec<u8>>, v: Arc<Vec<u8>> },
-}
-
-/// A source's latest picture.
-#[derive(Clone)]
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    /// Counts up per source, so a new frame is told from the last.
-    pub seq: u64,
-    pub pixels: Pixels,
-}
+pub use teams_model::call::{SlotFrame as Frame, VideoPixels as Pixels};
 
 /// What a pump reads: each video source's latest frame, by slot.
 pub trait FrameFeed: Send + Sync {
     fn frames(&self) -> Vec<(usize, Frame)>;
+
+    /// A live call can unpark the pump when a slot changes. Feeds
+    /// without notifications (like the preview) are polled instead.
+    fn watch_frames(&self, _pump: &Arc<std::thread::Thread>) -> Option<Vec<(usize, Frame)>> {
+        None
+    }
 }
 
 /// I420 to NV12: Y as it is, U and V interleaved. `None` when the planes
@@ -479,15 +467,18 @@ impl Pump {
         (changed, active)
     }
 
-    /// Run on a thread of its own, reading `feed` every few milliseconds
-    /// while frames arrive (backing off while idle) until it goes or `stop`
-    /// is set.
+    /// Run until the feed goes or `stop` is set. Even with notifications,
+    /// check at the idle interval for a new media session or a hidden
+    /// surface becoming visible again.
     pub fn spawn(mut self, feed: Weak<dyn FrameFeed>, stop: Arc<AtomicBool>) -> Option<std::thread::JoinHandle<()>> {
         let spawned = std::thread::Builder::new().name("teams-rune-video".into()).spawn(move || {
             let mut last_active = Instant::now();
+            let pump = Arc::new(std::thread::current());
             while !stop.load(Ordering::Acquire) {
                 let Some(feed) = feed.upgrade() else { break };
-                let frames = feed.frames();
+                let watched = feed.watch_frames(&pump);
+                let polling = watched.is_none();
+                let frames = watched.unwrap_or_else(|| feed.frames());
                 drop(feed);
                 let (_, active) = self.step_inner(frames);
                 let now = Instant::now();
@@ -497,7 +488,7 @@ impl Pump {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
-                std::thread::park_timeout(poll_interval(last_active, now));
+                std::thread::park_timeout(if polling { poll_interval(last_active, now) } else { IDLE_POLL });
             }
         });
         match spawned {

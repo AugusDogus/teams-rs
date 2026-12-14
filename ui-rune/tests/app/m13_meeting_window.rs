@@ -15,6 +15,7 @@ use rune::{Key, Mods, Runtime, Shell};
 use teams_core::realtime::{PushKind, PushMessage, TrouterEvent};
 use teams_rune::call::controls::CallSide;
 use teams_rune::call::link::{Asked, CallStatus};
+use teams_rune::call::window::Tick;
 use teams_rune::host::Win;
 use teams_rune::testing::calls::{self, MEETING_URL};
 use teams_rune::testing::{self, settle, tap};
@@ -69,8 +70,8 @@ fn a_call_opens_in_the_meeting_window_and_is_drawn_and_ticked_there_alone() {
     run_both(&mut rt, &mut mt, 0.3);
     assert!(rt.state.m.read().call.call.is_some(), "the call is the model's, for both windows");
     assert!(mt.find("call-surface").is_some() && rt.find("call-surface").is_none());
-    assert!(mt.state.ui.call_here.ticking && mt.state.ui.call_here.taken, "the meeting window ticks it");
-    assert!(!rt.state.ui.call_here.ticking && !rt.state.ui.call_here.taken, "the main window doesn't");
+    assert!(mt.state.ui.call_here.tick != Tick::Idle && mt.state.ui.call_here.taken, "the meeting window ticks it");
+    assert!(rt.state.ui.call_here.tick == Tick::Idle && !rt.state.ui.call_here.taken, "the main window doesn't");
     // Its controls change the one call.
     let muted = |rt: &Runtime<Teams>| rt.state.m.read().call.call.as_ref().is_some_and(|c| c.muted);
     let before = muted(&rt);
@@ -190,6 +191,30 @@ fn hanging_up_from_the_main_window_keeps_the_meeting_chats_text_and_files() {
     assert_eq!(m.compose.stashed.get(testing::DESIGN_REVIEW).map(|s| s.staged.files.len()), Some(1), "the file too");
     drop(m);
     assert!(mt.state.open_id(Pane::Meeting).is_none() && mt.state.composer(Pane::Meeting).edit.text.is_empty(), "the chat closed in its window");
+}
+
+#[test]
+fn video_frames_replace_the_pending_tick_but_a_stalled_feed_still_observes_hangup() {
+    use std::sync::Arc;
+    use teams_rune::call::video::{Frame, Pixels};
+
+    let (_, meeting, call) = calls::call_apart(2);
+    let mut mt = meeting_shown(meeting);
+    mt.state.ui.wake = Some(Arc::new(|| {}));
+    call.with(|c| c.frames.push((1, Frame {
+        seq: 1, width: 2, height: 2, pixels: Pixels::Bgra(Arc::new(vec![128; 16])),
+    })));
+    mt.frame(0.2);
+    assert!(matches!(mt.state.ui.call_here.tick, Tick::Video { .. }));
+    for _ in 0..5 {
+        mt.frame(0.05);
+        let wait = mt.next_wake().expect("a fallback if video stops").as_secs_f64();
+        assert!((0.05..0.068).contains(&wait), "only the new fallback should remain, got {wait}");
+    }
+    call.with(|c| c.status = Some(CallStatus::Ended));
+    mt.frame(0.068);
+    assert!(mt.state.m.read().call.call.is_none());
+    assert!(mt.state.ui.call_here.tick == Tick::Idle);
 }
 
 #[test]

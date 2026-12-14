@@ -380,7 +380,13 @@ impl CallHandle {
 
     /// Latest video frames by slot: `LOCAL_PREVIEW` (0) for our camera, Teams
     /// video mids 1..=5 for remote streams.
-    pub fn video_frames(&self) -> Vec<(usize, crate::call::media::VideoFrame)> {
+    pub fn video_frames(&self) -> Vec<(usize, teams_model::call::SlotFrame)> {
+        self.read_video_frames(None)
+    }
+
+    /// Register the window's pump before copying the latest slots, so a
+    /// frame arriving between the copy and parking cannot be missed.
+    pub fn read_video_frames(&self, pump: Option<&Arc<std::thread::Thread>>) -> Vec<(usize, teams_model::call::SlotFrame)> {
         self.local
             .lock()
             .ok()
@@ -389,7 +395,12 @@ impl CallHandle {
                     m.video
                         .lock()
                         .ok()
-                        .map(|v| v.frames.iter().map(|(k, f)| (*k, f.clone())).collect())
+                        .map(|mut v| {
+                            if let Some(pump) = pump {
+                                v.watch(pump);
+                            }
+                            v.frames.iter().map(|(k, f)| (*k, f.clone())).collect()
+                        })
                 })
             })
             .unwrap_or_default()
@@ -1801,7 +1812,7 @@ fn frame_key(slots: VideoSlots, slot: usize) -> usize {
 
 fn drop_frame(call: &RustMedia, key: usize) {
     if let Ok(mut v) = call.video_state().lock() {
-        v.frames.remove(&key);
+        v.remove(key);
     }
 }
 

@@ -7,10 +7,31 @@
 //! old paths through re-exports.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::CallEvent;
+
+/// A decoded picture's pixels.
+#[derive(Clone)]
+pub enum VideoPixels {
+    /// Packed BGRA, 4 bytes a pixel.
+    Bgra(Arc<Vec<u8>>),
+    /// Planar Y, U and V, U and V at half size each way (openh264's
+    /// output), tightly packed.
+    I420 { y: Arc<Vec<u8>>, u: Arc<Vec<u8>>, v: Arc<Vec<u8>> },
+}
+
+/// A source's latest picture.
+#[derive(Clone)]
+pub struct SlotFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Counts up per source, so a new frame is told from the last.
+    pub seq: u64,
+    pub pixels: VideoPixels,
+}
 
 /// The reactions a call offers, as the official client's bar lists them.
 pub const CALL_REACTIONS: [&str; 5] = ["like", "heart", "laugh", "surprised", "applause"];

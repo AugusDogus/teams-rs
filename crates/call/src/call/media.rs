@@ -38,6 +38,7 @@ use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTi
 use str0m::net::Receive;
 use str0m::bwe::Bitrate;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use teams_model::call::{SlotFrame, VideoPixels};
 
 use crate::call::video_caps::VideoCaps;
 
@@ -242,7 +243,7 @@ struct Frame {
     data: Vec<u8>,
 }
 
-/// A decoded (or captured) video frame, BGRA (GPUI's native image layout).
+/// A packed BGRA frame for the camera preview or video player.
 #[derive(Clone)]
 pub struct VideoFrame {
     pub width: u32,
@@ -252,11 +253,42 @@ pub struct VideoFrame {
     pub seq: u64,
 }
 
+impl From<VideoFrame> for SlotFrame {
+    fn from(f: VideoFrame) -> Self {
+        Self { width: f.width, height: f.height, seq: f.seq, pixels: VideoPixels::Bgra(f.bgra) }
+    }
+}
+
 /// Latest frame per slot: Teams video mid (1..=5) for remote streams, and
 /// [`LOCAL_PREVIEW`] for our own camera.
 #[derive(Default)]
 pub struct VideoState {
-    pub frames: std::collections::HashMap<usize, VideoFrame>,
+    pub frames: std::collections::HashMap<usize, SlotFrame>,
+    /// The call's one display pump, only while its thread is running.
+    pump: std::sync::Weak<std::thread::Thread>,
+}
+
+impl VideoState {
+    pub(super) fn watch(&mut self, pump: &Arc<std::thread::Thread>) {
+        self.pump = Arc::downgrade(pump);
+    }
+
+    fn publish(&mut self, slot: usize, frame: SlotFrame) {
+        self.frames.insert(slot, frame);
+        self.wake();
+    }
+
+    pub(super) fn remove(&mut self, slot: usize) {
+        if self.frames.remove(&slot).is_some() {
+            self.wake();
+        }
+    }
+
+    fn wake(&self) {
+        if let Some(pump) = self.pump.upgrade() {
+            pump.unpark();
+        }
+    }
 }
 
 /// An encoded H.264 access unit (Annex B) to send on a video slot.
@@ -932,7 +964,7 @@ impl RustMedia {
         }
         if !on {
             if let Ok(mut v) = self.video.lock() {
-                v.frames.remove(&LOCAL_PREVIEW);
+                v.remove(LOCAL_PREVIEW);
             }
             return;
         }
@@ -1314,7 +1346,6 @@ fn spawn_video_decoder(
     std::thread::Builder::new().name("teams-video-decode".into()).spawn(move || {
         let mut decoders: std::collections::HashMap<Mid, StreamDecoder> = Default::default();
         let mut video_seq: u64 = 0;
-        let mut rgba_buf: Vec<u8> = Vec::new();
         // A share that comes as AV1 is recorded as H264 (the recording's
         // file and player are H264's).
         let mut for_recording: Option<crate::call::av1::ForRecording> = None;
@@ -1337,26 +1368,28 @@ fn spawn_video_decoder(
                     }
                 },
             };
-            match dec.decode(&data, &mut rgba_buf) {
-                Ok(Some((w, h))) => {
+            match dec.decode(&data, video_seq + 1) {
+                Ok(Some(frame)) => {
                     video_seq += 1;
                     if let (Some(r), true) = (&recorder, slot == share_slot) {
-                        match codec {
-                            Codec::Av1 => {
+                        let (w, h) = (frame.width, frame.height);
+                        match (codec, &frame.pixels) {
+                            (Codec::Av1, VideoPixels::Bgra(bgra)) => {
                                 let again = match &mut for_recording {
                                     Some(again) => Ok(again),
                                     none => crate::call::av1::ForRecording::new().map(|again| none.insert(again)),
                                 };
-                                match again.and_then(|again| again.encode(&rgba_buf, w, h)) {
+                                match again.and_then(|again| again.encode(bgra, w as usize, h as usize)) {
                                     Ok((w, h, unit)) => r.share(w as u32, h as u32, &unit),
                                     Err(e) => log::debug!("the share is not recorded: {e:#}"),
                                 }
                             }
-                            _ => r.share(w as u32, h as u32, &data),
+                            (Codec::H264, _) => r.share(w, h, &data),
+                            _ => log::warn!("the share is not recorded: unexpected format for {codec:?}"),
                         }
                     }
                     if let Ok(mut v) = video.lock() {
-                        v.frames.insert(key, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(rgba_buf.clone()), seq: video_seq });
+                        v.publish(key, frame);
                     }
                 }
                 Ok(None) => {}
@@ -1392,25 +1425,41 @@ impl StreamDecoder {
         }
     }
 
-    /// Decode one picture into `bgra`; its size, or none when it shows
-    /// nothing yet.
-    fn decode(&mut self, data: &[u8], bgra: &mut Vec<u8>) -> Result<Option<(usize, usize)>> {
+    /// OpenH264 lends its planes until the next decode. Copy just their
+    /// visible rows, keeping I420 through to the window's NV12 upload.
+    fn decode(&mut self, data: &[u8], seq: u64) -> Result<Option<SlotFrame>> {
         match self {
             Self::H264(dec) => {
                 use openh264::formats::YUVSource as _;
                 let Some(yuv) = dec.decode(data).map_err(|e| anyhow::anyhow!("{e}"))? else { return Ok(None) };
                 let (w, h) = yuv.dimensions();
-                bgra.resize(w * h * 4, 0);
-                yuv.write_rgba8(bgra);
-                // RGBA → BGRA in place.
-                for px in bgra.as_chunks_mut::<4>().0 {
-                    px.swap(0, 2);
-                }
-                Ok(Some((w, h)))
+                let (ys, us, vs) = yuv.strides();
+                let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+                let pixels = VideoPixels::I420 {
+                    y: packed_plane(yuv.y(), ys, w, h)?,
+                    u: packed_plane(yuv.u(), us, cw, ch)?,
+                    v: packed_plane(yuv.v(), vs, cw, ch)?,
+                };
+                Ok(Some(SlotFrame { width: w as u32, height: h as u32, seq, pixels }))
             }
-            Self::Av1(dec) => dec.decode(data, bgra),
+            Self::Av1(dec) => {
+                let mut bgra = Vec::new();
+                let Some((w, h)) = dec.decode(data, &mut bgra)? else { return Ok(None) };
+                Ok(Some(SlotFrame { width: w as u32, height: h as u32, seq, pixels: VideoPixels::Bgra(Arc::new(bgra)) }))
+            }
         }
     }
+}
+
+fn packed_plane(bytes: &[u8], stride: usize, width: usize, height: usize) -> Result<Arc<Vec<u8>>> {
+    if width == 0 || height == 0 || stride < width || bytes.len() / stride < height {
+        bail!("invalid H264 plane: {width}x{height}, stride {stride}, {} bytes", bytes.len());
+    }
+    let mut packed = Vec::with_capacity(width * height);
+    for row in bytes.chunks_exact(stride).take(height) {
+        packed.extend_from_slice(&row[..width]);
+    }
+    Ok(Arc::new(packed))
 }
 
 fn net_loop(n: NetLoop) {
@@ -1463,7 +1512,6 @@ fn net_loop(n: NetLoop) {
     // in a group call we answered was taken for the first camera's
     // (2026-12-09).
     let mut rx_ranges: Vec<(u32, u32)> = offered_ranges;
-    let mut last_csrcs: Vec<u32> = Vec::new();
     let mut last_talkers: Option<Vec<u32>> = None;
     let talkers_to = recorder.clone();
     // Video SSRCs the SFU is currently sending on. Teams' SFU forwards video
@@ -1975,32 +2023,28 @@ fn net_loop(n: NetLoop) {
                 if n >= 12 && buf[0] >> 6 == 2 {
                     let pt = buf[1] & 0x7f;
                     let is_rtcp = (200..=207).contains(&buf[1]);
-                    // Contributing sources, when the mixer names them: who
-                    // is in this packet's audio. Logged when they change,
-                    // to learn whether they name the talkers (2026-10-15).
-                    let cc = usize::from(buf[0] & 0x0f);
-                    if !is_rtcp && cc > 0 && n >= 12 + 4 * cc {
-                        let csrcs: Vec<u32> = (0..cc).map(|i| u32::from_be_bytes([buf[12 + 4 * i], buf[13 + 4 * i], buf[14 + 4 * i], buf[15 + 4 * i]])).collect();
-                        if csrcs != last_csrcs {
-                            log::info!("rtp csrc (pt {pt}): {csrcs:?}");
-                            last_csrcs = csrcs;
-                        }
-                    }
                     // The payload type's codec as negotiated: the SFU
                     // answers our numbers, a caller's or the mixer's offer
                     // brings its own (Opus at 102 after an escalation).
                     let codec = (!is_rtcp)
                         .then(|| rtc.codec_config().params().iter().find(|p| p.pt() == Pt::from(pt)).map(|p| p.spec().codec))
                         .flatten();
-                    // Whose voices this audio packet holds, for a recording
-                    // to tell its talkers by.
+                    // Only Opus names talkers. Interleaved video packets
+                    // carry different sources and used to log a change
+                    // twice per picture. The RTP count is four bits.
+                    let cc = usize::from(buf[0] & 0x0f);
                     if codec == Some(Codec::Opus) && n >= 12 + 4 * cc {
-                        let talkers: Vec<u32> = (0..cc).map(|i| u32::from_be_bytes([buf[12 + 4 * i], buf[13 + 4 * i], buf[14 + 4 * i], buf[15 + 4 * i]])).collect();
-                        if last_talkers.as_ref() != Some(&talkers) {
+                        let mut sources = [0; 15];
+                        let talkers = &mut sources[..cc];
+                        for (dst, bytes) in talkers.iter_mut().zip(buf[12..n].as_chunks::<4>().0) {
+                            *dst = u32::from_be_bytes(*bytes);
+                        }
+                        if last_talkers.as_deref() != Some(talkers) {
+                            log::info!("rtp csrc (pt {pt}): {talkers:?}");
                             if let Some(recorder) = &talkers_to {
-                                recorder.talkers(&talkers);
+                                recorder.talkers(talkers);
                             }
-                            last_talkers = Some(talkers);
+                            last_talkers = Some(talkers.to_vec());
                         }
                     }
                     if matches!(codec, Some(Codec::Opus) | Some(Codec::H264) | Some(Codec::Av1)) {
@@ -2379,27 +2423,32 @@ fn audio_loop(opts: MediaOptions, shared: AudioShared, devices_rx: mpsc::Receive
     let host = cpal::default_host();
     let mut streams = open_audio_streams(&host, opts.mic, opts.mic_device.as_deref(), opts.speaker_device.as_deref(), &shared)?;
 
-    while !shared.stop.load(Ordering::Relaxed) {
-        match devices_rx.recv_timeout(Duration::from_millis(50)) {
-            Ok((mic_device, speaker_device)) => {
-                // Close first: the same device can't be opened twice, and the
-                // old encode thread must be gone before the new one starts.
-                drop(streams);
-                streams = AudioStreams { _out: None, _in: None, _tone: None };
-                match open_audio_streams(&host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(), &shared) {
-                    Ok(s) => {
-                        log::info!("audio devices switched: mic={mic_device:?} speaker={speaker_device:?}");
-                        streams = s;
-                    }
-                    Err(e) => log::warn!("switching audio devices failed ({e:#}); audio is off until the next switch"),
-                }
+    // RustMedia owns the only sender. Dropping it wakes this thread even
+    // when there are no device changes for the entire call.
+    while let Ok((mic_device, speaker_device)) = devices_rx.recv() {
+        if shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        // Close first: the same device can't be opened twice, and the
+        // old encode thread must be gone before the new one starts.
+        drop(streams);
+        streams = AudioStreams { _out: None, _in: None, _tone: None };
+        match open_audio_streams(&host, opts.mic, mic_device.as_deref(), speaker_device.as_deref(), &shared) {
+            Ok(s) => {
+                log::info!("audio devices switched: mic={mic_device:?} speaker={speaker_device:?}");
+                streams = s;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(e) => log::warn!("switching audio devices failed ({e:#}); audio is off until the next switch"),
         }
     }
     drop(streams);
     Ok(())
+}
+
+enum Denoiser {
+    Muted,
+    Warmup,
+    Running(Box<nnnoiseless::DenoiseState<'static>>),
 }
 
 /// Front half of the send path: raw device samples → 48 kHz mono → RNNoise →
@@ -2407,8 +2456,7 @@ fn audio_loop(opts: MediaOptions, shared: AudioShared, devices_rx: mpsc::Receive
 struct MicAnalyzer {
     resampler: Resampler,
     channels: usize,
-    denoise: Box<nnnoiseless::DenoiseState<'static>>,
-    first: bool,
+    denoise: Denoiser,
     hangover: u32,
     mono48: VecDeque<f32>,
     din: [f32; DENOISE_FRAME],
@@ -2538,8 +2586,7 @@ impl MicAnalyzer {
         Ok(Self {
             resampler: Resampler::new(rate, SAMPLE_RATE)?,
             channels: channels.max(1),
-            denoise: nnnoiseless::DenoiseState::new(),
-            first: true,
+            denoise: Denoiser::Warmup,
             hangover: 0,
             mono48: VecDeque::new(),
             din: [0.0; DENOISE_FRAME],
@@ -2554,9 +2601,27 @@ impl MicAnalyzer {
         })
     }
 
+    fn mute(&mut self, out: &mut [f32]) {
+        self.denoise = Denoiser::Muted;
+        self.onset = 0;
+        self.hangover = 0;
+        self.speaking.store(false, Ordering::Relaxed);
+        // A half-assembled Opus packet must not survive a mute.
+        out.fill(0.0);
+    }
+
     /// Feed raw interleaved samples; appends clean 48 kHz mono (gated to exact
     /// zeros when not speaking) to `out`.
-    fn push(&mut self, raw: &[f32], out: &mut Vec<f32>) {
+    fn push(&mut self, raw: &[f32], out: &mut Vec<f32>, muted: bool) {
+        if muted && !matches!(self.denoise, Denoiser::Muted) {
+            self.mute(out);
+        } else if !muted && matches!(self.denoise, Denoiser::Muted) {
+            // Keep partial input frames for the meter until unmute.
+            // Only silence may cross that boundary into the encoder.
+            self.mono48.make_contiguous().fill(0.0);
+            self.resampler.last = 0.0;
+            self.denoise = Denoiser::Warmup;
+        }
         let mono: Vec<f32> = raw
             .chunks(self.channels)
             .map(|fr| fr.iter().sum::<f32>() / fr.len() as f32)
@@ -2580,11 +2645,24 @@ impl MicAnalyzer {
             let meter = ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0);
             self.level.store(meter.to_bits(), Ordering::Relaxed);
 
-            let vad = self.denoise.process_frame(&mut self.dout, &self.din);
-            if self.first {
-                self.first = false; // RNNoise's first frame is warm-up garbage.
-                continue;
-            }
+            // Keep the meter, echo canceller and recording clock running
+            // while muted. No need to run voice detection on those frames.
+            let vad = match &mut self.denoise {
+                Denoiser::Muted => {
+                    self.report.note(meter, 0.0, false, false, false);
+                    out.extend(std::iter::repeat_n(0.0, DENOISE_FRAME));
+                    continue;
+                }
+                Denoiser::Warmup => {
+                    // RNNoise's first output after a restart is unusable.
+                    let mut state = nnnoiseless::DenoiseState::new();
+                    state.process_frame(&mut self.dout, &self.din);
+                    self.denoise = Denoiser::Running(state);
+                    out.extend(std::iter::repeat_n(0.0, DENOISE_FRAME));
+                    continue;
+                }
+                Denoiser::Running(state) => state.process_frame(&mut self.dout, &self.din),
+            };
             // Gate on RNNoise's ML voice probability with a short hangover so
             // word endings aren't clipped. Denoised silence still carries a
             // little residual that keeps Opus DTX from engaging, so non-speech
@@ -2639,6 +2717,30 @@ mod gate_tests {
     }
 
     #[test]
+    fn mute_keeps_time_and_meter_without_carrying_voice_across_unmute() {
+        let speaking = Arc::new(AtomicBool::new(true));
+        let level = Arc::new(AtomicU32::new(0));
+        let mut mic = MicAnalyzer::new(SAMPLE_RATE, 1, speaking.clone(), level.clone(), Arc::default()).unwrap();
+        let mut out = Vec::new();
+        mic.push(&[0.1; DENOISE_FRAME], &mut out, false);
+        assert!(matches!(mic.denoise, Denoiser::Running(_)));
+        mic.hangover = 10;
+        out.fill(0.3);
+        mic.push(&[0.4; DENOISE_FRAME - 1], &mut out, true);
+        mic.push(&[0.4; 11], &mut out, true);
+        assert!(matches!(mic.denoise, Denoiser::Muted));
+        assert_eq!(out, vec![0.0; OPUS_FRAME]);
+        assert!(f32::from_bits(level.load(Ordering::Relaxed)) > 0.8);
+        assert!(!speaking.load(Ordering::Relaxed));
+        assert_eq!(mic.hangover, 0);
+        out.clear();
+        mic.push(&[0.0; DENOISE_FRAME - 10], &mut out, false);
+        assert!(matches!(mic.denoise, Denoiser::Running(_)));
+        assert_eq!(mic.din, [0.0; DENOISE_FRAME]);
+        assert_eq!(out, vec![0.0; DENOISE_FRAME]);
+    }
+
+    #[test]
     fn the_gate_opens_on_three_voiced_frames_and_not_on_one() {
         assert_eq!(run(&[true, false, false, false, false]), [false; 5]);
         assert_eq!(run(&[true, true, true]), [false, false, true]);
@@ -2666,7 +2768,7 @@ mod gate_tests {
 /// Raw device samples → analyzer → Opus → frames to `net`.
 fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, shared: AudioShared, apm: Option<Capture>) -> Result<()> {
     let AudioShared { frame_tx, muted, speaking, level, stop, rtp_ts: rtp_ts_shared, playback: _, render_hot, recorder } = shared;
-    let mut analyzer = MicAnalyzer::new(rate, channels, speaking.clone(), level, render_hot)?;
+    let mut analyzer = MicAnalyzer::new(rate, channels, speaking, level, render_hot)?;
     analyzer.aec = apm.and_then(|capture| match Aec::new(capture) {
         Ok(aec) => Some(aec),
         Err(e) => {
@@ -2700,10 +2802,11 @@ fn encode_loop(raw_rx: mpsc::Receiver<Vec<f32>>, rate: u32, channels: usize, sha
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        analyzer.push(&raw, &mut clean);
-        let is_muted = muted.load(Ordering::Relaxed);
-        if is_muted {
-            speaking.store(false, Ordering::Relaxed);
+        let was_muted = muted.load(Ordering::Relaxed);
+        analyzer.push(&raw, &mut clean, was_muted);
+        let is_muted = was_muted || muted.load(Ordering::Relaxed);
+        if is_muted && !was_muted {
+            analyzer.mute(&mut clean);
         }
         let speaker_hot = analyzer.render_hot.load(Ordering::Relaxed) > 0;
         analyzer.report.flush(is_muted, speaker_hot);
@@ -3039,7 +3142,7 @@ fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>
         rgb_to_bgra(rgb, w, h, &mut bgra);
         seq += 1;
         if let Ok(mut v) = video.lock() {
-            v.frames.insert(LOCAL_PREVIEW, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq });
+            v.publish(LOCAL_PREVIEW, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq }.into());
         }
 
         // What the SFU wants: the size and rate its viewers can take. A
@@ -3107,7 +3210,7 @@ fn camera_loop(source: CameraSource, shared: CameraShared, stop: Arc<AtomicBool>
     // already taken over, the preview is its to keep.
     if current() {
         if let Ok(mut v) = video.lock() {
-            v.frames.remove(&LOCAL_PREVIEW);
+            v.remove(LOCAL_PREVIEW);
         }
     }
     log::info!("camera stopped");
@@ -3204,7 +3307,7 @@ fn screen_encode_loop(
         rgb_to_bgra(&rgb, w, h, &mut bgra);
         n += 1;
         if let Ok(mut v) = video.lock() {
-            v.frames.insert(LOCAL_SHARE, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq: n });
+            v.publish(LOCAL_SHARE, VideoFrame { width: w as u32, height: h as u32, bgra: Arc::new(bgra.clone()), seq: n }.into());
         }
         let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (w, h)));
         let ts = ts_base.wrapping_add((started.elapsed().as_secs_f64() * 90_000.0) as u32);
@@ -3225,7 +3328,7 @@ fn screen_encode_loop(
         }
     }
     if let Ok(mut v) = video.lock() {
-        v.frames.remove(&LOCAL_SHARE);
+        v.remove(LOCAL_SHARE);
     }
     Ok(())
 }
@@ -3268,7 +3371,7 @@ impl MicPreview {
                 while !stop2.load(Ordering::Relaxed) {
                     match raw_rx.recv_timeout(Duration::from_millis(100)) {
                         Ok(raw) => {
-                            analyzer.push(&raw, &mut sink);
+                            analyzer.push(&raw, &mut sink, false);
                             sink.clear();
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -3400,7 +3503,7 @@ fn mic_test(mic: Option<&str>, speaker: Option<&str>, stop: &AtomicBool, phase: 
             }
             progress.store((began.elapsed().as_secs_f32() / MIC_TEST.as_secs_f32()).min(1.).to_bits(), Ordering::Relaxed);
             match raw_rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(raw) => analyzer.push(&raw, &mut heard),
+                Ok(raw) => analyzer.push(&raw, &mut heard, false),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => bail!("the microphone's stream ended"),
             }
@@ -3618,6 +3721,14 @@ mod receive_tests {
     }
 
     #[test]
+    fn camera_planes_are_tightly_packed_without_stride_padding() {
+        let plane = packed_plane(&[1, 2, 99, 3, 4, 99], 3, 2, 2).expect("two padded rows");
+        assert_eq!(plane.as_slice(), [1, 2, 3, 4]);
+        assert!(packed_plane(&[1, 2], 2, 2, 2).is_err());
+        assert!(packed_plane(&[1, 2], 0, 2, 1).is_err());
+    }
+
+    #[test]
     fn a_received_picture_is_decoded_off_the_network_thread_and_a_broken_one_asks_a_keyframe() {
         let video: Arc<Mutex<VideoState>> = Default::default();
         let (tx, keyframes) = spawn_video_decoder(video.clone(), None, 7).expect("decode thread");
@@ -3626,8 +3737,11 @@ mod receive_tests {
         let broken = Mid::from("2");
         tx.send(AccessUnit { mid: broken, codec: Codec::H264, slot: 2, key: 2, data: vec![0, 0, 0, 1, 0x65, 0xff, 0xff, 0xff].into() }).expect("queued");
         assert_eq!(keyframes.recv_timeout(Duration::from_secs(5)).ok(), Some(broken));
-        let frame = video.lock().ok().and_then(|v| v.frames.get(&1).map(|f| (f.width, f.height)));
-        assert_eq!(frame, Some((64, 48)));
+        let frame = video.lock().expect("video").frames[&1].clone();
+        assert_eq!((frame.width, frame.height, frame.seq), (64, 48, 1));
+        let VideoPixels::I420 { y, u, v } = frame.pixels else { panic!("H264 should stay planar") };
+        assert_eq!((y.len(), u.len(), v.len()), (64 * 48, 32 * 24, 32 * 24));
+        assert!(u.iter().chain(v.iter()).all(|c| c.abs_diff(128) <= 2));
         // The thread ends with its sender, and with it the requests.
         drop(tx);
         assert!(keyframes.recv_timeout(Duration::from_secs(5)).is_err());
@@ -3963,12 +4077,13 @@ mod av1_tests {
         assert_eq!(received.len(), 4, "every picture came through");
 
         let mut decoder = StreamDecoder::new(Codec::Av1).expect("an AV1 decoder");
-        let mut bgra = Vec::new();
         let mut again = crate::call::av1::ForRecording::new().expect("an encoder");
         let mut h264 = openh264::decoder::Decoder::new().expect("an H264 decoder");
         let mut shown = 0;
         for unit in &received {
-            let Some((w, h)) = decoder.decode(unit, &mut bgra).expect("decoded") else { continue };
+            let Some(frame) = decoder.decode(unit, shown + 1).expect("decoded") else { continue };
+            let (w, h) = (frame.width as usize, frame.height as usize);
+            let VideoPixels::Bgra(bgra) = frame.pixels else { panic!("the AV1 recorder takes BGRA") };
             assert_eq!((w, h, bgra.len()), (320, 240, 320 * 240 * 4));
             // The test card is not one flat colour.
             assert!(bgra.chunks_exact(4).any(|px| px[..3] != bgra[..3]));

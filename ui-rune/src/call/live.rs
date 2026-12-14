@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::AppHandle;
-use teams_call::call::media::{self, CameraPreview, CameraSource, MediaOptions, MicPreview, MicSource, VideoFrame};
+use teams_call::call::media::{self, CameraPreview, CameraSource, MediaOptions, MicPreview, MicSource};
 use teams_call::call::{CallHandle, CallParticipant, CallState, CallingSession, PeekTarget, RosterPeek, Target};
 use teams_core::auth::TokenManager;
 use teams_model::call::Background;
 
 use crate::call::backgrounds::{Fetch, MattingPlan, PackOffer};
 use crate::call::link::{BackgroundStatus, CallLink, CallStatus, Device, Devices, Dialer, JoinChoice, JoinTarget, MicLook, Participant, PeekAt, Peeked, Preview, Warmed};
-use crate::call::video::{Frame, FrameFeed, Pixels};
+use crate::call::video::{Frame, FrameFeed};
 use crate::services::Backend;
 use crate::state::Teams;
 
@@ -331,14 +331,13 @@ fn participant(p: &CallParticipant) -> Participant {
     }
 }
 
-/// A teams-call frame as the pump takes it.
-fn frame(f: VideoFrame) -> Frame {
-    Frame { width: f.width, height: f.height, seq: f.seq, pixels: Pixels::Bgra(f.bgra) }
-}
-
 impl FrameFeed for LiveCall {
     fn frames(&self) -> Vec<(usize, Frame)> {
-        self.handle.video_frames().into_iter().map(|(slot, f)| (slot, frame(f))).collect()
+        self.handle.video_frames()
+    }
+
+    fn watch_frames(&self, pump: &Arc<std::thread::Thread>) -> Option<Vec<(usize, Frame)>> {
+        Some(self.handle.read_video_frames(Some(pump)))
     }
 }
 
@@ -417,7 +416,7 @@ struct LiveCamera(CameraPreview);
 
 impl FrameFeed for LiveCamera {
     fn frames(&self) -> Vec<(usize, Frame)> {
-        self.0.frame().map(|f| vec![(crate::call::video::LOCAL_PREVIEW, frame(f))]).unwrap_or_default()
+        self.0.frame().map(|f| vec![(crate::call::video::LOCAL_PREVIEW, f.into())]).unwrap_or_default()
     }
 }
 

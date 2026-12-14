@@ -23,10 +23,18 @@ use teams_model::resize::SidePanel;
 use crate::host::Win;
 use crate::state::{Pane, Teams};
 
+/// A video frame can carry a call tick. Other calls use the ordinary
+/// timer queue, including the first tick before any video has arrived.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tick {
+    Idle,
+    Timer,
+    Video { due: f64 },
+}
+
 /// A window's part in a call drawn in it.
 pub struct Here {
-    /// The call's tick is armed in this window.
-    pub ticking: bool,
+    pub tick: Tick,
     /// The window has taken the call up (its tick, its video's wake, the
     /// chat's box).
     pub taken: bool,
@@ -58,7 +66,7 @@ impl Default for Here {
         let (min, max) = SidePanel::CallSide.bounds();
         let pane = PaneState::new(super::CALL_PANEL_W).range(min, max).collapsed();
         Here {
-            ticking: false, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false,
+            tick: Tick::Idle, taken: false, pane, seen: (false, pane.width()), resizing: false, edge_drag: false,
             strip: Rc::default(), notes: Default::default(),
             #[cfg(feature = "calls")]
             keep: super::keep::CameraKeep::default(),
