@@ -19,11 +19,11 @@
 //! why nothing was joined. Tests and scenes stand a [`link::FakeDialer`]
 //! in, which connects to nothing.
 //!
-//! What a call reports is read on its tick (every 50 ms while a call, a
-//! pre-join screen or a ring is up): its state and roster, which redraw
-//! the surface when they change, and who is talking, which lights the
-//! tiles' rings and the pre-join meter through rune `Live` values without
-//! the view running again. Video goes to one surface per source
+//! While a call, pre-join screen or ring is up, check for changes every
+//! 50 ms, sharing a nearby video frame when possible. Changes to the
+//! state or roster redraw the surface. Speaker rings and the pre-join
+//! meter use Rune `Live` values without running the view again.
+//! Video goes to one surface per source
 //! (`video.rs`). The clock is a `LiveText` set each second.
 
 pub mod backgrounds;

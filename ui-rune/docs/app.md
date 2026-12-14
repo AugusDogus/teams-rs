@@ -303,6 +303,23 @@ Normal quit queues drafts changed since the last three-second save before draini
 
 ## Offline inspection and service tests
 
+On Linux the main window checks for the XWAYLAND extension when Rune
+uses X11. Under Xwayland the compositor already schedules presentation.
+The main window skips the extra FIFO queue and times wheel glides and
+trackpad momentum from the monitor refresh rate. The first wheel step
+still draws immediately. Direct X11, Wayland and the separate meeting
+window keep Rune's default vsync. When measuring scrolling, check both
+input latency and CPU during a burst. Rune can redraw between glide steps.
+
+In a call, each incoming H.264 picture stays in I420 until the pump
+interleaves chroma for the NV12 upload. A slot change wakes the pump.
+The call window shares nearby video frames with its 50 ms state check
+and schedules a fallback up to one 60 Hz frame later if video stalls.
+Use the dedicated accounts in `scripts/callharness/README.md` and
+`scripts/bench-linux.py` for a live comparison. Report the default tile
+sizes and whether the meeting has its own window, since both affect GPU
+work and video memory.
+
 - Run `scripts/rune-inspect.py` after a release build. It opens an offline fixture with a private stdin inspect socket and a virtual clock. It checks quote paste and undo, mentions, stash navigation, draft switching, settings search and one wheel notch across chat switches. Use `--scene compose` for one check or `--snap-dir NEW_DIR` for the final frames. The app accepts inspection only on headless fixture launches. Use a private compositor for native clipboard and platform checks.
 - Compare release builds with `scripts/bench-rune.py /path/to/baseline/teams-rune ui-rune/target/release/teams-rune > /tmp/rune-times.json`. Keep the shared libraries beside each binary. Four rounds alternate the run order. Each fresh process warms up three times, then times 20 switches each way, wheel glides and single character edits. The JSON includes every sample and pooled p50 and p95 in milliseconds. Each timer ends when the inspector acknowledges the frame (for a wheel, after advancing the virtual clock by one frame). Assertions run outside the timers. This measures offline processing plus inspector overhead. Use `scripts/bench-linux.py` for signed-in measurements through the display.
 - Check single-notch travel with the virtual clock. With a wall-clock inspection session, the first frame after an idle interval can include the entire glide. In a private Xvfb window the glide shows intermediate frames, but one synthetic XTEST wheel click can move 240 points. Rune `314b793`'s [X11 input handler](https://github.com/anomalyco/rune/blob/314b7938eebae0e3aaa25ac389c5fc439790e7c0/vendor/winit/src/platform_impl/linux/x11/event_processor.rs#L1187-L1236) converts both the press and release of an unflagged wheel button into a scroll. Physical scroll axes have their own path. Do not halve native wheel distances based on this synthetic click.
