@@ -119,6 +119,17 @@ fn a_leading_angle_keeps_to_actions_and_a_press_runs_a_row() {
 }
 
 #[test]
+fn command_search_matches_abbreviations_and_the_current_shortcut() {
+    for (query, first) in [(">clndr", "pal-act-calendar"), (super::shortcut(">Ctrl+N", ">⌘N"), "pal-act-new")] {
+        let mut rt = shown();
+        ctrl(&mut rt, 'k');
+        typed(&mut rt, query);
+        assert_eq!(labels(&rt), ["Actions"]);
+        assert_eq!(lit(&rt), first);
+    }
+}
+
+#[test]
 fn submenus_narrow_it_and_backspace_steps_back() {
     let mut rt = shown();
     ctrl(&mut rt, 'k');
