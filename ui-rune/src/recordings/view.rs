@@ -16,8 +16,6 @@ use crate::prefs::RecordingsLayout;
 use crate::recap::{CUE_TEXT, CUE_TIME, SPEAKER, speaker};
 use crate::state::Teams;
 
-const EMPTY: TextStyle = crate::look::BODY;
-const EMPTY_NOTE: TextStyle = crate::look::NOTE;
 const CARD_TITLE: TextStyle = crate::look::TITLE;
 const CARD_LINE: TextStyle = crate::look::SMALL;
 const HEAD_TITLE: TextStyle = crate::look::TITLE;
@@ -39,15 +37,8 @@ pub fn view(s: &Teams, width: f32) -> El {
         } else {
             "Turn on \"Record calls on this computer\" in Settings > Calls, and the calls you join land here."
         };
-        return col()
-            .key("recordings-empty")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .center()
-            .gap(8.0)
-            .child(text("No recordings yet.").font(EMPTY).color(t.secondary))
-            .child(text(note).font(EMPTY_NOTE).color(t.tertiary).wrap().max_w(420.0).px(16.0));
+        return anomaly_rune_ui::EmptyState::new("recordings-empty", &icons::VIDEO, "No recordings yet.")
+            .description(note).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
     let (key, content) = match s.m.read().prefs.recordings_layout.unwrap_or_default() {
         RecordingsLayout::List => ("recordings-list", list(s, &r.entries, &t)),

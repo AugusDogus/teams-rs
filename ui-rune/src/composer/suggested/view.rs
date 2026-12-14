@@ -1,5 +1,5 @@
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, Keybind, TextInput};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
@@ -22,7 +22,7 @@ pub fn hint(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let words = draft.text.trim().to_owned();
     let end = words.len();
     let label = format!("{words}. Press Tab to insert the suggested draft.");
-    let tab = Keybind::new(&["Tab"]).build(&t.kit);
+    let tab = t.hint("insert-hint", &["Tab"]);
     let style = t.message_font(look::BODY);
     // Its quotes marked as the box will draw them once it is put in.
     let quotes: Vec<rune::LineFill> = teams_core::util::quote_runs(&words)

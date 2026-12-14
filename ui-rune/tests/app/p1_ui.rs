@@ -156,7 +156,7 @@ fn a_menu_is_there_at_once_and_fades_out_as_the_kits_do() {
 }
 
 #[test]
-fn a_dialog_fades_in_and_out_on_the_kits_overlay_spring() {
+fn a_dialog_rises_and_fades_on_the_anomaly_modal_spring() {
     // Decision 5: the kit Dialog's motion (`chrome::Dialog`): scrim and
     // panel fade on the overlay spring, with no rise; the panel centred.
     let mut rt = shown(chat(DESIGN_REVIEW));
@@ -175,7 +175,7 @@ fn a_dialog_fades_in_and_out_on_the_kits_overlay_spring() {
     tap(&mut rt, "sidebar-section-new");
     let (panel, layer) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-layer"));
     assert!(layer.opacity < 1.0 && panel.opacity < 1.0, "it fades in: {}", layer.opacity);
-    assert!((panel.rect[1] - panel.target[1]).abs() < 0.1, "in place, not rising: {:?} {:?}", panel.rect, panel.target);
+    assert!(panel.rect[1] > panel.target[1] && panel.rect[2] < panel.target[2], "rises and scales in: {:?} {:?}", panel.rect, panel.target);
     settle(&mut rt);
     let (panel, scrim) = (element(&rt, "new-section-dialog"), element(&rt, "new-section-scrim"));
     assert!((panel.opacity - 1.0).abs() < 0.01 && !panel.moving);

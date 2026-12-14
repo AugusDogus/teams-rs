@@ -228,7 +228,7 @@ fn files_dragged_onto_a_pane_light_its_drop_zone_and_stage_where_they_land() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("drop-zone").is_some(), "lit over the pane");
     let words = texts_in(&rt, "drop-zone");
-    assert!(words.contains(&"Drop to attach".to_owned()) && words.contains(&"Staged on the message to ".to_owned()), "{words:?}");
+    assert!(words.contains(&"Drop to attach".to_owned()) && words.iter().any(|line| line.starts_with("Staged on the message to ") && !line.ends_with(' ')), "{words:?}");
     let zone = element(&rt, "drop-zone");
     let pane = element(&rt, "pane-main");
     assert!((zone.rect[0] - pane.rect[0] - 10.0).abs() < 0.5 && (zone.rect[1] - pane.rect[1] - 10.0).abs() < 0.5, "10 pt in: {:?} {:?}", zone.rect, pane.rect);

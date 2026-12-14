@@ -2,7 +2,7 @@
 //! profile and navigation footer.
 
 use rune::{El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Keybind, Loader, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Loader, TextInput};
 use teams_model::AppView;
 use teams_model::keymap::Command;
 
@@ -136,7 +136,7 @@ fn filter_row(s: &Teams, t: &Look, first_loading: bool) -> El {
     if !shell.filter.text.is_empty() {
         field = field.clear_button().on_action(|s: &mut Teams, _| s.clear_filter());
     } else if !shell.filter.focused {
-        field = field.trailing(Keybind::new(&s.shortcut_caps(Command::SidebarSearch)).build(k));
+        field = field.trailing(t.hint("search-hint", &s.shortcut_caps(Command::SidebarSearch)));
     }
     let field = field.label("Search chats").build(&field_kit(t)).key("sidebar-filter").label("Search chats").on_secondary_press(field_menu);
     let outline = if shell.filter.focused { k.c.border_focus } else { t.border };

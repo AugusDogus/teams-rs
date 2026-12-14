@@ -187,6 +187,21 @@ pub fn menu_heading(t: &Look, label: impl Into<String>) -> El {
     row().h(28.0).px(12.0).center_y().child(text(label.into()).font(t.kit.ty.small_medium).color(t.kit.c.text_faint))
 }
 
+/// A short form shares Anomaly's scrollable body, fixed footer and focus shield.
+/// Keep calls and permission requests outside the modal interaction scope.
+pub(crate) fn form(t: &Look, key: &str, panel: anomaly_rune_ui::ModalPanel) -> El {
+    use anomaly_rune_ui::{ModalSheet, ScrimBounds};
+    let p = t.paint();
+    let mut layers = Vec::new();
+    let content = overlay(t, panel.close_button(Teams::dismiss_top_layer).build(p));
+    ModalSheet::new(key, content)
+        .bounds(ScrimBounds::Window)
+        .scope("interaction-scope")
+        .on_close(Teams::dismiss_top_layer)
+        .mount(p, &mut layers);
+    el().absolute(0.0, 0.0).w_full().h_full().children(layers)
+}
+
 /// A dialog as rune_kit::Dialog draws one (a stand-in: G14, no header or
 /// footer slots and no height cap with a scrolling body; and the kit's
 /// builds nothing until `.open(true)`): the scrim over the window and the

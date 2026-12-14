@@ -2,9 +2,9 @@
 //! has no teams-call to read the recordings or play them, so the view says
 //! so.
 
-use rune::{El, Tx, col, text};
+use rune::{El, Tx};
 
-use crate::look::{self, Look};
+use crate::look::Look;
 use crate::state::Teams;
 
 /// Nothing to keep.
@@ -38,6 +38,7 @@ impl Teams {
 /// The note in the view's place.
 pub fn view(_: &Teams, _: f32) -> El {
     let t = Look::current();
-    let note = text("This build has no recordings. Open a build with calls enabled to view them.").font(look::NOTE).color(t.tertiary).wrap().align(rune::Align::Center);
-    col().key("view-placeholder").w_full().grow(1.0).min_h(0.0).px(24.0).center().child(note)
+    anomaly_rune_ui::EmptyState::new("view-placeholder", &crate::icons::VIDEO, "No recordings")
+        .description("This build has no recordings. Open a build with calls enabled to view them.")
+        .build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0)
 }

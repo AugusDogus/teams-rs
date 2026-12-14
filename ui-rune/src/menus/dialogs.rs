@@ -4,6 +4,7 @@
 //! and a new section for a chat. Each one's last button is a write,
 //! through the gate.
 
+use anomaly_rune_ui::{ModalPanel, ModalWidth};
 use rune::{El, Key, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, RadioGroup, RadioItem, SidebarRow, TextInput};
 use teams_core::api::Change;
@@ -138,6 +139,7 @@ impl Teams {
 /// (closing the dialog), Return does the dialog's work.
 fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Teams) -> &mut rune::TextEdit, submit: fn(&mut Teams), t: &Look) -> El {
     let input = TextInput::new(edit)
+        .label(placeholder)
         .placeholder(placeholder)
         .width(None)
         .on_edit(lens)
@@ -156,11 +158,11 @@ pub(crate) fn actions(buttons: Vec<El>) -> El {
 
 /// A dialog's Cancel, and its primary button `label`: the kit's ghost and
 /// submit buttons, keyed `KEY-cancel` and `KEY-PRIMARY`.
-fn cancel_and(t: &Look, key: &str, primary: &str, label: &str, close: Layer, act: fn(&mut Teams)) -> El {
+fn cancel_and(panel: ModalPanel, t: &Look, key: &str, primary: &str, label: &str, act: fn(&mut Teams)) -> ModalPanel {
     let k = &t.kit;
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.close_layer(close)).build(k).key(format!("{key}-cancel"));
+    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(Teams::dismiss_top_layer).build(k).key(format!("{key}-cancel"));
     let go = Button::new(label).variant(ButtonVariant::Submit).control_size(ControlSize::Large).on_press(act).build(k).key(format!("{key}-{primary}"));
-    actions(vec![cancel, go])
+    panel.button(cancel).button(go)
 }
 
 /// Only Save or Return commits. Moving focus to another chat discards
@@ -193,12 +195,10 @@ pub(crate) fn inline_rename(s: &Teams, conv: String, t: &Look) -> El {
 pub fn rename_view(s: &Teams) -> El {
     let t = Look::current();
     let note = "Everyone in the chat sees the name. Leave it empty to go back to the members' names.";
-    chrome::Dialog::new("rename", "Name the group", Teams::dismiss_top_layer)
+    let panel = ModalPanel::new("rename-dialog", "Name the group", ModalWidth::Narrow)
         .description(note)
-        .width(400.0)
-        .child(field(&s.ui.menus.rename, "rename-field", "Group name", |s| &mut s.ui.menus.rename, Teams::rename_group, &t))
-        .child(cancel_and(&t, "rename", "save", "Save", Layer::RenameDialog, Teams::rename_group))
-        .build(&t)
+        .body(field(&s.ui.menus.rename, "rename-field", "Group name", |s| &mut s.ui.menus.rename, Teams::rename_group, &t));
+    chrome::form(&t, "rename", cancel_and(panel, &t, "rename", "save", "Save", Teams::rename_group))
 }
 
 /// "New section".
@@ -206,12 +206,10 @@ pub fn new_section_view(s: &Teams, d: &NewSectionDialog) -> El {
     let model = s.m.read();
     let t = Look::current();
     let title = model.sidebar.title_of(&d.conv).unwrap_or_default();
-    chrome::Dialog::new("new-section", "New section", Teams::dismiss_top_layer)
+    let panel = ModalPanel::new("new-section-dialog", "New section", ModalWidth::Narrow)
         .description(format!("{} will be the first chat in it.", t.shown(title)))
-        .width(400.0)
-        .child(field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t))
-        .child(cancel_and(&t, "section", "create", "Create", Layer::NewSectionDialog, Teams::create_section))
-        .build(&t)
+        .body(field(&s.ui.menus.section, "section-field", "Section name", |s| &mut s.ui.menus.section, Teams::create_section, &t));
+    chrome::form(&t, "new-section", cancel_and(panel, &t, "section", "create", "Create", Teams::create_section))
 }
 
 /// "Add … to the chat": how much of its history they see. The three
@@ -249,10 +247,8 @@ pub fn add_member_view(d: &AddMemberDialog, history_days: &NumberFieldState) -> 
         .build(k)
         .key("hist-count");
     let days_label = text("Days of chat history").font(k.ty.ui).color(k.c.text_base);
-    chrome::Dialog::new("add-member", format!("Add {} to the chat", t.shown(&d.person.display_name)), Teams::dismiss_top_layer)
+    let panel = ModalPanel::new("add-member-dialog", format!("Add {} to the chat", t.shown(&d.person.display_name)), ModalWidth::Narrow)
         .description("How much of the chat's history should they see?")
-        .width(440.0)
-        .child(col().px(16.0).gap(8.0).child(history).child(row().gap(10.0).items_center().child(days_label).child(count)))
-        .child(cancel_and(&t, "add-member", "add", "Add", Layer::AddMemberDialog, Teams::add_member))
-        .build(&t)
+        .body(col().px(16.0).gap(8.0).child(history).child(row().gap(10.0).items_center().child(days_label).child(count)));
+    chrome::form(&t, "add-member", cancel_and(panel, &t, "add-member", "add", "Add", Teams::add_member))
 }

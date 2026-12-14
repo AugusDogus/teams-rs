@@ -4,11 +4,11 @@
 //! its kit plain text field after the
 //! submenu's crumb (a kit `Badge`), the people picked for a new group, the
 //! rows by group (the highlighted one lit, the words searched for standing
-//! out in a row's second line, a shortcut as a kit `Keybind`), and the keys
-//! along its foot as `Keybind`s.
+//! out in a row's second line, a shortcut as a kit keycap), and the keys
+//! along its foot as keycaps.
 
 use rune::{El, ScrollSpec, Span, col, el, icon, rich, row, text};
-use rune_kit::{Badge, BadgeVariant, ControlSize, Keybind, ListRow, TextInput};
+use rune_kit::{Badge, BadgeVariant, ControlSize, ListRow, TextInput};
 
 use super::{Item, Leading, SearchMode};
 use crate::chrome;
@@ -107,7 +107,7 @@ pub fn view(s: &Teams) -> Option<El> {
         col().w_full().child(chips).child(hairline(&t))
     });
 
-    let kbd = |keys: &[&str], what: &str| row().gap(6.0).items_center().child(Keybind::new(keys).build(k)).child(text(what.to_owned()).font(k.ty.small).color(k.c.text_faint));
+    let kbd = |keys: &[&str], what: &str| row().gap(6.0).items_center().child(t.hint(what, keys)).child(text(what.to_owned()).font(k.ty.small).color(k.c.text_faint));
     let footer = row()
         .key("palette-keys")
         .w_full()
@@ -186,7 +186,7 @@ fn item_view(s: &Teams, item: Item, selected: bool, query: &str, t: &Look) -> El
     if let Some(hint) = &item.trailing {
         label.push_str(&format!(", {hint}"));
     }
-    let trailing = item.action.shortcut().map(|command| Keybind::new(&s.shortcut_caps(command)).build(k))
+    let trailing = item.action.shortcut().map(|command| t.hint("shortcut", &s.shortcut_caps(command)))
         .or_else(|| item.trailing.map(|hint| text(hint).font(k.ty.small).color(k.c.text_faint)));
     let action = item.action;
     let mut result = ListRow::new(label)

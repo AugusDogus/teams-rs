@@ -13,7 +13,7 @@ use teams_model::theme::ImportedTheme;
 use teams_model::theme::vscode::{themes_from_file, themes_from_vsix};
 
 use super::Keep;
-use crate::chrome::Dialog;
+use anomaly_rune_ui::{ModalPanel, ModalWidth, field_error};
 use crate::icons;
 use crate::layers::Layer;
 use crate::look::Look;
@@ -232,8 +232,7 @@ fn button(glyph: &'static rune::Icon, label: &str, busy: bool) -> Button {
     Button::new(label).icon(glyph).variant(ButtonVariant::Neutral).control_size(ControlSize::Large).disabled(busy)
 }
 
-/// The dialog: theme files, then Open VSX's community themes, as
-/// `chrome::Dialog` draws a dialog on the Kit's tokens.
+/// Anomaly form for local theme files and Open VSX community themes.
 pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
     let t = Look::current();
     let k = &t.kit;
@@ -265,18 +264,15 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
                 .child(text("VS Code JSON or JSONC, up to 1 MB, one file at a time.").font(k.ty.caption()).color(c.text_muted).wrap().w_full()),
         )
         .child(import);
-    let message = d.message.as_ref().map(|m| {
-        let (words, color) = match m {
-            Ok(w) => (w.as_str(), c.text_muted),
-            Err(w) => (w.as_str(), c.danger.fg),
-        };
-        col().key("add-theme-message").w_full().child(text(words).font(k.ty.ui).color(color).wrap().w_full())
-    });
+    let message = match &d.message {
+        Some(Ok(words)) => text(words).key("add-theme-message").font(k.ty.ui).color(c.text_muted).wrap().w_full(),
+        other => field_error(t.paint(), "add-theme-message", other.as_ref().and_then(|result| result.as_ref().err()).map(String::as_str)),
+    };
     let status = |key: &str, words: &str, color: rune::Color| col().key(key).py(6.0).child(text(words).font(k.ty.ui).color(color).wrap().w_full());
     let results: Vec<El> = match &s.ui.settings.vsx {
         ThemeSearch::Idle => Vec::new(),
         ThemeSearch::Loading => vec![status("vsx-loading", "Searching Open VSX…", c.text_faint)],
-        ThemeSearch::Error(e) => vec![status("vsx-error", e, c.danger.fg)],
+        ThemeSearch::Error(e) => vec![field_error(t.paint(), "vsx-error", Some(e))],
         ThemeSearch::Ready(list) if list.is_empty() => vec![status("vsx-none", "No theme extensions match that.", c.text_faint)],
         ThemeSearch::Ready(list) => list.iter().map(|ext| extension_row(&t, d, ext)).collect(),
     };
@@ -303,8 +299,9 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
         .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(k.ty.caption()).color(c.text_muted).wrap().w_full())
         .child(row().w_full().gap(8.0).items_center().child(field).child(search))
         .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Themes), col().key("vsx-results").role("list").label("Community themes").w_full().max_h(260.0).gap(4.0).scroll(ScrollSpec { stick_bottom: false }).children(results)));
-    let body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(files).children(message).child(community);
-    Dialog::new("add-theme", "Add theme", Teams::dismiss_top_layer).description(saved).width(560.0).child(body).build(&t)
+    let panel = ModalPanel::new("add-theme-dialog", "Add theme", ModalWidth::Medium)
+        .description(saved).body(col().w_full().child(files).child(message)).body(community);
+    crate::chrome::form(&t, "add-theme", panel)
 }
 
 /// One of Open VSX's extensions, with its Add.

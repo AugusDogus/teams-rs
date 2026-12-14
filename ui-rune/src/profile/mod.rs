@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Side, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, DescriptionList, Skeleton};
+use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, Skeleton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -227,7 +227,8 @@ pub fn view(s: &Teams, p: &ProfileCard) -> El {
         .key("profile-card")
         .child(header)
         .child(actions)
-        .child(body)
+        .child(body.max_h(rune::memo::layout_with("root", |r| (r[3] - 164.0).max(96.0)).unwrap_or(520.0))
+            .scroll(rune::ScrollSpec { stick_bottom: false }).key("profile-scroll"))
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
         .on_hover_change(|s: &mut Teams, inside, tx| {
             s.note_card_hover(inside);
@@ -269,8 +270,13 @@ fn skeleton(t: &Look) -> El {
 /// org view's Overview too).
 pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
     let now = chrono::Utc::now();
-    let details = |label| DescriptionList::new().label(label).control_size(ControlSize::Small)
-        .label_width(72.0).selectable(!t.streamer);
+    let mut p = t.paint();
+    p.m.row_py = 1.0;
+    p.m.row_h_described = 40.0;
+    let fact = |label: &str, value: String| {
+        anomaly_rune_ui::FactRow::new(format!("profile-{label}"), label, value)
+            .wrap(true).selectable(!t.streamer)
+    };
     // "Last seen 53 m ago · Free"
     let seen = s.m.read().people.last_active.get(id).and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok()).map(|at| match now.signed_duration_since(at.with_timezone(&chrono::Utc)).num_minutes() {
         m if m < 1 => "Active now".to_owned(),
@@ -308,17 +314,17 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         };
         format!("{} · {rel}", theirs.format("%-I:%M %p"))
     });
-    let mut facts = details("Availability");
+    let mut facts = col().role("description-list").label("Availability");
     let mut has_facts = false;
     for (label, value) in [("Status", availability), ("Work hours", work), ("Local time", clock)] {
         if let Some(value) = value {
-            facts = facts.item(label, value);
+            facts = facts.child(fact(label, value).build(p));
             has_facts = true;
         }
     }
     let facts = has_facts.then(|| col().key("profile-facts").mx(14.0).mt(10.0)
-        .px(12.0).py(8.0).radius(8.0).fill(t.inset).child(facts.build(&t.kit)));
-    let mut contact = details("Contact");
+        .py(4.0).radius(8.0).fill(t.inset).child(facts));
+    let mut contact = col().role("description-list").label("Contact");
     if !c.email.is_empty() {
         // The address, with a button that copies it (a tick a moment after).
         let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
@@ -334,21 +340,15 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
             .key("profile-copy-email");
         // Scrambled in streamer mode, as the name it spells; the button
         // copies it as it is.
-        let address = text(t.shown(&c.email).into_owned()).font(t.kit.ty.text_xsmall)
-            .color(t.text).wrap().wrap_anywhere().min_w(0.0).shrink().selectable(!t.streamer);
-        contact = contact.item_el("Email", row().w_full().gap(4.0).items_center().child(address).child(button));
+        contact = contact.child(fact("Email", t.shown(&c.email).into_owned()).trailing(button).build(p));
     }
-    if !c.phone.is_empty() {
-        contact = contact.item("Phone", t.shown(&c.phone));
-    }
-    if !c.office.is_empty() {
-        contact = contact.item("Office", t.shown(&c.office));
-    }
-    if !c.manager_name.is_empty() {
-        contact = contact.item("Reports to", t.shown(&c.manager_name));
+    for (label, value) in [("Phone", &c.phone), ("Office", &c.office), ("Reports to", &c.manager_name)] {
+        if !value.is_empty() {
+            contact = contact.child(fact(label, t.shown(value).into_owned()).build(p));
+        }
     }
     let contact = col().key("profile-contact").px(14.0).pt(10.0).gap(6.0)
-        .child(text("Contact").font(STRONG).color(t.text)).child(contact.build(&t.kit));
+        .child(text("Contact").font(STRONG).color(t.text)).child(contact);
     col().children(note).children(facts).child(contact)
 }
 

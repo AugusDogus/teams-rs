@@ -226,11 +226,6 @@ fn capitalized(place: String) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// A line across the view's middle, for a list with nothing in it.
-fn empty(key: &str, line: &str, t: &Look) -> El {
-    col().key(key).w_full().grow(1.0).min_h(0.0).center().px(24.0).child(text(line).font(look::NOTE).color(t.tertiary).wrap())
-}
-
 /// The feed: a row per activity (or run of reactions), newest first, under
 /// its day's heading.
 pub fn feed(s: &Teams, t: &Look) -> El {
@@ -242,7 +237,8 @@ pub fn feed(s: &Teams, t: &Look) -> El {
         } else {
             "Nothing here yet: mentions, reactions and replies to you will show up here."
         };
-        return empty("activity", line, t);
+        return anomaly_rune_ui::EmptyState::new("activity", &icons::component::BELL, "Activity")
+            .description(line).build(t.paint()).grow(1.0).min_h(0.0).justify_center().px(8.0);
     }
     let items = Rc::new(s.feed_list());
     let (keyed, built, seen) = (items.clone(), items.clone(), items.clone());

@@ -163,7 +163,7 @@ fn naming_a_group_and_adding_someone_are_dialogs_whose_last_step_is_held() {
     let ruth = teams_core::api::models::Person { object_id: "fx-ruth".into(), display_name: "Vivian Rhodes".into(), email: None };
     rt.update(move |s, _| s.open_add_member_dialog(DESIGN_REVIEW.to_owned(), ruth.clone()));
     settle(&mut rt);
-    assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some("Add Vivian Rhodes to the chat"));
+    assert_eq!(element(&rt, "add-member-dialog").label.as_deref(), Some("Add Vivian Rhodes to the chat"));
     tap(&mut rt, "hist-count/value/input");
     assert_eq!(rt.state.ui.layers.add_member_dialog.as_ref().map(|d| d.history), Some(HistoryShare::None));
     tap(&mut rt, "hist-count/stepper/increment");

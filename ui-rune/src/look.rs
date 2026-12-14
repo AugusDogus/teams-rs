@@ -32,6 +32,7 @@ pub struct Look {
     /// (`streamer`).
     pub streamer: bool,
     message_text_scale: f32,
+    display: std::cell::Cell<(f32, bool)>,
     /// Whether floating surfaces (menus, dialogs, notices) are frosted
     /// glass ([`model::Theme::glass_surface`]) rather than the Kit's
     /// opaque raised surfaces.
@@ -314,6 +315,21 @@ impl Look {
         look
     }
 
+    pub(crate) fn note_display(&self, scale: f32, reduced: bool) {
+        self.display.set((scale, reduced));
+    }
+
+    pub(crate) fn paint(&self) -> anomaly_rune_ui::Paint<'_> {
+        use anomaly_rune_ui::{DensityProfile, Paint};
+        let (scale, reduced) = self.display.get();
+        Paint { k: &self.kit, host_surfaces: true, ..Paint::new(self.dark, DensityProfile::Utility, scale).with_reduced_motion(reduced) }
+    }
+
+    pub(crate) fn hint(&self, key: &str, caps: &[impl AsRef<str>]) -> rune::El {
+        anomaly_rune_ui::surface::mini_caps(self.paint(), key, caps, 18.0)
+            .label(caps.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" "))
+    }
+
     pub fn message_font(&self, style: TextStyle) -> TextStyle {
         TextStyle {
             size: style.size * self.message_text_scale,
@@ -356,6 +372,7 @@ impl Look {
             rev,
             streamer: false,
             message_text_scale: 1.0,
+            display: std::cell::Cell::new((1.0, false)),
             glass,
             canvas: c.bg_base,
             sidebar: c.bg_deep,
@@ -439,6 +456,7 @@ impl Look {
             rev,
             streamer: false,
             message_text_scale: 1.0,
+            display: std::cell::Cell::new((1.0, false)),
             glass,
             canvas: color(t.canvas),
             sidebar: color(t.sidebar),

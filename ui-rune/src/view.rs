@@ -42,7 +42,9 @@ pub(crate) fn window_appearance(s: &Teams, cx: &mut Cx<Teams>) -> std::rc::Rc<Lo
     crate::composer::note_scale(cx.env().scale);
     crate::media::anim::note_scale(cx.env().scale);
     model.media.note_reduced_motion(cx.is_reduced_motion());
-    Look::install(prefs, cx.system_dark())
+    let look = Look::install(prefs, cx.system_dark());
+    look.note_display(cx.env().scale, cx.is_reduced_motion());
+    look
 }
 
 pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {

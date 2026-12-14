@@ -5,7 +5,7 @@
 //! and under them when the keys work.
 
 use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{ControlSize, Keybind, ListRow};
+use rune_kit::{ControlSize, ListRow};
 use teams_model::keymap::Command;
 
 use super::ts;
@@ -76,7 +76,7 @@ fn heading(title: &str, t: &Look) -> El {
 fn group(title: &str, rows: &[(&str, &[&str])], lead: Option<(&str, Vec<String>)>, t: &Look) -> El {
     let line = |what: &str, keys: &[&str]| {
         ListRow::new(what).control_size(ControlSize::Mini)
-            .trailing_accessory(Keybind::new(keys).build(&t.kit))
+            .trailing_accessory(t.hint("keys", keys))
             .build(&t.kit).label(format!("{what}, {}", keys.join(" ")))
     };
     let mut group = col().key(format!("cal-help-{}", title.to_lowercase().replace(' ', "-"))).child(heading(title, t));

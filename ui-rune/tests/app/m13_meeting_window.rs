@@ -348,7 +348,7 @@ fn an_unlisted_group_ring_names_the_group_on_the_attachment_target() {
     settle(&mut mt);
     let zone = testing::element(&mt, "drop-zone-card").path;
     let words: Vec<_> = mt.elements().into_iter().filter(|e| e.path.starts_with(&zone)).filter_map(|e| e.text).collect();
-    assert!(words.iter().any(|s| s == "Group chat"), "{words:?}");
+    assert!(words.iter().any(|s| s == "Staged on the message to Group chat"), "{words:?}");
     assert!(!words.iter().any(|s| s.contains("Sloane")), "{words:?}");
 }
 

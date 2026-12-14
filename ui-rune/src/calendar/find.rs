@@ -6,7 +6,7 @@
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
 use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, ListRow, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
 use teams_model::{AppView, EventVm, calendar::find::{parse_day, parse_quick_add}, vm::build_event_from_graph};
 
 use super::card::shown_subject;
@@ -315,7 +315,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
                 line = line.leading(lead);
             }
             if lit {
-                line = line.trailing_accessory(Keybind::new(&["Enter"]).build(k));
+                line = line.trailing_accessory(t.hint("find-open", &["Enter"]));
             }
             // Keep the field in charge of selection. The series button is
             // a separate Tab stop, outside the row's press target.

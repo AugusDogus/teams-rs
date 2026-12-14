@@ -632,39 +632,17 @@ fn mentions(s: &Teams, pane: Pane, c: &Composer, t: &Look, floating: &mut Vec<El
     floating.push(suggestions::list(&mentions_key(pane), hang, label, heading, items, Some(picker.selected), choose, t));
 }
 
-/// `pane`'s drop zone while files are dragged over it (the GPUI app's
-/// `render_drop_zone`): a dashed frame in the accent over the transcript
-/// and the box, 10 pt in, with what dropping does, on a card of the Kit's
-/// first layer. It takes nothing: the pane under it takes the drop.
+/// The pane below the hint owns the drop, including in a thread.
 pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     let title = s.m.read().panes[pane.ix()].conv.as_ref().filter(|_| s.composer(pane).drop_over > 0)?.title.clone();
-    let k = &t.kit;
-    let note = k.ty.text_xsmall;
-    let card = col()
-        .key("drop-zone-card")
-        .items_center()
-        .gap(8.0)
-        .px(24.0)
-        .py(18.0)
-        .radius(k.radius.xl)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_base)
-        .child(icon(&icons::PAPERCLIP, 28.0).color(k.c.icon_accent))
-        .child(text("Drop to attach").font(k.ty.body_medium).color(t.text))
-        .child(row().child(text("Staged on the message to ").font(note).color(t.tertiary)).child(t.name(&title).font(note).color(t.tertiary)));
-    let card = k.elevate(card, &k.elevation.floating);
-    Some(
-        col()
-            .key("drop-zone")
-            .pin(Some(10.0), Some(10.0), Some(10.0), Some(10.0))
-            .radius(k.radius.xl)
-            .border(2.0, k.c.bg_accent)
-            .border_dash(6.0, 4.0)
-            .fill(k.alpha(k.c.bg_accent, 0.08))
-            .center()
-            .inert()
-            .child(card),
-    )
+    let zone = anomaly_rune_ui::DropZone::new("drop-zone-card", "Drop to attach")
+        .icon(&icons::PAPERCLIP)
+        .subtitle(format!("Staged on the message to {}", t.shown(&title)))
+        .hovering(true)
+        .build(t.paint())
+        .max_w(400.0);
+    Some(col().key("drop-zone").pin(Some(10.0), Some(10.0), Some(10.0), Some(10.0))
+        .center().fill(t.scrim).radius(t.kit.radius.xl).inert().child(zone))
 }
 
 /// The toast over the foot of the transcript, above the box: its words,
