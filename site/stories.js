@@ -118,39 +118,29 @@
 (() => {
   function resources({ ram, cpu, gpu, vram, wakes }) {
     return [
-      ['RAM', 'Private memory used by each app', ' MiB', ram],
+      ['RAM', 'Resident anonymous memory per app', ' MiB', ram],
       ['CPU', 'Average CPU use as a share of one core', '%', cpu],
-      ['GPU', 'Time the GPU’s 3D engine spent rendering', '%', gpu],
+      ['3D', 'GPU 3D engine busy time, excluding video engines', '%', gpu],
       ['VRAM', 'Dedicated video memory', ' MiB', vram],
-      ['Wakes', 'Thread context switches per second', '/s', wakes],
+      ['Switches', 'Thread context switches per second', '/s', wakes],
     ];
   }
 
+  const data = linuxReadings;
+  const changes = data.change.map(n => n.toLocaleString('en-US', { signDisplay: 'exceptZero' }));
   const workloads = {
     'At idle': [
-      ...resources({
-        ram: [74.2, 886.3, 1132.5],
-        cpu: [0.05, 0.53, 0.15],
-        gpu: [0.013, 0.025, 0],
-        vram: [60.7, 52.5, 79.1],
-        wakes: [9.4, 75.9, 11.3],
-      }),
-      ['2 hr', 'RAM after two hours and change since start', ' MiB', [74.9, 816.7, 1197.1], ['+0.9', '−70.5', '+68.1']],
+      ...resources(data.idle),
+      ['2 hr', 'RAM after two hours and change since start', ' MiB', data.after, changes],
     ],
     'In chat': [
-      ['Launch', 'From launch to a message and composer', ' s', [1.74, 7.47, 5.25]],
-      ['Switch', 'From reopening a chat to seeing its messages', ' ms', [17.5, 349.6, 346.6]],
-      ['Typing', 'From pressing a key to seeing the letter', ' ms', [6.4, 20.8, 15.1]],
-      ['Scroll', 'From a wheel step to the first visible movement', ' ms', [7.6, 39.5, 39.9]],
-      ['Gaps', '95th percentile gap between scroll updates', ' ms', [18.3, 23.4, 23.5]],
+      ['Launch', 'From launch to a message and composer', ' s', data.launch],
+      ['Switch', 'From reopening a chat to seeing its messages', ' ms', data.switch],
+      ['Typing', 'From pressing a key to seeing the letter', ' ms', data.typing],
+      ['Scroll', 'From a wheel step to the first visible movement', ' ms', data.wheel],
+      ['Gaps', '95th percentile gap between scroll updates', ' ms', data.gaps],
     ],
-    'Video call': resources({
-      ram: [75.9, 976.5, 1270.5],
-      cpu: [10.48, 45.2, 36.59],
-      gpu: [0, 0.644, 0.601],
-      vram: [4.4, 64.7, 61.6],
-      wakes: [808, 4776.6, 3329.7],
-    }),
+    'Video call': resources(data.call),
   };
   const chart = document.querySelector('.readings');
   const rows = chart.querySelectorAll('.meter');

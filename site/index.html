@@ -18,6 +18,7 @@
   <script defer src="site.js"></script>
   <script defer src="shortcuts.js"></script>
   <script defer src="motion.js"></script>
+  <script defer src="stories/measurements.js"></script>
   <script defer src="stories.js"></script>
 </head>
 <body>
@@ -233,7 +234,7 @@ Explain what the connection can access, then wait for me to approve it in teams.
     </div>
     <div class="story">
       <h2 id="bench-title">Linux benchmarks</h2>
-      <p>We tested three clients on the same machine, signed in to the same Teams account.</p>
+      <p>Three clients, one machine, the same Teams account. We recorded this comparison on December 13 and 14, 2026, before the 0.1.3 beta.</p>
       <div class="workloads" role="radiogroup" aria-label="Activity"></div>
       <div class="metrics" role="radiogroup" aria-label="Measurement"></div>
       <figure class="readings" aria-live="polite" aria-atomic="true" hidden>
@@ -242,13 +243,15 @@ Explain what the connection can access, then wait for me to approve it in teams.
         <div class="meter">Teams for Linux<span></span></div>
         <div class="meter">Teams in Chrome<span></span></div>
       </figure>
+      <p class="recheck">In a <a href="stories/linux-0.1.3.json">separate 0.1.3 test</a>, idle RAM was 66.2 MiB for teams.rs and 984.4 MiB for Chrome. Scrolling started in 4.3 ms and 6.6 ms respectively. Chrome’s first scroll response was much faster than in the earlier test.</p>
       <details class="method">
         <summary>How we measured</summary>
-        <p>We tested Teams for Linux 2.33.1, Chrome 159 and teams.rs on a Ryzen 9 5950X with an Intel Arc A750. Each app had a 1280 × 820 content area on a separate virtual display. We used teams.rs <code>e5b27ce0</code> for chat switching, first scroll motion and video calls. Other readings are from the original comparison with <code>4311955c</code>.</p>
-        <p>We left the same group chat open at idle and tracked RAM every minute in a separate two-hour run. For video, each client watched one synthetic feed in the same Teams meeting with its mic and camera off. The default layouts give video a smaller tile in teams.rs.</p>
-        <p><a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> measured each app and its helpers, including the whole browser for Chrome. We report the median of three 30-second samples. CPU and GPU show average use, RAM and VRAM the final reading. GPU covers 3D rendering only. The dedicated video engine that scales and converts the camera feed in teams.rs is measured separately in the raw results.</p>
-        <p>We ran teams.rs in read-only mode for idle and chat tests. Launch time includes navigation to a chat. We timed five signed-in launches, 15 returns to a recently opened chat, 15 keystrokes and 15 wheel steps until the display changed. We report medians, except for scroll gaps, which show the 95th percentile time between updates across 12 scroll bursts.</p>
-        <p><a href="stories/linux.json">Raw results</a> · <a href="stories/linux-software.json">Software rendering</a> · <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/bench-linux.py">Strobe script</a></p>
+        <p>We tested Teams for Linux 2.33.1, Chrome 159 and teams.rs on a Ryzen 9 5950X with an Intel Arc A750. Each app had a 1280 × 820 area on its own virtual display. We used teams.rs <code>e5b27ce0</code> for switching chats, first scroll motion and calls, and <code>4311955c</code> for the rest. Only teams.rs ran in read-only mode for idle and chat tests.</p>
+        <p>At idle, each client showed the same group chat. We also tracked RAM every minute for two hours. In the meeting, each client watched the same synthetic camera feed with its own mic and camera off. The default video tile was smaller in teams.rs, so the rendering workloads differed.</p>
+        <p><a href="https://github.com/anomalyco/strobe">Strobe 0.44.1</a> measured each app and its helpers, including the whole Chrome browser. We took the median of three 30-second samples. CPU and 3D show average use. The 3D counter excludes video engines. RAM and VRAM are end readings. We summed resident anonymous pages for RAM. This excludes file-backed memory and can count shared pages more than once.</p>
+        <p>We timed five signed-in launches including chat navigation, 15 returns to a recent chat, 15 keystrokes and 15 wheel steps. Times are medians to a visible change on the virtual display. Gaps show the 95th percentile between visible changes during 12 scroll bursts. We captured 80 intervals for teams.rs, 153 for Teams for Linux and 149 for Chrome. These gaps alone can miss stalls at the start or end of a burst.</p>
+        <p><a href="stories/linux.json">Comparison data</a> · <a href="stories/linux-software.json">Software rendering</a> · <a href="https://github.com/AugusDogus/teams-rs/blob/main/scripts/bench-linux.py">Strobe script</a></p>
+        <p>We retested idle use and scrolling on the same machine with the 0.1.3 candidate and Chrome. We used a new pixel sampler for both clients and measured them in separate runs. We can’t isolate what changed Chrome’s scroll time. We didn’t repeat Teams for Linux, the two-hour run or the call.</p>
       </details>
     </div>
   </section>

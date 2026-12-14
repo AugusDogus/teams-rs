@@ -344,6 +344,7 @@
   padding: 4px;
 }
 .metrics {
+  flex-wrap: wrap;
   display: flex;
   gap: clamp(10px, 1.6vw, 24px);
   margin-bottom: .85em;
@@ -408,10 +409,11 @@
 .meter:first-of-type {
   --fill: linear-gradient(95deg, #00aea0, #3785ff 43%, #9953fd 78%, #e66da7);
 }
-.method { font-size: clamp(16px, 1.25vw, 19px); text-align: left; }
+.method, .benchmarks .story .recheck { font-size: clamp(16px, 1.25vw, 19px); text-align: left; }
+.benchmarks .story .recheck { color: var(--secondary); line-height: 1.5; margin-bottom: .45em; }
 .method summary { display: inline-flex; gap: .6em; align-items: center; min-height: 44px; font-weight: 540; cursor: pointer; }
 .method p { color: var(--secondary); line-height: 1.5; margin-top: 1em; }
-.method a, .faq a { color: var(--ink); text-underline-offset: .18em; }
+.method a, .recheck a, .faq a { color: var(--ink); text-underline-offset: .18em; }
 .faq .story { max-width: 830px; }
 .faq h2 { margin-bottom: .8em; }
 .faq details { text-align: left; border-top: 1px solid color-mix(in srgb, var(--ink) 19%, transparent); }
