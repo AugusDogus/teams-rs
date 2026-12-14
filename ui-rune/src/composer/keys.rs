@@ -120,8 +120,8 @@ impl Teams {
         if a != b {
             return false;
         }
+        let Some(edit) = backspace_into_chip(&c.edit.text, b, &c.mentions) else { return false };
         let text = c.edit.text.clone();
-        let Some(edit) = backspace_into_chip(&text, b, &c.mentions) else { return false };
         match edit {
             ChipBackspace::Replace(range, replacement) => {
                 let c = self.composer_mut(pane);

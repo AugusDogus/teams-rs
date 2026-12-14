@@ -7,7 +7,7 @@
 //! emoji grid), as in the GPUI app, which has no `:` picker.
 
 use teams_core::util::Mention;
-use teams_model::composer::{mention_matches, mention_query, named_people};
+use teams_model::composer::{mention_people, mention_query};
 
 use teams_model::emoji_completion::{emoji_closed, emoji_hits, emoji_query, in_code};
 
@@ -39,23 +39,35 @@ impl Teams {
     /// person; a group's members; else everyone known by name (the GPUI
     /// app's `mention_candidates`).
     pub fn mention_candidates(&mut self, pane: Pane) -> Vec<(String, String)> {
-        let Some(id) = self.open_id(pane) else { return Vec::new() };
-        let me = (self.m.read().me.id.clone(), self.m.read().me.name.clone());
-        if let Some(channel) = self.open_channel(pane) {
-            self.ensure_channel_members(&channel);
-            let mut people: Vec<(String, String)> =
-                self.m.read().compose.channel_members.get(&channel).map(|p| p.iter().filter(|(id, _)| *id != me.0).cloned().collect()).unwrap_or_default();
-            people.sort_by_key(|a| a.1.to_lowercase());
-            people.dedup_by(|a, b| a.0 == b.0);
-            return people;
+        self.people_for_mention(pane, None)
+    }
+
+    fn people_for_mention(&mut self, pane: Pane, query: Option<&str>) -> Vec<(String, String)> {
+        let channel = self.open_channel(pane);
+        if let Some(channel) = &channel {
+            self.ensure_channel_members(channel);
         }
-        let names = &self.m.read().sidebar.names;
-        let ids: Vec<String> = match self.m.read().sidebar.find(&id) {
-            Some(c) if c.user_id.is_some() => c.user_id.clone().into_iter().collect(),
-            Some(c) if !c.member_ids.is_empty() => c.member_ids.clone(),
-            _ => names.keys().filter(|k| **k != me.0).cloned().collect(),
+        let model = self.m.read();
+        let Some(id) = model.open_id(pane) else { return Vec::new() };
+        let me = model.me.id.as_str();
+        if let Some(channel) = channel {
+            let Some(members) = model.compose.channel_members.get(&channel) else { return Vec::new() };
+            let roster = members.iter().filter(|(id, _)| id != me).map(|(id, name)| (id.as_str(), name.as_str()));
+            return mention_people(roster, query);
+        }
+        let names = &model.sidebar.names;
+        let resolve = |uid: &String| {
+            let name = names.get(uid).or_else(|| (uid == me).then_some(&model.me.name))?;
+            Some(name.as_str())
         };
-        named_people(ids, names, (&me.0, &me.1))
+        if let Some(chat) = model.sidebar.find(id) {
+            let ids = chat.user_id.as_ref().map(std::slice::from_ref).unwrap_or(&chat.member_ids);
+            if !ids.is_empty() {
+                return mention_people(ids.iter().filter_map(|uid| Some((uid.as_str(), resolve(uid)?))), query);
+            }
+        }
+        let everyone = names.iter().filter(|(id, _)| id.as_str() != me).map(|(id, name)| (id.as_str(), name.as_str()));
+        mention_people(everyone, query)
     }
 
     /// The channel open in `pane` (a thread's too), when it is one.
@@ -141,21 +153,30 @@ impl Teams {
     /// The picker from the box's text and caret: an `@query` offers the
     /// people it matches; anything else closes it.
     pub fn update_picker(&mut self, pane: Pane) {
-        let (text, caret) = {
-            let edit = &self.composer(pane).edit;
-            (edit.text.clone(), edit.focus)
+        let caret = self.composer(pane).edit.focus;
+        let mention = {
+            let c = self.composer(pane);
+            mention_query(&c.edit.text, caret).and_then(|(at, q)| {
+                let trimmed = q.trim_end();
+                if c.mentions.iter().any(|m| m.name == trimmed) {
+                    None
+                } else {
+                    Some((at, trimmed.to_owned()))
+                }
+            })
         };
-        let mention = mention_query(&text, caret).map(|(at, q)| (at, q.to_owned()));
-        let picker = mention.and_then(|(at, query)| {
-            let candidates = self.mention_candidates(pane);
-            let picked: &[Mention] = &self.composer(pane).mentions;
-            mention_matches(candidates, &query, picked).map(|people| Picker {
+        let mut picker = mention.and_then(|(at, query)| {
+            let people = self.people_for_mention(pane, Some(&query));
+            (!people.is_empty()).then(|| Picker {
                 at,
                 caret,
                 items: people.into_iter().map(|(id, name)| PickerItem::Person { id, name }).collect(),
                 selected: 0,
             })
-        }).or_else(|| self.emoji_picker(&text, caret));
+        });
+        if picker.is_none() {
+            picker = self.emoji_picker(&self.composer(pane).edit.text, caret);
+        }
         // The choice stays on the same row while the list stays the same.
         let c = self.composer_mut(pane);
         let picker = match (c.picker.take(), picker) {
@@ -256,27 +277,28 @@ impl Teams {
     }
 
     pub(super) fn complete_emoji(&mut self, pane: Pane) {
-        let composer = self.composer(pane);
-        let words = composer.edit.text.clone();
-        if composer.completed_shortcode.as_ref() == Some(&words) {
-            return;
-        }
-        let end = composer.edit.focus;
-        let Some((start, name)) = emoji_closed(&words, end).filter(|(start, _)| !in_code(&words, *start)) else { return };
-        let result = {
+        let (start, end, result_key) = {
+            let composer = self.composer(pane);
+            let words = composer.edit.text.as_str();
+            let end = composer.edit.focus;
+            let Some((start, name)) = emoji_closed(words, end) else { return };
+            if composer.completed_shortcode.as_deref() == Some(words) || in_code(words, start) {
+                return;
+            }
             let model = self.m.read();
             let catalog = model.emoji.catalog.iter().flat_map(|category| &category.emoticons);
-            emoji_hits(&name.to_ascii_lowercase(), catalog, 1).into_iter().find(|hit| hit.name.eq_ignore_ascii_case(name))
+            let Some(result) = emoji_hits(&name.to_ascii_lowercase(), catalog, 1).into_iter().find(|hit| hit.name.eq_ignore_ascii_case(name)) else {
+                return;
+            };
+            (start, end, result.key)
         };
-        if let Some(result) = result {
-            let emoji = self.composed_emoji(&result.key);
-            let composer = self.composer_mut(pane);
-            composer.completed_shortcode = Some(words);
-            composer.edit.undo_group(|edit| {
-                edit.set_selection(start, end);
-                edit.insert(&emoji);
-            });
-        }
+        let emoji = self.composed_emoji(&result_key);
+        let composer = self.composer_mut(pane);
+        composer.completed_shortcode = Some(composer.edit.text.clone());
+        composer.edit.undo_group(|edit| {
+            edit.set_selection(start, end);
+            edit.insert(&emoji);
+        });
     }
 
     fn composed_emoji(&self, key: &str) -> String {

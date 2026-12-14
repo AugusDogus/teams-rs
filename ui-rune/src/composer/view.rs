@@ -10,9 +10,11 @@
 //! stays rune's own text input, not the kit's TextArea, which has no paste
 //! hook or strike-through (`docs/app.md`, gap G8).
 
+use std::ops::Range;
+
 use rune::{Align, Color, El, LineFill, PillStyle, Side, Span, SurfaceFit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
-use teams_core::util::{MarkupStyle, markup_spans};
+use teams_core::util::MarkupStyle;
 
 use super::{Composer, Context, Note, PickerItem};
 use crate::chrome;
@@ -218,12 +220,23 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         })
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
         .spellcheck(spellcheck);
-    if rich {
-        let (mut spans, strikes) = decorations(&c.edit.text, t);
+    let (chips, exact) = if rich {
+        let analysis = c.cache.text_analysis(&c.edit.text);
+        let (mut spans, strikes) = decorations(&c.edit.text, &analysis.markup, t);
+        let chips = s.box_chips_cached(pane);
+        let exact = if chips.is_empty() {
+            true
+        } else if c.edit.preedit().is_none() {
+            !analysis.has_strike
+        } else {
+            s.box_chips_exact(pane)
+        };
         // Each chip's token at its label's size and weight; the pill drawn
         // clear, its icon's room kept for the picture, and the chip drawn
         // over it (`chips.rs`), its name blurred in streamer mode.
-        spans.extend(super::chips::spans(&s.box_chips(pane), style, s.box_chips_exact(pane)));
+        if !chips.is_empty() {
+            spans.extend(super::chips::spans(&chips, style, exact));
+        }
         let clear = t.text.alpha(0.0);
         field = field.decorations(spans).pill_style(move |id| {
             let glyph: &'static rune::Icon = if id.starts_with("image:") { &icons::IMAGE } else { &icons::USERS };
@@ -238,7 +251,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         // `quote`): the accent down their left over a wash of it, their
         // words stepped back, so what is quoted and what is said about it
         // are told apart as they are typed.
-        for run in teams_core::util::quote_runs(&c.edit.text) {
+        for run in &analysis.quotes {
             field = field.line_fill(LineFill::new(run.start, run.end).bg(t.quote_ground()).left_bar(3.0, t.quote_edge()).radius(4.0));
             // Each line's `>` is drawn clear: the edge stands where it is.
             let mut at = run.start;
@@ -250,9 +263,12 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
                 at += line.len() + 1;
             }
         }
-    }
+        (Some(chips), exact)
+    } else {
+        (None, true)
+    };
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
-    let field = super::art::grow(s, pane, field, style, t.text, (1, 8));
+    let field = super::art::grow(s, pane, field, style, t.text, (1, 8), chips.as_deref().unwrap_or(&[]), exact);
     let mut text_area = col().key("composer-text-area").w_full().min_h(24.0);
     if let Some(suggested) = suggested {
         // The field lies over the hint's first line: a press on the lines
@@ -378,13 +394,13 @@ fn hint(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
 /// The box's markdown as it will look: each span of the send's rules
 /// (`markup_spans`), markers included, styled; strike-through apart, as
 /// byte ranges, which spans don't carry.
-fn decorations(text: &str, t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
-    let mut spans = Vec::new();
+fn decorations(text: &str, markup: &[(Range<usize>, MarkupStyle)], t: &Look) -> (Vec<Span>, Vec<(usize, usize)>) {
+    let mut spans = Vec::with_capacity(markup.len());
     let mut strikes = Vec::new();
-    for (range, marks) in markup_spans(text) {
+    for (range, marks) in markup {
         // Red words' own markers step back: the words read as the red
         // they will be, not as words between equals signs.
-        let mut range = range;
+        let mut range = range.clone();
         if marks.has(MarkupStyle::RED) {
             let run = &text[range.clone()];
             let (head, tail) = (if run.starts_with("==") { 2 } else { 0 }, if run.len() >= 4 && run.ends_with("==") { 2 } else { 0 });

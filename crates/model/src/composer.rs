@@ -29,6 +29,40 @@ pub fn mention_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
     Some((at, &before[at + 1..]))
 }
 
+/// Whether a person's `name` matches a lowercased mention `query_lower`:
+/// empty matches everyone; otherwise the name, or any whitespace-separated
+/// word of it, starts with `query_lower` (case-insensitively).
+fn mention_name_matches(name: &str, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if query_lower.is_ascii() && name.is_ascii() {
+        let q = query_lower.as_bytes();
+        return (name.len() >= q.len() && name.as_bytes()[..q.len()].eq_ignore_ascii_case(q))
+            || name
+                .split_whitespace()
+                .any(|w| w.len() >= q.len() && w.as_bytes()[..q.len()].eq_ignore_ascii_case(q));
+    }
+    let name = name.to_lowercase();
+    name.starts_with(query_lower) || name.split_whitespace().any(|w| w.starts_with(query_lower))
+}
+
+/// Stably sort `items` by lowercased display name without allocating a
+/// lowercase copy on every comparison (zero allocations when all names are
+/// ASCII; one per item otherwise).
+fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    if items.iter().all(|item| name(item).is_ascii()) {
+        items.sort_by(|a, b| {
+            name(a)
+                .bytes()
+                .map(|c| c.to_ascii_lowercase())
+                .cmp(name(b).bytes().map(|c| c.to_ascii_lowercase()))
+        });
+    } else {
+        items.sort_by_cached_key(|item| name(item).to_lowercase());
+    }
+}
+
 /// Who of `candidates` (`(object id, name)`) the picker offers for
 /// `query`, the text after the `@`: those whose name, or a word of it,
 /// starts with it (everyone for an empty one), at most
@@ -39,16 +73,28 @@ pub fn mention_matches(candidates: Vec<(String, String)>, query: &str, picked: &
     if picked.iter().any(|m| m.name == query) {
         return None;
     }
-    let query = query.to_lowercase();
+    let query_lower = if query.is_empty() { String::new() } else { query.to_lowercase() };
     let items: Vec<(String, String)> = candidates
         .into_iter()
-        .filter(|(_, name)| {
-            let name = name.to_lowercase();
-            query.is_empty() || name.starts_with(&query) || name.split_whitespace().any(|w| w.starts_with(&query))
-        })
+        .filter(|(_, name)| mention_name_matches(name, &query_lower))
         .take(MENTION_PICKS)
         .collect();
     (!items.is_empty()).then_some(items)
+}
+
+/// Name resolution for both pasted mentions (the full roster) and a
+/// live picker (only matching names, capped at `MENTION_PICKS`). Filter
+/// and sort borrowed names before copying the ones the caller will use.
+pub fn mention_people<'a>(
+    candidates: impl IntoIterator<Item = (&'a str, &'a str)>,
+    query: Option<&str>,
+) -> Vec<(String, String)> {
+    let limit = if query.is_some() { MENTION_PICKS } else { usize::MAX };
+    let lower = query.unwrap_or_default().trim_end().to_lowercase();
+    let mut matched: Vec<_> = candidates.into_iter().filter(|(_, name)| mention_name_matches(name, &lower)).collect();
+    sort_by_name(&mut matched, |(_, name)| name);
+    matched.dedup_by(|a, b| a.0 == b.0);
+    matched.into_iter().take(limit).map(|(id, name)| (id.to_owned(), name.to_owned())).collect()
 }
 
 /// Who can be @mentioned among `ids`: those `names` knows (me by
@@ -61,7 +107,7 @@ pub fn named_people(ids: impl IntoIterator<Item = String>, names: &HashMap<Strin
             Some((id, name))
         })
         .collect();
-    people.sort_by_key(|a| a.1.to_lowercase());
+    sort_by_name(&mut people, |(_, name)| name.as_str());
     people.dedup_by(|a, b| a.0 == b.0);
     people
 }
@@ -80,13 +126,26 @@ pub enum ChipBackspace {
 /// The edit Backspace makes with the caret at `cursor`, when that is right
 /// after a chip; elsewhere Backspace is the box's own.
 pub fn backspace_into_chip(text: &str, cursor: usize, mentions: &[Mention]) -> Option<ChipBackspace> {
-    if let Some((range, ix)) = mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor) {
-        let name = &mentions[ix].name;
-        let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
-        return Some(ChipBackspace::Replace(range, first.map(|first| format!("@{first}")).unwrap_or_default()));
+    let before = text.get(..cursor)?;
+    if !mentions.is_empty()
+        && mentions.iter().any(|m| {
+            !m.name.is_empty()
+                && before.len() > m.name.len()
+                && before.ends_with(m.name.as_str())
+                && before.as_bytes()[before.len() - m.name.len() - 1] == b'@'
+        })
+    {
+        if let Some((range, ix)) = mention_spans(text, mentions).into_iter().find(|(range, _)| range.end == cursor) {
+            let name = &mentions[ix].name;
+            let first = name.split_whitespace().next().filter(|first| first.len() < name.trim().len());
+            return Some(ChipBackspace::Replace(range, first.map(|first| format!("@{first}")).unwrap_or_default()));
+        }
     }
-    let (range, n) = image_tokens(text).into_iter().find(|(range, _)| range.end == cursor)?;
-    Some(ChipBackspace::RemoveImage(range, n))
+    if before.ends_with(']') {
+        let (range, n) = image_tokens(text).into_iter().find(|(range, _)| range.end == cursor)?;
+        return Some(ChipBackspace::RemoveImage(range, n));
+    }
+    None
 }
 
 /// The people picked once `replacement` goes over `range` of `text` (a
@@ -496,5 +555,56 @@ mod tests {
         let names: HashMap<String, String> = [("b".to_string(), "Ben".to_string()), ("a".to_string(), "ana".to_string())].into();
         let people = named_people(["b".to_string(), "a".to_string(), "me".to_string(), "x".to_string(), "a".to_string()], &names, ("me", "Me Myself"));
         assert_eq!(people, vec![("a".into(), "ana".into()), ("b".into(), "Ben".into()), ("me".into(), "Me Myself".into())]);
+    }
+
+    #[test]
+    fn mention_people_matches_named_people_across_ascii_unicode_and_caps() {
+        let roster: Vec<(String, String)> = [
+            ("1", "Sloane Avery"),
+            ("2", "Clara Whitmore"),
+            ("3", "Élodie Fixture"),
+            ("4", "felix calder"),
+            ("5", "Julian Ashford"),
+            ("6", "Henry Langford"),
+            ("7", "Nora Ellison"),
+            ("8", "Theo Hartley"),
+            ("9", "Avery Fixture"),
+            ("10", "İstanbul Fixture"),
+            ("2", "Clara Whitmore"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .collect();
+        let mut sorted = roster.clone();
+        sorted.sort_by_key(|a| a.1.to_lowercase());
+        sorted.dedup_by(|a, b| a.0 == b.0);
+        let candidates = || roster.iter().map(|(id, name)| (id.as_str(), name.as_str()));
+        assert_eq!(mention_people(candidates(), None), sorted);
+        for query in ["", "cl", "av", "él", "ÉL", "mo", "i", "Clara Whitmore ", "Clara Whitmore, and a long sentence after it", "zz"] {
+            let expected = mention_matches(sorted.clone(), query, &[]).unwrap_or_default();
+            let actual = mention_people(candidates(), Some(query));
+            assert_eq!(actual, expected, "query {query:?}");
+        }
+    }
+
+    #[test]
+    fn backspace_into_chip_fast_path_handles_edges_and_prefix_overlaps() {
+        use ChipBackspace::*;
+        let people = people();
+        // Cursor at 0, out of bounds, or inside a multi-byte char.
+        assert_eq!(backspace_into_chip("héllo", 0, &people), None);
+        assert_eq!(backspace_into_chip("héllo", 2, &people), None);
+        assert_eq!(backspace_into_chip("héllo", 99, &people), None);
+        // Mention name at start with no leading '@' must not underflow.
+        assert_eq!(backspace_into_chip("Clara", 5, &people), None);
+        // Caret right after `@Clara` inside `@Clara Whitmore` does not split the longer match.
+        let overlap = "hi @Clara Whitmore";
+        assert_eq!(backspace_into_chip(overlap, 9, &people), None);
+        assert_eq!(backspace_into_chip(overlap, overlap.len(), &people), Some(Replace(3..18, "@Clara".to_string())));
+        // Non-image bracket text ending in `]` is left alone; ordinary text in a long draft returns None.
+        let long = format!("{} [not an image] plain tail", "word ".repeat(500));
+        assert_eq!(backspace_into_chip(&long, long.len(), &people), None);
+        let bracket_end = long.find(']').unwrap() + 1;
+        assert_eq!(backspace_into_chip(&long, bracket_end, &people), None);
     }
 }

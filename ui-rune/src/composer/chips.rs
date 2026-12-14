@@ -30,9 +30,10 @@
 //! the label's size and the chip starts a few points into the pill.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use rune::{Color, El, Span, TextHighlight, TextStyle, icon, row, text};
-use teams_core::util::{MarkupStyle, image_tokens, markup_spans, mention_spans};
+use teams_core::util::{MarkupStyle, markup_spans};
 
 use crate::icons;
 use crate::look::Look;
@@ -69,37 +70,40 @@ const HEIGHT: f32 = 1.41;
 const RADIUS: f32 = 0.5;
 
 impl Teams {
+    /// Cached chips for `pane`'s box, shared across `restyle_composer`,
+    /// `want_box_art`, and `view` without re-cloning or re-scanning.
+    pub(super) fn box_chips_cached(&self, pane: Pane) -> Rc<[BoxChip]> {
+        if !self.composer_rich() {
+            return Rc::from(Vec::new());
+        }
+        let c = self.composer(pane);
+        let shown = super::cache::display_text(&c.edit);
+        c.cache.chips_and_marks(&shown, &c.mentions).0
+    }
+
     /// The chips `pane`'s box draws, with formatting shown, in the text it
     /// lays out (any IME composition spliced in); none in a plain box.
     pub fn box_chips(&self, pane: Pane) -> Vec<BoxChip> {
-        if !self.composer_rich() {
-            return Vec::new();
-        }
-        let c = self.composer(pane);
-        let (shown, _) = c.edit.display();
-        let mut out: Vec<BoxChip> = mention_spans(&shown, &c.mentions)
-            .into_iter()
-            .filter_map(|(range, ix)| {
-                let m = c.mentions.get(ix)?;
-                let id = m.mri.strip_prefix("8:orgid:").unwrap_or(&m.mri).to_owned();
-                Some(BoxChip { words: words(&shown, range.start + 1..range.end), range, what: Chip::Person { name: m.name.clone(), id } })
-            })
-            .collect();
-        out.extend(image_tokens(&shown).into_iter().map(|(range, n)| BoxChip { words: words(&shown, range.start + 1..range.end - 1), range, what: Chip::Picture(n) }));
-        out.sort_by_key(|c| c.range.start);
-        out
+        self.box_chips_cached(pane).to_vec()
     }
 
     /// Whether `pane`'s chips take the GPUI app's room exactly (their first
     /// character sized to it): while the box holds no struck text.
     pub(super) fn box_chips_exact(&self, pane: Pane) -> bool {
-        let (shown, _) = self.composer(pane).edit.display();
+        let c = self.composer(pane);
+        if c.edit.preedit().is_none() {
+            return !c.cache.text_analysis(&c.edit.text).has_strike;
+        }
+        let shown = super::cache::display_text(&c.edit);
+        if !shown.contains("~~") {
+            return true;
+        }
         !markup_spans(&shown).into_iter().any(|(_, marks)| marks.has(MarkupStyle::STRIKE))
     }
 }
 
 /// The words of `text` within `range`, without the spaces between them.
-fn words(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
+pub(super) fn words(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, ch) in text[range.clone()].char_indices() {
@@ -155,16 +159,26 @@ const UNSEEN: f32 = 0.01;
 /// starts where the pill does and a picture's `]` taking none (`style` is
 /// the field's text).
 pub(super) fn spans(chips: &[BoxChip], style: TextStyle, exact: bool) -> Vec<Span> {
+    if chips.is_empty() {
+        return Vec::new();
+    }
     if !exact {
         return chips.iter().map(|c| Span::new(c.range.start, c.range.end).size(style.size * LABEL).weight(500.0)).collect();
     }
     let scale = super::art::scale();
-    let mut out = Vec::new();
+    let mut at_lead = None;
+    let mut bracket_lead = None;
+    let mut out = Vec::with_capacity(chips.len() * 3);
     for c in chips {
         let (start, end) = (c.range.start, c.range.end);
         let Some(first) = c.words.first().map(|w| w.start) else { continue };
         let last = c.words.last().map_or(end, |w| w.end);
-        out.push(Span::new(start, first).size(lead_size(c.what.lead(), style, scale)).weight(500.0));
+        let slot = match c.what {
+            Chip::Person { .. } => &mut at_lead,
+            Chip::Picture(_) => &mut bracket_lead,
+        };
+        let lead = *slot.get_or_insert_with(|| lead_size(c.what.lead(), style, scale));
+        out.push(Span::new(start, first).size(lead).weight(500.0));
         out.push(Span::new(first, last).size(style.size * LABEL).weight(500.0));
         if last < end {
             out.push(Span::new(last, end).size(UNSEEN).weight(500.0));
@@ -200,8 +214,10 @@ pub(super) fn keyed(pane: Pane, chips: &[BoxChip], mut field: El) -> El {
 
 /// The chips over the field, in the layer whose top-left is `origin`
 /// (window points, unscrolled), for text of `style` on lines `line` tall.
-pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], origin: [f32; 4], style: TextStyle, line: f32) -> Vec<El> {
-    let exact = s.box_chips_exact(pane);
+pub(super) fn layer(s: &Teams, pane: Pane, chips: &[BoxChip], exact: bool, origin: [f32; 4], style: TextStyle, line: f32) -> Vec<El> {
+    if chips.is_empty() {
+        return Vec::new();
+    }
     let t = Look::current();
     let em = style.size;
     let label = TextStyle::new(em * LABEL, 500.0).lh(em);

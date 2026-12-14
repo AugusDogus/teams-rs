@@ -566,6 +566,12 @@ impl Media {
         (changed, fetch)
     }
 
+    /// A pane may move between windows, so consult the shared registry
+    /// before skipping an empty update from either composer.
+    pub(crate) fn region_empty(&self, region: Region) -> bool {
+        self.in_view.get(&region).is_none_or(Vec::is_empty) && self.anims.region_empty(region)
+    }
+
     /// The pictures `region` shows now, in place of those it showed: kept
     /// whatever the bounds, until it shows others.
     pub fn show(&mut self, region: Region, pics: Vec<Pic>) {

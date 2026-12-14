@@ -840,8 +840,20 @@ impl Teams {
         if composer.sending.is_some() || matches!(composer.context, Context::Edit(_)) {
             return;
         }
-        let words_in_box = composer.text().to_owned();
-        let empty = words_in_box.is_empty();
+        let empty = composer.text().is_empty();
+        let needed = {
+            let model = self.m.read();
+            let inbox = &model.compose.suggested;
+            if empty {
+                inbox.in_box.contains_key(conversation)
+            } else {
+                inbox.displaced.contains_key(conversation)
+            }
+        };
+        if !needed {
+            return;
+        }
+        let words_in_box = self.composer(pane).text().to_owned();
         let mut model = self.m.write();
         let inbox = &mut model.compose.suggested;
         if empty {

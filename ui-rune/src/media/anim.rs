@@ -392,13 +392,21 @@ impl Anims {
         matches!(self.entries.get(pic).map(|a| &a.state), Some(State::Decoding { .. }))
     }
 
+    pub(super) fn region_empty(&self, region: Region) -> bool {
+        !self.in_view.contains_key(&region)
+    }
+
     /// The animations `region` shows now, in place of those it showed: an
     /// idle one among them is decoded again, as is one cut to a box smaller
     /// than a window drawn at a larger scale since wants. Whether one came
     /// into view (to wake a window that isn't drawing).
     pub fn show(&mut self, region: Region, pics: Vec<Pic>, worker: &mut Worker) -> bool {
+        if pics.is_empty() {
+            self.in_view.remove(&region);
+            return false;
+        }
         self.stamp += 1;
-        let before: HashSet<Pic> = self.in_view.values().flatten().cloned().collect();
+        let before: HashSet<&Pic> = self.in_view.values().flatten().collect();
         let frame_box = window_box();
         let mut came = false;
         for pic in &pics {

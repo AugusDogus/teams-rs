@@ -19,6 +19,7 @@
 //! the box says so, and a send it refuses leaves the text where it was.
 
 mod art;
+mod cache;
 mod chips;
 mod emoji;
 mod keys;
@@ -33,8 +34,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use rune::{Mark, MarkRange, TextEdit};
-use teams_core::util::{Mention, image_tokens, mention_spans};
+use rune::TextEdit;
+use teams_core::util::Mention;
 use teams_model::composer::ReplyTo;
 use teams_model::drafts::Drafts;
 use teams_model::send::Outgoing;
@@ -100,6 +101,8 @@ pub struct Composer {
     /// file drag is over (the pane's, the window's): its drop zone shows
     /// while any is.
     pub drop_over: u8,
+    /// Per-composer cached markup, quote, chip and emoji analysis.
+    cache: cache::ComposerCache,
 }
 
 /// What the composer is doing besides writing a new message.
@@ -251,6 +254,7 @@ impl Composer {
     /// Put `text` in the box, the caret at its end, keeping whether the
     /// box has the keyboard.
     pub fn set_text(&mut self, text: &str) {
+        self.cache = cache::ComposerCache::default();
         let focused = self.edit.focused;
         self.edit = TextEdit::new(text);
         self.edit.focused = focused;
@@ -343,18 +347,16 @@ impl Teams {
     pub fn restyle_composer(&mut self, pane: Pane) {
         let rich = self.composer_rich();
         let c = &mut self.ui.composer[pane.ix()];
-        let marks: Vec<MarkRange> = if rich {
-            let text = &c.edit.text;
-            let mut marks: Vec<MarkRange> =
-                mention_spans(text, &c.mentions).into_iter().map(|(range, ix)| MarkRange::new(range, Mark::Pill(format!("mention:{}", c.mentions[ix].mri)))).collect();
-            marks.extend(image_tokens(text).into_iter().map(|(range, n)| MarkRange::new(range, Mark::Pill(format!("image:{n}")))));
-            marks.sort_by_key(|m| m.start);
-            marks
+        if rich {
+            let (_, marks) = c.cache.chips_and_marks(&c.edit.text, &c.mentions);
+            if c.edit.marks() != marks.as_ref() {
+                c.edit.set_marks(marks.to_vec());
+            }
         } else {
-            Vec::new()
-        };
-        if c.edit.marks() != marks.as_slice() {
-            c.edit.set_marks(marks);
+            c.cache = cache::ComposerCache::default();
+            if !c.edit.marks().is_empty() {
+                c.edit.set_marks(Vec::new());
+            }
         }
         self.want_box_art(pane);
     }
@@ -472,14 +474,15 @@ impl Teams {
         self.suggestion_words_changed(pane, &conv);
         let c = &self.ui.composer[pane.ix()];
         if !matches!(c.context, Context::Edit(_)) {
-            let text = c.edit.text.clone();
             let reply = match &c.context {
-                Context::Reply(reply) => Some(reply.clone()),
+                Context::Reply(reply) => Some(reply),
                 _ => None,
             };
             let mut model = self.m.write();
-            model.compose.drafts.note(&conv, &text);
-            model.compose.note_reply(&conv, reply);
+            model.compose.drafts.note(&conv, &c.edit.text);
+            if model.compose.draft_replies.get(&conv) != reply {
+                model.compose.note_reply(&conv, reply.cloned());
+            }
         }
     }
 
