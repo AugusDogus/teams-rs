@@ -94,11 +94,12 @@ fn lift(side: f32, base: TextStyle) -> Option<f32> {
 /// that hide the characters, the pictures and the bytes not to copy.
 pub struct Drawn {
     pub text: String,
-    /// For each byte boundary of the run's text, where a range starting
-    /// there starts and where one ending there ends; empty when nothing
-    /// moved.
-    starts: Vec<usize>,
-    ends: Vec<usize>,
+    /// Original byte length of the run's text.
+    src_len: usize,
+    /// Cumulative helper bytes inserted at each source byte boundary
+    /// `(src_pos, total_added)`, strictly increasing in `src_pos`; empty when
+    /// nothing moved.
+    shifts: Vec<(usize, usize)>,
     pub spans: Vec<Span>,
     /// Each picture: the byte it is drawn before, its pixels (none yet
     /// while its art is on its way), its side.
@@ -109,24 +110,53 @@ pub struct Drawn {
 impl Drawn {
     /// `range` of the run's text, where it is drawn.
     pub fn range(&self, range: Range<usize>) -> Range<usize> {
-        if self.starts.is_empty() {
+        if self.shifts.is_empty() {
             return range;
         }
-        let at = |v: &[usize], i: usize| v.get(i).copied().unwrap_or(self.text.len());
-        at(&self.starts, range.start)..at(&self.ends, range.end)
+        self.map_start(range.start)..self.map_end(range.end)
+    }
+
+    fn map_start(&self, i: usize) -> usize {
+        if i > self.src_len {
+            return self.text.len();
+        }
+        let idx = self.shifts.partition_point(|&(pos, _)| pos <= i);
+        let delta = idx.checked_sub(1).map_or(0, |j| self.shifts[j].1);
+        i + delta
+    }
+
+    fn map_end(&self, i: usize) -> usize {
+        if i > self.src_len {
+            return self.text.len();
+        }
+        let idx = self.shifts.partition_point(|&(pos, _)| pos < i);
+        let delta = idx.checked_sub(1).map_or(0, |j| self.shifts[j].1);
+        i + delta
     }
 
     /// `e`, the drawn text's element, with its pictures (a blank room for
     /// one whose art hasn't come) and the bytes it doesn't copy.
-    pub fn apply(&self, mut e: El) -> El {
-        for (at, pixels, size) in &self.icons {
-            e = e.inline_icon(*at, InlineIcon::image(pixels.clone().unwrap_or_default()).size(*size).gap(0.0));
-        }
-        for r in &self.uncopied {
-            e = e.uncopied(r.clone());
-        }
-        e
+    pub fn apply(&self, e: El) -> El {
+        apply_parts(e, self.icons.iter().cloned(), self.uncopied.iter().cloned())
     }
+
+    pub(crate) fn into_parts(self) -> (String, Vec<Span>, Vec<(usize, Option<Pixels>, f32)>, Vec<Range<usize>>) {
+        (self.text, self.spans, self.icons, self.uncopied)
+    }
+}
+
+pub(crate) fn apply_parts(
+    mut e: El,
+    icons: impl IntoIterator<Item = (usize, Option<Pixels>, f32)>,
+    uncopied: impl IntoIterator<Item = Range<usize>>,
+) -> El {
+    for (at, pixels, size) in icons {
+        e = e.inline_icon(at, InlineIcon::image(pixels.unwrap_or_default()).size(size).gap(0.0));
+    }
+    for r in uncopied {
+        e = e.uncopied(r);
+    }
+    e
 }
 
 /// `text`, drawn in `base`, with the pictures of `emoji` (ranges of it,
@@ -136,16 +166,6 @@ impl Drawn {
 /// helpers that let a line end on either side of it ([`BEFORE`],
 /// [`AFTER`]).
 pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], base: TextStyle, pixels: impl Fn(&EmojiArt) -> Option<Pixels>) -> Drawn {
-    /// `text[from..to]` drawn as it is: where each boundary after `from`
-    /// went (`from`'s own is set).
-    fn plain(text: &str, out: &mut String, starts: &mut [usize], ends: &mut [usize], from: usize, to: usize) {
-        let base = out.len();
-        out.push_str(&text[from..to]);
-        for i in from + 1..=to {
-            starts[i] = base + (i - from);
-            ends[i] = starts[i];
-        }
-    }
     /// `helper` pushed unseen, at no width, not copied.
     fn hidden(helper: &str, size: Option<f32>, out: &mut String, spans: &mut Vec<Span>, uncopied: &mut Vec<Range<usize>>) {
         let at = out.len();
@@ -160,33 +180,43 @@ pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], base: TextStyl
             _ => uncopied.push(at..out.len()),
         }
     }
-    let shown: Vec<(Range<usize>, &EmojiArt, f32)> = emoji
-        .iter()
-        .filter(|(r, _, _)| r.start < r.end && r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
-        .cloned()
-        .collect();
-    if shown.is_empty() {
-        return Drawn { text: text.to_owned(), starts: Vec::new(), ends: Vec::new(), spans: Vec::new(), icons: Vec::new(), uncopied: Vec::new() };
+    fn record_shift(shifts: &mut Vec<(usize, usize)>, pos: usize, total_added: usize) {
+        match shifts.last_mut() {
+            Some((last_pos, last_total)) if *last_pos == pos => *last_total = total_added,
+            _ => shifts.push((pos, total_added)),
+        }
     }
-    let mut out = String::with_capacity(text.len() + shown.len() * 12);
-    let (mut starts, mut ends) = (vec![0; text.len() + 1], vec![0; text.len() + 1]);
-    let (mut spans, mut icons, mut uncopied) = (Vec::new(), Vec::new(), Vec::<Range<usize>>::new());
+    let is_valid = |r: &Range<usize>| r.start < r.end && r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+    let shown_count = emoji.iter().filter(|(r, _, _)| is_valid(r)).count();
+    if shown_count == 0 {
+        return Drawn {
+            text: text.to_owned(),
+            src_len: text.len(),
+            shifts: Vec::new(),
+            spans: Vec::new(),
+            icons: Vec::new(),
+            uncopied: Vec::new(),
+        };
+    }
+    let mut out = String::with_capacity(text.len() + shown_count * 12);
+    let mut shifts = Vec::with_capacity(shown_count * 2);
+    let (mut spans, mut icons, mut uncopied) = (Vec::with_capacity(shown_count * 3), Vec::with_capacity(shown_count), Vec::<Range<usize>>::new());
     let mut at = 0;
     // Where the last picture's helpers after it ended, in the run's text.
     let mut parted = None;
-    for (r, art, size) in &shown {
+    for (r, art, size) in emoji.iter().filter(|(r, _, _)| is_valid(r)) {
         if r.start < at {
             continue;
         }
-        plain(text, &mut out, &mut starts, &mut ends, at, r.start);
+        out.push_str(&text[at..r.start]);
         if parted != Some(r.start) && text[..r.start].chars().next_back().is_some_and(|c| !spacing(c)) {
             hidden(BEFORE, Some(NO_WIDTH), &mut out, &mut spans, &mut uncopied);
             // A range starting with the emoji starts after it; one ending
             // before the emoji ends before it.
-            starts[r.start] = out.len();
+            record_shift(&mut shifts, r.start, out.len() - r.start);
         }
         let icon_at = out.len();
-        plain(text, &mut out, &mut starts, &mut ends, r.start, r.end);
+        out.push_str(&text[r.start..r.end]);
         spans.push(Span::new(icon_at, out.len()).size(NO_WIDTH).color(Color::TRANSPARENT));
         hidden(CENTRE, lift(*size, base), &mut out, &mut spans, &mut uncopied);
         if text[r.end..].chars().next().is_some_and(|c| !spacing(c)) {
@@ -195,12 +225,12 @@ pub fn draw(text: &str, emoji: &[(Range<usize>, &EmojiArt, f32)], base: TextStyl
         }
         // A range ending with the emoji ends before its helpers; one
         // starting after it, after them.
-        starts[r.end] = out.len();
+        record_shift(&mut shifts, r.end, out.len() - r.end);
         icons.push((icon_at, pixels(art), *size));
         at = r.end;
     }
-    plain(text, &mut out, &mut starts, &mut ends, at, text.len());
-    Drawn { text: out, starts, ends, spans, icons, uncopied }
+    out.push_str(&text[at..]);
+    Drawn { text: out, src_len: text.len(), shifts, spans, icons, uncopied }
 }
 
 /// The emoji marks of `marks` within `window`, made ranges of the window.
@@ -376,5 +406,27 @@ mod tests {
         let quote = TextStyle::new(12.0, 400.0).lh(18.0);
         let lines = lines_of(&draw("hi 🙂 ok", &[(3..7, &art, 20.0)], quote, art_but("")), quote);
         assert!(matches!(lines.as_slice(), [Some(l)] if (l - 20.0).abs() < 1e-3), "{lines:?}");
+    }
+
+    #[test]
+    fn shift_mapping_matches_boundaries_across_long_runs_and_bounds() {
+        let art = smile();
+        let prefix = "a".repeat(256);
+        let text = format!("{prefix}🙂mid🙂tail");
+        let e1 = prefix.len()..prefix.len() + 4;
+        let e2 = e1.end + 3..e1.end + 7;
+        let d = draw(&text, &[(e1.clone(), &art, 20.0), (e2.clone(), &art, 20.0)], BASE, art_but(""));
+        // Prefix before first emoji keeps 0..256 (ends before BEFORE helper).
+        assert_eq!(d.range(0..e1.start), 0..e1.start);
+        // First emoji starts after BEFORE (+3).
+        assert_eq!(d.range(e1.clone()), e1.start + 3..e1.end + 3);
+        // "mid" starts after first emoji's CENTRE+AFTER (+3+9 = +12) and ends before second's BEFORE.
+        assert_eq!(d.range(e1.end..e2.start), e1.end + 12..e2.start + 12);
+        // Second emoji starts after BEFORE (+15).
+        assert_eq!(d.range(e2.clone()), e2.start + 15..e2.end + 15);
+        // "tail" starts after second's CENTRE+AFTER (+24) to drawn end.
+        assert_eq!(d.range(e2.end..text.len()), e2.end + 24..d.text.len());
+        // Out-of-bounds end clamps to drawn text length.
+        assert_eq!(d.range(0..text.len() + 10), 0..d.text.len());
     }
 }

@@ -137,27 +137,52 @@ fn link_at(boxes: &[(LinkBox, String)], x: f32, y: f32) -> Option<&str> {
     boxes.iter().find(|(b, _)| b.contains(x, y)).map(|(_, href)| href.as_str())
 }
 
+/// Precomputed character boundaries of a link in the drawn text, so the text
+/// string can be moved into `rune::rich` without cloning.
+pub struct LinkTarget<'a> {
+    index: usize,
+    range: Range<usize>,
+    first_end: usize,
+    last_start: usize,
+    href: &'a str,
+}
+
+/// Extract the first/last character boundaries of each link in `text`.
+pub fn link_targets<'a>(text: &str, links: &[(Range<usize>, &'a str)]) -> Vec<LinkTarget<'a>> {
+    links
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (range, href))| {
+            let slice = text.get(range.clone())?;
+            let first_end = range.start + slice.chars().next()?.len_utf8();
+            let last_start = range.end - slice.chars().next_back()?.len_utf8();
+            Some(LinkTarget { index, range: range.clone(), first_end, last_start, href })
+        })
+        .collect()
+}
+
 /// The text `e` (`len` bytes, its links `links` by their drawn ranges and
 /// targets), a message's in `pane`, saying which link the pointer is over
 /// for a middle click to open; `tag` names it uniquely in the window for
 /// its highlights' keys.
-pub fn opens_on_middle_click(e: El, pane: Pane, tag: &str, len: usize, text: &str, links: &[(Range<usize>, String)]) -> El {
+pub fn opens_on_middle_click(e: El, pane: Pane, tag: &str, len: usize, links: &[LinkTarget<'_>]) -> El {
     let whole = format!("ml:{tag}");
+    let origin = rune::memo::layout(&whole);
     let mut e = e.text_highlight(clear(0..len).key(whole.clone()));
     let mut boxes = Vec::new();
-    let origin = rune::memo::layout(&whole);
-    for (i, (range, href)) in links.iter().enumerate() {
-        let Some(first_end) = text.get(range.clone()).and_then(|t| t.chars().next()).map(|c| range.start + c.len_utf8()) else { continue };
-        let Some(last_start) = text.get(range.clone()).and_then(|t| t.chars().next_back()).map(|c| range.end - c.len_utf8()) else { continue };
-        let keys = [format!("{whole}:{i}"), format!("{whole}:{i}:a"), format!("{whole}:{i}:z")];
+    for target in links {
+        let i = target.index;
+        let k_all = format!("{whole}:{i}");
+        let k_first = format!("{whole}:{i}:a");
+        let k_last = format!("{whole}:{i}:z");
+        let (all, first, last) = (rune::memo::layout(&k_all), rune::memo::layout(&k_first), rune::memo::layout(&k_last));
         e = e
-            .text_highlight(clear(range.clone()).key(keys[0].clone()))
-            .text_highlight(clear(range.start..first_end).key(keys[1].clone()))
-            .text_highlight(clear(last_start..range.end).key(keys[2].clone()));
-        let rects: Vec<Option<[f32; 4]>> = keys.iter().map(|k| rune::memo::layout(k)).collect();
-        if let (Some(o), Some(all), Some(first), Some(last)) = (origin, rects[0], rects[1], rects[2]) {
+            .text_highlight(clear(target.range.clone()).key(k_all))
+            .text_highlight(clear(target.range.start..target.first_end).key(k_first))
+            .text_highlight(clear(target.last_start..target.range.end).key(k_last));
+        if let (Some(o), Some(all), Some(first), Some(last)) = (origin, all, first, last) {
             let local = |r: [f32; 4]| [r[0] - o[0], r[1] - o[1], r[0] + r[2] - o[0], r[1] + r[3] - o[1]];
-            boxes.push((LinkBox { all: local(all), first: local(first), last: local(last) }, href.clone()));
+            boxes.push((LinkBox { all: local(all), first: local(first), last: local(last) }, target.href.to_owned()));
         }
     }
     // The text's height says whether it is one line: a link's address is
@@ -222,5 +247,14 @@ mod tests {
         assert!(b.contains(10.0, 50.0) && !b.contains(31.0, 50.0), "the last line to its last character");
         let one = LinkBox { all: [10.0, 0.0, 40.0, 20.0], first: [10.0, 0.0, 16.0, 20.0], last: [34.0, 0.0, 40.0, 20.0] };
         assert!(one.contains(20.0, 10.0) && !one.contains(41.0, 10.0) && !one.contains(9.0, 10.0));
+    }
+
+    #[test]
+    fn link_targets_preserve_indices_and_utf8_char_boundaries() {
+        let text = "see café and ok";
+        let targets = super::link_targets(text, &[(4..9, "https://larkspur.example/a"), (9..9, "https://larkspur.example/empty"), (14..16, "https://larkspur.example/b")]);
+        assert_eq!(targets.len(), 2);
+        assert_eq!((targets[0].index, targets[0].first_end, targets[0].last_start, targets[0].href), (0, 5, 7, "https://larkspur.example/a"));
+        assert_eq!((targets[1].index, targets[1].first_end, targets[1].last_start, targets[1].href), (2, 15, 15, "https://larkspur.example/b"));
     }
 }

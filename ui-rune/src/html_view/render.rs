@@ -356,19 +356,36 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
     let accent = look.accent_text;
     let src = &inline.text[window.clone()];
     // Without a place to have their art from, emoji are their characters.
-    let in_window = if cx.art.is_some() { emoji::in_window(&inline.marks, &window) } else { Vec::new() };
-    let drawn = emoji::draw(src, &in_window, style, |art| cx.art.and_then(|a| a.pixels(art)));
-    let mut spans = Vec::with_capacity(inline.marks.len() + drawn.spans.len());
+    let drawn = if cx.art.is_some() && inline.marks.iter().any(|(_, m)| matches!(m, Mark::Emoji(..))) {
+        let in_window = emoji::in_window(&inline.marks, &window);
+        if in_window.is_empty() {
+            None
+        } else {
+            Some(emoji::draw(src, &in_window, style, |art| cx.art.and_then(|a| a.pixels(art))))
+        }
+    } else {
+        None
+    };
+    let mut spans = Vec::with_capacity(inline.marks.len() + drawn.as_ref().map_or(0, |d| d.spans.len()));
     let mut strikes = Vec::new();
     let mut links = Vec::new();
     // Each link's drawn bytes and target, for a middle click.
-    let mut targets: Vec<(Range<usize>, String)> = Vec::new();
+    let mut targets: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut mention_tone: Option<Color> = None;
     for (range, mark) in &inline.marks {
+        // Drawn by `emoji::draw`, whose spans go last.
+        if matches!(mark, Mark::Emoji(..)) {
+            continue;
+        }
         let (start, end) = (range.start.max(window.start), range.end.min(window.end));
         if start >= end {
             continue;
         }
-        let drawn_at = drawn.range(start - window.start..end - window.start);
+        let rel = start - window.start..end - window.start;
+        let drawn_at = match &drawn {
+            Some(d) => d.range(rel),
+            None => rel,
+        };
         let (start, end) = (drawn_at.start, drawn_at.end);
         let span = Span::new(start, end);
         let span = match mark {
@@ -384,31 +401,40 @@ fn marked(inline: &Inline, window: Range<usize>, style: TextStyle, color: Color,
             Mark::Code => span.color(look.code_text).bg(look.code_bg, 2.0),
             Mark::Link(href) => {
                 links.push(Link::new(start..end, href.clone()));
-                targets.push((start..end, href.clone()));
+                targets.push((start..end, href.as_str()));
                 span.color(accent).underline(accent)
             }
             // One of the reader keeps the text's own colour, on a box in
             // the mention's tone (the GPUI app's "#me" chip); the rest are
             // the name in that tone, with no box.
             Mark::Mention(_) => {
-                let tone = look.chip_ink(teams_model::theme::chip::Kind::Mention, color);
+                let tone = *mention_tone.get_or_insert_with(|| look.chip_ink(teams_model::theme::chip::Kind::Mention, color));
                 let ours = inline.text.get(range.clone()).is_some_and(|name| is_own_mention(name, &cx.me));
                 if ours { span.weight(500.0).color(color).bg(tone.alpha(OWN_MENTION), 2.0) } else { span.weight(500.0).color(tone) }
             }
             Mark::Highlight(rgb) => span.bg(crate::look::color(Rgba::hex(rgb.unwrap_or(MARK_DEFAULT))), 0.0),
             Mark::Red => span.color(look.danger),
-            // Drawn by `emoji::draw`, whose spans go last.
             Mark::Emoji(..) => continue,
         };
         spans.push(span);
     }
-    spans.extend(drawn.spans.iter().cloned());
     let has_links = !links.is_empty();
-    let mut e = drawn.apply(rich(drawn.text.clone(), spans).font(style).color(color).strikes(strikes)).key(key.to_owned());
-    if let Some(LinkMenuOf::Message(pane, id)) = &cx.menu
+    let (drawn_text, drawn_spans, icons, uncopied) = match drawn {
+        Some(d) => d.into_parts(),
+        None => (src.to_owned(), Vec::new(), Vec::new(), Vec::new()),
+    };
+    spans.extend(drawn_spans);
+    let middle_links = if let Some(LinkMenuOf::Message(..)) = &cx.menu
         && has_links
     {
-        e = super::middle::opens_on_middle_click(e, *pane, &format!("{}:{id}:{key}", pane.key()), drawn.text.len(), &drawn.text, &targets);
+        Some(super::middle::link_targets(&drawn_text, &targets))
+    } else {
+        None
+    };
+    let text_len = drawn_text.len();
+    let mut e = emoji::apply_parts(rich(drawn_text, spans).font(style).color(color).strikes(strikes), icons, uncopied).key(key.to_owned());
+    if let (Some(LinkMenuOf::Message(pane, id)), Some(middle_links)) = (&cx.menu, middle_links) {
+        e = super::middle::opens_on_middle_click(e, *pane, &format!("{}:{id}:{key}", pane.key()), text_len, &middle_links);
     }
     for link in links {
         e = e.link(link);
@@ -456,8 +482,12 @@ pub fn own_mentions(html: &str, me: &str) -> Vec<String> {
             }
         }
     }
+    let me = me.trim();
+    if me.is_empty() || (!html.contains("mention:") && !html.contains("schema.skype.com/Mention")) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    walk(&super::parse(html), me.trim(), &mut out);
+    walk(&super::parse(html), me, &mut out);
     out
 }
 
@@ -466,18 +496,25 @@ pub fn own_mentions(html: &str, me: &str) -> Vec<String> {
 /// pictures (`emoji_to_fluent`), the rest its words, in `style` and
 /// `color`, keyed `key`, selectable.
 pub fn plain(text: &str, style: TextStyle, color: Color, key: &str, look: &Look, art: Art) -> El {
-    let html = teams_model::html::emoji_to_fluent(&teams_model::html::escape_text(text));
-    let inline = match super::parse(&html).into_iter().next() {
-        Some(Block::Para(inline)) => inline,
-        _ => Inline { text: text.to_owned(), marks: Vec::new() },
-    };
+    let inline = super::parse::plain_inline(text);
     let cx = Ctx::new(look, color, key).emoji_art(art);
     marked(&inline, 0..inline.text.len(), style, color, &cx, key)
 }
 
 /// The emoji pictures [`plain`] draws `text` with, for the row to want.
 pub fn plain_emoji(text: &str) -> Vec<super::EmojiArt> {
-    super::parse::emoji_in(&teams_model::html::emoji_to_fluent(&teams_model::html::escape_text(text)))
+    let mut out = Vec::new();
+    teams_model::html::scan_text_emoji(text, |_, _, key| {
+        let (base, _) = teams_model::html::split_tone(key);
+        if base.is_empty() || base.starts_with('/') {
+            return;
+        }
+        let art = super::EmojiArt::Emoticon(teams_model::html::emoticon_asset_url(key, "20_f"));
+        if !out.contains(&art) {
+            out.push(art);
+        }
+    });
+    out
 }
 
 /// A run with mentions in streamer mode, as the GPUI app's
@@ -547,5 +584,18 @@ mod tests {
         let mut out = Vec::new();
         words("ask  them", 0..9, &mut out);
         assert_eq!(out, vec![(0..4, false), (4..5, false), (5..9, false)]);
+    }
+
+    #[test]
+    fn own_mentions_skips_plain_html_and_finds_matching_mentions() {
+        assert!(own_mentions("<p>plain text without mentions</p>", "Theo Hartley").is_empty());
+        assert_eq!(
+            own_mentions(r#"<p><a href="mention:0">Theo Hartley</a> and <a href="mention:1">Clara Whitmore</a></p>"#, "Theo Hartley"),
+            vec!["Theo Hartley".to_owned()]
+        );
+        assert_eq!(
+            own_mentions(r#"<p><span itemtype="http://schema.skype.com/Mention" itemid="0">Theo Hartley</span></p>"#, "Theo Hartley"),
+            vec!["Theo Hartley".to_owned()]
+        );
     }
 }
