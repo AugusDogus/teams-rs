@@ -64,6 +64,46 @@ fn playing(at: Duration) -> (Runtime<Teams>, FakeClock) {
 }
 
 #[test]
+fn the_recording_controls_and_transcript_fit_together_on_resize() {
+    let (mut rt, _clock) = playing(Duration::from_secs(4));
+    for width in [720.0, 1100.0] {
+        rt.set_viewport((width, 480.0), 1.0);
+        settle(&mut rt);
+        let controls = element(&rt, "video-controls").rect;
+        let transcript = element(&rt, "rec-transcript").rect;
+        let slider = element(&rt, "video-scrub").rect;
+        let volume = element(&rt, "video-volume").rect;
+        assert!(slider[2] > 16.0 && volume[0] + volume[2] <= controls[0] + controls[2]);
+        assert!(transcript[3] > 100.0);
+        if width == 720.0 {
+            assert!(controls[1] + controls[3] <= transcript[1]);
+        } else {
+            assert!(controls[0] + controls[2] <= transcript[0]);
+        }
+    }
+}
+
+#[test]
+fn a_narrow_recording_scrolls_to_the_last_participant() {
+    let (mut rt, _clock) = playing(Duration::from_secs(4));
+    rt.update(|s, _| {
+        let e = s.ui.recordings.entries.iter_mut().find(|e| e.id == DESIGN).unwrap();
+        e.participants.extend(["Felix Calder", "Julian Ashford", "Nora Ellison", "Henry Langford"].map(str::to_owned));
+    });
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    let last = element(&rt, "rec-tile-6");
+    assert!(last.visible[2] < last.rect[2]);
+    let [x, y, w, h] = element(&rt, "rec-strip").rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.wheel_event(rune::WheelEvent::new(-400.0, 0.0).at(x, y));
+    settle(&mut rt);
+    let last = element(&rt, "rec-tile-6");
+    assert!((last.visible[2] - last.rect[2]).abs() < 0.5);
+}
+
+#[test]
 fn the_recordings_default_to_a_list_and_can_switch_to_cards() {
     let mut rt = shown(recordings());
     assert!(rt.find("recordings-list").is_some());

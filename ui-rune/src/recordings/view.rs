@@ -306,37 +306,49 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             header.child(Button::new(action).variant(variant).control_size(ControlSize::Large).on_press(move |s: &mut Teams| s.transcribe_recording(&id)).build(k).key("rec-transcribe"))
         }
     };
+    // Keep the scrubber and volume reachable beside a long transcript.
+    // Below the two panes' minimum width, put the transcript under the player.
+    let stacked = width < 680.0;
     let transcript_w = (width * 0.4).clamp(320.0, 620.0);
+    let player_w = if stacked { width } else { width - transcript_w - 1.0 };
     let player = s.recording_player(&e.id);
     let at = s.recording_at(&e.id);
     // The stage, as the call's: the shared screen when there was one by
     // now, over the tiles (a strip under it, a grid without).
     let share = player.filter(|v| v.shown.pictured);
     let tiles = s.recording_tiles(e, at);
-    let layout = Layout::new(tiles.len(), share.is_some(), Some(width - transcript_w - 48.0));
-    let mut stage = col().key("rec-stage").w_full().grow(1.0).min_h(0.0).clip_rounded(0.0).center().gap(16.0).padding(24.0);
+    let padding = if stacked { 8.0 } else { 24.0 };
+    let layout = Layout::new(tiles.len(), stacked || share.is_some(), Some(player_w - 2.0 * padding));
+    let mut stage = col().key("rec-stage").w_full().grow(1.0).min_h(0.0).clip_soft(0.0).center().gap(16.0).padding(padding);
     if let Some(v) = share {
         stage = stage.child(col().w_full().grow(1.0).min_h(0.0).child(el().key("rec-share").role("image").w_full().h_full().native_surface(&v.surface, SurfaceFit::Fit)));
     }
     let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
-    stage = stage.child(grid(tiles, layout.cols)).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
+    let grid = grid(tiles, layout.cols);
+    let tiles = if layout.small { col().key("rec-strip").w_full().scroll_x().child(grid) } else { grid };
+    stage = stage.child(tiles).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
         (None, Some((_, why))) => col().px(18.0).py(12.0).child(text(format!("Cannot play this recording: {why}")).key("rec-error").font(NOTE).color(t.danger).wrap().w_full()),
         (None, None) => col(),
     };
-    let left = col().grow(1.0).min_w(0.0).h_full().child(stage).child(controls);
+    let left = col().grow(1.0).min_w(0.0).min_h(0.0).child(stage).child(controls);
     let right = col()
         .key("rec-transcript")
-        .w(transcript_w)
-        .h_full()
+        .min_h(0.0)
         .child(crate::scrollbar::framed(
             s,
             crate::scrollbar::Surface::RecordingTranscript,
             col().w_full().grow(1.0).min_h(0.0),
             col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)),
         ));
-    let body = row().w_full().grow(1.0).min_h(0.0).child(left).child(el().w(1.0).h_full().fill(k.c.border_muted)).child(right);
+    let rule = el().fill(k.c.border_muted);
+    let body = if stacked {
+        col().child(left.w_full()).child(rule.w_full().h(1.0)).child(right.w_full().grow(1.0))
+    } else {
+        row().child(left.h_full()).child(rule.w(1.0).h_full()).child(right.w(transcript_w).h_full())
+    };
+    let body = body.w_full().grow(1.0).min_h(0.0);
     col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(body)
 }
 
