@@ -4,16 +4,32 @@ use std::sync::Arc;
 use rune_update::apply::parse_linux_apply_argv;
 use rune_update::engine::UpdateEngine;
 use rune_update::hooks::DefaultHooks;
-use rune_update::linux::{self, InstallKind, Linux, LinuxUpdateConfig, receipt};
+use rune_update::linux::{self, InstallKind, Linux, LinuxUpdateConfig, appimage, receipt};
+use rune_update::linux::receipt::StagedKind;
 use rune_update::platform::Platform;
 
 pub(super) fn platform(exe: &Path, engine: Arc<UpdateEngine>) -> Option<Arc<dyn Platform>> {
-    if !owned(exe.parent()?.parent()?) {
-        return None;
-    }
     let cfg = LinuxUpdateConfig::from_updater(engine.config());
     let backend = Linux::with_engine(exe, cfg, engine, Arc::new(DefaultHooks))?;
-    matches!(backend.install_kind(), InstallKind::UnpackedInPlace { .. }).then(|| Arc::new(backend) as Arc<dyn Platform>)
+    match backend.install_kind() {
+        InstallKind::AppImageInPlace { path, .. } if running_image(exe, path) => Some(Arc::new(backend)),
+        InstallKind::UnpackedInPlace { root, .. } if owned(root) => Some(Arc::new(backend)),
+        _ => None,
+    }
+}
+
+// An unrelated AppImage (for example a terminal) can pass its environment
+// to a loose Teams executable. Only replace the image we launched from.
+fn running_image(exe: &Path, dest: &Path) -> bool {
+    let dir = std::env::var_os("APPDIR");
+    let image = std::env::var_os("APPIMAGE");
+    from_image(exe, dest, dir.as_deref().map(Path::new), image.as_deref().map(Path::new))
+        && appimage::validate_appimage_header(dest).is_ok()
+}
+
+fn from_image(exe: &Path, dest: &Path, dir: Option<&Path>, image: Option<&Path>) -> bool {
+    image == Some(dest) && dest.is_absolute()
+        && dir.is_some_and(|root| root.is_absolute() && exe == root.join("usr/bin").join(super::APP))
 }
 
 // A swap replaces the whole tree. Refuse unexpected files, including
@@ -43,15 +59,20 @@ pub(super) fn early() {
         std::process::exit(2);
     };
     let cfg = LinuxUpdateConfig::from_updater(&super::config(updates.clone()));
-    if args.relaunch
-        || !args.unpacked
-        || args.wait == 0
-        || args.bin_name != super::APP
-        || args.updates != updates
-        || !owned(&args.dest)
-        || exe != args.dest.join("bin").join(super::APP)
+    let kind = if args.unpacked {
+        if args.bin_name != super::APP || exe != args.dest.join("bin").join(super::APP) || !owned(&args.dest) {
+            std::process::exit(2);
+        }
+        StagedKind::Unpacked
+    } else {
+        if !args.bin_name.is_empty() || !running_image(&exe, &args.dest) {
+            std::process::exit(2);
+        }
+        StagedKind::AppImage
+    };
+    if args.relaunch || args.wait == 0 || args.updates != updates
         || !receipt::read_staged_receipt(&updates).is_some_and(|stage| {
-            stage.kind == receipt::StagedKind::Unpacked
+            stage.kind == kind
                 && stage.version == args.version
                 && stage.sha256 == args.sha256
                 && stage.ready_dir(&updates).as_ref() == Some(&args.ready_dir)
@@ -67,6 +88,18 @@ pub(super) fn early() {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn appimage_updates_only_target_the_launching_image() {
+        let root = Path::new("/tmp/mounted image");
+        let image = Path::new("/home/user/My Teams.AppImage");
+        let exe = root.join("usr/bin/teams");
+        assert!(from_image(&exe, image, Some(root), Some(image)));
+        assert!(!from_image(&exe, image, None, Some(image)));
+        assert!(!from_image(&exe, image, Some(root), None));
+        assert!(!from_image(&exe, Path::new("/home/user/other"), Some(root), Some(image)));
+        assert!(!from_image(Path::new("/opt/teams/bin/teams"), image, Some(root), Some(image)));
+    }
 
     #[test]
     fn unexpected_files_prevent_whole_directory_replacement() {
