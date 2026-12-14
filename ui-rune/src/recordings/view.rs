@@ -325,11 +325,20 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
     }
     let tiles: Vec<El> = tiles.iter().enumerate().map(|(n, tile)| tile_view(s, n, tile, &layout, t)).collect();
     let grid = grid(tiles, layout.cols);
-    let tiles = if layout.small { col().key("rec-strip").w_full().scroll_x().child(grid) } else { grid };
+    let tiles = if layout.small {
+        rune_kit::ScrollOverflow::new("rec-strip", col().w_full().scroll_x().child(grid)).fill(t.canvas).build(k).w_full()
+    } else {
+        grid
+    };
     stage = stage.child(tiles).on_press(|s: &mut Teams| s.toggle_video()).cursor(rune::Cursor::Default);
     let controls = match (player, &r.player_error) {
         (Some(v), _) => crate::video::controls(v.controls_state(), false, s.m.read().prefs.video_volume, t),
-        (None, Some((_, why))) => col().px(18.0).py(12.0).child(text(format!("Cannot play this recording: {why}")).key("rec-error").font(NOTE).color(t.danger).wrap().w_full()),
+        (None, Some((_, why))) => {
+            let message = format!("Cannot play this recording: {why}");
+            let copy = rune_kit::CopyButton::new(&message).label("Copy playback error").help("Copy playback error")
+                .control_size(ControlSize::Small).build(k).key("rec-error-copy");
+            crate::notice::dialog_error(&message, "rec-error", t).trailing(copy).build(k)
+        },
         (None, None) => col(),
     };
     let left = col().grow(1.0).min_w(0.0).min_h(0.0).child(stage).child(controls);
@@ -358,7 +367,7 @@ fn transcript(s: &Teams, e: &Entry, progress: Option<&Progress>, t: &Look) -> El
     let line = |what: String, color: Color| text(what).font(NOTE).color(color).wrap().w_full();
     let current = s.recording_cue(&e.id);
     match (s.ui.recordings.transcripts.get(&e.id), progress) {
-        (_, Some(Progress::Failed(why))) => list = list.child(line(why.clone(), t.danger)),
+        (_, Some(Progress::Failed(why))) => list = list.child(crate::notice::error_callout(why, "rec-transcript-error", "rec-transcript-copy", t)),
         (Some(cues), _) if cues.is_empty() => list = list.child(line("Nothing was said that the model could make out.".to_owned(), t.tertiary)),
         (Some(cues), _) => {
             for (n, cue) in cues.iter().enumerate() {
@@ -378,16 +387,20 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
     let ms = super::cue_ms(&cue.start);
     // The name and time play from this line, the time turning accent
     // under the pointer to say so; the words stay selectable.
-    let mut seek = row()
-        .key(format!("rec-seek-{n}"))
+    let heading = row().shrink().min_w(0.0)
         .gap(8.0)
         .items_end()
-        .hover_group()
-        .child(t.name(&name).font(SPEAKER).color(t.text))
+        .child(t.name(&name).font(SPEAKER).color(t.text).truncate().shrink().min_w(0.0))
         .child(text(&cue.start).key("cue-time").font(CUE_TIME).color(if lit { t.accent_text } else { t.ghost }).group_color(t.accent_text));
-    if let Some(ms) = ms {
-        seek = seek.on_press(move |s: &mut Teams| s.play_video_from(ms));
-    }
+    let seek = if let Some(ms) = ms {
+        Button::new(format!("Play from {}, {}", cue.start, t.shown(&name)))
+            .variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small)
+            .press_on_return(true).label_with(move |_, _| heading)
+            .on_press(move |s: &mut Teams| s.play_video_from(ms))
+            .build(&t.kit).key(format!("rec-seek-{n}")).hover_group().shrink().min_w(0.0)
+    } else {
+        heading
+    };
     let mut r = row()
         .key(format!("rec-cue-{n}"))
         .w_full()
@@ -403,7 +416,7 @@ fn cue_row(s: &Teams, n: usize, cue: &teams_core::util::VttCue, lit: bool, t: &L
                 .shrink()
                 .min_w(0.0)
                 .gap(2.0)
-                .child(seek)
+                .child(row().w_full().child(seek))
                 .child(text(&cue.text).font(CUE_TEXT).color(t.secondary).wrap().w_full().selectable(true).selection_color(t.selection)),
         );
     if lit {

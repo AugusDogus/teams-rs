@@ -37,6 +37,7 @@ fn the_card_opens_the_recap_whose_transcript_says_why_it_isnt_there_offline() {
         assert_eq!(rt.state.ui.layers.top(), Some(Layer::Recap), "{part}");
         let r = rt.state.ui.layers.recap.clone().expect("open");
         assert_eq!(r.card.href, RECORDING_URL);
+        assert_eq!(element(&rt, "recap-error-copy").role, "button");
         assert!(matches!(r.transcript, Load::Failed(ref why) if why.contains("offline")), "{:?}", r.transcript);
         press(&mut rt, Key::Escape, Mods::default());
         assert!(rt.state.ui.layers.recap.is_none());

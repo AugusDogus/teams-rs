@@ -99,7 +99,7 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
     let rows = layout.rows(tiles.len());
     let mut tiles = tiles.into_iter();
     let grid = col().key("call-grid").gap(TILE_GAP).items_center().children(rows.into_iter().map(|n| row().gap(TILE_GAP).children(tiles.by_ref().take(n).map(|tile| tile_el(s, tile, &layout, t)))));
-    let tiles = if stage.is_some() { strip(s, grid) } else { grid };
+    let tiles = if stage.is_some() { strip(s, grid, t) } else { grid };
     col_.child(tiles)
 }
 
@@ -110,15 +110,15 @@ pub fn view(s: &Teams, call: &ActiveCall, size: [f32; 2], panel_w: f32, t: &Look
 /// vertical viewport, of which the stage has none, so the strip takes
 /// those; mostly sideways ones (Shift's, a trackpad's) it leaves to the
 /// viewport and its momentum.
-fn strip(s: &Teams, grid: El) -> El {
+fn strip(s: &Teams, grid: El, t: &Look) -> El {
     let seen = s.ui.call_here.strip.clone();
-    col()
-        .key("call-strip")
+    let viewport = col()
         .w_full()
         .scroll_x()
         .on_scroll_offset(move |at: ScrollPos| seen.set((at.offset[0], at.max[0])))
         .on_wheel(|s: &mut Teams, e: WheelEvent, tx: &mut Tx| s.strip_wheel(&e, tx))
-        .child(grid)
+        .child(grid);
+    rune_kit::ScrollOverflow::new("call-strip", viewport).fill(t.canvas).build(&t.kit).w_full()
 }
 
 /// One tile, as the GPUI app's `call_tile`.

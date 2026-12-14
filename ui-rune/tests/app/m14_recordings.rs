@@ -101,6 +101,11 @@ fn a_narrow_recording_scrolls_to_the_last_participant() {
     settle(&mut rt);
     let last = element(&rt, "rec-tile-6");
     assert!((last.visible[2] - last.rect[2]).abs() < 0.5);
+    let before = rt.state.recording_player(DESIGN).unwrap().shown.playing;
+    tap(&mut rt, "overflow-start");
+    settle(&mut rt);
+    assert!(element(&rt, "rec-tile-6").rect[0] > last.rect[0]);
+    assert_eq!(rt.state.recording_player(DESIGN).unwrap().shown.playing, before);
 }
 
 #[test]
@@ -190,6 +195,13 @@ fn the_transcript_and_the_tiles_follow_the_players_clock() {
     assert_eq!(lit(&rt), ["Harper Lane"]);
     // A line's time plays from there.
     clock.set(|c| c.playing = false);
+    let seek = element(&rt, "rec-seek-2");
+    assert_eq!(seek.role, "button");
+    assert!(seek.label.as_deref().unwrap().contains("Owen Hale"));
+    rt.update(|_, tx| tx.focus("rec-seek-1", true));
+    ticks(&mut rt, 2);
+    testing::press(&mut rt, rune::Key::Enter, rune::Mods::default());
+    assert_eq!(clock.state().seeks.last().copied(), Some(Duration::from_secs(2)));
     tap(&mut rt, "rec-seek-2");
     let state = clock.state();
     assert_eq!((state.seeks.last().copied(), state.playing), (Some(Duration::from_secs(4)), true));
@@ -226,6 +238,7 @@ fn the_cards_and_the_open_recording_follow_the_transcription_queue() {
     set(&mut rt, Some(Progress::Failed("the speech model didn't come".into())));
     assert!(texts_in(&rt, "rec-transcribe").contains(&"Try again".to_owned()));
     assert!(texts_in(&rt, "rec-transcript").contains(&"the speech model didn't come".to_owned()));
+    assert_eq!(element(&rt, "rec-transcript-copy").role, "button");
     // Written: the transcript is read as the queue lets it go.
     let written = rt.state.ui.recordings.root.join(STANDUP).join("transcript.vtt");
     std::fs::write(&written, "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\n<v Harper Lane>Short one today.</v>\n").unwrap_or_else(|e| panic!("{e}"));
@@ -291,4 +304,21 @@ fn the_synthetic_clip_plays_its_pictures_to_the_surface_as_nv12() {
     assert!((2_900..=3_100).contains(&(player.duration().as_millis() as u64)), "{:?}", player.duration());
     std::thread::sleep(Duration::from_millis(600));
     assert!(player.position() >= Duration::from_millis(300), "the clock moved: {:?}", player.position());
+}
+
+#[test]
+fn long_playback_errors_keep_copy_and_the_transcript_in_reach() {
+    let mut s = recordings();
+    let why = "Could not decode the recording. ".repeat(50);
+    s.open_recording_with(DESIGN, Err(why.clone()));
+    let mut rt = testing::runtime_sized(s, (720.0, 480.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    settle(&mut rt);
+    let copy = element(&rt, "rec-error-copy");
+    assert_eq!(copy.visible, copy.rect);
+    assert!(element(&rt, "rec-transcript").visible[3] > 100.0);
+    tap(&mut rt, "rec-error-copy");
+    let expected = format!("Cannot play this recording: {why}");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected.as_str()));
 }

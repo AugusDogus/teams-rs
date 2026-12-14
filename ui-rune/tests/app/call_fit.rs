@@ -102,6 +102,9 @@ fn a_strip_that_fits_stays_centred_and_one_that_cant_scrolls_sideways() {
     assert!(shown_now.rect[0] + shown_now.rect[2] <= right + 0.5, "scrolled to the last: {:?}", shown_now.rect);
     assert!((shown_now.visible[2] - shown_now.rect[2]).abs() < 0.5, "the last tile whole");
     assert!(tiles(&rt)[0][0] < left - 0.5, "the first gone left");
+    testing::tap(&mut rt, "overflow-start");
+    settle(&mut rt);
+    assert!((tiles(&rt)[0][0] - left).abs() < 0.5);
     assert!(!rt.state.m.read().call.ui.share_view.zoomed(), "the share isn't zoomed by the strip's scroll");
 }
 

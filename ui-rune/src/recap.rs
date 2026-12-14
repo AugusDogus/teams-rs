@@ -284,7 +284,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
     let line = |what: &str, color: Color| text(what).font(look::NOTE).color(color).wrap().w_full();
     match (&r.transcript, s.ui.recaps.transcripts.get(&card.href)) {
         (Load::Loading, _) => list = list.child(line("Loading the transcript…", t.tertiary)),
-        (Load::Failed(why), _) => list = list.child(line(why, t.danger)),
+        (Load::Failed(why), _) => list = list.child(crate::notice::error_callout(why, "recap-error", "recap-error-copy", &t)),
         (Load::Loaded, None) => {}
         (Load::Loaded, Some(cues)) => {
             let shown: Vec<(usize, &VttCue)> = cues.iter().enumerate().filter(|(_, c)| matches(c, &query)).collect();

@@ -317,12 +317,14 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
         .justify_between()
         .child(text(label).font(SMALL).color(look.tertiary))
         .child(copy);
+    let viewport_key = format!("code-scroll-{key}");
     let body = rich(if code.is_empty() { " ".to_owned() } else { code.to_owned() }, spans)
         .key(key)
         .font(style)
         .color(look.code_text)
         .selectable(true)
         .selection_color(look.selection);
+    let viewport = crate::scrollbar::glides(within, col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body)));
     col()
         .w_full()
         .radius(8.0)
@@ -331,7 +333,7 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
         .fill(look.code_bg)
         .child(header)
         .child(rune_kit::Divider::horizontal().build(&look.kit))
-        .child(crate::scrollbar::glides(within, col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body))))
+        .child(rune_kit::ScrollOverflow::new(viewport_key, viewport).fill(look.code_bg).build(&look.kit).w_full())
 }
 
 /// A run of text with its marks: bold, italic, underline and strike;

@@ -279,3 +279,31 @@ fn a_paragraph_with_inline_runs_is_drawn_on_the_lines_it_was_measured_for() {
         }
     }
 }
+
+#[test]
+fn wide_code_pages_sideways_and_keeps_the_full_text_selectable() {
+    let code = "let value = 42; ".repeat(20);
+    let mut rt = drawn(&[&format!("<pre><code>{code}</code></pre>")]);
+    let line = |rt: &rune::Runtime<teams_rune::Teams>| {
+        rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.trim_end() == code.trim_end())).unwrap()
+    };
+    let start = line(&rt);
+    assert!(start.rect[2] > start.visible[2]);
+    testing::tap(&mut rt, "overflow-end");
+    settle(&mut rt);
+    let moved = line(&rt);
+    assert!(moved.rect[0] < start.rect[0] - 50.0);
+    assert_eq!(moved.text, start.text);
+    let [x, y, w, h] = moved.visible;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 80.0, y);
+    rt.frame(1.0 / 60.0);
+    assert!(line(&rt).selected.is_some_and(|word| !word.is_empty() && code.contains(&word)));
+    rt.pointer_up(x + 80.0, y);
+    settle(&mut rt);
+    testing::tap(&mut rt, "overflow-start");
+    settle(&mut rt);
+    assert!((line(&rt).rect[0] - start.rect[0]).abs() < 0.5);
+}
