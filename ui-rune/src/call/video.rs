@@ -463,7 +463,7 @@ impl Pump {
                 continue;
             };
             let size = (bytes.width, bytes.height);
-            let surface = existing.map(|v| v.surface.clone()).unwrap_or_else(NativeSurface::new);
+            let surface = existing.map(|v| v.surface.clone()).unwrap_or_default();
             if let Err(e) = surface.push_bytes(bytes, frame.seq) {
                 log::warn!("video slot {slot}: the surface refused a {}x{} frame: {e}", size.0, size.1);
                 continue;
@@ -502,7 +502,7 @@ impl Pump {
     fn note_frame(&mut self, started: Instant) {
         self.spent += started.elapsed();
         self.pushed += 1;
-        if self.pushed % 300 == 0 {
+        if self.pushed.is_multiple_of(300) {
             log::info!("video: {} frames converted and pushed, {:.2} ms each on average", self.pushed, self.spent.as_secs_f64() * 1000. / self.pushed as f64);
         }
     }
@@ -816,7 +816,7 @@ mod tests {
             let (w, h) = (width as usize, height as usize);
             let c = YuvCoeffs::for_matrix(matrix);
             let mut y = vec![0u8; w * h];
-            for (src, dst) in bgra.chunks_exact(4).zip(y.iter_mut()) {
+            for (src, dst) in bgra.as_chunks::<4>().0.iter().zip(y.iter_mut()) {
                 *dst = c.luma(i32::from(src[2]), i32::from(src[1]), i32::from(src[0]));
             }
             let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));

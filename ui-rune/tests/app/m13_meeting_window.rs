@@ -140,7 +140,7 @@ fn closing_the_meeting_window_leaves_the_call_and_keeps_its_chats_text() {
     assert!(mt.find(&teams_rune::composer::key_path(Pane::Meeting)).is_some(), "the call's chat is the meeting window's");
     mt.update(|s, _| s.composer_mut(Pane::Meeting).set_text("half a thought"));
     // The window's close button.
-    mt.update(|s, tx| windows::meeting_closed(s, tx));
+    mt.update(windows::meeting_closed);
     run_both(&mut rt, &mut mt, 0.2);
     assert_eq!(call.asked().last(), Some(&Asked::Leave), "left: {:?}", call.asked());
     assert!(rt.state.m.read().call.call.is_none());
@@ -153,7 +153,7 @@ fn closing_the_meeting_window_leaves_the_call_and_keeps_its_chats_text() {
     let (main, meeting, dialer) = calls::prejoin_apart();
     let mut rt = main_shown(main);
     let mut mt = meeting_shown(meeting);
-    mt.update(|s, tx| windows::meeting_closed(s, tx));
+    mt.update(windows::meeting_closed);
     run_both(&mut rt, &mut mt, 0.2);
     assert!(rt.state.m.read().call.prejoin.is_none() && dialer.calls().is_empty(), "cancelled");
     assert_eq!(home(&rt), Win::Main);
@@ -221,14 +221,14 @@ fn video_frames_replace_the_pending_tick_but_a_stalled_feed_still_observes_hangu
 fn closing_the_main_window_during_a_call_keeps_the_app_until_the_call_ends() {
     // No call: the app quits, as it always has.
     let mut rt = main_shown(testing::fixtures());
-    rt.update(|s, tx| windows::main_closed(s, tx));
+    rt.update(windows::main_closed);
     assert_eq!(rt.shell_request, Some(Shell::Quit));
 
     // A call in the meeting window: the app goes on.
     let (main, meeting, call) = calls::call_apart(3);
     let mut rt = main_shown(main);
     let mut mt = meeting_shown(meeting);
-    rt.update(|s, tx| windows::main_closed(s, tx));
+    rt.update(windows::main_closed);
     run_both(&mut rt, &mut mt, 0.2);
     assert_ne!(rt.shell_request, Some(Shell::Quit), "running on");
     assert!(rt.state.m.read().windows.main_closed);
@@ -246,7 +246,7 @@ fn closing_the_main_window_during_a_call_keeps_the_app_until_the_call_ends() {
     s.m.write().prefs.meeting_window = false;
     let mut rt = main_shown(s);
     assert_eq!(home(&rt), Win::Main);
-    rt.update(|s, tx| windows::main_closed(s, tx));
+    rt.update(windows::main_closed);
     assert_ne!(rt.shell_request, Some(Shell::Quit));
     settle(&mut rt);
     assert_eq!(home(&rt), Win::Meeting);
@@ -255,7 +255,7 @@ fn closing_the_main_window_during_a_call_keeps_the_app_until_the_call_ends() {
     // Closing the meeting window then leaves the call, and the app quits.
     let meeting = rt.state.meeting_sibling(windows::unattached());
     let mut mt = meeting_shown(meeting);
-    mt.update(|s, tx| windows::meeting_closed(s, tx));
+    mt.update(windows::meeting_closed);
     run_both(&mut rt, &mut mt, 0.2);
     assert!(rt.state.m.read().call.call.is_none(), "left");
     assert!(rt.shell_request == Some(Shell::Quit) || mt.shell_request == Some(Shell::Quit), "quit once the call was left");

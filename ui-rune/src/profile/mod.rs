@@ -182,9 +182,6 @@ impl Teams {
 
 }
 
-/// The presence a card shows: the card's, else what the window knows.
-
-
 /// The card, under the avatar it was opened from.
 pub fn view(s: &Teams, p: &ProfileCard) -> El {
     let model = s.m.read();

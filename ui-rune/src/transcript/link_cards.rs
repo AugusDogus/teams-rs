@@ -9,7 +9,6 @@
 
 use rune::{El, SurfaceFit, TextStyle, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Link};
-use teams_core::util::LinkPreview;
 use teams_model::MessageVm;
 
 use crate::look::Look;
@@ -27,10 +26,11 @@ const SITE: TextStyle = crate::look::CAPTION;
 /// says, and nothing at all where the message's own words already give
 /// that address.
 pub fn cards(pane: Pane, m: &MessageVm, media: &Media, room: f32, known: &[String], t: &Look) -> Vec<El> {
-    m.links.iter().enumerate().filter_map(|(n, link)| card(pane, m, n, link, media, room, known, t)).collect()
+    (0..m.links.len()).filter_map(|n| card(pane, m, n, media, room, known, t)).collect()
 }
 
-fn card(pane: Pane, m: &MessageVm, n: usize, link: &LinkPreview, media: &Media, room: f32, known: &[String], t: &Look) -> Option<El> {
+fn card(pane: Pane, m: &MessageVm, n: usize, media: &Media, room: f32, known: &[String], t: &Look) -> Option<El> {
+    let link = &m.links[n];
     let title = t.scrubbed(known, &link.title);
     let picture = link.picture_url().and_then(|p| media.picture(&Pic::LinkThumb(p)));
     let slim = picture.is_none() && link.description.is_empty();

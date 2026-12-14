@@ -44,10 +44,11 @@ pub fn stage(names: &[&str], avoid: &[&str]) {
             (Ok(a), Ok(b)) => a.len() == b.len(),
             _ => false,
         };
-        if !same {
-            if let Err(e) = std::fs::copy(&from, &to) {
-                println!("cargo:warning=ort dylibs: copying {} to {}: {e}", from.display(), to.display());
-            }
+        if same {
+            continue;
+        }
+        if let Err(e) = std::fs::copy(&from, &to) {
+            println!("cargo:warning=ort dylibs: copying {} to {}: {e}", from.display(), to.display());
         }
     }
 }

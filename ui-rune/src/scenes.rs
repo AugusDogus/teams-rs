@@ -502,7 +502,7 @@ fn stash_scene(open: bool) -> Teams {
     s
 }
 
-pub const SCENES: &[(&str, fn(&mut Teams))] = &[
+pub const SCENES: &[crate::testing::Scene] = &[
     ("team-space", |s| {
         *s = crate::panel_scenes::channel();
         s.m.write().prefs.teams_in_sidebar = Some(false);

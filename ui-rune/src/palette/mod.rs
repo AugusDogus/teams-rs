@@ -21,6 +21,8 @@ use crate::state::{Pane, Teams};
 
 pub use view::view;
 
+type PeopleAnswer = (Vec<Person>, Vec<(String, Profile)>);
+
 /// What the palette is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SearchMode {
@@ -255,7 +257,7 @@ impl Teams {
     /// object id). Their own account heads the list, said to be whose it
     /// is by the directory's record of it, in place of a guest of the
     /// same id. Whether the view changed.
-    pub fn on_people_answer(&mut self, asked: &str, result: anyhow::Result<(Vec<Person>, Vec<(String, Profile)>)>) -> bool {
+    pub fn on_people_answer(&mut self, asked: &str, result: anyhow::Result<PeopleAnswer>) -> bool {
         let p = &mut self.ui.palette;
         if !p.open || p.field.text.trim() != asked {
             return false;
@@ -508,13 +510,13 @@ impl Teams {
                     .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
                     .map(|(key, label)| Item {
                         key: format!("sr-s-{key}"),
-                        leading: Leading::Dot(*key),
+                        leading: Leading::Dot(key),
                         title: (*label).to_owned(),
                         named: false,
                         title_rest: None,
                         subtitle: (current == Some(*key)).then(|| "Current status".to_owned()),
                         trailing: None,
-                        action: Action::SetStatus(*key),
+                        action: Action::SetStatus(key),
                     })
                     .collect();
                 groups.push(Group { label: "Set status", items });

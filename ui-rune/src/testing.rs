@@ -8,6 +8,8 @@ use teams_model::{ChatVm, FolderVm, SidebarSnapshot};
 use crate::services::Cache;
 use crate::state::{Me, Teams};
 
+pub type Scene = (&'static str, fn(&mut Teams));
+
 pub use crate::fixture_art as art;
 pub use crate::panel_scenes::{
     ENGINEERING_GROUP, INCIDENT_POST, INCIDENTS, QUIET_POST, activity, channel, files, files_folder, fixture_drive, fixture_feed, fixture_feed_dated, fixture_followed, fixture_postmortems,
@@ -28,12 +30,13 @@ pub fn runtime(state: Teams) -> Runtime<Teams> {
 
 /// [`runtime`] on a system whose appearance is dark or not.
 pub fn runtime_with(state: Teams, system_dark: bool) -> Runtime<Teams> {
-    runtime_at(state, crate::spec().size, system_dark)
+    let spec = crate::spec();
+    runtime_with_spec(state, spec.size, Env::new(system_dark, 1.0), spec)
 }
 
 /// [`runtime`] in a window `size` points big.
 pub fn runtime_sized(state: Teams, size: (f32, f32)) -> Runtime<Teams> {
-    runtime_at(state, size, true)
+    runtime_with_spec(state, size, Env::new(true, 1.0), crate::spec())
 }
 
 /// `state`, the meeting window's, in a runtime of that window's size, as
@@ -52,21 +55,14 @@ pub fn runtime_of(state: Teams, view: fn(&Teams, &mut rune::Cx<Teams>) -> rune::
 }
 
 /// Every scene `--window meeting --snap --scene` draws, by name.
-pub fn meeting_scenes() -> &'static [(&'static str, fn(&mut Teams))] {
+pub fn meeting_scenes() -> &'static [Scene] {
     crate::call::scenes::MEETING_SCENES
 }
 
 /// [`runtime`] at `scale` device pixels a point (2 on a HiDPI screen).
 pub fn runtime_scaled(state: Teams, scale: f32) -> Runtime<Teams> {
-    runtime_full(state, crate::spec().size, true, scale)
-}
-
-fn runtime_at(state: Teams, size: (f32, f32), system_dark: bool) -> Runtime<Teams> {
-    runtime_full(state, size, system_dark, 1.0)
-}
-
-fn runtime_full(state: Teams, size: (f32, f32), system_dark: bool, scale: f32) -> Runtime<Teams> {
-    runtime_with_spec(state, size, Env::new(system_dark, scale), crate::spec())
+    let spec = crate::spec();
+    runtime_with_spec(state, spec.size, Env::new(true, scale), spec)
 }
 
 pub(crate) fn runtime_with_spec(state: Teams, size: (f32, f32), env: Env, mut spec: rune::AppSpec<Teams>) -> Runtime<Teams> {
@@ -87,7 +83,7 @@ pub fn sidebar_of(n: usize) -> Teams {
         title: format!("Fixture chat {i:04}"),
         preview: format!("Message {i}"),
         preview_icon: None,
-        unread: i % 7 == 0,
+        unread: i.is_multiple_of(7),
         read_until: None,
         user_id: None,
         member_ids: Vec::new(),
@@ -214,7 +210,7 @@ pub fn keys(rt: &Runtime<Teams>, prefix: &str) -> Vec<String> {
 }
 
 /// Every scene `--snap --scene` draws, by name.
-pub fn scenes() -> &'static [(&'static str, fn(&mut Teams))] {
+pub fn scenes() -> &'static [Scene] {
     crate::scenes::SCENES
 }
 

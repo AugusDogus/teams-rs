@@ -392,6 +392,16 @@ impl Teams {
     }
 }
 
+/// `pasted`, when it is the words last copied out of a message here
+/// (`copied`) and reads as a quote of them (`reads_as_quote`): those words,
+/// their line ends plain, to go in as a quote.
+fn copied_to_quote(copied: &Option<String>, pasted: &str) -> Option<String> {
+    let plain = |text: &str| text.replace("\r\n", "\n").trim_matches('\n').to_owned();
+    let pasted = plain(pasted);
+    let same = copied.as_deref().is_some_and(|copied| plain(copied) == pasted);
+    (same && teams_core::util::reads_as_quote(&pasted)).then_some(pasted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,14 +419,4 @@ mod tests {
         assert!(is_picture(Path::new("/tmp/a.JPG")));
         assert!(!is_picture(Path::new("/tmp/a.pdf")));
     }
-}
-
-/// `pasted`, when it is the words last copied out of a message here
-/// (`copied`) and reads as a quote of them (`reads_as_quote`): those words,
-/// their line ends plain, to go in as a quote.
-fn copied_to_quote(copied: &Option<String>, pasted: &str) -> Option<String> {
-    let plain = |text: &str| text.replace("\r\n", "\n").trim_matches('\n').to_owned();
-    let pasted = plain(pasted);
-    let same = copied.as_deref().is_some_and(|copied| plain(copied) == pasted);
-    (same && teams_core::util::reads_as_quote(&pasted)).then_some(pasted)
 }

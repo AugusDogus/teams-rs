@@ -91,7 +91,7 @@ fn a_strip_that_fits_stays_centred_and_one_that_cant_scrolls_sideways() {
     let row = tiles(&rt);
     assert!(row.iter().all(|t| (t[2] - 72.0).abs() < 0.5), "at their smallest: {row:?}");
     assert!((row[0][0] - left).abs() < 0.5, "the row starts at the strip's start");
-    let last_key = keys(&rt, "call-tile-").into_iter().filter(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).last().unwrap_or_default();
+    let last_key = keys(&rt, "call-tile-").into_iter().rfind(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).unwrap_or_default();
     let hidden = element(&rt, &last_key);
     assert!(hidden.visible[2] < hidden.rect[2] - 0.5, "the last tile is cut off: {:?} of {:?}", hidden.visible, hidden.rect);
     let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
@@ -118,7 +118,7 @@ fn a_mouse_wheel_scrolls_a_strip_that_cant_fit_sideways() {
     let mut rt = shown(s, (760.0, 760.0));
     let (left, right) = inside(&rt);
     let strip = element(&rt, "call-strip").rect;
-    let last_key = keys(&rt, "call-tile-").into_iter().filter(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).last().unwrap_or_default();
+    let last_key = keys(&rt, "call-tile-").into_iter().rfind(|k| !k.contains("-video-") && !k.contains("-ring-") && !k.contains("-muted-")).unwrap_or_default();
     assert!(element(&rt, &last_key).visible[2] < element(&rt, &last_key).rect[2] - 0.5, "the last tile starts cut off");
     let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
     rt.pointer_move(x, y);

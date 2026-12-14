@@ -260,7 +260,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         (None, true)
     };
     // Grown with its text, its emoji drawn as their pictures (`art.rs`).
-    let field = super::art::grow(s, pane, field, style, t.text, (1, 8), chips.as_deref().unwrap_or(&[]), exact);
+    let field = super::art::grow(s, pane, field, style, t.text, chips.as_deref().unwrap_or(&[]), exact);
     let mut text_area = col().key("composer-text-area").w_full().min_h(24.0);
     if let Some(suggested) = suggested {
         // The field lies over the hint's first line: a press on the lines

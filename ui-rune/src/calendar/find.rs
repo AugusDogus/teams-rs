@@ -30,7 +30,7 @@ enum Hit {
     /// A meeting. One that heads a series has `more` occurrences folded
     /// under it and the `series` to unfold them by; `nested` is one of
     /// those, listed out.
-    Event { event: EventVm, series: Option<Series>, more: usize, nested: bool },
+    Event { event: Box<EventVm>, series: Option<Series>, more: usize, nested: bool },
 }
 
 /// A day as the list says one: this year's without its year.
@@ -77,10 +77,10 @@ fn event_hits(events: Vec<&EventVm>, expanded: Option<&Series>) -> Vec<Hit> {
         let open = series.is_some() && series.as_ref() == expanded;
         let mut group = group.into_iter();
         if let Some(event) = group.next() {
-            hits.push(Hit::Event { event: event.clone(), series, more, nested: false });
+            hits.push(Hit::Event { event: Box::new(event.clone()), series, more, nested: false });
         }
         if open {
-            hits.extend(group.take(12).map(|event| Hit::Event { event: event.clone(), series: None, more: 0, nested: true }));
+            hits.extend(group.take(12).map(|event| Hit::Event { event: Box::new(event.clone()), series: None, more: 0, nested: true }));
         }
     }
     hits
@@ -190,7 +190,7 @@ impl Teams {
             }
             Hit::Event { event, .. } => {
                 let day = event.start.map_or(self.ui.cal.anchor, |start| start.date_naive());
-                self.open_event(event);
+                self.open_event(*event);
                 day
             }
         };

@@ -86,6 +86,8 @@ pub struct Shape<'a> {
     pub me: &'a str,
     /// The widest a picture is drawn.
     pub picture_w: f32,
+    /// Selected picture labels.
+    pub lit: &'a [String],
     /// A channel's post: its own heading line is its title
     /// (`address::post_title`).
     pub post: bool,
@@ -93,7 +95,7 @@ pub struct Shape<'a> {
 
 impl Default for Shape<'_> {
     fn default() -> Self {
-        Shape { me: "", picture_w: PICTURE_W, post: false }
+        Shape { lit: &[], me: "", picture_w: PICTURE_W, post: false }
     }
 }
 
@@ -103,14 +105,15 @@ impl Default for Shape<'_> {
 /// An image-only message has no text: its pictures are drawn bare, by the
 /// row. Emoji in the text are their pictures from `art`, once come.
 pub fn body(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String]) -> El {
-    body_shaped(pane, m, art, look, color, lit, Shape::default(), None)
+    body_shaped(pane, m, art, look, color, Shape { lit, ..Shape::default() }, None)
 }
 
 /// [`body`] as `shape` sets it. A long bare address in the text is drawn
 /// short (`address::shortened_links`), the whole of it in its link. What
 /// a `forward` carries is boxed under who it is from, as the official
 /// client has it, below the message sent with it.
-pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, lit: &[String], shape: Shape, forward: Option<Forward>) -> El {
+pub fn body_shaped(pane: Pane, m: &MessageVm, art: Art, look: &Look, color: Color, shape: Shape, forward: Option<Forward>) -> El {
+    let lit = shape.lit;
     let media = art.media;
     let mut c = col().gap(6.0);
     let mut placed = vec![false; m.images.len()];

@@ -225,11 +225,11 @@ impl Teams {
         if self.ui.shell.filter_text().is_empty() {
             return None;
         }
-        let ids = model.sidebar.rows.iter().filter_map(|r| match r {
+        let mut ids = model.sidebar.rows.iter().filter_map(|r| match r {
             SideRow::Conv(c) | SideRow::Channel(c) => Some(c.id.as_str()),
             _ => None,
         });
-        ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.last()).map(str::to_owned)
+        ids.clone().nth(self.ui.shell.filter_ix).or_else(|| ids.next_back()).map(str::to_owned)
     }
 
     /// Enter in the filter: open the match the keyboard is on and clear

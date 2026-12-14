@@ -84,12 +84,12 @@ fn glyph_key(pane: Pane, n: usize) -> String {
 }
 
 /// `field` (`pane`'s box) in its viewport, as `rune::auto_grow` makes one:
-/// `lines.0` lines tall at least, growing with its text to `lines.1`, then
+/// one line tall at least, growing with its text to eight, then
 /// scrolling with the caret kept in view; each of its emoji drawn clear,
 /// its picture over it once its art is had, and its chips over their
 /// clear pills (`chips.rs`). `style` is the field's
 /// text, `caret` its caret's colour.
-pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Color, lines: (usize, usize), chips: &[BoxChip], exact: bool) -> El {
+pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Color, chips: &[BoxChip], exact: bool) -> El {
     let line = style.line_px();
     let found = s.box_emoji_cached(pane);
     let mut field = super::chips::keyed(pane, chips, field);
@@ -127,9 +127,8 @@ pub(super) fn grow(s: &Teams, pane: Pane, field: El, style: TextStyle, caret: Co
             }
         }
     }
-    let (min, max) = (lines.0.max(1), lines.1.max(lines.0.max(1)));
     let content = col().key(layer).w_full().instant_changes().child(field.animate_edit_layout()).children(over);
-    col().key("scroll").w_full().shrink().min_h(min as f32 * line).max_h(max as f32 * line).scroll(ScrollSpec { stick_bottom: false }).child(content)
+    col().key("scroll").w_full().shrink().min_h(line).max_h(8.0 * line).scroll(ScrollSpec { stick_bottom: false }).child(content)
 }
 
 /// Where `pane`'s field draws its caret, in the text it lays out, while

@@ -72,7 +72,7 @@ fn a_gif_plays_on_the_poll_clock_while_in_view_and_stops_once_scrolled_out() {
     arrives(&mut rt, gif.clone(), art::animated_gif("fx-t", 240, 160, 4, 100));
     assert_eq!(rt.state.m.read().media.anims.frame(&gif), Some(0), "its frames came, the first shown");
     let drawn = within(&rt, &format!("m-{GIF_ROW}")).into_iter().find(|e| e.key.as_deref() == Some("pic0")).map(|e| e.role);
-    assert_eq!(drawn.as_deref(), Some("image"));
+    assert_eq!(drawn, Some("image"));
 
     // Four frames a tenth of a second each, on the poll's clock.
     let mut seen = Vec::new();

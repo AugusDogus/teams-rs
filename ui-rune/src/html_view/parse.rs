@@ -626,7 +626,7 @@ impl Blocks {
     /// `id` into the blocks, under the inline `marks` of its ancestors.
     fn node(&mut self, dom: &Dom<'_>, id: usize, marks: &mut Vec<Mark>) {
         let Some(node) = dom.nodes.get(id) else { return };
-        let (name, attrs): (&str, &[(Cow<'_, str>, Cow<'_, str>)]) = match &node.kind {
+        let (name, attrs) = match &node.kind {
             NodeKind::Text(text) => {
                 let start = self.para.inline.text.len();
                 self.para.push_text(text);

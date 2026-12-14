@@ -55,7 +55,7 @@ fn tooltip(rt: &mut Runtime<Teams>, key: &str) -> Option<String> {
 }
 
 /// The fixtures' pairing (on now, 10:00 to 10:45) as a meeting online.
-fn pairing_online(own: &mut Vec<teams_model::EventVm>) {
+fn pairing_online(own: &mut [teams_model::EventVm]) {
     if let Some(e) = own.iter_mut().find(|e| e.id == "fx-ev-pairing") {
         e.online = true;
         e.join_url = Some("https://teams.microsoft.com/l/meetup-join/19%3ameeting_fx-pairing%40thread.v2/0".to_owned());
@@ -64,7 +64,7 @@ fn pairing_online(own: &mut Vec<teams_model::EventVm>) {
 
 #[test]
 fn a_meeting_that_is_on_has_join_on_its_card() {
-    let mut rt = shown_with(CalView::WorkWeek, pairing_online);
+    let mut rt = shown_with(CalView::WorkWeek, |own| pairing_online(own));
     // On now: Join. One that has ended, and one hours off, have none.
     assert!(rt.find("evj-fx-ev-pairing").is_some());
     assert_eq!(keys(&rt, "evj-"), ["evj-fx-ev-pairing"], "the standup has ended, the customer call is hours off");

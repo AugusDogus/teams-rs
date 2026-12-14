@@ -255,10 +255,10 @@ async fn socket(stream: TcpStream, seen: Arc<Mutex<Seen>>, sequence: Arc<AtomicI
                 } else {
                     None
                 };
-                if let Some(reply) = reply {
-                    if ws.send(Message::Text(reply)).await.is_err() {
-                        return;
-                    }
+                if let Some(reply) = reply
+                    && ws.send(Message::Text(reply)).await.is_err()
+                {
+                    return;
                 }
             }
             s = said.recv() => {

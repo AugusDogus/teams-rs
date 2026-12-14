@@ -151,7 +151,7 @@ fn plain(frame: &Value) -> Value {
                             *v = json!("<minute>");
                         }
                         "markerId" => {
-                            assert!(v.as_str().is_some_and(|id| uuid_like(id)), "a fresh marker id: {v}");
+                            assert!(v.as_str().is_some_and(uuid_like), "a fresh marker id: {v}");
                             *v = json!("<uuid>");
                         }
                         _ => walk(v),

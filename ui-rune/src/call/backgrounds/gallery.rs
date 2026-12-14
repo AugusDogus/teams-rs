@@ -71,12 +71,11 @@ impl Teams {
         #[cfg(target_arch = "wasm32")]
         self.ui.web.backgrounds.remove(picture);
         self.m.write().prefs.camera_pictures.retain(|entry| *entry != path);
-        if self.svc.live() && teams_core::store::persists() && picture.parent() == Some(pictures_dir().as_path()) {
-            if let Err(error) = std::fs::remove_file(picture)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                self.notify(format!("The background was removed from the gallery. Its copy could not be deleted ({error})."));
-            }
+        if self.svc.live() && teams_core::store::persists() && picture.parent() == Some(pictures_dir().as_path())
+            && let Err(error) = std::fs::remove_file(picture)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            self.notify(format!("The background was removed from the gallery. Its copy could not be deleted ({error})."));
         }
         self.prefs_changed();
     }

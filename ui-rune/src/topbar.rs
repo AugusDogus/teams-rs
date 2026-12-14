@@ -260,7 +260,7 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
     // The members: their number, or while the call runs the faces of who
     // is in it and theirs. It opens the list beside the messages, or the
     // members menu where that has no room (`Teams::press_members_button`).
-    let attending = (is_live && !in_call.is_empty()).then(|| in_call.len());
+    let attending = (is_live && !in_call.is_empty()).then_some(in_call.len());
     let said = match attending {
         Some(n) => format!("{n} in call"),
         None => format!("{count} members"),

@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn receipt_index_matches_reference_across_histories() {
-        let list = vec![
+        let list = [
             msg("10", true, false),
             msg("20", false, false),
             msg("30", true, false),

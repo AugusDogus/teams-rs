@@ -70,7 +70,7 @@ pub fn notes_with_media() -> Teams {
 pub fn video_inline_fake(at: Duration, playing: bool) -> (Teams, FakeClock) {
     let mut s = notes_with_media();
     s.open_video(Pane::Main, VIDEO_MSG, &video_file(), true);
-    let (player, clock) = Fake::new(Duration::from_secs(3));
+    let (player, clock) = Fake::with_clock(Duration::from_secs(3));
     clock.set(|c| {
         c.position = at;
         c.playing = playing;
@@ -107,7 +107,7 @@ pub fn video_playing(s: &mut Teams, inline: bool, play: bool) {
     }
     #[cfg(not(feature = "calls"))]
     {
-        let (player, clock) = Fake::new(Duration::from_secs(3));
+        let (player, clock) = Fake::with_clock(Duration::from_secs(3));
         clock.set(|c| {
             c.position = Duration::from_secs(1);
             c.playing = play;
@@ -175,7 +175,7 @@ pub fn recordings() -> Teams {
 pub fn recording_at(at: Duration) -> (Teams, FakeClock) {
     let mut s = recordings();
     let id = s.ui.recordings.entries.iter().find(|e| e.title == "Design sync").map(|e| e.id.clone()).unwrap_or_default();
-    let (player, clock) = Fake::new(Duration::from_secs(6));
+    let (player, clock) = Fake::with_clock(Duration::from_secs(6));
     clock.set(|c| c.position = at);
     s.open_recording_with(&id, Ok(player));
     s.wait_talk(&id);

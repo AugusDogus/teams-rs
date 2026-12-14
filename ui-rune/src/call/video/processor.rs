@@ -225,7 +225,7 @@ mod tests {
                 assert!(processor.push(&frame, &tile));
                 let (w, h, rgba) = tile.pixels.to_rgba().expect("published tile");
                 assert_eq!((w, h), (337, 207));
-                for pixel in rgba.chunks_exact(4) {
+                for pixel in rgba.as_chunks::<4>().0 {
                     assert_eq!(pixel[3], 255);
                     assert!(pixel.iter().zip(reference).all(|(a, b)| a.abs_diff(b) <= 3), "{pixel:?} vs {reference:?}");
                 }

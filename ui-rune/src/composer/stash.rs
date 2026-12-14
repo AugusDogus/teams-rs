@@ -149,10 +149,8 @@ impl Teams {
                 stash.attachments.remove(&entry.id);
             }
         }
-        if let Some(entry) = &evicted {
-            if let Some(root) = &root {
-                remove_files(root, &entry.id);
-            }
+        if let (Some(entry), Some(root)) = (&evicted, &root) {
+            remove_files(root, &entry.id);
         }
         Ok(evicted.is_some())
     }
@@ -339,12 +337,11 @@ fn write_files(root: &Path, id: &str, staged: &Staged) -> io::Result<()> {
 }
 
 fn remove_files(root: &Path, id: &str) {
-    if let Some(dir) = entry_dir(root, id) {
-        if let Err(error) = std::fs::remove_dir_all(dir) {
-            if error.kind() != io::ErrorKind::NotFound {
-                log::warn!("could not remove attachments for stashed message {id}: {error}");
-            }
-        }
+    if let Some(dir) = entry_dir(root, id)
+        && let Err(error) = std::fs::remove_dir_all(dir)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        log::warn!("could not remove attachments for stashed message {id}: {error}");
     }
 }
 

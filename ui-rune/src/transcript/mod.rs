@@ -44,6 +44,8 @@ const ROW_H: f32 = 64.0;
 /// How far under the header what scrolls up fades out.
 const TOP_FADE: f32 = 20.0;
 
+type CopyBooks = RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>;
+
 /// The transcripts' state that only the window holds.
 #[derive(Default)]
 pub struct TranscriptUi {
@@ -62,7 +64,7 @@ pub struct TranscriptUi {
     /// last found drawn (`Teams::sync_transcript_animations`).
     pub playing: [bool; Pane::COUNT],
     /// By [`Pane`]: what a copy reads, built lazily on copy as of the messages' revision.
-    books: Rc<RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>>,
+    books: Rc<CopyBooks>,
     /// By [`Pane`]: cached per-conversation and per-row metadata derived from `messages`.
     row_cache: RefCell<[row::PaneCache; Pane::COUNT]>,
     /// By [`Pane`]: the pictures, lone emoji and recording cards its
@@ -125,7 +127,7 @@ impl TranscriptUi {
 /// its inputs match.
 fn copy_book_for(
     shared: &crate::host::Shared,
-    books: &RefCell<[Option<(BookKey, Rc<CopyBook>)>; Pane::COUNT]>,
+    books: &CopyBooks,
     pane: Pane,
 ) -> Rc<CopyBook> {
     let model = shared.read();

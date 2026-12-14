@@ -29,9 +29,11 @@ fn around(availability: Option<&str>) -> bool {
     !matches!(availability, None | Some("Offline") | Some("PresenceUnknown"))
 }
 
+type Member = (String, String, Option<String>);
+
 /// The people of a panel in its two sections, `(here, away)`: `me` first
 /// among whoever is with them, the others by name.
-pub fn sections(me: (String, String, Option<String>), mut others: Vec<(String, String, Option<String>)>) -> (Vec<(String, String, Option<String>)>, Vec<(String, String, Option<String>)>) {
+pub fn sections(me: Member, mut others: Vec<Member>) -> (Vec<Member>, Vec<Member>) {
     others.sort_by_key(|p| p.1.to_lowercase());
     others.insert(0, me);
     others.into_iter().partition(|p| around(p.2.as_deref()))
@@ -126,7 +128,7 @@ pub fn panel(s: &Teams, width: f32, t: &Look) -> Option<El> {
         // (As far over its first row as a sidebar's section name.)
         row().h(36.0).px(16.0).pt(8.0).pb(4.0).items_center().child(text(format!("{}  \u{b7}  {n}", label.to_uppercase())).key(format!("members-{}", label.to_lowercase())).font(SECTION).color(t.sidebar_muted))
     };
-    let person = |(id, name, availability): &(String, String, Option<String>)| {
+    let person = |(id, name, availability): &Member| {
         let present = around(availability.as_deref());
         let status = Some(crate::people::label(availability.as_deref())).filter(|l| present && *l != "Available" && *l != "Unknown");
         let ours = *id == model.me.id;

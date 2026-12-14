@@ -593,7 +593,7 @@ impl FakeClock {
 
 impl Fake {
     /// A paused player of a video `duration` long, and its clock.
-    pub fn new(duration: Duration) -> (Box<dyn Playback>, FakeClock) {
+    pub fn with_clock(duration: Duration) -> (Box<dyn Playback>, FakeClock) {
         let clock = FakeClock::default();
         clock.set(|s| {
             s.duration = duration;

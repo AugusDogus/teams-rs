@@ -187,7 +187,7 @@ fn a_card_says_why_it_shows_nothing_and_offline_nothing_is_asked() {
     rt.update_if(|s, _| s.on_file_preview(SHEET_URL, Ok(Some(Fetched::Unreadable(unreadable.clone())))));
     settle(&mut rt);
     let why = format!("XLSX · Couldn't read the spreadsheet: {unreadable}");
-    assert!(texts_under(&rt, &card_key(1)).iter().any(|t| *t == why), "{why}");
+    assert!(texts_under(&rt, &card_key(1)).contains(&why), "{why}");
     // A press on a card with nothing to show opens nothing over the window
     // (its link goes to the browser, which a test has none of).
     tap(&mut rt, &card_key(0));

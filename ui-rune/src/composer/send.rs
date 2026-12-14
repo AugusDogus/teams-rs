@@ -45,8 +45,6 @@ pub enum Sending {
 pub const WAIT_FOR_FILES: &str = "Getting the draft's attachments. Send again once they are in; nothing was sent.";
 pub const WAIT_FOR_FAILED: &str = "Your last message wasn't sent: retry it or close its toast first. Your text is still here.";
 
-/// The notice while a forward is on its way.
-
 /// A file's upload's key: its pending message's id and its name.
 fn upload_key(pending: &str, name: &str) -> String {
     format!("{pending}/{name}")
@@ -247,11 +245,11 @@ impl Teams {
             move |client| async move { deliver(&client, &my_id, conv_id, html, images, files, mentions).await },
             move |s: &mut Teams, result, _| {
                 let result = result.map(|sent| {
-                    if let Some(Sending::Message { outgoing, .. }) = &s.composer(pane).sending {
-                        if outgoing.pending_id == pending {
-                            let conversation = outgoing.conv_id.clone();
-                            s.suggested_sent(pane, &conversation, sent.message.clone());
-                        }
+                    if let Some(Sending::Message { outgoing, .. }) = &s.composer(pane).sending
+                        && outgoing.pending_id == pending
+                    {
+                        let conversation = outgoing.conv_id.clone();
+                        s.suggested_sent(pane, &conversation, sent.message.clone());
                     }
                     if let Some(id) = &sent.message {
                         s.settle_sent(pane, &pending, id);

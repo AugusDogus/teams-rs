@@ -64,7 +64,7 @@ fn a_video_file_shows_as_its_tile_and_a_press_plays_it_there() {
     assert!(line.contains("offline") && line.contains("browser"), "{line}");
     assert!(matches!(rt.state.video_card_state(&video_file()), CardState::Failed(_)));
     // The player comes (as the file would): it plays in the card.
-    let (player, clock) = teams_rune::video::Fake::new(Duration::from_secs(3));
+    let (player, clock) = teams_rune::video::Fake::with_clock(Duration::from_secs(3));
     clock.set(|c| c.playing = true);
     assert!(rt.update_if(|s, _| s.video_ready(&video_source(), Ok(player))));
     ticks(&mut rt, 2);

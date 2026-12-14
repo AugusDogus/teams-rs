@@ -422,9 +422,7 @@ mod tests {
         assert_eq!(prefs.call_panel_w, 360.0);
         assert_eq!(prefs.camera_background, teams_model::call::Background::Image("/home/fixture/Pictures/fixture-room.png".into()));
         assert_eq!(prefs.video_volume, 0.35);
-        for unknown in ["a_newer_field"] {
-            assert!(prefs.extra.contains_key(unknown), "{unknown} is kept");
-        }
+        assert!(prefs.extra.contains_key("a_newer_field"));
         assert_eq!(reread(&prefs), file, "written back, the file says what it said");
     }
 

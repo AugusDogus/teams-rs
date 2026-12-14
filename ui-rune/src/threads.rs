@@ -317,7 +317,7 @@ pub fn chat_area(s: &Teams, area_w: f32, floating: &mut Vec<El>) -> El {
             (area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, &mut thread_floating))), false)
         }
         Some(root) => {
-            let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
+            let cap = (area_w > 0.0).then_some(area_w - MAIN_BESIDE_THREAD_MIN_W);
             (area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside, &t, &mut thread_floating))).child(resize_handle(s.ui.thread_w, cap)), true)
         }
     };

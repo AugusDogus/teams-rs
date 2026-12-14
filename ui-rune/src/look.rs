@@ -234,9 +234,11 @@ struct Key {
     srgb: bool,
 }
 
+type CachedLook = (Option<(Key, Rc<Look>)>, u64);
+
 thread_local! {
     /// The look the last view drew with, and how many looks there have been.
-    static CURRENT: RefCell<(Option<(Key, Rc<Look>)>, u64)> = const { RefCell::new((None, 0)) };
+    static CURRENT: RefCell<CachedLook> = const { RefCell::new((None, 0)) };
 }
 
 impl Look {
@@ -630,7 +632,7 @@ mod tests {
                 assert_eq!(look.kit.c.bg_base, oc.c.bg_base);
                 // Every colour token but the scrim, which over glass is
                 // the dialog backdrop.
-                let mut tokens = look.kit.c.clone();
+                let mut tokens = look.kit.c;
                 tokens.scrim = oc.c.scrim;
                 assert_eq!(format!("{tokens:?}"), format!("{:?}", oc.c), "every colour token");
                 assert_eq!(look.kit.c.scrim, look.scrim);

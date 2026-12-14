@@ -580,7 +580,7 @@ fn the_feedback_line_asks_by_outcome_and_says_what_its_buttons_do() {
     assert_eq!(element(&rt, "draft-feedback-close").help.as_deref(), Some("Close without sending feedback"));
     // More than a feed takes: said beside the field.
     assert!(rt.find("draft-feedback-limit").is_none());
-    rt.update(|s, _| s.composer_mut(Pane::Main).draft_feedback_text = rune::TextEdit::new(&"long ".repeat(1100)));
+    rt.update(|s, _| s.composer_mut(Pane::Main).draft_feedback_text = rune::TextEdit::new("long ".repeat(1100)));
     settle(&mut rt);
     assert_eq!(text_of(&rt, "draft-feedback-limit"), "Only the first 5000 characters are sent");
     // The cross puts the line away, the keyboard back in the box.

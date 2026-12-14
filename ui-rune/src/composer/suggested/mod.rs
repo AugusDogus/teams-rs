@@ -259,10 +259,10 @@ impl Teams {
         if draft.is_none() && !already_listed && previous.is_none() {
             return;
         }
-        if let (Some(draft), Some(previous)) = (draft, previous) {
-            if draft.text.trim() == previous {
-                return;
-            }
+        if let (Some(draft), Some(previous)) = (draft, previous)
+            && draft.text.trim() == previous
+        {
+            return;
         }
         let replacement = match (draft, previous) {
             (Some(draft), Some(previous)) => draft.swapped_into(&words, previous),
@@ -864,21 +864,22 @@ impl Teams {
                 clear_suggestion_reply(self.composer_mut(pane), reply_to.as_deref());
                 self.persist_suggested();
             }
-        } else if let Some(id) = inbox.displaced.get(conversation).cloned() {
-            if inbox.placed.get(&id).is_some_and(|words| words_in_box.contains(words)) && inbox.find(&id).is_some() {
-                let reply_to = inbox.find(&id).and_then(|draft| draft.reply_to.clone());
-                let reply = reply_to.as_deref().and_then(|target| {
-                    model.panes[pane.ix()].conv.as_ref()?.messages().iter().find(|message| message.id == target)
-                }).map(|message| ReplyTo::to(message, (&model.me.id, &model.me.name)));
-                let inbox = &mut model.compose.suggested;
-                inbox.displaced.remove(conversation);
-                inbox.in_box.insert(conversation.to_owned(), id);
-                drop(model);
-                if let Some(reply) = reply && matches!(self.composer(pane).context, Context::New) {
-                    self.composer_mut(pane).context = Context::Reply(reply);
-                }
-                self.persist_suggested();
+        } else if let Some(id) = inbox.displaced.get(conversation).cloned()
+            && inbox.placed.get(&id).is_some_and(|words| words_in_box.contains(words))
+            && let Some(draft) = inbox.find(&id)
+        {
+            let reply_to = draft.reply_to.clone();
+            let reply = reply_to.as_deref().and_then(|target| {
+                model.panes[pane.ix()].conv.as_ref()?.messages().iter().find(|message| message.id == target)
+            }).map(|message| ReplyTo::to(message, (&model.me.id, &model.me.name)));
+            let inbox = &mut model.compose.suggested;
+            inbox.displaced.remove(conversation);
+            inbox.in_box.insert(conversation.to_owned(), id);
+            drop(model);
+            if let Some(reply) = reply && matches!(self.composer(pane).context, Context::New) {
+                self.composer_mut(pane).context = Context::Reply(reply);
             }
+            self.persist_suggested();
         }
     }
 
@@ -913,10 +914,10 @@ impl Teams {
             return;
         }
         self.jump_to_message(pane, target);
-        if pane == Pane::Main {
-            if let Some(root) = self.message_in(pane, target).and_then(|message| message.thread_root) {
-                self.open_thread(&root);
-            }
+        if pane == Pane::Main
+            && let Some(root) = self.message_in(pane, target).and_then(|message| message.thread_root)
+        {
+            self.open_thread(&root);
         }
     }
 
@@ -1030,10 +1031,10 @@ impl Teams {
             feedback: Some(composer.draft_feedback_text.text.clone()),
             ..note.told.clone()
         };
-        if self.report_suggestion(note.id.clone(), note.outcome, told, true, pane) {
-            if let Some(note) = &mut self.composer_mut(pane).draft_feedback {
-                note.sending = true;
-            }
+        if self.report_suggestion(note.id.clone(), note.outcome, told, true, pane)
+            && let Some(note) = &mut self.composer_mut(pane).draft_feedback
+        {
+            note.sending = true;
         }
     }
 

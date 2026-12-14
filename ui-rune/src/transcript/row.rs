@@ -799,8 +799,8 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
         }
         None => {
             let root = m.thread_root.as_deref() == Some(m.id.as_str());
-            let shape = body::Shape { me: &s.m.read().me.name, picture_w: room.picture, post: root };
-            let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, lit, shape, forward);
+            let shape = body::Shape { lit, me: &s.m.read().me.name, picture_w: room.picture, post: root };
+            let body = body::body_shaped(pane, m, crate::html_view::Art { media, custom: &s.m.read().emoji.custom }, t, color, shape, forward);
             b.child(if faint { body.opacity(FAINT) } else { body })
         }
     };

@@ -179,7 +179,8 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
             f(s, pane, &m)
         }
     };
-    let button = |glyph: &'static rune::Icon, label: &str, key: String, press: Box<dyn Fn(&mut Teams, &mut Tx)>| {
+    type Press = Box<dyn Fn(&mut Teams, &mut Tx)>;
+    let button = |glyph: &'static rune::Icon, label: &str, key: String, press: Press| {
         let b = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(label).on_press(move |s: &mut Teams, tx: &mut Tx| press(s, tx)).build(k);
         chrome::keeps_focus(b.key(key))
     };

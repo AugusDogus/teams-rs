@@ -218,13 +218,13 @@ fn the_new_events_description_grows_from_five_lines_to_twenty_then_scrolls() {
     let lines = |n: usize| (1..=n).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
     let empty = height(&rt);
     assert!(empty > 0.0);
-    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(3)));
+    rt.update(|s, _| s.ui.new_event.body.replace_text(lines(3)));
     settle(&mut rt);
     assert!((height(&rt) - empty).abs() < 0.5, "three lines: still five tall");
-    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(10)));
+    rt.update(|s, _| s.ui.new_event.body.replace_text(lines(10)));
     settle(&mut rt);
     assert!((height(&rt) - empty * 2.0).abs() < 1.0, "ten lines: ten tall, {} for {empty}", height(&rt));
-    rt.update(|s, _| s.ui.new_event.body.replace_text(&lines(40)));
+    rt.update(|s, _| s.ui.new_event.body.replace_text(lines(40)));
     settle(&mut rt);
     assert!((height(&rt) - empty * 4.0).abs() < 1.0, "forty lines: twenty tall, {} for {empty}", height(&rt));
 }
