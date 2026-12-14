@@ -10,8 +10,9 @@
 //! be has Join on its row.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
-use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
+use rune::{El, ScrollFade, ScrollSpec, col, el, icon, row, text};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::ListRow;
 use teams_model::{AppView, EventVm, calendar::events_on};
 
 use crate::icons;
@@ -234,9 +235,10 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         .items_end()
         .child(text(if upcoming { "Upcoming" } else { "Agenda" }).font(look::LABEL_STRONG).color(t.sidebar_text).shrink_by(0.0))
         .child(text(s.agenda_span()).font(look::XSMALL).color(t.tertiary).truncate().shrink());
-    // More than the sidebar has room for: the list fades at its foot.
-    let long = items.len() > 5;
-    let mut list = col().key("calendar-agenda").role("list").label("Agenda").w_full().grow(1.0).min_h(0.0).px(10.0).pb(24.0).scroll(ScrollSpec { stick_bottom: false });
+    let mut list = col().key("calendar-agenda").role("list").label("Agenda").w_full().grow(1.0).min_h(0.0).px(10.0).pb(24.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_fade(ScrollFade::strength(28.0).linear().end_only())
+        .scroll_margin(28.0);
     if items.is_empty() {
         list = list.child(text("Nothing in the days shown.").key("agenda-empty").font(look::XSMALL).color(t.tertiary).px(8.0).pt(8.0).wrap());
     }
@@ -251,9 +253,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
         }
         list = list.child(item_row(item, t));
     }
-    let shade = long.then(|| el().key("agenda-shade").pin(Some(0.0), None, Some(0.0), Some(0.0)).h(28.0).gradient(t.sidebar.alpha(0.0), t.sidebar).inert());
-    let framed = el().w_full().grow(1.0).min_h(0.0).child(list.h_full()).children(shade);
-    Some(col().key("agenda").w_full().grow(1.0).min_h(0.0).child(title).child(framed))
+    Some(col().key("agenda").w_full().grow(1.0).min_h(0.0).child(title).child(list))
 }
 
 /// One meeting's row. Join acts independently of opening the meeting.
@@ -309,10 +309,10 @@ fn item_row(item: &AgendaItem, t: &Look) -> El {
     if let Some(url) = item.join.clone() {
         let subject = item.join_name.clone();
         let join = Button::new("Join")
-            .variant(ButtonVariant::Submit)
-            .control_size(ControlSize::Small)
+            .tone(ButtonTone::Primary)
+            .size(ButtonSize::Small)
             .on_press(move |s: &mut Teams| s.start_call(&url, Some(subject.clone())))
-            .build(k)
+            .build(t.paint())
             .key(format!("agenda-join-{}", item.id))
             .label(format!("Join {shown}"));
         meeting = meeting.trailing(join);

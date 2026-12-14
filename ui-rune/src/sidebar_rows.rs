@@ -18,8 +18,9 @@ use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Drag, El, GrowthSpec, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, ListRow};
+use rune::{Drag, El, GrowthSpec, PointerPress, ScrollFade, ScrollSpec, TextStyle, Tx, col, el, icon, memo, row, text};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{ControlSize, ListRow};
 use teams_core::util::PreviewIcon;
 use teams_model::{ChatVm, DraftRowVm, SideRow, TeamVm, ThreadRowVm};
 
@@ -89,16 +90,13 @@ pub fn list(s: &Teams) -> El {
             let pinned = s.note_pinned_section(rows.start);
             s.on_sidebar_rows(rows) || pinned
         });
-    let viewport = col().key("sidebar").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let viewport = col().key("sidebar").w_full().grow(1.0).min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_fade(ScrollFade::strength(22.0).linear().end_only())
+        .scroll_margin(PINNED_HEADING_H)
+        .child(rows);
     let surface = crate::scrollbar::Surface::Sidebar;
-    // Whether rows go on below the foot, as the list scrolls and as it
-    // was last drawn.
-    let below = |at: rune::ScrollPos| if at.offset[1] < at.max[1] - 1.0 { 1.0 } else { 0.0 };
-    let more = s.ui.shell.more_below.clone();
-    more.set(s.scroll_pos(surface).map_or(0.0, below));
-    let viewport = crate::autoscroll::on_middle(s, surface, viewport).on_scroll_offset(move |at| {
-        more.set(below(at));
-    });
+    let viewport = crate::autoscroll::on_middle(s, surface, viewport);
     let edge = el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(1.0).inert().children(crate::scrollbar::scrolled_edge(s, surface, t.kit.c.border_muted));
     let pinned = s.ui.shell.pinned_section.as_ref().map(|label| {
         row()
@@ -116,15 +114,8 @@ pub fn list(s: &Teams) -> El {
             .child(text(label.to_uppercase()).font(TextStyle::new(11.0, 600.0).tracking(0.7)).color(t.sidebar_muted).truncate().shrink())
             .child(icon(&icons::component::CHEVRON_DOWN, 11.0).color(t.ghost))
     });
-    let shade = el()
-        .key("sidebar-shade")
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .h(22.0)
-        .linear_gradient(180.0, [(0.0, t.sidebar.alpha(0.0)), (0.65, t.sidebar)])
-        .live_opacity(&s.ui.shell.more_below)
-        .inert();
     let frame = col().w_full().grow(1.0).min_h(0.0);
-    let list = crate::scrollbar::framed(s, surface, frame, viewport).child(edge).children(pinned).child(shade);
+    let list = crate::scrollbar::framed(s, surface, frame, viewport).child(edge).children(pinned);
     col().w_full().grow(1.0).min_h(0.0).pr(RESIZE_GUTTER).child(list)
 }
 
@@ -497,12 +488,12 @@ fn build_row(s: &Teams, i: usize, ctx: &RowCtx) -> El {
             let next = (*remaining).min(RECENT_PAGE);
             memo(key, (next, ctx.t.rev), || {
                 let more = Button::new(format!("Show {next} more"))
-                    .variant(ButtonVariant::Ghost)
+                    .tone(ButtonTone::Ghost).size(ButtonSize::Small)
                     .on_press(|s: &mut Teams, tx: &mut Tx| {
                         s.show_more_recent();
                         tx.instant();
                     })
-                    .build(&ctx.t.kit).w_full();
+                    .build(ctx.t.paint()).w_full();
                 slot(34.0, more)
             })
         }

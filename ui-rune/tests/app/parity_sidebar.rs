@@ -480,6 +480,15 @@ fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
     assert!(rt.find("presence-menu").is_some());
 }
 
+// Rune encodes a linear fade as a negative width. Index 3 is the bottom edge.
+fn bottom_fade(rt: &Runtime<Teams>, key: &str) -> f32 {
+    let [x, y, w, h] = testing::element(rt, key).rect;
+    rt.instances.iter()
+        .filter(|i| (x..x + w).contains(&i.rect[0]) && (y..y + h).contains(&i.rect[1]))
+        .map(|i| -rune::render::unpack_fade(i.fade).0[3])
+        .fold(0.0, f32::max)
+}
+
 // S14: a scrolled list keeps its context: the section scrolled past is
 // pinned over it, a hairline ends the rows cut by what is above, and a
 // shade stands at its foot while rows go on.
@@ -487,9 +496,9 @@ fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
 fn a_scrolled_list_pins_its_section_and_shades_its_foot_while_rows_go_on() {
     let mut rt = shown(testing::sidebar_of(60));
     assert!(rt.find("sidebar-pinned").is_none(), "at the top its own heading shows");
-    let shade = |rt: &Runtime<Teams>| testing::element(rt, "sidebar-shade").opacity;
+    let shade = |rt: &Runtime<Teams>| bottom_fade(rt, "sidebar");
     let edge = |rt: &Runtime<Teams>| testing::element(rt, "sidebar-bar-edge").opacity;
-    assert_eq!((shade(&rt), edge(&rt)), (1.0, 0.0), "rows go on below, none cut above");
+    assert_eq!((shade(&rt), edge(&rt)), (22.0, 0.0), "rows go on below, none cut above");
     // Scrolled past the heading: it is pinned, in its capitals, over the rows.
     let (x, y) = rt.find("sidebar").expect("the list");
     for _ in 0..3 {
@@ -501,7 +510,7 @@ fn a_scrolled_list_pins_its_section_and_shades_its_foot_while_rows_go_on() {
     let list = testing::element(&rt, "sidebar").rect;
     assert_eq!((pinned.rect[1], pinned.rect[3]), (list[1], 28.0), "over the list's top");
     assert_eq!(pinned.fill.a, 1.0, "opaque over the rows under it");
-    assert_eq!((shade(&rt), edge(&rt)), (1.0, 1.0), "rows cut above and going on below");
+    assert_eq!((shade(&rt), edge(&rt)), (22.0, 1.0), "rows cut above and going on below");
     // A press on it is its own: no row under it opens.
     let before = rt.state.open_id(Pane::Main);
     rt.pointer_move(x, pinned.rect[1] + 14.0);
@@ -523,6 +532,22 @@ fn a_scrolled_list_pins_its_section_and_shades_its_foot_while_rows_go_on() {
     }
     assert!(rt.find("sidebar-pinned").is_none());
     assert_eq!(edge(&rt), 0.0);
+}
+
+#[test]
+fn agenda_fades_only_while_more_meetings_are_below_the_viewport() {
+    let mut s = testing::calendar::shown(teams_model::calendar::CalView::WorkWeek);
+    s.m.write().prefs.calendar_agenda_open = Some(true);
+    let mut rt = shown(s);
+    rt.set_viewport((1100.0, 1400.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(bottom_fade(&rt, "calendar-agenda"), 0.0, "all meetings fit");
+    rt.set_viewport((1100.0, 560.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(bottom_fade(&rt, "calendar-agenda"), 28.0, "more meetings below");
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("calendar-agenda"));
+    settle(&mut rt);
+    assert_eq!(bottom_fade(&rt, "calendar-agenda"), 0.0, "last meeting in view");
 }
 
 // S22: the calendar's sidebar agenda: its title and the days it covers,
