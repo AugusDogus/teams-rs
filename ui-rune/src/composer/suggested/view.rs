@@ -4,7 +4,7 @@ use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, Icon
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
 
-use super::Change;
+use super::{Change, FeedbackFor};
 use crate::chrome;
 use crate::icons;
 use crate::look::{self, Look};
@@ -385,14 +385,19 @@ fn cross(label: impl Into<String>, tip: impl Into<String>, t: &Look) -> El {
 /// feed, and a cross.
 fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &str, t: &Look) -> El {
     let k = &t.kit;
-    let (mark, label, asks): (&'static rune::Icon, _, _) = match note.outcome {
-        Outcome::Done => (&icons::CHECK, "Draft sent", "Anything to do differently next time? (optional)"),
-        Outcome::Dismissed => (&icons::MESSAGE_SQUARE, "Draft dismissed", "What was wrong with it? (optional)"),
+    let (mark, label, asks): (&'static rune::Icon, _, _) = match note.kind {
+        FeedbackFor::Draft(Outcome::Done) => (&icons::CHECK, "Draft sent", "Anything to do differently next time? (optional)"),
+        FeedbackFor::ReactionDismissed => (&icons::MESSAGE_SQUARE, "Reaction dismissed", "Anything to do differently next time? (optional)"),
+        FeedbackFor::Draft(Outcome::Dismissed) => (&icons::MESSAGE_SQUARE, "Draft dismissed", "What was wrong with it? (optional)"),
     };
     let written = edit.text.trim();
+    let (field_label, subject) = match note.kind {
+        FeedbackFor::Draft(_) => ("Draft feedback", "draft"),
+        FeedbackFor::ReactionDismissed => ("Reaction feedback", "reaction"),
+    };
     let (ready, long) = (!written.is_empty() && !note.sending, written.chars().count() > teams_core::draft_feed::FEEDBACK_LIMIT);
     let field = TextInput::new(edit)
-        .label("Draft feedback")
+        .label(field_label)
         .plain()
         .width(None)
         .text_style(k.ty.ui)
@@ -417,7 +422,7 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .disabled(!ready)
         .help(format!("Send this note to {source}. Nothing is posted in the chat."))
         .on_press(move |s: &mut Teams| s.send_draft_feedback(pane))
-        .label(format!("Send your feedback on this draft to {source}"))
+        .label(format!("Send your feedback on this {subject} to {source}"))
         .build(t.paint())
         .key("draft-feedback-send");
     let close = cross("Close without sending feedback", "Close without sending feedback", t).key("draft-feedback-close").on_press(move |s: &mut Teams| {
@@ -485,6 +490,10 @@ pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
             let waiting = feed.drafts.iter().filter(|draft| !inbox.settled.contains(&draft.id) && !inbox.in_box.values().any(|placed| placed == &draft.id)).count();
             let from = if feed.source.is_empty() { "The feed" } else { feed.source.as_str() };
             let mut status = format!("{from} lists {waiting} draft{} to use.", if waiting == 1 { "" } else { "s" });
+            let reactions = feed.reactions.iter().filter(|item| !inbox.settled.contains(&item.id)).count();
+            if reactions > 0 {
+                status.push_str(&format!(" {reactions} suggested reaction{} to review.", if reactions == 1 { "" } else { "s" }));
+            }
             if let Some(at) = inbox.answered {
                 status.push_str(&format!(" It last answered at {}.", at.format("%-I:%M %p")));
             }

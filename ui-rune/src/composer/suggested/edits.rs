@@ -18,17 +18,6 @@ pub struct Proposal {
     applying: bool,
 }
 
-fn proposal_matches(edit: &SuggestedEdit, conversation: &str, message: &MessageVm) -> bool {
-    edit.message == message.id
-        && if let Some(root) = &edit.thread {
-            conversation
-                .split_once(";messageid=")
-                .is_some_and(|(channel, thread)| channel == edit.conversation && thread == root)
-        } else {
-            conversation == edit.conversation
-        }
-}
-
 impl Teams {
     fn proposed_edit(&self, pane: Pane, message: &MessageVm) -> Option<SuggestedEdit> {
         let model = self.m.read();
@@ -39,7 +28,7 @@ impl Teams {
             .as_ref()?
             .edits
             .iter()
-            .find(|edit| !inbox.settled.contains(&edit.id) && proposal_matches(edit, conversation, message))
+            .find(|edit| !inbox.settled.contains(&edit.id) && edit.matches(conversation, &message.id))
             .cloned()
     }
 

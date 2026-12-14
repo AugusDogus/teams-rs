@@ -1,8 +1,11 @@
 //! Draft feed polling and composer placement. Only an explicit Insert or Tab places a draft.
 
 pub mod edits;
+pub mod reactions;
 #[cfg(test)]
 mod hint_tests;
+#[cfg(test)]
+mod reaction_tests;
 mod submission;
 #[cfg(test)]
 mod submission_tests;
@@ -83,6 +86,17 @@ struct ReplyTarget {
 
 type Files = Vec<(DraftFile, Vec<u8>)>;
 
+async fn report(source: Source, id: String, outcome: Outcome, told: Told) -> Result<(), Failure> {
+    let result = source.report(&id, outcome, &told).await;
+    // Transport errors can contain the private feed URL.
+    match &result {
+        Ok(()) => log::info!("draft feed accepted {outcome:?}"),
+        Err(Failure::Refused(code) | Failure::Status(code)) => log::warn!("draft feed rejected {outcome:?} (HTTP {code})"),
+        Err(_) => log::warn!("could not deliver {outcome:?} to the draft feed"),
+    }
+    result
+}
+
 impl Suggested {
     /// The last accepted list's validator for the next conditional request.
     pub fn etag(&self) -> Option<&str> {
@@ -114,31 +128,34 @@ impl Suggested {
     pub fn sidebar_rows(&self, sidebar: &crate::state::Sidebar) -> Vec<SideRow> {
         let Some(feed) = &self.feed else { return Vec::new() };
         let mut rows: Vec<DraftRowVm> = Vec::new();
-        for draft in feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)) {
-            if let Some(row) = rows.iter_mut().find(|row| row.conversation == draft.conversation) {
+        let mut add = |conversation: &str, line: String, reply| {
+            if let Some(row) = rows.iter_mut().find(|row| row.conversation == conversation) {
                 row.count += 1;
             } else {
                 rows.push(DraftRowVm {
-                    conversation: draft.conversation.clone(),
-                    chat: sidebar.find(&draft.conversation).cloned(),
-                    line: if self.hidden { "Suggested message".into() } else { draft.summary() },
-                    reply: draft.reply_to.is_some(),
+                    conversation: conversation.to_owned(),
+                    chat: sidebar.find(conversation).cloned(),
+                    line,
+                    reply,
                     count: 1,
                 });
             }
+        };
+        for draft in feed.drafts.iter().filter(|draft| !self.settled.contains(&draft.id)) {
+            add(&draft.conversation, if self.hidden { "Suggested message".into() } else { draft.summary() }, draft.reply_to.is_some());
         }
         for edit in feed.edits.iter().filter(|edit| !self.settled.contains(&edit.id)) {
-            if let Some(row) = rows.iter_mut().find(|row| row.conversation == edit.conversation) {
-                row.count += 1;
+            add(&edit.conversation, if self.hidden { "Suggested edit".into() } else { format!("Edit: {}", edit.summary()) }, false);
+        }
+        for item in feed.reactions.iter().filter(|item| !self.settled.contains(&item.id)) {
+            let line = if self.hidden {
+                "Suggested reaction".to_owned()
             } else {
-                rows.push(DraftRowVm {
-                    conversation: edit.conversation.clone(),
-                    chat: sidebar.find(&edit.conversation).cloned(),
-                    line: if self.hidden { "Suggested edit".into() } else { format!("Edit: {}", edit.summary()) },
-                    reply: false,
-                    count: 1,
-                });
-            }
+                let face = crate::transcript::reaction_face(item.reaction.key());
+                let label = item.title.as_ref().or(item.reason.as_ref()).map_or("Suggested reaction", String::as_str);
+                format!("{face} {}", label.split_whitespace().collect::<Vec<_>>().join(" "))
+            };
+            add(&item.conversation, line, false);
         }
         if rows.is_empty() {
             return Vec::new();
@@ -890,6 +907,10 @@ impl Teams {
     }
 
     pub fn open_draft_chat(&mut self, conversation: &str, tx: &mut Tx) {
+        enum Target {
+            ReplyTo(String),
+            Message { thread: Option<String>, id: String },
+        }
         self.open_from_sidebar(conversation, tx);
         let target = {
             let model = self.m.read();
@@ -899,19 +920,30 @@ impl Teams {
                 .drafts
                 .iter()
                 .filter(|draft| draft.conversation == conversation && !inbox.settled.contains(&draft.id));
-            let first = drafts.next();
-            match (first, drafts.next()) {
-                (Some(draft), None) => draft.reply_to.clone(),
-                (None, None) => feed
-                    .edits
-                    .iter()
+            match (drafts.next(), drafts.next()) {
+                (Some(draft), None) => draft.reply_to.clone().map(Target::ReplyTo),
+                (None, None) => feed.edits.iter()
                     .find(|edit| edit.conversation == conversation && !inbox.settled.contains(&edit.id))
-                    .map(|edit| edit.thread.clone().unwrap_or_else(|| edit.message.clone())),
+                    .map(|edit| Target::Message { thread: edit.thread.clone(), id: edit.message.clone() })
+                    .or_else(|| feed.reactions.iter()
+                        .find(|item| item.conversation == conversation && !inbox.settled.contains(&item.id))
+                        .map(|item| Target::Message { thread: item.thread.clone(), id: item.message.clone() })),
                 _ => None,
             }
         };
-        if let Some(target) = target {
-            self.show_suggestion_target(Pane::Main, &target);
+        match target {
+            Some(Target::ReplyTo(id)) => self.show_suggestion_target(Pane::Main, &id),
+            Some(Target::Message { thread: Some(root), id }) => {
+                self.jump_to_message(Pane::Main, &root);
+                self.open_thread(&root);
+                self.jump_to_message(Pane::Thread, &id);
+            }
+            Some(Target::Message { thread: None, id }) => {
+                // Opening a channel post's thread would cover its actions on narrow screens.
+                self.close_thread();
+                self.jump_to_message(Pane::Main, &id);
+            }
+            None => {}
         }
     }
 
@@ -942,25 +974,28 @@ impl Teams {
         self.refresh_sidebar();
         if self.svc.live() {
             self.report_suggestion(id.clone(), outcome, told.clone(), false, pane);
-            if !offer_feedback {
-                return;
+            if offer_feedback {
+                self.offer_draft_feedback(pane, id, FeedbackFor::Draft(outcome), told);
             }
-            let now = self.ui.clock.now();
-            let composer = self.composer_mut(pane);
-            if composer
-                .draft_feedback
-                .as_ref()
-                .is_none_or(|_| composer.draft_feedback_text.text.trim().is_empty())
-            {
-                composer.draft_feedback_text = TextEdit::new("");
-                composer.draft_feedback = Some(Feedback {
-                    id,
-                    outcome,
-                    told,
-                    until: now + 60.0,
-                    sending: false,
-                });
-            }
+        }
+    }
+
+    fn offer_draft_feedback(&mut self, pane: Pane, id: String, kind: FeedbackFor, told: Told) {
+        let now = self.ui.clock.now();
+        let composer = self.composer_mut(pane);
+        if composer
+            .draft_feedback
+            .as_ref()
+            .is_none_or(|_| composer.draft_feedback_text.text.trim().is_empty())
+        {
+            composer.draft_feedback_text = TextEdit::new("");
+            composer.draft_feedback = Some(Feedback {
+                id,
+                kind,
+                told,
+                until: now + 60.0,
+                sending: false,
+            });
         }
     }
 
@@ -971,7 +1006,7 @@ impl Teams {
         let until = self.ui.clock.now() + 60.0;
         let composer = self.composer_mut(pane);
         composer.draft_feedback_text = TextEdit::new(words);
-        composer.draft_feedback = Some(Feedback { id: String::new(), outcome: if sent { Outcome::Done } else { Outcome::Dismissed }, told: Told::default(), until, sending: false });
+        composer.draft_feedback = Some(Feedback { id: String::new(), kind: FeedbackFor::Draft(if sent { Outcome::Done } else { Outcome::Dismissed }), told: Told::default(), until, sending: false });
     }
 
     fn report_suggestion(&mut self, id: String, outcome: Outcome, told: Told, feedback: bool, pane: Pane) -> bool {
@@ -981,16 +1016,7 @@ impl Teams {
         let request_id = id.clone();
         let name = self.m.read().compose.suggested.feed.as_ref().map_or_else(|| "the draft feed".to_owned(), |feed| feed.source.clone());
         self.svc.spawn(
-            move |_| async move {
-                let result = source.report(&request_id, outcome, &told).await;
-                // Transport errors can contain the private feed URL.
-                match &result {
-                    Ok(()) => log::info!("draft feed accepted {outcome:?}"),
-                    Err(Failure::Refused(code) | Failure::Status(code)) => log::warn!("draft feed rejected {outcome:?} (HTTP {code})"),
-                    Err(_) => log::warn!("could not deliver {outcome:?} to the draft feed"),
-                }
-                result
-            },
+            move |_| report(source, request_id, outcome, told),
             move |s, result, _| {
                 // A note on a draft: said either way, as the GPUI app's
                 // (`send_suggested_note`).
@@ -1033,7 +1059,7 @@ impl Teams {
             feedback: Some(composer.draft_feedback_text.text.clone()),
             ..note.told.clone()
         };
-        if self.report_suggestion(note.id.clone(), note.outcome, told, true, pane)
+        if self.report_suggestion(note.id.clone(), note.kind.outcome(), told, true, pane)
             && let Some(note) = &mut self.composer_mut(pane).draft_feedback
         {
             note.sending = true;
@@ -1073,9 +1099,24 @@ fn clear_suggestion_reply(composer: &mut super::Composer, reply_to: Option<&str>
     }
 }
 
+#[derive(Clone, Copy)]
+enum FeedbackFor {
+    Draft(Outcome),
+    ReactionDismissed,
+}
+
+impl FeedbackFor {
+    fn outcome(self) -> Outcome {
+        match self {
+            Self::Draft(outcome) => outcome,
+            Self::ReactionDismissed => Outcome::Dismissed,
+        }
+    }
+}
+
 pub struct Feedback {
     id: String,
-    outcome: Outcome,
+    kind: FeedbackFor,
     told: Told,
     until: f64,
     sending: bool,

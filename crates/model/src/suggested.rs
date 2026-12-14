@@ -36,6 +36,16 @@
 //! (`msteams:/l/chat/<id>/0`, or `/l/message/<id>/<message>` for a reply).
 //! A reply in a channel is to a post, in its thread: `reply_to` is the
 //! post's id, or `conversation` the thread's (`<channel>;messageid=<post>`).
+//!
+//! The optional `reactions` list uses an edit's `id`, `conversation`,
+//! `message_id` and optional `thread_id`. Instead of text it carries a
+//! standard Teams `reaction` key and may include a `reason` and `title`.
+
+mod reactions;
+#[cfg(test)]
+mod reaction_tests;
+
+pub use reactions::{Reaction, SuggestedReaction};
 
 use crate::link::TeamsLink;
 use serde::Deserialize;
@@ -126,6 +136,13 @@ impl SuggestedDraft {
 /// Between a channel's id and a post's in a thread's id.
 const THREAD_MARK: &str = ";messageid=";
 
+fn matches_conversation(selected: &str, conversation: &str, thread: Option<&str>) -> bool {
+    match thread {
+        Some(root) => selected.split_once(THREAD_MARK) == Some((conversation, root)),
+        None => selected == conversation,
+    }
+}
+
 /// A change proposed to a message already sent: its whole new text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestedEdit {
@@ -143,6 +160,10 @@ pub struct SuggestedEdit {
 }
 
 impl SuggestedEdit {
+    pub fn matches(&self, conversation: &str, message: &str) -> bool {
+        self.message == message && matches_conversation(conversation, &self.conversation, self.thread.as_deref())
+    }
+
     /// Whether a pane showing `selected` holds this edit's message: its
     /// chat or channel, or a thread of that channel.
     pub fn is_in(&self, selected: &str) -> bool {
@@ -217,7 +238,7 @@ pub fn added_ranges(old: &str, new: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// A feed as read: who it is from, its usable drafts and proposed edits,
+/// A feed as read: who it is from, its drafts, edits and reactions,
 /// and how many of its entries were left out for lacking an id, words or
 /// a chat (or, of an edit, its message).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +246,7 @@ pub struct Feed {
     pub source: String,
     pub drafts: Vec<SuggestedDraft>,
     pub edits: Vec<SuggestedEdit>,
+    pub reactions: Vec<SuggestedReaction>,
     pub left_out: usize,
 }
 
@@ -256,6 +278,8 @@ struct RawFeed {
     drafts: Vec<RawDraft>,
     #[serde(default)]
     edits: Vec<RawEdit>,
+    #[serde(default)]
+    reactions: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -320,7 +344,7 @@ impl Feed {
             Some(other) => return Err(FeedError::Version(other)),
             None => return Err(FeedError::Malformed("it names no version".into())),
         }
-        let listed = raw.drafts.len() + raw.edits.len();
+        let listed = raw.drafts.len() + raw.edits.len() + raw.reactions.len();
         let filled = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let drafts: Vec<SuggestedDraft> = raw
             .drafts
@@ -365,7 +389,14 @@ impl Feed {
                 })
             })
             .collect();
-        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out: listed - drafts.len() - edits.len(), drafts, edits })
+        let mut reactions = Vec::new();
+        if !raw.reactions.is_empty() {
+            // Reports address an item by id alone, across all three lists.
+            let mut ids: std::collections::HashSet<_> = drafts.iter().map(|d| d.id.clone()).chain(edits.iter().map(|e| e.id.clone())).collect();
+            reactions.extend(raw.reactions.into_iter().filter_map(SuggestedReaction::parse).filter(|r| ids.insert(r.id.clone())));
+        }
+        let left_out = listed - drafts.len() - edits.len() - reactions.len();
+        Ok(Feed { source: filled(raw.source).unwrap_or_else(|| "A draft feed".into()), left_out, drafts, edits, reactions })
     }
 }
 

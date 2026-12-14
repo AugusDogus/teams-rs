@@ -1,0 +1,186 @@
+//! A reaction stays on its target message. Only Approve can add it to Teams.
+
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune::{El, row, text};
+use teams_core::api::Change;
+use teams_core::draft_feed::{Outcome, Source, Told};
+use teams_model::MessageVm;
+use teams_model::suggested::SuggestedReaction;
+
+use super::Suggested;
+use crate::chrome;
+use crate::look::Look;
+use crate::reactions::chips;
+use crate::state::{Pane, Teams};
+
+#[derive(Hash)]
+pub(crate) struct Proposal<'a> {
+    item: &'a SuggestedReaction,
+    applying: bool,
+}
+
+impl Suggested {
+    pub(crate) fn reactions_for(&self, conversation: &str, message: &MessageVm) -> Vec<Proposal<'_>> {
+        if message.pending || message.member_event.is_some() || message.call_event.is_some() {
+            return Vec::new();
+        }
+        self.feed
+            .iter()
+            .flat_map(|feed| &feed.reactions)
+            .filter(|item| item.matches(conversation, &message.id) && !self.settled.contains(&item.id))
+            .map(|item| Proposal { item, applying: self.applying.contains(&item.id) })
+            .collect()
+    }
+
+    fn current(&self, item: &SuggestedReaction) -> bool {
+        !self.settled.contains(&item.id) && self.feed.as_ref().is_some_and(|feed| feed.reactions.contains(item))
+    }
+}
+
+impl Teams {
+    fn review_reaction(&mut self, pane: Pane, item: &SuggestedReaction, outcome: Outcome) {
+        let Some(conversation) = self.open_id(pane) else { return };
+        let Some(message) = self.message_in(pane, &item.message) else { return };
+        // A refreshed feed, a different pane or a second click must not
+        // approve different content from what was on the button.
+        if !self
+            .m
+            .read()
+            .compose
+            .suggested
+            .reactions_for(&conversation, &message)
+            .iter()
+            .any(|proposal| proposal.item == item && !proposal.applying)
+        {
+            return;
+        }
+        let source = self.m.read().compose.suggested.source.clone();
+        let Some(source) = source.filter(|_| self.svc.live()) else {
+            self.notify("Open the live app with the draft feed connected to review reactions.");
+            return;
+        };
+        let key = item.reaction.key();
+        let mine = message.reactions.iter().any(|(name, _, mine)| *mine && name == key);
+        self.m.write().compose.suggested.applying.insert(item.id.clone());
+        if outcome == Outcome::Dismissed || mine {
+            self.report_reaction(pane, item.clone(), source, outcome);
+            return;
+        }
+        let target = item.conversation.clone();
+        let message_id = item.message.clone();
+        let approved = item.clone();
+        let started = self.write(
+            "Approving a suggested reaction",
+            Change::OnMessage { conv: &item.conversation, id: &item.message },
+            |client| async move { client.set_reaction(&target, &message_id, key, true).await },
+            move |s, result, _| {
+                if result.is_ok() && s.open_id(pane).as_deref() == Some(&conversation) {
+                    s.set_local_reaction(pane, &approved.message, key, true);
+                }
+                let mut model = s.m.write();
+                let inbox = &mut model.compose.suggested;
+                if inbox.source.as_ref() != Some(&source) {
+                    return true;
+                }
+                if result.is_err() || !inbox.current(&approved) {
+                    inbox.applying.remove(&approved.id);
+                    return true;
+                }
+                drop(model);
+                s.report_reaction(pane, approved, source, Outcome::Done);
+                true
+            },
+        );
+        if !started {
+            self.m.write().compose.suggested.applying.remove(&item.id);
+        }
+    }
+
+    /// Keep the controls disabled until the feed accepts the decision.
+    /// If the POST fails, retrying Approve sees the confirmed local chip.
+    fn report_reaction(&mut self, pane: Pane, item: SuggestedReaction, source: Source, outcome: Outcome) {
+        let request = source.clone();
+        let id = item.id.clone();
+        self.svc.spawn(
+            move |_| super::report(request, id, outcome, Told::default()),
+            move |s, result, _| {
+                let mut model = s.m.write();
+                let inbox = &mut model.compose.suggested;
+                if inbox.source.as_ref() != Some(&source) {
+                    return false;
+                }
+                inbox.applying.remove(&item.id);
+                if !inbox.current(&item) {
+                    return true;
+                }
+                if result.is_err() {
+                    drop(model);
+                    let notice = match outcome {
+                        Outcome::Done => "Your reaction is on the message. The feed didn't confirm it. Approve again to retry.",
+                        Outcome::Dismissed => "The feed didn't confirm dismissal. Dismiss again to retry.",
+                    };
+                    s.notify(notice);
+                    return true;
+                }
+                inbox.settled.insert(item.id.clone());
+                drop(model);
+                s.refresh_sidebar();
+                if outcome == Outcome::Dismissed && s.open_id(pane).is_some_and(|id| item.matches(&id, &item.message)) {
+                    s.offer_draft_feedback(pane, item.id, super::FeedbackFor::ReactionDismissed, Told::default());
+                }
+                true
+            },
+        );
+    }
+}
+
+pub(crate) fn view(s: &Teams, pane: Pane, proposal: &Proposal<'_>, t: &Look) -> El {
+    let item = proposal.item;
+    let key = item.reaction.key();
+    let model = s.m.read();
+    let action = |outcome, label: &str, tone| {
+        let choice = item.clone();
+        let button = Button::new(label)
+            .tone(tone)
+            .size(ButtonSize::Small)
+            .disabled(proposal.applying)
+            .label(format!("{label} suggested {key} reaction"))
+            .on_press(move |s: &mut Teams| s.review_reaction(pane, &choice, outcome))
+            .build(t.paint())
+            .key(format!("{}-reaction-{}-{}", label.to_lowercase(), pane.key(), item.id));
+        chrome::keeps_focus(button)
+    };
+    let reason = if t.streamer { None } else { item.reason.as_deref() };
+    let label = if proposal.applying { "Saving…" } else { reason.unwrap_or("Suggested reaction") };
+    // In a narrow thread, move the actions together below the reason.
+    let summary = row()
+        .items_center()
+        .gap(6.0)
+        .min_w(120.0)
+        .grow(1.0)
+        .child(chips::face(key, 20.0, &model.emoji, &model.media))
+        .child(text(label).font(t.kit.ty.text_xsmall).color(t.secondary).grow(1.0).min_w(0.0).truncate().help(label));
+    let actions = row().gap(6.0).shrink_by(0.0).child(action(Outcome::Done, "Approve", ButtonTone::Neutral)).child(action(
+        Outcome::Dismissed,
+        "Dismiss",
+        ButtonTone::Ghost,
+    ));
+    row()
+        .key(format!("suggested-reaction-{}-{}", pane.key(), item.id))
+        .role("group")
+        .label(format!("Suggested {key} reaction"))
+        .w_full()
+        .max_w(460.0)
+        .items_center()
+        .justify_end()
+        .flex_wrap()
+        .gaps(4.0, 6.0)
+        .pl(9.0)
+        .pr(4.0)
+        .py(4.0)
+        .radius(t.kit.radius.lg)
+        .border(1.0, t.border)
+        .fill(t.overlay)
+        .child(summary)
+        .child(actions)
+}

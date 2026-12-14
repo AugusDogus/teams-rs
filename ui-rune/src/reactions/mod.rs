@@ -236,11 +236,32 @@ impl Teams {
             self.keep_json("reaction-usage.json", &self.m.read().emoji.usage);
             self.note_recent_reaction(key);
         }
+        if !self.set_local_reaction(pane, msg_id, key, on) {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.persist_sample(pane, msg_id);
+        let (msg, key) = (msg_id.to_owned(), key.to_owned());
+        self.svc.spawn(
+            move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await },
+            move |s: &mut Teams, result, _| {
+                if let Err(e) = result {
+                    log::warn!("reaction not saved: {e:#}");
+                }
+                s.load_messages(pane, true);
+                true
+            },
+        );
+    }
+
+    /// A manual toggle is optimistic. A feed approval updates the same
+    /// chip only after Teams confirms the write.
+    pub(crate) fn set_local_reaction(&mut self, pane: Pane, msg_id: &str, key: &str, on: bool) -> bool {
         let mut model = self.m.write();
         let p = &mut model.panes[pane.ix()];
-        let Some(conv) = p.conv.as_mut() else { return };
-        let History::Known(messages) = &mut conv.history else { return };
-        let Some(m) = messages.iter_mut().find(|m| m.id == msg_id) else { return };
+        let Some(conv) = p.conv.as_mut() else { return false };
+        let History::Known(messages) = &mut conv.history else { return false };
+        let Some(m) = messages.iter_mut().find(|m| m.id == msg_id) else { return false };
         match m.reactions.iter_mut().find(|(k, ..)| k == key) {
             Some((_, count, mine)) => {
                 if on && !*mine {
@@ -256,20 +277,7 @@ impl Teams {
         }
         m.reactions.retain(|(_, count, _)| *count > 0);
         p.rev += 1;
-        drop(model);
-        #[cfg(target_arch = "wasm32")]
-        self.persist_sample(pane, msg_id);
-        let (msg, key) = (msg_id.to_owned(), key.to_owned());
-        self.svc.spawn(
-            move |client| async move { client.set_reaction(&conv_id, &msg, &key, on).await },
-            move |s: &mut Teams, result, _| {
-                if let Err(e) = result {
-                    log::warn!("reaction not saved: {e:#}");
-                }
-                s.load_messages(pane, true);
-                true
-            },
-        );
+        true
     }
 
     /// A reaction used: first in the recent list, which the live copy

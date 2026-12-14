@@ -436,6 +436,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
     let known_slice: &[String] = known.as_deref().map_or(&[], Vec::as_slice);
     let receipt = if m.from_me { s.receipt_shown(pane, i, receipt_index) } else { Default::default() };
     let bar = s.bar_for(pane, m);
+    let proposed_reactions = model.compose.suggested.reactions_for(&conv.id, m);
     let proposal = if m.from_me && !m.pending { s.edit_proposal(pane, m) } else { None };
     // The pane's width as last laid out: its pictures and cards keep to it.
     let pane_w = rune::memo::layout_size(pane.key()).map_or(0.0, |[w, _]| w);
@@ -488,7 +489,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             !m.reactions.is_empty() && s.people_list_instant(),
             // Its pictures, lone emoji or card a selection lights.
             s.lit_stand_ins_hash(pane, &m.id),
-            &proposal,
+            (&proposal, &proposed_reactions),
             (model.prefs.own_bubbles, model.prefs.message_spacing, run, followed, pane_w.to_bits()),
             (in_channel, &call, repliers),
         ),
@@ -507,8 +508,9 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
             c = c.child(col().w_full().max_w(MAX_W).child(parts::divider("New messages", t.accent_text, "new-messages")));
         }
         let edit = proposal.as_ref().map(|proposal| crate::composer::suggested::edits::view(pane, m, proposal, &t));
+        let suggestions = edit.into_iter().chain(proposed_reactions.iter().map(|r| crate::composer::suggested::reactions::view(s, pane, r, &t))).collect();
         c.child(col().w_full().max_w(MAX_W)
-            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, edit, pane_w, call.clone())))
+            .child(message(s, pane, m, replies, flash, &receipt, bar.as_ref(), known_slice, &t, run, followed, local_time, suggestions, pane_w, call.clone())))
     }).key(row.key.as_str())
 }
 
@@ -518,7 +520,7 @@ pub fn build(s: &Teams, pane: Pane, i: usize) -> El {
 /// with everyone's (ours too, never a bubble on the right): a faint
 /// ground under its author, its words and its replies' line.
 #[allow(clippy::too_many_arguments)]
-fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, local_time: Option<chrono::DateTime<chrono::Local>>, edit: Option<El>, pane_w: f32, call: Option<parts::CallLine>) -> El {
+fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: Option<bool>, receipt: &receipts::Shown, bar: Option<&Bar>, known: &[String], t: &Look, run: Run, followed: bool, local_time: Option<chrono::DateTime<chrono::Local>>, suggestions: Vec<El>, pane_w: f32, call: Option<parts::CallLine>) -> El {
     let names = &s.m.read().sidebar.names;
     if let Some(event) = &m.call_event {
         return parts::call_line(m, event, call.unwrap_or_default(), &s.m.read().call.meeting_clock, t);
@@ -577,13 +579,13 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
         // GPUI app's column shrinks (`min_w_0`, `max_w_full`), rather than
         // running off the left edge.
         let mut c = col().pt(spacing.pad(if run == Run::Continues { 3.0 } else { 12.0 })).max_w(BUBBLE_W).shrink().items_end().gap(OWN_GAP);
-        if wide || edit.is_some() {
+        if wide || !suggestions.is_empty() {
             c = c.w(BUBBLE_W);
         }
         if let Some(f) = forwarded {
             c = c.child(f);
         }
-        c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
+        c = c.child(content).children(forced_color_note(pane, m, t)).children(suggestions).children(reactions);
         if !followed || receipt.receipt.is_some() || receipt.held {
             let time = if followed { el() } else { timestamp(m, local_time, t).key("hdr").font(TIME) };
             c = c.child(receipts::foot(time, receipt, pane, &m.id, media, t));
@@ -621,7 +623,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     if let Some(f) = forwarded {
         c = c.child(f);
     }
-    c = c.child(content).children(forced_color_note(pane, m, t)).children(edit).children(reactions);
+    c = c.child(content).children(forced_color_note(pane, m, t)).children(suggestions).children(reactions);
     if m.from_me && (receipt.receipt.is_some() || receipt.held) {
         c = c.child(receipts::foot(el(), receipt, pane, &m.id, media, t));
     }

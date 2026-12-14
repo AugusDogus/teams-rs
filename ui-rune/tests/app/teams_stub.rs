@@ -2,6 +2,8 @@
 //! request in order so a lost, repeated or misdirected write fails the test.
 //! Rune drains the result on its own AppHandle queue. Never start Trouter.
 
+mod reactions;
+
 use std::time::Duration;
 
 use base64::Engine as _;

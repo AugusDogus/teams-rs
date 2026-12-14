@@ -550,6 +550,12 @@ pub const SCENES: &[crate::testing::Scene] = &[
         }
         s.receive_draft_feed(feed);
     }),
+    ("suggested-reaction", |s| {
+        *s = draft_scene();
+        let feed = teams_model::suggested::Feed::parse(include_str!("../tests/fixtures/drafts/reaction.json"))
+            .unwrap_or_else(|error| panic!("reaction fixture: {error}"));
+        s.receive_draft_feed(feed);
+    }),
     ("suggested-edit", |s| {
         *s = draft_scene();
         s.receive_draft_feed(review_edit());

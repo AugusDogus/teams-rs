@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "source": "Design Assistant",
+  "drafts": [],
+  "edits": [],
+  "reactions": [
+    {
+      "id": "design-review-like",
+      "conversation": "19:fx-design-review@thread.v2",
+      "message_id": "1793185380031",
+      "reaction": "like",
+      "reason": "Acknowledge the spacing update",
+      "title": "Confirm the design review",
+      "link": "https://larkspur.example/drafts#design-review-like",
+      "updated": "2026-12-14T21:00:00.000Z"
+    }
+  ]
+}
