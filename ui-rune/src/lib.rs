@@ -12,6 +12,8 @@
 pub mod activity;
 pub mod autoscroll;
 mod avatar;
+#[cfg(not(target_arch = "wasm32"))]
+mod first_frame;
 pub mod cal_scenes;
 pub mod calendar;
 pub mod call;
@@ -400,7 +402,12 @@ pub fn run(mode: Mode) -> Result<(), String> {
     let wake: rune::Waker = Arc::new(move || handle.wake());
     match mode {
         Mode::Offline => {
-            let result = app.init(move || boot_with(cache).windowed(wake)).try_run();
+            let app = app.init(move || boot_with(cache).windowed(wake));
+            let result = if std::env::var_os("TEAMS_VERIFY_FRAME").is_some() {
+                first_frame::run(app)
+            } else {
+                app.try_run()
+            };
             quit::settle();
             result
         }

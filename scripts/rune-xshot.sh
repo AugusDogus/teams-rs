@@ -46,7 +46,7 @@ WAIT=5
 if [ $# -gt 0 ] && [ "$1" != -- ]; then OUT="$1"; shift; fi
 if [ $# -gt 0 ] && [ "$1" != -- ]; then WAIT="$1"; shift; fi
 if [ "${1:-}" = -- ]; then shift; fi
-BIN="$ROOT/ui-rune/target/${RUNE_PROFILE:-release}/teams"
+BIN="${RUNE_BIN:-$ROOT/ui-rune/target/${RUNE_PROFILE:-release}/teams}"
 [ -x "$BIN" ] || { echo "rune-xshot: no $BIN; build it with scripts/remote-build.sh --rune" >&2; exit 1; }
 
 N="${DPY#:}"
@@ -137,10 +137,18 @@ if ! flock -w 60 9; then
 fi
 OFFLINE=(TEAMS_OFFLINE=1)
 [ -n "${RUNE_ONLINE:-}" ] && OFFLINE=()
+if [ "${TEAMS_VERIFY_FRAME:-}" = 1 ]; then
+  # Run the actual package, including its launcher and shared library paths.
+  # Exit only after Rune acknowledges a present of the requested fixture.
+  timeout 45s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
+    RUNE_DIRS_ROOT="$XDG_RUNTIME_DIR/profile" TEAMS_OFFLINE=1 TEAMS_OBSERVER=1 \
+    TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 "$BIN" "$@" --scene chat
+  exit $?
+fi
 WRAP=()
 [ -n "${RUNE_STRACE:-}" ] && WRAP=(strace -f -qq --seccomp-bpf -e trace=%file -o "$RUNE_STRACE")
 "${WRAP[@]}" env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET DISPLAY="$DPY" \
-  "${OFFLINE[@]}" TEAMS_NO_PERSIST=1 TEAMS_NO_NOTIFY=1 \
+  "${OFFLINE[@]}" TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 TEAMS_NO_NOTIFY=1 \
   "$BIN" "$@" >"$LOGS/app.log" 2>&1 &
 APP=$!
 sleep "$WAIT"

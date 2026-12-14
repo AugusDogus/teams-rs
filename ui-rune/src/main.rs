@@ -36,6 +36,11 @@ fn main() {
             startup_error(std::io::Error::last_os_error());
         }
     }
+    if std::env::var_os("TEAMS_VERIFY_FRAME").is_some()
+        && (!teams_rune::mode::offline_launch() || std::env::var_os("TEAMS_NO_PERSIST").is_none())
+    {
+        startup_error("The native frame check requires an offline, non-persistent fixture.");
+    }
     if let Err(error) = teams_rune::mode::prepare_profile() {
         startup_error(error);
     }
