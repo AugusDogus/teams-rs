@@ -314,9 +314,9 @@ Normal quit queues drafts changed since the last three-second save before draini
 
 ## Desktop updates
 
-Desktop packages use [Rune’s updater at `72e6f3b`](https://github.com/anomalyco/rune/tree/72e6f3b00517db33e1c33fc4e48b82baf374429c/crates/rune-update). The UI remains on `314b793`. The live window checks the [beta feed](https://teams.rs/updates/beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
+Desktop packages use [Rune’s updater at `72e6f3b`](https://github.com/anomalyco/rune/tree/72e6f3b00517db33e1c33fc4e48b82baf374429c/crates/rune-update). The UI remains on `314b793`. The live window checks the [beta feed](https://teams.rs/updates/teams-beta.json) after ten seconds and normally every ten minutes. Rune verifies each newer release against the embedded Ed25519 public key, stores the highest accepted sequence and verifies the download size and digest. The app stages updates in the background and installs on normal quit, without a forced restart. Sign-out and failed window exits skip installation.
 
-Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and canary sessions skip update checks. The helper runs before sign-in and live-lock acquisition. A loose Linux development binary lacks the install receipt. See [desktop packages](platforms.md#beta-releases) for supported layouts and signing.
+Set `TEAMS_NO_UPDATE=1` to opt out. Observers, fixtures, isolated Rune roots and canary sessions skip update checks. The helper runs before sign-in and live-lock acquisition. On Linux, Rune replaces the running AppImage in place or swaps a recognized archive installation. A loose development binary lacks the install receipt. Version 0.1.0 uses a separate feed because the executable and folder names changed. Upgrade it manually once. See [desktop packages](platforms.md#beta-releases) for supported layouts and signing.
 
 ## Rune bumps
 
