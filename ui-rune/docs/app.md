@@ -69,8 +69,17 @@ Open `site/index.html` offline in a headless browser. Check that the demo
 canvas stays mounted once `#sandbox` clears `aria-busy`, then exercise the
 examples, theme switcher and fullscreen controls. Switch from Suggested edit
 to Stash and back to Chat before the highlight fades. Chat should stay selected.
+Enable Rune's browser bindings and image codecs explicitly when building
+without default features. Check for illustrated faces in chat and calls.
 The fallback images in `site/shots` use the same canvas at 1280 × 800 and
 432 × 504, both at 2×, encoded with Pillow as WebP at quality 89, method 6.
+
+The desktop gallery includes `recordings-grid` and the separate meeting
+window's `meeting-share` and `meeting-video`. Speaker rings start at the
+microphone's current level before the first live update. The emoji picker
+uses synthetic art for unbundled results. The GIF picker opens from its
+composer button. Anomaly sheets blur the backdrop when glass is enabled.
+Pre-join keeps a plain dim backdrop in the main window.
 
 ## Offline and observer windows
 

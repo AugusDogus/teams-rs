@@ -228,7 +228,9 @@ pub(crate) fn mount_sheet(t: &Look, key: &str, panel: El, close: fn(&mut Teams),
         .scope("interaction-scope")
         .on_close(close)
         .mount(p, &mut layers);
-    el().key(format!("{key}-sheet")).absolute(0.0, 0.0).w_full().h_full().children(layers)
+    let sheet = el().key(format!("{key}-sheet")).absolute(0.0, 0.0).w_full().h_full();
+    let sheet = if t.glass { sheet.backdrop_blur(teams_model::theme::BACKDROP_BLUR) } else { sheet };
+    sheet.children(layers)
 }
 
 /// A dialog as rune_kit::Dialog draws one (a stand-in: G14, no header or

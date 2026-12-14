@@ -201,7 +201,7 @@ pub fn emoji_art(keys: &[&str]) -> Vec<(crate::media::Pic, Vec<u8>)> {
 /// The fixtures' window with [`SHOWCASE`] open, read up to its
 /// membership change, and Felix typing in it.
 pub fn showcase() -> Teams {
-    let mut s = fixtures();
+    let mut s = signed_in();
     for (id, name) in [("fx-lena", "Clara Whitmore"), ("fx-tomas", "Oliver Sterling"), ("fx-priya", "Camille Durand"), ("fx-sam", "Felix Calder")] {
         s.m.write().sidebar.names.insert(id.to_owned(), name.to_owned());
     }
@@ -213,7 +213,7 @@ pub fn showcase() -> Teams {
     s
 }
 
-/// [`showcase`] signed in, as a window shows it once pictures, presence
+/// [`showcase`] as a window shows it once pictures, presence
 /// and receipts have come: synthetic portraits for most of its people
 /// (Celeste, Eloise and the rest keep their initials, as people without a
 /// picture do), its two pictures, the lone emoji's art, presence on a few,
@@ -222,7 +222,6 @@ pub fn pictures() -> Teams {
     use crate::fixture_art::{emoji, landscape, portrait};
     use crate::media::Pic;
     let mut s = showcase();
-    s.m.write().me = crate::testing::fixture_me();
     let people = ["fx-me", "fx-sam", "fx-mira", "fx-lena", "fx-tomas", "fx-priya", "fx-jonah", "fx-ruth"];
     for id in people {
         s.on_picture(&Pic::Avatar(id.to_owned()), Ok(Some(portrait(id, 64))));
@@ -454,7 +453,20 @@ pub fn emoji_picker(query: &str) -> Teams {
     s.open_reaction_picker(Pane::Main, crate::layers::PickerFor::Message(msg.to_owned()), crate::reactions::toolbar::react_key(msg));
     s.ui.reacts.picker.search = rune::TextEdit::new(query);
     s.ui.reacts.picker.search.focused = true;
-    s
+    // Seed the visible rows with the same picture keys the picker requests.
+    // Keep bundled reactions intact, including the ones on the hover bar.
+    let mut art = Vec::new();
+    for row in s.picker_rows().iter().take(12) {
+        if let teams_model::emoji::PickerRow::Cells(keys) = row {
+            for key in keys {
+                if key != teams_model::emoji::ADD_CUSTOM_EMOJI && crate::reactions::bundled(key).is_none() {
+                    let hue = (art.len() as f32 * 0.618).fract();
+                    art.push((crate::reactions::reaction_pic(key), crate::fixture_art::emoji_hued(hue, 40)));
+                }
+            }
+        }
+    }
+    with_pictures(s, art)
 }
 
 fn design_draft() -> teams_model::suggested::Feed {
@@ -742,7 +754,7 @@ pub const SCENES: &[crate::testing::Scene] = &[
         let gifs = fixture_gifs(6);
         let art = gifs.iter().enumerate().map(|(i, g)| (Pic::Remote(g.webp.clone()), crate::fixture_art::animated_gif(&format!("fx-gif-{i}"), 200, 200, 4, 150))).collect();
         let mut n = notes_shown();
-        n.open_gif_picker(Pane::Main, "transcript".to_owned());
+        n.open_gif_picker(Pane::Main, "composer-gif".to_owned());
         let seq = n.ui.gifs.seq;
         n.on_gifs(seq, Ok(gifs));
         *s = with_pictures(n, art);
@@ -916,6 +928,10 @@ pub const SCENES: &[crate::testing::Scene] = &[
     ("video-playing", crate::rec_scenes::scene_video_playing),
     ("recap", crate::rec_scenes::scene_recap),
     ("recordings", crate::rec_scenes::scene_recordings),
+    ("recordings-grid", |s| {
+        crate::rec_scenes::scene_recordings(s);
+        s.m.write().prefs.recordings_layout = Some(crate::prefs::RecordingsLayout::Grid);
+    }),
     ("recording", crate::rec_scenes::scene_recording),
 ];
 
