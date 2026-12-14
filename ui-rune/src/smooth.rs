@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use rune::{GesturePhase, Tx, WheelEvent};
+use rune::{CubicBezier, GesturePhase, Tx, WheelEvent};
 
 use crate::fling;
 use crate::scrollbar::Surface;
@@ -47,134 +47,11 @@ const INVERSE_DELTA_MAX_DURATION: f64 = 12.0;
 const INVERSE_DELTA_SLOPE: f64 = (INVERSE_DELTA_MIN_DURATION - INVERSE_DELTA_MAX_DURATION) / (INVERSE_DELTA_RAMP_END - INVERSE_DELTA_RAMP_START);
 const INVERSE_DELTA_OFFSET: f64 = INVERSE_DELTA_MAX_DURATION - INVERSE_DELTA_RAMP_START * INVERSE_DELTA_SLOPE;
 const EPSILON: f64 = 0.01;
-/// `kEaseInOutControlPoints`.
-const EASE_IN_OUT: (f64, f64, f64, f64) = (0.42, 0.0, 0.58, 1.0);
-
-/// `ui/gfx/geometry/cubic_bezier.cc`: solve y for x on a CSS cubic bezier.
-#[derive(Clone, Debug)]
-pub struct CubicBezier {
-    ax: f64,
-    bx: f64,
-    cx: f64,
-    ay: f64,
-    by: f64,
-    cy: f64,
-    spline: [f64; 11],
-}
-
-impl CubicBezier {
-    const BEZIER_EPSILON: f64 = 1e-7;
-    const MAX_NEWTON_ITERATIONS: usize = 4;
-
-    pub fn new(p1x: f64, p1y: f64, p2x: f64, p2y: f64) -> Self {
-        let cx = 3.0 * p1x;
-        let bx = 3.0 * (p2x - p1x) - cx;
-        let ax = 1.0 - cx - bx;
-        let cy = 3.0 * p1y;
-        let by = 3.0 * (p2y - p1y) - cy;
-        let ay = 1.0 - cy - by;
-        let mut b = Self { ax, bx, cx, ay, by, cy, spline: [0.0; 11] };
-        let delta_t = 1.0 / (b.spline.len() as f64 - 1.0);
-        for i in 0..b.spline.len() {
-            b.spline[i] = b.sample_x(i as f64 * delta_t);
-        }
-        b
-    }
-
-    fn sample_x(&self, t: f64) -> f64 {
-        ((self.ax * t + self.bx) * t + self.cx) * t
-    }
-
-    fn sample_y(&self, t: f64) -> f64 {
-        ((self.ay * t + self.by) * t + self.cy) * t
-    }
-
-    fn sample_dx(&self, t: f64) -> f64 {
-        (3.0 * self.ax * t + 2.0 * self.bx) * t + self.cx
-    }
-
-    fn sample_dy(&self, t: f64) -> f64 {
-        (3.0 * self.ay * t + 2.0 * self.by) * t + self.cy
-    }
-
-    /// `SolveCurveX`: t for a given x (spline guess, Newton, then bisection).
-    fn solve_curve_x(&self, x: f64, epsilon: f64) -> f64 {
-        let mut t0 = 0.0;
-        let mut t1 = 1.0;
-        let mut t2 = x;
-        let delta_t = 1.0 / (self.spline.len() as f64 - 1.0);
-        for i in 1..self.spline.len() {
-            if x <= self.spline[i] {
-                t1 = delta_t * i as f64;
-                t0 = t1 - delta_t;
-                t2 = t0 + (t1 - t0) * (x - self.spline[i - 1]) / (self.spline[i] - self.spline[i - 1]);
-                break;
-            }
-        }
-        let newton_epsilon = Self::BEZIER_EPSILON.min(epsilon);
-        let mut x2 = 0.0;
-        for _ in 0..Self::MAX_NEWTON_ITERATIONS {
-            x2 = self.sample_x(t2) - x;
-            if x2.abs() < newton_epsilon {
-                return t2;
-            }
-            let d2 = self.sample_dx(t2);
-            if d2.abs() < Self::BEZIER_EPSILON {
-                break;
-            }
-            t2 -= x2 / d2;
-        }
-        if x2.abs() < epsilon {
-            return t2;
-        }
-        while t0 < t1 {
-            let x2 = self.sample_x(t2);
-            if (x2 - x).abs() < epsilon {
-                return t2;
-            }
-            if x > x2 {
-                t0 = t2;
-            } else {
-                t1 = t2;
-            }
-            t2 = (t1 + t0) * 0.5;
-        }
-        t2
-    }
-
-    /// `Solve`: y at x, for x in [0, 1].
-    pub fn solve(&self, x: f64) -> f64 {
-        let x = x.clamp(0.0, 1.0);
-        self.sample_y(self.solve_curve_x(x, Self::BEZIER_EPSILON))
-    }
-
-    /// `Slope`: dy/dx at x.
-    fn slope(&self, x: f64) -> f64 {
-        let x = x.clamp(0.0, 1.0);
-        let t = self.solve_curve_x(x, Self::BEZIER_EPSILON);
-        let dx = self.sample_dx(t);
-        let dy = self.sample_dy(t);
-        if dx == 0.0 && dy == 0.0 {
-            return 0.0;
-        }
-        let s = dy / dx;
-        if s.is_finite() {
-            s
-        } else if s > 0.0 {
-            f64::MAX
-        } else {
-            f64::MIN
-        }
-    }
-}
-
+/// Chromium's ease-in-out with the initial slope carried over on retarget.
+/// Keep time and offsets in f64 and sample only the unit curve in Rune.
 fn ease_in_out(slope: Option<f64>) -> CubicBezier {
-    let (x1, y1, x2, y2) = EASE_IN_OUT;
-    match slope {
-        // `EaseInOutWithInitialSlope`: scale the first control point by the slope.
-        Some(s) => CubicBezier::new(x1, x1 * s.clamp(-1000.0, 1000.0), x2, y2),
-        None => CubicBezier::new(x1, y1, x2, y2),
-    }
+    let slope = slope.unwrap_or_default().clamp(-1000.0, 1000.0) as f32;
+    CubicBezier::new(0.42, 0.42 * slope, 0.58, 1.0)
 }
 
 /// `cc::ScrollOffsetAnimationCurve` for `kMouseWheel` / `kInverseDelta`, on
@@ -223,7 +100,7 @@ impl Curve {
         if t <= 0.0 {
             return self.initial;
         }
-        self.initial + (self.target - self.initial) * self.timing.solve(t / duration)
+        self.initial + (self.target - self.initial) * f64::from(self.timing.eval((t / duration) as f32))
     }
 
     fn finished(&self, t: f64) -> bool {
@@ -233,8 +110,8 @@ impl Curve {
     /// `CalculateVelocity`: points a second.
     fn velocity(&self, t: f64) -> f64 {
         let duration = self.total_duration - self.last_retarget;
-        let slope = self.timing.slope((t - self.last_retarget) / duration);
-        slope * ((self.target - self.initial) / duration)
+        let (_, slope) = self.timing.eval_with_slope(((t - self.last_retarget) / duration) as f32);
+        f64::from(slope) * ((self.target - self.initial) / duration)
     }
 
     /// `VelocityBasedDurationBound`.
@@ -549,11 +426,11 @@ mod tests {
     #[test]
     fn the_bezier_matches_css_ease_in_out() {
         let b = ease_in_out(None);
-        assert!((b.solve(0.0)).abs() < 1e-6);
-        assert!((b.solve(1.0) - 1.0).abs() < 1e-6);
-        assert!((b.solve(0.5) - 0.5).abs() < 1e-4);
-        assert!(b.solve(0.25) < 0.2, "slow start");
-        assert!(b.slope(0.5) > 1.5, "fast in the middle");
+        assert!((b.eval(0.0)).abs() < 1e-6);
+        assert!((b.eval(1.0) - 1.0).abs() < 1e-6);
+        assert!((b.eval(0.5) - 0.5).abs() < 1e-4);
+        assert!(b.eval(0.25) < 0.2, "slow start");
+        assert!(b.eval_with_slope(0.5).1 > 1.5, "fast in the middle");
     }
 
     #[test]

@@ -29,7 +29,7 @@
 
 use std::collections::VecDeque;
 
-use crate::smooth::CubicBezier;
+use rune::CubicBezier;
 
 /// `kPointerScrollDataSetMaxSize`: finger frames the regression looks at.
 const SAMPLE_FRAMES: usize = 3;
@@ -39,7 +39,7 @@ const START_TIMEOUT: f64 = 0.2;
 
 // `physics_based_fling_curve.cc`
 const P1: (f64, f64) = (0.2, 1.0);
-const P2: (f64, f64) = (0.55, 1.0);
+const P2: (f32, f32) = (0.55, 1.0);
 /// Points a second; the curve's duration is `velocity / this`.
 const PIXEL_DECELERATION: f64 = 2300.0;
 const MAX_CURVE_DURATION: f64 = 2.0;
@@ -183,7 +183,7 @@ impl Curve {
         } else {
             p1x = p1y / slope;
         }
-        Self { distance, duration, bezier: CubicBezier::new(p1x, p1y, P2.0, P2.1), start, first_step_done: false, last_offset: 0.0, prev: (0.0, 0.0), velocity }
+        Self { distance, duration, bezier: CubicBezier::new(p1x as f32, p1y as f32, P2.0, P2.1), start, first_step_done: false, last_offset: 0.0, prev: (0.0, 0.0), velocity }
     }
 
     /// `CalculateEndPoint`: how far a body at `v` points a millisecond gets
@@ -210,7 +210,7 @@ impl Curve {
     /// Offset along the curve at `t` seconds from its start.
     fn offset_at(&self, t: f64) -> (f64, bool) {
         let x = t / self.duration;
-        if x < 1.0 { (self.distance * self.bezier.solve(x), true) } else { (self.distance, false) }
+        if x < 1.0 { (self.distance * f64::from(self.bezier.eval(x as f32)), true) } else { (self.distance, false) }
     }
 
     /// `ProgressFling`: what the frame at `now` scrolls.
