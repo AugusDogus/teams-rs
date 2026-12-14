@@ -36,7 +36,7 @@ class Prerelease(unittest.TestCase):
         self.root = root = Path(tmp.name)
         self.args = args = argparse.Namespace(
             key=root / "sign.pem", sequence=7, output=root / "out",
-            linux=root / "release", windows=root / "app.zip",
+            linux=root / "release", appimage=root / "teams.AppImage", windows=root / "app.zip",
             arm=root / "arm64/app.dmg", intel=root / "x86_64/app.dmg",
         )
         key = Ed25519PrivateKey.generate()
@@ -47,6 +47,7 @@ class Prerelease(unittest.TestCase):
         self.enterContext(patch.object(release, "PUBLIC_KEY", root / "beta.pub"))
         release.PUBLIC_KEY.write_bytes(self.pub.public_bytes_raw())
         args.linux.mkdir()
+        args.appimage.write_bytes(b"\x7fELF\x02\x01\x01\x00AI\x02" + bytes(5) + b"\x03\x00\x3e\x00")
         for file in ["teams", "libwebgpu_dawn.so", "unrelated.so"]:
             (args.linux / file).write_bytes(b"linux")
         for dmg in [args.arm, args.intel]:
@@ -73,7 +74,7 @@ class Prerelease(unittest.TestCase):
         manifest = json.loads((out / "beta.json").read_bytes())
         self.assertEqual((manifest["schema"], manifest["sequence"], manifest["release"]["version"]), (1, 7, VERSION))
         targets = manifest["release"]["targets"]
-        self.assertEqual(len(targets), 8)
+        self.assertEqual(len(targets), 9)
         files = {}
         for name, entry in targets.items():
             url = entry["url"]
@@ -88,6 +89,10 @@ class Prerelease(unittest.TestCase):
             with self.assertRaises(InvalidSignature):
                 self.pub.verify(signature, message.replace(b"beta", b"stable"))
 
+        image = files["linux-x64-appimage"]
+        self.assertEqual(image.name, "teams.AppImage")
+        self.assertEqual(image.read_bytes(), self.args.appimage.read_bytes())
+        self.assertEqual(image.stat().st_mode & 0o777, 0o755)
         with unpack(files["linux-x64-zst"]) as linux:
             self.assertEqual(set(linux.getnames()), {"bin", "bin/teams", "bin/libwebgpu_dawn.so", "LICENSE"})
             self.assertEqual(linux.getmember("bin/teams").mode, 0o755)
@@ -104,10 +109,18 @@ class Prerelease(unittest.TestCase):
                 self.assertEqual(mac.getmember("Teams.app/Contents/MacOS/link").linkname, "teams")
         sums = (out / "SHA256SUMS").read_bytes()
         subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=out, check=True)
-        self.assertEqual(len(sums.splitlines()), 9)
+        self.assertEqual(len(sums.splitlines()), 10)
         self.args.output = self.root / "repeat"
         release.package(self.args)
         self.assertEqual((self.args.output / "SHA256SUMS").read_bytes(), sums)
+
+    def test_wrong_appimage_type_or_architecture_rejected(self):
+        header = self.args.appimage.read_bytes()
+        for data in [b"not an ELF", header.replace(b"AI\x02", b"AI\x01"), header[:-2] + b"\xb7\x00"]:
+            self.args.appimage.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "AppImage"):
+                release.package(self.args)
+            self.assertFalse(self.args.output.exists())
 
     def test_wrong_signer_rejected(self):
         release.PUBLIC_KEY.write_bytes(bytes(32))

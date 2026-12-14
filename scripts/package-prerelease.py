@@ -79,6 +79,18 @@ def windows_bundle(source: Path, scratch: Path) -> Path:
 def assets(args, version: str, scratch: Path, out: Path) -> dict[str, Path]:
     prefix = f"Teams-{version}"
     paths = {}
+    # The CI-tested AppImage is both the installer and the intact update.
+    # Check the ELF class, byte order, Type 2 marker and e_machine without
+    # executing a downloaded binary on the signing machine.
+    image = out / "teams.AppImage"
+    shutil.copyfile(args.appimage, image)
+    with image.open("rb") as source:
+        header = source.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or header[8:11] != b"AI\x02" or header[18:20] != b"\x3e\x00":
+        raise ValueError("Expected a Linux x64 Type 2 AppImage")
+    image.chmod(0o755)
+    paths["linux-x64-appimage"] = image
+
     linux = scratch / "teams"
     (linux / "bin").mkdir(parents=True)
     for name in ["teams", "libwebgpu_dawn.so"]:
@@ -145,6 +157,7 @@ def package(args) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--linux", required=True, type=Path, help="release directory with teams and libwebgpu_dawn.so")
+    parser.add_argument("--appimage", required=True, type=Path, help="tested Linux x64 AppImage from the same build")
     parser.add_argument("--arm", required=True, type=Path, help="Apple silicon DMG beside its signed Teams.app")
     parser.add_argument("--intel", required=True, type=Path, help="Intel DMG beside its signed Teams.app")
     parser.add_argument("--windows", required=True, type=Path, help="x64 release ZIP")
