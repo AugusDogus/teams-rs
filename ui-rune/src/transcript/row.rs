@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use chrono::Datelike;
 use rune::{Color, El, TextStyle, col, el, icon, memo, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
 use teams_core::api::models::Emoticon;
 use teams_model::MessageVm;
 
@@ -832,9 +832,9 @@ fn forced_color_note(pane: Pane, message: &MessageVm, t: &Look) -> Option<El> {
     };
     let id = message.id.clone();
     let remove = (message.from_me && !message.pending).then(|| {
-        let remove = Button::new("Remove").variant(ButtonVariant::Ghost).control_size(ControlSize::Small)
+        let remove = Button::new("Remove").tone(ButtonTone::Ghost).size(ButtonSize::Small)
             .on_press(move |s: &mut Teams| s.remove_message_colors(pane, &id))
-            .build(&t.kit).key("forced-colors-remove").label("Remove forced colours");
+            .label("Remove forced colours").build(t.paint()).key("forced-colors-remove");
         crate::chrome::keeps_focus(remove)
     });
     // (In a narrow pane it breaks between its pieces.)

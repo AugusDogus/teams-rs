@@ -1,5 +1,5 @@
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
-use anomaly_rune_ui::{StatusPill, Tone};
+use anomaly_rune_ui::{Button as Action, ButtonSize, ButtonTone, StatusPill, Tone};
 use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, IconButton, IconButtonVariant, TextInput};
 use teams_core::draft_feed::{Outcome, Source};
 use teams_model::suggested::SuggestedDraft;
@@ -130,14 +130,13 @@ fn waiting_on(s: &Teams, pane: Pane, draft: &SuggestedDraft) -> Option<&'static 
 fn insert_button(s: &Teams, pane: Pane, draft: &SuggestedDraft, t: &Look) -> El {
     let waiting = waiting_on(s, pane, draft);
     let id = draft.id.clone();
-    let button = Button::new(waiting.unwrap_or("Insert"))
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
+    let button = Action::new(waiting.unwrap_or("Insert"))
+        .size(ButtonSize::Small)
         .disabled(waiting.is_some())
         .help("Put this draft in your message to read and edit. Nothing is sent until you send it.")
         .on_press(move |s: &mut Teams| s.insert_suggestion(pane, &id))
-        .build(&t.kit)
-        .label(format!("Insert the suggested draft into your message: {}", summary(draft, t)));
+        .label(format!("Insert the suggested draft into your message: {}", summary(draft, t)))
+        .build(t.paint());
     chrome::keeps_focus(button).key(format!("suggestion-insert-{}", draft.id))
 }
 
@@ -288,13 +287,12 @@ fn change_row(s: &Teams, pane: Pane, change: &Change, t: &Look) -> El {
         Change::Updated(_) => ("Draft updated", "Replace", "Replace your message with the updated draft", "Replace your message with the updated draft. Nothing is sent."),
         Change::Withdrawn { .. } => ("Draft withdrawn", "Clear", "Clear your message", "Clear your message. Nothing is sent."),
     };
-    let act = Button::new(control)
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
+    let act = Action::new(control)
+        .size(ButtonSize::Small)
         .help(tip)
         .on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, true))
-        .build(k)
-        .label(does);
+        .label(does)
+        .build(t.paint());
     let act = chrome::keeps_focus(act).key("suggested-change-act");
     let keep = cross("Keep your message", "Keep your message", t).key("suggested-change-keep").on_press(move |s: &mut Teams| s.acknowledge_suggestion_change(pane, false));
     let line = row()
@@ -402,14 +400,14 @@ fn feedback_row(pane: Pane, note: &super::Feedback, edit: &TextEdit, source: &st
         .key("draft-feedback-text")
         .grow(1.0)
         .min_w(0.0);
-    let submit = Button::new(if note.sending { "Sending…" } else { "Send feedback" })
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
+    let submit = Action::new(if note.sending { "Sending…" } else { "Send feedback" })
+        .tone(ButtonTone::GhostMuted)
+        .size(ButtonSize::Small)
         .disabled(!ready)
         .help(format!("Send this note to {source}. Nothing is posted in the chat."))
         .on_press(move |s: &mut Teams| s.send_draft_feedback(pane))
-        .build(k)
         .label(format!("Send your feedback on this draft to {source}"))
+        .build(t.paint())
         .key("draft-feedback-send");
     let close = cross("Close without sending feedback", "Close without sending feedback", t).key("draft-feedback-close").on_press(move |s: &mut Teams| {
         // (The keyboard goes back to the box under it.)
@@ -486,7 +484,7 @@ pub fn settings(s: &Teams, t: &Look) -> FeedSettings {
         address: config_field(&ui.draft_feed_url, "Feed address", "https://example.com/drafts", false, t, |ui| &mut ui.draft_feed_url),
         token: config_field(&ui.draft_feed_token, "Token", "Token", true, t, |ui| &mut ui.draft_feed_token),
         status,
-        save: anomaly_rune_ui::Button::new("Save").size(anomaly_rune_ui::ButtonSize::Small).on_press(|s: &mut Teams| s.configure_draft_feed()).build(t.paint()).key("draft-feed-save").label("Save the draft feed"),
+        save: Action::new("Save").size(ButtonSize::Small).on_press(|s: &mut Teams| s.configure_draft_feed()).build(t.paint()).key("draft-feed-save").label("Save the draft feed"),
     }
 }
 

@@ -13,7 +13,8 @@
 use std::ops::Range;
 
 use rune::{Align, Color, El, LineFill, PillStyle, Side, Span, SurfaceFit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_core::util::MarkupStyle;
 
 use super::{Composer, Context, Note, PickerItem};
@@ -658,7 +659,7 @@ pub fn toast(s: &Teams, pane: Pane, bottom: f32, t: &Look) -> Option<El> {
     // as what failed, why and the service's codes.
     let mut body = row().gap(10.0).items_center().child(crate::notice::words(&toast.text, "toast-text", t));
     if c.failed.is_some() {
-        let retry = Button::new("Retry").variant(ButtonVariant::Ghost).control_size(ControlSize::Regular).on_press(move |s: &mut Teams| s.retry_failed_send(pane)).build(k);
+        let retry = Button::new("Retry").tone(ButtonTone::Ghost).size(ButtonSize::Small).on_press(move |s: &mut Teams| s.retry_failed_send(pane)).build(t.paint());
         body = body.child(chrome::keeps_focus(retry.key("toast-retry")));
     }
     // A failure, or words too long for a glance: a button copies them

@@ -4,9 +4,9 @@
 //! and a new section for a chat. Each one's last button is a write,
 //! through the gate.
 
-use anomaly_rune_ui::{ModalPanel, ModalWidth};
+use anomaly_rune_ui::{Button, ButtonSize, ButtonTone, ModalPanel, ModalWidth};
 use rune::{El, Key, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, NumberField, NumberFieldState, RadioGroup, RadioItem, SidebarRow, TextInput};
+use rune_kit::{NumberField, NumberFieldState, RadioGroup, RadioItem, SidebarRow, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::Person;
 
@@ -151,7 +151,6 @@ fn field(edit: &rune::TextEdit, key: &str, placeholder: &str, lens: fn(&mut Team
 }
 
 fn cancel_and(panel: ModalPanel, t: &Look, key: &str, primary: &str, label: &str, act: fn(&mut Teams)) -> ModalPanel {
-    use anomaly_rune_ui::{Button, ButtonTone};
     let cancel = Button::new("Cancel").tone(ButtonTone::Ghost).on_press(Teams::dismiss_top_layer).build(t.paint()).key(format!("{key}-cancel"));
     let go = Button::new(label).tone(ButtonTone::Primary).on_press(act).build(t.paint()).key(format!("{key}-{primary}"));
     panel.button(cancel).button(go)
@@ -168,10 +167,12 @@ pub(crate) fn inline_rename(s: &Teams, conv: String, t: &Look) -> El {
             |s, _| s.rename_group(), move |s, _| cancel(s))
         .build(&t.kit);
     let note = if edit.text.trim().is_empty() { "Save to restore members’ names for everyone." } else { "Everyone in the chat will see this name." };
-    let cancel = Button::new("Cancel").control_size(ControlSize::Small).variant(ButtonVariant::Ghost)
-        .on_press(cancel).build(&t.kit).key("rename-cancel");
-    let save = Button::new("Save").control_size(ControlSize::Small).variant(ButtonVariant::Submit)
-        .on_press(Teams::rename_group).build(&t.kit).key("rename-save");
+    // Keep focus inside the editor through pointer-down. Leaving it cancels
+    // the rename before the button receives the release.
+    let cancel = Button::new("Cancel").size(ButtonSize::Small).tone(ButtonTone::Ghost)
+        .on_press(cancel).build(t.paint()).focus_on_press().key("rename-cancel");
+    let save = Button::new("Save").size(ButtonSize::Small).tone(ButtonTone::Primary)
+        .on_press(Teams::rename_group).build(t.paint()).focus_on_press().key("rename-save");
     col().w_full().gap(4.0).py(4.0)
         .child(field)
         .child(text(note).font(t.kit.ty.small).color(t.secondary).wrap().w_full().px(6.0))
