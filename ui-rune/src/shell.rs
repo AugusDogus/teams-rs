@@ -54,8 +54,6 @@ pub struct Shell {
     pub filter_ix: usize,
     /// Motion reduced whatever the desktop says (`TEAMS_REDUCED_MOTION`).
     pub reduced_motion: bool,
-    /// Whether a spinner breathed in the last view (`motion::spinner`).
-    pub breathing: crate::motion::Breathing,
 }
 
 impl Shell {
@@ -75,7 +73,6 @@ impl Shell {
             filter: TextEdit::new(""),
             filter_ix: 0,
             reduced_motion: false,
-            breathing: Default::default(),
         }
     }
 

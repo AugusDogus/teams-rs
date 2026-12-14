@@ -13,13 +13,21 @@ use crate::sidebar_rows;
 use crate::state::{Model, Teams};
 use crate::view::PANE_PAD;
 
-/// The kit's loader keyed `key`, `size` points; under reduced motion,
-/// which stills it (gap G17), our spinner breathing in its place.
+/// Under reduced motion only the opacity cycle runs. Keep the arc still.
 pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
-    if s.m.read().media.reduced_motion() {
-        return crate::motion::spinner(s, key, size, t.kit.c.icon_muted);
+    let reduced = s.m.read().media.reduced_motion();
+    let loader = Loader::new().size(size).paused(reduced).build(&t.kit).key(key);
+    if !reduced {
+        return loader;
     }
-    Loader::new().size(size).build(&t.kit).key(key)
+    let pulse = rune::Cycle {
+        period: 1.4,
+        phase: 0.0,
+        stops: &[(0.0, 0.35), (0.5, 1.0), (1.0, 0.35)],
+        still: 1.0,
+        fps: 30.0,
+    };
+    loader.looping(rune::LoopSpec::cycle(pulse).essential(true))
 }
 
 pub(crate) const FOOTER_HEIGHT: f32 = 64.0;

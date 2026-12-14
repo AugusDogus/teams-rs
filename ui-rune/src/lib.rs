@@ -50,7 +50,6 @@ pub mod mcp;
 pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mode;
-pub mod motion;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_window;
 pub mod new_event;
@@ -327,7 +326,6 @@ fn poll(s: &mut Teams, t: f64, tx: &mut rune::Tx) -> bool {
         changed |= s.camera_keep_poll(tx);
     }
     changed |= s.uploads_poll(tx);
-    changed |= s.breathe(tx);
     s.autoscroll_poll(now, tx);
     s.scrollbars_poll(now, tx);
     changed |= s.follow_fonts(tx);

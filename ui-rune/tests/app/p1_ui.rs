@@ -227,21 +227,33 @@ fn under_reduced_motion_the_spinner_breathes_instead_of_turning() {
     s.apply_start(StartHooks { view: AppView::Chat, reduced_motion: true });
     let mut rt = shown(s);
     rt.update(|s, _| s.begin_loading_updates());
+    // Sample a full cycle after the sidebar's entrance has settled.
+    wait(&mut rt, 0.7);
+    let loader = element(&rt, "sidebar-loading");
+    assert_eq!(loader.role, "progressbar");
+    assert_eq!(loader.label.as_deref(), Some("Loading"));
+    let mut low = loader.opacity;
+    let mut high = low;
+    for _ in 0..42 {
+        wait(&mut rt, 1.0 / 30.0);
+        let alpha = element(&rt, "sidebar-loading").opacity;
+        low = low.min(alpha);
+        high = high.max(alpha);
+        for child in within(&rt, "sidebar-loading").iter().filter(|e| e.path != loader.path) {
+            assert!(child.loop_phase.is_none_or(|phase| phase == 0.0), "the arc stays still");
+        }
+    }
+    assert!((low - 0.35).abs() < 0.04 && high > 0.96 && high <= 1.0, "pulse range {low} to {high}");
+    assert!((element(&rt, "sidebar-loading").opacity - loader.opacity).abs() < 0.04);
+    rt.update(|s, _| s.apply_start(StartHooks { view: AppView::Chat, reduced_motion: false }));
+    wait(&mut rt, 0.8);
+    assert!(!rt.state.m.read().media.reduced_motion());
+    assert_eq!(element(&rt, "sidebar-loading").opacity, 1.0);
+    assert!(within(&rt, "sidebar-loading").iter().any(|e| e.loop_phase.is_some_and(|p| p > 0.0)), "it turns");
+    rt.update(|s, _| s.m.write().sync.updates.loading_since = None);
     wait(&mut rt, 0.3);
-    let first = element(&rt, "sidebar-loading");
-    assert!(first.loop_phase.is_none(), "no loop: rune would still it");
-    // The poll steps its breath with nothing else happening.
-    wait(&mut rt, 0.5);
-    let later = element(&rt, "sidebar-loading");
-    assert!((first.opacity - later.opacity).abs() > 0.05, "it breathes: {} then {}", first.opacity, later.opacity);
-    assert!(later.opacity >= 0.34 && later.opacity <= 1.0);
-    // Turning otherwise.
-    let mut rt = shown(chat(DESIGN_REVIEW));
-    rt.update(|s, _| s.begin_loading_updates());
-    wait(&mut rt, 0.3);
-    // The kit's loader: its arc turns inside it.
-    let loader = element(&rt, "sidebar-loading").path;
-    assert!(rt.elements().iter().any(|e| e.path.starts_with(&format!("{loader}/")) && e.loop_phase.is_some()), "it turns");
+    assert!(rt.find("sidebar-loading").is_none());
+    assert!(rt.next_wake().is_none_or(|delay| delay.as_secs_f64() > 1.0 / 30.0));
 }
 
 #[test]
