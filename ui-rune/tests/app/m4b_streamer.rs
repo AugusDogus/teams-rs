@@ -227,3 +227,37 @@ fn org_offices_are_masked_on_the_profile_and_coworker_tiles() {
         assert!(masked.iter().any(|(_, line)| line == &scramble(office)));
     }
 }
+
+#[test]
+fn streamer_mode_masks_filenames_in_open_viewers_and_download_notices() {
+    let name = "Clara Whitmore - Notes";
+    for scene in ["text-viewer", "sheet-viewer", "video-over"] {
+        let mut s = testing::fixtures();
+        let (_, make) = testing::scenes().iter().find(|(n, _)| *n == scene).unwrap();
+        make(&mut s);
+        match scene {
+            "text-viewer" => s.ui.layers.text_viewer.as_mut().unwrap().title = name.into(),
+            "sheet-viewer" => s.ui.layers.sheet_viewer.as_mut().unwrap().title = name.into(),
+            _ => s.ui.layers.video_player.as_mut().unwrap().title = name.into(),
+        }
+        let mut rt = runtime(s);
+        frames(&mut rt);
+        assert_eq!(element(&rt, "dialog-title").text.as_deref(), Some(name));
+        rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+        frames(&mut rt);
+        assert_eq!(element(&rt, "dialog-title").text, Some(scramble(name)));
+        assert!(!words(&rt).iter().any(|(_, w)| w.contains(name)), "{scene}");
+    }
+
+    let mut rt = runtime(showcase());
+    rt.update(|s, _| s.download_started(name));
+    frames(&mut rt);
+    assert!(element(&rt, "notice-text").text.unwrap().contains(name));
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    frames(&mut rt);
+    assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Downloading file…"));
+    rt.update_if(|s, _| s.download_finished(Ok(format!("/Downloads/{name}").into())));
+    frames(&mut rt);
+    assert_eq!(element(&rt, "notice-text").text.as_deref(), Some("Saved to Downloads"));
+    assert!(!words(&rt).iter().any(|(_, w)| w.contains(name)));
+}

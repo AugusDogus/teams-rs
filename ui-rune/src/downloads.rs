@@ -105,7 +105,7 @@ impl Teams {
         if !self.svc.live() {
             let why = self.held(Change::Other).unwrap_or(Held::Observer);
             log::info!("download held ({why:?})");
-            return self.notify(not_here(&name, why));
+            return self.notify_private(not_here(&name, why), not_here("The file", why));
         }
         self.download_started(&name);
         let went = self.svc.spawn(move |client| async move {
@@ -122,7 +122,7 @@ impl Teams {
     /// up until it is done (`Teams::notice_over`).
     pub fn download_started(&mut self, name: &str) {
         self.ui.menus.downloads_active += 1;
-        self.notify(format!("Downloading {name}…"));
+        self.notify_private(format!("Downloading {name}…"), "Downloading file…");
     }
 
     /// A save to Downloads ended, at `result`'s path or not: the notice
@@ -131,10 +131,13 @@ impl Teams {
     pub fn download_finished(&mut self, result: anyhow::Result<PathBuf>) -> bool {
         self.ui.menus.downloads_active = self.ui.menus.downloads_active.saturating_sub(1);
         match result {
-            Ok(path) => self.notify(format!("Saved {}", path.display())),
+            Ok(path) => self.notify_private(format!("Saved {}", path.display()), "Saved to Downloads"),
             Err(e) => {
                 log::warn!("download: {e:#}");
-                self.notify(format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)));
+                self.notify_private(
+                    format!("Download failed: {}. Nothing was saved; try again.", crate::status::short(&e)),
+                    "Download failed. Nothing was saved. Try again.",
+                );
             }
         }
         true

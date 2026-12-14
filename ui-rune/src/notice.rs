@@ -42,6 +42,8 @@ const COPIED_FOR: f64 = 1.5;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub text: String,
+    /// Chosen at render time, since the mode can change while a download runs.
+    masked: Option<String>,
     /// When it goes, on the poll clock.
     pub until: f64,
     pub copy: CopyButtonState,
@@ -193,12 +195,19 @@ impl Teams {
     /// takes reading ([`long`]). The same text while it shows keeps the
     /// one notice, its time unchanged.
     pub fn notify(&mut self, text: impl Into<String>) {
-        let text = text.into();
-        if self.ui.menus.notice.as_ref().is_some_and(|n| n.text == text) {
+        self.show_notice(text.into(), None);
+    }
+
+    pub(crate) fn notify_private(&mut self, text: String, masked: impl Into<String>) {
+        self.show_notice(text, Some(masked.into()));
+    }
+
+    fn show_notice(&mut self, text: String, masked: Option<String>) {
+        if self.ui.menus.notice.as_ref().is_some_and(|n| n.text == text && n.masked == masked) {
             return;
         }
         let until = self.ui.clock.now() + shown_for(&text);
-        self.ui.menus.notice = Some(Notice { text, until, copy: CopyButtonState::new() });
+        self.ui.menus.notice = Some(Notice { text, masked, until, copy: CopyButtonState::new() });
         self.ui.timers.arm(until, Timer::NoticeOver);
     }
 
@@ -289,7 +298,8 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
         .on_press(|s: &mut Teams| s.ui.menus.notice = None)
         .build(k)
         .key("notice-close");
-    let words = words(&notice.text, "notice-text", &t);
+    let shown = if t.streamer { notice.masked.as_deref().unwrap_or(&notice.text) } else { &notice.text };
+    let words = words(shown, "notice-text", &t);
     let action = s.calendar_history_action().map(|redo| {
         Button::new(if redo { "Redo" } else { "Undo" }).variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small).on_press(move |s: &mut Teams| s.repeat_calendar_move(redo))
@@ -297,8 +307,8 @@ pub fn view(s: &Teams, bottom: f32) -> Option<El> {
     });
     // A failure, or words too long for a glance: a button copies them
     // whole (the service's answer, for whoever looks into it).
-    let copy = long(&notice.text).then(|| {
-        copy_button(&notice.text, &notice.copy, |s| s.ui.menus.notice.as_mut().map(|n| &mut n.copy))
+    let copy = long(shown).then(|| {
+        copy_button(shown, &notice.copy, |s| s.ui.menus.notice.as_mut().map(|n| &mut n.copy))
             .build(k).key("notice-copy")
     });
     let pill = chrome::notice_pill(&t, "notice", row().gap(10.0).items_center().max_w(560.0).child(words).children(action).children(copy).child(close));
