@@ -3,7 +3,8 @@
 Use the repository's pinned nightly Rust toolchain and the lockfile in
 `ui-rune`. Run the commands below from the repository root on a build host.
 The packaging scripts use Bash and Git to prepare the pinned Anomaly UI
-sources. On Windows put Git for Windows and its Bash on PATH.
+sources. On Windows put Git for Windows on PATH. The packager uses
+the Bash installation bundled with Git.
 The packaging commands write local files in Cargo's target directory.
 They do not install the app or change the default Teams link handler.
 

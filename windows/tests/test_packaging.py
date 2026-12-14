@@ -16,6 +16,20 @@ spec.loader.exec_module(packaging)
 
 
 class WindowsPackaging(unittest.TestCase):
+    def test_prepare_uses_the_shell_bundled_with_git(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Git for Windows"
+            git = root / "cmd/git.exe"
+            git.parent.mkdir(parents=True)
+            git.touch()
+            shell = root / "bin/bash.exe"
+            with patch.object(packaging.shutil, "which", return_value=str(git)):
+                with self.assertRaisesRegex(RuntimeError, "Git Bash"):
+                    packaging.git_bash()
+                shell.parent.mkdir()
+                shell.touch()
+                self.assertEqual(packaging.git_bash(), shell)
+
     def test_only_a_full_release_gets_the_portable_update_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

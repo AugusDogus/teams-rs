@@ -154,8 +154,20 @@ def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
     return files
 
 
+def git_bash() -> Path:
+    # System32's bash.exe launches WSL even on runners without a distribution.
+    git = shutil.which("git")
+    if git:
+        root = Path(git).resolve().parent.parent
+        for shell in (root / "bin/bash.exe", root / "usr/bin/bash.exe"):
+            if shell.is_file():
+                return shell
+    raise RuntimeError("Cannot find Git Bash. Install Git for Windows and put its cmd directory on PATH.")
+
+
 def package(args):
-    subprocess.run(["bash", "scripts/prepare-anomaly.sh"], cwd=ROOT, check=True)
+    shell = git_bash() if os.name == "nt" else "bash"
+    subprocess.run([shell, "scripts/prepare-anomaly.sh"], cwd=ROOT, check=True)
     os.environ.setdefault("CMAKE_POLICY_VERSION_MINIMUM", "3.5")
     if args.target == GNU and not args.no_calls:
         fix = (ROOT / "windows/ggml-mingw.cmake").as_posix()
