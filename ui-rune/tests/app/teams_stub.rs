@@ -264,9 +264,12 @@ async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     let message = "1793184720027";
     let first = "19:fx-me_fx-mira@unq.gbl.spaces";
     let second = "19:fx-release-train@thread.v2";
+    let recipient = "Release planning and coordination for the next two milestones across all the teams";
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     rt.update(|s, _| {
         s.start_forward(Pane::Main, message);
-        s.toggle_forward_target(first, "Sloane Avery");
+        s.toggle_forward_target(first, recipient);
         s.toggle_forward_target(second, "Release train");
         s.composer_mut(Pane::Forward).set_text("See **this**");
     });
@@ -287,7 +290,11 @@ async fn forward_posts_once_per_chat_and_retries_only_the_failed_chat() {
     assert_eq!(rt.state.composer(Pane::Forward).text(), "See **this**");
     assert_eq!(element(&rt, "forward-problem").role, "alert");
     let problem = element(&rt, "forward-problem-0");
-    assert!(rt.elements().iter().any(|e| e.path.starts_with(&problem.path) && e.text.as_deref().is_some_and(|t| t.contains("try later"))));
+    let reason = rt.elements().into_iter().find(|e| e.path.starts_with(&problem.path) && e.text.as_deref().is_some_and(|t| t.contains("try later"))).expect("failure reason");
+    assert!(reason.rect[2] > 0.0 && reason.rect[0] + reason.rect[2] <= problem.rect[0] + problem.rect[2] + 0.5);
+    tap(&mut rt, "forward-problem-copy");
+    let copied = clipboard.text().expect("copied failure");
+    assert!(copied.contains(recipient) && copied.contains("try later") && !copied.contains("Release train"));
 
     tap(&mut rt, "forward-send");
     forward(first, "200 OK", "{}").await;

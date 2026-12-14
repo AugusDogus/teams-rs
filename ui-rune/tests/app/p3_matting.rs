@@ -145,10 +145,14 @@ fn a_failure_says_why_and_a_second_download_waits_for_the_first_to_stop() {
     settle(&mut rt);
     pick_blur(&mut rt);
     tap(&mut rt, "matting-accept");
-    step.send(Step::Done(Err("downloading encoder.onnx: the server answered 404".to_owned()))).ok();
+    let failure = format!("downloading encoder.onnx: the server answered 404. {}", "No file found. ".repeat(80));
+    step.send(Step::Done(Err(failure.clone()))).ok();
     until(&mut rt, "failed", |rt| matches!(phase(rt), Some(SetupPhase::Failed(_))));
+    rt.set_viewport((720.0, 480.0), 1.0);
     settle(&mut rt);
-    assert_eq!(element(&rt, "matting-error").text.as_deref(), Some("downloading encoder.onnx: the server answered 404"));
+    assert_eq!(element(&rt, "matting-error").text, Some(failure));
+    let [_, top, _, height] = element(&rt, "matting-setup-dialog").rect;
+    assert!(top >= 0.0 && top + height <= 480.0, "dialog at {top} with height {height}");
     let words = texts_in(&rt, "matting-setup-dialog");
     assert!(words.contains(&"Close".to_owned()) && words.contains(&"Try again".to_owned()), "{words:?}");
     until(&mut rt, "its thread done", |_| !fetching.load(Ordering::Acquire));

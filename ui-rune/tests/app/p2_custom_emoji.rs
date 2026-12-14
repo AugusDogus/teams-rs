@@ -105,6 +105,15 @@ fn the_plus_cell_makes_a_custom_emoji_from_a_picture_and_its_name() {
     assert!(error(&rt).is_some_and(|e| e.contains("returned 500")), "{:?}", error(&rt));
     assert!(rt.state.ui.reacts.new_emoji.as_ref().is_some_and(|n| !n.busy));
 
+    // A long service response should leave the actions reachable.
+    rt.set_viewport((720.0, 480.0), 1.0);
+    let details = "The service did not accept the picture. ".repeat(30);
+    rt.update_if(|s, _| s.on_custom_emoji_made(Err(anyhow::anyhow!("{details}"))));
+    settle(&mut rt);
+    assert!(error(&rt).is_some_and(|e| e.contains(details.trim())));
+    let [_, top, _, height] = element(&rt, "new-emoji-dialog").rect;
+    assert!(top >= 0.0 && top + height <= 480.0, "dialog at {top} with height {height}");
+
     // Made: the dialog closes, the list read again is the picker's, and
     // the notice names it.
     let catalog: teams_core::api::models::EmojiCatalog = serde_json::from_value(serde_json::json!({

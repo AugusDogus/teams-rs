@@ -366,16 +366,16 @@ pub fn view(s: &Teams, t: &Look, height: f32) -> Option<El> {
     let problem = (!state.problem.is_empty()).then(|| {
         let head = "Some chats didn’t receive your message. Forward again to retry only those chats.";
         let lines = state.problem.iter().enumerate().map(|(n, (title, why))| {
-            row()
+            col()
                 .key(format!("forward-problem-{n}"))
-                .gap(4.0)
-                .child(t.name(title).font(k.ty.small_medium).color(t.text).shrink_by(0.0))
-                .child(text(why.clone()).font(k.ty.small).color(t.secondary).wrap().grow(1.0).min_w(0.0).selectable(true).selection_color(t.selection))
+                .w_full()
+                .child(t.name(title).font(k.ty.small_medium).color(t.text).w_full().wrap().wrap_anywhere())
+                .child(text(why.clone()).font(k.ty.small).color(t.secondary).w_full().wrap().wrap_anywhere().selectable(true).selection_color(t.selection))
         });
         let copy = CopyButton::lazy(|s: &mut Teams| s.forward_problem_text()).show_label(true).variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key("forward-problem-copy");
         let alert = Callout::danger().role("alert").title(head).children(lines).action(copy).build(k).key("forward-problem");
-        col().px(20.0).pt(10.0).child(alert)
+        col().key("forward-failure").px(20.0).pt(10.0).child(alert)
     });
 
     let submit = Button::new(if state.sending { "Forwarding…" } else { "Forward" })

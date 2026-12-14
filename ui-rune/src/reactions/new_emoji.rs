@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use rune::{El, FileDialogOptions, FileDialogResult, SurfaceFit, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Field, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Field, TextInput};
 use teams_core::api::Change;
 use teams_core::api::models::EmojiCatalog;
 
@@ -208,7 +208,7 @@ pub fn view(s: &Teams) -> Option<El> {
     let name = Field::new().label("Name").suffix("Type :name: in a message.")
         .control(field).error_opt(name_error).build(k).key("new-emoji-field").grow(1.0).min_w(0.0);
     let failure = match &new.error {
-        Some(EmojiError::Upload(why)) => Some(Callout::danger().role("alert").description(why).build(k).key("new-emoji-error")),
+        Some(EmojiError::Upload(why)) => Some(crate::notice::dialog_error(why, "description", &t).build(k).key("new-emoji-error")),
         _ => None,
     };
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).control_size(ControlSize::Large).on_press(|s: &mut Teams| s.cancel_new_custom_emoji()).build(k);

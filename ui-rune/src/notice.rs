@@ -99,9 +99,18 @@ pub fn error_callout(message: &str, text_key: &'static str, copy_key: &'static s
     let k = &t.kit;
     let copy = CopyButton::new(message).show_label(true).variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small).help("Copy what went wrong").build(k).key(copy_key);
-    let words = text(message).key(text_key).font(k.ty.ui).color(k.c.text_base)
-        .wrap().wrap_anywhere().w_full().selectable(true).selection_color(t.selection);
-    Callout::danger().role("alert").child(words).action(copy).build(k)
+    Callout::danger().role("alert").child(error_text(message, text_key, t)).action(copy).build(k)
+}
+
+fn error_text(message: &str, key: &'static str, t: &Look) -> El {
+    text(message).key(key).font(t.kit.ty.ui).color(t.kit.c.text_base)
+        .wrap().wrap_anywhere().w_full().selectable(true).selection_color(t.selection)
+}
+
+/// Scroll long service responses independently of a dialog's retry actions.
+pub fn dialog_error(message: &str, key: &'static str, t: &Look) -> Callout {
+    let words = rune_kit::popover::fit_scroll(error_text(message, key, t)).max_h(120.0);
+    Callout::danger().role("alert").child(words)
 }
 
 /// A notice or toast can disappear between drawing and activation. The kit's

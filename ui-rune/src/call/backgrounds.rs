@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Link, ListRow, Progress};
+use rune_kit::{Button, ButtonVariant, ControlSize, Link, ListRow, Progress};
 use teams_model::call::Background;
 
 use crate::chrome::Dialog;
@@ -250,8 +250,7 @@ pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
                     .child(close("matting-cancel", "Cancel")),
             )
         }
-        SetupPhase::Failed(e) => Callout::danger().role("alert")
-            .child(text(e.clone()).key("matting-error").font(k.ty.ui).color(k.c.text_base).wrap().wrap_anywhere().w_full())
+        SetupPhase::Failed(e) => crate::notice::dialog_error(e, "matting-error", &t)
             .action(close("matting-cancel", "Close"))
             .action(ahead("matting-retry", "Try again".to_owned()))
             .build(k),
