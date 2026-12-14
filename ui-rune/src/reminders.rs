@@ -14,7 +14,7 @@
 //! stack they join, beside the Activity feed's cards, is
 //! `activity::stack`'s.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow};
 use teams_core::api::client::GraphReminder;
 use teams_core::api::models::GraphEvent;
@@ -374,7 +374,7 @@ pub fn section(s: &Teams, t: &Look) -> Option<El> {
     if !snoozed.is_empty() {
         // Under a rule when there are ringing ones over it.
         if !ringing.is_empty() {
-            list = list.child(el().w_full().h(1.0).mt(6.0).mb(10.0).fill(t.border));
+            list = list.child(rune_kit::Divider::horizontal().build(&t.kit).mt(6.0).mb(10.0));
         }
         list = list.child(heading(format!("Snoozed · {}", snoozed.len()), t));
         for a in &snoozed {

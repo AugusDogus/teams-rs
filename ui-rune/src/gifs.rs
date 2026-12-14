@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, el, row, text};
+use rune::{Align, El, GrowthSpec, KeyEvent, ScrollSpec, Side, SurfaceFit, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 use teams_core::api::models::Gif;
 
@@ -214,7 +214,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     };
     let panel = popup::surface(&t, col().key("gif-picker").w(PANEL_W), k.radius.lg)
         .child(header)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(col().padding(6.0).child(grid));
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Top, Align::Start, 4.0);
     Some(popup::picker_backdrop("gif-picker-scrim", Layer::GifPicker, panel))

@@ -6,7 +6,7 @@
 //! in place, a file in the browser. Escape closes it, as does the channel
 //! opening another conversation. Only reads: nothing here changes a file.
 
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, CopyButton, ListRow};
 use teams_core::api::models::DriveEntry;
 use teams_core::util::short_time;
@@ -230,7 +230,7 @@ pub fn view(s: &Teams, t: &Look) -> El {
     }
     let scroller = col().key("files-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list);
     let scroller = crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Files), scroller);
-    col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(scroller)
+    col().key("files").w_full().grow(1.0).min_h(0.0).child(crumbs).child(rune_kit::Divider::horizontal().build(k)).child(scroller)
 }
 
 /// One entry: its icon, name, size (a folder's item count) and when it

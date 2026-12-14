@@ -209,7 +209,7 @@ pub fn view(s: &Teams, _size: [f32; 2]) -> Option<El> {
     let grid = crate::scrollbar::framed(s, surface, col().w_full().h(GRID_H), crate::autoscroll::on_middle(s, surface, grid));
     let panel = popup::surface(&t, col().key("reaction-picker").w(PANEL_W), k.radius.lg)
         .child(header)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(col().padding(6.0).child(grid));
     let panel = popup::raised_at(&t, panel, &open.anchor, Side::Bottom, Align::Start, 4.0);
     let popover = popup::picker_backdrop("reaction-picker-scrim", Layer::ReactionPicker, panel);

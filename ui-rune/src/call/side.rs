@@ -62,7 +62,7 @@ pub fn view(s: &Teams, call: &ActiveCall, which: CallSide, t: &Look, floating: &
         .w_full()
         .h_full()
         .child(header)
-        .child(el().w_full().h(1.0).fill(t.kit.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(col().key("call-side-body").w_full().grow(1.0).min_h(0.0).child(body))
         .on_press(|_: &mut Teams| {}).cursor(rune::Cursor::Default)
 }

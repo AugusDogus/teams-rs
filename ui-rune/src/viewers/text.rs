@@ -64,7 +64,7 @@ pub fn view(s: &Teams, v: &TextViewer, size: [f32; 2]) -> El {
         .border(1.0, k.c.border_muted)
         .fill(k.c.bg_base)
         .child(bar)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(list);
     let url = v.url.clone();
     let file = FileCard { name: v.title.clone(), ext: v.ext.clone(), url: v.url.clone() };

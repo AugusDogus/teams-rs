@@ -187,7 +187,7 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
         .width(780.0)
         .child(header)
         .child(tabs)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(body)
         .build(&t)
 }
@@ -346,7 +346,7 @@ fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
     let card = col().key(format!("org-card-{}", p.id)).w(CARD_W).px(16.0).py(12.0).gap(10.0).radius(t.kit.radius.lg).border(1.0, if focus { t.accent_edge } else { t.border }).fill(t.canvas).child(top);
     if focus {
         let view_profile = Button::new("View profile").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(&t.kit).key("org-view-profile").self_start();
-        card.child(el().w_full().h(1.0).fill(t.border)).child(view_profile)
+        card.child(rune_kit::Divider::horizontal().build(&t.kit)).child(view_profile)
     } else {
         let (id, name) = (p.id.clone(), p.name.clone());
         t.kit.interactive(card).on_press(move |s: &mut Teams| s.org_go(&id, &name))

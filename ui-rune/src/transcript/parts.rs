@@ -289,7 +289,7 @@ pub fn thread_pill(replies: &[MessageVm], faces: Vec<El>, open: bool, look: &Loo
 /// The footer a post's `pill` sits in: closed off from the post by a rule
 /// the width of its words, the pill's glyph at their edge.
 pub fn thread_footer(pill: El, look: &Look) -> El {
-    col().w_full().mt(8.0).child(el().w_full().h(1.0).fill(look.border)).child(row().w_full().pt(4.0).ml(-8.0).child(pill))
+    col().w_full().mt(8.0).child(rune_kit::Divider::horizontal().build(&look.kit)).child(row().w_full().pt(4.0).ml(-8.0).child(pill))
 }
 
 /// What a meeting's line shows past the call's own event.

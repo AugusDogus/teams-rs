@@ -293,7 +293,7 @@ pub fn view(s: &Teams, pre: &PreJoin, height: f32, t: &Look, floating: &mut Vec<
         .child(switch("prejoin-camera", if pre.camera_on { "Camera on" } else { "Camera off" }, pre.camera_on, (&icons::VIDEO, &icons::VIDEO_OFF), has_camera, |s: &mut Teams| s.prejoin_toggle_camera()));
     let bg_entries = s.background_entries();
     let selects = [DevicePicker::Mic, DevicePicker::Speaker, DevicePicker::Camera, DevicePicker::Background].map(|which| device_row(pre, which, &bg_entries, t, floating));
-    let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(el().w_full().h(1.0).my(6.0).fill(k.c.border_muted)).children(selects);
+    let rows = col().px(16.0).pt(12.0).pb(4.0).gap(4.0).child(switches).child(rune_kit::Divider::horizontal().build(k).my(6.0)).children(selects);
     // Its buttons are kept from the keyboard, so Tab walks only the
     // switches and selects: Enter joins from anywhere on the screen
     // (`call_key`) and Escape cancels, and a Cancel or Close that took the

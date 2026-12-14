@@ -213,5 +213,5 @@ fn leading(s: &Teams, lead: &Leading, t: &Look) -> El {
 }
 
 fn hairline(t: &Look) -> El {
-    el().w_full().h(1.0).fill(t.kit.c.border_muted)
+    rune_kit::Divider::horizontal().build(&t.kit)
 }

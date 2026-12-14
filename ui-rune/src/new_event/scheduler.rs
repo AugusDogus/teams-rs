@@ -54,7 +54,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
         .items_center()
         .gap(4.0)
         .child(back)
-        .child(el().w(1.0).h(20.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::vertical().build(k).h(20.0))
         .child(menu_button(s, "ev-options", Some(&icons::SLIDERS), Some("Options".to_owned()), "Options", EventPicker::Options, t))
         .child(el().grow(1.0))
         .child(primary_button(form, t));
@@ -111,7 +111,7 @@ pub fn view(s: &Teams, form: &NewEventForm, t: &Look) -> El {
                     .child(arrow("ev-sug-next", &icons::CHEVRON_RIGHT, "Next suggestion", true)),
             ),
         )
-        .child(el().w_full().h(1.0).fill(t.border))
+        .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(
             row()
                 .w_full()
@@ -136,7 +136,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     let slots_per_day = ((SCHEDULE_LAST_HOUR - SCHEDULE_FIRST_HOUR) * 2) as usize;
     let day_w = slots_per_day as f32 * SLOT_W;
     let grid_w = day_w * SCHEDULE_DAYS as f32;
-    let rule = || el().w_full().h(1.0).fill(t.border);
+    let rule = || rune_kit::Divider::horizontal().build(&t.kit);
     // A person's (or everyone's) half hours, a press on one moving the
     // start there.
     let cells = |key: &str, view: Option<&str>, height: f32| {
@@ -169,7 +169,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
             .w(LABEL_W + grid_w)
             .h(height)
             .child(row().w(LABEL_W).h_full().px(12.0).items_center().child(left))
-            .child(el().w(1.0).h_full().fill(t.border))
+            .child(rune_kit::Divider::vertical().build(&t.kit))
             .children(right);
         let r = if strong { r.fill(t.canvas) } else { r };
         col().child(r).child(rule())
@@ -219,7 +219,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
                 .w(day_w)
                 .h(30.0)
                 .items_center()
-                .child(el().w(1.0).h_full().fill(t.border))
+                .child(rune_kit::Divider::vertical().build(&t.kit))
                 .child(col().px(8.0).child(text(d.format("%A, %B %-d, %Y").to_string()).font(ts(13.0, 400.0)).color(if day_ix == 0 { t.accent_text } else { t.text }))),
         );
         for h in SCHEDULE_FIRST_HOUR..SCHEDULE_LAST_HOUR {
@@ -270,7 +270,7 @@ fn sheet(s: &Teams, draft: &NewEventDraft<String>, t: &Look) -> El {
     };
     let head = row()
         .child(col().w(LABEL_W).h(56.0))
-        .child(el().w(1.0).h(56.0).fill(t.border))
+        .child(rune_kit::Divider::vertical().build(&t.kit).h(56.0))
         .child(col().child(days).child(hours));
     col().w(LABEL_W + grid_w + 1.0).child(col().child(head).child(rule())).child(rows).children(selection)
 }

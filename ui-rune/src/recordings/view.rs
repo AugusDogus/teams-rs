@@ -342,14 +342,13 @@ fn recording(s: &Teams, e: &Entry, width: f32, t: &Look) -> El {
             col().w_full().grow(1.0).min_h(0.0),
             col().key("rec-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(transcript(s, e, progress, t)),
         ));
-    let rule = el().fill(k.c.border_muted);
     let body = if stacked {
-        col().child(left.w_full()).child(rule.w_full().h(1.0)).child(right.w_full().grow(1.0))
+        col().child(left.w_full()).child(rune_kit::Divider::horizontal().build(k)).child(right.w_full().grow(1.0))
     } else {
-        row().child(left.h_full()).child(rule.w(1.0).h_full()).child(right.w(transcript_w).h_full())
+        row().child(left.h_full()).child(rune_kit::Divider::vertical().build(k)).child(right.w(transcript_w).h_full())
     };
     let body = body.w_full().grow(1.0).min_h(0.0);
-    col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(el().w_full().h(1.0).fill(k.c.border_muted)).child(body)
+    col().key("recording").w_full().grow(1.0).min_h(0.0).child(header).child(rune_kit::Divider::horizontal().build(k)).child(body)
 }
 
 /// The transcript beside the stage: each line's speaker, a time that

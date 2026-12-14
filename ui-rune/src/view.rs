@@ -117,7 +117,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         .key("main")
         .w_full()
         .h_full()
-        .child(el().w_full().h(1.0).fill(t.border))
+        .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(body)
         .children((s.ui.layers.lightbox.is_none() && !notice_over_window).then(|| crate::notice::view(s, notice_foot(s, cx))).flatten());
     let mut bar_floating = Vec::new();

@@ -58,7 +58,7 @@ pub fn compact(s: &Teams, form: &NewEventForm, width: f32, anchor: &str, side: r
         .child(times)
         .children(quick_overlap(s, draft, &t))
         .child(row().w_full().px(14.0).h(36.0).gap(10.0).items_center().child(online).child(online_text))
-        .child(el().w_full().h(1.0).fill(k.c.border_base))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(actions);
     let panel = col().key("new-event-dialog").role("dialog").label("New event")
         .w(width).radius(12.0).border(1.0, k.c.border_strong)
@@ -110,7 +110,7 @@ pub fn form(s: &Teams, form: &NewEventForm, size: [f32; 2]) -> El {
     };
     // A press anywhere in the dialog that nothing in it takes puts the
     // attendee suggestions away, as the GPUI app's panel does.
-    let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).cursor(rune::Cursor::Default).child(el().w_full().h(1.0).fill(t.kit.c.border_muted)).child(body);
+    let content = col().key("new-event").w_full().h(h - DIALOG_HEADER).on_press(|s: &mut Teams| s.ui.layers.event_picker = None).cursor(rune::Cursor::Default).child(rune_kit::Divider::horizontal().build(&t.kit)).child(body);
     Dialog::new("new-event", "New event - Calendar", Teams::dismiss_top_layer).width(w).keep().child(content).build(&t)
 }
 
@@ -283,7 +283,7 @@ fn details(s: &Teams, form: &NewEventForm, t: &Look) -> El {
     let k = &t.kit;
     let draft = &form.draft;
     let series = draft.repeat != Repeat::Never;
-    let rule = || el().w(1.0).h(20.0).fill(k.c.border_muted);
+    let rule = || rune_kit::Divider::vertical().build(k).h(20.0);
     let kind = kind_control(series, t);
     let toolbar = row()
         .w_full()

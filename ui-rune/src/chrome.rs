@@ -194,7 +194,7 @@ pub fn kit_menu_surface(t: &Look, surface: El) -> El {
 
 /// The line between a menu's groups.
 pub fn menu_separator(t: &Look) -> El {
-    el().h(1.0).mt(2.0).mb(2.0).ml(-2.0).mr(-2.0).fill(t.kit.c.border_muted)
+    rune_kit::Divider::horizontal().build(&t.kit).my(2.0)
 }
 
 /// A heading over a menu's group of rows.

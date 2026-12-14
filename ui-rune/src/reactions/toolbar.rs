@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use rune::{El, Tx, el, row};
+use rune::{El, Tx, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use teams_model::MessageVm;
 
@@ -212,7 +212,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         r = r.child(chrome::keeps_focus(cell.key(format!("bar-rx{i}"))));
     }
     r = r.child(button(&icons::SMILE_PLUS, "React", react_key(msg), Box::new(on(msg, Teams::react_from_bar))));
-    r = r.child(el().w(1.0).h(16.0).self_center().fill(k.c.border_base));
+    r = r.child(rune_kit::Divider::vertical().build(k).h(16.0).self_center());
     // A channel post's Reply opens its thread, which slides open.
     let reply = on(msg, Teams::start_reply);
     r = r.child(button(

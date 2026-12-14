@@ -227,7 +227,7 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
         .fill(t.raised)
         .border(1.0, k.c.border_muted)
         .child(head)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(text("Content").font(look::SECTION).color(t.secondary))
         .child(row().w_full().items_center().justify_between().gap(12.0).child(chip).child(thumb))
 }
@@ -327,7 +327,7 @@ pub fn view(s: &Teams, size: [f32; 2]) -> Option<El> {
         .border(1.0, k.c.border_muted)
         .fill(k.c.bg_deep)
         .child(transcript_head)
-        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(rune_kit::Divider::horizontal().build(k))
         .child(crate::scrollbar::watch(s, crate::scrollbar::Surface::Plain(crate::scrollbar::Plain::Recap), col().key("recap-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list)));
     // As tall as the GPUI app's 700 point panel, less the dialog's header,
     // within the window.

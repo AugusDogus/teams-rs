@@ -330,7 +330,7 @@ fn styled_code_block(language: Option<&str>, code: &str, look: &Look, key: Strin
         .border(1.0, look.border)
         .fill(look.code_bg)
         .child(header)
-        .child(el().w_full().h(1.0).fill(look.border))
+        .child(rune_kit::Divider::horizontal().build(&look.kit))
         .child(crate::scrollbar::glides(within, col().w_full().scroll_x().child(col().px(12.0).py(10.0).child(body))))
 }
 

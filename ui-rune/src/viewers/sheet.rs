@@ -149,7 +149,7 @@ pub fn view(s: &Teams, v: &SheetViewer, size: [f32; 2]) -> El {
         .child(el().grow(1.0))
         .child(button("Edit in browser", &icons::VIDEO).on_press(move |_: &mut Teams, tx: &mut Tx| open_in_browser(&url, tx)).build(k).key("sheet-viewer-open"))
         .child(button("Download", &icons::DOWNLOAD).on_press(move |s: &mut Teams| s.download_shared_file(&file)).build(k).key("sheet-viewer-dl"));
-    let rule = || el().w_full().h(1.0).fill(k.c.border_muted);
+    let rule = || rune_kit::Divider::horizontal().build(k);
     let content = col().key("sheet-viewer").w_full().h(size[1] - 48.0 - DIALOG_HEADER).child(actions).children(tabs).child(rule()).child(grid);
     Dialog::new("sheet-viewer", v.title.clone(), Teams::dismiss_top_layer).width(size[0] - 48.0).child(content).build(&t)
 }

@@ -386,14 +386,14 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floa
         .w_full()
         .h_full()
         .child(header)
-        .child(el().w_full().h(1.0).fill(t.border))
+        .child(rune_kit::Divider::horizontal().build(&t.kit))
         .child(col().w_full().grow(1.0).min_h(0.0).child(transcript::view(s, Pane::Thread, floating)));
     let p = row().key(format!("thread-{root}")).w(width).h_full();
     // Keyed, so the thread's transcript is the same node beside the
     // channel or over it, and keeps its place as the window crosses over.
     let body = col().key("thread-body").grow(1.0).min_w(0.0).h_full().child(body);
     match placement {
-        Placement::Beside => p.child(el().w(1.0).h_full().fill(t.border)).child(body),
+        Placement::Beside => p.child(rune_kit::Divider::vertical().build(&t.kit)).child(body),
         Placement::Whole => p.child(body),
     }
 }

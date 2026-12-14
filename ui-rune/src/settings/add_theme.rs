@@ -6,7 +6,7 @@
 //! go with the preferences, kept as they are (`Teams::prefs_keep`), and the
 //! first of each appearance is taken for it, so System can use both.
 
-use rune::{El, FileDialogFilesResult, FileDialogOptions, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, FileDialogFilesResult, FileDialogOptions, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
@@ -298,7 +298,7 @@ pub fn view(s: &Teams, d: &AddThemeDialog) -> El {
     let community = col()
         .w_full()
         .gap(8.0)
-        .child(el().w_full().h(1.0).fill(c.border_muted).mb(6.0))
+        .child(rune_kit::Divider::horizontal().build(k).mb(6.0))
         .child(text("Community themes").font(k.ty.ui_medium).color(c.text_base))
         .child(text("Find VS Code color themes on open-vsx.org and add every variant an extension ships.").font(k.ty.caption()).color(c.text_muted).wrap().w_full())
         .child(row().w_full().gap(8.0).items_center().child(field).child(search))

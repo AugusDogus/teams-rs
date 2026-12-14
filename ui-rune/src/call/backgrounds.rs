@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Link, Progress};
 use teams_model::call::Background;
 
@@ -230,9 +230,9 @@ fn button(label: String, submit: bool) -> Button {
 pub fn view(m: &MattingSetup, camera_overlays: Vec<El>) -> El {
     let t = Look::current();
     let k = &t.kit;
-    let mut list = col().key("matting-packs").w_full().px(16.0).child(el().w_full().h(1.0).fill(k.c.border_muted));
+    let mut list = col().key("matting-packs").w_full().px(16.0).child(rune_kit::Divider::horizontal().build(k));
     for pack in &m.plan.packs {
-        list = list.child(pack_row(pack, &t)).child(el().w_full().h(1.0).fill(k.c.border_muted));
+        list = list.child(pack_row(pack, &t)).child(rune_kit::Divider::horizontal().build(k));
     }
     let close = |key: &str, label: &str| button(label.to_owned(), false).on_press(|s: &mut Teams| s.close_layer(Layer::MattingSetup)).build(k).key(key);
     let ahead = |key: &str, label: String| button(label, true).on_press(|s: &mut Teams| s.start_matting_download()).build(k).key(key);

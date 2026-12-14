@@ -335,7 +335,7 @@ pub fn view(s: &Teams, t: &Look) -> Option<El> {
     // What was looked through, always said: a meeting not listed is then
     // known to be absent from that, not from everywhere.
     if searched {
-        body = body.child(el().w_full().h(1.0).fill(t.border)).child(text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full());
+        body = body.child(rune_kit::Divider::horizontal().build(&t.kit)).child(text(scope).key("calendar-find-scope").font(k.ty.text_xsmall).color(t.tertiary).wrap().w_full());
     }
     Some(Dialog::new("calendar-find", "Find in calendar", |s: &mut Teams| s.ui.cal.find.open = false).width(525.0).child(body).build(t))
 }
