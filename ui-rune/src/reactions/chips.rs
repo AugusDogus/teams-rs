@@ -15,7 +15,7 @@ use teams_model::MessageVm;
 
 use super::{EmojiBook, popup, reaction_pic};
 use crate::look::Look;
-use crate::media::{Media, Pic};
+use crate::media::Media;
 use crate::state::{Pane, Teams};
 
 const FACE_LINE: f32 = 18.0;
@@ -183,20 +183,11 @@ pub fn people_list(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
     }
     let media = &s.m.read().media;
     let k = &t.kit;
-    let mut list = col()
+    let mut list = col().role("list").label("People who reacted")
         .gap(1.0)
         .child(row().gap(6.0).items_center().px(8.0).pt(4.0).pb(2.0).child(face(&h.key, 14.0, &s.m.read().emoji, media)).child(text(people.len().to_string()).font(k.ty.small).color(t.tertiary)));
     for (id, name) in &people {
-        let picture = media.picture(&Pic::Avatar(id.clone()));
-        list = list.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .px(8.0)
-                .py(3.0)
-                .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(t.selectable_name(name).key("reacted-name").font(k.ty.text_xsmall).color(t.text)),
-        );
+        list = list.child(popup::person_row(id, name, "reacted-name", media, t));
     }
     // It arrives from the chip as the kit's popovers do, but not in the
     // instant window.

@@ -9,11 +9,25 @@
 //! arrive from their trigger (decision 5).
 
 use rune::{Align, Drag, El, PointerPress, Side, Transition, Tx, Vec2, col};
+use rune_kit::{ControlSize, ListRow};
 
 use crate::chrome;
 use crate::layers::Layer;
 use crate::look::Look;
+use crate::media::{Media, Pic};
 use crate::state::Teams;
+
+/// The same selectable, streamer-safe names appear over receipts and reactions.
+pub fn person_row(id: &str, name: &str, name_key: &str, media: &Media, t: &Look) -> El {
+    let picture = media.picture(&Pic::Avatar(id.to_owned()));
+    let title = t.selectable_name(name).key(name_key.to_owned());
+    ListRow::new(t.shown(name))
+        .key(format!("person-{id}"))
+        .control_size(ControlSize::Mini)
+        .leading(crate::avatar::person(name, id, picture.as_ref(), 18.0))
+        .title_with(move |font, ink| title.font(font).color(ink))
+        .build(&t.kit)
+}
 
 /// `e`, `radius` round, on what a picker or a hover list floats on: the
 /// glass while glass is on (`chrome::floating`), else the kit's raised

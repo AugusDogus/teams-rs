@@ -224,6 +224,19 @@ fn the_names_of_who_reacted_can_be_selected() {
 }
 
 #[test]
+fn reaction_rows_mask_their_accessible_names_in_streamer_mode() {
+    let mut state = reacted();
+    state.m.write().prefs.streamer_mode = true;
+    let rt = shown(state);
+    let list = element(&rt, "reaction-people");
+    let rows: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&list.path) && e.role == "listitem").collect();
+    assert_eq!(rows.len(), 3);
+    for (row, name) in rows.iter().zip(["You", "Clara Whitmore", "Oliver Sterling"]) {
+        assert_eq!(row.label, Some(teams_model::streamer::scramble(name)));
+    }
+}
+
+#[test]
 fn a_forwards_header_opens_an_unlisted_original_titled_by_the_forwarder_and_lights_under_the_pointer() {
     let mut s = showcase();
     let elsewhere = "19:fx-elsewhere@thread.v2";

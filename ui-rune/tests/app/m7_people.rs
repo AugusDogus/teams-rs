@@ -334,10 +334,11 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert!(rt.find("profile-skeleton").is_none() && rt.find("profile-contact").is_some());
     assert_eq!(element(&rt, "profile-title").text.as_deref(), Some("Senior Product Designer"));
     let contact = texts_in(&rt, "profile-contact");
-    for line in ["Contact", "lena@example.com", "+1 555 0100", "Reports to Vivian Rhodes"] {
+    for line in ["Contact", "lena@example.com", "+1 555 0100", "Reports to", "Vivian Rhodes"] {
         assert!(contact.contains(&line.to_owned()), "{line} in {contact:?}");
     }
-    assert!(texts_in(&rt, "profile-facts").iter().any(|l| l.starts_with("Work hours: 9:00 AM - 5:30 PM")));
+    assert!(texts_in(&rt, "profile-facts").windows(2).any(|pair| pair == ["Work hours", "9:00 AM - 5:30 PM"]));
+    assert!(rt.elements().iter().any(|e| e.role == "description-list" && e.label.as_deref() == Some("Contact")));
     tap(&mut rt, "profile-copy-email");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("lena@example.com"));
     assert!(rt.state.m.read().cards.copied.is_some(), "a tick for a moment");

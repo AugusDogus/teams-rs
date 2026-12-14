@@ -16,7 +16,7 @@ use rune::{El, TextStyle, Vec2, col, row, text};
 use teams_model::MessageVm;
 
 use crate::look::Look;
-use crate::media::{Media, Pic};
+use crate::media::Media;
 use crate::state::{Pane, Teams};
 
 /// How often a refresh with nothing new asks for the receipts again
@@ -359,19 +359,10 @@ pub fn foot(time: El, shown: &Shown, pane: Pane, msg: &str, media: &Media, t: &L
 /// on the way up.
 fn list(people: &[(String, String)], media: &Media, t: &Look) -> El {
     let k = &t.kit;
-    let mut list = crate::reactions::popup::surface(t, col().key("seen-by-list").padding(4.0).gap(1.0), k.radius.lg)
+    let mut list = crate::reactions::popup::surface(t, col().key("seen-by-list").role("list").label("Seen by").padding(4.0).gap(1.0), k.radius.lg)
         .child(col().px(8.0).pt(4.0).pb(2.0).child(text(format!("Seen by {}", people.len())).font(k.ty.small).color(t.tertiary)));
     for (id, name) in people {
-        let picture = media.picture(&Pic::Avatar(id.clone()));
-        list = list.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .px(8.0)
-                .py(3.0)
-                .child(crate::avatar::person(name, id, picture.as_ref(), 18.0))
-                .child(t.selectable_name(name).key(format!("seen-name-{id}")).font(k.ty.text_xsmall).color(t.text)),
-        );
+        list = list.child(crate::reactions::popup::person_row(id, name, &format!("seen-name-{id}"), media, t));
     }
     col().key("seen-by").pin(None, None, Some(0.0), Some(0.0)).pb(16.0).raise().child(list)
 }

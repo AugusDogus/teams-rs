@@ -12,8 +12,8 @@ pub mod org;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use rune::{Align, El, Side, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, Skeleton};
+use rune::{Align, El, Side, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Card, ControlSize, CopyButton, DescriptionList, Skeleton};
 use teams_core::api::models::{Person, Profile};
 use teams_core::api::{OrgChart, PeopleCard};
 
@@ -272,7 +272,8 @@ fn skeleton(t: &Look) -> El {
 /// org view's Overview too).
 pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
     let now = chrono::Utc::now();
-    let mut lines: Vec<String> = Vec::new();
+    let details = |label| DescriptionList::new().label(label).control_size(ControlSize::Small)
+        .label_width(72.0).selectable(!t.streamer);
     // "Last seen 53 m ago · Free"
     let seen = s.m.read().people.last_active.get(id).and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok()).map(|at| match now.signed_duration_since(at.with_timezone(&chrono::Utc)).num_minutes() {
         m if m < 1 => "Active now".to_owned(),
@@ -290,15 +291,12 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         None => c.next_availability(now, *chrono::Local::now().offset()),
     };
     let note = c.out_of_office.as_ref().map(|away| away.note.as_str()).filter(|note| !note.is_empty()).map(|note| reply(s, c, note, t));
-    match (seen, status) {
-        (Some(a), Some(b)) => lines.push(format!("{a} · {b}")),
-        (Some(a), None) | (None, Some(a)) => lines.push(a),
-        (None, None) => {}
-    }
+    let availability = match (seen, status) {
+        (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+        (one, other) => one.or(other),
+    };
     let hours = |x: &str| chrono::NaiveTime::parse_from_str(x, "%H:%M:%S%.f").ok().map(|t| t.format("%-I:%M %p").to_string());
-    if let (Some(a), Some(b)) = (hours(&c.work_start), hours(&c.work_end)) {
-        lines.push(format!("Work hours: {a} - {b}"));
-    }
+    let work = hours(&c.work_start).zip(hours(&c.work_end)).map(|(a, b)| format!("{a} - {b}"));
     // Their local time, and how it relates to ours.
     let clock = c.tz_offset_hours.map(|offset| {
         let theirs = now + chrono::Duration::minutes((offset * 60.0) as i64);
@@ -313,18 +311,17 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
         };
         format!("{} · {rel}", theirs.format("%-I:%M %p"))
     });
-    let fact = |glyph: &'static rune::Icon, line: String, quiet: bool| {
-        row().gap(8.0).items_center().child(icon(glyph, 13.0).color(t.tertiary)).child(text(line).font(LINE).color(if quiet { t.secondary } else { t.text }).truncate().shrink())
-    };
-    let has_facts = !lines.is_empty() || clock.is_some();
-    let mut facts = col().key("profile-facts").mx(14.0).mt(10.0).px(12.0).py(8.0).gap(6.0).radius(8.0).fill(t.inset);
-    for line in lines {
-        facts = facts.child(fact(&crate::icons::CLOCK, line, false));
+    let mut facts = details("Availability");
+    let mut has_facts = false;
+    for (label, value) in [("Status", availability), ("Work hours", work), ("Local time", clock)] {
+        if let Some(value) = value {
+            facts = facts.item(label, value);
+            has_facts = true;
+        }
     }
-    if let Some(clock) = clock {
-        facts = facts.child(fact(&crate::icons::CLOCK, clock, true));
-    }
-    let mut contact = col().key("profile-contact").px(14.0).pt(10.0).gap(6.0).child(text("Contact").font(STRONG).color(t.text));
+    let facts = has_facts.then(|| col().key("profile-facts").mx(14.0).mt(10.0)
+        .px(12.0).py(8.0).radius(8.0).fill(t.inset).child(facts.build(&t.kit)));
+    let mut contact = details("Contact");
     if !c.email.is_empty() {
         // The address, with a button that copies it (a tick a moment after).
         let copied = s.m.read().cards.copied.as_ref().is_some_and(|(e, _)| *e == c.email);
@@ -340,20 +337,22 @@ pub fn card_body(s: &Teams, id: &str, c: &PeopleCard, t: &Look) -> El {
             .key("profile-copy-email");
         // Scrambled in streamer mode, as the name it spells; the button
         // copies it as it is.
-        contact = contact.child(fact(&crate::icons::SEND, t.shown(&c.email).into_owned(), false).child(button));
+        let address = text(t.shown(&c.email).into_owned()).font(t.kit.ty.text_xsmall)
+            .color(t.text).wrap().wrap_anywhere().min_w(0.0).shrink().selectable(!t.streamer);
+        contact = contact.item_el("Email", row().w_full().gap(4.0).items_center().child(address).child(button));
     }
     if !c.phone.is_empty() {
-        contact = contact.child(fact(&crate::icons::PHONE, c.phone.clone(), false));
+        contact = contact.item("Phone", t.shown(&c.phone));
     }
     if !c.office.is_empty() {
-        contact = contact.child(fact(&crate::icons::MAP_PIN, c.office.clone(), false));
+        contact = contact.item("Office", t.shown(&c.office));
     }
     if !c.manager_name.is_empty() {
-        contact = contact.child(fact(&crate::icons::USERS, format!("Reports to {}", t.shown(&c.manager_name)), true));
+        contact = contact.item("Reports to", t.shown(&c.manager_name));
     }
-    // Nothing known of their presence or hours (someone from another
-    // organisation): no empty box for it.
-    col().children(note).children(has_facts.then_some(facts)).child(contact)
+    let contact = col().key("profile-contact").px(14.0).pt(10.0).gap(6.0)
+        .child(text("Contact").font(STRONG).color(t.text)).child(contact.build(&t.kit));
+    col().children(note).children(facts).child(contact)
 }
 
 /// "Out of office until 7:00 PM" where the replies end today (`today`),
