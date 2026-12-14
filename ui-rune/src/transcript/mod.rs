@@ -304,7 +304,7 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
             }
             if let Some(day) = s.ui.transcript.top_day[pane.ix()].as_ref().and_then(|day| day.pinned(pane)) {
                 let pill = parts::day_pill(day, &t).key("top-day").transition(crate::chrome::instant());
-                date = date.child(crate::chrome::floating(&t, pill));
+                date = date.child(crate::chrome::transcript_chip(&t, pill));
             }
             area = area.child(date);
             // Out of the list's clip: who reacted, over their chip.
@@ -328,19 +328,14 @@ pub fn view(s: &Teams, pane: Pane, floating: &mut Vec<El>) -> El {
         .on_drop_hover(move |s: &mut Teams, over, _| s.light_drop_zone(pane, over))
 }
 
-/// The button back to the newest message, centred over the list's foot,
-/// above the composer (`composer_h` tall), fading in and out where it
-/// shows: an opaque disc under the floating shadow (`chrome::chip`), as
-/// the GPUI app's is a chip the messages don't show through (the kit's
-/// neutral button, which it was, is a wash). A press leaves the composer
-/// typing.
+/// Jump to the newest message without moving focus out of the composer.
 fn jump_button(pane: Pane, composer_h: f32, t: &Look) -> El {
     let k = &t.kit;
     let button = crate::chrome::chip(t, k.glyph.chevron_down, 36.0, "Jump to the newest message")
         .radius(18.0)
         .border(1.0, k.c.border_muted)
         .on_press(move |s: &mut Teams, tx: &mut Tx| s.list_to_end(crate::scrollbar::Surface::Transcript(pane), tx));
-    let button = k.elevate(button, &k.elevation.floating).key("jump-to-latest");
+    let button = crate::chrome::transcript_chip(t, button).key("jump-to-latest");
     hrow().pin(Some(0.0), None, Some(0.0), Some(composer_h + 10.0)).justify_center().transition(rune::Transition::opacity()).motion(k.motion.overlay).child(button)
 }
 

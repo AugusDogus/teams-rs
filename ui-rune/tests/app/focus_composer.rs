@@ -178,3 +178,17 @@ fn the_button_back_to_the_newest_leaves_the_box_typing() {
     press_keeps_box(&mut rt, "jump-to-latest");
     assert!(rt.state.ui.at_bottom[0], "back at the newest");
 }
+
+#[test]
+fn the_message_toolbar_tracks_glass_and_its_opacity() {
+    for glass in [true, false] {
+        let mut s = notes();
+        s.m.write().prefs.glass = Some(glass);
+        s.m.write().prefs.glass_opacity = 75;
+        let mut rt = typing_in(s);
+        hover(&mut rt, PLAIN);
+        let bar = element(&rt, &format!("bar-{PLAIN}"));
+        assert_eq!(bar.backdrop_blur, if glass { 3.0 } else { 0.0 });
+        assert_eq!(bar.fill.a, if glass { 0.75 } else { 1.0 });
+    }
+}

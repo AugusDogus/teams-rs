@@ -634,8 +634,10 @@ pub fn drop_zone(s: &Teams, pane: Pane, t: &Look) -> Option<El> {
         .hovering(true)
         .build(t.paint())
         .max_w(400.0);
+    let zone = if t.glass { chrome::floating(t, zone) } else { zone };
     Some(col().key("drop-zone").pin(Some(10.0), Some(10.0), Some(10.0), Some(10.0))
-        .center().fill(t.scrim).radius(t.kit.radius.xl).inert().child(zone))
+        .center().fill(t.accent.alpha(0.08)).border(2.0, t.accent).border_dash(4.0, 3.0)
+        .radius(t.kit.radius.xl).inert().child(zone))
 }
 
 /// The toast over the foot of the transcript, above the box: its words,

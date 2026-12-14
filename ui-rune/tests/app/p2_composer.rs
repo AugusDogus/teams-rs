@@ -150,17 +150,22 @@ fn the_box_has_the_themes_shadow_alone_and_the_toast_the_whole_glass() {
 }
 
 #[test]
-fn the_mention_list_is_the_kits_popup_list_on_its_raised_surface() {
-    // rune-kit's PopupList, glass or not: the raised fill, a half-strength
-    // edge and the medium shadow, one 28 pt row a person, the chosen lit.
+fn the_mention_list_uses_the_picker_surface_and_kits_popup_rows() {
     for glass in [true, false] {
         let rt = scene_glass("composer-picker", true, glass);
-        let k = &teams_rune::look::Look::current().kit;
+        let look = teams_rune::look::Look::current();
+        let k = &look.kit;
         let key = format!("{}-content", teams_rune::composer::mentions_key(Pane::Main));
         let list = element(&rt, &key);
-        assert_eq!(list.fill, k.c.surface_raised, "glass {glass}: the raised fill");
-        let md: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.md).collect();
-        assert_eq!(shadows(&rt, &key), md, "glass {glass}: the medium shadow");
+        if glass {
+            let surface = look.theme.glass_surface();
+            assert_eq!(list.fill, teams_rune::look::color(surface.surface));
+            assert_eq!(list.backdrop_blur, surface.blur);
+        } else {
+            assert_eq!(list.fill, k.c.surface_raised);
+            let md: Vec<rune::Shadow> = k.shadow_layers(&k.elevation.md).collect();
+            assert_eq!(shadows(&rt, &key), md);
+        }
         let rows: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.role == "option" && e.path.starts_with(&format!("{}/", list.path))).collect();
         assert!(!rows.is_empty() && rows.iter().all(|r| r.rect[3] == 28.0), "{:?}", rows.iter().map(|r| r.rect).collect::<Vec<_>>());
         assert_eq!(rows[0].fill, k.c.hover, "glass {glass}: the chosen row lit");
@@ -230,6 +235,10 @@ fn files_dragged_onto_a_pane_light_its_drop_zone_and_stage_where_they_land() {
     let words = texts_in(&rt, "drop-zone");
     assert!(words.contains(&"Drop to attach".to_owned()) && words.iter().any(|line| line.starts_with("Staged on the message to ") && !line.ends_with(' ')), "{words:?}");
     let zone = element(&rt, "drop-zone");
+    let look = teams_rune::look::Look::current();
+    assert_eq!(zone.fill, look.accent.alpha(0.08));
+    assert_eq!(zone.border_color, Some(look.accent));
+    assert_eq!(element(&rt, "drop-zone-card").backdrop_blur, look.theme.glass_surface().blur);
     let pane = element(&rt, "pane-main");
     assert!((zone.rect[0] - pane.rect[0] - 10.0).abs() < 0.5 && (zone.rect[1] - pane.rect[1] - 10.0).abs() < 0.5, "10 pt in: {:?} {:?}", zone.rect, pane.rect);
     rt.drop_files(vec![picture.clone(), notes], Some((x, y)));

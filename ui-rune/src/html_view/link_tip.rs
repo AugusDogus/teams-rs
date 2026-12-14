@@ -53,8 +53,7 @@ pub fn tip(s: &Teams, pane: Pane, floor: f32, t: &crate::look::Look) -> Option<E
     let k = &t.kit;
     let words = rune::text(&l.href).font(k.ty.small).color(t.secondary).truncate().min_w(0.0).shrink();
     let pill = rune::row().key("link-tip").h(TIP_H).px(8.0).max_w(TIP_MAX_W.min(zone[2] - 16.0)).items_center().radius(6.0).border(1.0, k.c.border_muted).child(words);
-    // Opaque on its own ground, over the messages; it takes no press.
-    Some(crate::chrome::floating(t, pill).pin(Some(x), Some(y), None, None).inert())
+    Some(crate::chrome::transcript_chip(t, pill).pin(Some(x), Some(y), None, None).inert())
 }
 
 #[cfg(test)]

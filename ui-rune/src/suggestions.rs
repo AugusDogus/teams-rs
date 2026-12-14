@@ -49,6 +49,6 @@ pub fn list(key: &str, hang: Hang, label: &str, heading: Option<String>, items: 
         .instant_changes()
         .children(heading.map(|heading| row().h(22.0).px(8.0).center_y().child(text(heading).key(format!("{key}-heading")).font(k.ty.small_medium).color(k.c.text_faint).truncate())))
         .child(list);
-    let surface = rune_kit::popover::raised(k, content, k.radius.md);
+    let surface = crate::reactions::popup::surface(t, content, k.radius.md);
     crate::chrome::raised_in(k, surface, hang.anchor, hang.side, hang.align, hang.gap)
 }

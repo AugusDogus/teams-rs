@@ -371,6 +371,7 @@ fn a_links_address_is_shown_whole_by_it_while_the_pointer_is_on_it() {
     rt.pointer_move(x, y);
     settle(&mut rt);
     let tip = element(&rt, "link-tip");
+    assert_eq!(tip.backdrop_blur, 3.0);
     assert_eq!(words(&rt, &tip), LONG_ADDRESS);
     // By the link, inside the transcript, clear of the pointer's line.
     let pane = element(&rt, "pane-main").rect;
@@ -579,6 +580,7 @@ fn a_days_label_is_a_pill_on_its_rule_and_stays_at_the_top_once_the_rule_has_scr
     // day is pinned at the top, on what floats (opaque or glass), clear
     // of the header.
     let pill = element(&rt, "top-day");
+    assert_eq!(pill.backdrop_blur, 3.0);
     assert_eq!(words(&rt, &pill), "Oct 28, 2025");
     let pane = element(&rt, "pane-main").rect;
     assert!((pill.rect[0] + pill.rect[2] / 2.0 - (pane[0] + pane[2] / 2.0)).abs() < 1.0, "centred: {:?} in {pane:?}", pill.rect);
@@ -659,6 +661,7 @@ fn the_days_pill_shows_only_while_the_transcript_scrolls_and_fades_with_its_scro
     assert_eq!(element(&rt, "top-day").opacity, 1.0, "shown as the scroll starts");
     frames(&mut rt, 0.1);
     let pill = element(&rt, "top-day");
+    assert_eq!(pill.backdrop_blur, 3.0);
     assert_eq!(words(&rt, &pill), "Oct 28, 2025");
     assert_eq!(pill.opacity, 1.0, "shown while scrolled");
     frames(&mut rt, HOLD - 0.15);

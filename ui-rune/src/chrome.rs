@@ -48,6 +48,16 @@ pub fn floating(t: &Look, e: El) -> El {
     if t.glass { on_glass(e, &t.theme.glass_surface()) } else { t.kit.elevate(e.fill(t.kit.c.layer_01), &t.kit.elevation.floating) }
 }
 
+/// Full panel blur turns the text behind a short chip into a solid band.
+pub(crate) fn transcript_chip(t: &Look, e: El) -> El {
+    if !t.glass {
+        return floating(t, e);
+    }
+    let mut glass = t.theme.glass_surface();
+    glass.blur = glass.blur.min(3.0);
+    on_glass(e, &glass)
+}
+
 /// `e` on what a dialog and the palette sit on: the dialog glass while
 /// glass is on, else the Kit's dialog surface (the first layer under the
 /// overlay elevation).

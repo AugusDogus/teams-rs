@@ -166,7 +166,7 @@ pub fn wrap(content: El, pane: Pane, msg: &str, bar: Option<&Bar>, book: &EmojiB
 }
 
 /// The bar: mostly above the bubble, overlapping only its top, so its own
-/// hover keeps it out there. On the kit's raised surface: the offered
+/// hover keeps it out there. On the transcript's light frost, the offered
 /// reactions as cells lit under the pointer (ours pressed in), the rest
 /// the kit's muted icon buttons. None takes the keyboard: a press leaves
 /// the composer typing (`chrome::keeps_focus`).
@@ -190,7 +190,6 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
         .gap(1.0)
         .padding(3.0)
         .radius(k.radius.lg)
-        .fill(k.c.surface_raised)
         .border(1.0, k.c.border_base)
         .on_hover_change(move |s: &mut Teams, inside, _| s.note_bar_hover(pane, &id, inside))
         .hover_delays(Duration::ZERO, GRACE);
@@ -199,7 +198,7 @@ fn view(pane: Pane, msg: &str, bar: &Bar, book: &EmojiBook, media: &Media, t: &L
     if !bar.under_layer {
         r = r.raise();
     }
-    r = k.elevate(r, &k.elevation.floating);
+    r = chrome::transcript_chip(t, r);
     r = if bar.from_right { r.pin(None, Some(-22.0), Some(0.0), None) } else { r.pin(Some(0.0), Some(-22.0), None, None) };
     for (i, (key, mine)) in bar.faces.iter().enumerate() {
         let (m, kk, on_now) = (msg.to_owned(), key.clone(), *mine);

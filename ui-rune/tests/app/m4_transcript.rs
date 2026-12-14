@@ -534,7 +534,9 @@ fn the_transcript_is_drawn_in_the_themes_colours() {
         assert!(!chips.is_empty() && chips.iter().all(|f| *f == k.c.layer_01), "{case}: the reactions, on the Kit's first layer");
         // Far from the bottom, the jump button.
         assert!(!rt.state.ui.at_bottom[0], "{case}: away from the bottom");
-        // Opaque, so the messages under it don't show through.
-        assert_eq!(element(&rt, "jump-to-latest").fill, k.c.layer_01, "{case}: the jump button, an opaque chip");
+        let jump = element(&rt, "jump-to-latest");
+        let look = teams_rune::look::Look::current();
+        assert_eq!(jump.fill, teams_rune::look::color(look.theme.glass_surface().surface), "{case}: jump surface");
+        assert_eq!(jump.backdrop_blur, 3.0);
     }
 }
