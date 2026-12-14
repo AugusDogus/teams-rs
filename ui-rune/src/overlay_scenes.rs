@@ -265,7 +265,7 @@ fn lena_org() -> OrgChart {
         person: OrgPerson { location: "Building 4".to_owned(), ..org_person("fx-lena", "Clara Whitmore", "Senior Product Designer", 1) },
         directs: vec![org_person("fx-theo", "August Grant", "Product Designer", 0)],
         works_with: vec![
-            org_person("fx-sam", "Felix Calder", "Engineer", 0),
+            OrgPerson { location: "Building 7".to_owned(), ..org_person("fx-sam", "Felix Calder", "Engineer", 0) },
             org_person("fx-mira", "Sloane Avery", "Engineer", 0),
             org_person("fx-tomas", "Tobias Lindgren", "Researcher", 0),
             org_person("fx-priya", "Camille Durand", "Product Manager", 0),

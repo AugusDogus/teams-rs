@@ -399,3 +399,24 @@ fn an_avatar_opens_its_persons_card_and_the_card_the_org_view() {
     assert_eq!(rt.state.open_id(Pane::Main).as_deref(), Some("19:fx-lena_fx-me@unq.gbl.spaces"));
     assert_eq!(rt.state.m.read().panes[0].conv.as_ref().map(|c| c.title.as_str()), Some("Clara Whitmore"));
 }
+
+#[test]
+fn org_rows_and_coworker_tiles_open_from_the_keyboard() {
+    for (key, id) in [("org-card-fx-ruth", "fx-ruth"), ("org-works-fx-sam", "fx-sam")] {
+        let mut s = fixtures();
+        let (_, org) = testing::scenes().iter().find(|(name, _)| *name == "org").unwrap();
+        org(&mut s);
+        let mut rt = testing::runtime_sized(s, (720.0, 480.0));
+        settle(&mut rt);
+        assert_eq!(element(&rt, key).role, "button");
+        let [x, _, w, _] = element(&rt, "org-modal-body").rect;
+        let next = element(&rt, "org-works-next").rect;
+        assert!(next[0] + next[2] <= x + w, "the pager fits at the minimum width");
+        assert_eq!(element(&rt, "org-works-fx-sam").rect[3], element(&rt, "org-works-fx-mira").rect[3]);
+        rt.update(|_, tx| tx.focus(key, true));
+        settle(&mut rt);
+        assert!(element(&rt, key).focused);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.ui.layers.org_modal.as_ref().map(|m| m.person.0.as_str()), Some(id));
+    }
+}

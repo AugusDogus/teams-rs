@@ -206,3 +206,24 @@ fn a_mention_is_its_scrambled_name_blurred_in_its_paragraphs_flow() {
     assert!(thanks.key.as_deref().is_some_and(|k| k.contains('~')), "the words keyed after their paragraph: {thanks:?}");
     assert!((thanks.rect[1] - name.rect[1]).abs() < 4.0, "on one line: {thanks:?} {name:?}");
 }
+
+#[test]
+fn org_offices_are_masked_on_the_profile_and_coworker_tiles() {
+    let mut s = testing::fixtures();
+    let (_, org) = testing::scenes().iter().find(|(name, _)| *name == "org").unwrap();
+    org(&mut s);
+    let mut rt = runtime(s);
+    frames(&mut rt);
+    let offices = ["Building 4", "Building 7"];
+    let visible = words(&rt);
+    for office in offices {
+        assert!(visible.iter().any(|(_, line)| line == office));
+    }
+    rt.update(|s, _| s.m.write().prefs.streamer_mode = true);
+    frames(&mut rt);
+    let masked = words(&rt);
+    for office in offices {
+        assert!(!masked.iter().any(|(_, line)| line.contains(office)), "{office} still present");
+        assert!(masked.iter().any(|(_, line)| line == &scramble(office)));
+    }
+}

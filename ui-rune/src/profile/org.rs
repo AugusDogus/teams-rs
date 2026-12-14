@@ -6,7 +6,7 @@
 //! chart is a read (`org_chart`), asked for once per person.
 
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ListRow, SegmentedControl};
 use teams_core::api::{OrgChart, OrgPerson, PersonRef};
 
 use crate::chrome;
@@ -21,7 +21,6 @@ const WORKS_PER_PAGE: usize = 4;
 const CARD_W: f32 = 520.0;
 
 const NAME: TextStyle = TextStyle::new(22.0, 600.0).lh(30.0);
-const CARD_NAME: TextStyle = TextStyle::new(14.5, 600.0).lh(21.0);
 const LINE: TextStyle = TextStyle::new(12.5, 400.0).lh(19.0);
 
 /// The view's tabs.
@@ -164,8 +163,8 @@ pub fn view(s: &Teams, m: &OrgModal, height: f32) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(t.name(&name).key("org-name").font(NAME).color(k.c.text_base).truncate())
-                .children(subtitle.map(|x| text(x).font(LINE).color(k.c.text_muted).truncate()))
-                .child(row().pt(6.0).gap(4.0).child(chat).child(org)),
+                .children(subtitle.map(|x| text(x).key("org-subtitle").font(LINE).color(k.c.text_muted).truncate()))
+                .child(row().key("org-actions").pt(6.0).gap(4.0).child(chat).child(org)),
         );
     let on = [OrgTab::Overview, OrgTab::Organization].iter().position(|&tab| tab == m.tab);
     let tabs = SegmentedControl::new(&["Overview", "Organization"], on).fit().on_pick(|s: &mut Teams, i: usize, tx: &mut rune::Tx| {
@@ -314,7 +313,7 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
                 }
             });
         }
-        let mut cards = row().grow(1.0).gap(10.0).justify_center();
+        let mut cards = row().grow(1.0).shrink().min_w(0.0).gap(10.0).justify_center();
         for p in org.works_with.iter().skip(page * WORKS_PER_PAGE).take(WORKS_PER_PAGE) {
             cards = cards.child(works_card(s, p, t));
         }
@@ -326,48 +325,67 @@ fn chart(s: &Teams, m: &OrgModal, t: &Look) -> El {
 /// One person in the chain: a press moves the view to them. The person in
 /// focus gets their office and a way to their profile instead.
 fn org_card(s: &Teams, p: &OrgPerson, focus: bool, t: &Look) -> El {
-    let mut lines = col().grow(1.0).min_w(0.0).gap(1.0).child(t.name(&p.name).font(CARD_NAME).color(t.text).truncate());
-    if !p.title.is_empty() {
-        lines = lines.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());
-    }
-    if !p.department.is_empty() {
-        lines = lines.child(text(p.department.clone()).font(LINE).color(t.tertiary).truncate());
+    let key = format!("org-card-{}", p.id);
+    let mut label = t.shown(&p.name).into_owned();
+    let mut lines = col().w_full().gap(1.0);
+    for (part, ink) in [(&p.title, t.secondary), (&p.department, t.tertiary)] {
+        if !part.is_empty() {
+            label.push_str(&format!(", {part}"));
+            lines = lines.child(text(part.clone()).font(LINE).color(ink).truncate());
+        }
     }
     if focus && !p.location.is_empty() {
-        lines = lines.child(text(p.location.clone()).font(LINE).color(t.tertiary).truncate());
+        label.push_str(&format!(", {}", t.shown(&p.location)));
+        lines = lines.child(t.name(&p.location).font(LINE).color(t.tertiary).truncate());
     }
-    let top = row()
-        .w_full()
-        .gap(14.0)
-        .items_center()
-        .child(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 52.0, t))
-        .child(lines)
-        .children((p.reports > 0).then(|| row().self_end().gap(4.0).items_center().child(icon(&crate::icons::USERS, 13.0).color(t.tertiary)).child(text(p.reports.to_string()).font(LINE).color(t.tertiary))));
-    let card = col().key(format!("org-card-{}", p.id)).w(CARD_W).px(16.0).py(12.0).gap(10.0).radius(t.kit.radius.lg).border(1.0, if focus { t.accent_edge } else { t.border }).fill(t.canvas).child(top);
+    if p.reports > 0 {
+        label.push_str(&format!(", direct reports: {}", p.reports));
+    }
+    let name = t.name(&p.name);
+    let mut person = ListRow::new(label)
+        .control_size(ControlSize::Large)
+        .leading(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 52.0, t))
+        .title_with(move |font, ink| col().w_full().child(name.font(font).color(ink).truncate()).child(lines));
+    if p.reports > 0 {
+        person = person.trailing_accessory(row().gap(4.0).items_center()
+            .child(icon(&crate::icons::USERS, 13.0).color(t.tertiary))
+            .child(text(p.reports.to_string()).font(LINE).color(t.tertiary)));
+    }
     if focus {
-        let view_profile = Button::new("View profile").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(&t.kit).key("org-view-profile").self_start();
-        card.child(rune_kit::Divider::horizontal().build(&t.kit)).child(view_profile)
+        let view_profile = Button::new("View profile").variant(ButtonVariant::Outline)
+            .on_press(|s: &mut Teams| set_tab(s, OrgTab::Overview)).build(&t.kit).key("org-view-profile");
+        col().key(key).w_full().max_w(CARD_W).radius(t.kit.radius.lg).border(1.0, t.accent_edge).fill(t.canvas)
+            .child(person.build(&t.kit))
+            .child(rune_kit::Divider::horizontal().build(&t.kit))
+            .child(row().px(12.0).py(8.0).child(view_profile))
     } else {
         let (id, name) = (p.id.clone(), p.name.clone());
-        t.kit.interactive(card).on_press(move |s: &mut Teams| s.org_go(&id, &name))
+        person.key(key).on_press(move |s: &mut Teams| s.org_go(&id, &name))
+            .build(&t.kit).role("button").max_w(CARD_W).border(1.0, t.border)
     }
 }
 
 /// A "You work with" card: face, name, title, office.
 fn works_card(s: &Teams, p: &OrgPerson, t: &Look) -> El {
     let (id, name) = (p.id.clone(), p.name.clone());
-    let mut c = t
-        .kit
-        .interactive(col().key(format!("org-works-{}", p.id)).w(158.0).px(10.0).py(14.0).gap(3.0).items_center().radius(t.kit.radius.lg).border(1.0, t.border).fill(t.canvas))
-        .child(col().pb(6.0).child(super::avatar(s, &p.name, &p.id, s.m.read().people.of(&p.id), 48.0, t)))
-        .child(t.name(&p.name).font(t.kit.ty.ui_medium).color(t.text).truncate());
+    let mut label = t.shown(&name).into_owned();
+    let body = col().w_full().gap(3.0).items_center()
+        .child(col().pb(6.0).child(super::avatar(s, &name, &id, s.m.read().people.of(&id), 48.0, t)))
+        .child(t.name(&name).font(t.kit.ty.ui_medium).color(t.text).truncate());
+    // Reserve both detail lines so tiles align when only some offices are known.
+    let mut details = col().w_full().items_center().gap(3.0).min_h(2.0 * LINE.line_height + 3.0);
     if !p.title.is_empty() {
-        c = c.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());
+        label.push_str(&format!(", {}", p.title));
+        details = details.child(text(p.title.clone()).font(LINE).color(t.secondary).truncate());
     }
     if !p.location.is_empty() {
-        c = c.child(text(p.location.clone()).font(LINE).color(t.tertiary).truncate());
+        label.push_str(&format!(", {}", t.shown(&p.location)));
+        details = details.child(t.name(&p.location).font(LINE).color(t.tertiary).truncate());
     }
-    c.on_press(move |s: &mut Teams| s.org_go(&id, &name))
+    Button::new(label).variant(ButtonVariant::Outline).press_on_return(true)
+        .label_with(move |_, _| body.child(details))
+        .on_press(move |s: &mut Teams| s.org_go(&id, &name))
+        .build(&t.kit).key(format!("org-works-{}", p.id)).w(158.0).h_fit().py(14.0).shrink().min_w(0.0)
 }
 
 /// The chart's people, whose pictures it draws: the chain above, the
