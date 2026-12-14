@@ -45,8 +45,7 @@ fn let_go() -> MutexGuard<'static, Vec<NativeSurface>> {
 }
 
 /// rune's `App::on_quit`, in every window still open: its video stopped
-/// and let go, the surfaces kept for [`settle`]; the Wayland file drop's
-/// device let go while winit's display is open.
+/// and let go, the surfaces kept for [`settle`].
 pub fn on_quit(s: &mut Teams, _: &mut Tx) {
     // Queue changes since the last poll before run_online drains the writer.
     s.recover_unsent_messages();
@@ -56,8 +55,6 @@ pub fn on_quit(s: &mut Teams, _: &mut Tx) {
         log::info!("quitting: {} video surfaces let go", surfaces.len());
     }
     let_go().extend(surfaces);
-    #[cfg(target_os = "linux")]
-    crate::file_drop::wayland::stop();
 }
 
 /// Whether every frame submitted for the surfaces with these

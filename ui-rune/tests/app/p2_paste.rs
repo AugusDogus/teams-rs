@@ -24,20 +24,22 @@ fn composing() -> Runtime<Teams> {
 fn a_pasted_picture_keeps_its_own_format_and_its_formats_name() {
     let mut rt = composing();
     let gif = teams_rune::fixture_art::animated_gif("fx-paste", 24, 16, 3, 60);
-    let pasted = gif.clone();
-    rt.update(move |s, _| {
-        s.on_paste_probe(Pane::Main, Ok(Some((pasted, "gif"))));
-    });
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    board.set_offer(rune::ClipboardOffer::new().mime("image/gif", gif.clone()));
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(1.0 / 60.0);
     settle(&mut rt);
     let c = rt.state.composer(Pane::Main);
     assert_eq!(c.staged.images.len(), 1);
     assert_eq!(&*c.staged.images[0].bytes, gif.as_slice(), "its own bytes, still a GIF");
     assert_eq!(c.staged.images[0].name.own, "image.gif", "named for its format, as the GPUI app names it");
     assert_eq!(c.edit.text, "[image 1]", "its token at the caret");
-    // Nothing of ours on the clipboard: nothing staged.
-    rt.update(|s, _| {
-        s.on_paste_probe(Pane::Main, Ok(None));
-    });
+    board.set_offer(rune::ClipboardOffer::new().mime("image/webp", vec![1]).text("A1"));
+    rt.update(|_, tx| tx.request_paste());
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert!(rt.state.composer(Pane::Main).edit.text.ends_with("A1"));
     assert_eq!(rt.state.composer(Pane::Main).staged.images.len(), 1);
 }
 

@@ -27,8 +27,6 @@ pub mod desktop;
 #[cfg(not(target_arch = "wasm32"))]
 mod downloads;
 mod escape;
-pub mod file_drop;
-pub mod file_picker;
 pub mod files;
 pub mod fixture_art;
 mod fling;
@@ -346,8 +344,6 @@ fn with_field_menu(app: rune::App<Teams>) -> rune::App<Teams> {
 /// made when a call first opens in it.
 #[cfg(not(target_arch = "wasm32"))]
 fn app() -> rune::App<Teams> {
-    // Each window's native side as rune makes it (its file picker's parent,
-    // its Wayland file drop), and the quit's stop of every video surface.
     let fonts = chosen_fonts();
     let mut app = window_frame::configure(with_field_menu(rune::App::new(spec_with(&fonts))))
         .keep_running()
@@ -362,7 +358,6 @@ fn app() -> rune::App<Teams> {
         .on_window(|handle| native_window::made(host::Win::Meeting, handle))
         .on_quit(quit::on_quit);
     let (meeting, _) = app.window(rune::WindowSpec::from_app("meeting", meeting));
-    native_window::apps(app.handle(), meeting.clone());
     windows::made(app.handle(), meeting);
     app
 }

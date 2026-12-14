@@ -65,23 +65,6 @@ fontique = "0.12"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
-# Linux's own ways round what rune and winit don't give there: the
-# desktop portal's file chooser asked for several files (`file_picker`),
-# over the zbus rune's picker uses; files dragged onto the window on
-# Wayland (`file_drop`), through a data device on winit's display
-# connection, as rune's own activation binds xdg_activation there; and a
-# pasted picture in its own format over Wayland's data-control protocol
-# or an X11 selection (`clipboard_image`), as rune's arboard reaches them.
-# Every one is in the lockfile through rune and winit already.
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
-libc = "0.2"
-wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
-wl-clipboard-rs = "0.9"
-x11rb = "0.13"
-
 [[bin]]
 name = "teams"
 path = "src/main.rs"
@@ -114,11 +97,6 @@ tokio-tungstenite = "0.24"
 # tear's host helper (examples/tear.rs: the window driven through seeded
 # orders of actions; scripts/tear.sh runs it).
 tear-host = { git = "https://github.com/anomalyco/tear", rev = "0261c0888f33ab2eee27bf56910f56ae65d57de7" }
-
-# A stand-in FileChooser portal served over a socket pair, for the
-# picker's test (never the desktop's portal).
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
 
 # Keep Rune's patches, lockfile and build artifacts in this workspace.
 [workspace]

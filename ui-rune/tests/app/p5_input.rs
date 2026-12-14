@@ -62,6 +62,11 @@ fn paste_is_dimmed_while_the_clipboard_holds_nothing() {
     clipboard.set_content(ClipboardContent::new("").with_image(picture));
     right_click(&mut rt, "composer-input");
     assert!(paste_enabled(&rt), "a picture: Paste lit");
+    testing::press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt);
+    clipboard.set_offer(rune::ClipboardOffer::new().mime_lazy("image/gif", || None));
+    right_click(&mut rt, "composer-input");
+    assert!(paste_enabled(&rt), "the composer can read an advertised GIF without a PNG");
 }
 
 /// Whether the menu keyed `menu` hangs from (x, y): its left edge there (its

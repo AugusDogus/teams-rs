@@ -209,15 +209,7 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .on_edit(move |s: &mut Teams| &mut s.ui.composer[pane.ix()].edit)
         .on_input_change(move |s: &mut Teams, _| s.composer_changed(pane))
         .on_input_key(move |s: &mut Teams, ev, tx| s.composer_key(pane, ev, tx))
-        .on_input_paste(move |s: &mut Teams, content, _| s.paste_into_composer(pane, content))
-        // Ctrl+V's key, which rune offers the field before it reads the
-        // clipboard: the window asks too, for a picture rune would lose.
-        .on_physical_input(move |s: &mut Teams, input, _| {
-            if pane != Pane::Forward && crate::clipboard_image::is_paste_key(input) {
-                s.probe_paste(pane);
-            }
-            false
-        })
+        .on_input_paste(move |s: &mut Teams, content, tx| s.paste_offer(pane, content, tx))
         .on_submit(move |s: &mut Teams, tx| s.send(pane, tx))
         .spellcheck(spellcheck);
     let (chips, exact) = if rich {

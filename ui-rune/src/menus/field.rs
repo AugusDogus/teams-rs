@@ -67,7 +67,10 @@ impl Teams {
     pub fn open_field_menu(&mut self, field: Field, at: (f32, f32), tx: &mut Tx) {
         self.ui.menus.native_field_menu = None;
         self.ui.menus.field_menu = Some(FieldMenu { field, at, clipboard: Clipboard::Asked });
-        tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _: &mut Tx| s.clipboard_read_for_menu(field, at, !content.is_empty()));
+        tx.read_clipboard(move |s: &mut Teams, content: &rune::ClipboardContent, _| {
+            let image = matches!(field, Field::Composer(Pane::Main | Pane::Thread | Pane::Meeting)) && crate::clipboard_image::original(content).is_some();
+            s.clipboard_read_for_menu(field, at, image || !content.is_empty());
+        });
     }
 
     /// Rune supplies the spelling actions. The app's menu keeps its clipboard and focus behavior.

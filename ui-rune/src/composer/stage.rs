@@ -1,6 +1,6 @@
 //! What goes with the next message besides its text, as the GPUI app's
 //! composer stages it: pictures and files pasted, attached through the
-//! file picker (one per pick: the desktop's portal picks one) or, where
+//! multi-file picker or, where
 //! the clipboard holds a file list, pasted as files, or dropped on the
 //! window (a pane takes what is dropped on it, the window the rest for
 //! the main pane, as the GPUI app's `drop_pane`). A picture puts its
@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{ClipboardContent, FileDialogResult, Tx};
+use rune::{ClipboardContent, Tx};
 use teams_core::util::{anonymised_file_name, image_token, renumber_image_tokens};
 use teams_model::composer::{html_has_markup, link_over_selection};
 
@@ -371,30 +371,23 @@ impl Teams {
     /// The attach button: the file picker, several files at once (the GPUI
     /// app's `pick_files_to_send`), its pick staged like a paste.
     pub fn attach(&mut self, pane: Pane, tx: &mut Tx) {
-        if self.open_id(pane).is_none() {
-            return;
-        }
+        let Some(chat) = self.open_id(pane) else { return };
         #[cfg(target_arch = "wasm32")]
-        if let Some(chat) = self.open_id(pane) {
-            return crate::web::Pick::Attach(pane, chat).open(self);
+        {
+            let _ = tx;
+            crate::web::Pick::Attach(pane, chat).open(self);
         }
-        self.pick_files("Attach", tx, move |s: &mut Teams, picked, _| s.on_attach_files_picked(pane, picked));
-    }
-
-    /// The file picker's answer, one file (rune's own picker's).
-    pub fn on_attach_picked(&mut self, pane: Pane, result: FileDialogResult) {
-        self.on_attach_files_picked(pane, result.map(|path| path.into_iter().collect()));
-    }
-
-    /// The file picker's answer: every file picked staged, in order.
-    pub fn on_attach_files_picked(&mut self, pane: Pane, picked: crate::file_picker::Picked) {
-        match picked {
-            Ok(paths) if paths.is_empty() => {}
-            Ok(paths) => self.stage_files(pane, &paths),
-            Err(e) => {
-                log::warn!("attach: the file picker didn't open: {e}");
-                self.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."));
-            }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let options = rune::FileDialogOptions { title: "Open File".into(), ..Default::default() }.confirm_label("Attach");
+            tx.open_files(options, move |s: &mut Teams, picked, _| match picked {
+                Ok(Some(paths)) if s.open_id(pane).as_ref() == Some(&chat) => s.stage_files(pane, &paths),
+                Ok(_) => {}
+                Err(e) => {
+                    log::warn!("attach: the file picker didn't open: {e}");
+                    s.show_toast(pane, format!("The file picker didn't open ({e}); nothing was staged. A file can be pasted instead."));
+                }
+            });
         }
     }
 }

@@ -32,7 +32,6 @@ impl Teams {
     /// taken.
     pub fn composer_key(&mut self, pane: Pane, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if crate::menus::field::sent_paste(ev, tx) {
-            self.probe_paste(pane);
             return true;
         }
         if self.stash_key(pane, ev, tx) {

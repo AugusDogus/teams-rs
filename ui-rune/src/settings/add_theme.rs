@@ -1,13 +1,12 @@
 //! The Add theme dialog, as the GPUI app's (`render_add_theme_dialog` and
 //! what it calls in `src/ui/settings.rs`): VS Code theme files brought
-//! in, up to 40 a pick as the GPUI app's (`file_picker`, the desktop's
-//! picker asked for several), or an extension found on Open VSX with
+//! in, up to 40 a pick, or an extension found on Open VSX with
 //! every theme it ships, read by
 //! `teams_model::theme::vscode` as the GPUI app reads them. Added themes
 //! go with the preferences, kept as they are (`Teams::prefs_keep`), and the
 //! first of each appearance is taken for it, so System can use both.
 
-use rune::{El, FileDialogResult, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, FileDialogFilesResult, FileDialogOptions, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, ListRow, TextInput};
 use teams_core::openvsx::Extension;
 use teams_model::theme::ImportedTheme;
@@ -71,24 +70,20 @@ impl Teams {
         if !self.svc.online() {
             return crate::web::Pick::Themes.open(self);
         }
-        self.pick_files("Import", tx, |s: &mut Teams, picked, _| s.on_theme_files_picked(picked));
-    }
-
-    /// The picker's answer, one file (rune's own picker's).
-    pub fn on_theme_file_picked(&mut self, result: FileDialogResult) {
-        self.on_theme_files_picked(result.map(|path| path.into_iter().collect()));
+        let options = FileDialogOptions { title: "Open File".into(), ..Default::default() }.confirm_label("Import");
+        tx.open_files(options, |s: &mut Teams, picked, _| s.on_theme_files_picked(picked));
     }
 
     /// The picker's answer: up to 40 files, each read, at most 1 MB, and
     /// every theme added at once; or why not, the first that failed named
     /// and the saved themes unchanged.
-    pub fn on_theme_files_picked(&mut self, picked: crate::file_picker::Picked) {
+    pub fn on_theme_files_picked(&mut self, picked: FileDialogFilesResult) {
         if let Some(d) = self.add_theme_dialog() {
             d.importing = false;
         }
         let paths = match picked {
-            Ok(paths) if paths.is_empty() => return,
-            Ok(paths) => paths,
+            Ok(Some(paths)) if !paths.is_empty() => paths,
+            Ok(_) => return,
             Err(e) => return self.theme_message(Err(format!("The file picker didn't open ({e}), so nothing was imported. Your saved themes are unchanged."))),
         };
         if paths.len() > MOST_FILES {

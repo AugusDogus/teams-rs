@@ -1,11 +1,8 @@
-//! Files dragged onto the window on Wayland: the app's own data device's
-//! steps (which rune's drop targets never hear there) light the chat
-//! under them and stage where they land, as the GPUI app's do.
+//! Route native file drags through Rune’s window and pane drop targets.
 
 use std::path::PathBuf;
 
 use rune::Runtime;
-use teams_rune::file_drop::Step;
 use teams_rune::testing::{self, art, element, settle, thread};
 use teams_rune::{Pane, Teams};
 
@@ -22,15 +19,6 @@ fn file(name: &str, bytes: &[u8]) -> PathBuf {
     dir.join(name)
 }
 
-/// A step of a drag the app's own data device heard, as the window hears it.
-fn step(rt: &mut Runtime<Teams>, step: Step) {
-    rt.update(move |s, _| {
-        s.file_drag(step);
-    });
-    rt.frame(1.0 / 60.0);
-    settle(rt);
-}
-
 /// The middle of the element keyed `key`.
 fn middle(rt: &Runtime<Teams>, key: &str) -> (f32, f32) {
     let r = element(rt, key).rect;
@@ -43,37 +31,42 @@ fn lit(rt: &Runtime<Teams>) -> Vec<Pane> {
 }
 
 #[test]
-fn a_wayland_drag_lights_the_chat_under_it_and_stages_where_it_lands() {
+fn a_file_drag_lights_the_chat_under_it_and_stages_where_it_lands() {
     let mut s = thread();
     s.svc.offline_mode = teams_core::api::Mode::Live;
     let mut rt = shown(s);
     let picture = file("shot.png", &art::landscape("fx-drop", 40, 20));
     let notes = file("notes.txt", b"some notes");
-    // Over the thread's transcript: the thread's zone, as the GPUI app's
-    // `pane_under` finds it.
     let over_thread = middle(&rt, "pane-thread");
-    step(&mut rt, Step::Entered { files: vec![picture.clone(), notes.clone()], at: over_thread });
+    rt.drag_files(vec![picture.clone(), notes.clone()], Some(over_thread));
+    settle(&mut rt);
     assert_eq!(lit(&rt), vec![Pane::Thread]);
     assert!(rt.find("pane-thread/drop-zone").is_some(), "its zone drawn");
     // Onto the channel beside it: the light moves.
     let over_main = middle(&rt, "pane-main");
-    step(&mut rt, Step::Moved { at: over_main });
+    rt.drag_files_to(Some(over_main));
+    settle(&mut rt);
     assert_eq!(lit(&rt), vec![Pane::Main]);
     // Over the sidebar, off every pane: the window's own chat.
     let over_sidebar = middle(&rt, "sidebar-slot");
-    step(&mut rt, Step::Moved { at: over_sidebar });
+    rt.drag_files_to(Some(over_sidebar));
+    settle(&mut rt);
     assert_eq!(lit(&rt), vec![Pane::Main]);
     // Back over the thread and let go: staged there, every zone out.
-    step(&mut rt, Step::Moved { at: over_thread });
-    step(&mut rt, Step::Dropped { at: over_thread });
+    rt.drag_files_to(Some(over_thread));
+    settle(&mut rt);
+    rt.drop_files(vec![picture, notes.clone()], Some(over_thread));
+    settle(&mut rt);
     assert!(lit(&rt).is_empty(), "out once dropped");
     let c = rt.state.composer(Pane::Thread);
     assert_eq!((c.staged.images.len(), c.staged.files.len()), (1, 1), "both files on the thread's box");
     assert_eq!(rt.state.composer(Pane::Main).staged.files.len(), 0);
     // A drag that leaves puts its light out and stages nothing.
-    step(&mut rt, Step::Entered { files: vec![notes], at: over_main });
+    rt.drag_files(vec![notes], Some(over_main));
+    settle(&mut rt);
     assert_eq!(lit(&rt), vec![Pane::Main]);
-    step(&mut rt, Step::Left);
+    rt.drag_files_leave();
+    settle(&mut rt);
     assert!(lit(&rt).is_empty());
     assert_eq!(rt.state.composer(Pane::Main).staged.files.len(), 0);
 }
@@ -88,8 +81,10 @@ fn a_closed_threads_last_place_takes_no_drop() {
     settle(&mut rt);
     assert!(rt.find("pane-thread").is_none(), "the thread is closed");
     let notes = file("closed.txt", b"notes");
-    step(&mut rt, Step::Entered { files: vec![notes], at: over_thread });
-    step(&mut rt, Step::Dropped { at: over_thread });
+    rt.drag_files(vec![notes.clone()], Some(over_thread));
+    settle(&mut rt);
+    rt.drop_files(vec![notes], Some(over_thread));
+    settle(&mut rt);
     assert_eq!(rt.state.composer(Pane::Main).staged.files.len(), 1, "the channel's, where the thread was");
     assert_eq!(rt.state.composer(Pane::Thread).staged.files.len(), 0);
 }
