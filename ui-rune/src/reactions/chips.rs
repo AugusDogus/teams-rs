@@ -49,7 +49,7 @@ pub struct PeopleHover {
 /// Teams', nor a custom emoji's key). A Fluent reaction's character (the
 /// catalog's, `book`) stays in it, unseen, as what the face says.
 pub fn face(key: &str, size: f32, book: &EmojiBook, media: &Media) -> El {
-    let slot = col().size(size, size).center();
+    let slot = col().size(size, size).center().clip_x();
     let glyph = || text(book.glyph(key)).font(TextStyle::new(size * 0.94, 400.0).lh(size));
     match media.picture(&reaction_pic(key)) {
         Some(art) if key.contains(';') => {
@@ -73,6 +73,7 @@ pub fn view(pane: Pane, m: &MessageVm, me: &str, book: &EmojiBook, media: &Media
         // app's), lit under the pointer as the kit's rows.
         let chip = row()
             .key(chip_key(&m.id, key))
+            .clip_x()
             .role("button")
             .label(key.split(';').next().unwrap_or(key).to_owned())
             .gap(3.0)

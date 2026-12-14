@@ -47,17 +47,22 @@ impl Teams {
     /// (a group or a meeting's chat, in the chat view, with no thread open
     /// in that place) in a window with room for the list and a usable
     /// transcript.
-    pub fn members_panel_fits(&self) -> bool {
+    fn members_panel_fits(&self, width: f32) -> bool {
         let listed = {
             let model = self.m.read();
             model.panes[Pane::Main.ix()].conv.as_ref().and_then(|c| model.sidebar.find(&c.id)).is_some_and(|c| c.member_ids.len() >= 2)
         };
-        listed && self.thread_root().is_none() && self.ui.chat_area_w - PANEL_W >= MAIN_BESIDE_THREAD_MIN_W
+        listed && self.thread_root().is_none() && width - PANEL_W >= MAIN_BESIDE_THREAD_MIN_W
     }
 
     /// The members panel is drawn: asked for, and there is room for it.
     pub fn members_panel_shown(&self) -> bool {
-        self.members_panel_on() && self.members_panel_fits()
+        self.members_panel_shown_at(self.ui.chat_area_w)
+    }
+
+    /// Render against this frame's width, before the layout callback records it.
+    pub(crate) fn members_panel_shown_at(&self, width: f32) -> bool {
+        self.members_panel_on() && self.members_panel_fits(width)
     }
 
     /// The header's members button. Where the list has room beside the
@@ -65,7 +70,7 @@ impl Teams {
     /// naming, leaving) is behind the list's own button. Elsewhere it
     /// opens the menu.
     pub fn press_members_button(&mut self) {
-        if !self.members_panel_fits() {
+        if !self.members_panel_fits(self.ui.chat_area_w) {
             return self.open_members_menu(Pane::Main);
         }
         let on = !self.members_panel_on();
@@ -108,8 +113,8 @@ impl Teams {
 }
 
 /// The panel, while it shows.
-pub fn panel(s: &Teams, t: &Look) -> Option<El> {
-    if !s.members_panel_shown() {
+pub fn panel(s: &Teams, width: f32, t: &Look) -> Option<El> {
+    if !s.members_panel_shown_at(width) {
         return None;
     }
     let model = s.m.read();

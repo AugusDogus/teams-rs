@@ -75,5 +75,5 @@ pub fn stretch(t: &Look, key: String, left: f32, top: f32, w: f32, h: f32) -> El
     let tile = tile(t);
     let (columns, rows) = ((w / TILE).ceil().max(1.0) as usize, (h / TILE).ceil().max(1.0) as usize);
     let tiles: Vec<El> = (0..rows).flat_map(|r| (0..columns).map(move |c| (c, r))).map(|(c, r)| el().size(TILE, TILE).pin(Some(c as f32 * TILE), Some(r as f32 * TILE), None, None).pixels(&tile)).collect();
-    el().key(key).pin(Some(left), Some(top), None, None).size(w, h).clip_rounded(0.0).inert().children(tiles)
+    el().key(key).pin(Some(left), Some(top), None, None).size(w, h).clip_soft(0.0).inert().children(tiles)
 }

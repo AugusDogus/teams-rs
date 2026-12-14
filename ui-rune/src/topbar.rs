@@ -75,12 +75,18 @@ pub fn view(s: &Teams, t: &Look, width: f32, cx: &Cx<Teams>, floating: &mut Vec<
                 .help(date)
                 .variant(ButtonVariant::Ghost)
                 .expanded(model.prefs.calendar_agenda_open.unwrap_or(false))
-                .label_with(move |_, _| title.truncate().min_w(0.0).shrink())
+                .label_with(move |_, ink| {
+                    if width < 500.0 {
+                        rune::icon(&icons::component::CHEVRON_DOWN, 12.0).color(ink)
+                    } else {
+                        title.truncate().min_w(0.0).shrink()
+                    }
+                })
                 .on_press(|s: &mut Teams| s.toggle_calendar_agenda());
             if width >= crate::calendar::toolbar::WIDE {
                 button = button.trailing(rune::icon(&icons::component::CHEVRON_DOWN, 14.0).color(t.tertiary));
             }
-            bar.leading(crate::calendar::toolbar::lead(t, button))
+            bar.leading(crate::calendar::toolbar::lead(t, button, width))
                 .trailing(crate::calendar::toolbar::trail(s, t, width, floating))
         }
         AppView::Activity => {
@@ -198,12 +204,17 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
     let live = model.call.live_meeting.as_ref().and(chat.meeting_join_url.clone());
     let is_live = live.is_some();
     let in_call = &model.call.meeting_roster;
+    let compact_live = width < 600.0;
     let status = live.is_some().then(|| {
+        let dot = rune::el().size(7.0, 7.0).radius(3.5).fill(t.success);
+        if compact_live {
+            return dot.key("meeting-live").label("Live meeting").help(format!("Live · {}", model.call.meeting_clock.get()));
+        }
         // The clock in the GPUI app's words ("17 min"), a live text: it
         // follows the minute with no view run.
         let clock = text(model.call.meeting_clock.get().to_string()).key("meeting-clock").font(look::SMALL).color(t.secondary).min_w(62.0).live_text(&model.call.meeting_clock);
         row().key("meeting-live").ml(2.0).shrink_by(0.0).gap(6.0).items_center()
-            .child(rune::el().size(7.0, 7.0).radius(3.5).fill(t.success))
+            .child(dot)
             .child(text("Live ·").font(look::SMALL).color(t.secondary))
             .child(clock)
     });
@@ -254,9 +265,10 @@ fn beside_title(s: &Teams, chat: &ChatVm, width: f32, t: &Look) -> Beside {
         Some(n) => format!("{n} in call"),
         None => format!("{count} members"),
     };
-    let open = s.ui.layers.members_menu.is_some() || s.members_panel_shown();
+    let open = s.ui.layers.members_menu.is_some() || s.members_panel_shown_at(width);
     let words = said.clone();
     let members = match attending {
+        Some(n) if compact_live => pill(&said, &icons::USERS, open).label_with(move |font, ink| text(n.to_string()).key("meeting-count").font(font).color(ink)),
         Some(_) => {
             // The first two faces, the second over the first's edge.
             let faces: Vec<(String, String, Option<crate::media::Picture>)> = in_call

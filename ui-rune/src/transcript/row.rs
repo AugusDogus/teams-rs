@@ -639,7 +639,7 @@ fn message(s: &Teams, pane: Pane, m: &MessageVm, replies: &[MessageVm], flash: O
     // A post is a unit of its own: a faint ground under its author, its
     // words and its replies' line, as wide as the column it is in (the
     // message box's and the day's rule's), 16 inside it either side.
-    if root { line.px(POST_PAD).pb(10.0).mb(14.0).radius(10.0).fill(t.kit.c.layer_01) } else { line }
+    if root { line.clip_x().px(POST_PAD).pb(10.0).mb(14.0).radius(10.0).fill(t.kit.c.layer_01) } else { line }
 }
 
 /// The footer under a channel's post, the way into its replies, which
@@ -795,7 +795,7 @@ fn bubble(s: &Teams, pane: Pane, m: &MessageVm, wide: bool, flash: Option<bool>,
     b = match &m.recording {
         Some(card) => {
             let on = lit.iter().any(|k| k == "r");
-            b.child(super::stand_in::lit(crate::recap::card(m, card, media, known, t, super::stand_in::band(on, t)), on, t))
+            b.child(super::stand_in::lit(crate::recap::card(m, card, media, known, t, super::stand_in::band(on, t)).w(room.card.min(440.0)), on, t))
         }
         None => {
             let root = m.thread_root.as_deref() == Some(m.id.as_str());

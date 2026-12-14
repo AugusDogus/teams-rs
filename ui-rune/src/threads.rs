@@ -312,13 +312,13 @@ pub fn chat_area(s: &Teams, area_w: f32, floating: &mut Vec<El>) -> El {
     let (area, main_seen) = match s.thread_root() {
         // (A group's members beside its messages, where they are asked
         // for and the window has room: `transcript::members`.)
-        None => (area.child(main).child(slot.w(0.0)).children(transcript::members::panel(s, &t)), true),
+        None => (area.child(main).child(slot.w(0.0)).children(transcript::members::panel(s, area_w, &t)), true),
         Some(root) if takes_the_area(area_w, s.ui.thread_w) => {
             (area.child(covered(main)).child(slot.w(area_w).pin(Some(0.0), Some(0.0), None, Some(0.0)).child(panel(s, &root, area_w, Placement::Whole, &t, &mut thread_floating))), false)
         }
         Some(root) => {
             let cap = (area_w > 0.0).then(|| area_w - MAIN_BESIDE_THREAD_MIN_W);
-            (area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside { cap }, &t, &mut thread_floating))), true)
+            (area.child(main).child(slot.w(s.ui.thread_w).child(panel(s, &root, s.ui.thread_w, Placement::Beside, &t, &mut thread_floating))).child(resize_handle(s.ui.thread_w, cap)), true)
         }
     };
     // The same tree whatever is over it (rune's nodes are known by their
@@ -343,9 +343,8 @@ fn covered(e: El) -> El {
 /// Where the thread panel is drawn.
 #[derive(Clone, Copy)]
 enum Placement {
-    /// Beside the channel, never wider than `cap` leaves it (none while
-    /// the window's width isn't known yet).
-    Beside { cap: Option<f32> },
+    /// Beside the channel.
+    Beside,
     /// In the channel's place: the window is too narrow for both.
     Whole,
 }
@@ -394,16 +393,16 @@ fn panel(s: &Teams, root: &str, width: f32, placement: Placement, t: &Look, floa
     // channel or over it, and keeps its place as the window crosses over.
     let body = col().key("thread-body").grow(1.0).min_w(0.0).h_full().child(body);
     match placement {
-        Placement::Beside { cap } => p.child(el().w(1.0).h_full().fill(t.border)).child(body).child(resize_handle(cap)),
+        Placement::Beside => p.child(el().w(1.0).h_full().fill(t.border)).child(body),
         Placement::Whole => p.child(body),
     }
 }
 
 /// The strip along the panel's left edge that drags it: left widens it.
-fn resize_handle(cap: Option<f32>) -> El {
+fn resize_handle(width: f32, cap: Option<f32>) -> El {
     el().key("thread-resize")
         .w(8.0)
-        .pin(Some(-4.0), Some(0.0), None, Some(0.0))
+        .pin(None, Some(0.0), Some(width - 4.0), Some(0.0))
         .cursor(Cursor::ResizeColumn)
         .on_drag(move |s: &mut Teams, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => d.data = s.ui.thread_w,

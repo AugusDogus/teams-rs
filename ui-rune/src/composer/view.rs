@@ -308,16 +308,16 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
     // (A glyph is 6 in from its button's edge. A dialog's box has its
     // emoji at the right, as the official client's has, beside where its
     // picker opens.)
-    let tools = if forward { tools.justify_end().mr(-6.0) } else { tools.ml(-6.0) };
+    let tools = if forward { tools.justify_end() } else { tools };
     // Disabled Send ignores the press. Let the row keep the box typing.
     let controls = row().w_full().items_center().preserve_focus_on_press(true)
         .on_background_press(move |s: &mut Teams| s.focus_composer(pane))
-        .child(tools).children((!forward).then_some(send.mr(-4.0)));
+        .child(tools).children((!forward).then_some(send));
     if forward {
         // The Forward dialog's box is bare (the GPUI app's `bare`): the
         // dialog's own field is its frame, so no surface, edge, shadow or
         // floating column of its own, which drew a box inside a box.
-        let bare = col().key("composer-box").w_full().px(10.0).pb(4.0).child(text_area).child(controls);
+        let bare = col().key("composer-box").w_full().pb(4.0).child(text_area.px(10.0)).child(controls.px(4.0));
         return col().key(frame_key(pane)).w_full().child(bare);
     }
     let sf = surface(t);
@@ -327,11 +327,10 @@ fn composer_box(s: &Teams, pane: Pane, c: &Composer, t: &Look) -> El {
         .radius(BOX_RADIUS)
         .border(1.0, sf.outline)
         .fill(sf.fill)
-        .px(16.0)
         .pt(6.0)
         .pb(12.0)
-        .child(text_area)
-        .child(controls);
+        .child(col().w_full().px(16.0).child(text_area))
+        .child(controls.pl(10.0).pr(12.0));
     if let Some(blur) = sf.blur {
         b = b.backdrop_blur(blur);
     }

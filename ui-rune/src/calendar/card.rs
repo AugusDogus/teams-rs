@@ -315,6 +315,9 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
         let brief = |at: chrono::DateTime<chrono::Local>| at.format(if at.format("%M").to_string() == "00" { "%-I" } else { "%-I:%M" }).to_string();
         format!("{}–{}", brief(s), brief(en))
     });
+    // Keep a readable name when the conflict time would cover it. The
+    // full range stays on the event and in the agenda.
+    let own_time = own_time.filter(|time| width <= 0.0 || width >= line_px(time) + if unanswered { 68.0 } else { 50.0 });
     // Side by side, the title is cut at a word, not through one.
     let subject = if cramped && wrap_title && width > 0.0 && !(in_conflict && title_rows <= 1) {
         let taken = if in_conflict {
@@ -382,9 +385,9 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
     if e.cancelled {
         words = words.strike(0, t.shown(&subject).len(), None);
     }
-    let words = if wrap_title {
+    let words = if wrap_title && (width <= 0.0 || width >= 80.0) && (!in_conflict || title_rows > 1) {
         words.wrap().max_lines(title_rows).grow(1.0).shrink()
-    } else if one_row && !roomy_strip {
+    } else if in_conflict || one_row && !roomy_strip {
         words.truncate().grow(1.0).shrink()
     } else {
         words.truncate().shrink()
@@ -572,15 +575,16 @@ pub(super) fn timed(s: &Teams, e: &EventVm, at: Spot, day_col: usize, layout: Co
             card = card.child(grip);
         }
     }
-    let mut lane_box = row().pin(Some(left), Some(top), None, None).size(width, height).px(3.0).child(card);
+    // Include the focus ring in the lane box, without moving the card.
+    let ring = if !picked { 0.0 } else if lanes > 1 { 2.0 } else { 3.0 };
+    let mut lane_box = row().pin(Some(left - ring), Some(top), None, None).size(width + ring * 2.0, height).px(3.0 + ring).child(card);
     // The one the keyboard is on, or whose sheet is open: a ring in the
     // accent, a point clear of the card, on a band of the canvas so that
     // where it crosses the now line the two don't read as one shape.
     if picked {
-        let out = if lanes > 1 { 0.0 } else { -1.0 };
         lane_box = lane_box
-            .child(el().pin(Some(out - 2.0), Some(-5.0), Some(out - 2.0), Some(-5.0)).radius(10.0).border(2.0, t.canvas).inert())
-            .child(el().key(format!("{key}-ring")).pin(Some(out), Some(-3.0), Some(out), Some(-3.0)).radius(8.0).border(2.0, t.accent).inert());
+            .child(el().pin(Some(0.0), Some(-5.0), Some(0.0), Some(-5.0)).radius(10.0).border(2.0, t.canvas).inert())
+            .child(el().key(format!("{key}-ring")).pin(Some(2.0), Some(-3.0), Some(2.0), Some(-3.0)).radius(8.0).border(2.0, t.accent).inert());
     }
     lane_box
 }

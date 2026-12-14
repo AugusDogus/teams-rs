@@ -737,6 +737,16 @@ fn a_groups_header_has_call_and_its_members_count_which_lists_them_beside_the_me
 }
 
 #[test]
+fn the_members_panel_yields_to_a_narrow_transcript_without_forgetting_the_preference() {
+    let mut rt = scene_sized("parity-members", (720.0, 480.0));
+    assert!(rt.find("members-panel").is_none());
+    assert!(rt.state.members_panel_on());
+    rt.set_viewport((1100.0, 760.0), 1.0);
+    settle(&mut rt);
+    assert!(rt.find("members-panel").is_some());
+}
+
+#[test]
 fn the_members_panel_lists_who_is_around_first_with_presence_and_leads_to_the_menu() {
     for dark in [true, false] {
         let make = testing::scenes().iter().find(|(n, _)| *n == "parity-members").map(|(_, f)| *f).unwrap_or_else(|| panic!("no scene"));
@@ -825,6 +835,13 @@ fn a_running_meetings_header_says_live_and_for_how_long_with_who_is_in_it() {
     assert!(testing::keys(&rt, "meeting-faces").len() == 1 && element(&rt, "meeting-faces").path.starts_with(&members.path));
     assert!(join.rect[0] + join.rect[2] <= members.rect[0] + 0.5);
     header_holds(&rt, "a running meeting's");
+
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    assert_eq!(element(&rt, "meeting-count").text.as_deref(), Some("3"));
+    assert_eq!(element(&rt, "members-count").help.as_deref(), Some("In the call"));
+    assert!(element(&rt, "chat-title").rect[2] >= 64.0);
+    header_holds(&rt, "a running meeting's, narrow");
 }
 
 #[test]

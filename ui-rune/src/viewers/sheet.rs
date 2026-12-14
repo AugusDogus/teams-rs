@@ -62,7 +62,7 @@ pub fn card_grid(book: &Workbook, t: &Look) -> El {
     let cols = sheet.width.min(CARD_COLS);
     let mut grid = col().key("sheet-card").w_full().h(PREVIEW_H).radius(t.kit.radius.md).clip_rounded(t.kit.radius.md).border(1.0, t.table_rule).fill(t.table);
     for (r, line) in sheet.rows.iter().take(CARD_ROWS).enumerate() {
-        let mut cells = row();
+        let mut cells = row().clip_x();
         for c in 0..cols {
             cells = cells.child(cell(t, line.get(c).map_or("", String::as_str), widths[c].min(180.0), 24.0, r == 0));
         }

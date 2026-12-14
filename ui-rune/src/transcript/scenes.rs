@@ -130,9 +130,6 @@ pub fn members(s: &mut Teams) {
         s.m.write().people.presence.insert(id.to_owned(), availability.to_owned());
     }
     s.m.write().people.mine = Some("Available".to_owned());
-    // The chat area's width as a window lays it out (a still is one
-    // frame: the panel fits once the area has been measured).
-    s.ui.chat_area_w = 820.0;
 }
 
 /// The fixtures' meeting chat, its meeting five minutes off on the

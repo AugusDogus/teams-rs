@@ -216,12 +216,11 @@ pub fn card(m: &MessageVm, card: &RecordingCard, media: &Media, known: &[String]
                 .min_w(0.0)
                 .gap(2.0)
                 .child(t.with_names(known, &card.title, TITLE, t.text, Some("r")).selection_color(title_band))
-                .child(text(when).font(look::META).color(t.tertiary)),
+                .child(text(when).font(look::META).color(t.tertiary).wrap()),
         )
         .child(recap);
     col()
         .key(format!("rec-card-{}", m.id))
-        .w(440.0)
         .padding(14.0)
         .gap(12.0)
         .radius(k.radius.lg)

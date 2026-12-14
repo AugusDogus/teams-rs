@@ -148,6 +148,6 @@ pub fn team_square(letters: &str, key: &str) -> El {
 }
 
 fn initials(name: &str, size: f32, bg: Color, fg: Color, radius: f32, font: f32) -> El {
-    let label = text(teams_model::initials(name)).font(TextStyle::new(font, 700.0)).color(fg);
+    let label = text(teams_model::initials(name)).font(TextStyle::new(font.min(size * 0.55), 700.0)).color(fg);
     col().size(size, size).radius(radius).fill(bg).center().child(label)
 }

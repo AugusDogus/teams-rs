@@ -339,7 +339,7 @@ pub fn rise() -> Transition {
 /// deadbolt's status pill (a stand-in for rune_kit::Toast: G15): `pill`
 /// keyed `key`, centred on [`floating`]. The containing row supplies the transition.
 pub fn notice_pill(t: &Look, key: impl rune::memo::IntoMemoKey, pill: El) -> El {
-    floating(t, pill.key(key).role("status").self_center().px(14.0).py(10.0).radius(t.kit.radius.lg))
+    floating(t, pill.key(key).role("status").min_w(0.0).shrink().self_center().px(14.0).py(10.0).radius(t.kit.radius.lg))
 }
 
 /// A kit button built (`Button::build`, `IconButton::build`) that must

@@ -303,7 +303,7 @@ fn badge(a: &ActivityVm, t: &Look) -> Option<El> {
         ActivityKind::App { .. } => (&icons::CALENDAR, quiet, t.text),
         ActivityKind::Reaction { .. } | ActivityKind::Other(_) => return None,
     };
-    Some(el().key("activity-badge").size(22.0, 22.0).radius(11.0).fill(fill).border(2.0, t.canvas).center().pin(None, None, Some(-3.0), Some(-3.0)).child(icon(glyph, 12.0).color(ink)))
+    Some(el().key("activity-badge").size(22.0, 22.0).radius(11.0).fill(fill).border(2.0, t.canvas).center().pin(None, None, Some(0.0), Some(-3.0)).child(icon(glyph, 12.0).color(ink)))
 }
 
 /// A row's shell: the plate lit under the pointer and pressed with

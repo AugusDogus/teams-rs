@@ -206,7 +206,7 @@ pub(crate) fn footer(s: &Teams, t: &Look) -> El {
             crate::people::badge(availability, 11.0, t.raised, t)
         } else {
             el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.raised)
-        }.key("me-presence").pin(None, None, Some(-2.0), Some(-2.0)));
+        }.key("me-presence").pin(None, None, Some(0.0), Some(-2.0)));
     let name = t.name(&me.name);
     let availability = (status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary).truncate());
     let profile = Button::new(format!("{}, {status}", t.shown(&me.name)))

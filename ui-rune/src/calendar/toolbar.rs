@@ -38,20 +38,17 @@ fn toolbar_kit(t: &Look) -> Kit {
 /// bar leads with them (f2c70b1): Today and the arrows, so a title of
 /// another width ("Oct 26 – 30, 2026", "Nov 2 – 6, 2026") never moves
 /// them from under the pointer. Kit buttons.
-pub fn lead(t: &Look, title: Button) -> El {
+pub fn lead(t: &Look, title: Button, width: f32) -> El {
     let k = &toolbar_kit(t);
-    let today = Button::new("Today")
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Regular)
-        .on_press(|s: &mut Teams| {
-            let today = s.ui.cal.today();
-            s.cal_go_to(today)
-        })
-        .build(k)
-        .key("cal-today");
+    let go_today = |s: &mut Teams| s.cal_go_to(s.ui.cal.today());
+    let today = if width < 500.0 {
+        arrow(&icons::CALENDAR, "Today", ControlSize::Regular).on_press(go_today).build(k)
+    } else {
+        Button::new("Today").variant(ButtonVariant::Outline).control_size(ControlSize::Regular).on_press(go_today).build(k)
+    }.key("cal-today");
     let prev = arrow(&icons::CHEVRON_LEFT, "Previous", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(false)).build(k).key("cal-prev");
     let next = arrow(&icons::CHEVRON_RIGHT, "Next", ControlSize::Regular).on_press(|s: &mut Teams| s.cal_shift(true)).build(k).key("cal-next");
-    row().key("cal-dates").min_w(0.0).shrink().gap(4.0).items_center()
+    row().key("cal-dates").min_w(0.0).shrink().gap(if width < 500.0 { 1.0 } else { 4.0 }).items_center()
         .child(today).child(prev).child(next)
         .child(title.build(k).key("cal-title").min_w(0.0).shrink())
 }

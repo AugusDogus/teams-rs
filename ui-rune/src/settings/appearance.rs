@@ -373,7 +373,7 @@ fn orb(t: &Look, key: &str, label: &str, theme: &Theme, dark: bool, on: bool) ->
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_strong)
             .center()
-            .pin(None, None, Some(-2.0), Some(-2.0))
+            .pin(None, None, Some(0.0), Some(-2.0))
             .child(icon(if dark { &icons::MOON } else { &icons::SUN }, 11.0).color(k.c.icon_base));
         e = e.border(2.0, k.c.text_base).child(mark);
     }
