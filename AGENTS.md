@@ -9,11 +9,14 @@ Rust crates, probes and NVIDIA helper.
 - Read [the Rune guide](ui-rune/docs/app.md) for UI conventions, Rune-kit
   components, keyboard and motion rules, known gaps and the upstream pin log.
   Update the guide when the window's appearance, motion or shortcuts change.
-- Prefer styled Rune-kit controls and their default design. Use a headless
+- Prefer styled Anomaly UI and Rune-kit controls and their default design. Use a headless
   primitive or custom control only for a specific requirement the styled
   component cannot meet. Document that gap in the guide and revisit it
   when updating Rune. Read the UI code, its shared helpers and the pinned
-  Kit implementation directly. Verify behavior with headless tests.
+  Kit and Anomaly implementations directly. Verify behavior with headless tests.
+  Inspect affected fixture scenes in light and dark, including narrow layouts.
+  Keep new Rune modules below 600 lines, unit tests in sibling `*_tests.rs`
+  files and re-exports explicit. Check fixed geometry with const assertions.
   Take colours from `Look` and its Kit.
   Keep the sidebar and transcripts virtualized. Give interactive elements unique
   keys and accessible labels. Check that streamer mode masks private
@@ -26,13 +29,19 @@ Rust crates, probes and NVIDIA helper.
 - `scripts/remote-build.sh --rune` fetches the release into `ui-rune/target/`.
   Run `scripts/remote-build.sh --rune test --workspace --locked` and repeat with
   `--no-default-features` for the build without calls. Run
-  `scripts/remote-build.sh --rune clippy --workspace --locked --all-targets -- -D warnings`. The Rune workspace
+  `scripts/remote-build.sh --rune clippy --workspace --locked --all-targets -- -D warnings`
+  for both configurations and with `--features desktop-launch`. The Rune workspace
   has its own lockfile. Plain `scripts/remote-build.sh test --locked`
   tests the root default members. Build a probe with
   `scripts/remote-build.sh --release --locked -p teams-probes --bin api-probe`.
   Build `teams-matting-nv` separately to avoid unifying TensorRT and WebGPU
   features. See [native packaging](ui-rune/docs/platforms.md) for macOS
   and Windows, including offline checks and unverified hardware paths.
+- The build wrappers run `scripts/prepare-anomaly.sh`. Run it before raw
+  Cargo commands on the build host. Keep the desktop, web and Anomaly pins
+  aligned. CI runs the patched library and showcase tests and strict Clippy
+  as well as the Teams suites and WebAssembly lint. Avoid unsafe code,
+  unchecked unwraps and expects in app code. Keep native FFI exceptions local.
 - Verify UI changes with Rune's headless runtime tests, scripted input and
   synthetic fixtures. For example, run
   `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`.

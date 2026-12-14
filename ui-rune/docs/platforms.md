@@ -2,6 +2,8 @@
 
 Use the repository's pinned nightly Rust toolchain and the lockfile in
 `ui-rune`. Run the commands below from the repository root on a build host.
+The packaging scripts use Bash and Git to prepare the pinned Anomaly UI
+sources. On Windows put Git for Windows and its Bash on PATH.
 The packaging commands write local files in Cargo's target directory.
 They do not install the app or change the default Teams link handler.
 
@@ -165,9 +167,10 @@ test profile. For standalone fixture runs set all three safety flags.
 Use the actual packaged binary, with a writable scratch directory for output.
 
 ```sh
-cargo test --locked --manifest-path ui-rune/Cargo.toml
-cargo test --locked --manifest-path ui-rune/Cargo.toml --no-default-features
+bash scripts/prepare-anomaly.sh
 export TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1
+cargo test --workspace --locked --manifest-path ui-rune/Cargo.toml
+cargo test --workspace --locked --manifest-path ui-rune/Cargo.toml --no-default-features
 app="ui-rune/target/release/Teams.app/Contents/MacOS/teams"
 "$app" --scene chat --snap chat.png --tree chat.json
 "$app" --scene call-video --snap call.png

@@ -51,12 +51,14 @@ Use <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd> on macOS. You can change shortcut
 
 ## Build & run
 
-Install [rustup](https://rustup.rs/) and the dependencies for your platform. The repository pins the [Rust nightly toolchain](rust-toolchain.toml). Clone it once, then run the commands below from the repository root.
+Install [rustup](https://rustup.rs/), Git, Bash and the dependencies for your platform. The repository pins the [Rust nightly toolchain](rust-toolchain.toml). Clone it once, then run the commands below from the repository root.
 
 ```sh
 git clone https://github.com/AugusDogus/teams-rs
 cd teams-rs
 ```
+
+The build scripts [prepare Anomaly UI](scripts/prepare-anomaly.sh) automatically. Before using Cargo directly or opening the Rune workspace in an editor, run `bash scripts/prepare-anomaly.sh`. This fetches the pinned sources and applies the [compatibility patch](build/anomaly-rune-ui.patch) under `ui-rune/target`. Repeat after cleaning that directory or updating the pin.
 
 ### Linux
 
@@ -125,8 +127,11 @@ The [desktop app](ui-rune/) has its own Cargo workspace and lockfile. The [share
 
 ```sh
 cargo test --locked
-cargo test --locked --manifest-path ui-rune/Cargo.toml
-cargo test --locked --manifest-path ui-rune/Cargo.toml --no-default-features
+bash scripts/prepare-anomaly.sh
+export TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1
+cargo test --workspace --locked --manifest-path ui-rune/Cargo.toml
+cargo test --workspace --locked --manifest-path ui-rune/Cargo.toml --no-default-features
+cargo clippy --workspace --locked --all-targets --manifest-path ui-rune/Cargo.toml -- -D warnings
 ```
 
 After a Linux release build, render a sample chat and its element tree with `scripts/rune-snap.sh /tmp/teams-chat.png --scene chat`. For a separate Linux build host, see [`scripts/remote-build.sh`](scripts/remote-build.sh).
