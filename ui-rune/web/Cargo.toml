@@ -14,7 +14,7 @@ path = "../src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "ee0669a95ad3e6a4afae61934ee1aa3425783f72" }
+anomaly-rune-ui = { path = "../target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb", default-features = false, features = ["media", "webgl"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }
 teams-core = { path = "../../crates/core" }
@@ -58,5 +58,4 @@ strip = "debuginfo"
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }
 winit = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb" }

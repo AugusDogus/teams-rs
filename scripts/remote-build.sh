@@ -66,7 +66,11 @@ ssh "$HOST" "cd '$DIR' && docker build -q -t $IMAGE -f scripts/remote-build.Dock
 
 CARGO="cargo $CMD"
 if [ "$RUNE" = 1 ]; then
-  if [ "$CMD" != update ]; then CARGO="python3 scripts/rune-linux.py $CMD"; fi
+  if [ "$CMD" = update ]; then
+    CARGO="bash scripts/prepare-anomaly.sh && cargo update"
+  else
+    CARGO="python3 scripts/rune-linux.py $CMD"
+  fi
   CARGO="$CARGO --manifest-path ui-rune/Cargo.toml"
 fi
 echo "== $CARGO ${ARGS[*]} (-j $JOBS)"

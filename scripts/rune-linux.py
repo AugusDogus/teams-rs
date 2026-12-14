@@ -56,6 +56,7 @@ def prepare(rev, source, target):
 
 def main():
     os.chdir(ROOT)
+    subprocess.run(["bash", "scripts/prepare-anomaly.sh"], check=True)
     args = sys.argv[1:]
     # Resolve the normal manifest first. This also fetches an uncached pin
     # and checks the real lockfile before deriving the Linux one.

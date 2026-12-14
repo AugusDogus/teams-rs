@@ -1,0 +1,258 @@
+diff --git a/crates/anomaly-rune-ui/src/button_tests.rs b/crates/anomaly-rune-ui/src/button_tests.rs
+index 6d8c847..9efd159 100644
+--- a/crates/anomaly-rune-ui/src/button_tests.rs
++++ b/crates/anomaly-rune-ui/src/button_tests.rs
+@@ -11,3 +11,3 @@ const QUIET: (f32, f32) = (4.5, 55.0);
+
+-fn paints() -> [Paint; 2] {
++fn paints() -> [Paint<'static>; 2] {
+     [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
+diff --git a/crates/anomaly-rune-ui/src/fact_row.rs b/crates/anomaly-rune-ui/src/fact_row.rs
+index 849a7b1..9b723f8 100644
+--- a/crates/anomaly-rune-ui/src/fact_row.rs
++++ b/crates/anomaly-rune-ui/src/fact_row.rs
+@@ -147,2 +147,3 @@ pub struct FactRow {
+     wrap: bool,
++    selectable: bool,
+     trailing: Vec<El>,
+@@ -161,2 +162,3 @@ impl FactRow {
+             wrap: false,
++            selectable: false,
+             trailing: Vec::new(),
+@@ -190,2 +192,7 @@ impl FactRow {
+
++    pub fn selectable(mut self, on: bool) -> Self {
++        self.selectable = on;
++        self
++    }
++
+     /// A button at the row's end (an "Open" or "Edit"), before any copy button.
+@@ -218,3 +225,4 @@ impl FactRow {
+     pub fn build(self, p: Paint) -> El {
+-        let value = value_text(self.value.clone(), self.value_style(p), p.tone(self.tone), self.wrap);
++        let value = value_text(self.value.clone(), self.value_style(p), p.tone(self.tone), self.wrap).selectable(self.selectable);
++        let value = if self.wrap { value.wrap_anywhere() } else { value };
+         let actions = finish(p, self.trailing, self.copy);
+diff --git a/crates/anomaly-rune-ui/src/modal.rs b/crates/anomaly-rune-ui/src/modal.rs
+index e6c6535..95b73bd 100644
+--- a/crates/anomaly-rune-ui/src/modal.rs
++++ b/crates/anomaly-rune-ui/src/modal.rs
+@@ -422,2 +422,3 @@ pub struct ModalSheet {
+     focus_return: Option<String>,
++    scope: Option<String>,
+     close: Option<TxHandler>,
+@@ -436,2 +437,3 @@ impl ModalSheet {
+             focus_return: None,
++            scope: None,
+             close: None,
+@@ -484,2 +486,7 @@ impl ModalSheet {
+
++    pub fn scope(mut self, key: impl Into<String>) -> Self {
++        self.scope = Some(key.into());
++        self
++    }
++
+     pub fn on_close<S: 'static>(mut self, close: impl Fn(&mut S) + 'static) -> Self {
+@@ -496,3 +503,3 @@ impl ModalSheet {
+         let m = p.m;
+-        let panel = surface::apply(self.panel, p, SurfaceLevel::Overlay, MODAL_RADIUS);
++        let panel = if p.host_surfaces { self.panel } else { surface::apply(self.panel, p, SurfaceLevel::Overlay, MODAL_RADIUS) };
+         // When the shell has collapsed its sidebar (< 800 pt), ContentInset spans the full window
+@@ -514,3 +521,3 @@ impl ModalSheet {
+                 .continuous_corners()
+-                .fill(scrim(p))
++                .fill(if p.host_surfaces { p.k.c.scrim } else { scrim(p) })
+                 .transition(motion::modal_scrim(p))
+@@ -527,2 +534,5 @@ impl ModalSheet {
+         }
++        if let Some(key) = self.scope {
++            modal_panel = modal_panel.modal_scope(key);
++        }
+         if let Some(ret) = self.focus_return {
+diff --git a/crates/anomaly-rune-ui/src/motion_tests.rs b/crates/anomaly-rune-ui/src/motion_tests.rs
+index 6820449..1a638a9 100644
+--- a/crates/anomaly-rune-ui/src/motion_tests.rs
++++ b/crates/anomaly-rune-ui/src/motion_tests.rs
+@@ -5,3 +5,3 @@ use crate::theme::{DensityProfile, Paint};
+
+-fn paint(reduced: bool) -> Paint {
++fn paint(reduced: bool) -> Paint<'static> {
+     Paint::new(true, DensityProfile::Utility, 2.0).with_reduced_motion(reduced)
+diff --git a/crates/anomaly-rune-ui/src/segmented_tests.rs b/crates/anomaly-rune-ui/src/segmented_tests.rs
+index 03bd42e..b1a6ec8 100644
+--- a/crates/anomaly-rune-ui/src/segmented_tests.rs
++++ b/crates/anomaly-rune-ui/src/segmented_tests.rs
+@@ -7,3 +7,3 @@ const DENSITIES: [&str; 3] = ["Utility", "Vault", "Workspace"];
+
+-fn paint(dark: bool) -> Paint {
++fn paint(dark: bool) -> Paint<'static> {
+     Paint::new(dark, DensityProfile::Utility, 2.0)
+diff --git a/crates/anomaly-rune-ui/src/settings/shell.rs b/crates/anomaly-rune-ui/src/settings/shell.rs
+index 329d4c1..4411c21 100644
+--- a/crates/anomaly-rune-ui/src/settings/shell.rs
++++ b/crates/anomaly-rune-ui/src/settings/shell.rs
+@@ -160,6 +160,12 @@ impl SettingsShell {
+     pub fn build(self, p: Paint) -> El {
+-        if p.layout.compact_nav { self.build_compact(p) } else { self.build_desktop(p) }
++        self.build_with_viewport(p, "sidebar", |viewport| rune_kit::scroll_bar(p.k, "body-area", "body", viewport)
++            .grow(1.0).shrink().min_h(0.0).transition(Transition::none()))
+     }
+
+-    fn build_compact(self, p: Paint) -> El {
++    /// Embed the pane in a host with its own scroll observer and scrollbar.
++    pub fn build_with_viewport(self, p: Paint, sidebar_key: &str, wrap: impl FnOnce(El) -> El) -> El {
++        if p.layout.compact_nav { self.build_compact(p, wrap) } else { self.build_desktop(p, sidebar_key, wrap) }
++    }
++
++    fn build_compact(self, p: Paint, wrap: impl FnOnce(El) -> El) -> El {
+         let m = p.m;
+@@ -235,3 +241,3 @@ impl SettingsShell {
+             .child(header(p, &self.title, self.actions, 0.0, &rule))
+-            .child(pane_body(p, "body", self.body, Some(rule)));
++            .child(wrap(viewport(p, self.body, Some(rule))));
+         col()
+@@ -245,3 +251,3 @@ impl SettingsShell {
+
+-    fn build_desktop(self, p: Paint) -> El {
++    fn build_desktop(self, p: Paint, sidebar_key: &str, wrap: impl FnOnce(El) -> El) -> El {
+         let m = p.m;
+@@ -250,3 +256,3 @@ impl SettingsShell {
+         let state = self.sidebar.unwrap_or_else(|| SidebarState::new(m.sidebar_w)).fitted(p, style);
+-        let (open, w) = (state.open, state.width);
++        let (open, w) = (state.open, if self.sidebar.is_some() { state.width } else { m.sidebar_w });
+         let top = self.top.unwrap_or(SIDEBAR_TOP);
+@@ -276,3 +282,3 @@ impl SettingsShell {
+             .children(self.head)
+-            .child(col().key("nav").role("list").focus_group().focus_follows().children(self.nav))
++            .child(col().key("nav").role("list").focus_group().focus_follows().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).children(self.nav))
+             .child(el().key("spacer").grow(1.0))
+@@ -281,3 +287,3 @@ impl SettingsShell {
+         let mut sidebar = el()
+-            .key("sidebar")
++            .key(sidebar_key.to_owned())
+             .role("navigation")
+@@ -305,3 +311,3 @@ impl SettingsShell {
+             .child(header(p, &self.title, self.actions, clearance, &rule))
+-            .child(pane_body(p, "body", self.body, Some(rule)));
++            .child(wrap(viewport(p, self.body, Some(rule))));
+         let controls = self.controls.map(|controls| controls(p, style)).unwrap_or_default();
+@@ -394,3 +400,4 @@ fn column(p: Paint, key: &str) -> El {
+ pub fn scroll_body(p: Paint, key: &str, content: El) -> El {
+-    pane_body(p, key, content, None)
++    rune_kit::scroll_bar(p.k, &format!("{key}-area"), key, viewport(p, content, None))
++        .grow(1.0).shrink().min_h(0.0).transition(Transition::none())
+ }
+@@ -398,3 +405,3 @@ pub fn scroll_body(p: Paint, key: &str, content: El) -> El {
+ /// [`scroll_body`], driving `rule` (the header's hairline) from its scroll offset.
+-fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
++fn viewport(p: Paint, content: El, rule: Option<Live<f32>>) -> El {
+     let (top, bottom) = SCROLL_FADE;
+@@ -417,7 +424,3 @@ fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
+     }
+-    rune_kit::scroll_bar(p.k, &format!("{key}-area"), key, viewport)
+-        .grow(1.0)
+-        .shrink()
+-        .min_h(0.0)
+-        .transition(Transition::none())
++    viewport
+ }
+diff --git a/crates/anomaly-rune-ui/src/settings/shell_style.rs b/crates/anomaly-rune-ui/src/settings/shell_style.rs
+index 4dc4466..1d03c73 100644
+--- a/crates/anomaly-rune-ui/src/settings/shell_style.rs
++++ b/crates/anomaly-rune-ui/src/settings/shell_style.rs
+@@ -99,2 +99,3 @@ impl ShellStyle {
+             Self::FloatingPanel => None,
++            Self::FlushHairline if p.host_surfaces => Some(p.k.c.bg_deep),
+             Self::FlushHairline => Some(srgb(if dark { 0x0e_0e_10 } else { 0xf7_f7_f8 })),
+diff --git a/crates/anomaly-rune-ui/src/settings/sidebar.rs b/crates/anomaly-rune-ui/src/settings/sidebar.rs
+index 5930b5a..23b2c1d 100644
+--- a/crates/anomaly-rune-ui/src/settings/sidebar.rs
++++ b/crates/anomaly-rune-ui/src/settings/sidebar.rs
+@@ -146,2 +146,3 @@ pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, style: Sh
+     let dragging = state.is_dragging();
++    let min = style.sidebar_min(p);
+     el().key("sidebar-resize")
+@@ -156,3 +157,3 @@ pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, style: Sh
+             tx.instant();
+-            access(s).drag_in(d, p, style);
++            access(s).drag_from(d, min);
+         })
+diff --git a/crates/anomaly-rune-ui/src/settings_search_tests.rs b/crates/anomaly-rune-ui/src/settings_search_tests.rs
+index 3e2e5bc..2436b52 100644
+--- a/crates/anomaly-rune-ui/src/settings_search_tests.rs
++++ b/crates/anomaly-rune-ui/src/settings_search_tests.rs
+@@ -55,3 +55,3 @@ fn step_wraps_and_clear_resets_query() {
+
+-fn paint(dark: bool) -> Paint {
++fn paint(dark: bool) -> Paint<'static> {
+     Paint::new(dark, crate::DensityProfile::Utility, 2.0)
+diff --git a/crates/anomaly-rune-ui/src/status_pill_tests.rs b/crates/anomaly-rune-ui/src/status_pill_tests.rs
+index 1e058c5..5f31251 100644
+--- a/crates/anomaly-rune-ui/src/status_pill_tests.rs
++++ b/crates/anomaly-rune-ui/src/status_pill_tests.rs
+@@ -6,3 +6,3 @@ const TONES: [Tone; 6] = [Tone::Muted, Tone::Neutral, Tone::Accent, Tone::Succes
+
+-fn paints() -> [Paint; 2] {
++fn paints() -> [Paint<'static>; 2] {
+     [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
+diff --git a/crates/anomaly-rune-ui/src/surface.rs b/crates/anomaly-rune-ui/src/surface.rs
+index 6754418..702d670 100644
+--- a/crates/anomaly-rune-ui/src/surface.rs
++++ b/crates/anomaly-rune-ui/src/surface.rs
+@@ -62,2 +62,3 @@ impl SurfaceLevel {
+             (Self::Overlay, false) => Color::WHITE.alpha(GLASS_OVERLAY.1),
++            (Self::Card, _) if p.host_surfaces => p.k.c.layer_01,
+             (Self::Card, true) => srgb(0x1b_1b_1d),
+diff --git a/crates/anomaly-rune-ui/src/surface_tests.rs b/crates/anomaly-rune-ui/src/surface_tests.rs
+index 48689e6..a357272 100644
+--- a/crates/anomaly-rune-ui/src/surface_tests.rs
++++ b/crates/anomaly-rune-ui/src/surface_tests.rs
+@@ -6,3 +6,3 @@ use crate::theme::{DensityProfile, Paint};
+
+-fn paints() -> [Paint; 2] {
++fn paints() -> [Paint<'static>; 2] {
+     [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]
+@@ -328,3 +328,3 @@ fn linear_over(c: Color, bg: Color) -> Color {
+ /// does.
+-fn paint_blending(srgb: bool, dark: bool) -> Paint {
++fn paint_blending(srgb: bool, dark: bool) -> Paint<'static> {
+     rune::theme::with_blend(srgb, || Paint::new(dark, DensityProfile::Utility, 2.0))
+diff --git a/crates/anomaly-rune-ui/src/theme.rs b/crates/anomaly-rune-ui/src/theme.rs
+index cad0ccf..815e650 100644
+--- a/crates/anomaly-rune-ui/src/theme.rs
++++ b/crates/anomaly-rune-ui/src/theme.rs
+@@ -350,4 +350,5 @@ pub const SECTION_LABEL_LINE: f32 = 16.0;
+ #[derive(Clone, Copy, Debug)]
+-pub struct Paint {
+-    pub k: &'static Kit,
++pub struct Paint<'a> {
++    pub k: &'a Kit,
++    pub host_surfaces: bool,
+     pub m: Metrics,
+@@ -360,3 +361,3 @@ pub struct Paint {
+
+-impl Paint {
++impl Paint<'_> {
+     pub fn new(dark: bool, profile: DensityProfile, scale: f32) -> Self {
+@@ -365,2 +366,3 @@ impl Paint {
+             k: kit(dark, profile),
++            host_surfaces: false,
+             m: profile.metrics(),
+diff --git a/crates/anomaly-rune-ui/src/toast_tests.rs b/crates/anomaly-rune-ui/src/toast_tests.rs
+index 8d69bfe..9bf112d 100644
+--- a/crates/anomaly-rune-ui/src/toast_tests.rs
++++ b/crates/anomaly-rune-ui/src/toast_tests.rs
+@@ -65,3 +65,3 @@ fn each_status_has_its_own_glyph() {
+
+-fn paint(dark: bool) -> Paint {
++fn paint(dark: bool) -> Paint<'static> {
+     Paint::new(dark, crate::DensityProfile::Utility, 2.0)
+diff --git a/crates/anomaly-rune-ui/src/wizard_tests.rs b/crates/anomaly-rune-ui/src/wizard_tests.rs
+index 066ed12..58ba84d 100644
+--- a/crates/anomaly-rune-ui/src/wizard_tests.rs
++++ b/crates/anomaly-rune-ui/src/wizard_tests.rs
+@@ -7,3 +7,3 @@ use crate::theme::DensityProfile;
+
+-fn paints() -> [Paint; 2] {
++fn paints() -> [Paint<'static>; 2] {
+     [Paint::new(true, DensityProfile::Utility, 2.0), Paint::new(false, DensityProfile::Utility, 2.0)]

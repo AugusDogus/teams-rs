@@ -155,6 +155,7 @@ def build(args, stage: Path, version: str, packages: dict) -> list[Path]:
 
 
 def package(args):
+    subprocess.run(["bash", "scripts/prepare-anomaly.sh"], cwd=ROOT, check=True)
     os.environ.setdefault("CMAKE_POLICY_VERSION_MINIMUM", "3.5")
     if args.target == GNU and not args.no_calls:
         fix = (ROOT / "windows/ggml-mingw.cmake").as_posix()

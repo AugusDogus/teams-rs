@@ -3,6 +3,7 @@
 # 0.2.129 installed. Pass an output directory to package separately with Bun.
 set -euo pipefail
 cd "$(dirname "$0")"
+../../scripts/prepare-anomaly.sh
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 cargo build --release --target wasm32-unknown-unknown --locked
 wasm-bindgen --target web --no-typescript --remove-name-section --out-name demo \

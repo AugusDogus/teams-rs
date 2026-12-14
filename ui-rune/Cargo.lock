@@ -187,7 +187,6 @@ dependencies = [
 [[package]]
 name = "anomaly-rune-ui"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/anomaly-rune-ui?rev=ee0669a95ad3e6a4afae61934ee1aa3425783f72#ee0669a95ad3e6a4afae61934ee1aa3425783f72"
 dependencies = [
  "rune",
  "rune-headless",

@@ -14,7 +14,7 @@ description = "Native Microsoft Teams desktop client built with Rune"
 autotests = false
 
 [dependencies]
-anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "ee0669a95ad3e6a4afae61934ee1aa3425783f72" }
+anomaly-rune-ui = { path = "target/anomaly-rune-ui/crates/anomaly-rune-ui" }
 # Keep the app's snapshot and scene flags available in release builds.
 rune = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb", features = ["native-file-dialog", "tooling"] }
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "525025527ba1b763aca171e4e9e63688216c32eb", optional = true }
@@ -108,6 +108,7 @@ tear-host = { git = "https://github.com/anomalyco/tear", rev = "0261c0888f33ab2e
 
 # Keep Rune's patches, lockfile and build artifacts in this workspace.
 [workspace]
+exclude = ["target/anomaly-rune-ui"]
 
 # Rune requires these patches in the consuming workspace at the same revision.
 [patch.crates-io]
