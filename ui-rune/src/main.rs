@@ -45,7 +45,7 @@ fn main() {
         startup_error(error);
     }
     #[cfg(all(feature = "desktop-launch", not(feature = "canary")))]
-    if teams_core::store::profile_config().is_none() && teams_rune::updates::early() {
+    if teams_rune::updates::early() {
         return;
     }
     // `TEAMS_RUNE_X11=1` opens the window on X11 (XWayland on a Wayland

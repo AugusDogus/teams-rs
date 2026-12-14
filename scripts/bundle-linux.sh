@@ -6,7 +6,16 @@ cd "$(dirname "$0")/.."
 binary=ui-rune/target/release/teams
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("ui-rune/Cargo.toml", "rb"))["package"]["version"])')
 expected="teams $version (beta)"
-[[ $(uname -m) == x86_64 && $("$binary" --version) == "$expected" ]] || {
+# A missing version handler must fail the probe without opening a window,
+# reaching a running instance or loading an account.
+probe_version() {
+    timeout 30s env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+        DBUS_SESSION_BUS_ADDRESS=disabled: TEAMS_OFFLINE=1 TEAMS_NO_PERSIST=1 TEAMS_OBSERVER=1 \
+        RUNE_DIRS_ROOT="$profile" "$@" --version
+}
+profile=$(mktemp -d)
+trap 'rm -rf "$profile"' EXIT
+[[ $(uname -m) == x86_64 && $(probe_version "$binary") == "$expected" ]] || {
     echo "Expected a Linux x64 desktop-launch build of $expected" >&2
     exit 1
 }
@@ -14,7 +23,7 @@ expected="teams $version (beta)"
 out=${1:-dist}
 mkdir -p "$out"
 work=$(mktemp -d "$out/.linux.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$profile"' EXIT
 install -Dm755 "$binary" "$work/teams/bin/teams"
 install -m644 ui-rune/target/release/libwebgpu_dawn.so "$work/teams/bin/"
 install -m644 LICENSE "$work/teams/"
@@ -39,7 +48,7 @@ ln -s teams.png "$app/.DirIcon"
 mksquashfs "$app" "$work/image" -all-root -noappend -no-progress -comp zstd -Xcompression-level 15 -all-time 0 -mkfs-time 0
 cat "$work/runtime" "$work/image" > "$work/teams.AppImage"
 chmod 755 "$work/teams.AppImage"
-[[ $("$work/teams.AppImage" --appimage-extract-and-run --version) == "$expected" ]] || {
+[[ $(probe_version "$work/teams.AppImage" --appimage-extract-and-run) == "$expected" ]] || {
     echo "Packaged AppImage failed the Rune version check for $expected" >&2
     exit 1
 }

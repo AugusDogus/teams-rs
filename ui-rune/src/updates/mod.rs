@@ -63,7 +63,8 @@ fn config(dir: PathBuf) -> UpdaterConfig {
 pub fn early() -> bool {
     match std::env::args_os().nth(1).as_deref().and_then(|v| v.to_str()) {
         Some("--version") => println!("{APP} {VERSION} ({CHANNEL})"),
-        Some("--apply-update") => native::early(),
+        Some("--apply-update") if teams_core::store::profile_config().is_none() => native::early(),
+        Some("--apply-update") => eprintln!("Updates are disabled for isolated profiles."),
         _ => return false,
     }
     true
