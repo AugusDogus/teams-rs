@@ -4,9 +4,19 @@ on:
   push:
     branches: [main, ci/desktop-builds]
   workflow_dispatch:
+    inputs:
+      sign_windows:
+        description: Request SignPath approval for the Windows executable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  TEAMS_OFFLINE: "1"
+  TEAMS_NO_PERSIST: "1"
+  TEAMS_OBSERVER: "1"
 
 jobs:
   build:
@@ -14,14 +24,14 @@ jobs:
     concurrency:
       group: build-${{ github.ref }}-${{ matrix.target }}
       cancel-in-progress: true
-    timeout-minutes: 100
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
           - {target: linux-x64, runner: ubuntu-24.04}
           - {target: macos-arm64, runner: macos-15}
-          - {target: macos-x64, runner: macos-15-intel}
+          - {target: macos-x64, runner: macos-15}
           - {target: windows-x64, runner: windows-2025}
           - {target: web, runner: ubuntu-24.04}
     runs-on: ${{ matrix.runner }}
@@ -29,24 +39,41 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       CARGO_INCREMENTAL: "0"
       RUSTUP_PROFILE: minimal
+      ORT_CACHE_DIR: ${{ github.workspace }}/.ort
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Follow anomalyco/opencode-rune's per-target caches. Never reuse
+      # compiled dependencies for a build that will be sent for signing.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: '!inputs.sign_windows'
+        with:
+          key: ${{ matrix.target }}
+          workspaces: ${{ matrix.target == 'web' && 'ui-rune/web' || 'ui-rune' }}
+          cache-directories: .ort
+          cache-bin: false
+          cache-on-failure: true
+
       - name: Build the current Arch Linux package
         if: matrix.target == 'linux-x64'
         run: |
           docker build -t teams-build -f scripts/remote-build.Dockerfile scripts
-          docker run --rm -v "$PWD:/work" teams-build bash -euc '
+          mkdir -p .ort
+          docker run --rm -v "$PWD:/work" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -e CARGO_INCREMENTAL -e ORT_CACHE_DIR=/work/.ort teams-build bash -euc '
             cargo build --manifest-path ui-rune/Cargo.toml --locked --release --features desktop-launch
             mkdir -p dist teams-rune/bin
             cp ui-rune/target/release/{teams-rune,libwebgpu_dawn.so} teams-rune/bin/
             cp LICENSE teams-rune/
             printf "%s\n" "{\"schema\":1,\"channel\":\"beta\",\"installed_at\":0,\"xdg_registered\":false}" > teams-rune/install.json
             tar --zstd -cf dist/teams-rune-linux-x64.tar.zst teams-rune
-            cd dist
-            sha256sum *.tar.zst > SHA256SUMS
+            RUNE_PROFILE=/work/teams-rune/bin scripts/rune-inspect.py
+            chown -R "$(stat -c %u:%g /work)" dist ui-rune/target .ort /root/.cargo/{registry,git}
           '
 
       - name: Verify dav1d 1.5.4 source
@@ -59,27 +86,32 @@ jobs:
           mkdir dav1d
           tar xzf dav1d.tar.gz -C dav1d --strip-components=1
 
-      - name: Build and verify the native Mac app and disk image
+      - name: Build both Mac architectures on Apple silicon
         if: runner.os == 'macOS'
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          # Both Mac images include Ninja and pkg-config. Homebrew's Meson
-          # pulls in a second Python that conflicts with the Intel image.
-          brew install nasm
           python3 -m venv "$RUNNER_TEMP/meson"
           source "$RUNNER_TEMP/meson/bin/activate"
           python -m pip install meson==1.12.1
-          meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Denable_tests=false -Denable_tools=false
-          ninja -C dav-build install
-          export PKG_CONFIG_PATH="$PWD/deps/lib/pkgconfig"
-          scripts/bundle-macos.sh release
-          mkdir dist
-          cd ui-rune/target/release
+          if [ "${{ matrix.target }}" = macos-x64 ]; then
+            brew install nasm
+            rustup target add x86_64-apple-darwin
+            scripts/bundle-macos-intel.sh dav1d
+            out=ui-rune/target/x86_64-apple-darwin/release
+          else
+            meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Denable_tests=false -Denable_tools=false
+            ninja -C dav-build install
+            export PKG_CONFIG_PATH="$PWD/deps/lib/pkgconfig"
+            scripts/bundle-macos.sh release
+            out=ui-rune/target/release
+          fi
+          mkdir "$GITHUB_WORKSPACE/dist"
+          cd "$out"
           shasum -a 256 -c *.dmg.sha256
-          mv *.dmg *.dmg.sha256 ../../../dist/
-          ditto -c -k --keepParent 'Teams Rune.app' ../../../dist/app.zip
+          mv *.dmg "$GITHUB_WORKSPACE/dist/"
+          ditto -c -k --sequesterRsrc --keepParent 'Teams Rune.app' "$GITHUB_WORKSPACE/dist/app.zip"
 
       - name: Check Windows packaging rules
         if: runner.os == 'Windows'
@@ -90,7 +122,7 @@ jobs:
         run: |
           choco install nasm pkgconfiglite --yes --no-progress
           "C:\Program Files\NASM" >> $env:GITHUB_PATH
-          python -m pip install meson
+          python -m pip install meson==1.12.1
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - name: Build and verify the native Windows package
@@ -100,7 +132,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP\target"
           # dav1d uses __has_include_next, which the MSVC preprocessor rejects.
           $env:CC = "clang-cl"
           meson setup dav-build dav1d --prefix="$PWD/deps" --libdir=lib --buildtype=release -Ddefault_library=static -Denable_tests=false -Denable_tools=false
@@ -110,7 +141,12 @@ jobs:
           pkg-config --modversion dav1d
           python scripts/bundle-windows.py release
           New-Item -ItemType Directory dist
-          Copy-Item "$env:CARGO_TARGET_DIR\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip*" dist
+          Copy-Item "ui-rune\target\x86_64-pc-windows-msvc\release\Teams-Rune-*.zip" dist
+          Expand-Archive (Get-Item dist/*.zip).FullName -DestinationPath test-package
+          $app = Start-Process -Wait -PassThru -FilePath "test-package/Teams Rune/teams-rune.exe" -ArgumentList "--scene chat --snap chat.png --tree chat.json"
+          if ($app.ExitCode -ne 0 -or !(Get-Item chat.png).Length -or !(Get-Item chat.json).Length) {
+            throw "The packaged Windows app failed to render the offline chat"
+          }
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: matrix.target == 'web'
@@ -120,7 +156,8 @@ jobs:
         if: matrix.target == 'web'
         run: |
           rustup target add wasm32-unknown-unknown
-          curl --fail --location --retry 3 https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz -o bindgen.tar.gz
+          version=$(grep -A1 '^name = "wasm-bindgen"$' ui-rune/web/Cargo.lock | cut -s -d '"' -f 2 | tail -1)
+          curl --fail --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" -o bindgen.tar.gz
           echo '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  bindgen.tar.gz' | sha256sum -c -
           tar xzf bindgen.tar.gz --strip-components=1 --wildcards '*/wasm-bindgen'
           rm site/teams-demo.js
@@ -129,10 +166,106 @@ jobs:
           mkdir dist
           cp site/teams-demo.js dist/
 
+      - name: Record package checksums
+        shell: bash
+        working-directory: dist
+        run: |
+          if command -v sha256sum; then sha256sum * > SHA256SUMS; else shasum -a 256 * > SHA256SUMS; fi
+          cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: teams-rune-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+  # As in OpenCode Rune's release workflow, test each DMG on its own CPU.
+  verify-macos:
+    needs: build
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: macos-arm64, runner: macos-15}
+          - {target: macos-x64, runner: macos-15-intel}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: teams-rune-${{ matrix.target }}
+      - name: Check the app ZIP against the disk image and render an offline chat
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          ditto -x -k app.zip unpacked
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" *.dmg
+          trap 'hdiutil detach -quiet "$RUNNER_TEMP/dmg"' EXIT
+          app="$RUNNER_TEMP/dmg/Teams Rune.app"
+          codesign --verify --deep --strict "$app"
+          diff -qr "$app" "unpacked/Teams Rune.app"
+          HOME=$(mktemp -d) "$app/Contents/MacOS/teams-rune" --scene chat --snap chat.png --tree chat.json
+          test -s chat.png && test -s chat.json
+
+  # Only an explicit dispatch reaches the signing environment. No source
+  # checkout, Rust cache or build scripts run with the SignPath credential.
+  sign-windows:
+    if: inputs.sign_windows
+    needs: [build, verify-macos]
+    runs-on: windows-2025
+    environment: signpath
+    timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: teams-rune-windows-x64
+      - name: Check and unpack the Windows build
+        shell: bash
+        run: |
+          sha256sum -c SHA256SUMS
+          unzip -q Teams-Rune-*.zip -d package
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teams-rune-signing-input
+          path: package/Teams Rune/teams-rune.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Request SignPath approval for the executable
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Verify the publisher and refresh the portable update inventory
+        run: |
+          $exe = "signed/teams-rune.exe"
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
+            throw "Expected a valid SignPath Foundation signature on teams-rune.exe"
+          }
+          $app = "package/Teams Rune"
+          Copy-Item $exe "$app/teams-rune.exe" -Force
+          $manifest = "$app/teams-rune-beta.json"
+          $files = Get-Content $manifest -Raw | ConvertFrom-Json -AsHashtable
+          $files['teams-rune.exe'] = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $files | ConvertTo-Json -Compress | Set-Content $manifest -Encoding utf8NoBOM
+          New-Item -ItemType Directory dist
+          $name = (Get-Item Teams-Rune-*.zip).Name
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $app).Path, "$PWD/dist/$name", 'Optimal', $true)
+          $digest = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$digest  $name" | Set-Content dist/SHA256SUMS -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teams-rune-windows-x64-signed
+          path: dist/
+          if-no-files-found: error
           retention-days: 7
