@@ -389,6 +389,42 @@ fn a_team_s_name_heads_only_its_own_list() {
 }
 
 #[test]
+fn the_account_bar_spans_both_lists_and_folds_with_the_sidebar() {
+    let mut rt = shown(with_rail(testing::fixtures()));
+    for width in [220.0, 360.0] {
+        rt.update(|s, _| s.drag_sidebar(width, 0.0));
+        settle(&mut rt);
+        let rail = testing::element(&rt, "team-rail").rect;
+        let footer = testing::element(&rt, "sidebar-footer").rect;
+        let main = testing::element(&rt, "main").rect;
+        assert_eq!(footer[0], rail[0]);
+        assert_eq!(footer[0] + footer[2], main[0]);
+        let face = part(&rt, "me-avatar", "me-face").rect;
+        assert_eq!(face[0] + face[2] / 2.0, rail[0] + rail[2] / 2.0);
+        for key in ["team-spaces", "sidebar"] {
+            let list = testing::element(&rt, key).rect;
+            assert!(list[1] + list[3] <= footer[1], "{key} scrolls behind the account bar");
+        }
+    }
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    assert!(rt.find("presence-menu").is_some());
+    tap(&mut rt, "me-avatar");
+    settle(&mut rt);
+    tap(&mut rt, "sidebar-toggle");
+    settle(&mut rt);
+    let spaces = testing::element(&rt, "team-spaces").rect;
+    let rail = testing::element(&rt, "team-rail").rect;
+    assert_eq!(spaces[1] + spaces[3], rail[1] + rail[3]);
+    let footer = testing::element(&rt, "sidebar-footer");
+    assert!(footer.inert && footer.rect[0] + footer.rect[2] <= rail[0]);
+    tap(&mut rt, "space-home");
+    settle(&mut rt);
+    let footer = testing::element(&rt, "sidebar-footer");
+    assert!(!footer.inert && footer.rect[0] == rail[0]);
+}
+
+#[test]
 fn a_narrow_footer_keeps_the_profile_and_navigation_apart() {
     let mut s = testing::fixtures();
     s.drag_sidebar(280.0, -60.0);

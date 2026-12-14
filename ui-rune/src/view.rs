@@ -69,7 +69,7 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     let drawer = false;
     let shown = if drawer { 0.0 } else { shell.pane.shown_width() };
-    let show_spaces = !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
+    let show_spaces = !drawer && !s.m.read().prefs.teams_in_sidebar.unwrap_or(false);
     let rail = if show_spaces { crate::spaces::WIDTH } else { 0.0 };
     let main_w = width - shown - rail;
     // Under a call's surface (or its pre-join screen) the window takes
@@ -126,11 +126,15 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
     // the search starts at the top instead. Keep the band on macOS where
     // the search would overlap native traffic lights.
     let sidebar_top = if inset > 0.0 { 0.0 } else { -TOOLBAR_HEIGHT };
+    let panel = || {
+        let side = sidebar::view(s, &t);
+        if show_spaces { side.pb(sidebar::FOOTER_HEIGHT) } else { side.child(sidebar::footer(s, &t).w_full()) }
+    };
     let split = SplitView::new(main);
     let split = if drawer {
         split
     } else {
-        let side = col().child(sidebar::view(s, &t).pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
+        let side = col().child(panel().pin(Some(0.0), Some(sidebar_top), Some(0.0), Some(0.0)));
         split.sidebar(&shell.pane, |s: &mut Teams| &mut s.ui.shell.pane, side)
     };
     let split = split
@@ -145,24 +149,30 @@ pub fn root(s: &Teams, cx: &mut Cx<Teams>) -> El {
         let close = el().grow(1.0).h_full().fill(rune::Color::BLACK.alpha(0.5))
             .role("button").label("Hide sidebar")
             .on_press(|s: &mut Teams, tx: &mut Tx| s.set_sidebar_collapsed(true, tx));
-        let panel = sidebar::view(s, &t).w((cx.window_size().0 - 54.0).clamp(240.0, 350.0)).h_full();
+        let panel = panel().w((cx.window_size().0 - 54.0).clamp(240.0, 350.0)).h_full();
         col().w_full().h_full().child(split.inert())
             .child(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(panel).child(close))
     } else {
         split
     };
     let under = covered || settings.is_some();
-    let split = if under { split.inert() } else { split };
     if !under {
         floating.extend(bar_floating);
     }
     let split = if show_spaces {
-        let spaces = crate::spaces::view(s, &t);
-        let spaces = if under { spaces.inert() } else { spaces };
-        row().w_full().h_full().child(spaces).child(col().grow(1.0).min_w(0.0).h_full().child(split))
+        // The split clips its contents at the rail. Keep the shared footer
+        // outside it and leave room for the last tile in the scrolling rail.
+        let spaces = crate::spaces::view(s, &t).pb(if shell.collapsed() { 0.0 } else { sidebar::FOOTER_HEIGHT });
+        let width = rail + shell.sidebar_w();
+        let footer = sidebar::footer(s, &t).w(width)
+            .pin(Some(if shell.collapsed() { -width } else { 0.0 }), None, None, Some(0.0))
+            .motion(t.kit.motion.disclosure);
+        let footer = if shell.collapsed() { footer.inert().a11y_hidden() } else { footer };
+        row().w_full().h_full().child(spaces).child(col().grow(1.0).min_w(0.0).h_full().child(split)).child(footer)
     } else {
         split
     };
+    let split = if under { split.inert() } else { split };
     let settings_controls = (settings.is_some()).then(|| crate::window_frame::buttons(cx, &t)).flatten();
     let window = col()
         .key("root")

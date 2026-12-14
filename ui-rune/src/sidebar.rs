@@ -22,7 +22,10 @@ pub fn loader(s: &Teams, key: &str, size: f32, t: &Look) -> El {
     Loader::new().size(size).build(&t.kit).key(key)
 }
 
-/// The sidebar's full-height content, pinned into the split pane.
+pub(crate) const FOOTER_HEIGHT: f32 = 64.0;
+
+/// The sidebar's list and header. The shell places the footer under
+/// both lists when the separate team rail is visible.
 pub fn view(s: &Teams, t: &Look) -> El {
     let model = s.m.read();
     // A team's space is headed by its name; your own by Search. Beside
@@ -71,7 +74,6 @@ pub fn view(s: &Teams, t: &Look) -> El {
         }))
         .child(body)
         .children(crate::activity::stack(s, t))
-        .child(footer(s, t))
 }
 
 /// A caption over the list (a team's "CHANNELS", "UNREAD" beside the
@@ -192,18 +194,18 @@ fn has_activity_dot(model: &Model, recent_shown: usize) -> bool {
     tree.has_unread_chat(&chat_muted, &channel_muted, &team_muted)
 }
 
-fn footer(s: &Teams, t: &Look) -> El {
+pub(crate) fn footer(s: &Teams, t: &Look) -> El {
     let model = s.m.read();
     let me = &model.me;
     let picture = model.media.picture(&crate::media::Pic::Avatar(me.id.clone()));
     let availability = model.people.mine.as_deref();
     let status = crate::people::label(availability);
-    let face = el().size(32.0, 32.0)
+    let face = el().key("me-face").size(32.0, 32.0)
         .child(avatar::person(&me.name, &me.id, picture.as_ref(), 32.0))
         .child(if availability == Some("OutOfOffice") {
-            crate::people::badge(availability, 11.0, t.sidebar, t)
+            crate::people::badge(availability, 11.0, t.raised, t)
         } else {
-            el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.sidebar)
+            el().size(11.0, 11.0).radius(5.5).fill(crate::people::color(availability, t)).border(2.0, t.raised)
         }.key("me-presence").pin(None, None, Some(-2.0), Some(-2.0)));
     let name = t.name(&me.name);
     let availability = (status != "Unknown").then(|| text(status).font(look::AGE).color(t.tertiary).truncate());
@@ -214,10 +216,10 @@ fn footer(s: &Teams, t: &Look) -> El {
         .label_with(move |font, ink| col().grow(1.0).min_w(0.0).child(name.font(font).color(ink).truncate()).children(availability))
         .on_press(|s: &mut Teams| s.open_presence_menu())
         .build(&t.kit)
-        .key("me-avatar").grow(1.0).min_w(0.0).h(40.0).focusable(false);
+        .key("me-avatar").grow(1.0).min_w(0.0).h(40.0).px(6.0).gap(10.0).focusable(false);
     let bell = nav_button(s, t, "open-activity", &icons::component::BELL, "Activity", Command::ViewActivity, AppView::Activity)
         .children(has_activity_dot(&model, s.ui.recent_shown).then(|| {
-            el().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(2.0, t.sidebar)
+            el().key("activity-dot").size(8.0, 8.0).radius(4.0).fill(t.accent).border(2.0, t.raised)
                 .pin(None, Some(3.0), Some(3.0), None)
         }));
     let calendar = nav_button(s, t, "act-calendar", &icons::component::CALENDAR, "Calendar", Command::ViewCalendar, AppView::Calendar);
@@ -233,9 +235,10 @@ fn footer(s: &Teams, t: &Look) -> El {
             s.open_settings();
         })
         .build(&t.kit).key("open-settings").size(26.0, 26.0);
-    row().key("sidebar-footer").w_full().h(52.0).shrink_by(0.0).pl(PANE_PAD).pr(6.0).gap(1.0).items_center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.kit.c.border_muted)
-        .child(profile).child(bell).child(calendar).child(recordings).child(settings)
+    let bar = row().w_full().h_full().pr(6.0).gap(1.0).items_center()
+        .fill(t.raised).radius(t.kit.radius.lg).outline(1.0, -1.0, t.kit.c.border_muted)
+        .child(profile).child(bell).child(calendar).child(recordings).child(settings);
+    col().key("sidebar-footer").h(FOOTER_HEIGHT).shrink_by(0.0).px(6.0).py(6.0).child(bar)
 }
 
 #[cfg(test)]
